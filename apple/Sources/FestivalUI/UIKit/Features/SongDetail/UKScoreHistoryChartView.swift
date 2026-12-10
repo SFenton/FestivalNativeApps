@@ -335,6 +335,7 @@ final class UKScoreHistoryChartView: UIView {
     private var pagerView: UIView?
     private var pagerButtons: [UIButton] = []
     private var legendView: UIView?
+    private var demoHeadingView: UIView?
     private var paging: RankHistoryPaging
     private var start: Int?
     private var selectedIndex: Int?
@@ -407,12 +408,10 @@ final class UKScoreHistoryChartView: UIView {
                 row.alignment = .fill
                 stack.addArrangedSubview(row)
             } else {
-                let titles = UIStackView(arrangedSubviews: [
-                    UKLabel("Score", style: .caption1, weight: .semibold),
-                    UIView(),
-                    UKLabel("Accuracy", style: .caption1, weight: .semibold),
-                ])
-                titles.alignment = .center
+                let titles = Self.makeDemoHeading(
+                    chartWidth: chartWidth, traits: traits ?? traitCollection
+                )
+                demoHeadingView = titles
                 stack.addArrangedSubview(titles)
                 stack.addArrangedSubview(plot)
             }
@@ -448,6 +447,65 @@ final class UKScoreHistoryChartView: UIView {
 
     private var first: Int { paging.clamp(start ?? paging.latestStart) }
 
+    /// Builds the complete Score/Accuracy heading used by every guide chart measurement.
+    ///
+    /// - Parameters:
+    ///   - chartWidth: The heading's rendered width.
+    ///   - traits: The guide's current Dynamic Type traits.
+    /// - Returns: A one-row heading when both labels fit, otherwise two complete rows.
+    static func makeDemoHeading(
+        chartWidth: CGFloat, traits: UITraitCollection
+    ) -> UIView {
+        var heading: UIStackView!
+        traits.performAsCurrent {
+            let score = UKLabel(
+                "Score", style: .caption1, weight: .semibold, lines: 1,
+                alignment: .left
+            )
+            let accuracy = UKLabel(
+                "Accuracy", style: .caption1, weight: .semibold, lines: 1,
+                alignment: .right
+            )
+            score.accessibilityIdentifier = "fst.score-history.demo.heading.score"
+            accuracy.accessibilityIdentifier = "fst.score-history.demo.heading.accuracy"
+            for label in [score, accuracy] {
+                label.setContentCompressionResistancePriority(.required, for: .horizontal)
+            }
+            let gap: CGFloat = 12
+            let fitsOneLine = score.intrinsicContentSize.width
+                + gap + accuracy.intrinsicContentSize.width <= chartWidth
+            if fitsOneLine {
+                let spacer = UIView()
+                spacer.translatesAutoresizingMaskIntoConstraints = false
+                spacer.widthAnchor.constraint(greaterThanOrEqualToConstant: gap).isActive = true
+                spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+                heading = UIStackView(arrangedSubviews: [score, spacer, accuracy])
+                heading.axis = .horizontal
+                heading.alignment = .center
+            } else {
+                score.numberOfLines = 0
+                score.lineBreakMode = .byWordWrapping
+                accuracy.numberOfLines = 0
+                accuracy.lineBreakMode = .byWordWrapping
+                heading = UIStackView(arrangedSubviews: [score, accuracy])
+                heading.axis = .vertical
+                heading.alignment = .fill
+                heading.spacing = 0
+            }
+            heading.translatesAutoresizingMaskIntoConstraints = false
+            heading.accessibilityIdentifier = "fst.score-history.demo.heading"
+        }
+        return heading
+    }
+
+    private static func prepareForDemoMeasurement(
+        _ view: UIView, traits: UITraitCollection
+    ) {
+        view.traitOverrides.preferredContentSizeCategory =
+            traits.preferredContentSizeCategory
+        view.updateTraitsIfNeeded()
+    }
+
     /// Measures a guide plot from the real tick, date and legend fonts.
     static func demoLayout(
         rows: [ScoreHistoryEntry], size: CGSize, traits: UITraitCollection,
@@ -474,9 +532,16 @@ final class UKScoreHistoryChartView: UIView {
             && rotatedWidth >= minimumRotatedPlot
         let titles: DemoLayout.Titles = canRotate ? .rotated : .heading
         let visibleCount = max(1, min(rows.count, titles == .rotated ? rotatedCount : headingCount))
-        let headingHeight = titles == .heading
-            ? ceil(UIFont.preferredFont(forTextStyle: .caption1, compatibleWith: traits).lineHeight + 4)
-            : 0
+        let headingHeight: CGFloat
+        if titles == .heading {
+            let heading = makeDemoHeading(chartWidth: chartWidth, traits: traits)
+            prepareForDemoMeasurement(heading, traits: traits)
+            headingHeight = UKSelfSizing.fittingHeight(
+                of: heading, width: chartWidth
+            )
+        } else {
+            headingHeight = 0
+        }
         let sample = Array(rows.suffix(visibleCount))
         let points = sample.enumerated().map { index, entry in
             UKScoreHistoryPlotView.Point(
@@ -489,6 +554,7 @@ final class UKScoreHistoryChartView: UIView {
         let legend = Self.makeLegend(
             points: points, isDemo: true, compactDemo: includesDetail, traits: traits
         )
+        prepareForDemoMeasurement(legend, traits: traits)
         let legendHeight = UKSelfSizing.fittingHeight(of: legend, width: chartWidth)
         let detailHeight = includesDetail
             ? {
@@ -496,13 +562,15 @@ final class UKScoreHistoryChartView: UIView {
                     entries: sample, width: chartWidth, scoreTemplate: nil, traits: traits
                 )
                 return sample.map {
-                    UKSelfSizing.fittingHeight(
-                        of: UKScoreHistoryRowView(
-                            entry: $0, isBest: false, seasonColumn: false, currentSeason: nil,
-                            grouped: false, scoreTemplate: nil,
-                            dateStyle: presentation.dateStyle,
-                            reflows: presentation.reflows, traits: traits
-                        ),
+                    let row = UKScoreHistoryRowView(
+                        entry: $0, isBest: false, seasonColumn: false, currentSeason: nil,
+                        grouped: false, scoreTemplate: nil,
+                        dateStyle: presentation.dateStyle,
+                        reflows: presentation.reflows, traits: traits
+                    )
+                    prepareForDemoMeasurement(row, traits: traits)
+                    return UKSelfSizing.fittingHeight(
+                        of: row,
                         width: chartWidth
                     )
                 }.max() ?? 0
@@ -623,6 +691,7 @@ final class UKScoreHistoryChartView: UIView {
     /// Assigns slide-scoped inspection identifiers without adding accessibility elements.
     func applyDemoIdentifiers(prefix: String) {
         plot.accessibilityIdentifier = "\(prefix).plot"
+        demoHeadingView?.accessibilityIdentifier = "\(prefix).heading"
         legendView?.accessibilityIdentifier = "\(prefix).legend"
         detailHolder.accessibilityIdentifier = "\(prefix).detail"
     }
@@ -676,8 +745,12 @@ final class UKScoreHistoryChartView: UIView {
     ) -> UIView {
         var holder: UIView!
         traits.performAsCurrent {
-            let hasGraded = points.contains { !$0.gold }
-            let hasGold = points.contains(where: \.gold)
+            let keepsCompleteAccessibilityLegend = isDemo
+                && traits.preferredContentSizeCategory.isAccessibilityCategory
+            let hasGraded = keepsCompleteAccessibilityLegend
+                || points.contains { !$0.gold }
+            let hasGold = keepsCompleteAccessibilityLegend
+                || points.contains(where: \.gold)
             var items: [UIView] = []
             if hasGraded {
                 items.append(swatch(

@@ -395,81 +395,167 @@ struct FirstRunSongInfoDemoPolicyTests {
         }
     }
 
-    @Test("AX5 narrow Song Info charts measure and draw one healthy heading plot")
-    func ax5NarrowSongInfoChartsStayReadable() throws {
+    @Test("AX5 folded Duo charts fit complete headings, legend and card content")
+    func ax5FoldedDuoSongInfoChartsStayReadable() throws {
         for slideID in ["songinfo-chart", "songinfo-bar-select"] {
-            let preview = try #require(UKFirstRunSongChartPreview(slideID: slideID))
-            preview.traitOverrides.preferredContentSizeCategory =
-                .accessibilityExtraExtraExtraLarge
-            preview.updateTraitsIfNeeded()
-            let cardFrame = preview.subviews.first?.frame
-            let subviews = preview.subviews
-            let first = try #require(preview.firstRunDemoBodyHeight(width: 340))
-            let second = preview.firstRunDemoBodyHeight(width: 340)
-            #expect(first.isFinite && first > 0)
-            #expect(second == first, "body measurement is repeatable")
-            #expect(preview.subviews == subviews)
-            #expect(preview.subviews.first?.frame == cardFrame)
+            for width in [CGFloat(340), 360] {
+                let preview = try #require(
+                    UKFirstRunSongChartPreview(slideID: slideID)
+                )
+                preview.traitOverrides.preferredContentSizeCategory =
+                    .accessibilityExtraExtraExtraLarge
+                preview.updateTraitsIfNeeded()
+                let cardFrame = preview.subviews.first?.frame
+                let subviews = preview.subviews
+                let bodyHeight = try #require(
+                    preview.firstRunDemoBodyHeight(width: width)
+                )
+                let repeatedHeight = preview.firstRunDemoBodyHeight(width: width)
+                #expect(bodyHeight.isFinite && bodyHeight > 0)
+                #expect(
+                    repeatedHeight == bodyHeight,
+                    "\(slideID) at \(width) body measurement is repeatable"
+                )
+                #expect(preview.subviews == subviews)
+                #expect(preview.subviews.first?.frame == cardFrame)
 
-            preview.frame = CGRect(x: 0, y: 0, width: 340, height: first)
-            preview.firstRunDemoAvailableSizeDidChange(.init(
-                size: preview.bounds.size, isSplit: false, reduceMotion: true
-            ))
-            preview.layoutIfNeeded()
-            preview.setNeedsLayout()
-            preview.layoutIfNeeded()
+                preview.frame = CGRect(
+                    x: 0, y: 0, width: width, height: bodyHeight
+                )
+                preview.firstRunDemoAvailableSizeDidChange(.init(
+                    size: preview.bounds.size, isSplit: false, reduceMotion: true
+                ))
+                preview.layoutIfNeeded()
+                preview.setNeedsLayout()
+                preview.layoutIfNeeded()
 
-            let layout = UKScoreHistoryChartView.demoLayout(
-                rows: FirstRunDemoPool.chartHistory(now: Date()),
-                size: preview.bounds.size, traits: preview.traitCollection,
-                includesDetail: slideID == "songinfo-bar-select"
-            )
-            #expect(layout.titles == .heading)
-            let plot = try #require(descendants(of: preview).compactMap {
-                $0 as? UKScoreHistoryPlotView
-            }.first)
-            plot.layoutIfNeeded()
-            #expect(abs(plot.axisFont.pointSize - layout.axisFont.pointSize) < 0.01)
-            #expect(plot.plotRect.width >= 96)
-            #expect(plot.plotRect.width >= plot.bounds.width * 0.45 - 0.5)
+                let layout = UKScoreHistoryChartView.demoLayout(
+                    rows: FirstRunDemoPool.chartHistory(now: Date()),
+                    size: preview.bounds.size, traits: preview.traitCollection,
+                    includesDetail: slideID == "songinfo-bar-select"
+                )
+                #expect(layout.titles == .heading)
+                let plot = try #require(descendants(of: preview).compactMap {
+                    $0 as? UKScoreHistoryPlotView
+                }.first)
+                plot.layoutIfNeeded()
+                #expect(abs(plot.axisFont.pointSize - layout.axisFont.pointSize) < 0.01)
+                #expect(plot.plotRect.width >= 96)
+                #expect(plot.plotRect.width >= plot.bounds.width * 0.45 - 0.5)
 
-            let visible = FirstRunDemoPool.chartHistory(now: Date())
-                .suffix(layout.visibleCount)
-                .map { SongScoreHistoryChartMath.dateLabel($0) }
-            let widths = visible.map {
-                UKHistoryChartViewport.labelWidth($0, font: layout.axisFont)
-            }
-            let centres = visible.indices.map {
-                plot.windowDomain.x($0, in: plot.plotRect)
-            }
-            let fitted = HistoryChartWindow.dateLabelLefts(
-                centres: centres, widths: widths, in: plot.bounds, gap: 6
-            )
-            let labels = fitted.enumerated().compactMap { index, left in
-                left.map { ($0, widths[index]) }
-            }
-            for index in labels.indices where index > 0 {
-                let previousRight = labels[index - 1].0 + labels[index - 1].1 + 6
-                #expect(previousRight <= labels[index].0 + 0.5)
-            }
+                let visible = FirstRunDemoPool.chartHistory(now: Date())
+                    .suffix(layout.visibleCount)
+                    .map { SongScoreHistoryChartMath.dateLabel($0) }
+                let widths = visible.map {
+                    UKHistoryChartViewport.labelWidth($0, font: layout.axisFont)
+                }
+                let centres = visible.indices.map {
+                    plot.windowDomain.x($0, in: plot.plotRect)
+                }
+                let fitted = HistoryChartWindow.dateLabelLefts(
+                    centres: centres, widths: widths, in: plot.bounds, gap: 6
+                )
+                let labels = fitted.enumerated().compactMap { index, left in
+                    left.map { ($0, widths[index]) }
+                }
+                for index in labels.indices where index > 0 {
+                    let previousRight = labels[index - 1].0 + labels[index - 1].1 + 6
+                    #expect(previousRight <= labels[index].0 + 0.5)
+                }
 
-            let legend = try #require(descendants(of: preview).first {
-                $0.accessibilityIdentifier == "fst.first-run.demo.\(slideID).legend"
-            })
-            for label in descendants(of: legend).compactMap({ $0 as? UILabel }) {
-                let frame = legend.convert(label.bounds, from: label)
-                #expect(legend.bounds.insetBy(dx: -0.5, dy: -0.5).contains(frame))
-            }
-            for identifier in [
-                "fst.first-run.demo.\(slideID).card",
-                "fst.first-run.demo.\(slideID).legend",
-                "fst.first-run.demo.\(slideID).chart",
-            ] {
-                let view = try #require(descendants(of: preview).first {
-                    $0.accessibilityIdentifier == identifier
+                let card = try #require(descendants(of: preview).first {
+                    $0.accessibilityIdentifier
+                        == "fst.first-run.demo.\(slideID).card"
+                } as? UKGroupSectionView)
+                #expect(
+                    bodyHeight + 0.5 >= card.fittedHeight(at: width),
+                    "\(slideID) at \(width) publishes \(bodyHeight), card needs \(card.fittedHeight(at: width))"
+                )
+
+                let heading = try #require(descendants(of: preview).first {
+                    $0.accessibilityIdentifier
+                        == "fst.first-run.demo.\(slideID).heading"
                 })
-                let frame = preview.convert(view.bounds, from: view)
-                #expect(preview.bounds.insetBy(dx: -0.5, dy: -0.5).contains(frame))
+                let headingLabels = descendants(of: heading).compactMap {
+                    $0 as? UILabel
+                }
+                let headingStack = try #require(heading as? UIStackView)
+                #expect(
+                    Set(headingLabels.compactMap(\.text))
+                        == Set(["Score", "Accuracy"])
+                )
+                for label in headingLabels {
+                    #expect(
+                        label.numberOfLines
+                            == (headingStack.axis == .horizontal ? 1 : 0)
+                    )
+                    let frame = heading.convert(label.bounds, from: label)
+                    #expect(
+                        frame.maxX <= heading.bounds.maxX + 0.5,
+                        "\(slideID) at \(width) clips \(label.text ?? "") heading"
+                    )
+                    #expect(
+                        frame.minX >= heading.bounds.minX - 0.5
+                            && frame.minY >= heading.bounds.minY - 0.5
+                            && frame.maxY <= heading.bounds.maxY + 0.5
+                    )
+                    #expect(
+                        label.bounds.width + 0.5
+                            >= label.intrinsicContentSize.width
+                    )
+                    #expect(
+                        label.bounds.height + 0.5
+                            >= label.intrinsicContentSize.height
+                    )
+                }
+
+                let legend = try #require(descendants(of: preview).first {
+                    $0.accessibilityIdentifier
+                        == "fst.first-run.demo.\(slideID).legend"
+                })
+                let legendLabels = descendants(of: legend).compactMap {
+                    $0 as? UILabel
+                }
+                #expect(
+                    Set(legendLabels.compactMap(\.text))
+                        == Set(["Accuracy", "Accuracy (FC)", "Score"])
+                )
+                for label in legendLabels {
+                    let frame = card.convert(label.bounds, from: label)
+                    #expect(
+                        frame.minX >= card.bounds.minX - 0.5
+                            && frame.maxX <= card.bounds.maxX + 0.5,
+                        "\(slideID) at \(width) clips \(label.text ?? "") horizontally"
+                    )
+                    #expect(
+                        frame.minY >= card.bounds.minY - 0.5
+                            && frame.maxY <= card.bounds.maxY + 0.5,
+                        "\(slideID) at \(width) clips \(label.text ?? "") vertically"
+                    )
+                    #expect(
+                        label.bounds.width + 0.5
+                            >= label.intrinsicContentSize.width
+                    )
+                    #expect(
+                        label.bounds.height + 0.5
+                            >= label.intrinsicContentSize.height
+                    )
+                }
+
+                for identifier in [
+                    "fst.first-run.demo.\(slideID).card",
+                    "fst.first-run.demo.\(slideID).legend",
+                    "fst.first-run.demo.\(slideID).chart",
+                ] {
+                    let view = try #require(descendants(of: preview).first {
+                        $0.accessibilityIdentifier == identifier
+                    })
+                    let frame = preview.convert(view.bounds, from: view)
+                    #expect(
+                        preview.bounds.insetBy(dx: -0.5, dy: -0.5)
+                            .contains(frame)
+                    )
+                }
             }
         }
     }
