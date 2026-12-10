@@ -17,6 +17,10 @@ public enum FirstRunDemoTiming {
     public static let barSelectInterval: Duration = .milliseconds(2_500)
     /// Detail-card fade of the bar-select demo in seconds (web `BarSelectDemo`'s 300 ms).
     public static let barSelectFadeSeconds: Double = 0.3
+    /// Quick detail fade used by the UIKit bar-select illustration.
+    public static let barSelectQuickFadeSeconds: Double = 0.15
+    /// Time from fade start to the selection swap, including the fully hidden hold.
+    public static let barSelectSwapDelay: Duration = .milliseconds(300)
     /// One first-run row pulse cycle: trough, web peak, trough.
     public static let guidePulseSeconds: Double = 2
     /// CSS keyframe locations for the guide pulse's two ease-in-out intervals.

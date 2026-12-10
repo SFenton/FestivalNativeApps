@@ -141,6 +141,62 @@ enum FirstRunDemoPool {
         .init(label: "Today", score: 486_500, accuracy: 100, isFullCombo: true),
     ]
 
+    /// Canonical chart fixture, dated at local noon on the three calendar days ending at `now`.
+    ///
+    /// - Parameters:
+    ///   - now: Presentation date captured once by the mounted guide.
+    ///   - calendar: Calendar whose time zone and day arithmetic own the labels.
+    /// - Returns: Chronological Score History entries with the web's chart values.
+    static func chartHistory(now: Date, calendar: Calendar = .current) -> [ScoreHistoryEntry] {
+        let samples: [(offset: Int, score: Int, accuracy: Double, fullCombo: Bool)] = [
+            (-2, 218_400, 62, false), (-1, 347_100, 78, false), (0, 486_500, 100, true),
+        ]
+        return samples.compactMap { sample in
+            guard let day = calendar.date(byAdding: .day, value: sample.offset, to: now),
+                  let noon = calendar.date(bySettingHour: 12, minute: 0, second: 0, of: day) else {
+                return nil
+            }
+            let formatter = ISO8601DateFormatter()
+            formatter.formatOptions = [.withInternetDateTime]
+            formatter.timeZone = calendar.timeZone
+            return ScoreHistoryEntry(
+                songId: "first-run-demo", instrument: Instrument.lead.rawValue,
+                newScore: sample.score, newRank: sample.fullCombo ? 1 : 2,
+                accuracy: sample.accuracy * 10_000, isFullCombo: sample.fullCombo,
+                stars: sample.fullCombo ? 6 : 5, changedAt: formatter.string(from: noon)
+            )
+        }
+    }
+
+    /// Five-entry View Player Scores fixture, newest first, captured once per presentation.
+    ///
+    /// - Parameters:
+    ///   - now: Presentation date captured once by the mounted guide.
+    ///   - calendar: Calendar owning the display dates.
+    /// - Returns: The production list's five illustrative score rows.
+    static func scoreHistoryDemo(now: Date, calendar: Calendar = .current) -> [ScoreHistoryEntry] {
+        let values: [(offset: Int, score: Int, accuracy: Double, fullCombo: Bool)] = [
+            (0, 486_500, 100, true), (-7, 412_300, 99, false),
+            (-21, 347_100, 97, false), (-35, 289_600, 95, false),
+            (-56, 218_400, 88, false),
+        ]
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime]
+        formatter.timeZone = calendar.timeZone
+        return values.enumerated().compactMap { index, sample in
+            guard let day = calendar.date(byAdding: .day, value: sample.offset, to: now),
+                  let noon = calendar.date(bySettingHour: 12, minute: 0, second: 0, of: day) else {
+                return nil
+            }
+            return ScoreHistoryEntry(
+                songId: "first-run-demo", instrument: Instrument.lead.rawValue,
+                newScore: sample.score, newRank: index + 1,
+                accuracy: sample.accuracy * 10_000, isFullCombo: sample.fullCombo,
+                stars: sample.fullCombo ? 6 : 5, changedAt: formatter.string(from: noon)
+            )
+        }
+    }
+
     /// Top-scores leaderboard for one song/instrument, matching the web's `TopScoresDemo`.
     struct TopScoreEntry: Identifiable {
         let rank: Int
