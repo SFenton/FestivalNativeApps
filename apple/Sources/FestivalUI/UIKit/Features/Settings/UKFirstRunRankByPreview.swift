@@ -15,6 +15,10 @@ final class UKFirstRunRankByPreview: UIView, UKFirstRunDemoHosting {
         .maxscore: "Max Score %",
     ]
 
+    /// Horizontal clearance that keeps the heading's first glyph out of the stage's
+    /// 20 pt continuous corner clip when the composition fills the stage height.
+    private static let cornerClearance: CGFloat = 8
+
     private let content = UIView()
     private let header: UKSectionHeaderView
     private var rows: [RankingMetric: UKRadioRow] = [:]
@@ -211,7 +215,7 @@ final class UKFirstRunRankByPreview: UIView, UKFirstRunDemoHosting {
     }
 
     private func layoutFit() {
-        let width = bounds.width
+        let width = bounds.width - 2 * Self.cornerClearance
         guard width > 0, fit.rowCount > 0 else { return }
         let measured = measuredComposition(width: width)
         let headerHeight = fit.showsHint
@@ -229,7 +233,7 @@ final class UKFirstRunRankByPreview: UIView, UKFirstRunDemoHosting {
         let required = max(0, min(bounds.height, CGFloat(fit.requiredHeight)))
         let height = max(y, required)
         content.frame = CGRect(
-            x: 0, y: max(0, (bounds.height - height) / 2),
+            x: Self.cornerClearance, y: max(0, (bounds.height - height) / 2),
             width: width, height: height
         )
     }
@@ -244,7 +248,8 @@ final class UKFirstRunRankByPreview: UIView, UKFirstRunDemoHosting {
         }
     }
 
-    private func measuredComposition(width: CGFloat) -> Composition {
+    private func measuredComposition(width stageWidth: CGFloat) -> Composition {
+        let width = max(1, stageWidth - 2 * Self.cornerClearance)
         header.setSubtitleVisible(false)
         let heading = UKSelfSizing.fittingHeight(of: header, width: width)
         header.setSubtitleVisible(true)

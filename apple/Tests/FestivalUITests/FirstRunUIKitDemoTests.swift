@@ -195,7 +195,8 @@ struct FirstRunUIKitDemoTests {
         #expect(descendants(in: demo).allSatisfy {
             $0.accessibilityIdentifier != "fst.first-run.demo.leaderboards-your-rank.view-all"
         })
-        #expect(demo.firstRunDemoEntranceItems.count == 7)
+        // Rows enter with the separators above them.
+        #expect(demo.firstRunDemoEntranceItems.count == 10)
         #expect(demo.accessibilityElementsHidden)
     }
 
@@ -238,7 +239,7 @@ struct FirstRunUIKitDemoTests {
         #expect(!player.isHidden)
         #expect(demo.bounds.insetBy(dx: -0.5, dy: -0.5).contains(card.convert(card.bounds, to: demo)))
         #expect(action.convert(action.bounds, to: demo).height >= 44)
-        #expect(demo.firstRunDemoEntranceItems.count == 6)
+        #expect(demo.firstRunDemoEntranceItems.count == 8)
     }
 
     @Test("Rank By fits production radio rows, selects locally and exposes one selected stop")
@@ -269,6 +270,28 @@ struct FirstRunUIKitDemoTests {
         #expect(demo.firstRunDemoMetrics.interactive)
         #expect(demo.firstRunDemoMetrics.minimumWidth == 240)
         #expect(demo.firstRunDemoEntranceItems.count == 1)
+        let heading = try identified(
+            "fst.first-run.demo.leaderboards-experimental-metrics.heading", in: demo
+        )
+        // Clear of the stage's 20 pt continuous corner clip.
+        #expect(heading.convert(heading.bounds, to: demo).minX >= 8)
+    }
+
+    @Test("The first slide waits for the sheet presentation before its entrance")
+    func firstSlideActivatesOnlyAfterPresentation() throws {
+        let carousel = UKFirstRunCarouselViewController(
+            page: .leaderboards, slides: FirstRunCatalog.slides(for: .leaderboards),
+            session: sessionWithoutReads(Starts())
+        ) {}
+        carousel.loadViewIfNeeded()
+        let slide = try #require(
+            descendants(in: carousel.view).compactMap { $0 as? UKFirstRunSlideView }.first
+        )
+        #expect(!slide.isActiveSlide)
+        #expect(slide.accessibilityElementsHidden)
+        carousel.presentationDidFinish(animated: false)
+        #expect(slide.isActiveSlide)
+        #expect(!slide.accessibilityElementsHidden)
     }
 
     @Test("Rank By reflows at AX5 without clipping or drawing partial rows")
