@@ -13,10 +13,12 @@ final class UKFirstRunCarouselViewController: UIViewController, UIGestureRecogni
     private let page: FirstRunPageKey
     private let slides: [FirstRunSlide]
     private let session: FestivalSession
+    private let scoreHistoryEntries: [ScoreHistoryEntry]
     private let onFinish: () -> Void
     private let body = UIView()
     private let dots: UKFirstRunDots
     private let primary: UIButton
+    private let primaryLabel: UKLabel
     private var state: FirstRunCarouselState
     private var activeSlide: UKFirstRunSlideView?
     private var previewController: UIViewController?
@@ -58,13 +60,21 @@ final class UKFirstRunCarouselViewController: UIViewController, UIGestureRecogni
         self.page = page
         self.slides = slides
         self.session = session
+        let calendar = Calendar.current
+        let anchor = FirstRunDemoPool.scoreHistoryDemoAnchor(calendar: calendar)
+        scoreHistoryEntries = FirstRunDemoPool.scoreHistoryDemo(now: anchor, calendar: calendar)
         self.onFinish = onFinish
         state = FirstRunCarouselState(count: slides.count)
         viewing = FirstRunViewing(slides: slides)
         dots = UKFirstRunDots(count: slides.count)
         primary = UKSettingsButtons.prominent(
-            "Next", font: UKFont.font(.headline), identifier: "fst.first-run.next", verticalPadding: 12
+            "", font: UKFont.font(.headline), identifier: "fst.first-run.next", verticalPadding: 12
         ) {}
+        primaryLabel = UKLabel("Next", style: .headline, alignment: .center)
+        primaryLabel.textColor = UKAccentText.prominentColors(
+            increasedContrast: UKAccessibility.moreContrast
+        ).label
+        primaryLabel.isAccessibilityElement = false
         super.init(nibName: nil, bundle: nil)
         title = page.guideTitle
     }
@@ -82,6 +92,17 @@ final class UKFirstRunCarouselViewController: UIViewController, UIGestureRecogni
         primary.configuration?.titleAlignment = .center
         primary.contentHorizontalAlignment = .center
         primary.titleLabel?.textAlignment = .center
+        primary.addSubview(primaryLabel)
+        NSLayoutConstraint.activate([
+            primaryLabel.leadingAnchor.constraint(
+                greaterThanOrEqualTo: primary.leadingAnchor, constant: 12
+            ),
+            primaryLabel.trailingAnchor.constraint(
+                lessThanOrEqualTo: primary.trailingAnchor, constant: -12
+            ),
+            primaryLabel.centerXAnchor.constraint(equalTo: primary.centerXAnchor),
+            primaryLabel.centerYAnchor.constraint(equalTo: primary.centerYAnchor),
+        ])
         body.accessibilityIdentifier = "fst.first-run.body"
         body.addSubview(dots)
         body.addSubview(primary)
@@ -106,6 +127,9 @@ final class UKFirstRunCarouselViewController: UIViewController, UIGestureRecogni
         }
         accessibilityObserver = UKAccessibilityObserver { [weak self] in
             guard let self else { return }
+            self.primaryLabel.textColor = UKAccentText.prominentColors(
+                increasedContrast: UKAccessibility.moreContrast
+            ).label
             if UKAccessibility.reduceMotion {
                 self.cancelPendingFade()
                 self.activeSlide?.alpha = 1
@@ -176,9 +200,16 @@ final class UKFirstRunCarouselViewController: UIViewController, UIGestureRecogni
         let regular = traitCollection.horizontalSizeClass == .regular
         let stackedFooter = Double(stackedFooterHeight(regularWidth: regular))
         let stackedWidth = max(0, min(720, width - leading - trailing))
-        let demoWidth = min(360, 0.52 * max(0, stackedWidth - 16), max(0, stackedWidth - 16 - 220))
-        let splitWidth = max(220, stackedWidth - 16 - demoWidth)
         let metrics = activeSlide?.demoMetrics ?? FirstRunDemoMetrics()
+        let maximumDemoWidth = min(360, max(0, stackedWidth - 16 - 220))
+        let preferredDemoWidth = min(
+            360, 0.52 * max(0, stackedWidth - 16), maximumDemoWidth
+        )
+        let demoWidth = min(
+            maximumDemoWidth,
+            max(Double(metrics.minimumWidth), preferredDemoWidth)
+        )
+        let splitWidth = max(220, stackedWidth - 16 - demoWidth)
         let plan = FirstRunModalLayout.solve(.init(
             width: width, height: height, leadingMargin: leading, trailingMargin: trailing,
             stackedNarrationHeight: measuredNarrationHeight(width: CGFloat(max(0, stackedWidth - 48))),
@@ -259,23 +290,24 @@ final class UKFirstRunCarouselViewController: UIViewController, UIGestureRecogni
 
     private var primaryTargetHeight: CGFloat {
         let width = max(44, body.bounds.width - 32)
-        let measured = primary.sizeThatFits(
+        let measured = primaryLabel.sizeThatFits(
             CGSize(width: width, height: .greatestFiniteMagnitude)
         ).height
-        return max(50, ceil(measured))
+        return max(50, ceil(measured + 24))
     }
 
     private func measuredNarrationHeight(for slide: FirstRunSlide, width: CGFloat) -> CGFloat {
         guard width > 0 else { return 0 }
         let title = UKLabel(slide.title, style: .title2, weight: .bold, alignment: .center)
-        let description = UKLabel(slide.description, style: .subheadline, alignment: .center)
+        let copy = FirstRunCopy.touch(slideID: slide.id, catalogue: slide.description)
+        let description = UKLabel(copy, style: .subheadline, alignment: .center)
         title.adjustsFontForContentSizeCategory = true
         description.adjustsFontForContentSizeCategory = true
         let paragraph = NSMutableParagraphStyle()
         paragraph.alignment = .center
         paragraph.lineSpacing = 2
         description.attributedText = NSAttributedString(
-            string: slide.description, attributes: [.paragraphStyle: paragraph]
+            string: copy, attributes: [.paragraphStyle: paragraph]
         )
         let size = CGSize(width: width, height: .greatestFiniteMagnitude)
         return ceil(title.sizeThatFits(size).height + 10 + description.sizeThatFits(size).height)
@@ -348,7 +380,8 @@ final class UKFirstRunCarouselViewController: UIViewController, UIGestureRecogni
             previewController = controller
         }
         let slide = UKFirstRunSlideView(
-            page: page, slide: slides[index], session: session, preview: preview
+            page: page, slide: slides[index], session: session,
+            scoreHistoryEntries: scoreHistoryEntries, preview: preview
         ) { [weak self] in
             self?.ukWindowLayout ?? .standardPhone
         }
@@ -374,7 +407,10 @@ final class UKFirstRunCarouselViewController: UIViewController, UIGestureRecogni
 
     private func updateControls(animated: Bool) {
         let value = controls
-        primary.configuration?.title = value.primaryTitle
+        primaryLabel.text = value.primaryTitle
+        primary.accessibilityLabel = value.primaryTitle
+        primaryLabel.invalidateIntrinsicContentSize()
+        primary.setNeedsLayout()
         primary.accessibilityIdentifier = value.primaryFinishes
             ? "fst.first-run.done" : "fst.first-run.next"
         navigationItem.setLeftBarButton(value.showsBack ? makeBackItem() : nil, animated: animated)
@@ -442,8 +478,7 @@ final class UKFirstRunCarouselViewController: UIViewController, UIGestureRecogni
     }
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-        let point = gestureRecognizer.location(in: activeSlide)
-        return !(activeSlide?.interactiveDemoContains(point) ?? false)
+        true
     }
 
     override var keyCommands: [UIKeyCommand]? {
@@ -646,7 +681,6 @@ final class UKFirstRunSlideView: UIView {
     private let statisticsPreview: UKFirstRunStatisticsPreview?
     private let songChartPreview: UKFirstRunSongChartPreview?
     private let pathsPreview: UKFirstRunPathsPreview?
-    private let historyRows: [UKBoardScoreHistoryRowView]
     private let titleLabel: UKLabel
     private let descriptionLabel: UKLabel
     private var narrationHeight: CGFloat = 0
@@ -675,10 +709,12 @@ final class UKFirstRunSlideView: UIView {
     ///   - page: The guide's page.
     ///   - slide: The slide.
     ///   - session: The session supplying catalogue songs for previews.
+    ///   - scoreHistoryEntries: The presentation's frozen Score History samples.
     ///   - preview: An optional read-only preview with its child already attached.
     ///   - layout: The window layout provider (compact height shortens the demo).
     init(
         page: FirstRunPageKey, slide: FirstRunSlide, session: FestivalSession,
+        scoreHistoryEntries: [ScoreHistoryEntry],
         preview: UKFirstRunControllerPreview?, layout: @escaping () -> DeviceLayout
     ) {
         self.slide = slide
@@ -710,14 +746,14 @@ final class UKFirstRunSlideView: UIView {
         statisticsPreview = UKFirstRunStatisticsPreview(slideID: slide.id, layout: layout)
         songChartPreview = UKFirstRunSongChartPreview(slideID: slide.id)
         pathsPreview = slide.id == "songinfo-paths" ? UKFirstRunPathsPreview(layout: layout) : nil
-        historyRows = slide.id == "playerhistory-score-list" ? Self.makeHistoryRows() : []
         layoutProvider = layout
+        let description = FirstRunCopy.touch(slideID: slide.id, catalogue: slide.description)
         titleLabel = UKLabel(slide.title, style: .title2, weight: .bold, alignment: .center)
-        descriptionLabel = UKLabel(slide.description, style: .subheadline, alignment: .center)
+        descriptionLabel = UKLabel(description, style: .subheadline, alignment: .center)
         let paragraph = NSMutableParagraphStyle()
         paragraph.alignment = .center
         paragraph.lineSpacing = 2
-        descriptionLabel.attributedText = NSAttributedString(string: slide.description, attributes: [.paragraphStyle: paragraph])
+        descriptionLabel.attributedText = NSAttributedString(string: description, attributes: [.paragraphStyle: paragraph])
         let demo: UIView
         if let songsPreview {
             demo = songsPreview
@@ -744,23 +780,10 @@ final class UKFirstRunSlideView: UIView {
             demo = songChartPreview
         } else if let pathsPreview {
             demo = pathsPreview
-        } else if !historyRows.isEmpty {
-            let preview = UIView()
-            preview.clipsToBounds = true
-            let rows = UIStackView(arrangedSubviews: historyRows)
-            rows.axis = .vertical
-            rows.spacing = 8
-            rows.translatesAutoresizingMaskIntoConstraints = false
-            preview.addSubview(rows)
-            let top = rows.topAnchor.constraint(greaterThanOrEqualTo: preview.topAnchor)
-            let center = rows.centerYAnchor.constraint(equalTo: preview.centerYAnchor)
-            center.priority = .defaultHigh
-            NSLayoutConstraint.activate([
-                rows.leadingAnchor.constraint(equalTo: preview.leadingAnchor),
-                rows.trailingAnchor.constraint(equalTo: preview.trailingAnchor),
-                top, center,
-            ])
-            demo = preview
+        } else if slide.id == "playerhistory-score-list" {
+            demo = UKFirstRunScoreListDemo(entries: scoreHistoryEntries)
+        } else if slide.id == "playerhistory-sort" {
+            demo = UKFirstRunSortDemo(configuration: .playerHistory)
         } else if let preview {
             demo = preview
         } else {
@@ -789,13 +812,13 @@ final class UKFirstRunSlideView: UIView {
         isAccessibilityElement = true
         accessibilityTraits = [.staticText, .header]
         accessibilityIdentifier = "fst.first-run.narration"
-        accessibilityLabel = "\(slide.title). \(slide.description)"
+        accessibilityLabel = "\(slide.title). \(description)"
         titleLabel.isAccessibilityElement = false
         descriptionLabel.isAccessibilityElement = false
         narrationScroll.isAccessibilityElement = true
         narrationScroll.accessibilityTraits = [.staticText, .header]
         narrationScroll.accessibilityIdentifier = "fst.first-run.narration"
-        narrationScroll.accessibilityLabel = "\(slide.title). \(slide.description)"
+        narrationScroll.accessibilityLabel = "\(slide.title). \(description)"
         updateAccessibility()
     }
 
@@ -906,21 +929,6 @@ final class UKFirstRunSlideView: UIView {
         setNeedsLayout()
     }
 
-    /// Builds the same illustrative scores and shared columns as the SwiftUI guide, never
-    /// the currently selected player's history.
-    private static func makeHistoryRows() -> [UKBoardScoreHistoryRowView] {
-        let entries = FirstRunDemoPool.ownHistory
-        let columns = LeaderboardRowColumns.scoreHistory(entries.map(\.newScore))
-        return entries.enumerated().map { index, entry in
-            let row = UKBoardScoreHistoryRowView()
-            row.apply(.init(
-                entry: entry, isBest: index == 0, seasonColumn: false, currentSeason: nil,
-                columns: columns, identifier: "fst.first-run.history.\(index)"
-            ))
-            return row
-        }
-    }
-
     /// Marks the slide as the page on screen: it plays its entrance (title and description
     /// fade in after the demo cascade) and is exposed to VoiceOver.
     ///
@@ -946,7 +954,6 @@ final class UKFirstRunSlideView: UIView {
         demoSlot.isInteractive && demoSlot.frame.contains(point)
             && demoSlot.claimsHorizontalPan(at: point)
     }
-
     /// Cancels all entrance work and settles the committed page at rest.
     func cancelEntrance() {
         for view in entranceViews {
@@ -996,9 +1003,6 @@ final class UKFirstRunSlideView: UIView {
                 rise: demoSlot.entranceRise(for: entrance.view)
             )
         }
-        for (index, row) in historyRows.enumerated() {
-            place(row, delay: Double(index) * FirstRunMotion.staggerSeconds)
-        }
         place(titleLabel, delay: delays.title)
         place(descriptionLabel, delay: delays.description)
     }
@@ -1010,7 +1014,6 @@ final class UKFirstRunSlideView: UIView {
         if let content = statisticsPreview?.entranceContent { views.append(content) }
         if let pathsPreview { views += [pathsPreview.selectors, pathsPreview.path] }
         views += demoSlot.entranceItems.map(\.view)
-        views += historyRows
         views += [titleLabel, descriptionLabel]
         return views
     }
@@ -1073,9 +1076,25 @@ final class UKFirstRunControllerPreview: UIView, UKFirstRunDemoHosting {
     /// - Parameter slideID: The guide slide's catalogue identifier.
     static func make(for slideID: String) -> UKFirstRunControllerPreview? {
         switch slideID {
-        case "playerhistory-sort":
-            UKFirstRunControllerPreview(UKPlayerHistorySortViewController(mode: .score, ascending: false) { _, _ in }, height: 420)
-        case "suggestions-global-filter":
+        case "songs-sort":
+            UKFirstRunControllerPreview(
+                UKSongsSortSheetController(mode: .title, ascending: true, showShop: true, shopAvailable: true) { _, _ in },
+                height: 420
+            )
+        case "songs-navigation":
+            UKFirstRunControllerPreview(navigationDemo(), height: 150)
+        case "songs-filter":
+            UKFirstRunControllerPreview(
+                UKSongsFilterSheetController(.init(
+                    appliedGeneral: SongGeneralFilter(shop: .availableOnly),
+                    showShop: true, shopAvailable: true, availableDecades: [1970, 1980, 1990, 2000, 2010, 2020],
+                    availableDurations: [], appliedPlayerFilter: SongPlayerScoreFilter(), appliedInstrument: .lead,
+                    visibleInstruments: Set(Instrument.allCases), selectedPlayer: true, scoreAvailable: true,
+                    invalidScoreFilteringEnabled: false, availableSeasons: []
+                )) { _, _, _ in },
+                height: 460
+            )
+        case "suggestions-global-filter", "suggestions-instrument-filter":
             UKFirstRunControllerPreview(
                 UKSuggestionsFilterViewController(
                     applied: SuggestionFilterSettings(),

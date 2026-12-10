@@ -212,7 +212,7 @@ final class UKAccuracyBadgeView: UIView {
             UIColor(red: CGFloat($0.red) / 255, green: CGFloat($0.green) / 255, blue: CGFloat($0.blue) / 255, alpha: 0.25).cgColor
         } ?? UIColor.clear.cgColor
         outline.fillColor = nil
-        outline.strokeColor = fullCombo ? BrandUIColors.gold.cgColor : nil
+        outline.strokeColor = fullCombo ? BrandUIColors.goldStroke.cgColor : nil
         outline.lineWidth = 2
         isAccessibilityElement = true
         accessibilityLabel = spoken

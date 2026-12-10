@@ -433,7 +433,7 @@ private struct SongBandAccuracyBadge: View {
             .frame(width: compact ? width : nil, height: compact ? height : nil)
             .background(fullCombo ? Color.clear : tint, in: shape)
             .overlay {
-                if fullCombo { shape.stroke(BrandTokens.gold, lineWidth: 2) }
+                if fullCombo { shape.stroke(BrandTokens.goldStroke, lineWidth: 2) }
             }
     }
 

@@ -53,7 +53,6 @@ public struct FirstRunModalLayout: Equatable, Sendable {
         public let splitNarrationHeight: Double
         public let minimumNarrationLineHeight: Double
         public let minimumDemoHeight: Double
-        /// Narrowest width the active demo can retain without clipping controls.
         public let minimumDemoWidth: Double
         public let preferredDemoHeight: Double
         public let stackedFooterHeight: Double
@@ -77,6 +76,7 @@ public struct FirstRunModalLayout: Equatable, Sendable {
             self.splitNarrationHeight = max(0, splitNarrationHeight)
             self.minimumNarrationLineHeight = max(0, minimumNarrationLineHeight)
             self.minimumDemoHeight = max(0, minimumDemoHeight)
+            self.minimumDemoWidth = max(0, minimumDemoWidth)
             self.minimumDemoWidth = max(0, minimumDemoWidth)
             self.preferredDemoHeight = max(0, preferredDemoHeight)
             self.stackedFooterHeight = max(0, stackedFooterHeight)
@@ -181,11 +181,15 @@ public struct FirstRunModalLayout: Equatable, Sendable {
         let body = content(input, margins: margins)
         guard body.width >= 480 else { return nil }
         let columnGap: Double = 16
-        let demoWidth = min(
+        guard input.minimumDemoWidth <= 360 else { return nil }
+        let minimumWidth = max(0, input.minimumDemoWidth)
+        let maximumWidth = min(360, body.width - columnGap - 220)
+        let preferredWidth = min(
             360,
             0.52 * (body.width - columnGap),
-            body.width - columnGap - 220
+            maximumWidth
         )
+        let demoWidth = min(maximumWidth, max(minimumWidth, preferredWidth))
         let textWidth = body.width - columnGap - demoWidth
         let slotHeight = input.height - input.inlineFooterHeight - gap.top - gap.bottom
         guard demoWidth >= max(240, input.minimumDemoWidth), textWidth >= 220,
