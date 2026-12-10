@@ -32,9 +32,9 @@ public struct FirstRunDemoMetrics: Equatable, Sendable {
     }
 
     public let minimumHeight: CGFloat
-    /// Narrowest width that can retain whole native controls.
-    public let minimumWidth: CGFloat
     public let preferredHeight: CGFloat
+    /// Narrowest width at which the demo keeps native text and controls unshrunk.
+    public let minimumWidth: CGFloat
     public let fit: Fit
     public let interactive: Bool
 
@@ -101,6 +101,7 @@ public extension UKFirstRunDemoHosting {
 final class UKFirstRunDemoSlot: UIView {
     private let demo: UIView
     private var lastPublication: FirstRunStage?
+    private var lastTraits = ""
     private var interactionAllowed = true
     private let fallbackMetrics = FirstRunDemoMetrics(
         fit: .uniform(design: CGSize(width: 520, height: 300), minScale: 0)
@@ -163,10 +164,12 @@ final class UKFirstRunDemoSlot: UIView {
         let publication = FirstRunStage(
             size: rounded, isSplit: stage.isSplit, reduceMotion: stage.reduceMotion
         )
+        let traits = "\(traitCollection.preferredContentSizeCategory.rawValue)|\(Locale.current.identifier)"
         guard publication.size.width > 0, publication.size.height > 0,
-              publication != lastPublication
+              publication != lastPublication || traits != lastTraits
         else { return }
         lastPublication = publication
+        lastTraits = traits
         updateInteractivity()
 
         if let hosting = demo as? any UKFirstRunDemoHosting {

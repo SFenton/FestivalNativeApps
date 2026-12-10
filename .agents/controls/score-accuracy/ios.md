@@ -3,6 +3,9 @@
 > **What:** the SwiftUI badge implementation and its layout constraints. **Read when:** changing `SongLeaderboardEntryRow` or the accuracy badge. Spec: [spec.md](spec.md); iPad-only lessons: [ipados.md](ipados.md).
 
 - Full combo uses the web's gold italic text and outline, skewed at ordinary text sizes; other scores use white text on the graded tint.
+- The outline is the canonical `BrandUIColors.goldStroke` / `BrandTokens.goldStroke`
+  (`#CFA500`); the italic label remains bright `gold` (`#FFD700`). Both UIKit
+  `UKAccuracyBadgeView` and every SwiftUI full-combo rim use the same stroke token.
 - Ordinary text sizes reserve one fixed column for graded, FC and missing rows: **80pt text / 96pt outer × 24pt**; the missing-accuracy slot is invisible and hidden from accessibility, so equal-digit scores align within 1pt. Accessibility sizes stack values with unconstrained width.
 - Size the badge with an explicit scaled `frame` — **never `padding` inside it** (see iPad layout loop).
 - Full Solo List: `.accessibilityElement(children: .contain)` keeps the badge's `fst.score.accuracy.*` ID beside the row ID. Detail preview rows still inherit `fst.song-detail.preview-row.*`; a separate child ID/focus is pending.

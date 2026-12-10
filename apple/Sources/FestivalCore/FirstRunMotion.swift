@@ -12,6 +12,8 @@ import Foundation
 public enum FirstRunMotion {
     /// Web shell presentation and dismissal duration.
     public static let presentationSeconds: Double = 0.3
+    /// Delay of the second entrance group in a two-part demo.
+    public static let secondGroupSeconds: Double = 0.3
     /// Web shell's opening scale.
     public static let presentationScale: Double = 0.95
     /// Web shell's opening vertical offset, in points.

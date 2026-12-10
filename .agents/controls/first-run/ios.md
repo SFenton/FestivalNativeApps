@@ -172,13 +172,26 @@
   Dynamic Type. `UKFirstRunInstrumentFilterDemo` is also the Suggestions instrument
   lesson. [HIG Onboarding](https://developer.apple.com/design/human-interface-guidelines/onboarding)
   supports learning through interaction; [HIG Tab bars](https://developer.apple.com/design/human-interface-guidelines/tab-bars)
-  and [HIG Toggles](https://developer.apple.com/design/human-interface-guidelines/toggles)
+  and   [HIG Toggles](https://developer.apple.com/design/human-interface-guidelines/toggles)
   supply the native semantics.
-- `UKFirstRunDemoMetrics` publishes `minimumHeight`, `minimumWidth`, `preferredHeight`
-  and `.reflow`/interactive behavior through the one stage API. The modal uses those
-  metrics for split/stack sizing, keeps title-to-description spacing at 10 pt and
-  supplies pixel-rounded stages. Geometry-only re-applies keep demo state, pulse
-  epoch and rotation deadlines; the carousel still pins Back, dots and Next/Done.
+- `UKFirstRunDemoMetrics` publishes non-optional `minimumHeight`, `minimumWidth`,
+  `preferredHeight` and `.reflow`/interactive behavior through the one stage API.
+  The modal uses the active slide's metrics for split/stack sizing and the fitting
+  sheet height, keeps title-to-description spacing at 10 pt and supplies
+  pixel-rounded stages. Geometry-only re-applies keep demo state, pulse epoch and
+  rotation deadlines; the carousel still pins Back, dots and Next/Done.
+- Player History Score History is the canonical `UKBoardScoreHistoryRowView` in a measured
+  prefix of the five relative-date samples. It never crops or shrinks a row: the fit admits
+  the largest whole prefix with 4 pt gaps and 12 pt entrance clearance, and AX uses the
+  complete 32 pt compact specimen when no row fits.
+- Player History Sort uses the same interactive `UKFirstRunSortDemo` as Songs.
+  It recomposes `UKRadioRow` and
+  `UKSortDirectionControl` at the published stage size, keeps selection local, and
+  resets it on remount. A horizontal press that moves more than 12 pt cancels the
+  control, allowing the modal's 50 pt swipe to page. The form never reads or writes
+  `PagePreferences.scoreHistorySort`.
+- The Songs Navigation slide uses a native tab controller with the same sample
+  sections as SwiftUI, but no routes, accessory or exposed actions ([HIG Tab bars](https://developer.apple.com/design/human-interface-guidelines/tab-bars)).
 
 ## Architecture
 
@@ -296,6 +309,9 @@
   (checked via `git log`/`grep` before starting), so there was nothing to reconcile with Lane X.
   `FST_DEBUG_ORIENTATIONS=all` is read only in a Debug build so the slab compact-height
   acceptance journey can rotate; Release and the Info.plist declaration remain unchanged.
+  `FST_DEBUG_FIRST_RUN_DATE=YYYY-MM-DD` fixes the Player History sample anchor at local
+  noon for captures; Release ignores the value, while ordinary presentations freeze one
+  current-date anchor for their complete lifetime.
 
 - **Slot sharing:** the launch What's New sheet claims `FirstRunCenter` slot `whats-new`, so a
   carousel and the changelog never present together ([whats-new](../whats-new/ios.md)).
@@ -452,10 +468,8 @@ unnecessary. The source files are `apple-hig/references/hig/designing-for-iphone
   - Hosted (`FirstRunNativeDemosAccessibilityTests`, the shared SwiftUI of every Apple platform):
     - All 42 catalogue demos are checked, active with motion on and past their entrance. None
       exposes an element through `accessibilityChildren`.
-    - The 10 real-control slides (Sort, Navigation, Filter, View All, Paths, Item Shop button,
-      Player History sort, Select Player, both Suggestions filters) each read as one
-      `AXStaticText` "title. description" with no custom actions. They are read before the dots
-      and Next/Done, with nothing else reachable.
+    - The macOS real-control slides remain decorative, including Player History Sort, and
+      read as one `AXStaticText` with no custom actions.
     - System and app Reduce Motion show the title and description at rest from the first frame;
       with motion allowed they fade in. Reduce Motion also holds the infinite scroll still.
     - Reduce Transparency, Less Transparency, Increase Contrast and More Contrast each remove
@@ -480,6 +494,30 @@ unnecessary. The source files are `apple-hig/references/hig/designing-for-iphone
     never marks its own ancestors (the carousel pager, the slide's AX5 scroll view). Every demo
     that shows a real control uses `firstRunInert()`, never a bare `accessibilityHidden`.
     Hosted macOS tests can't see this leak; only the XCUITest journey does.
+  - **UIKit interactive sort exception.** Player History Sort opts into the modal demo stage's
+    live-control contract. VoiceOver reads the narration, Mode, the optional hint, only the
+    visible mode window, one "Sort Direction, …" copy element, both direction buttons, then
+    Page and Done. The selected row and arrow carry `.selected`; every target is at least
+    44×44 pt and the AX stacked direction keeps complete wrapping text. The score-list demo
+    remains hidden from VoiceOver. HIG Onboarding (consider): "let people safely perform the
+    action"; HIG Accessibility (recommended): 44×44 pt controls and state conveyed beyond
+    colour; HIG VoiceOver (should): "inform VoiceOver of visible content or layout changes."
+
+### Agent decision (Player History FRE, 2026-12-09): teach Sort with native local controls
+
+Question: should the Player History lesson keep the cropped read-only production sheet, show
+a slide-only lookalike, or recompose the production controls for local interaction?
+
+| Option | What you'd see | Guidance (strength) | Web / native precedent | Trade-off |
+|---|---|---|---|---|
+| A | Cropped, inert production sheet | HIG Motion: make motion optional (should) | Existing baseline | Loses selected row and Direction in short stages; cannot teach safely |
+| **B (chosen)** | Flat `UKRadioRow` / `UKSortDirectionControl` specimen with local state | HIG Onboarding: "teach interactively" (consider); Accessibility: recommended 44×44 pt (recommended); VoiceOver: expose meaningful controls (should) | Web `SortControlsDemo`; catalogue-sort R1 | More fit and accessibility states to test |
+| C | First-run-only lookalike | No new native guidance | No canonical native precedent | Duplicates the shared row/direction treatment and can drift |
+
+Chose **B** because web interaction and the canonical native controls agree, while measured
+recomposition satisfies Dynamic Type without scale or clipping. HIG files:
+`onboarding.md`, `accessibility.md`, `layout.md`, `voiceover.md` and `designing-for-iphone-duo.md`.
+Owner may override with `/choose A` or `/choose C`.
   - **Rule:** `firstRunInert()` collapses the preview (`.accessibilityElement(children: .ignore)`)
     before `accessibilityHidden`. On macOS a menu-style `Picker`'s title label escaped
     `accessibilityHidden` alone: the Paths demo read "Instrument", "Difficulty" and "View"
@@ -496,7 +534,7 @@ One shared implementation serves every Apple form factor. Every slide was checke
 |---|---|---|
 | Songs (9) | song-list, sort, navigation, filter, icons, metadata, shop-highlight, new-in-shop, leaving-tomorrow | Already the real Songs UI (batch 7). The text cascade was added; Item Shop rows use the real pulse |
 | Song Info (8) | chart, bar-select, view-all, top-scores, paths, shop-button, new-in-shop, leaving-tomorrow | Real score rows, `PurpleActionLabel`, the Paths sheet's real menus (`SongPathsSelectorRow`) and the real Item Shop action; web cascade |
-| Player History (2) | score-list, sort | Real rows and the real sort sheet |
+| Player History (2) | score-list, sort | Five relative-date canonical rows; the live local-only `UKFirstRunSortDemo` |
 | Statistics (6) | select-profile, drill-down, overview, instrument-breakdown, percentiles, top-songs | Real Select Player button, section header and percentile table; the stat grids already use the page's cards |
 | Suggestions (4) | category-card, global-filter, instrument-filter, infinite-scroll | Real filter sheet; the infinite scroll is ported |
 | Leaderboards (3) | overview, experimental-metrics, your-rank | Web cascade (80 ms rows) |
@@ -609,8 +647,8 @@ rotation on the web either.
 | `songinfo-shop-button` | `FirstRunSongInfoShopPillDemo(tone: .shop)` | Song header card with the real Song Details Item Shop action (`SongDetailShopActionStyle`: breathing bag, or the titled `festivalCardCapsule` on a vertical section bar — a demo replica is a custom control, so never shipping glass (surface-materials `apple-glass-consumers`)); green |
 | `songinfo-new-in-shop` | `FirstRunSongInfoShopPillDemo(tone: .new)` | Same, gold |
 | `songinfo-leaving-tomorrow` | `FirstRunSongInfoShopPillDemo(tone: .leaving)` | Same, red |
-| `playerhistory-score-list` | `FirstRunPlayerHistoryScoreListDemo` | Real `ScoreHistoryListRow`s, personal best highlighted |
-| `playerhistory-sort` | `FirstRunPlayerHistorySortDemo` | The real `PlayerHistorySortSheet` in a sheet preview |
+| `playerhistory-score-list` | `FirstRunPlayerHistoryScoreListDemo` | macOS keeps its real `ScoreHistoryListRow`s; UIKit uses `UKFirstRunScoreListDemo` with the same five-entry pool |
+| `playerhistory-sort` | `FirstRunPlayerHistorySortDemo` | macOS keeps the sheet preview; UIKit uses the live, local-only `UKFirstRunSortDemo` |
 | `statistics-select-profile` | `FirstRunStatsSelectProfileDemo` | Player card with the real Profile `ProfileIdentityButton` (Select Player), pulsing |
 | `statistics-drill-down` | `FirstRunStatsDrillDownDemo` | 2-col stat grid; drillable cards pulse |
 | `statistics-overview` | `FirstRunStatsOverviewDemo` | 2-col global summary stat grid |
@@ -637,9 +675,8 @@ rotation on the web either.
 
 Simplified vs. the web on every demo: song-using demos show catalogue songs and their art, but
 ranks, scores and percentiles are static demo numbers rather than the player's session data
-(matching the web's own first-run pools). Existing demos remain inert; the stage API is ready
-for the nine follow-up demo agents to opt individual demos into accessible interaction and
-recomposed native sizing.
+(matching the web's own first-run pools). Player History Sort is the first UIKit demo opt-in to accessible interaction and native
+recomposition; other offered demos remain inert until their own control's design record opts in.
 
 ## Known gaps / follow-ups
 

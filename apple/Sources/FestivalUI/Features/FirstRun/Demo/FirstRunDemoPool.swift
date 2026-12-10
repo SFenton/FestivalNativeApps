@@ -180,6 +180,59 @@ enum FirstRunDemoPool {
         "2026-09-12T12:00:00Z", "2026-09-05T12:00:00Z", "2026-08-22T12:00:00Z", "2026-08-08T12:00:00Z",
     ]
 
+    /// Five fixed Score History samples relative to one local-noon anchor.
+    ///
+    /// - Parameters:
+    ///   - now: Date anchoring the relative examples.
+    ///   - calendar: Calendar and time zone used for local day offsets.
+    /// - Returns: Newest-first Score History entries, without service or profile data.
+    static func scoreHistoryDemo(now: Date, calendar: Calendar) -> [ScoreHistoryEntry] {
+        let noon = calendar.date(
+            bySettingHour: 12, minute: 0, second: 0, of: now
+        ) ?? now
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime]
+        formatter.timeZone = calendar.timeZone
+        let samples: [(days: Int, score: Int, accuracy: Int, fullCombo: Bool)] = [
+            (0, 486_500, 1_000_000, true),
+            (7, 412_300, 990_000, false),
+            (21, 347_100, 970_000, false),
+            (35, 289_600, 950_000, false),
+            (56, 218_400, 880_000, false),
+        ]
+        return samples.enumerated().map { index, sample in
+            let date = calendar.date(byAdding: .day, value: -sample.days, to: noon) ?? noon
+            return ScoreHistoryEntry(
+                songId: "first-run-demo", instrument: Instrument.lead.rawValue,
+                newScore: sample.score, newRank: index + 1,
+                accuracy: Double(sample.accuracy),
+                isFullCombo: sample.fullCombo, stars: sample.fullCombo ? 6 : 5,
+                changedAt: formatter.string(from: date)
+            )
+        }
+    }
+
+    /// The frozen anchor used by a Player History guide presentation.
+    static func scoreHistoryDemoAnchor(
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        now: Date = Date(), calendar: Calendar = .current
+    ) -> Date {
+        #if DEBUG
+        if let value = environment["FST_DEBUG_FIRST_RUN_DATE"] {
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.calendar = calendar
+            formatter.timeZone = calendar.timeZone
+            formatter.dateFormat = "yyyy-MM-dd"
+            if let date = formatter.date(from: value),
+               let noon = calendar.date(bySettingHour: 12, minute: 0, second: 0, of: date) {
+                return noon
+            }
+        }
+        #endif
+        return now
+    }
+
     // MARK: Percentiles
 
     /// One percentile bucket row, matching the web's `PercentileDemo`.

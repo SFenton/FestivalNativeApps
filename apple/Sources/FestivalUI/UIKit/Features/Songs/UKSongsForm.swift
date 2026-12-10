@@ -377,9 +377,18 @@ final class UKRadioRow: UIControl {
     }
 
     private let check = UIImageView(image: UIImage(systemName: "checkmark"))
+    private let reservesCheckWidth: Bool
+    private let commitSlop: CGFloat
     private var touchOrigin: CGPoint?
 
-    init(title: String, subtitle: String?, identifier: String, density: Density = .form) {
+    init(
+        title: String, subtitle: String?, identifier: String,
+        density: Density = .form, horizontalInset: CGFloat = 0,
+        reservesCheckWidth: Bool = false,
+        commitSlop: CGFloat = CGFloat(FirstRunDemoPress.commitSlop)
+    ) {
+        self.reservesCheckWidth = reservesCheckWidth
+        self.commitSlop = commitSlop
         super.init(frame: .zero)
         let label = UKLabel(title)
         let texts = UIStackView(arrangedSubviews: [label])
@@ -392,7 +401,8 @@ final class UKRadioRow: UIControl {
         check.tintColor = BrandUIColors.accentBlue
         check.setContentHuggingPriority(.required, for: .horizontal)
         check.setContentCompressionResistancePriority(.required, for: .horizontal)
-        check.isHidden = true
+        check.isHidden = !reservesCheckWidth
+        check.alpha = 0
         check.isUserInteractionEnabled = false
         let row = UIStackView(arrangedSubviews: [texts, check])
         row.spacing = 12
@@ -402,7 +412,8 @@ final class UKRadioRow: UIControl {
         addSubview(row)
         let padding: CGFloat = density == .compact ? 0 : UKGroupSectionView.formTextPadding
         NSLayoutConstraint.activate([
-            row.leadingAnchor.constraint(equalTo: leadingAnchor), row.trailingAnchor.constraint(equalTo: trailingAnchor),
+            row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: horizontalInset),
+            row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -horizontalInset),
             row.topAnchor.constraint(equalTo: topAnchor, constant: padding),
             row.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -padding),
         ])
@@ -428,21 +439,40 @@ final class UKRadioRow: UIControl {
     }
 
     override func continueTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
-        guard let touchOrigin,
-              hypot(
-                  touch.location(in: self).x - touchOrigin.x,
-                  touch.location(in: self).y - touchOrigin.y
-              ) <= 12 else { return false }
+        guard let touchOrigin else {
+            return super.continueTracking(touch, with: event)
+        }
+        let point = touch.location(in: self)
+        guard FirstRunDemoPress.commits(
+            horizontal: Double(point.x - touchOrigin.x),
+            vertical: Double(point.y - touchOrigin.y),
+            slop: Double(commitSlop)
+        ) else {
+            isHighlighted = false
+            cancelTracking(with: event)
+            return false
+        }
         return super.continueTracking(touch, with: event)
     }
 
     private func updateAppearance() {
-        check.isHidden = !isSelected
+        check.isHidden = !isSelected && !reservesCheckWidth
+        check.alpha = isSelected ? 1 : 0
         var traits: UIAccessibilityTraits = .button
         if isSelected { traits.insert(.selected) }
         if !isEnabled { traits.insert(.notEnabled) }
         accessibilityTraits = traits
         alpha = isHighlighted ? 0.6 : 1
+    }
+
+    override func endTracking(_ touch: UITouch?, with event: UIEvent?) {
+        touchOrigin = nil
+        super.endTracking(touch, with: event)
+    }
+
+    override func cancelTracking(with event: UIEvent?) {
+        touchOrigin = nil
+        super.cancelTracking(with: event)
     }
 }
 
@@ -460,7 +490,24 @@ private func ukMinimumTarget(_ rect: CGRect) -> CGRect {
 
 /// A direction segment whose 36 pt capsule keeps a 44 pt hit and accessibility frame.
 private final class UKSortDirectionButton: UIButton {
+    private let commitSlop: CGFloat
     private var touchOrigin: CGPoint?
+
+    init(
+        configuration: UIButton.Configuration,
+        primaryAction: UIAction?,
+        commitSlop: CGFloat = CGFloat(FirstRunDemoPress.commitSlop)
+    ) {
+        self.commitSlop = commitSlop
+        super.init(frame: .zero)
+        self.configuration = configuration
+        if let primaryAction {
+            addAction(primaryAction, for: .primaryActionTriggered)
+        }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
         ukMinimumTarget(bounds).contains(point)
@@ -477,12 +524,30 @@ private final class UKSortDirectionButton: UIButton {
     }
 
     override func continueTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
-        guard let touchOrigin,
-              hypot(
-                  touch.location(in: self).x - touchOrigin.x,
-                  touch.location(in: self).y - touchOrigin.y
-              ) <= 12 else { return false }
+        guard let touchOrigin else {
+            return super.continueTracking(touch, with: event)
+        }
+        let point = touch.location(in: self)
+        guard FirstRunDemoPress.commits(
+            horizontal: Double(point.x - touchOrigin.x),
+            vertical: Double(point.y - touchOrigin.y),
+            slop: Double(commitSlop)
+        ) else {
+            isHighlighted = false
+            cancelTracking(with: event)
+            return false
+        }
         return super.continueTracking(touch, with: event)
+    }
+
+    override func endTracking(_ touch: UITouch?, with event: UIEvent?) {
+        touchOrigin = nil
+        super.endTracking(touch, with: event)
+    }
+
+    override func cancelTracking(with event: UIEvent?) {
+        touchOrigin = nil
+        super.cancelTracking(with: event)
     }
 }
 
@@ -502,7 +567,10 @@ final class UKSortDirectionControl: UIView {
     private let detail = UKLabel(style: .footnote)
     private let copy = UIStackView()
     private let pill = UKSortDirectionPill()
+    private let row = UIStackView()
     private let thumb = UIView()
+    private let stacksWhenNarrow: Bool
+    private var detailHeight: NSLayoutConstraint?
     private let selectionFeedback = UISelectionFeedbackGenerator()
     private var choices: [(ascending: Bool, button: UIButton, arrow: UIImageView)] = []
     private let ascendingDetail: String
@@ -518,15 +586,23 @@ final class UKSortDirectionControl: UIView {
     }
     var onChange: ((Bool) -> Void)?
 
+    /// The demo's explicit VoiceOver order for the direction copy and controls.
+    var firstRunAccessibilityElements: [Any] {
+        [copy] + choices.map(\.button)
+    }
+
     init(
         ascending: Bool, identifier: String, heading: String? = nil,
         ascendingDetail: String = "A–Z, low to high",
-        descendingDetail: String = "Z–A, high to low"
+        descendingDetail: String = "Z–A, high to low",
+        stacksWhenNarrow: Bool = false,
+        commitSlop: CGFloat = CGFloat(FirstRunDemoPress.commitSlop)
     ) {
         self.ascending = ascending
         self.heading = heading
         self.ascendingDetail = ascendingDetail
         self.descendingDetail = descendingDetail
+        self.stacksWhenNarrow = stacksWhenNarrow
         super.init(frame: .zero)
         title.isAccessibilityElement = false
         detail.isAccessibilityElement = false
@@ -536,9 +612,18 @@ final class UKSortDirectionControl: UIView {
         copy.addArrangedSubview(detail)
         copy.axis = .vertical
         copy.spacing = 2
+        if heading != nil {
+            copy.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            detail.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        }
         copy.isAccessibilityElement = true
-        copy.accessibilityTraits = .staticText
+        copy.accessibilityTraits = heading == nil ? .staticText : [.staticText, .header]
         copy.accessibilityIdentifier = "\(identifier).copy"
+        detail.numberOfLines = 0
+        let detailHeight = detail.heightAnchor.constraint(greaterThanOrEqualToConstant: 0)
+        detailHeight.isActive = true
+        self.detailHeight = detailHeight
         pill.spacing = 4
         pill.isLayoutMarginsRelativeArrangement = true
         pill.layoutMargins = UIEdgeInsets(top: 3, left: 3, bottom: 3, right: 3)
@@ -555,7 +640,9 @@ final class UKSortDirectionControl: UIView {
         for up in [true, false] {
             var configuration = UIButton.Configuration.plain()
             configuration.cornerStyle = .capsule
-            let button = UKSortDirectionButton(configuration: configuration, primaryAction: UIAction { [weak self] _ in
+            let button = UKSortDirectionButton(
+                configuration: configuration,
+                primaryAction: UIAction { [weak self] _ in
                 guard let self, self.ascending != up else { return }
                 self.userInitiatedChange = true
                 self.ascending = up
@@ -563,7 +650,7 @@ final class UKSortDirectionControl: UIView {
                     guard let self else { return }
                     self.onChange?(up)
                 }
-            })
+            }, commitSlop: commitSlop)
             button.addAction(UIAction { [weak self] _ in
                 self?.selectionFeedback.prepare()
             }, for: .touchDown)
@@ -583,7 +670,8 @@ final class UKSortDirectionControl: UIView {
             choices.append((up, button, arrow))
             pill.addArrangedSubview(button)
         }
-        let row = UIStackView(arrangedSubviews: [copy, pill])
+        row.addArrangedSubview(copy)
+        row.addArrangedSubview(pill)
         // Match the reference's 8 pt spacer and the 12 pt spacing on either side.
         row.spacing = 12 + 8 + 12
         row.alignment = .center
@@ -595,10 +683,11 @@ final class UKSortDirectionControl: UIView {
             row.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -11),
         ])
         accessibilityIdentifier = identifier
-        accessibilityLabel = "Sort Direction"
+        accessibilityLabel = heading == nil ? "Sort Direction" : nil
         accessibilityContainerType = .semanticGroup
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (control: UKSortDirectionControl, _) in
             control.updateArrowFonts()
+            control.updateStacking()
         }
         updateArrowFonts()
         apply(animated: false, userInitiated: false)
@@ -609,6 +698,7 @@ final class UKSortDirectionControl: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        updateStacking()
         pill.layoutIfNeeded()
         guard let ascending = choices.first(where: { $0.ascending })?.button,
               let descending = choices.first(where: { !$0.ascending })?.button else { return }
@@ -617,6 +707,68 @@ final class UKSortDirectionControl: UIView {
                                     from: self.ascending ? ascending : descending)
         placeThumb(at: base)
         thumb.transform = CGAffineTransform(translationX: selected.minX - base.minX, y: 0)
+    }
+
+    override func didMoveToSuperview() {
+        super.didMoveToSuperview()
+        updateStacking()
+    }
+
+    private func updateStacking() {
+        guard stacksWhenNarrow else { return }
+        let previousAxis = row.axis
+        let pillWidth: CGFloat = 98
+        let horizontalCopyWidth = max(0, bounds.width - 32 - pillWidth)
+        let captions: [String] = [ascendingDetail, descendingDetail]
+        let captionNeedsStack = heading != nil
+            && horizontalCopyWidth > 0
+            && detail.font.map { font in
+                let height = maxCaptionHeight(
+                    captions, width: horizontalCopyWidth, font: font
+                )
+                return height > font.lineHeight * 2
+            } == true
+        let stacks = UKFont.isAccessibilitySize(traitCollection)
+            || horizontalCopyWidth < 120
+            || captionNeedsStack
+        row.axis = stacks ? .vertical : .horizontal
+        row.alignment = stacks ? .fill : .center
+        row.spacing = stacks ? 8 : 32
+        if heading != nil {
+            let copyWidth = stacks ? bounds.width : horizontalCopyWidth
+            if copyWidth > 0, let font = detail.font {
+                let attributes: [NSAttributedString.Key: Any] = [.font: font]
+                let size = CGSize(width: copyWidth, height: .greatestFiniteMagnitude)
+                let ascending = (ascendingDetail as NSString).boundingRect(
+                    with: size, options: [.usesLineFragmentOrigin, .usesFontLeading],
+                    attributes: attributes, context: nil
+                )
+                let descending = (descendingDetail as NSString).boundingRect(
+                    with: size, options: [.usesLineFragmentOrigin, .usesFontLeading],
+                    attributes: attributes, context: nil
+                )
+                detailHeight?.constant = ceil(max(ascending.height, descending.height))
+            }
+        }
+        if row.axis != previousAxis {
+            invalidateIntrinsicContentSize()
+            superview?.setNeedsLayout()
+            row.setNeedsLayout()
+            row.layoutIfNeeded()
+        }
+    }
+
+    private func maxCaptionHeight(
+        _ captions: [String], width: CGFloat, font: UIFont
+    ) -> CGFloat {
+        let attributes: [NSAttributedString.Key: Any] = [.font: font]
+        let size = CGSize(width: width, height: .greatestFiniteMagnitude)
+        return captions.map {
+            ($0 as NSString).boundingRect(
+                with: size, options: [.usesLineFragmentOrigin, .usesFontLeading],
+                attributes: attributes, context: nil
+            ).height
+        }.max() ?? 0
     }
 
     /// Sizes the untransformed thumb over the ascending segment. Uses `bounds`/`center`
@@ -641,7 +793,7 @@ final class UKSortDirectionControl: UIView {
         let directionDetail = ascending ? ascendingDetail : descendingDetail
         let updateTitle = {
             self.title.attributedText = NSAttributedString(
-                string: directionTitle, attributes: [.paragraphStyle: paragraph]
+                string: self.heading ?? directionTitle, attributes: [.paragraphStyle: paragraph]
             )
         }
         let updateDetail = {
@@ -658,10 +810,10 @@ final class UKSortDirectionControl: UIView {
             updateTitle()
             updateDetail()
         }
-        copy.accessibilityLabel = if let heading {
-            "\(heading), \(directionDetail)"
+        if let heading {
+            copy.accessibilityLabel = "\(heading), \(directionDetail)"
         } else {
-            "\(directionTitle), \(directionDetail)"
+            copy.accessibilityLabel = "\(directionTitle), \(directionDetail)"
         }
         for (up, button, arrow) in choices {
             let selected = ascending == up

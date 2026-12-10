@@ -227,7 +227,7 @@ struct SongLeaderboardEntryRow: View {
             .background(fill, in: shape)
             .overlay {
                 if fullCombo {
-                    shape.stroke(BrandTokens.gold, lineWidth: 2)
+                    shape.stroke(BrandTokens.goldStroke, lineWidth: 2)
                 }
             }
             .accessibilityLabel(spoken)

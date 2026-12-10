@@ -1,7 +1,7 @@
 # First-run experiences — iPadOS notes
 
-> **What:** the UIKit Songs guide in portrait and landscape. Behavior: [spec.md](spec.md);
-> shared Apple implementation: [ios.md](ios.md).
+> **What:** the UIKit first-run guide in portrait and landscape. Behavior:
+> [spec.md](spec.md); shared Apple implementation: [ios.md](ios.md).
 
 ## Rules
 
@@ -20,11 +20,18 @@
 5. HIG [Layout](https://developer.apple.com/design/human-interface-guidelines/layout) and
    [Typography](https://developer.apple.com/design/human-interface-guidelines/typography)
    favor whole content and adaptable text over a cropped or shrunken miniature.
+6. Player History Score History uses the same measured whole-row prefix and 4 pt
+   gaps as iPhone. At ordinary iPad text, Sort's full composition is available;
+   larger text remeasures the shared `UKFirstRunSortDemo`.
+7. The active slide's measured preferred composition can grow the regular sheet.
+   Closing or reflowing the guide never writes the page's saved Score History sort.
 
 ## Evidence
 
 - Portrait and landscape evidence captures settle all nine Songs slides with the loopback
   catalogue/profile fixture and the guide still override.
-- The shared iPhone/iPad UIKit unit suites pin local-only demo state, no service reads,
-  measured metrics and test identifiers; the iOS-family accessibility journey checks the
-  interactive control order and audit at the largest text.
+- The shared iPhone/iPad UIKit unit suites pin local-only demo state, no service
+  reads, measured metrics and test identifiers; the iOS-family accessibility
+  journey checks interactive order and audit at the largest text. Player
+  History's dedicated suite also verifies sheet height, whole-row count and the
+  saved production sort remains unchanged.
