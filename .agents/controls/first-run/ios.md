@@ -28,7 +28,8 @@
   the guide's pulse is the only tone, so the row has no bag, clock, duration, pills,
   chevron or link. A ring surrounds a named song only when the already-loaded Shop
   snapshot matches the catalogue publication and supports that exact tone; missing data
-  uses static redacted rings, and highlighting-off uses plain redacted rows (the
+  uses static redacted rings, every slot in the slide's own tone (green, gold or red;
+  cross ruling 11), and highlighting-off uses plain redacted rows (the
   Highlights replay instead shows the preference-status card). One live bind owns the
   pulse epoch across reflow and resume. `UKRowPulseBorderView.configure(color:)` keeps
   the canonical outset geometry and a two-second CSS ease-in-out cycle; production

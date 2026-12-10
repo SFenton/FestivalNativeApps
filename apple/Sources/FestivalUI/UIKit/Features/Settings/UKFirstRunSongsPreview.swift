@@ -633,8 +633,9 @@ final class UKFirstRunSongsPreview: UIView, UKFirstRunDemoHosting {
             return shopSamples[index].phase
         }
         if dataState == .preference { return .plain }
+        // CROSS_RULINGS 11: redacted slots hold static rings in the slide's own tone.
         if kind.isSongShopLesson {
-            return FirstRunShopRowPhase.phase(at: index, highlight: kind.highlight)
+            return kind.highlight.map(FirstRunShopRowPhase.highlighted) ?? .inShop
         }
         return .plain
     }

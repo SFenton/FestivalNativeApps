@@ -453,6 +453,12 @@ struct FirstRunShopUIKitDemoTests {
         #expect(newDemo.firstRunDemoEntranceItems.first?.delay == 0)
         #expect(newDemo.firstRunDemoEntranceItems.dropFirst().first?.delay == 0.08)
         _ = try identified("fst.first-run.demo.shop-new-items.ring.0", in: newDemo)
+        let newRings = descendants(in: newDemo).filter {
+            ($0.accessibilityIdentifier ?? "").hasPrefix("fst.first-run.demo.shop-new-items.ring.")
+                && !$0.isHidden
+        }
+        #expect(newRings.count > 1)
+        #expect(newRings.allSatisfy { $0.accessibilityValue == "New" })
         #expect(descendants(in: newDemo).first {
             $0.accessibilityIdentifier == "fst.first-run.demo.shop-new-items.caption"
         }?.isHidden == true)
