@@ -290,16 +290,24 @@ final class UKScoreHistoryChartView: UIView {
         let titles: Titles
         let tickLevel: TickLevel
         let selectionStyle: SelectionStyle
+        let legendHeight: CGFloat
+        let detailHeight: CGFloat
+        let minimumHeight: CGFloat
 
         init(
             plotHeight: CGFloat, visibleCount: Int, titles: Titles,
-            tickLevel: TickLevel, selectionStyle: SelectionStyle
+            tickLevel: TickLevel, selectionStyle: SelectionStyle,
+            legendHeight: CGFloat = 0, detailHeight: CGFloat = 0,
+            minimumHeight: CGFloat = 0
         ) {
             self.plotHeight = plotHeight
             self.visibleCount = max(1, visibleCount)
             self.titles = titles
             self.tickLevel = tickLevel
             self.selectionStyle = selectionStyle
+            self.legendHeight = max(0, legendHeight)
+            self.detailHeight = max(0, detailHeight)
+            self.minimumHeight = max(0, minimumHeight)
         }
     }
 
@@ -431,7 +439,7 @@ final class UKScoreHistoryChartView: UIView {
     /// Measures a guide plot from the real tick, date and legend fonts.
     static func demoLayout(
         rows: [ScoreHistoryEntry], size: CGSize, traits: UITraitCollection,
-        reservedBelow: CGFloat = 0
+        includesDetail: Bool = false
     ) -> DemoLayout {
         let axisFont = UKHistoryChartViewport.axisFont(for: traits)
         let dates = rows.map { SongScoreHistoryChartMath.dateLabel($0) }
@@ -459,13 +467,34 @@ final class UKScoreHistoryChartView: UIView {
             ? ceil(UIFont.preferredFont(forTextStyle: .caption1, compatibleWith: traits).lineHeight + 4)
             : 0
         let sample = Array(rows.suffix(visibleCount))
-        let legendLines = sample.contains(where: { !SongScoreHistoryModel.isGold($0) }) && sample.contains(where: SongScoreHistoryModel.isGold) ? 2 : 1
-        let legendHeight = CGFloat(legendLines) * ceil(
-            UIFont.preferredFont(forTextStyle: .subheadline, compatibleWith: traits).lineHeight
-        ) + CGFloat(max(0, legendLines - 1) * 6)
+        let points = sample.enumerated().map { index, entry in
+            UKScoreHistoryPlotView.Point(
+                id: index, label: SongScoreHistoryChartMath.dateLabel(entry),
+                score: Double(entry.newScore),
+                accuracy: SongScoreHistoryModel.accuracyPercent(entry),
+                gold: SongScoreHistoryModel.isGold(entry)
+            )
+        }
+        let legend = Self.makeLegend(points: points, isDemo: true, traits: traits)
+        let legendHeight = UKSelfSizing.fittingHeight(of: legend, width: chartWidth)
+        let detailHeight = includesDetail
+            ? sample.map {
+                UKSelfSizing.fittingHeight(
+                    of: UKScoreHistoryRowView(
+                        entry: $0, isBest: false, seasonColumn: false, currentSeason: nil,
+                        grouped: false, scoreTemplate: nil, traits: traits
+                    ),
+                    width: chartWidth
+                )
+            }.max() ?? 0
+            : 0
+        let minimumPlotHeight = axisFont.lineHeight * 2 + 12 + 18
+        let headingChrome = titles == .heading ? headingHeight + 10 : 0
+        let detailChrome = includesDetail ? detailHeight + 10 : 0
+        let chrome = 28 + headingChrome + 10 + legendHeight + detailChrome
         let plotHeight = max(
-            axisFont.lineHeight * 2 + 12 + 18,
-            size.height - 28 - headingHeight - 20 - legendHeight - reservedBelow
+            minimumPlotHeight,
+            size.height - chrome
         )
         let tickLevel: DemoLayout.TickLevel
         let tickRoom = max(0, plotHeight - axisFont.lineHeight - 4)
@@ -474,7 +503,9 @@ final class UKScoreHistoryChartView: UIView {
         else { tickLevel = .endpoints }
         return DemoLayout(
             plotHeight: plotHeight, visibleCount: visibleCount, titles: titles,
-            tickLevel: tickLevel, selectionStyle: .stroke
+            tickLevel: tickLevel, selectionStyle: .stroke,
+            legendHeight: legendHeight, detailHeight: detailHeight,
+            minimumHeight: chrome + minimumPlotHeight
         )
     }
 
@@ -557,7 +588,9 @@ final class UKScoreHistoryChartView: UIView {
 
     // MARK: Legend
 
-    private func swatch(color: UIColor?, gradient: [UIColor]?, title: String) -> UIView {
+    private static func swatch(
+        color: UIColor?, gradient: [UIColor]?, title: String
+    ) -> UIView {
         let box = UIView()
         box.layer.cornerRadius = 2
         box.clipsToBounds = true
@@ -581,74 +614,118 @@ final class UKScoreHistoryChartView: UIView {
     }
 
     private func legend() -> UIView {
-        let hasGraded = points.contains { !$0.gold }
-        let hasGold = points.contains(where: \.gold)
-        var items: [UIView] = []
-        if hasGraded {
-            items.append(swatch(color: nil, gradient: [UKScoreHistoryPlotView.accuracyColor(0), UKScoreHistoryPlotView.accuracyColor(100)], title: "Accuracy"))
-        }
-        if hasGold { items.append(swatch(color: BrandUIColors.gold, gradient: nil, title: "Accuracy (FC)")) }
-        let line = UIView()
-        line.translatesAutoresizingMaskIntoConstraints = false
-        let bar = UIView()
-        bar.backgroundColor = UKScoreHistoryPlotView.lineColor
-        let dot = UIView()
-        dot.backgroundColor = UKScoreHistoryPlotView.lineColor
-        dot.layer.cornerRadius = 3
-        for view in [bar, dot] { view.translatesAutoresizingMaskIntoConstraints = false; line.addSubview(view) }
-        NSLayoutConstraint.activate([
-            line.widthAnchor.constraint(equalToConstant: 24), line.heightAnchor.constraint(equalToConstant: 12),
-            bar.leadingAnchor.constraint(equalTo: line.leadingAnchor), bar.widthAnchor.constraint(equalToConstant: 18),
-            bar.heightAnchor.constraint(equalToConstant: 2), bar.centerYAnchor.constraint(equalTo: line.centerYAnchor),
-            dot.widthAnchor.constraint(equalToConstant: 6), dot.heightAnchor.constraint(equalToConstant: 6),
-            dot.centerYAnchor.constraint(equalTo: line.centerYAnchor), dot.leadingAnchor.constraint(equalTo: line.leadingAnchor, constant: 18),
-        ])
-        let score = UIStackView(arrangedSubviews: [line, UKLabel("Score", style: .subheadline, lines: 1)])
-        score.spacing = 6
-        score.alignment = .center
-        items.append(score)
-        let row: UIStackView
-        if configuration.isDemo, items.count == 3 {
-            let first = UIStackView(arrangedSubviews: Array(items.prefix(2)))
-            first.spacing = 16
-            first.alignment = .center
-            row = UIStackView(arrangedSubviews: [first, items[2]])
-            row.axis = .vertical
-        } else {
-            row = UIStackView(arrangedSubviews: items)
-        }
-        func fit(_ row: UIStackView) {
-            let stacked = row.traitCollection.preferredContentSizeCategory.isAccessibilityCategory
-            func fitLabels(in view: UIView) {
-                if let label = view as? UILabel {
-                    let wraps = stacked || configuration.isDemo
-                    label.numberOfLines = wraps ? 0 : 1
-                    label.lineBreakMode = wraps ? .byWordWrapping : .byTruncatingTail
-                }
-                for child in view.subviews { fitLabels(in: child) }
+        Self.makeLegend(points: points, isDemo: configuration.isDemo, traits: traitCollection)
+    }
+
+    private static func makeLegend(
+        points: [UKScoreHistoryPlotView.Point], isDemo: Bool,
+        traits: UITraitCollection
+    ) -> UIView {
+        var holder: UIView!
+        traits.performAsCurrent {
+            let hasGraded = points.contains { !$0.gold }
+            let hasGold = points.contains(where: \.gold)
+            var items: [UIView] = []
+            if hasGraded {
+                items.append(swatch(
+                    color: nil,
+                    gradient: [
+                        UKScoreHistoryPlotView.accuracyColor(0),
+                        UKScoreHistoryPlotView.accuracyColor(100),
+                    ],
+                    title: "Accuracy"
+                ))
             }
-            fitLabels(in: row)
-            if configuration.isDemo, items.count == 3 {
+            if hasGold {
+                items.append(swatch(
+                    color: BrandUIColors.gold, gradient: nil, title: "Accuracy (FC)"
+                ))
+            }
+            let line = UIView()
+            line.translatesAutoresizingMaskIntoConstraints = false
+            let bar = UIView()
+            bar.backgroundColor = UKScoreHistoryPlotView.lineColor
+            let dot = UIView()
+            dot.backgroundColor = UKScoreHistoryPlotView.lineColor
+            dot.layer.cornerRadius = 3
+            for view in [bar, dot] {
+                view.translatesAutoresizingMaskIntoConstraints = false
+                line.addSubview(view)
+            }
+            NSLayoutConstraint.activate([
+                line.widthAnchor.constraint(equalToConstant: 24),
+                line.heightAnchor.constraint(equalToConstant: 12),
+                bar.leadingAnchor.constraint(equalTo: line.leadingAnchor),
+                bar.widthAnchor.constraint(equalToConstant: 18),
+                bar.heightAnchor.constraint(equalToConstant: 2),
+                bar.centerYAnchor.constraint(equalTo: line.centerYAnchor),
+                dot.widthAnchor.constraint(equalToConstant: 6),
+                dot.heightAnchor.constraint(equalToConstant: 6),
+                dot.centerYAnchor.constraint(equalTo: line.centerYAnchor),
+                dot.leadingAnchor.constraint(
+                    equalTo: line.leadingAnchor, constant: 18
+                ),
+            ])
+            let score = UIStackView(arrangedSubviews: [
+                line, UKLabel("Score", style: .subheadline, lines: 1),
+            ])
+            score.spacing = 6
+            score.alignment = .center
+            items.append(score)
+            let row: UIStackView
+            if isDemo, items.count == 3 {
+                let first = UIStackView(arrangedSubviews: Array(items.prefix(2)))
+                first.spacing = 16
+                first.alignment = .center
+                row = UIStackView(arrangedSubviews: [first, items[2]])
                 row.axis = .vertical
             } else {
-                row.axis = stacked ? .vertical : .horizontal
+                row = UIStackView(arrangedSubviews: items)
             }
-            row.spacing = stacked ? 6 : 16
-            row.alignment = stacked ? .fill : .center
+            func fit(_ row: UIStackView, traits: UITraitCollection) {
+                let stacked = traits.preferredContentSizeCategory.isAccessibilityCategory
+                func fitLabels(in view: UIView) {
+                    if let label = view as? UILabel {
+                        let wraps = stacked || isDemo
+                        label.numberOfLines = wraps ? 0 : 1
+                        label.lineBreakMode = wraps ? .byWordWrapping : .byTruncatingTail
+                    }
+                    for child in view.subviews { fitLabels(in: child) }
+                }
+                fitLabels(in: row)
+                if isDemo, items.count == 3 {
+                    row.axis = .vertical
+                } else {
+                    row.axis = stacked ? .vertical : .horizontal
+                }
+                row.spacing = stacked ? 6 : 16
+                row.alignment = stacked ? .fill : .center
+            }
+            fit(row, traits: traits)
+            row.registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) {
+                (row: UIStackView, _) in
+                fit(row, traits: row.traitCollection)
+            }
+            row.translatesAutoresizingMaskIntoConstraints = false
+            holder = UIView()
+            holder.addSubview(row)
+            var constraints = [
+                row.centerXAnchor.constraint(equalTo: holder.centerXAnchor),
+                row.topAnchor.constraint(equalTo: holder.topAnchor),
+                row.bottomAnchor.constraint(equalTo: holder.bottomAnchor),
+                row.leadingAnchor.constraint(greaterThanOrEqualTo: holder.leadingAnchor),
+            ]
+            if isDemo {
+                constraints.append(
+                    row.trailingAnchor.constraint(lessThanOrEqualTo: holder.trailingAnchor)
+                )
+            }
+            NSLayoutConstraint.activate(constraints)
+            // Static text, not a control (the audit judged it an 18 pt interactive element otherwise).
+            holder.isAccessibilityElement = true
+            holder.accessibilityLabel = "Legend: bars show accuracy, the line shows score"
+            holder.accessibilityTraits = .staticText
         }
-        fit(row)
-        row.registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (row: UIStackView, _) in fit(row) }
-        row.translatesAutoresizingMaskIntoConstraints = false
-        let holder = UIView()
-        holder.addSubview(row)
-        NSLayoutConstraint.activate([
-            row.centerXAnchor.constraint(equalTo: holder.centerXAnchor), row.topAnchor.constraint(equalTo: holder.topAnchor),
-            row.bottomAnchor.constraint(equalTo: holder.bottomAnchor), row.leadingAnchor.constraint(greaterThanOrEqualTo: holder.leadingAnchor),
-        ])
-        // Static text, not a control (the audit judged it an 18 pt interactive element otherwise).
-        holder.isAccessibilityElement = true
-        holder.accessibilityLabel = "Legend: bars show accuracy, the line shows score"
-        holder.accessibilityTraits = .staticText
         return holder
     }
 

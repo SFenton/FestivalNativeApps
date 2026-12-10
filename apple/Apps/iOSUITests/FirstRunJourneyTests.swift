@@ -2575,6 +2575,13 @@ final class FirstRunJourneyTests: XCTestCase {
         }
         let bars = all.filter { $0.node.elementType == .navigationBar }.map(\.path)
         let slidePath = all.first { $0.node.label == slide.label }?.path
+        let guideControlIDs: Set<String> = [
+            "fst.first-run.back", "fst.first-run.close", "fst.first-run.dots",
+            "fst.first-run.next", "fst.first-run.done",
+        ]
+        let guideControlRoots = all.filter {
+            guideControlIDs.contains($0.node.identifier)
+        }.map(\.path)
         let interactiveRoots = interactiveDemoPrefix.map { prefix in
             all.filter { $0.node.identifier.hasPrefix(prefix) }.map(\.path)
         } ?? []
@@ -2595,6 +2602,7 @@ final class FirstRunJourneyTests: XCTestCase {
                   entry.path != slidePath,
                   !["Next", "Done"].contains(node.label),
                   !(node.label.isEmpty && node.identifier.isEmpty && slidePath.map { $0.starts(with: entry.path) } == true),
+                  !guideControlRoots.contains(where: { entry.path.starts(with: $0) }),
                   !bars.contains(where: { entry.path.starts(with: $0) }) else { return false }
             return true
         }.map { "\($0.node.elementType.rawValue) '\($0.node.label)' #\($0.node.identifier) \($0.node.frame)" }

@@ -73,12 +73,25 @@
   hosts are inert and the narration is the only accessible element
   ([HIG Charts](https://developer.apple.com/design/human-interface-guidelines/charts):
   "Hide visible axis and tick text labels from assistive technologies").
+  The demo reserves the legend's fitted wrapped height and the tallest visible
+  production detail row, not fixed estimates, and its 320 pt selection minimum
+  keeps the complete date, score and badge in the canonical horizontal row.
+  Reflow preserves a still-visible selection, otherwise it selects the newest
+  visible score; inactive and opaque pauses retain the remaining ticker deadline
+  (PR #897; [HIG Typography](https://developer.apple.com/design/human-interface-guidelines/typography)).
+- Song Info score and ranking samples expose only the largest whole prefix whose
+  measured card, heading and CTA fit the stage. A failed candidate never becomes
+  the mounted card: the card restores the chosen row count and its fitted height
+  before layout (PR #897).
 - Optimal Paths uses the production Instrument and Difficulty pop-up-button row
   with local `FirstRunPathSample` paper art. The menu state is local, survives
   geometry changes and resets on remount; there is no View menu, path request,
   spinner or route. A 300 ms CSS-ease fade out/in changes only the selection
   label and staves, while the menus and paper stay fixed. Instrument, Difficulty
-  and one labelled chart image are exposed in that reading order
+  and one labelled chart image are exposed in that reading order. Note centres
+  carry their glyph radius of clearance inside the staff, and a selector change
+  applies the new label and staves only after the old content has faded out;
+  re-selection during that fade retargets the pending commit (PR #897)
   ([HIG Menus](https://developer.apple.com/design/human-interface-guidelines/menus),
   [HIG VoiceOver](https://developer.apple.com/design/human-interface-guidelines/voiceover)).
 - Song Info's three Item Shop lessons use one `UKFirstRunPillSpecimen` beside the
