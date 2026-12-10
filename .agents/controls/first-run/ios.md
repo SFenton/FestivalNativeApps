@@ -261,6 +261,8 @@
   `PagePreferences.scoreHistorySort`.
 - The Songs Navigation slide uses a native tab controller with the same sample
   sections as SwiftUI, but no routes, accessory or exposed actions ([HIG Tab bars](https://developer.apple.com/design/human-interface-guidelines/tab-bars)).
+  Below accessibility sizes the tab/rail labels stay one line and shrink to their slot (minimum
+  scale 0.6), like a compact system tab bar, with the full label in the Large Content Viewer.
   At accessibility sizes its labelled rows grow to the wrapped title (48 pt minimum) instead of
   overlapping; the stack scrolls when taller than the stage.
 

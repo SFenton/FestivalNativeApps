@@ -47,6 +47,17 @@ final class UKFirstRunNavigationDemo: UIView, UKFirstRunDemoHosting {
             label.accessibilityElementsHidden = true
             label.accessibilityIdentifier = "fst.first-run.demo.songs-navigation.\(item.id).label"
             label.textAlignment = labelledRow ? .left : .center
+            if !labelledRow {
+                // Like a compact system tab bar: one line that shrinks to its slot, with the
+                // full label in the Large Content Viewer.
+                label.numberOfLines = 1
+                label.adjustsFontSizeToFitWidth = true
+                label.minimumScaleFactor = 0.6
+                showsLargeContentViewer = true
+                largeContentTitle = item.title
+                largeContentImage = UIImage(systemName: item.symbol)
+                addInteraction(UILargeContentViewerInteraction())
+            }
             for view in [icon, label] {
                 view.isUserInteractionEnabled = false
                 view.translatesAutoresizingMaskIntoConstraints = false
