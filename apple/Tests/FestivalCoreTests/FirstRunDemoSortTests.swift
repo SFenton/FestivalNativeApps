@@ -30,7 +30,7 @@ struct FirstRunDemoSortTests {
         let rungs = FirstRunSortDemoConfiguration.playerHistory.rungs
         #expect(rungs.map(\.id) == ["R1", "R2", "R3", "R4", "R5", "R6"])
         #expect(rungs.map(\.modeCount) == [4, 4, 3, 2, 1, 1])
-        #expect(rungs.prefix(5).allSatisfy(\.showsDirection))
+        #expect(rungs.prefix(5).allSatisfy { $0.showsDirection })
         #expect(!rungs[5].showsDirection)
         #expect(rungs[0].showsHint)
         #expect(rungs.dropFirst().allSatisfy { !$0.showsHint })
