@@ -115,7 +115,9 @@ final class UKFirstRunCarouselViewController: UIViewController, UIGestureRecogni
             self.geometryDidChange?()
         }
 
-        mount(at: 0, animated: false)
+        // The first slide stays at its entrance start until the sheet finishes presenting
+        // (`presentationDidFinish`), so its settled state never flashes before the entrance.
+        mount(at: 0, animated: false, activates: false)
         updateControls(animated: false)
     }
 
@@ -185,10 +187,18 @@ final class UKFirstRunCarouselViewController: UIViewController, UIGestureRecogni
         let splitTextHeight = activeSlide?.measuredNarrationHeight(
             width: CGFloat(max(0, splitWidth - 48))
         ) ?? measuredNarrationHeight(width: CGFloat(max(0, splitWidth - 48)))
+        let narrowDemoWidth = FirstRunModalLayout.splitNarrowDemoWidth(
+            minimumDemoWidth: Double(metrics.minimumWidth)
+        )
+        let narrowSplitWidth = max(220, stackedWidth - 16 - narrowDemoWidth)
+        let narrowSplitTextHeight: Double? = narrowSplitWidth > splitWidth
+            ? activeSlide.map { Double($0.measuredNarrationHeight(width: CGFloat(max(0, narrowSplitWidth - 48)))) }
+            : nil
         let plan = FirstRunModalLayout.solve(.init(
             width: width, height: height, leadingMargin: leading, trailingMargin: trailing,
             stackedNarrationHeight: stackedTextHeight,
             splitNarrationHeight: splitTextHeight,
+            narrowSplitNarrationHeight: narrowSplitTextHeight,
             minimumNarrationLineHeight: minimumNarrationLineHeight,
             minimumDemoHeight: Double(metrics.minimumHeight),
             minimumDemoWidth: Double(metrics.minimumWidth),
@@ -346,7 +356,7 @@ final class UKFirstRunCarouselViewController: UIViewController, UIGestureRecogni
         onFinish()
     }
 
-    private func mount(at index: Int, animated: Bool) {
+    private func mount(at index: Int, animated: Bool, activates: Bool = true) {
         guard slides.indices.contains(index) else { return }
         let preview = UKFirstRunControllerPreview.make(for: slides[index].id)
         if let controller = preview?.controller {
@@ -367,7 +377,7 @@ final class UKFirstRunCarouselViewController: UIViewController, UIGestureRecogni
         body.accessibilityElements = [slide, dots, primary]
         preview?.controller.didMove(toParent: self)
         applyLayout()
-        slide.setActive(true, animated: animated)
+        if activates { slide.setActive(true, animated: animated) }
     }
 
     private func unmount() {

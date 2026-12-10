@@ -174,7 +174,12 @@ final class UKFirstRunRankingsPreview: UIView, UKFirstRunDemoHosting {
             let visible = Array(rows[visibleRowRange])
             for (index, row) in visible.enumerated() {
                 let step = kind == .overview ? index + 1 : index
-                items.append((row, Double(step) * FirstRunMotion.rowStaggerSeconds))
+                let delay = Double(step) * FirstRunMotion.rowStaggerSeconds
+                items.append((row, delay))
+                // Each divider enters with the row below it.
+                if let separator = card.separator(above: row), !separator.isHidden {
+                    items.append((separator, delay))
+                }
             }
             if let action {
                 items.append((
@@ -195,7 +200,7 @@ final class UKFirstRunRankingsPreview: UIView, UKFirstRunDemoHosting {
             return 0
         }
         if view === action { return 9 }
-        if rows.contains(where: { $0 === view }),
+        if rows.contains(where: { $0 === view || card.separator(above: $0) === view }),
            UKFont.isAccessibilitySize(traitCollection) {
             return 8
         }
