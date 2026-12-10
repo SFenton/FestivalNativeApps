@@ -87,10 +87,8 @@ final class UKFirstRunPathsPreview: UIView, UKFirstRunDemoHosting {
 
     func firstRunDemoBodyHeight(width: CGFloat) -> CGFloat? {
         guard width > 0 else { return nil }
-        let previousFrame = selectorHolder.frame
-        selectorHolder.frame = CGRect(x: 0, y: 0, width: width, height: 0)
-        selectorHolder.layoutIfNeeded()
-        selectorRow?.layoutIfNeeded()
+        // Measure without touching live frames: this runs inside the shell's
+        // viewDidLayoutSubviews, and a frame round-trip re-dirties layout forever.
         let target = CGSize(width: width, height: .greatestFiniteMagnitude)
         let selectors = ceil(
             selectorHolder.systemLayoutSizeFitting(
@@ -103,9 +101,6 @@ final class UKFirstRunPathsPreview: UIView, UKFirstRunDemoHosting {
             ceil(selectors + 8 + chart.minimumSampleHeight(at: width)),
             measuredBodyHeight ?? 0
         )
-        selectorHolder.frame = previousFrame
-        selectorHolder.layoutIfNeeded()
-        selectorRow?.layoutIfNeeded()
         return measured
     }
 

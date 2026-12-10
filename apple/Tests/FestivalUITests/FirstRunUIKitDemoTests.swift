@@ -200,6 +200,32 @@ struct FirstRunUIKitDemoTests {
         }
     }
 
+    @Test("Paths body-height measurement settles the shell layout instead of looping")
+    func pathsBodyMeasurementSettlesLayout() async throws {
+        let definition = try #require(
+            FirstRunCatalog.slides(for: .songInfo).first { $0.id == "songinfo-paths" }
+        )
+        let carousel = UKFirstRunCarouselViewController(
+            page: .songInfo, slides: [definition],
+            session: sessionWithoutReads(Starts())
+        ) {}
+        let navigation = UINavigationController(rootViewController: carousel)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 440, height: 956))
+        window.rootViewController = navigation
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        navigation.view.layoutIfNeeded()
+        try await Task.sleep(for: .milliseconds(20))
+        carousel.presentationDidFinish(animated: false)
+        navigation.view.layoutIfNeeded()
+
+        func dirty(_ view: UIView) -> [UIView] {
+            (view.layer.needsLayout() ? [view] : []) + view.subviews.flatMap(dirty)
+        }
+        let pending = dirty(navigation.view)
+        #expect(pending.isEmpty, "still dirty after a layout pass: \(pending.map { type(of: $0) })")
+    }
+
     @Test("Sort lesson controls mutate only local state and remain named buttons")
     func sortLessonIsInteractive() throws {
         let starts = Starts()
