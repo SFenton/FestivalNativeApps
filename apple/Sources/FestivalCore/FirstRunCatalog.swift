@@ -160,25 +160,25 @@ public enum FirstRunCatalog {
         ),
         FirstRunSlide(
             id: "songinfo-paths", version: 2, title: "Optimal Paths",
-            description: "Tap \"View Paths\" in the action button to see the optimal score "
-                + "path for any instrument and difficulty.",
+            description: "Tap the Paths button (the map icon) in the toolbar on a song's page "
+                + "to see the optimal score path for any instrument and difficulty.",
             contentKey: "songinfo-paths"
         ),
         FirstRunSlide(
             id: "songinfo-shop-button", version: 1, title: "Item Shop Link",
-            description: "When a song is in the Item Shop, a shop icon appears on the song "
-                + "card. Tap it to go straight to the store.",
+            description: "When a song is in the Item Shop, an Item Shop button appears in the "
+                + "toolbar. Tap it to go straight to the store.",
             contentKey: "songinfo-shop-button"
         ),
         FirstRunSlide(
-            id: "songinfo-new-in-shop", version: 1, title: "New Shop Songs",
-            description: "When a shop song is newly added, the Item Shop pill pulses gold "
+            id: "songinfo-new-in-shop", version: 2, title: "New Shop Songs",
+            description: "When a shop song is newly added, the Item Shop button pulses gold "
                 + "instead of green.",
             contentKey: "songinfo-new-in-shop"
         ),
         FirstRunSlide(
             id: "songinfo-leaving-tomorrow", version: 1, title: "Leaving Tomorrow",
-            description: "When a song is about to leave the Item Shop, the Item Shop pill "
+            description: "When a song is about to leave the Item Shop, the Item Shop button "
                 + "turns red so you know to act fast.",
             contentKey: "songinfo-leaving-tomorrow"
         ),

@@ -55,6 +55,8 @@ enum ShopPulseShape: Equatable {
     /// A centred stroke around a capsule (a pill or prominent button), like SwiftUI's
     /// `Capsule().stroke(lineWidth:)`.
     case capsuleStroke(lineWidth: CGFloat)
+    /// A filled capsule whose geometry follows the host bounds.
+    case capsuleFill
     /// A filled circle of the frame's shorter side, centred, like SwiftUI's `Circle().fill`.
     case disc
 
@@ -71,6 +73,9 @@ enum ShopPulseShape: Equatable {
         case let .capsuleStroke(width):
             let frame = CGRect(origin: .zero, size: size).insetBy(dx: -width / 2, dy: -width / 2)
             return (frame, min(frame.width, frame.height) / 2, width)
+        case .capsuleFill:
+            let frame = CGRect(origin: .zero, size: size)
+            return (frame, min(size.width, size.height) / 2, 0)
         case .disc:
             let side = min(size.width, size.height)
             let frame = CGRect(
@@ -93,6 +98,8 @@ struct ShopPulseLayer {
     let period: Double
     let restingOpacity: Double
     let running: Bool
+    /// Optional guide-local Core Animation origin; production joins the shared wall clock.
+    var origin: CFTimeInterval? = nil
     /// Opacity at seconds into a cycle.
     let opacity: (Double) -> Double
 }
@@ -129,6 +136,7 @@ final class ShopPulseView: PlatformLayerHostView {
         let period: Double
         let running: Bool
         let resting: Double
+        let origin: CFTimeInterval?
     }
 
     override init(frame: CGRect) {
@@ -191,18 +199,32 @@ final class ShopPulseView: PlatformLayerHostView {
         case .roundedStroke, .capsuleStroke:
             shapeLayer.backgroundColor = nil
             shapeLayer.borderColor = color
-        case .disc:
+        case .disc, .capsuleFill:
             shapeLayer.borderColor = nil
             shapeLayer.backgroundColor = color
         }
         CATransaction.commit()
-        let next = Key(period: pulse.period, running: pulse.running, resting: pulse.restingOpacity)
+        let next = Key(
+            period: pulse.period, running: pulse.running, resting: pulse.restingOpacity,
+            origin: pulse.origin
+        )
         guard next != key else { return }
         key = next
         restingOpacity = Float(pulse.restingOpacity)
         keyframes = pulse.running
             ? ShopPulseClock.keyframes(period: pulse.period, value: pulse.opacity) : []
         replan()
+    }
+
+    /// Freezes the current render-server sample for an outgoing guide fade.
+    func freezePresentation() {
+        let opacity = shapeLayer.presentation()?.opacity ?? shapeLayer.opacity
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        shapeLayer.removeAnimation(forKey: "pulse")
+        shapeLayer.opacity = opacity
+        CATransaction.commit()
+        key = nil
     }
 
     private func layoutShape() {
@@ -234,9 +256,13 @@ final class ShopPulseView: PlatformLayerHostView {
         animation.duration = key.period
         animation.repeatCount = .infinity
         animation.isRemovedOnCompletion = false
-        animation.beginTime = DecorationFrameClock.beginTime(
-            CACurrentMediaTime() - ShopPulseClock.elapsed(period: key.period, at: Date())
-        )
+        if let origin = key.origin {
+            animation.beginTime = origin
+        } else {
+            animation.beginTime = DecorationFrameClock.beginTime(
+                CACurrentMediaTime() - ShopPulseClock.elapsed(period: key.period, at: Date())
+            )
+        }
         let fps = ShopPulseClock.framesPerSecond
         animation.preferredFrameRateRange = CAFrameRateRange(minimum: 10, maximum: fps, preferred: fps)
         shapeLayer.add(animation, forKey: "pulse")

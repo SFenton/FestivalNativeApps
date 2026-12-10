@@ -20,6 +20,10 @@
 5. HIG [Layout](https://developer.apple.com/design/human-interface-guidelines/layout) and
    [Typography](https://developer.apple.com/design/human-interface-guidelines/typography)
    favor whole content and adaptable text over a cropped or shrunken miniature.
+6. Song Info uses the same measured native demos in portrait and landscape:
+   canonical Score History charts/rows, the production Paths menus with local
+   staff art, and one intrinsic Shop capsule. iPad's form-sheet width changes
+   whole-row/bar capacity; it never switches to a fixed web drawing.
 
 ## Evidence
 

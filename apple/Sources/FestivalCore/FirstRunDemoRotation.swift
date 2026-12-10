@@ -17,6 +17,10 @@ public enum FirstRunDemoTiming {
     public static let barSelectInterval: Duration = .milliseconds(2_500)
     /// Detail-card fade of the bar-select demo in seconds (web `BarSelectDemo`'s 300 ms).
     public static let barSelectFadeSeconds: Double = 0.3
+    /// Quick detail fade used by the UIKit bar-select illustration.
+    public static let barSelectQuickFadeSeconds: Double = 0.15
+    /// Time from fade start to the selection swap, including the fully hidden hold.
+    public static let barSelectSwapDelay: Duration = .milliseconds(300)
     /// One first-run row pulse cycle: trough, web peak, trough.
     public static let guidePulseSeconds: Double = 2
     /// CSS keyframe locations for the guide pulse's two ease-in-out intervals.
@@ -24,6 +28,55 @@ public enum FirstRunDemoTiming {
 
     /// Fade duration as a `Duration`, for sleeping between fade-out and swap.
     public static var fade: Duration { .milliseconds(Int(fadeSeconds * 1_000)) }
+}
+
+// MARK: - Playback deadlines
+
+/// A pausable demo deadline that retains the unelapsed portion of its current interval.
+public struct FirstRunDemoPausableDeadline: Equatable, Sendable {
+    /// One fresh interval after a completed tick.
+    public let interval: Duration
+    /// Time still to wait before the next tick on a resumed run.
+    public private(set) var remaining: Duration
+
+    /// Creates a fresh deadline at one full interval.
+    ///
+    /// - Parameter interval: Start-to-start time between ticks.
+    public init(interval: Duration) {
+        self.interval = interval
+        remaining = interval
+    }
+
+    /// Keeps the unelapsed part of the current interval while motion is paused.
+    ///
+    /// - Parameter elapsed: Time spent running since the most recent start or resume.
+    public mutating func pause(after elapsed: Duration) {
+        remaining = elapsed < remaining ? remaining - elapsed : .zero
+    }
+
+    /// Rearms the next tick one full interval from the completed tick.
+    public mutating func rearm() {
+        remaining = interval
+    }
+}
+
+/// Resolves a rotating demo's selection against its current visible slice.
+public enum FirstRunDemoSelection {
+    /// Keeps an existing visible identity, or selects the newest visible identity after a reflow.
+    ///
+    /// The first binding starts at the oldest visible item. Later reflows whose selected item
+    /// disappeared fall forward to the newest visible item.
+    ///
+    /// - Parameters:
+    ///   - selected: The currently selected identity, or nil on the first binding.
+    ///   - visible: The visible identities in chronological order.
+    /// - Returns: The selected identity for the new visible slice.
+    public static func resolve<ID: Equatable>(
+        selected: ID?, visible: [ID]
+    ) -> ID? {
+        if let selected, visible.contains(selected) { return selected }
+        return selected == nil ? visible.first : visible.last
+    }
 }
 
 // MARK: - Swap selection

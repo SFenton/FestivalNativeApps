@@ -307,6 +307,9 @@ final class UKGroupSectionView: UIView {
     private var onWidthChange: ((CGFloat, UITraitCollection) -> Void)?
     private var measuredWidth: CGFloat?
     private var measuredTextSize: UIContentSizeCategory?
+    private var materialCard: UKCardView?
+    private var rowViews: [UIView] = []
+    private var separators: [UIView] = []
 
     private static let formInset: CGFloat = 20
     private static let formDisclosureHeaderInset: CGFloat = 15
@@ -360,6 +363,7 @@ final class UKGroupSectionView: UIView {
             let material = UKCardView(cornerRadius: Self.cornerRadius)
             material.embed(cardContent)
             if case .flush = rows { material.clipsContent = true }
+            materialCard = material
             card = material
         case .form:
             let group = Self.inset(cardContent, horizontal: 0)
@@ -431,8 +435,11 @@ final class UKGroupSectionView: UIView {
     /// - Parameter rows: The row views.
     func setRows(_ rows: [UIView]) {
         rowStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        rowViews = []
+        separators = []
         if surface == .form, case .padded = rowStyle {
-            Self.formRows(rows).forEach(rowStack.addArrangedSubview)
+            rowViews = Self.formRows(rows)
+            rowViews.forEach(rowStack.addArrangedSubview)
             return
         }
         for (index, row) in rows.enumerated() {
@@ -441,12 +448,37 @@ final class UKGroupSectionView: UIView {
                     ? UKHairlineView(leadingInset: Self.formInset, trailingInset: Self.formInset, color: .separator)
                     : UKHairlineView(leadingInset: rowStyle.separatorInset)
                 rowStack.addArrangedSubview(separator)
+                separators.append(separator)
             }
             switch rowStyle {
             case .padded: rowStack.addArrangedSubview(Self.paddedRow(row))
             case .flush: rowStack.addArrangedSubview(row)
             }
+            rowViews.append(row)
         }
+    }
+
+    /// Shows a whole prefix of rows, including the separator only above a shown row.
+    ///
+    /// - Parameter count: Number of source rows to leave visible.
+    func setVisibleRowCount(_ count: Int) {
+        let visible = min(max(0, count), rowViews.count)
+        for (index, row) in rowViews.enumerated() { row.isHidden = index >= visible }
+        for (index, separator) in separators.enumerated() {
+            separator.isHidden = index + 1 >= visible
+        }
+    }
+
+    /// Separator above a source row, or nil for the first row.
+    func separator(aboveRow index: Int) -> UIView? {
+        guard index > 0, index - 1 < separators.count else { return nil }
+        return separators[index - 1]
+    }
+
+    /// Fade distance applied to the material only; row text and actions remain opaque.
+    var surfaceTopFade: CGFloat? {
+        get { materialCard?.surfaceTopFade }
+        set { materialCard?.surfaceTopFade = newValue }
     }
 
     /// Builds padded form rows with the dividers inside their height. Disclosure children
@@ -555,7 +587,7 @@ final class UKGroupSectionView: UIView {
 
     /// The exact card height at `width`, including all padded rows and the in-card action.
     func fittedHeight(at width: CGFloat) -> CGFloat {
-        let rowsHeight = rowStack.arrangedSubviews.reduce(CGFloat(0)) {
+        let rowsHeight = rowStack.arrangedSubviews.filter { !$0.isHidden }.reduce(CGFloat(0)) {
             $0 + UKSelfSizing.fittingHeight(of: $1, width: width)
         }
         var cardHeight = rowsHeight

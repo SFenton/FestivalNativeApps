@@ -21,6 +21,11 @@
    requires state and hierarchy to survive pose changes. HIG
    [Accessibility](https://developer.apple.com/design/human-interface-guidelines/accessibility)
    requires the full labels and minimum targets used here.
+6. Song Info demos receive the modal's rail-safe stage only. The chart and score
+   cards shed whole rows, Paths keeps its local menu state and at least one whole
+   staff, and the shared Shop capsule centres without consulting the production
+   rail/disc resolver. Fold or rotation changes geometry in place and preserves
+   selection, pulse phase and ticker deadlines where the lesson permits motion.
 
 ## Evidence
 

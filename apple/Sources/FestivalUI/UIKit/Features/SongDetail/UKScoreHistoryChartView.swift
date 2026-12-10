@@ -27,12 +27,25 @@ final class UKScoreHistoryPlotView: UKHistoryChartViewport {
     var range: Range<Int> = 0..<0 { didSet { setNeedsDisplay() } }
     var top: Double = 1 { didSet { setNeedsDisplay() } }
     var selectedIndex: Int? { didSet { setNeedsDisplay() } }
+    /// Demo-only selection treatment. Live charts retain their dimmed selection.
+    var selectionStyle: UKScoreHistoryChartView.DemoLayout.SelectionStyle = .dim {
+        didSet { setNeedsDisplay() }
+    }
+    /// Whether the guide's demo hides the live chart grid.
+    var showsGridlines = true { didSet { setNeedsDisplay() } }
+    /// Which y-axis tick density fits the supplied stage.
+    var tickLevel: UKScoreHistoryChartView.DemoLayout.TickLevel = .full {
+        didSet { setNeedsDisplay() }
+    }
+    /// Demo charts distribute their 0.85 fill over the measured slot, not the live 96 pt allowance.
+    var usesMeasuredDemoWidth = false { didSet { setNeedsDisplay() } }
     /// The card's measured width, which sizes the bars.
     var chartWidth: CGFloat = 0
     /// Called with the nearest bar's index when the plot is tapped.
     var onSelect: ((Int) -> Void)?
     /// Called with +1 (newer page) or -1 (older page) on a horizontal swipe.
     var onPage: ((Int) -> Void)?
+    private var heightConstraint: NSLayoutConstraint?
     private let accuracyCeiling = UILabel()
 
     override init(frame: CGRect) {
@@ -41,7 +54,8 @@ final class UKScoreHistoryPlotView: UKHistoryChartViewport {
         isOpaque = false
         contentMode = .redraw
         translatesAutoresizingMaskIntoConstraints = false
-        heightAnchor.constraint(equalToConstant: Self.height).isActive = true
+        heightConstraint = heightAnchor.constraint(equalToConstant: Self.height)
+        heightConstraint?.isActive = true
         // Center the top tick on the plot edge without clipping its upper half or moving the plot.
         accuracyCeiling.text = "100%"
         accuracyCeiling.font = axisFont
@@ -70,8 +84,26 @@ final class UKScoreHistoryPlotView: UKHistoryChartViewport {
 
     // MARK: Geometry
 
-    private var leadingTicks: [Double] { SongScoreHistoryChartMath.scoreTicks(top: top) }
-    private var percentTicks: [Double] { [0, 25, 50, 75] }
+    private var leadingTicks: [Double] {
+        let ticks = SongScoreHistoryChartMath.scoreTicks(top: top)
+        switch tickLevel {
+        case .full: return ticks
+        case .alternate:
+            guard ticks.count > 2 else { return ticks }
+            var chosen = Array(stride(from: 0, to: ticks.count, by: 2)).map { ticks[$0] }
+            if let last = ticks.last, chosen.last != last { chosen.append(last) }
+            return chosen
+        case .endpoints:
+            return ticks.count > 2 ? [ticks[0], ticks[ticks.count - 1]] : ticks
+        }
+    }
+    private var percentTicks: [Double] {
+        switch tickLevel {
+        case .full: [0, 25, 50, 75]
+        case .alternate: [0, 50]
+        case .endpoints: [0]
+        }
+    }
 
     private var axisTextAttributes: [NSAttributedString.Key: Any] {
         [.font: axisFont, .foregroundColor: BrandUIColors.textPrimary]
@@ -102,11 +134,13 @@ final class UKScoreHistoryPlotView: UKHistoryChartViewport {
         // Gridlines and the leading (score) labels.
         for tick in leadingTicks {
             let yy = y(tick, plot: plot)
-            context.setStrokeColor(BrandUIColors.glassBorder.cgColor)
-            context.setLineWidth(1)
-            context.move(to: CGPoint(x: plot.minX, y: yy))
-            context.addLine(to: CGPoint(x: plot.maxX, y: yy))
-            context.strokePath()
+            if showsGridlines {
+                context.setStrokeColor(BrandUIColors.glassBorder.cgColor)
+                context.setLineWidth(1)
+                context.move(to: CGPoint(x: plot.minX, y: yy))
+                context.addLine(to: CGPoint(x: plot.maxX, y: yy))
+                context.strokePath()
+            }
             let text = SongScoreHistoryChartMath.scoreAxisLabel(tick) as NSString
             let size = text.size(withAttributes: axisTextAttributes)
             text.draw(at: CGPoint(x: plot.minX - Self.axisLabelGap - size.width, y: axisLabelTop(at: yy)),
@@ -119,18 +153,30 @@ final class UKScoreHistoryPlotView: UKHistoryChartViewport {
         }
         // Bars, line and points are clipped to the plot.
         context.saveGState()
-        context.clip(to: plot.insetBy(dx: 0, dy: -2))
-        let barWidth = max(8, (chartWidth - 96) / CGFloat(windowDomain.upper - windowDomain.lower) * 0.85)
+        context.clip(to: plot.insetBy(dx: selectionStyle == .stroke ? -1.5 : 0, dy: -2))
+        let visibleCount = max(1, windowDomain.upper - windowDomain.lower)
+        let barWidth = usesMeasuredDemoWidth
+            ? max(8, plot.width / CGFloat(visibleCount) * 0.85)
+            : max(8, (chartWidth - 96) / CGFloat(visibleCount) * 0.85)
         let visible = points[windowDomain.indexes(in: points.indices, padding: 2)]
         for point in visible {
             let center = windowDomain.x(point.id, in: plot)
             let barTop = y(point.accuracy / 100 * top, plot: plot)
             let bar = CGRect(x: center - barWidth / 2, y: barTop, width: barWidth, height: plot.maxY - barTop)
-            let alpha: CGFloat = selectedIndex == nil || selectedIndex == point.id ? 1 : 0.55
+            let alpha: CGFloat = selectionStyle == .stroke
+                || selectedIndex == nil || selectedIndex == point.id ? 1 : 0.55
             let color = point.gold ? BrandUIColors.gold : Self.accuracyColor(point.accuracy)
             context.setFillColor(color.withAlphaComponent(alpha).cgColor)
             context.addPath(UIBezierPath(roundedRect: bar, cornerRadius: min(4, bar.height / 2)).cgPath)
             context.fillPath()
+            if selectionStyle == .stroke, selectedIndex == point.id {
+                context.setStrokeColor(BrandUIColors.accentPurple.cgColor)
+                context.setLineWidth(3)
+                context.addPath(
+                    UIBezierPath(roundedRect: bar, cornerRadius: min(4, bar.height / 2)).cgPath
+                )
+                context.strokePath()
+            }
         }
         let positions = visible.map { CGPoint(x: windowDomain.x($0.id, in: plot), y: y($0.score, plot: plot)) }
         if let line = Self.monotonePath(positions) {
@@ -200,6 +246,17 @@ final class UKScoreHistoryPlotView: UKHistoryChartViewport {
 
     // MARK: Gestures
 
+    /// Applies a measured demo plot shape while preserving the live defaults.
+    func applyDemo(_ layout: UKScoreHistoryChartView.DemoLayout) {
+        heightConstraint?.constant = layout.plotHeight
+        showsGridlines = false
+        selectionStyle = layout.selectionStyle
+        tickLevel = layout.tickLevel
+        usesMeasuredDemoWidth = true
+        setNeedsLayout()
+        setNeedsDisplay()
+    }
+
     @objc private func tapped(_ gesture: UITapGestureRecognizer) {
         let plot = plotRect
         let location = gesture.location(in: self)
@@ -222,6 +279,44 @@ final class UKScoreHistoryPlotView: UKHistoryChartViewport {
 /// `ScoreHistoryChart`): the plot, a legend, the pager when the series is wider than one
 /// page, and the tapped bar's detail row. Spoken as one chart element with its three axes.
 final class UKScoreHistoryChartView: UIView {
+    /// The measured plot shape shared by both Song Info chart lessons.
+    struct DemoLayout: Equatable {
+        enum Titles: Equatable { case rotated, heading }
+        enum TickLevel: Equatable { case full, alternate, endpoints }
+        enum SelectionStyle: Equatable { case dim, stroke }
+
+        let plotHeight: CGFloat
+        let visibleCount: Int
+        let titles: Titles
+        let tickLevel: TickLevel
+        let selectionStyle: SelectionStyle
+        let legendHeight: CGFloat
+        let detailHeight: CGFloat
+        let minimumHeight: CGFloat
+
+        init(
+            plotHeight: CGFloat, visibleCount: Int, titles: Titles,
+            tickLevel: TickLevel, selectionStyle: SelectionStyle,
+            legendHeight: CGFloat = 0, detailHeight: CGFloat = 0,
+            minimumHeight: CGFloat = 0
+        ) {
+            self.plotHeight = plotHeight
+            self.visibleCount = max(1, visibleCount)
+            self.titles = titles
+            self.tickLevel = tickLevel
+            self.selectionStyle = selectionStyle
+            self.legendHeight = max(0, legendHeight)
+            self.detailHeight = max(0, detailHeight)
+            self.minimumHeight = max(0, minimumHeight)
+        }
+    }
+
+    /// A live production chart or the opt-in single-page guide presentation.
+    enum Configuration: Equatable {
+        case live
+        case demo(DemoLayout)
+    }
+
     private let rows: [ScoreHistoryEntry]
     private let instrument: Instrument
     private let reservesPager: Bool
@@ -231,9 +326,11 @@ final class UKScoreHistoryChartView: UIView {
     private let detailHolder = UIView()
     private var pagerView: UIView?
     private var pagerButtons: [UIButton] = []
+    private var legendView: UIView?
     private var paging: RankHistoryPaging
     private var start: Int?
     private var selectedIndex: Int?
+    private let configuration: Configuration
     private let points: [UKScoreHistoryPlotView.Point]
     private let top: Double
     /// Creates the chart.
@@ -244,11 +341,16 @@ final class UKScoreHistoryChartView: UIView {
     ///   - chartWidth: The card's measured width (the page size).
     ///   - reservesPager: Keep the pager row's space even when one page holds everything.
     ///   - currentSeason: The catalogue's current season, for the detail row.
-    init(rows: [ScoreHistoryEntry], instrument: Instrument, chartWidth: CGFloat, reservesPager: Bool, currentSeason: Int?) {
+    init(
+        rows: [ScoreHistoryEntry], instrument: Instrument, chartWidth: CGFloat,
+        reservesPager: Bool, currentSeason: Int?,
+        configuration: Configuration = .live
+    ) {
         self.rows = rows
         self.instrument = instrument
         self.reservesPager = reservesPager
         self.currentSeason = currentSeason
+        self.configuration = configuration
         points = rows.enumerated().map { index, entry in
             .init(
                 id: index, label: SongScoreHistoryChartMath.dateLabel(entry), score: Double(entry.newScore),
@@ -256,14 +358,22 @@ final class UKScoreHistoryChartView: UIView {
             )
         }
         top = max(1, (points.map(\.score).max() ?? 0) * 1.1)
-        paging = SongScoreHistoryModel.paging(count: rows.count, chartWidth: Double(chartWidth))
+        switch configuration {
+        case .live:
+            paging = SongScoreHistoryModel.paging(count: rows.count, chartWidth: Double(chartWidth))
+        case .demo:
+            paging = RankHistoryPaging(count: rows.count, pageSize: max(1, rows.count))
+        }
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         plot.chartWidth = chartWidth
         plot.points = points
         plot.top = top
-        plot.onSelect = { [weak self] in self?.select($0) }
+        plot.onSelect = { [weak self] in
+            if case .live = configuration { self?.select($0) }
+        }
         plot.onPage = { [weak self] direction in
+            guard case .live = configuration else { return }
             guard let self, self.paging.needsPagination else { return }
             let first = self.first
             self.move(to: direction > 0 ? self.paging.forwardPage(from: first) : self.paging.backPage(from: first))
@@ -272,9 +382,35 @@ final class UKScoreHistoryChartView: UIView {
         stack.axis = .vertical
         stack.spacing = 10
         stack.translatesAutoresizingMaskIntoConstraints = false
-        stack.addArrangedSubview(plot)
-        stack.addArrangedSubview(legend())
-        if paging.needsPagination {
+        if case let .demo(layout) = configuration {
+            plot.applyDemo(layout)
+            plot.isUserInteractionEnabled = false
+            if layout.titles == .rotated {
+                let row = UIStackView(arrangedSubviews: [
+                    UKRotatedAxisTitle(text: "Score", degrees: -90),
+                    plot,
+                    UKRotatedAxisTitle(text: "Accuracy", degrees: 90),
+                ])
+                row.spacing = 2
+                row.alignment = .fill
+                stack.addArrangedSubview(row)
+            } else {
+                let titles = UIStackView(arrangedSubviews: [
+                    UKLabel("Score", style: .caption1, weight: .semibold),
+                    UIView(),
+                    UKLabel("Accuracy", style: .caption1, weight: .semibold),
+                ])
+                titles.alignment = .center
+                stack.addArrangedSubview(titles)
+                stack.addArrangedSubview(plot)
+            }
+        } else {
+            stack.addArrangedSubview(plot)
+        }
+        let legend = legend()
+        legendView = legend
+        stack.addArrangedSubview(legend)
+        if case .live = configuration, paging.needsPagination {
             let pager = makePager()
             pagerView = pager
             stack.addArrangedSubview(pager)
@@ -299,6 +435,79 @@ final class UKScoreHistoryChartView: UIView {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
     private var first: Int { paging.clamp(start ?? paging.latestStart) }
+
+    /// Measures a guide plot from the real tick, date and legend fonts.
+    static func demoLayout(
+        rows: [ScoreHistoryEntry], size: CGSize, traits: UITraitCollection,
+        includesDetail: Bool = false
+    ) -> DemoLayout {
+        let axisFont = UKHistoryChartViewport.axisFont(for: traits)
+        let dates = rows.map { SongScoreHistoryChartMath.dateLabel($0) }
+        let widestDate = dates.map {
+            UKHistoryChartViewport.labelWidth($0, font: axisFont)
+        }.max() ?? 0
+        let minimumSlot = max(RankHistoryPaging.minBarWidth, widestDate + 6)
+        let axisGutter = ceil(("400k" as NSString).size(
+            withAttributes: [.font: axisFont]
+        ).width) + 4 + ceil(("100%" as NSString).size(
+            withAttributes: [.font: axisFont]
+        ).width) + 4
+        let chartWidth = max(0, size.width - 28)
+        let rotatedWidth = chartWidth - axisGutter
+            - 2 * (UKRotatedAxisTitle.width(for: traits) + 2)
+        let headingWidth = chartWidth - axisGutter
+        func count(_ plotWidth: CGFloat) -> Int {
+            min(rows.count, max(1, Int(floor((plotWidth + 8) / (minimumSlot + 8)))))
+        }
+        let rotatedCount = count(rotatedWidth)
+        let headingCount = count(headingWidth)
+        let titles: DemoLayout.Titles = rotatedCount >= headingCount ? .rotated : .heading
+        let visibleCount = max(1, min(rows.count, titles == .rotated ? rotatedCount : headingCount))
+        let headingHeight = titles == .heading
+            ? ceil(UIFont.preferredFont(forTextStyle: .caption1, compatibleWith: traits).lineHeight + 4)
+            : 0
+        let sample = Array(rows.suffix(visibleCount))
+        let points = sample.enumerated().map { index, entry in
+            UKScoreHistoryPlotView.Point(
+                id: index, label: SongScoreHistoryChartMath.dateLabel(entry),
+                score: Double(entry.newScore),
+                accuracy: SongScoreHistoryModel.accuracyPercent(entry),
+                gold: SongScoreHistoryModel.isGold(entry)
+            )
+        }
+        let legend = Self.makeLegend(points: points, isDemo: true, traits: traits)
+        let legendHeight = UKSelfSizing.fittingHeight(of: legend, width: chartWidth)
+        let detailHeight = includesDetail
+            ? sample.map {
+                UKSelfSizing.fittingHeight(
+                    of: UKScoreHistoryRowView(
+                        entry: $0, isBest: false, seasonColumn: false, currentSeason: nil,
+                        grouped: false, scoreTemplate: nil, traits: traits
+                    ),
+                    width: chartWidth
+                )
+            }.max() ?? 0
+            : 0
+        let minimumPlotHeight = axisFont.lineHeight * 2 + 12 + 18
+        let headingChrome = titles == .heading ? headingHeight + 10 : 0
+        let detailChrome = includesDetail ? detailHeight + 10 : 0
+        let chrome = 28 + headingChrome + 10 + legendHeight + detailChrome
+        let plotHeight = max(
+            minimumPlotHeight,
+            size.height - chrome
+        )
+        let tickLevel: DemoLayout.TickLevel
+        let tickRoom = max(0, plotHeight - axisFont.lineHeight - 4)
+        if tickRoom >= 4 * (axisFont.lineHeight + 4) { tickLevel = .full }
+        else if tickRoom >= 2 * (axisFont.lineHeight + 4) { tickLevel = .alternate }
+        else { tickLevel = .endpoints }
+        return DemoLayout(
+            plotHeight: plotHeight, visibleCount: visibleCount, titles: titles,
+            tickLevel: tickLevel, selectionStyle: .stroke,
+            legendHeight: legendHeight, detailHeight: detailHeight,
+            minimumHeight: chrome + minimumPlotHeight
+        )
+    }
 
     private func applyWindow(animated: Bool = false) {
         let range = paging.visibleRange(from: first)
@@ -334,6 +543,41 @@ final class UKScoreHistoryChartView: UIView {
         }
     }
 
+    /// Rebinds the guide's selected score by index without invoking live chart selection.
+    ///
+    /// - Parameter index: Visible row index selected by the demo.
+    func applyDemoSelection(_ index: Int) {
+        guard rows.indices.contains(index), case let .demo(layout) = configuration else { return }
+        selectedIndex = index
+        plot.selectedIndex = layout.selectionStyle == .stroke ? index : nil
+        detailHolder.subviews.forEach { $0.removeFromSuperview() }
+        let row = UKScoreHistoryRowView(
+            entry: rows[index], isBest: false, seasonColumn: false,
+            currentSeason: currentSeason, grouped: false, scoreTemplate: nil
+        )
+        row.accessibilityIdentifier = "fst.first-run.demo.songinfo-bar-select.detail"
+        row.translatesAutoresizingMaskIntoConstraints = false
+        detailHolder.addSubview(row)
+        NSLayoutConstraint.activate([
+            row.leadingAnchor.constraint(equalTo: detailHolder.leadingAnchor),
+            row.trailingAnchor.constraint(equalTo: detailHolder.trailingAnchor),
+            row.topAnchor.constraint(equalTo: detailHolder.topAnchor),
+            row.bottomAnchor.constraint(equalTo: detailHolder.bottomAnchor),
+        ])
+        detailHolder.isHidden = false
+        accessibilityElementsHidden = true
+    }
+
+    /// The guide detail wrapper whose alpha follows the 150 ms selection swap.
+    var demoDetail: UIView { detailHolder }
+
+    /// Assigns slide-scoped inspection identifiers without adding accessibility elements.
+    func applyDemoIdentifiers(prefix: String) {
+        plot.accessibilityIdentifier = "\(prefix).plot"
+        legendView?.accessibilityIdentifier = "\(prefix).legend"
+        detailHolder.accessibilityIdentifier = "\(prefix).detail"
+    }
+
     private func move(to index: Int) {
         guard index != first else { return }
         start = index == paging.latestStart ? nil : index
@@ -344,7 +588,9 @@ final class UKScoreHistoryChartView: UIView {
 
     // MARK: Legend
 
-    private func swatch(color: UIColor?, gradient: [UIColor]?, title: String) -> UIView {
+    private static func swatch(
+        color: UIColor?, gradient: [UIColor]?, title: String
+    ) -> UIView {
         let box = UIView()
         box.layer.cornerRadius = 2
         box.clipsToBounds = true
@@ -368,58 +614,118 @@ final class UKScoreHistoryChartView: UIView {
     }
 
     private func legend() -> UIView {
-        let hasGraded = points.contains { !$0.gold }
-        let hasGold = points.contains(where: \.gold)
-        var items: [UIView] = []
-        if hasGraded {
-            items.append(swatch(color: nil, gradient: [UKScoreHistoryPlotView.accuracyColor(0), UKScoreHistoryPlotView.accuracyColor(100)], title: "Accuracy"))
-        }
-        if hasGold { items.append(swatch(color: BrandUIColors.gold, gradient: nil, title: "Accuracy (FC)")) }
-        let line = UIView()
-        line.translatesAutoresizingMaskIntoConstraints = false
-        let bar = UIView()
-        bar.backgroundColor = UKScoreHistoryPlotView.lineColor
-        let dot = UIView()
-        dot.backgroundColor = UKScoreHistoryPlotView.lineColor
-        dot.layer.cornerRadius = 3
-        for view in [bar, dot] { view.translatesAutoresizingMaskIntoConstraints = false; line.addSubview(view) }
-        NSLayoutConstraint.activate([
-            line.widthAnchor.constraint(equalToConstant: 24), line.heightAnchor.constraint(equalToConstant: 12),
-            bar.leadingAnchor.constraint(equalTo: line.leadingAnchor), bar.widthAnchor.constraint(equalToConstant: 18),
-            bar.heightAnchor.constraint(equalToConstant: 2), bar.centerYAnchor.constraint(equalTo: line.centerYAnchor),
-            dot.widthAnchor.constraint(equalToConstant: 6), dot.heightAnchor.constraint(equalToConstant: 6),
-            dot.centerYAnchor.constraint(equalTo: line.centerYAnchor), dot.leadingAnchor.constraint(equalTo: line.leadingAnchor, constant: 18),
-        ])
-        let score = UIStackView(arrangedSubviews: [line, UKLabel("Score", style: .subheadline, lines: 1)])
-        score.spacing = 6
-        score.alignment = .center
-        items.append(score)
-        let row = UIStackView(arrangedSubviews: items)
-        func fit(_ row: UIStackView) {
-            let stacked = row.traitCollection.preferredContentSizeCategory.isAccessibilityCategory
-            for case let item as UIStackView in row.arrangedSubviews {
-                if let label = item.arrangedSubviews.last as? UILabel {
-                    label.numberOfLines = stacked ? 0 : 1
-                    label.lineBreakMode = stacked ? .byWordWrapping : .byTruncatingTail
-                }
+        Self.makeLegend(points: points, isDemo: configuration.isDemo, traits: traitCollection)
+    }
+
+    private static func makeLegend(
+        points: [UKScoreHistoryPlotView.Point], isDemo: Bool,
+        traits: UITraitCollection
+    ) -> UIView {
+        var holder: UIView!
+        traits.performAsCurrent {
+            let hasGraded = points.contains { !$0.gold }
+            let hasGold = points.contains(where: \.gold)
+            var items: [UIView] = []
+            if hasGraded {
+                items.append(swatch(
+                    color: nil,
+                    gradient: [
+                        UKScoreHistoryPlotView.accuracyColor(0),
+                        UKScoreHistoryPlotView.accuracyColor(100),
+                    ],
+                    title: "Accuracy"
+                ))
             }
-            row.axis = stacked ? .vertical : .horizontal
-            row.spacing = stacked ? 6 : 16
-            row.alignment = stacked ? .fill : .center
+            if hasGold {
+                items.append(swatch(
+                    color: BrandUIColors.gold, gradient: nil, title: "Accuracy (FC)"
+                ))
+            }
+            let line = UIView()
+            line.translatesAutoresizingMaskIntoConstraints = false
+            let bar = UIView()
+            bar.backgroundColor = UKScoreHistoryPlotView.lineColor
+            let dot = UIView()
+            dot.backgroundColor = UKScoreHistoryPlotView.lineColor
+            dot.layer.cornerRadius = 3
+            for view in [bar, dot] {
+                view.translatesAutoresizingMaskIntoConstraints = false
+                line.addSubview(view)
+            }
+            NSLayoutConstraint.activate([
+                line.widthAnchor.constraint(equalToConstant: 24),
+                line.heightAnchor.constraint(equalToConstant: 12),
+                bar.leadingAnchor.constraint(equalTo: line.leadingAnchor),
+                bar.widthAnchor.constraint(equalToConstant: 18),
+                bar.heightAnchor.constraint(equalToConstant: 2),
+                bar.centerYAnchor.constraint(equalTo: line.centerYAnchor),
+                dot.widthAnchor.constraint(equalToConstant: 6),
+                dot.heightAnchor.constraint(equalToConstant: 6),
+                dot.centerYAnchor.constraint(equalTo: line.centerYAnchor),
+                dot.leadingAnchor.constraint(
+                    equalTo: line.leadingAnchor, constant: 18
+                ),
+            ])
+            let score = UIStackView(arrangedSubviews: [
+                line, UKLabel("Score", style: .subheadline, lines: 1),
+            ])
+            score.spacing = 6
+            score.alignment = .center
+            items.append(score)
+            let row: UIStackView
+            if isDemo, items.count == 3 {
+                let first = UIStackView(arrangedSubviews: Array(items.prefix(2)))
+                first.spacing = 16
+                first.alignment = .center
+                row = UIStackView(arrangedSubviews: [first, items[2]])
+                row.axis = .vertical
+            } else {
+                row = UIStackView(arrangedSubviews: items)
+            }
+            func fit(_ row: UIStackView, traits: UITraitCollection) {
+                let stacked = traits.preferredContentSizeCategory.isAccessibilityCategory
+                func fitLabels(in view: UIView) {
+                    if let label = view as? UILabel {
+                        let wraps = stacked || isDemo
+                        label.numberOfLines = wraps ? 0 : 1
+                        label.lineBreakMode = wraps ? .byWordWrapping : .byTruncatingTail
+                    }
+                    for child in view.subviews { fitLabels(in: child) }
+                }
+                fitLabels(in: row)
+                if isDemo, items.count == 3 {
+                    row.axis = .vertical
+                } else {
+                    row.axis = stacked ? .vertical : .horizontal
+                }
+                row.spacing = stacked ? 6 : 16
+                row.alignment = stacked ? .fill : .center
+            }
+            fit(row, traits: traits)
+            row.registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) {
+                (row: UIStackView, _) in
+                fit(row, traits: row.traitCollection)
+            }
+            row.translatesAutoresizingMaskIntoConstraints = false
+            holder = UIView()
+            holder.addSubview(row)
+            var constraints = [
+                row.centerXAnchor.constraint(equalTo: holder.centerXAnchor),
+                row.topAnchor.constraint(equalTo: holder.topAnchor),
+                row.bottomAnchor.constraint(equalTo: holder.bottomAnchor),
+                row.leadingAnchor.constraint(greaterThanOrEqualTo: holder.leadingAnchor),
+            ]
+            if isDemo {
+                constraints.append(
+                    row.trailingAnchor.constraint(lessThanOrEqualTo: holder.trailingAnchor)
+                )
+            }
+            NSLayoutConstraint.activate(constraints)
+            // Static text, not a control (the audit judged it an 18 pt interactive element otherwise).
+            holder.isAccessibilityElement = true
+            holder.accessibilityLabel = "Legend: bars show accuracy, the line shows score"
+            holder.accessibilityTraits = .staticText
         }
-        fit(row)
-        row.registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (row: UIStackView, _) in fit(row) }
-        row.translatesAutoresizingMaskIntoConstraints = false
-        let holder = UIView()
-        holder.addSubview(row)
-        NSLayoutConstraint.activate([
-            row.centerXAnchor.constraint(equalTo: holder.centerXAnchor), row.topAnchor.constraint(equalTo: holder.topAnchor),
-            row.bottomAnchor.constraint(equalTo: holder.bottomAnchor), row.leadingAnchor.constraint(greaterThanOrEqualTo: holder.leadingAnchor),
-        ])
-        // Static text, not a control (the audit judged it an 18 pt interactive element otherwise).
-        holder.isAccessibilityElement = true
-        holder.accessibilityLabel = "Legend: bars show accuracy, the line shows score"
-        holder.accessibilityTraits = .staticText
         return holder
     }
 
@@ -514,6 +820,13 @@ final class UKScoreHistoryChartView: UIView {
             return elements
         }
         set { super.accessibilityElements = newValue }
+    }
+}
+
+private extension UKScoreHistoryChartView.Configuration {
+    var isDemo: Bool {
+        if case .demo = self { return true }
+        return false
     }
 }
 #endif

@@ -3,6 +3,64 @@ import FestivalCore
 import FestivalDesign
 import UIKit
 
+// MARK: - Shared instrument heading
+
+/// Song Detail's instrument heading, also reused by the inert first-run sample.
+final class UKSongInstrumentHeaderView: UIView {
+    private let titleLabel: UKLabel
+    private let subtitleLabel = UKLabel(style: .subheadline)
+    private let instrument: Instrument
+
+    /// Creates the production Song Detail heading.
+    ///
+    /// - Parameters:
+    ///   - instrument: Instrument named by the card.
+    ///   - subtitle: Optional supporting entry count.
+    ///   - keyboardIcon: Whether Lead uses the keyboard-controller glyph.
+    ///   - identifier: Accessibility identifier, or nil for an inert guide example.
+    init(
+        instrument: Instrument, subtitle: String? = nil, keyboardIcon: Bool = false,
+        identifier: String? = nil
+    ) {
+        self.instrument = instrument
+        titleLabel = UKLabel(instrument.label, style: .title3, weight: .bold)
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        let icon = UKInstrumentIconView(
+            instrument, keyboard: keyboardIcon && (instrument == .lead || instrument == .proLead),
+            size: UKFont.scaled(48, relativeTo: .title3), hidesFromAccessibility: true
+        )
+        let texts = UIStackView(arrangedSubviews: [titleLabel, subtitleLabel])
+        texts.axis = .vertical
+        texts.spacing = 2
+        let row = UIStackView(arrangedSubviews: [icon, texts])
+        row.spacing = 12
+        row.alignment = .center
+        row.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(row)
+        NSLayoutConstraint.activate([
+            row.leadingAnchor.constraint(equalTo: leadingAnchor),
+            row.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor),
+            row.topAnchor.constraint(equalTo: topAnchor),
+            row.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+        isAccessibilityElement = identifier != nil
+        accessibilityTraits = .header
+        accessibilityIdentifier = identifier
+        applySubtitle(subtitle)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    /// Updates the optional production entry-count subtitle.
+    func applySubtitle(_ subtitle: String?) {
+        subtitleLabel.text = subtitle
+        subtitleLabel.isHidden = subtitle == nil
+        accessibilityLabel = [instrument.label, subtitle].compactMap { $0 }.joined(separator: ", ")
+    }
+}
+
 // MARK: - Instrument card
 
 /// One instrument's leaderboard preview on Song Detail (``SongScorePreview``): a large
@@ -25,10 +83,7 @@ final class UKSongScorePreviewView: UIView, UKSongPreviewCard {
     private let instrument: Instrument
     private let context: UKContext
     private let hasPreload: Bool
-    private let headerIcon: UKInstrumentIconView
-    private let titleLabel: UKLabel
-    private let subtitleLabel = UKLabel(style: .subheadline)
-    private let header = UIView()
+    private let header: UKSongInstrumentHeaderView
     private let body = UKLayoutProbeView()
     private let observations = UKObservationBag()
     private var state: LoadState
@@ -59,28 +114,12 @@ final class UKSongScorePreviewView: UIView, UKSongPreviewCard {
         self.context = context
         state = preloaded ?? .loading
         if case .loading? = preloaded { hasPreload = false } else { hasPreload = preloaded != nil }
-        headerIcon = UKInstrumentIconView(
-            instrument, keyboard: song.usesKeyboardIcon && (instrument == .lead || instrument == .proLead),
-            size: UKFont.scaled(48, relativeTo: .title3), hidesFromAccessibility: true
+        header = UKSongInstrumentHeaderView(
+            instrument: instrument, keyboardIcon: song.usesKeyboardIcon,
+            identifier: "fst.song-detail.card-header.\(instrument.rawValue)"
         )
-        titleLabel = UKLabel(instrument.label, style: .title3, weight: .bold)
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
-        let texts = UIStackView(arrangedSubviews: [titleLabel, subtitleLabel])
-        texts.axis = .vertical
-        texts.spacing = 2
-        let row = UIStackView(arrangedSubviews: [headerIcon, texts])
-        row.spacing = 12
-        row.alignment = .center
-        row.translatesAutoresizingMaskIntoConstraints = false
-        header.addSubview(row)
-        NSLayoutConstraint.activate([
-            row.leadingAnchor.constraint(equalTo: header.leadingAnchor), row.trailingAnchor.constraint(lessThanOrEqualTo: header.trailingAnchor),
-            row.topAnchor.constraint(equalTo: header.topAnchor), row.bottomAnchor.constraint(equalTo: header.bottomAnchor),
-        ])
-        header.isAccessibilityElement = true
-        header.accessibilityTraits = .header
-        header.accessibilityIdentifier = "fst.song-detail.card-header.\(instrument.rawValue)"
         let stack = UIStackView(arrangedSubviews: [header, body])
         stack.axis = .vertical
         stack.spacing = 8
@@ -218,9 +257,7 @@ final class UKSongScorePreviewView: UIView, UKSongPreviewCard {
     private func render() {
         var subtitle: String?
         if case let .loaded(payload) = state { subtitle = SongDetailPlan.entriesSubtitle(payload) }
-        subtitleLabel.text = subtitle
-        subtitleLabel.isHidden = subtitle == nil
-        header.accessibilityLabel = [instrument.label, subtitle].compactMap { $0 }.joined(separator: ", ")
+        header.applySubtitle(subtitle)
         renderedLayout = rowLayout
         let next: UIView
         switch state {
