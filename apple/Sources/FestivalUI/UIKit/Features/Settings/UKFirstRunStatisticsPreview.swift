@@ -194,7 +194,7 @@ final class UKFirstRunStatisticsPreview: UIView, UKFirstRunDemoHosting {
             spacing: StatGridColumns.spacing,
             available: Double(budget)
         )
-        let rows = min(heights.count, max(1, fitted))
+        let rows = min(heights.count, max(0, fitted))
         grid.maxRows = rows
         grid.prepare(width: width)
         grid.layoutIfNeeded()
@@ -226,7 +226,7 @@ final class UKFirstRunStatisticsPreview: UIView, UKFirstRunDemoHosting {
             heights.rows.count,
             FirstRunDemoFit.prefixCount(
                 available: Double(stage.size.height), fixed: fixed, items: items
-            ) ?? 1
+            ) ?? 0
         )
         table.setVisibleRowCount(count)
         let height = heights.chrome + heights.header
@@ -315,6 +315,7 @@ final class UKFirstRunTopSongsPreview: UIView, UKFirstRunDemoHosting {
     private var currentLayout: UKPercentileSongRowContent.Layout = .inline
     private var active = false
     private var artworkEnabled = false
+    private var usesCompactSample = false
     private var tickerTask: Task<Void, Never>?
     private var nextDeadline: CFTimeInterval?
     private var lastFitSignature: String?
@@ -459,7 +460,8 @@ final class UKFirstRunTopSongsPreview: UIView, UKFirstRunDemoHosting {
             rowHeights: allHeights.map(Double.init),
             spacing: 8
         )
-        if count == 0 { count = 1 }
+        usesCompactSample = count == 0 && compactSampleFits()
+        if usesCompactSample { count = 1 }
         count = min(count, slots.count)
         if var resized = mutable {
             resized.resize(visible: count)
@@ -510,12 +512,15 @@ final class UKFirstRunTopSongsPreview: UIView, UKFirstRunDemoHosting {
             let display = ScoreFormatting.percentileBucket(
                 percentile: FirstRunStatisticsSamples.topSongPercentiles[index]
             ) ?? "Top 100%"
-            let song = rotation?.rows.indices.contains(index) == true
+            let compact = usesCompactSample && index == 0
+            let rows = compact ? nil : rotation?.rows
+            let song = rows?.indices.contains(index) == true
                 ? rotation?.rows[index] : nil
-            let render = model(for: index, percentile: display, rows: rotation?.rows)
+            let render = model(for: index, percentile: display, rows: rows)
+            let layout = compact ? UKPercentileSongRowContent.Layout.stacked : currentLayout
             slot.content.update(
                 model: render,
-                layout: currentLayout,
+                layout: layout,
                 traits: traitCollection,
                 session: artworkEnabled ? session : nil
             )
@@ -525,9 +530,21 @@ final class UKFirstRunTopSongsPreview: UIView, UKFirstRunDemoHosting {
                 "fst.first-run.demo.statistics-top-songs.pill.\(index)"
             slot.height = UKPercentileSongRowContent.height(
                 forWidth: stage.size.width,
-                model: render, layout: currentLayout, traits: traitCollection
+                model: render, layout: layout, traits: traitCollection
             )
         }
+    }
+
+    private func compactSampleFits() -> Bool {
+        let display = ScoreFormatting.percentileBucket(
+            percentile: FirstRunStatisticsSamples.topSongPercentiles[0]
+        ) ?? "Top 100%"
+        let height = UKPercentileSongRowContent.height(
+            forWidth: stage.size.width,
+            model: .init(title: nil, subtitle: nil, albumArt: nil, percentile: display),
+            layout: .stacked, traits: traitCollection
+        )
+        return height <= stage.size.height + 0.5
     }
 
     private func bindPool() {
@@ -574,6 +591,7 @@ final class UKFirstRunTopSongsPreview: UIView, UKFirstRunDemoHosting {
             && !UKAccessibility.reduceMotion
             && !DebugAnimationOverride.stillBackground
             && !UKAccessibility.cardIsOpaque
+            && !usesCompactSample
             && rotation?.canRotate == true
         if runs {
             if tickerTask == nil {

@@ -947,7 +947,9 @@ final class UKFirstRunSlideView: UIView {
         contentScroll.isScrollEnabled = bodyMode
         if bodyMode {
             let width = bounds.width - 32
-            let stageHeight = max(180, demoMetrics.minimumHeight)
+            let stageHeight = max(
+                CGFloat(180), demoMetrics.minimumHeight, demoMetrics.preferredHeight
+            )
             demoSlot.frame = CGRect(x: 16, y: 8, width: width, height: stageHeight)
             narrationScroll.frame = CGRect(
                 x: 16, y: stageHeight + 16, width: width,

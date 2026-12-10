@@ -62,6 +62,7 @@ final class UKStatTileView: UIControl {
         wash.isUserInteractionEnabled = false
         ukPin(wash)
         valueLabel.baselineAdjustment = .alignCenters
+        valueLabel.setContentCompressionResistancePriority(.required, for: .vertical)
         captionLabel.setContentCompressionResistancePriority(.required, for: .vertical)
         let stars = UKStarRatingView(stars: 6, gold: true, size: 16)
         stars.isUserInteractionEnabled = false
@@ -150,11 +151,18 @@ final class UKStatTileView: UIControl {
     /// - Returns: Pixel-ceiled production tile height under the live traits.
     func height(forWidth width: CGFloat) -> CGFloat {
         let scale = max(1, traitCollection.displayScale)
-        let measured = systemLayoutSizeFitting(
-            CGSize(width: width, height: UIView.layoutFittingCompressedSize.height),
-            withHorizontalFittingPriority: .required,
-            verticalFittingPriority: .fittingSizeLevel
-        ).height
+        let horizontalInsets = 2 * (sideInsets.first?.constant ?? 22)
+        let fittingSize = CGSize(
+            width: max(1, width - horizontalInsets),
+            height: UIView.layoutFittingExpandedSize.height
+        )
+        let valueHeight = valueLabel.isHidden
+            ? max(28, starsHolder.systemLayoutSizeFitting(
+                UIView.layoutFittingCompressedSize
+            ).height)
+            : valueLabel.sizeThatFits(fittingSize).height
+        let captionHeight = captionLabel.sizeThatFits(fittingSize).height
+        let measured = 28 + valueHeight + 2 + captionHeight
         return ceil(measured * scale) / scale
     }
 

@@ -86,6 +86,193 @@ struct FirstRunStatisticsDemoPolicyTests {
         }
     }
 
+    @Test("Statistics stat values retain their intrinsic height at XXXL")
+    func statValuesDoNotCompressAtXXXL() throws {
+        let preview = try #require(UKFirstRunStatisticsPreview(
+            slideID: "statistics-drill-down", layout: { .standardPhone }
+        ))
+        preview.traitOverrides.preferredContentSizeCategory = .extraExtraExtraLarge
+        host(preview, size: CGSize(width: 313, height: 241))
+        let values = descendants(of: preview).compactMap { $0 as? UILabel }.filter {
+            ["142", "12", "96.2%", "38 (26.8%)"].contains($0.text) && isShown($0, in: preview)
+        }
+        #expect(values.count >= 3)
+        for value in values {
+            #expect(value.bounds.height + 0.5 >= value.font.lineHeight)
+        }
+    }
+
+    @Test("Statistics previews omit rows that cannot fit whole")
+    func undersizedStatisticsHostsHaveNoPartialRows() throws {
+        let gridPreview = try #require(UKFirstRunStatisticsPreview(
+            slideID: "statistics-instrument-breakdown", layout: { .standardPhone }
+        ))
+        gridPreview.traitOverrides.preferredContentSizeCategory = .accessibilityExtraLarge
+        host(gridPreview, size: CGSize(width: 313, height: 20))
+        #expect(!descendants(of: gridPreview).contains {
+            $0.accessibilityIdentifier?.hasPrefix(
+                "fst.first-run.demo.statistics-instrument-breakdown.tile."
+            ) == true && isShown($0, in: gridPreview)
+        })
+
+        let tablePreview = try #require(UKFirstRunStatisticsPreview(
+            slideID: "statistics-percentiles", layout: { .standardPhone }
+        ))
+        tablePreview.traitOverrides.preferredContentSizeCategory = .accessibilityExtraLarge
+        host(tablePreview, size: CGSize(width: 313, height: 20))
+        #expect(!descendants(of: tablePreview).contains {
+            $0.accessibilityIdentifier?.hasPrefix(
+                "fst.first-run.demo.statistics-percentiles.row."
+            ) == true && isShown($0, in: tablePreview)
+        })
+
+        let topSongs = UKFirstRunTopSongsPreview(
+            session: FestivalSession(factory: { throw FestivalAPIError.invalidResource })
+        )
+        topSongs.traitOverrides.preferredContentSizeCategory = .accessibilityExtraLarge
+        host(topSongs, size: CGSize(width: 313, height: 20))
+        #expect(!descendants(of: topSongs).contains {
+            $0.accessibilityIdentifier?.hasPrefix(
+                "fst.first-run.demo.statistics-top-songs.row."
+            ) == true && isShown($0, in: topSongs)
+        })
+    }
+
+    @Test("Accessible body overflow reserves each demo's measured minimum")
+    func bodyOverflowUsesMeasuredStatisticsMinimum() throws {
+        let catalogSlide = try #require(
+            FirstRunCatalog.slides(for: .statistics).first {
+                $0.id == "statistics-instrument-breakdown"
+            }
+        )
+        let slide = UKFirstRunSlideView(
+            page: .statistics,
+            slide: catalogSlide,
+            session: FestivalSession(factory: { throw FestivalAPIError.invalidResource }),
+            scoreHistoryEntries: [],
+            preview: nil,
+            layout: { .standardPhone }
+        )
+        slide.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
+        let host = UIView(frame: CGRect(x: 0, y: 0, width: 667, height: 500))
+        host.addSubview(slide)
+        slide.apply(.init(
+            arrangement: .stacked,
+            footerArrangement: .inline,
+            scrollMode: .body,
+            stage: .init(x: 16, y: 8, width: 635, height: 100),
+            narration: .init(x: 16, y: 116, width: 635, height: 300),
+            footer: .init(x: 16, y: 400, width: 635, height: 66),
+            leadingMargin: 16,
+            trailingMargin: 16
+        ))
+        host.layoutIfNeeded()
+        let stage = try #require(descendants(of: slide).first {
+            $0.accessibilityIdentifier == "fst.first-run.stage"
+        })
+        let required = max(
+            CGFloat(180),
+            slide.demoMetrics.minimumHeight,
+            slide.demoMetrics.preferredHeight
+        )
+        #expect(abs(stage.bounds.height - required) <= 0.5)
+    }
+
+    @Test("Accessibility minima cover the first complete Statistics sample")
+    func accessibilityMetricsCoverFirstSample() throws {
+        for slideID in [
+            "statistics-drill-down",
+            "statistics-instrument-breakdown",
+            "statistics-percentiles",
+        ] {
+            let preview = try #require(UKFirstRunStatisticsPreview(
+                slideID: slideID, layout: { .standardPhone }
+            ))
+            preview.traitOverrides.preferredContentSizeCategory = .accessibilityExtraLarge
+            host(preview, size: CGSize(width: 313, height: 1000))
+            let prefix = "fst.first-run.demo.\(slideID)"
+            let required: CGFloat
+            if slideID == "statistics-percentiles" {
+                let header = try #require(descendants(of: preview).first {
+                    $0.accessibilityIdentifier == "\(prefix).header"
+                })
+                let first = try #require(descendants(of: preview).first {
+                    $0.accessibilityIdentifier == "\(prefix).row.0"
+                })
+                let paintedHeader = header.convert(header.bounds, to: preview)
+                let paintedRow = first.convert(first.bounds, to: preview)
+                required = paintedRow.maxY - paintedHeader.minY
+            } else {
+                let firstTileID = slideID == "statistics-drill-down"
+                    ? "played" : "songs-played"
+                let first = try #require(descendants(of: preview).first {
+                    $0.accessibilityIdentifier == "\(prefix).tile.\(firstTileID)"
+                })
+                let tile = first.convert(first.bounds, to: preview)
+                var headerHeight: CGFloat = 0
+                if slideID == "statistics-instrument-breakdown" {
+                    let header = try #require(descendants(of: preview).first {
+                        $0.accessibilityIdentifier == "\(prefix).header"
+                    })
+                    headerHeight = header.convert(header.bounds, to: preview).height + 12
+                }
+                required = headerHeight + tile.height
+            }
+            #expect(
+                preview.firstRunDemoMetrics.minimumHeight + 0.5 >= required,
+                "\(slideID) minimum covers its first complete sample"
+            )
+        }
+
+        let topSongs = UKFirstRunTopSongsPreview(
+            session: FestivalSession(factory: { throw FestivalAPIError.invalidResource })
+        )
+        topSongs.traitOverrides.preferredContentSizeCategory = .accessibilityExtraLarge
+        host(topSongs, size: CGSize(width: 313, height: 1000))
+        let firstRow = try #require(descendants(of: topSongs).first {
+            $0.accessibilityIdentifier
+                == "fst.first-run.demo.statistics-top-songs.row.0"
+        })
+        #expect(
+            topSongs.firstRunDemoMetrics.minimumHeight + 0.5
+                >= firstRow.convert(firstRow.bounds, to: topSongs).height
+        )
+    }
+
+    @Test("Accessibility XL keeps one whole Statistics sample at SE split size")
+    func accessibilityXLKeepsFirstSampleAtSE() throws {
+        for stage in [CGSize(width: 313, height: 241), CGSize(width: 635, height: 180)] {
+            for (slideID, itemID) in [
+                ("statistics-instrument-breakdown", "tile.songs-played"),
+                ("statistics-percentiles", "row.0"),
+            ] {
+                let preview = try #require(UKFirstRunStatisticsPreview(
+                    slideID: slideID, layout: { .standardPhone }
+                ))
+                preview.traitOverrides.preferredContentSizeCategory = .accessibilityExtraLarge
+                host(preview, size: stage)
+                #expect(descendants(of: preview).contains {
+                    $0.accessibilityIdentifier
+                        == "fst.first-run.demo.\(slideID).\(itemID)"
+                        && isShown($0, in: preview)
+                }, "\(slideID) keeps one complete sample at \(stage)")
+            }
+        }
+
+        for stage in [CGSize(width: 313, height: 241), CGSize(width: 635, height: 180)] {
+            let topSongs = UKFirstRunTopSongsPreview(
+                session: FestivalSession(factory: { throw FestivalAPIError.invalidResource })
+            )
+            topSongs.traitOverrides.preferredContentSizeCategory = .accessibilityExtraLarge
+            host(topSongs, size: stage)
+            #expect(descendants(of: topSongs).contains {
+                $0.accessibilityIdentifier
+                    == "fst.first-run.demo.statistics-top-songs.row.0"
+                    && isShown($0, in: topSongs)
+            }, "Top Songs keeps one complete sample at \(stage)")
+        }
+    }
+
     @Test("Drill-down pulses exactly the linked native tiles")
     func drillDownPulseTargets() throws {
         let preview = try #require(UKFirstRunStatisticsPreview(
@@ -169,6 +356,28 @@ struct FirstRunStatisticsDemoPolicyTests {
                 .selectProfile,
                 overlayAlpha: PillSpecimenCurve.alpha(at: Double(frame) / 30)
             ) >= 4.5)
+        }
+    }
+
+    @Test("Select Profile symbol geometry scales with the label text")
+    func selectProfileGlyphFitsAccessibilityText() throws {
+        let specimen = UKFirstRunPillSpecimen(
+            tone: .selectProfile, slideID: "statistics-select-profile"
+        )
+        specimen.traitOverrides.preferredContentSizeCategory = .accessibilityExtraLarge
+        host(specimen, size: CGSize(width: 313, height: 241))
+        let pill = try #require(descendants(of: specimen).first {
+            $0.accessibilityIdentifier
+                == "fst.first-run.demo.statistics-select-profile.pill"
+        })
+        let icons = descendants(of: specimen).compactMap { $0 as? UIImageView }
+        #expect(icons.count == 2)
+        for icon in icons {
+            #expect(icon.bounds.width + 0.5 >= icon.intrinsicContentSize.width)
+            #expect(icon.bounds.height + 0.5 >= icon.intrinsicContentSize.height)
+            #expect(pill.bounds.insetBy(dx: -0.5, dy: -0.5).contains(
+                icon.convert(icon.bounds, to: pill)
+            ))
         }
     }
 

@@ -51,6 +51,15 @@ enum PillSpecimenVariant: Equatable {
 
 /// Intrinsic capsule fit rules shared by all three Song Info Shop lessons.
 enum PillSpecimenGeometry {
+    /// Scaled square reserved for the specimen's symbol at one Dynamic Type category.
+    static func glyphSize(
+        variant: PillSpecimenVariant, traits: UITraitCollection,
+        tone: PillSpecimenTone = .inShop
+    ) -> CGFloat {
+        let wide = variant == .wide && tone.hasWidePreset
+        return UKFont.scaled(wide ? 28 : 16, relativeTo: wide ? .title1 : .caption1, traits: traits)
+    }
+
     /// Chooses wide, small or wrapped specimens with four-point stage clearance.
     static func variant(
         stage: CGSize, wideOneLine: CGSize, smallOneLine: CGSize, smallWrapped: CGSize
@@ -71,7 +80,7 @@ enum PillSpecimenGeometry {
         traits.performAsCurrent {
             let wide = variant == .wide && tone.hasWidePreset
             let font = UKFont.font(wide ? .title1 : .caption1, weight: .semibold)
-            let glyph: CGFloat = wide ? 28 : 16
+            let glyph = glyphSize(variant: variant, traits: traits, tone: tone)
             let gap: CGFloat = wide ? 10 : tone == .selectProfile ? 8 : 4
             let leading: CGFloat = wide ? 36 : 10
             let trailing: CGFloat = wide ? 48 : tone == .selectProfile ? 12 : 10
@@ -373,7 +382,9 @@ final class UKFirstRunPillSpecimen: UIView, UKFirstRunDemoHosting {
         for stack in [lightStack, darkStack] { stack.frame = card.contentView.bounds }
         let usesWide = variant == .wide && tone.hasWidePreset
         let textStyle: UIFont.TextStyle = usesWide ? .title1 : .caption1
-        let glyphSize: CGFloat = usesWide ? 28 : 16
+        let glyphSize = PillSpecimenGeometry.glyphSize(
+            variant: variant, traits: traitCollection, tone: tone
+        )
         let stackGap: CGFloat = usesWide ? 10 : tone == .selectProfile ? 8 : 4
         let isStacked = variant == .smallStacked
         for icon in [lightIcon, darkIcon] {
