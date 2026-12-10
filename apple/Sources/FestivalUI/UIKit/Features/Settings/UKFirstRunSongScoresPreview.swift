@@ -177,16 +177,17 @@ final class UKFirstRunSongScoresPreview: UIView, UKFirstRunDemoHosting {
             UKSelfSizing.fittingHeight(of: $0, width: width)
         } ?? 0
         let headingGap: CGFloat = heading == nil ? 0 : 8
-        card.setVisibleRowCount(1)
         measuredBodyHeight = ceil(
-            headingHeight + headingGap + card.fittedHeight(at: width)
+            headingHeight + headingGap
+                + card.fittedHeight(at: width, visibleRowCount: 1)
         )
         var selected = 0
         var cardHeight: CGFloat = 0
         for count in 1...rows.count {
-            card.setVisibleRowCount(count)
             card.surfaceTopFade = nil
-            let height = ceil(card.fittedHeight(at: width))
+            let height = ceil(card.fittedHeight(
+                at: width, visibleRowCount: count
+            ))
             if headingHeight + headingGap + height <= stage.size.height + 0.5 {
                 selected = count
                 cardHeight = height
@@ -198,7 +199,9 @@ final class UKFirstRunSongScoresPreview: UIView, UKFirstRunDemoHosting {
             selected = 1
         }
         card.setVisibleRowCount(selected)
-        cardHeight = ceil(card.fittedHeight(at: width))
+        cardHeight = ceil(card.fittedHeight(
+            at: width, visibleRowCount: selected
+        ))
         visibleRows = selected
         if case .scoreHistory = mode, let first = rows.first, !UKAccessibility.hardEdge(traitCollection) {
             card.surfaceTopFade = UKSelfSizing.fittingHeight(of: first, width: width)

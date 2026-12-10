@@ -312,6 +312,7 @@ final class UKGroupSectionView: UIView {
     private var measuredWidth: CGFloat?
     private var measuredTextSize: UIContentSizeCategory?
     private var rowViews: [UIView] = []
+    private var arrangedRowViews: [UIView] = []
     private var separators: [UKHairlineView] = []
 
     private static let formInset: CGFloat = 20
@@ -440,10 +441,12 @@ final class UKGroupSectionView: UIView {
     func setRows(_ rows: [UIView]) {
         rowStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         rowViews = []
+        arrangedRowViews = []
         separators = []
         if surface == .form, case .padded = rowStyle {
             rowViews = Self.formRows(rows)
-            rowViews.forEach(rowStack.addArrangedSubview)
+            arrangedRowViews = rowViews
+            arrangedRowViews.forEach(rowStack.addArrangedSubview)
             return
         }
         for (index, row) in rows.enumerated() {
@@ -454,11 +457,14 @@ final class UKGroupSectionView: UIView {
                 rowStack.addArrangedSubview(separator)
                 separators.append(separator)
             }
+            let arrangedRow: UIView
             switch rowStyle {
-            case .padded: rowStack.addArrangedSubview(Self.paddedRow(row))
-            case .flush: rowStack.addArrangedSubview(row)
+            case .padded: arrangedRow = Self.paddedRow(row)
+            case .flush: arrangedRow = row
             }
+            rowStack.addArrangedSubview(arrangedRow)
             rowViews.append(row)
+            arrangedRowViews.append(arrangedRow)
         }
     }
 
@@ -482,6 +488,7 @@ final class UKGroupSectionView: UIView {
         for (index, separator) in separators.enumerated() {
             separator.isHidden = index + 1 >= visible
         }
+        rowStack.updateConstraintsIfNeeded()
     }
 
     /// Separator above a source row, or nil for the first row.
@@ -605,8 +612,28 @@ final class UKGroupSectionView: UIView {
 
     /// The exact card height at `width`, including all padded rows and the in-card action.
     func fittedHeight(at width: CGFloat) -> CGFloat {
-        let rowsHeight = rowStack.arrangedSubviews.filter { !$0.isHidden }.reduce(CGFloat(0)) {
-            $0 + UKSelfSizing.fittingHeight(of: $1, width: width)
+        let visible = rowStack.arrangedSubviews.filter { !$0.isHidden }
+        return fittedHeight(at: width, rowStackViews: visible)
+    }
+
+    /// Measures one complete source-row prefix without changing the displayed prefix.
+    ///
+    /// - Parameters:
+    ///   - width: Card width in points.
+    ///   - visibleRowCount: Number of source rows to measure.
+    /// - Returns: The exact card height for that prefix, including the action and header.
+    func fittedHeight(at width: CGFloat, visibleRowCount: Int) -> CGFloat {
+        let count = min(max(0, visibleRowCount), arrangedRowViews.count)
+        let rows = Array(arrangedRowViews.prefix(count))
+        let rowSeparators = Array(separators.prefix(max(0, count - 1)))
+        return fittedHeight(at: width, rowStackViews: rows + rowSeparators)
+    }
+
+    private func fittedHeight(at width: CGFloat, rowStackViews: [UIView]) -> CGFloat {
+        let rowsHeight = UKSelfSizing.withUnhiddenArrangedSubviews(in: rowStack) {
+            rowStackViews.reduce(CGFloat(0)) {
+                $0 + UKSelfSizing.fittingHeight(of: $1, width: width)
+            }
         }
         var cardHeight = rowsHeight
         if !actionHolder.isHidden, let action = actionHolder.subviews.first {

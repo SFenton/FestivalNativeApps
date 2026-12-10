@@ -481,8 +481,13 @@ Every song-using demo (Songs, `statistics-top-songs`, `rivals-detail`,
   reserves the full Dynamic Type primary target, then scrolls narration (beside the demo when the
   body is wide enough to split, as on slab landscape; stacked otherwise); if the demo and one
   complete narration line cannot fit, the combined demo/narration body scrolls. Header and
-  footer controls stay reachable. HIG Typography: "Keep text truncation to a minimum as font
-  size increases."
+  footer controls stay reachable. Grouped preview cards measure every candidate row prefix at
+  its unconstrained height, without first hiding that prefix in a `UIStackView`: UIKit's
+  `UISV-hiding` zero-height constraints may remain until the next constraint pass. UIKit score
+  demos therefore use `UKGroupSectionView.fittedHeight(at:visibleRowCount:)` and commit exactly
+  one final visibility prefix; every admitted row keeps its fitted label height at AX5. HIG
+  Layout: "rows/containers may grow to avoid clipping/overlap and allow multiple lines." HIG
+  Typography: "Keep text truncation to a minimum as font size increases."
 
 | Slide id | Demo | Real UI used |
 |---|---|---|

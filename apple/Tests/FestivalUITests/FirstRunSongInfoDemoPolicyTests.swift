@@ -159,6 +159,176 @@ struct FirstRunSongInfoDemoPolicyTests {
         }
     }
 
+    @Test("Grouped rows settle unhidden fitting heights after visibility changes")
+    func groupSectionMeasuresRowsWithoutCommittedHidingConstraints() {
+        for mounted in [false, true] {
+            let card = UKGroupSectionView(rows: .flush(separatorInset: 14))
+            card.translatesAutoresizingMaskIntoConstraints = true
+            let rows = (0..<3).map { index in
+                let row = UKLabel(
+                    "Row \(index + 1) keeps its complete AX5 score-history content",
+                    style: .title2, lines: 0
+                )
+                row.traitOverrides.preferredContentSizeCategory =
+                    .accessibilityExtraExtraExtraLarge
+                row.updateTraitsIfNeeded()
+                return row
+            }
+            card.setRows(rows)
+            card.frame = CGRect(x: 0, y: 0, width: 456, height: 1_000)
+            let window = mounted
+                ? UIWindow(frame: CGRect(x: 0, y: 0, width: 956, height: 1_200))
+                : nil
+            if let window {
+                window.addSubview(card)
+                window.makeKeyAndVisible()
+            }
+            defer {
+                card.removeFromSuperview()
+                window?.isHidden = true
+            }
+
+            func layout() {
+                if let window {
+                    window.layoutIfNeeded()
+                } else {
+                    card.layoutIfNeeded()
+                }
+            }
+
+            card.setVisibleRowCount(2)
+            layout()
+            let settledTwoRows = card.fittedHeight(at: 456)
+            card.setVisibleRowCount(1)
+            layout()
+            card.setVisibleRowCount(2)
+            let immediatelyAfterReveal = card.fittedHeight(at: 456)
+
+            #expect(
+                abs(immediatelyAfterReveal - settledTwoRows) <= 0.5,
+                "\(mounted ? "mounted" : "detached") card measured \(immediatelyAfterReveal) instead of \(settledTwoRows)"
+            )
+        }
+    }
+
+    @Test("AX5 score demos reject a clipped second row and fit two complete rows")
+    func scoreDemosUseFullRowsForAX5StageFit() throws {
+        let host = UIViewController()
+        host.traitOverrides.preferredContentSizeCategory =
+            .accessibilityExtraExtraExtraLarge
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 956, height: 1_200))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+
+        for slideID in ["songinfo-view-all", "songinfo-top-scores"] {
+            let preview = try #require(UKFirstRunSongScoresPreview(slideID: slideID))
+            host.view.addSubview(preview)
+            defer { preview.removeFromSuperview() }
+            preview.frame = CGRect(x: 0, y: 0, width: 456, height: 1_000)
+            preview.updateTraitsIfNeeded()
+            preview.firstRunDemoAvailableSizeDidChange(.init(
+                size: preview.bounds.size, isSplit: false, reduceMotion: true
+            ))
+            window.layoutIfNeeded()
+
+            let card = try #require(descendants(of: preview).compactMap {
+                $0 as? UKGroupSectionView
+            }.first)
+            card.setVisibleRowCount(2)
+            card.layoutIfNeeded()
+            let twoRows = card.fittedHeight(at: 456)
+            let fullRowHeights = descendants(of: card).filter {
+                $0.accessibilityIdentifier?.hasPrefix(
+                    "fst.first-run.demo.\(slideID).row."
+                ) == true && !$0.isHidden
+            }.prefix(2).map { row in
+                UKSelfSizing.fittingHeight(of: row, width: 456)
+            }
+            card.setVisibleRowCount(1)
+            card.layoutIfNeeded()
+            let oneRow = card.fittedHeight(at: 456)
+            card.setVisibleRowCount(2)
+            let staleTwoRows = card.fittedHeight(at: 456)
+            #expect(
+                abs(staleTwoRows - twoRows) <= 0.5,
+                "\(slideID) stale row height \(staleTwoRows) instead of \(twoRows)"
+            )
+            card.setVisibleRowCount(1)
+            card.layoutIfNeeded()
+
+            let heading = descendants(of: preview).first {
+                $0.accessibilityIdentifier
+                    == "fst.first-run.demo.songinfo-top-scores.heading"
+            }
+            let headingHeight = heading.map {
+                UKSelfSizing.fittingHeight(of: $0, width: 456)
+            } ?? 0
+            let headingGap: CGFloat = heading == nil ? 0 : 8
+            let oneBodyRow = headingHeight + headingGap + oneRow
+            let twoBodyRows = headingHeight + headingGap + twoRows
+            let staleBodyRows = headingHeight + headingGap + staleTwoRows
+            let clippedCandidate = staleBodyRows < twoBodyRows
+                ? staleBodyRows + (twoBodyRows - staleBodyRows) / 2
+                : oneBodyRow + (twoBodyRows - oneBodyRow) / 2
+            #expect(clippedCandidate > oneBodyRow && clippedCandidate < twoBodyRows)
+
+            preview.frame.size.height = oneBodyRow
+            preview.firstRunDemoAvailableSizeDidChange(.init(
+                size: preview.bounds.size, isSplit: false, reduceMotion: true
+            ))
+            window.layoutIfNeeded()
+            #expect(
+                descendants(of: card).filter {
+                    $0.accessibilityIdentifier?.hasPrefix(
+                        "fst.first-run.demo.\(slideID).row."
+                    ) == true && !$0.isHidden
+                }.count == 1
+            )
+
+            preview.frame.size.height = clippedCandidate
+            preview.firstRunDemoAvailableSizeDidChange(.init(
+                size: preview.bounds.size, isSplit: false, reduceMotion: true
+            ))
+            let visibleAtClippedCandidate = descendants(of: card).filter {
+                $0.accessibilityIdentifier?.hasPrefix(
+                    "fst.first-run.demo.\(slideID).row."
+                ) == true && !$0.isHidden
+            }
+            #expect(
+                visibleAtClippedCandidate.count == 1,
+                "\(slideID) admitted \(visibleAtClippedCandidate.count) rows at \(clippedCandidate) pt; one needs \(oneBodyRow) and two need \(twoBodyRows)"
+            )
+            window.layoutIfNeeded()
+
+            preview.frame.size.height = twoBodyRows + 0.5
+            preview.firstRunDemoAvailableSizeDidChange(.init(
+                size: preview.bounds.size, isSplit: false, reduceMotion: true
+            ))
+            let visibleForTwoRows = descendants(of: card).filter {
+                $0.accessibilityIdentifier?.hasPrefix(
+                    "fst.first-run.demo.\(slideID).row."
+                ) == true && !$0.isHidden
+            }
+            #expect(visibleForTwoRows.count == 2, "\(slideID) fits exactly two complete rows")
+            window.layoutIfNeeded()
+            for (index, row) in visibleForTwoRows.enumerated() {
+                #expect(
+                    row.bounds.height + 0.5 >= fullRowHeights[index],
+                    "\(slideID) row \(index) height \(row.bounds.height) is below \(fullRowHeights[index])"
+                )
+                for label in descendants(of: row).compactMap({ $0 as? UILabel })
+                    where !label.isHidden && !(label.text ?? "").isEmpty {
+                    #expect(
+                        label.bounds.height >= ceil(label.font.lineHeight) - 1,
+                        "\(slideID) row \(index) clipped \(label.text ?? "") at \(label.bounds.height) pt"
+                    )
+                }
+            }
+            preview.removeFromSuperview()
+        }
+    }
+
     @Test("AX5 body mode keeps one whole Song Info row and its action")
     func scoreCardsKeepCompactSampleAtAX5BodyWidth() throws {
         for (slideID, rowID, actionID) in [
