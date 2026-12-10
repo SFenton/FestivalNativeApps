@@ -51,6 +51,9 @@ public struct FirstRunModalLayout: Equatable, Sendable {
         public let trailingMargin: Double
         public let stackedNarrationHeight: Double
         public let splitNarrationHeight: Double
+        /// Narration height in the split when the demo narrows to its minimum width, or nil
+        /// when the demo cannot narrow.
+        public let narrowSplitNarrationHeight: Double?
         public let minimumNarrationLineHeight: Double
         public let minimumDemoHeight: Double
         /// Narrowest width the active demo can retain without clipping controls.
@@ -64,6 +67,7 @@ public struct FirstRunModalLayout: Equatable, Sendable {
         public init(
             width: Double, height: Double, leadingMargin: Double = 24, trailingMargin: Double = 24,
             stackedNarrationHeight: Double, splitNarrationHeight: Double,
+            narrowSplitNarrationHeight: Double? = nil,
             minimumNarrationLineHeight: Double, minimumDemoHeight: Double = 180,
             minimumDemoWidth: Double = 0,
             preferredDemoHeight: Double = 300, stackedFooterHeight: Double,
@@ -75,6 +79,7 @@ public struct FirstRunModalLayout: Equatable, Sendable {
             self.trailingMargin = max(0, trailingMargin)
             self.stackedNarrationHeight = max(0, stackedNarrationHeight)
             self.splitNarrationHeight = max(0, splitNarrationHeight)
+            self.narrowSplitNarrationHeight = narrowSplitNarrationHeight.map { max(0, $0) }
             self.minimumNarrationLineHeight = max(0, minimumNarrationLineHeight)
             self.minimumDemoHeight = max(0, minimumDemoHeight)
             self.minimumDemoWidth = max(0, minimumDemoWidth)
@@ -181,15 +186,24 @@ public struct FirstRunModalLayout: Equatable, Sendable {
         let body = content(input, margins: margins)
         guard body.width >= 480 else { return nil }
         let columnGap: Double = 16
-        let demoWidth = min(
+        var demoWidth = min(
             360,
             0.52 * (body.width - columnGap),
             body.width - columnGap - 220
         )
-        let textWidth = body.width - columnGap - demoWidth
         let slotHeight = input.height - input.inlineFooterHeight - gap.top - gap.bottom
+        var narrationHeight = input.splitNarrationHeight
+        // Narrow the demo to its own minimum before the narration has to scroll.
+        let narrowWidth = splitNarrowDemoWidth(minimumDemoWidth: input.minimumDemoWidth)
+        if !narrationScrolls, narrationHeight > slotHeight,
+           let narrow = input.narrowSplitNarrationHeight, narrow <= slotHeight,
+           narrowWidth < demoWidth {
+            demoWidth = narrowWidth
+            narrationHeight = narrow
+        }
+        let textWidth = body.width - columnGap - demoWidth
         guard demoWidth >= max(240, input.minimumDemoWidth), textWidth >= 220,
-              narrationScrolls || input.splitNarrationHeight <= slotHeight,
+              narrationScrolls || narrationHeight <= slotHeight,
               slotHeight >= input.minimumDemoHeight,
               slotHeight >= input.minimumNarrationLineHeight
         else { return nil }
@@ -208,6 +222,14 @@ public struct FirstRunModalLayout: Equatable, Sendable {
             ),
             leadingMargin: margins.leading, trailingMargin: margins.trailing
         )
+    }
+
+    /// The narrowest split demo column: the demo's own minimum, never under 240 pt.
+    ///
+    /// - Parameter minimumDemoWidth: The active demo's declared minimum width.
+    /// - Returns: The narrow demo width.
+    public static func splitNarrowDemoWidth(minimumDemoWidth: Double) -> Double {
+        max(240, minimumDemoWidth)
     }
 
     private static func fallback(_ input: Input) -> FirstRunModalLayout {

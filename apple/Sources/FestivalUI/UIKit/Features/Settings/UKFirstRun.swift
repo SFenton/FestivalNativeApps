@@ -115,7 +115,9 @@ final class UKFirstRunCarouselViewController: UIViewController, UIGestureRecogni
             self.geometryDidChange?()
         }
 
-        mount(at: 0, animated: false)
+        // The first slide stays at its entrance start until the sheet finishes presenting
+        // (`presentationDidFinish`), so its settled state never flashes before the entrance.
+        mount(at: 0, animated: false, activates: false)
         updateControls(animated: false)
     }
 
@@ -179,10 +181,24 @@ final class UKFirstRunCarouselViewController: UIViewController, UIGestureRecogni
         let demoWidth = min(360, 0.52 * max(0, stackedWidth - 16), max(0, stackedWidth - 16 - 220))
         let splitWidth = max(220, stackedWidth - 16 - demoWidth)
         let metrics = activeSlide?.demoMetrics ?? FirstRunDemoMetrics()
+        let stackedTextHeight = activeSlide?.measuredNarrationHeight(
+            width: CGFloat(max(0, stackedWidth - 48))
+        ) ?? measuredNarrationHeight(width: CGFloat(max(0, stackedWidth - 48)))
+        let splitTextHeight = activeSlide?.measuredNarrationHeight(
+            width: CGFloat(max(0, splitWidth - 48))
+        ) ?? measuredNarrationHeight(width: CGFloat(max(0, splitWidth - 48)))
+        let narrowDemoWidth = FirstRunModalLayout.splitNarrowDemoWidth(
+            minimumDemoWidth: Double(metrics.minimumWidth)
+        )
+        let narrowSplitWidth = max(220, stackedWidth - 16 - narrowDemoWidth)
+        let narrowSplitTextHeight: Double? = narrowSplitWidth > splitWidth
+            ? activeSlide.map { Double($0.measuredNarrationHeight(width: CGFloat(max(0, narrowSplitWidth - 48)))) }
+            : nil
         let plan = FirstRunModalLayout.solve(.init(
             width: width, height: height, leadingMargin: leading, trailingMargin: trailing,
-            stackedNarrationHeight: measuredNarrationHeight(width: CGFloat(max(0, stackedWidth - 48))),
-            splitNarrationHeight: measuredNarrationHeight(width: CGFloat(max(0, splitWidth - 48))),
+            stackedNarrationHeight: stackedTextHeight,
+            splitNarrationHeight: splitTextHeight,
+            narrowSplitNarrationHeight: narrowSplitTextHeight,
             minimumNarrationLineHeight: minimumNarrationLineHeight,
             minimumDemoHeight: Double(metrics.minimumHeight),
             minimumDemoWidth: Double(metrics.minimumWidth),
@@ -340,7 +356,7 @@ final class UKFirstRunCarouselViewController: UIViewController, UIGestureRecogni
         onFinish()
     }
 
-    private func mount(at index: Int, animated: Bool) {
+    private func mount(at index: Int, animated: Bool, activates: Bool = true) {
         guard slides.indices.contains(index) else { return }
         let preview = UKFirstRunControllerPreview.make(for: slides[index].id)
         if let controller = preview?.controller {
@@ -361,7 +377,7 @@ final class UKFirstRunCarouselViewController: UIViewController, UIGestureRecogni
         body.accessibilityElements = [slide, dots, primary]
         preview?.controller.didMove(toParent: self)
         applyLayout()
-        slide.setActive(true, animated: animated)
+        if activates { slide.setActive(true, animated: animated) }
     }
 
     private func unmount() {
@@ -732,6 +748,8 @@ final class UKFirstRunSlideView: UIView {
                 heading: .fixed("Instrument Filters"),
                 identifierPrefix: "fst.first-run.demo.suggestions-instrument-filter"
             )
+        } else if slide.id == "leaderboards-experimental-metrics" {
+            demo = UKFirstRunRankByPreview()
         } else if let cataloguePreview {
             demo = cataloguePreview
         } else if let rankingsPreview {
@@ -837,7 +855,7 @@ final class UKFirstRunSlideView: UIView {
         contentScroll.isScrollEnabled = bodyMode
         if bodyMode {
             let width = bounds.width - 32
-            let stageHeight: CGFloat = 180
+            let stageHeight = max(180, demoMetrics.minimumHeight)
             demoSlot.frame = CGRect(x: 16, y: 8, width: width, height: stageHeight)
             narrationScroll.frame = CGRect(
                 x: 16, y: stageHeight + 16, width: width,
@@ -863,9 +881,6 @@ final class UKFirstRunSlideView: UIView {
         }
         narrationScroll.accessibilityValue = demoSlot.narrationValue
         accessibilityValue = demoSlot.narrationValue
-        competitionPreview?.setCompact(
-            layoutProvider().heightClass == .compact || UKFont.isAccessibilitySize(traitCollection)
-        )
         updateAccessibility()
     }
 
@@ -888,7 +903,7 @@ final class UKFirstRunSlideView: UIView {
         narrationScroll.isScrollEnabled = allowsScrolling
     }
 
-    private func measuredNarrationHeight(width: CGFloat) -> CGFloat {
+    func measuredNarrationHeight(width: CGFloat) -> CGFloat {
         let titleSize = titleLabel.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
         let descriptionSize = descriptionLabel.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
         return ceil(titleSize.height + 10 + descriptionSize.height)
@@ -932,7 +947,6 @@ final class UKFirstRunSlideView: UIView {
         isActiveSlide = active
         accessibilityElementsHidden = !active
         cataloguePreview?.setActive(active)
-        rankingsPreview?.setActive(active)
         competitionPreview?.setActive(active)
         statisticsPreview?.setActive(active)
         songChartPreview?.setActive(active)
@@ -973,11 +987,6 @@ final class UKFirstRunSlideView: UIView {
         for entrance in cataloguePreview?.entrances ?? [] {
             place(entrance.view, delay: entrance.delay)
         }
-        if let rankingsPreview {
-            for (index, item) in rankingsPreview.entranceItems.enumerated() {
-                place(item, delay: Double(index) * rankingsPreview.staggerInterval)
-            }
-        }
         if let competitionPreview {
             for (index, item) in competitionPreview.entranceItems.enumerated() {
                 place(item, delay: Double(index) * FirstRunMotion.rowStaggerSeconds)
@@ -1005,7 +1014,6 @@ final class UKFirstRunSlideView: UIView {
 
     private var entranceViews: [UIView] {
         var views = cataloguePreview?.entrances.map(\.view) ?? []
-        if let rankingsPreview { views += rankingsPreview.entranceItems }
         if let competitionPreview { views += competitionPreview.entranceItems }
         if let content = statisticsPreview?.entranceContent { views.append(content) }
         if let pathsPreview { views += [pathsPreview.selectors, pathsPreview.path] }
