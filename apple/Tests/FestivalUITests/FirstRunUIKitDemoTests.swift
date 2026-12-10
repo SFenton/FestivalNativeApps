@@ -235,6 +235,57 @@ struct FirstRunUIKitDemoTests {
         #expect(starts.value == 0)
     }
 
+    @Test("Entrance rise is presentation-only, so a frame set mid-entrance stays put")
+    func entranceKeepsModelFrame() {
+        let view = UIView()
+        UKFirstRunSlideView.enter(view, delay: 0.2, visible: false, animated: true, rise: 12)
+        let target = CGRect(x: 10, y: 20, width: 100, height: 40)
+        view.frame = target
+        #expect(view.transform == .identity)
+        #expect(view.layer.animationKeys()?.count == 2)
+        view.layer.removeAllAnimations()
+        #expect(view.frame == target)
+        #expect(view.alpha == 1)
+    }
+
+    @Test("Navigation lesson's accessibility-size rows grow to their wrapped titles")
+    func navigationLessonRowsFitAccessibilityTitles() throws {
+        let demo = UKFirstRunNavigationDemo(
+            session: sessionWithoutReads(Starts()),
+            layout: { .standardPhone }
+        )
+        let host = UIViewController()
+        host.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 956, height: 440))
+        window.rootViewController = host
+        host.view.addSubview(demo)
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        demo.frame = CGRect(x: 0, y: 0, width: 300, height: 320)
+        demo.updateTraitsIfNeeded()
+        demo.firstRunDemoAvailableSizeDidChange(
+            .init(size: demo.bounds.size, isSplit: true, reduceMotion: true)
+        )
+        demo.layoutIfNeeded()
+
+        let controls = descendants(in: demo).compactMap { $0 as? UIControl }
+            .filter { $0.accessibilityIdentifier?.hasPrefix("fst.first-run.demo.songs-navigation.") == true }
+            .sorted { $0.frame.minY < $1.frame.minY }
+        #expect(controls.count >= 3)
+        for (upper, lower) in zip(controls, controls.dropFirst()) {
+            #expect(upper.frame.maxY <= lower.frame.minY + 0.5)
+        }
+        for control in controls {
+            control.layoutIfNeeded()
+            let id = try #require(control.accessibilityIdentifier)
+            let label = try #require(
+                descendants(in: control).first { $0.accessibilityIdentifier == "\(id).label" }
+            )
+            #expect(label.frame.minY >= -0.5)
+            #expect(label.frame.maxY <= control.bounds.height + 0.5)
+        }
+    }
+
     @Test("Leaderboards overview fits complete canonical rows without View All")
     func leaderboardsOverviewFitsStage() throws {
         let demo = try #require(UKFirstRunRankingsPreview(slideID: "leaderboards-overview"))

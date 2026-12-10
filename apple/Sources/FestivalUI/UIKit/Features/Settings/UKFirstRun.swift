@@ -1087,26 +1087,46 @@ final class UKFirstRunSlideView: UIView {
     }
 
     /// Positions an illustration before or after the carousel's staggered entrance.
+    ///
+    /// The rise and fade live only on the presentation layer (backwards-filled, so the view
+    /// holds its start state through `delay`). The model transform stays identity, so a demo
+    /// or the narration that sets a frame mid-entrance lands where it asked rather than
+    /// `rise` points higher once the entrance ends.
+    ///
+    /// - Parameters:
+    ///   - view: The entrance item.
+    ///   - delay: Seconds before this item starts.
+    ///   - visible: Whether the item rests shown when not animated.
+    ///   - animated: Whether to play the staggered rise and fade.
+    ///   - rise: The start offset below the resting position.
     static func enter(
         _ view: UIView, delay: Double, visible: Bool, animated: Bool,
         rise: CGFloat = CGFloat(FirstRunMotion.entranceRise)
     ) {
         view.layer.removeAllAnimations()
-        let held = animated || !visible
-        view.alpha = held ? 0 : 1
-        view.transform = held
-            ? CGAffineTransform(translationX: 0, y: rise) : .identity
+        view.transform = .identity
+        view.alpha = animated || visible ? 1 : 0
         guard animated else { return }
-        let animator = UIViewPropertyAnimator(
-            duration: FirstRunMotion.entranceSeconds,
-            controlPoint1: CGPoint(x: 0, y: 0),
-            controlPoint2: CGPoint(x: 0.58, y: 1)
-        ) {
-            view.alpha = 1
-            view.transform = .identity
+        let begin = view.layer.convertTime(CACurrentMediaTime(), from: nil) + delay
+        let timing = CAMediaTimingFunction(controlPoints: 0, 0, 0.58, 1)
+        let lift = CABasicAnimation(keyPath: "transform.translation.y")
+        lift.fromValue = rise
+        lift.toValue = 0
+        lift.isAdditive = true
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 0
+        fade.toValue = 1
+        for (animation, key) in [(lift, entranceRiseKey), (fade, entranceFadeKey)] {
+            animation.beginTime = begin
+            animation.duration = FirstRunMotion.entranceSeconds
+            animation.timingFunction = timing
+            animation.fillMode = .backwards
+            view.layer.add(animation, forKey: key)
         }
-        animator.startAnimation(afterDelay: delay)
     }
+
+    private static let entranceRiseKey = "fst.first-run.entrance.rise"
+    private static let entranceFadeKey = "fst.first-run.entrance.fade"
 }
 
 // MARK: - Embedded previews

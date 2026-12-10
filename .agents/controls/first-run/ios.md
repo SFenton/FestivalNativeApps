@@ -261,6 +261,8 @@
   `PagePreferences.scoreHistorySort`.
 - The Songs Navigation slide uses a native tab controller with the same sample
   sections as SwiftUI, but no routes, accessory or exposed actions ([HIG Tab bars](https://developer.apple.com/design/human-interface-guidelines/tab-bars)).
+  At accessibility sizes its labelled rows grow to the wrapped title (48 pt minimum) instead of
+  overlapping; the stack scrolls when taller than the stage.
 
 ## Architecture
 
@@ -356,7 +358,10 @@
     accessibility order.
   - **Motion and input:** page requests fade the committed demo/narration group over 200 ms
     `ease-in`, drop while busy, then remount the target and play 400 ms ease-out entrances
-    (+12 pt, title at `125·N` ms and description at `125·(N+1)` ms). A 50 pt body swipe and
+    (+12 pt, title at `125·N` ms and description at `125·(N+1)` ms). The rise and fade are
+    presentation-only Core Animation (backwards fill); the model transform stays identity, so a
+    demo or the narration that sets a frame mid-entrance never lands 12 pt high (sweep
+    2026-12-10: clipped first-slide titles and the Statistics Lead icon). A 50 pt body swipe and
     arrow keys feed the same state machine. Close remains active from every phase. System
     Reduce Motion settles instantly; app-only Reduce Motion and the Debug still override also
     present/dismiss without animation.

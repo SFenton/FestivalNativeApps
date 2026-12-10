@@ -86,6 +86,20 @@ final class UKFirstRunNavigationDemo: UIView, UKFirstRunDemoHosting {
             didSet { alpha = isHighlighted ? 0.72 : 1 }
         }
 
+        /// The labelled row's height so a wrapped accessibility-size title never overflows it.
+        ///
+        /// - Parameters:
+        ///   - width: The row width.
+        ///   - minimum: The row's resting height.
+        /// - Returns: The taller of `minimum` and the wrapped title plus its vertical padding.
+        func labelledRowHeight(width: CGFloat, minimum: CGFloat) -> CGFloat {
+            let labelWidth = max(1, width - 12 - 26 - 14 - 12)
+            let height = label.sizeThatFits(
+                CGSize(width: labelWidth, height: .greatestFiniteMagnitude)
+            ).height
+            return max(minimum, ceil(height) + 16)
+        }
+
         func updateSelected(_ selected: Bool, animated: Bool) {
             label.font = UKFont.font(.caption2, weight: selected ? .bold : .regular)
             let apply = {
@@ -317,8 +331,17 @@ final class UKFirstRunNavigationDemo: UIView, UKFirstRunDemoHosting {
             gap = 2
         }
         let horizontal = variant == .bottom && !labelled
-        let figureHeight = stackHeight
         let figureWidth = horizontal ? width : min(width, stage.size.width)
+        let rowHeights = items.map { item -> CGFloat in
+            guard labelled, let control = buttons[item.id] else { return rowHeight }
+            if let button = control as? ItemButton {
+                return button.labelledRowHeight(width: figureWidth, minimum: rowHeight)
+            }
+            return max(rowHeight, UKSelfSizing.fittingHeight(of: control, width: figureWidth))
+        }
+        let figureHeight = labelled
+            ? rowHeights.reduce(0, +) + gap * CGFloat(max(0, items.count - 1))
+            : stackHeight
         let y = max(0, (bounds.height - min(figureHeight, bounds.height)) / 2)
         card.isHidden = variant == .flyout
         scroll.isHidden = figureHeight <= bounds.height
@@ -353,9 +376,9 @@ final class UKFirstRunNavigationDemo: UIView, UKFirstRunDemoHosting {
             }
         } else {
             var y: CGFloat = variant == .rail && !labelled ? 4 : 0
-            for item in items {
-                buttons[item.id]?.frame = CGRect(x: 0, y: y, width: figureWidth, height: rowHeight)
-                y += rowHeight + gap
+            for (item, height) in zip(items, rowHeights) {
+                buttons[item.id]?.frame = CGRect(x: 0, y: y, width: figureWidth, height: height)
+                y += height + gap
             }
         }
     }
