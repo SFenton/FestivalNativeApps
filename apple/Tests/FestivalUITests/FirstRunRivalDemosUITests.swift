@@ -115,6 +115,32 @@ struct FirstRunRivalDemosUITests {
         #expect(starts.value == 0)
     }
 
+    @Test("Head-to-head rows grow when narrow rank pills stack")
+    func detailWrappedPillsStayInsideRows() throws {
+        let demo = UKFirstRunRivalsDetailPreview(session: sessionWithoutReads(Starts()))
+        demo.frame = CGRect(x: 0, y: 0, width: 280, height: 330)
+        demo.firstRunDemoAvailableSizeDidChange(
+            .init(size: demo.bounds.size, isSplit: true, reduceMotion: true)
+        )
+        demo.firstRunDemoSetActive(true, animated: false)
+        demo.layoutIfNeeded()
+        let rows = descendants(in: demo).filter {
+            $0.accessibilityIdentifier?.hasPrefix("fst.first-run.demo.rivals-detail.row.") == true
+        }
+        #expect(!rows.isEmpty)
+        let stacks = rows.flatMap { descendants(in: $0) }.compactMap { $0 as? UKFittingStack }
+        #expect(stacks.contains { $0.axis == .vertical })
+        for row in rows {
+            for pill in descendants(in: row) where pill is UKRivalStatusPill {
+                let frame = pill.convert(pill.bounds, to: row)
+                let natural = pill.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize).height
+                #expect(pill.bounds.height >= natural - 0.5, "pill squashed to \(pill.bounds.height) of \(natural)")
+                #expect(frame.maxY <= row.bounds.maxY + 0.5)
+            }
+        }
+        try assertInsideStage(rows, demo: demo)
+    }
+
     private func assertInsideStage(_ views: [UIView], demo: UIView) throws {
         for view in views {
             let frame = view.convert(view.bounds, to: demo)

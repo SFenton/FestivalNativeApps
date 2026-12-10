@@ -404,6 +404,13 @@ final class UKFittingStack: UIStackView {
                 axis = wanted
                 alignment = .leading
                 spacing = wanted == .horizontal ? Self.horizontalSpacing : 4
+                // Ancestors that size from fitting heights (frame-laid group cards) measured
+                // the old axis; ask them to measure again.
+                var ancestor = superview
+                while let view = ancestor {
+                    view.setNeedsLayout()
+                    ancestor = view.superview
+                }
             }
         }
         super.layoutSubviews()

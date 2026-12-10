@@ -1075,6 +1075,7 @@ final class UKFirstRunRivalsDetailPreview: UKFirstRunRivalPlaybackView, UKFirstR
     override func layoutSubviews() {
         super.layoutSubviews()
         guard let group, bounds.width > 0 else { return }
+        Self.settle(group.section, width: bounds.width)
         let height = group.section.fittedHeight(at: bounds.width)
         group.section.frame = CGRect(
             x: 0, y: max(0, (bounds.height - height) / 2),
@@ -1134,12 +1135,37 @@ final class UKFirstRunRivalsDetailPreview: UKFirstRunRivalPlaybackView, UKFirstR
                     playerName: "You", rivalName: "KeyDrifter",
                     opensSong: false, redactsSongText: isPlaceholder
                 )
-                return UKSelfSizing.fittingHeight(
+                return Self.settledHeight(
                     of: UKGroupSectionView.paddedRow(row), width: width
                 )
             }.max() ?? 84
         }
         return measured
+    }
+
+    /// Lays a view out at `width` so width-dependent stacks (the rank pills'
+    /// ``UKFittingStack``) choose their axis before Auto Layout measures the height.
+    ///
+    /// - Parameters:
+    ///   - view: The view to settle.
+    ///   - width: The width the view is shown at.
+    private static func settle(_ view: UIView, width: CGFloat) {
+        guard width > 0 else { return }
+        let height = max(1, UKSelfSizing.fittingHeight(of: view, width: width))
+        view.bounds.size = CGSize(width: width, height: max(view.bounds.height, height))
+        view.setNeedsLayout()
+        view.layoutIfNeeded()
+    }
+
+    /// The fitting height of `view` at `width` after its width-dependent stacks settle.
+    ///
+    /// - Parameters:
+    ///   - view: An unparented measuring view.
+    ///   - width: The width the view is shown at.
+    /// - Returns: The settled fitting height.
+    private static func settledHeight(of view: UIView, width: CGFloat) -> CGFloat {
+        settle(view, width: width)
+        return UKSelfSizing.fittingHeight(of: view, width: width)
     }
 
     private func headerHeight(at width: CGFloat) -> CGFloat {
@@ -1171,6 +1197,7 @@ final class UKFirstRunRivalsDetailPreview: UKFirstRunRivalPlaybackView, UKFirstR
                 allowsArtwork: false
             )
         }
+        Self.settle(group.section, width: width)
         return group.section.fittedHeight(at: width)
     }
 
