@@ -21,6 +21,11 @@
    requires state and hierarchy to survive pose changes. HIG
    [Accessibility](https://developer.apple.com/design/human-interface-guidelines/accessibility)
    requires the full labels and minimum targets used here.
+6. Rivals overview, instrument sections and Head-to-Head rows are refitted from the
+   published stage after fold or rotation. They preserve committed windows and the
+   next five-second deadline, never subtract the physical rail locally and never
+   clip a whole grouped card to manufacture a pose-specific count. The header, pills,
+   separators and rank badge remain inside the stage at both folded landscape rails.
 
 ## Evidence
 

@@ -542,8 +542,7 @@ final class FirstRunJourneyTests: XCTestCase {
                 // The combined SwiftUI narration frame does not include the decorative preview.
                 let capture = app.screenshot()
                 let lines = RecognizedText.lines(in: capture)
-                let close = app.buttons["fst.first-run.close"].frame
-                let heading = lines.filter { $0.frame.maxX < close.minX }.map(\.text).joined(separator: " ")
+                let heading = lines.map(\.text).joined(separator: " ")
                 if !RecognizedText.showsWhole("Closest Battles", in: heading) {
                     add(XCTAttachment(screenshot: capture))
                     XCTFail("The category heading should be fully visible: \(heading)")

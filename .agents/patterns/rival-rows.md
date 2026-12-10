@@ -45,7 +45,12 @@ deemphasized text color for the trailing chevron.
 | One card per list (R6) | `apple/Sources/FestivalUI/Design/GlassSection.swift` `FestivalGlassSection` rows in `RivalsScreen`, `AllRivalsScreen`, `RivalDetailScreen`, `RivalryScreen` | `RivalComponents.kt` `RivalPreviewRows`, `RivalCardSegment` (`ui/design/DesignPrimitives.kt` `GlassCard`, `GlassCardSegment`); `RivalPages.kt` Rival Detail categories | `windows/Festival.App/Controls/RowSeparators.cs` (repeater cards), `Controls/GroupedRows.cs` `ApplyToContainer` (ListViews) |
 | Pinned hub-card fade (R7, UIKit) | `apple/Sources/FestivalUI/UIKit/Design/UKPinnedRowFade.swift` `UKPinnedRowFade`; `UKRivalsViewController.swift` `UKRivalsSectionCell` | — | — |
 
-Apple consumers: `RivalsScreen` sections, `AllRivalsScreen` and the First Run rivals hub demo (hub rows), `RivalDetailScreen.songRow`, `RivalryScreen.songRow`, `RivalsDualSource.swift` `RivalDualCategoryCard` (song rows). Not a consumer: the First Run rivals demo card (`FirstRunRivalsDetailCard`), a static illustration with its own art and rank labels.
+Apple consumers: `RivalsScreen` sections, `AllRivalsScreen`, the First Run Rivals
+overview/per-instrument demos and Compete's future reuse (hub rows);
+`RivalDetailScreen.songRow`, `RivalryScreen.songRow`, `RivalsDualSource.swift`
+`RivalDualCategoryCard`, and the First Run Head-to-Head category card (song rows).
+The guide row group `UKFirstRunRivalRowGroup` is reusable but remains inert and
+hidden from accessibility.
 
 Android consumers (R6, #603): `RivalPreviewRows` (Rivals hub cards on both tabs, Compete's rivals cards via `CompeteScreen.RivalsCard`), `RivalPages.kt` All Rivals and Rivalry (`RivalCardSegment` per row) and Rival Detail categories (one `GlassCard`), and `ui/firstrun/FirstRunRotatingDemos.kt` `DemoRivalCard` (rivals hub, instruments and detail demos). Tests: Robolectric `RivalsUiTest.rivalListsAreOneCardEach`, `AllRivalsUiTest.expandedWindowKeepsOneCardOfRows`, `RivalsCoreTest.songRowsUseTheIosStandingPillsBadgeAndLabel` and `cardSegmentsRoundOnlyTheCardsEnds`; connected ATF `journeys/RivalsOneCardAccessibilityJourneyTest` (each card reads as separate 48 dp Button rows, in order, at 100% and 200% text).
 
