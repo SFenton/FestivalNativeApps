@@ -892,10 +892,20 @@ final class FirstRunJourneyTests: XCTestCase {
         for text in ["Top 2%", "Top 4%"] {
             XCTAssertNotNil(RecognizedText.recognizeLine(text, in: page).text, "Missing \(text) in the artwork preview")
         }
-        let lines = RecognizedText.lines(in: page.screenshot()).map(\.text)
+        let lines = RecognizedText.lines(in: page.screenshot())
+        let percentiles = lines.filter { $0.text.hasPrefix("Top ") && $0.text.contains("%") }
         XCTAssertTrue(
-            lines.contains { $0.hasPrefix("Fixture ") },
-            "A loaded pool should replace the wordless catalogue rows: \(lines)"
+            percentiles.contains { percentile in
+                lines.contains { candidate in
+                    let tolerance = max(percentile.frame.height, candidate.frame.height) * 2.5
+                    return candidate.text.rangeOfCharacter(from: .letters) != nil
+                        && !candidate.text.contains("·")
+                        && !candidate.text.hasPrefix("Top ")
+                        && candidate.frame.maxX < percentile.frame.minX
+                        && abs(candidate.frame.midY - percentile.frame.midY) <= tolerance
+                }
+            },
+            "A loaded pool should pair a real catalogue title with a percentile: \(lines.map(\.text))"
         )
         assertStatisticsTopSongsAreDecorative(in: app, page: page)
         SongsUITestSupport.record(app, name: "statistics-guide-top-songs")
