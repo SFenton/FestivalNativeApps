@@ -192,6 +192,88 @@ struct FirstRunSongInfoDemoPolicyTests {
         }
     }
 
+    @Test("Score and leaderboard rows keep every visible label whole at XXXL in a split")
+    func scoreRowsKeepWholeLabelsAtXXXL() throws {
+        let host = UIViewController()
+        host.traitOverrides.preferredContentSizeCategory = .large
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 667, height: 375))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+
+        for id in ["songinfo-view-all", "songinfo-top-scores"] {
+            for width in [CGFloat(330), 260] {
+                host.traitOverrides.preferredContentSizeCategory = .large
+                host.updateTraitsIfNeeded()
+                let preview = try #require(UKFirstRunSongScoresPreview(slideID: id))
+                host.view.addSubview(preview)
+                defer { preview.removeFromSuperview() }
+                preview.frame = CGRect(x: 0, y: 0, width: width, height: 300)
+                preview.updateTraitsIfNeeded()
+                preview.firstRunDemoAvailableSizeDidChange(.init(
+                    size: preview.bounds.size, isSplit: true, reduceMotion: true
+                ))
+                preview.layoutIfNeeded()
+                host.traitOverrides.preferredContentSizeCategory = .extraExtraExtraLarge
+                host.updateTraitsIfNeeded()
+                preview.updateTraitsIfNeeded()
+                preview.layoutIfNeeded()
+
+                let visibleRows = descendants(of: preview).filter {
+                    $0.accessibilityIdentifier?.hasPrefix(
+                        "fst.first-run.demo.\(id).row."
+                    ) == true && !$0.isHidden
+                }
+                try #require(!visibleRows.isEmpty, "\(id) has a visible whole row at \(width)")
+                for row in visibleRows {
+                    row.layoutIfNeeded()
+                    for label in descendants(of: row).compactMap({ $0 as? UILabel })
+                        where !label.isHidden && !(label.text ?? "").isEmpty {
+                        #expect(
+                            label.bounds.width + 0.5 >= label.intrinsicContentSize.width,
+                            "\(id) at \(width): \(label.text ?? "") needs \(label.intrinsicContentSize.width), gets \(label.bounds.width)"
+                        )
+                    }
+                }
+                preview.removeFromSuperview()
+            }
+        }
+    }
+
+    @Test("AX5 score demos budget one complete whole-row sample for body overflow")
+    func scoreRowsPublishAX5BodyBudget() throws {
+        let host = UIViewController()
+        host.traitOverrides.preferredContentSizeCategory =
+            .accessibilityExtraExtraExtraLarge
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 956, height: 440))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+
+        for id in ["songinfo-view-all", "songinfo-top-scores"] {
+            let preview = try #require(UKFirstRunSongScoresPreview(slideID: id))
+            host.view.addSubview(preview)
+            defer { preview.removeFromSuperview() }
+            preview.updateTraitsIfNeeded()
+            let metrics = preview.firstRunDemoMetrics
+            #expect(
+                metrics.minimumHeight > 300,
+                "\(id) publishes its AX5 sample beyond the split stage: \(metrics)"
+            )
+            let size = CGSize(width: metrics.minimumWidth, height: metrics.minimumHeight)
+            preview.frame = CGRect(origin: .zero, size: size)
+            preview.firstRunDemoAvailableSizeDidChange(.init(
+                size: size, isSplit: false, reduceMotion: true
+            ))
+            preview.layoutIfNeeded()
+            let card = try #require(descendants(of: preview).first {
+                $0.accessibilityIdentifier == "fst.first-run.demo.\(id).card"
+            })
+            #expect(preview.bounds.insetBy(dx: -0.5, dy: -0.5).contains(card.frame))
+            preview.removeFromSuperview()
+        }
+    }
+
     @Test("Bar selection measures its compact legend and complete detail row")
     func barSelectionMeasuredChrome() throws {
         let preview = try #require(UKFirstRunSongChartPreview(slideID: "songinfo-bar-select"))

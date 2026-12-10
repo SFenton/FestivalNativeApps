@@ -775,14 +775,25 @@ final class UKLeaderboardNameView: UIView {
     /// The fit probe and both presentations use it, including for the selected name.
     ///
     /// - Parameter emphasized: Whether the name uses the bold body font.
-    /// - Returns: The name's font at the current Dynamic Type size.
-    static func nameFont(emphasized: Bool) -> UIFont {
-        UKFont.preferredFont(.body, bold: emphasized)
+    /// - Parameters:
+    ///   - emphasized: Whether the name uses the bold body font.
+    ///   - traits: Explicit host traits, or the current traits.
+    /// - Returns: The name's font at the selected Dynamic Type size.
+    static func nameFont(emphasized: Bool, traits: UITraitCollection? = nil) -> UIFont {
+        guard let traits else { return UKFont.preferredFont(.body, bold: emphasized) }
+        let preferred = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traits)
+        guard emphasized,
+              let descriptor = preferred.fontDescriptor.withSymbolicTraits(.traitBold) else {
+            return preferred
+        }
+        return UIFont(descriptor: descriptor, size: 0)
     }
 
     /// The natural width of the name as this view draws it before scrolling or wrapping.
-    static func oneLineWidth(_ name: String, emphasized: Bool) -> CGFloat {
-        let font = nameFont(emphasized: emphasized)
+    static func oneLineWidth(
+        _ name: String, emphasized: Bool, traits: UITraitCollection? = nil
+    ) -> CGFloat {
+        let font = nameFont(emphasized: emphasized, traits: traits)
         return ceil((name as NSString).size(withAttributes: [.font: font]).width)
     }
 
@@ -942,22 +953,24 @@ final class UKSongLeaderboardEntryRowView: UIButton {
             starView = rating
         }
         var accuracyView: UKAccuracyBadgeView?
-        if let badge = UKAccuracyBadgeView.make(
-            accuracy: entry.accuracy, fullCombo: entry.isFullCombo == true, accessibilitySize: accessibilitySize,
-            identifier: "fst.score.accuracy.\(entry.accountId)"
-        ) {
-            values.append(badge)
-            spokenParts.append(badge.accessibilityLabel ?? "")
-            accuracyView = badge
-        } else if !accessibilitySize {
-            let placeholder = UIView()
-            placeholder.translatesAutoresizingMaskIntoConstraints = false
-            placeholder.isAccessibilityElement = false
-            NSLayoutConstraint.activate([
-                placeholder.widthAnchor.constraint(equalToConstant: UKFont.scaled(56, relativeTo: .body) + 16),
-                placeholder.heightAnchor.constraint(equalToConstant: UKFont.scaled(24, relativeTo: .body)),
-            ])
-            values.append(placeholder)
+        if columns?.showsAccuracy != false {
+            if let badge = UKAccuracyBadgeView.make(
+                accuracy: entry.accuracy, fullCombo: entry.isFullCombo == true, accessibilitySize: accessibilitySize,
+                identifier: "fst.score.accuracy.\(entry.accountId)"
+            ) {
+                values.append(badge)
+                spokenParts.append(badge.accessibilityLabel ?? "")
+                accuracyView = badge
+            } else if !accessibilitySize {
+                let placeholder = UIView()
+                placeholder.translatesAutoresizingMaskIntoConstraints = false
+                placeholder.isAccessibilityElement = false
+                NSLayoutConstraint.activate([
+                    placeholder.widthAnchor.constraint(equalToConstant: UKFont.scaled(56, relativeTo: .body) + 16),
+                    placeholder.heightAnchor.constraint(equalToConstant: UKFont.scaled(24, relativeTo: .body)),
+                ])
+                values.append(placeholder)
+            }
         }
 
         let line = UIStackView()
@@ -1132,7 +1145,8 @@ final class UKSongLeaderboardEntryRowView: UIButton {
             ? entry.stars.flatMap { $0 > 0 ? $0 : nil }
             : nil
         let display = stars.map { StarRating.display(stars: $0, gold: false) }
-        let accuracyPresent = entry.accuracy.map { (try? ScoreFormatting.accuracyTint($0)) != nil } ?? (entry.isFullCombo == true)
+        let accuracyPresent = columns?.showsAccuracy != false
+            && (entry.accuracy.map { (try? ScoreFormatting.accuracyTint($0)) != nil } ?? (entry.isFullCombo == true))
         return Layout(
             columns: columns, contentSize: UITraitCollection.current.preferredContentSizeCategory,
             chevron: chevron, separateParts: separateParts, horizontalPadding: horizontalPadding,
@@ -1141,6 +1155,76 @@ final class UKSongLeaderboardEntryRowView: UIButton {
                 && entry.season.flatMap { $0 > 0 ? $0 : nil } != nil,
             starCount: display?.count, starGold: display?.gold, accuracyPresent: accuracyPresent
         )
+    }
+
+    /// Measures the real row's widest one-line name and shared numeric columns.
+    ///
+    /// - Parameters:
+    ///   - entry: A row carrying the section's visible optional columns.
+    ///   - columns: The section's fitted columns before a possible name-stack decision.
+    ///   - names: Every name the section can draw, including a pinned row.
+    ///   - currentSeason: The catalogue's current season.
+    ///   - chevron: The row's chevron mode.
+    ///   - horizontalPadding: Side padding for the row.
+    ///   - starsAfterScore: Whether the row draws stars after its score.
+    ///   - traits: The host's current traits.
+    /// - Returns: The one-line width the complete row needs without truncation.
+    static func oneLineWidth(
+        entry: LeaderboardEntry, columns: LeaderboardRowColumns, names: [RankingRowName],
+        currentSeason: Int?, chevron: Bool?, horizontalPadding: CGFloat,
+        starsAfterScore: Bool = false, traits: UITraitCollection
+    ) -> CGFloat {
+        var width: CGFloat = 0
+        traits.performAsCurrent {
+            let nameWidth = names.map {
+                UKLeaderboardNameView.oneLineWidth(
+                    $0.name, emphasized: $0.emphasized, traits: traits
+                )
+            }.max() ?? 0
+            var oneLineColumns = columns
+            oneLineColumns.stacksName = false
+            let row = UKSongLeaderboardEntryRowView(
+                entry: entry, isPlayer: false, columns: oneLineColumns,
+                currentSeason: currentSeason, chevron: chevron,
+                horizontalPadding: horizontalPadding, starsAfterScore: starsAfterScore,
+                probeNameWidth: nameWidth
+            )
+            row.traitOverrides.preferredContentSizeCategory =
+                traits.preferredContentSizeCategory
+            row.updateTraitsIfNeeded()
+            width = row.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize).width
+        }
+        return width
+    }
+
+    /// Measures the numeric line of a stacked row, excluding the full name width.
+    ///
+    /// - Parameters:
+    ///   - entry: A row carrying the section's visible optional columns.
+    ///   - columns: The section's fitted columns with `stacksName` enabled.
+    ///   - currentSeason: The catalogue's current season.
+    ///   - horizontalPadding: Side padding for the row.
+    ///   - traits: The host's current traits.
+    /// - Returns: The width the rank, score and optional accuracy line needs.
+    static func stackedNumericLineWidth(
+        entry: LeaderboardEntry, columns: LeaderboardRowColumns,
+        currentSeason: Int?, horizontalPadding: CGFloat, traits: UITraitCollection
+    ) -> CGFloat {
+        var width: CGFloat = 0
+        traits.performAsCurrent {
+            var stackedColumns = columns
+            stackedColumns.stacksName = true
+            let row = UKSongLeaderboardEntryRowView(
+                entry: entry, isPlayer: false, columns: stackedColumns,
+                currentSeason: currentSeason, chevron: false,
+                horizontalPadding: horizontalPadding, probeNameWidth: 0
+            )
+            row.traitOverrides.preferredContentSizeCategory =
+                traits.preferredContentSizeCategory
+            row.updateTraitsIfNeeded()
+            width = row.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize).width
+        }
+        return width
     }
 
     private func applySurface(isPlayer: Bool) {

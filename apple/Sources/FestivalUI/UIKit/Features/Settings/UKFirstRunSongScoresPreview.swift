@@ -7,15 +7,22 @@ import UIKit
 
 /// Production Song Info score-history and top-score rows fitted to the modal's measured stage.
 final class UKFirstRunSongScoresPreview: UIView, UKFirstRunDemoHosting {
-    private enum Mode {
+    private enum Mode: Equatable {
         case scoreHistory
         case topScores
     }
 
+    private struct RowLayout: Equatable {
+        var width: CGFloat
+        var contentSize: UIContentSizeCategory
+    }
+
     private let slideID: String
     private let mode: Mode
+    private let scoreHistoryEntries: [ScoreHistoryEntry]
+    private let topScoreEntries: [LeaderboardEntry]
     private let card: UKGroupSectionView
-    private let rows: [UIView]
+    private var rows: [UIView]
     private let heading: UIView?
     private let action: UKPurpleActionButton
     private let pulseGroup: UKFirstRunPulseGroup
@@ -24,6 +31,7 @@ final class UKFirstRunSongScoresPreview: UIView, UKFirstRunDemoHosting {
     private var active = false
     private var observer: UKAccessibilityObserver?
     private var measuredBodyHeight: CGFloat?
+    private var renderedRowLayout: RowLayout?
 
     /// The delay between successive illustrations in the entrance.
     let staggerInterval: Double
@@ -32,24 +40,17 @@ final class UKFirstRunSongScoresPreview: UIView, UKFirstRunDemoHosting {
     init?(slideID: String) {
         self.slideID = slideID
         let heading: UIView?
-        let rows: [UIView]
         let actionTitle: String
         let mode: Mode
         let separatorInset: CGFloat
+        let scoreHistoryEntries: [ScoreHistoryEntry]
+        let topScoreEntries: [LeaderboardEntry]
         switch slideID {
         case "songinfo-view-all":
             mode = .scoreHistory
             heading = nil
-            let entries = FirstRunDemoPool.scoreHistoryDemo(now: Date())
-            let columns = LeaderboardRowColumns.scoreHistory(entries.map(\.newScore))
-            rows = entries.enumerated().map { index, entry in
-                let row = UKScoreHistoryRowView(
-                    entry: entry, isBest: false, seasonColumn: false, currentSeason: nil,
-                    grouped: true, scoreTemplate: columns.scoreLabel
-                )
-                row.accessibilityIdentifier = "fst.first-run.demo.songinfo-view-all.row.\(index)"
-                return row
-            }
+            scoreHistoryEntries = FirstRunDemoPool.scoreHistoryDemo(now: Date())
+            topScoreEntries = []
             actionTitle = "View All Scores"
             separatorInset = 14
             staggerInterval = FirstRunMotion.staggerSeconds
@@ -57,7 +58,8 @@ final class UKFirstRunSongScoresPreview: UIView, UKFirstRunDemoHosting {
             mode = .topScores
             heading = UKSongInstrumentHeaderView(instrument: .lead)
             heading?.accessibilityIdentifier = "fst.first-run.demo.songinfo-top-scores.heading"
-            rows = Self.topScoreRows()
+            scoreHistoryEntries = []
+            topScoreEntries = Self.topScores()
             actionTitle = "View Full Leaderboard"
             separatorInset = 12
             staggerInterval = FirstRunMotion.staggerSeconds
@@ -66,7 +68,12 @@ final class UKFirstRunSongScoresPreview: UIView, UKFirstRunDemoHosting {
         }
         self.mode = mode
         self.heading = heading
-        self.rows = rows
+        self.scoreHistoryEntries = scoreHistoryEntries
+        self.topScoreEntries = topScoreEntries
+        rows = Self.rows(
+            mode: mode, scoreHistoryEntries: scoreHistoryEntries,
+            topScoreEntries: topScoreEntries, width: 320, traits: .current
+        )
         card = UKGroupSectionView(rows: .flush(separatorInset: separatorInset))
         action = UKPurpleActionButton(
             title: actionTitle, card: nil,
@@ -107,24 +114,23 @@ final class UKFirstRunSongScoresPreview: UIView, UKFirstRunDemoHosting {
     }
 
     static func firstRunDemoMetrics(for traits: UITraitCollection) -> FirstRunDemoMetrics {
-        FirstRunDemoMetrics(minimumHeight: 172, minimumWidth: 280, preferredHeight: 300, fit: .reflow)
+        let score = measuredMetrics(mode: .scoreHistory, traits: traits)
+        let top = measuredMetrics(mode: .topScores, traits: traits)
+        return FirstRunDemoMetrics(
+            minimumHeight: max(score.minimumHeight, top.minimumHeight),
+            minimumWidth: 280,
+            preferredHeight: max(score.preferredHeight, top.preferredHeight),
+            fit: .reflow
+        )
     }
 
     var firstRunDemoMetrics: FirstRunDemoMetrics {
-        switch mode {
-        case .scoreHistory:
-            return FirstRunDemoMetrics(
-                minimumHeight: 116, minimumWidth: 320, preferredHeight: 300, fit: .reflow
-            )
-        case .topScores:
-            return FirstRunDemoMetrics(
-                minimumHeight: 172, minimumWidth: 260, preferredHeight: 319, fit: .reflow
-            )
-        }
+        Self.measuredMetrics(mode: mode, traits: traitCollection)
     }
 
     func firstRunDemoBodyHeight(width: CGFloat) -> CGFloat? {
         guard width > 0 else { return nil }
+        refitRows(at: width)
         let previousCount = visibleRows
         let headingHeight = heading.map {
             UKSelfSizing.fittingHeight(of: $0, width: width)
@@ -171,11 +177,12 @@ final class UKFirstRunSongScoresPreview: UIView, UKFirstRunDemoHosting {
     private func fitContent() {
         guard stage.size.width > 0, stage.size.height > 0 else { return }
         let width = stage.size.width
-        card.setVisibleRowCount(1)
+        refitRows(at: width)
         let headingHeight = heading.map {
             UKSelfSizing.fittingHeight(of: $0, width: width)
         } ?? 0
         let headingGap: CGFloat = heading == nil ? 0 : 8
+        card.setVisibleRowCount(1)
         measuredBodyHeight = ceil(
             headingHeight + headingGap + card.fittedHeight(at: width)
         )
@@ -217,23 +224,168 @@ final class UKFirstRunSongScoresPreview: UIView, UKFirstRunDemoHosting {
     /// The visible heading and rows used by the first-run entrance.
     var entranceItemsForHosting: [UIView] { entranceItems }
 
-    private static func topScoreRows() -> [UIView] {
-        let samples = FirstRunDemoPool.topScores
-        let columns = LeaderboardRowColumns.fit(
-            .topScores, width: 320, ranks: samples.map(\.rank), scores: samples.map(\.score)
+    private func refitRows(at width: CGFloat) {
+        let next = RowLayout(
+            width: width.rounded(), contentSize: traitCollection.preferredContentSizeCategory
         )
-        return samples.enumerated().map { index, sample in
-            UKSongLeaderboardEntryRowView(
-                entry: LeaderboardEntry(
-                    accountId: "fre-\(sample.rank)", displayName: sample.name,
-                    score: sample.score, rank: sample.rank,
-                    accuracy: Double(sample.accuracyPercent) * 10_000,
-                    isFullCombo: sample.isFullCombo, stars: sample.isFullCombo ? 6 : 5,
-                    season: nil, difficulty: nil
-                ),
-                isPlayer: false, columns: columns, currentSeason: nil,
-                chevron: false, hint: nil, horizontalPadding: 12
-            ).identified("fst.first-run.demo.songinfo-top-scores.row.\(index + 1)")
+        guard renderedRowLayout != next else { return }
+        renderedRowLayout = next
+        rows = Self.rows(
+            mode: mode, scoreHistoryEntries: scoreHistoryEntries,
+            topScoreEntries: topScoreEntries, width: width, traits: traitCollection
+        )
+        card.setRows(rows)
+    }
+
+    private static func rows(
+        mode: Mode, scoreHistoryEntries: [ScoreHistoryEntry],
+        topScoreEntries: [LeaderboardEntry], width: CGFloat, traits: UITraitCollection
+    ) -> [UIView] {
+        switch mode {
+        case .scoreHistory:
+            let columns = LeaderboardRowColumns.scoreHistory(scoreHistoryEntries.map(\.newScore))
+            let mediumWidth = UKScoreHistoryRowView.oneLineWidth(
+                entries: scoreHistoryEntries, scoreTemplate: columns.scoreLabel,
+                dateStyle: .medium, traits: traits
+            )
+            let chartWidth = UKScoreHistoryRowView.oneLineWidth(
+                entries: scoreHistoryEntries, scoreTemplate: columns.scoreLabel,
+                dateStyle: .chart, traits: traits
+            )
+            let dateStyle: UKScoreHistoryRowView.DateStyle
+            let reflows: Bool
+            if UKFont.isAccessibilitySize(traits) || mediumWidth <= width {
+                dateStyle = .medium
+                reflows = false
+            } else if chartWidth <= width {
+                dateStyle = .chart
+                reflows = false
+            } else {
+                dateStyle = .medium
+                reflows = true
+            }
+            return scoreHistoryEntries.enumerated().map { index, entry in
+                let row = UKScoreHistoryRowView(
+                    entry: entry, isBest: false, seasonColumn: false, currentSeason: nil,
+                    grouped: true, scoreTemplate: columns.scoreLabel, dateStyle: dateStyle,
+                    reflows: reflows, traits: traits
+                )
+                row.traitOverrides.preferredContentSizeCategory =
+                    traits.preferredContentSizeCategory
+                row.updateTraitsIfNeeded()
+                row.accessibilityIdentifier = "fst.first-run.demo.songinfo-view-all.row.\(index)"
+                return row
+            }
+        case .topScores:
+            let baseColumns = LeaderboardRowColumns.fit(
+                .topScores, width: Double(width), ranks: topScoreEntries.map(\.rank),
+                scores: topScoreEntries.map(\.score)
+            )
+            let names = topScoreEntries.map { RankingRowName(name: $0.displayName ?? "Unknown User") }
+            let requiredWidth = topScoreEntries.first.map {
+                UKSongLeaderboardEntryRowView.oneLineWidth(
+                    entry: $0, columns: baseColumns, names: names, currentSeason: nil,
+                    chevron: false, horizontalPadding: 12, traits: traits
+                )
+            } ?? 0
+            var columns = SongLeaderboardNameFit.fittedColumns(
+                baseColumns, rowWidth: width, scoreWidth: requiredWidth, bandWidth: nil
+            )
+            if columns.stacksName, let first = topScoreEntries.first {
+                let numericWidth = UKSongLeaderboardEntryRowView.stackedNumericLineWidth(
+                    entry: first, columns: columns, currentSeason: nil,
+                    horizontalPadding: 12, traits: traits
+                )
+                if numericWidth > width {
+                    columns.showsAccuracy = false
+                }
+            }
+            var fitted: [UIView] = []
+            traits.performAsCurrent {
+                fitted = topScoreEntries.enumerated().map { index, entry in
+                    let row = UKSongLeaderboardEntryRowView(
+                        entry: entry,
+                        isPlayer: false, columns: columns, currentSeason: nil,
+                        chevron: false, hint: nil, horizontalPadding: 12
+                    ).identified("fst.first-run.demo.songinfo-top-scores.row.\(index + 1)")
+                    row.traitOverrides.preferredContentSizeCategory =
+                        traits.preferredContentSizeCategory
+                    row.updateTraitsIfNeeded()
+                    return row
+                }
+            }
+            return fitted
+        }
+    }
+
+    private static func measuredMetrics(
+        mode: Mode, traits: UITraitCollection
+    ) -> FirstRunDemoMetrics {
+        let scoreHistoryEntries = FirstRunDemoPool.scoreHistoryDemo(
+            now: FirstRunDemoPool.scoreHistoryDemoAnchor()
+        )
+        let topScoreEntries = topScores()
+        let width: CGFloat = mode == .scoreHistory ? 320 : 260
+        var minimumHeight: CGFloat = mode == .scoreHistory ? 116 : 172
+        traits.performAsCurrent {
+            let samples = rows(
+                mode: mode, scoreHistoryEntries: scoreHistoryEntries,
+                topScoreEntries: topScoreEntries, width: width, traits: traits
+            )
+            let heading: UIView?
+            if mode == .topScores {
+                let instrumentHeading = UKSongInstrumentHeaderView(instrument: .lead)
+                instrumentHeading.translatesAutoresizingMaskIntoConstraints = true
+                instrumentHeading.traitOverrides.preferredContentSizeCategory =
+                    traits.preferredContentSizeCategory
+                instrumentHeading.updateTraitsIfNeeded()
+                heading = instrumentHeading
+            } else {
+                heading = nil
+            }
+            let headingHeight = heading.map {
+                UKSelfSizing.fittingHeight(of: $0, width: width)
+            } ?? 0
+            let headingGap: CGFloat = heading == nil ? 0 : 8
+            let card = UKGroupSectionView(
+                rows: .flush(separatorInset: mode == .scoreHistory ? 14 : 12)
+            )
+            card.translatesAutoresizingMaskIntoConstraints = true
+            if let first = samples.first { card.setRows([first]) }
+            let action = UKPurpleActionButton(
+                title: mode == .scoreHistory ? "View All Scores" : "View Full Leaderboard",
+                card: nil,
+                identifier: songScoresActionIdentifier(
+                    for: mode == .scoreHistory
+                        ? "songinfo-view-all" : "songinfo-top-scores"
+                )
+            )
+            action.traitOverrides.preferredContentSizeCategory =
+                traits.preferredContentSizeCategory
+            action.updateTraitsIfNeeded()
+            card.setAction(action)
+            card.setVisibleRowCount(1)
+            minimumHeight = ceil(
+                headingHeight + headingGap + card.fittedHeight(at: width)
+            )
+        }
+        return FirstRunDemoMetrics(
+            minimumHeight: minimumHeight,
+            minimumWidth: width,
+            preferredHeight: mode == .scoreHistory ? 300 : 319,
+            fit: .reflow
+        )
+    }
+
+    private static func topScores() -> [LeaderboardEntry] {
+        FirstRunDemoPool.topScores.map { sample in
+            LeaderboardEntry(
+                accountId: "fre-\(sample.rank)", displayName: sample.name,
+                score: sample.score, rank: sample.rank,
+                accuracy: Double(sample.accuracyPercent) * 10_000,
+                isFullCombo: sample.isFullCombo, stars: sample.isFullCombo ? 6 : 5,
+                season: nil, difficulty: nil
+            )
         }
     }
 }

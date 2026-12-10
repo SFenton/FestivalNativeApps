@@ -142,7 +142,16 @@
   and centre as one unit without scaling. View Player Scores applies a backing/rim
   top fade only; Top Scores always keeps the Lead heading. The CTA's canonical
   `UKRowPulseBorderView` is 2 pt outset 1, peaks at 0.70, and keeps one 2 s guide
-  epoch. The examples are hidden and the narration adds no sample data
+  epoch. Both demos refit their canonical rows on the measured stage width and
+  current content size: Score History selects the full date, the chart's compact
+  `M/D/YY` date, then a complete two-line row; Top Scores uses the production
+  one-line-name fitter and stacks names, then drops the optional accuracy column
+  if the remaining numeric line still cannot fit, before any rank or score can
+  truncate. Their metrics reserve the measured heading/one-row/CTA minimum, so
+  AX sizes enter the modal's body-overflow path instead of clipping the sample
+  ([HIG Typography](https://developer.apple.com/design/human-interface-guidelines/typography):
+  "Keep text truncation to a minimum as font size increases"). The examples are
+  hidden and the narration adds no sample data
   ([HIG VoiceOver](https://developer.apple.com/design/human-interface-guidelines/voiceover),
   [HIG Motion](https://developer.apple.com/design/human-interface-guidelines/motion)).
 - Global Rankings and Compete's Leaderboards slide share one measured Lead header and
