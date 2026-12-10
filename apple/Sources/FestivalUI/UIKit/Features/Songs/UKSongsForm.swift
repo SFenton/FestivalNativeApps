@@ -338,9 +338,15 @@ final class UKToggleRow: UIView, UIGestureRecognizerDelegate {
         row.alignment = .center
         row.translatesAutoresizingMaskIntoConstraints = false
         addSubview(row)
+        // Lesson rows carry their own 8 pt vertical inset; form rows get it from the card.
+        let inset: CGFloat = metrics == .lesson ? 8 : 0
+        // The native switch's frame overhangs its alignment rect; lesson rows have no card padding to absorb it.
+        let trailing: CGFloat = metrics == .lesson ? max(0, toggle.alignmentRectInsets.right) : 0
         NSLayoutConstraint.activate([
-            row.leadingAnchor.constraint(equalTo: leadingAnchor), row.trailingAnchor.constraint(equalTo: trailingAnchor),
-            row.topAnchor.constraint(equalTo: topAnchor), row.bottomAnchor.constraint(equalTo: bottomAnchor),
+            row.leadingAnchor.constraint(equalTo: leadingAnchor),
+            row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -trailing),
+            row.topAnchor.constraint(equalTo: topAnchor, constant: inset),
+            row.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -inset),
         ])
         isAccessibilityElement = false
         let tap = UITapGestureRecognizer(target: self, action: #selector(tapped))

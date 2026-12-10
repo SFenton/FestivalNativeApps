@@ -94,11 +94,31 @@ final class UKFirstRunSortDemo: UIView, UKFirstRunDemoHosting {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        let signature = LayoutSignature(
+            size: bounds.size, stage: stage.size, modes: modes, selected: selectedMode,
+            ascending: ascending, category: traitCollection.preferredContentSizeCategory
+        )
+        // Child layout can re-dirty this view; identical inputs must not re-solve forever.
+        guard signature != lastLayout else { return }
+        if lastLayout?.category != signature.category { sizingHeaders = [:] }
+        lastLayout = signature
         scroll.frame = bounds
         solveFit()
         layoutFit()
         accessibilityValue = fitRung
     }
+
+    private struct LayoutSignature: Equatable {
+        let size: CGSize
+        let stage: CGSize
+        let modes: [SongSortMode]
+        let selected: SongSortMode
+        let ascending: Bool
+        let category: UIContentSizeCategory
+    }
+
+    private var lastLayout: LayoutSignature?
+    private var sizingHeaders: [Bool: UKSectionHeaderView] = [:]
 
     private func refreshPlayerModes() {
         let available = session.selectedPlayer != nil && session.playerLoadState == .available
@@ -194,10 +214,11 @@ final class UKFirstRunSortDemo: UIView, UKFirstRunDemoHosting {
     }
 
     private func measuredHeader(showsHint: Bool, width: CGFloat) -> CGFloat {
-        let label = UKSectionHeaderView(
+        let label = sizingHeaders[showsHint] ?? UKSectionHeaderView(
             "Mode",
             subtitle: showsHint ? "Choose which property to sort the song list by." : nil
         )
+        sizingHeaders[showsHint] = label
         return label.systemLayoutSizeFitting(
             CGSize(width: width, height: UIView.layoutFittingCompressedSize.height),
             withHorizontalFittingPriority: .required,
@@ -213,13 +234,14 @@ final class UKFirstRunSortDemo: UIView, UKFirstRunDemoHosting {
         header.frame = CGRect(x: 0, y: y, width: width, height: headerHeight)
         header.layoutIfNeeded()
         y += headerHeight + (headerHeight > 0 ? 8 : 0)
-        rowViews.forEach { mode, row in
-            guard visibleModes.contains(mode) else {
-                row.isHidden = true
-                row.accessibilityElementsHidden = true
-                row.removeFromSuperview()
-                return
-            }
+        for (mode, row) in rowViews where !visibleModes.contains(mode) {
+            row.isHidden = true
+            row.accessibilityElementsHidden = true
+            row.removeFromSuperview()
+        }
+        // Lay out in `visibleModes` order; dictionary iteration order is unspecified.
+        for mode in visibleModes {
+            guard let row = rowViews[mode] else { continue }
             if row.superview == nil { modeGroup.addSubview(row) }
             row.isHidden = false
             row.accessibilityElementsHidden = false
@@ -233,6 +255,7 @@ final class UKFirstRunSortDemo: UIView, UKFirstRunDemoHosting {
             y += height
         }
         modeGroup.frame = CGRect(x: 0, y: 0, width: width, height: y)
+        modeGroup.accessibilityElements = [header] + visibleModes.compactMap { rowViews[$0] }
         if fit.showsDirection {
             y += 12
             let directionHeight = direction.systemLayoutSizeFitting(

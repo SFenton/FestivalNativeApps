@@ -82,6 +82,9 @@ final class UKSectionHeaderView: UIView, UKWidthDependent {
     /// - Parameter visible: Whether the subtitle participates in layout and accessibility.
     func setSubtitleVisible(_ visible: Bool) {
         let shouldShow = visible && subtitleText != nil
+        // Re-applying the same state from a parent's layout pass must not dirty layout again.
+        let showing = subtitleLabel.superview != nil
+        if shouldShow == showing, !shouldShow || subtitleLabel.text == subtitleText { return }
         if shouldShow {
             if subtitleLabel.superview == nil {
                 textStack.addArrangedSubview(subtitleLabel)

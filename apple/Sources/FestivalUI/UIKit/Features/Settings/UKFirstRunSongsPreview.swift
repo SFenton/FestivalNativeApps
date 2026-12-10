@@ -524,7 +524,13 @@ final class UKFirstRunSongsPreview: UIView, UKFirstRunDemoHosting {
                 slot.row.isHidden = true
                 slot.skeleton.isHidden = false
                 let placeholder = FirstRunDemoSongs.placeholders(count: 1).first
-                if let placeholder {
+                let width = max(0, stage.size.width - 2 * Self.ringClearance)
+                if kind == .instrumentIcons, let placeholder,
+                   case let .instrumentIcons(badges) = example(for: placeholder) {
+                    slot.skeleton.setChips(badges, traits: traitCollection)
+                    slot.height = measuredHeight(for: placeholder, width: width)
+                } else if let placeholder {
+                    slot.skeleton.setChips([], traits: traitCollection)
                     slot.height = measuredHeight(
                         for: placeholder,
                         width: max(0, stage.size.width - 2 * Self.ringClearance)
