@@ -281,6 +281,29 @@ public enum FirstRunModalSizing {
 
 /// Uniform scale-to-fit math for a decorative, non-interactive first-run demo.
 public enum FirstRunDemoFit {
+    /// Largest whole-item prefix whose fixed chrome and item heights fit.
+    ///
+    /// - Parameters:
+    ///   - available: Total stage height.
+    ///   - fixed: Header or card chrome outside the items.
+    ///   - items: Measured item heights, including any separator that precedes each item.
+    /// - Returns: The count, or `nil` when even the first whole item cannot fit.
+    public static func prefixCount(
+        available: Double, fixed: Double, items: [Double]
+    ) -> Int? {
+        guard available.isFinite, available > 0, !items.isEmpty else { return nil }
+        var used = max(0, fixed)
+        guard items[0].isFinite, items[0] > 0 else { return nil }
+        var count = 0
+        for height in items {
+            guard height.isFinite, height > 0,
+                  used + height <= available + 0.000_1 else { break }
+            used += height
+            count += 1
+        }
+        return count == 0 ? nil : count
+    }
+
     /// Returns a centered, uncropped uniform scale for a fixed design size.
     public static func scale(
         availableWidth: Double, availableHeight: Double,

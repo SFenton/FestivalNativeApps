@@ -63,13 +63,13 @@ struct FirstRunSongInfoDemoPolicyTests {
 
     @Test("Every pulse sample keeps the highest-contrast label")
     func pillContrast() {
-        for tone in [ShopStatusTone.inShop, .new, .leaving] {
+        for tone in [PillSpecimenTone.inShop, .new, .leaving, .selectProfile] {
             for frame in 0...90 {
                 let alpha = PillSpecimenCurve.alpha(at: Double(frame) / 30)
                 #expect(PillSpecimenForeground.contrast(tone, overlayAlpha: alpha) >= 4.5)
             }
         }
-        for tone in [ShopStatusTone.inShop, .leaving] {
+        for tone in [PillSpecimenTone.inShop, .leaving, .selectProfile] {
             #expect(!(0...90).contains {
                 PillSpecimenForeground.usesDark(tone, overlayAlpha: PillSpecimenCurve.alpha(at: Double($0) / 30))
             })
@@ -103,7 +103,7 @@ struct FirstRunSongInfoDemoPolicyTests {
     @Test("The three specimens use the same measured stage API and stay hidden")
     func specimenHosting() {
         for (id, tone) in [
-            ("songinfo-shop-button", ShopStatusTone.inShop),
+            ("songinfo-shop-button", PillSpecimenTone.inShop),
             ("songinfo-new-in-shop", .new),
             ("songinfo-leaving-tomorrow", .leaving),
         ] {

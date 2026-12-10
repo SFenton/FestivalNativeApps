@@ -48,7 +48,9 @@ Song Info's three Item Shop lessons do not draw a row or make a Shop claim. They
 share `UKFirstRunPillSpecimen` beside the production action: an intrinsic
 `capsuleFill`, a guide-local origin, the 3 s CSS ease curve, a 0.8 peak over
 `ShopStatusTone.ukBase`, and one white/black per-sample contrast rule. The
-production action and its shared-clock `origin == nil` path are unchanged.
+Statistics Select Player Profile lesson reuses that specimen with the guide-local
+`.selectProfile` tone. It is not a `ShopStatusTone` and creates no Shop claim.
+The production action and its shared-clock `origin == nil` path are unchanged.
 
 In UIKit Songs, reserve the configured SF Symbol's fitted width for the noninteractive bag, not a square text line height. This lets the adjacent status wrap only when needed ([Apple HIG SF Symbols](https://developer.apple.com/design/human-interface-guidelines/sf-symbols) and [Typography](https://developer.apple.com/design/human-interface-guidelines/typography)). The official Shop link keeps its independent target.
 Measure the bag and status as one Shop group with `SongRowLayoutPolicy.shopIconGap` between them. The gap between unrelated trailing items belongs outside the group; counting it inside shifts the bag and shrinks the adjacent chip column.

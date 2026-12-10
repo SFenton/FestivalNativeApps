@@ -207,8 +207,9 @@ public enum FirstRunCatalog {
     static let statistics: [FirstRunSlide] = [
         FirstRunSlide(
             id: "statistics-select-profile", version: 1, title: "Select Player Profile",
-            description: "Tap Select Profile on this page, or the profile button in the top-right "
-                + "corner, to make this your selected profile and see all of their tracked data.",
+            description: "Open a player's profile and tap Select in the toolbar to make it your "
+                + "selected profile and see all of their tracked data. If you've already selected "
+                + "someone, tap Switch instead.",
             contentKey: "statistics-select-profile"
         ),
         FirstRunSlide(

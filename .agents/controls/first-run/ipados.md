@@ -24,6 +24,10 @@
    canonical Score History charts/rows, the production Paths menus with local
    staff art, and one intrinsic Shop capsule. iPad's form-sheet width changes
    whole-row/bar capacity; it never switches to a fixed web drawing.
+7. Statistics consumes the same production column rule at the measured stage:
+   global and instrument tile grids shed complete rows, the percentile table keeps
+   its header with a whole-band prefix, and Top Songs uses the extracted Band row.
+   The iPad portrait/landscape row count is measured, not copied from the web.
 
 ## Evidence
 

@@ -72,6 +72,8 @@ public protocol UKFirstRunDemoHosting: AnyObject {
     var firstRunDemoNarrationDescription: String? { get }
     /// An optional extra sentence carried by the single narration stop.
     var firstRunDemoNarrationValue: String? { get }
+    /// Optional demo-dependent title/description entrance delays.
+    var firstRunDemoNarrationDelays: (title: TimeInterval, description: TimeInterval)? { get }
     /// Whether a horizontal pan beginning here is owned by the demo rather than the pager.
     func firstRunDemoClaimsHorizontalPan(at point: CGPoint) -> Bool
 }
@@ -91,6 +93,8 @@ public extension UKFirstRunDemoHosting {
     var firstRunDemoNarrationDescription: String? { nil }
     /// Legacy demos add no narration value.
     var firstRunDemoNarrationValue: String? { nil }
+    /// Catalogue timing remains the default.
+    var firstRunDemoNarrationDelays: (title: TimeInterval, description: TimeInterval)? { nil }
     /// Horizontal swipes page unless a specific control owns them.
     func firstRunDemoClaimsHorizontalPan(at point: CGPoint) -> Bool { false }
 }
@@ -132,6 +136,10 @@ final class UKFirstRunDemoSlot: UIView {
     /// Demo-specific narration value.
     var narrationValue: String? {
         (demo as? any UKFirstRunDemoHosting)?.firstRunDemoNarrationValue
+    }
+    /// Demo-specific narration entrance timing.
+    var narrationDelays: (title: TimeInterval, description: TimeInterval)? {
+        (demo as? any UKFirstRunDemoHosting)?.firstRunDemoNarrationDelays
     }
 
     /// Creates a stage around one active slide demo.

@@ -844,7 +844,7 @@ final class FirstRunJourneyTests: XCTestCase {
         }
     }
 
-    /// Statistics draws the illustrative Select card, tiles and percentile rows without
+    /// Statistics draws the illustrative Select specimen, tiles and percentile rows without
     /// exposing the real page's selectors or drill-down actions.
     @MainActor
     func testStatisticsGuideShowsReadOnlySampleTilesAndRanks() {
@@ -855,11 +855,11 @@ final class FirstRunJourneyTests: XCTestCase {
         waitForPage(app, "1 of 6")
 
         let previews = [
-            (title: "Select Player Profile", anchors: ["GoldStreak"]),
-            (title: "Drill Into Your Data", anchors: ["142", "96.2%", "38 (26.8%)"]),
-            (title: "Global Statistics", anchors: ["96.2%"]),
-            (title: "Per-Instrument Stats", anchors: ["Avg Accuracy"]),
-            (title: "Percentile Rankings", anchors: ["Top 5%", "Top 10%", "Top 25%", "Top 50%"]),
+            (title: "Select Player Profile", anchors: ["Select"]),
+            (title: "Drill Into Your Data", anchors: ["142", "38 (26.8%)"]),
+            (title: "Global Statistics", anchors: ["142", "96.2%"]),
+            (title: "Per-Instrument Stats", anchors: ["Songs Played", "98"]),
+            (title: "Percentile Rankings", anchors: ["Top 1%", "Top 5%"]),
         ]
         for (index, preview) in previews.enumerated() {
             if index > 0 {
@@ -874,8 +874,9 @@ final class FirstRunJourneyTests: XCTestCase {
                           "\(preview.title) draws its illustrative data; recognized \(text)")
             XCTAssertFalse(narration.buttons.firstMatch.exists, "\(preview.title) exposes a sample as a button")
             XCTAssertFalse(app.descendants(matching: .any).matching(NSPredicate(
-                format: "identifier BEGINSWITH %@ OR identifier BEGINSWITH %@ OR label == %@",
-                "fst.player.stat.first-run.", "fst.player.percentile", "GoldStreak"
+                format: "identifier BEGINSWITH %@ OR identifier BEGINSWITH %@ OR identifier BEGINSWITH %@ OR identifier BEGINSWITH %@",
+                "fst.player.stat.first-run.", "fst.player.percentile",
+                "fst.first-run.demo.statistics-", "fst.first-run.demo.statistics-select-profile."
             )).firstMatch.exists, "\(preview.title) exposes decorative Statistics data")
             XCTAssertFalse(app.buttons["fst.player.select"].exists)
             SongsUITestSupport.record(app, name: "statistics-guide-\(index + 1)")
@@ -888,9 +889,24 @@ final class FirstRunJourneyTests: XCTestCase {
         continueAfterFailure = false
         let app = guideReplayApp()
         let page = openStatisticsTopSongsGuide(in: app)
-        for text in ["Fixture Pulse", "Top 1.2%", "Fixture Orbit", "Top 3.5%"] {
+        for text in ["Top 2%", "Top 4%"] {
             XCTAssertNotNil(RecognizedText.recognizeLine(text, in: page).text, "Missing \(text) in the artwork preview")
         }
+        let lines = RecognizedText.lines(in: page.screenshot())
+        let percentiles = lines.filter { $0.text.hasPrefix("Top ") && $0.text.contains("%") }
+        XCTAssertTrue(
+            percentiles.contains { percentile in
+                lines.contains { candidate in
+                    let tolerance = max(percentile.frame.height, candidate.frame.height) * 2.5
+                    return candidate.text.rangeOfCharacter(from: .letters) != nil
+                        && !candidate.text.contains("·")
+                        && !candidate.text.hasPrefix("Top ")
+                        && candidate.frame.maxX < percentile.frame.minX
+                        && abs(candidate.frame.midY - percentile.frame.midY) <= tolerance
+                }
+            },
+            "A loaded pool should pair a real catalogue title with a percentile: \(lines.map(\.text))"
+        )
         assertStatisticsTopSongsAreDecorative(in: app, page: page)
         SongsUITestSupport.record(app, name: "statistics-guide-top-songs")
     }
@@ -902,7 +918,7 @@ final class FirstRunJourneyTests: XCTestCase {
         let app = guideReplayApp()
         app.launchEnvironment["FST_FIXTURE_SCENARIO"] = "error"
         let page = openStatisticsTopSongsGuide(in: app)
-        XCTAssertNotNil(RecognizedText.recognizeLine("Top 3.5%", in: page).text)
+        XCTAssertNotNil(RecognizedText.recognizeLine("Top 4%", in: page).text)
         let lines = RecognizedText.lines(in: page.screenshot()).map(\.text)
         XCTAssertFalse(lines.contains { $0.localizedCaseInsensitiveContains("Placeholder") || $0.contains("Fixture") },
                        "An unavailable catalogue must not show song or placeholder text: \(lines)")
@@ -930,7 +946,10 @@ final class FirstRunJourneyTests: XCTestCase {
         XCTAssertEqual(page.elementType, .staticText)
         XCTAssertFalse(page.buttons.firstMatch.exists)
         XCTAssertFalse(app.descendants(matching: .any).matching(NSPredicate(
-            format: "label IN %@", ["Fixture Pulse", "Fixture Orbit", "Top 1.2%", "Top 3.5%", "Top 7.8%", "Top 14.2%"]
+            format: "label IN %@", [
+                "Fixture Pulse", "Fixture Orbit",
+                "Top 2%", "Top 4%", "Top 10%", "Top 15%", "Top 25%", "Top 40%", "Top 50%",
+            ]
         )).firstMatch.exists)
     }
 
@@ -2197,6 +2216,7 @@ final class FirstRunJourneyTests: XCTestCase {
                   interactiveDemoPrefix.map({ !node.identifier.hasPrefix($0) }) ?? true,
                   !interactiveRoots.contains(where: { entry.path.starts(with: $0) }),
                   entry.path != slidePath,
+                  !["Next", "Done"].contains(node.label),
                   !(node.label.isEmpty && node.identifier.isEmpty && slidePath.map { $0.starts(with: entry.path) } == true),
                   !guideControlRoots.contains(where: { entry.path.starts(with: $0) }),
                   !bars.contains(where: { entry.path.starts(with: $0) }) else { return false }

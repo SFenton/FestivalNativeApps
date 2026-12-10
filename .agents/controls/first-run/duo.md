@@ -26,6 +26,10 @@
    staff, and the shared Shop capsule centres without consulting the production
    rail/disc resolver. Fold or rotation changes geometry in place and preserves
    selection, pulse phase and ticker deadlines where the lesson permits motion.
+7. Statistics reuses the production tile/table/percentile-row family at the same
+   rail-safe stage. Fold and rail-side changes refit whole rows or bands in place;
+   the Drill Down pulse keeps one epoch, and Top Songs keeps its visible-slot
+   percentiles and swap deadline unless its measured row count changes.
 
 ## Evidence
 

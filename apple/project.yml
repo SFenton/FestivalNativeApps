@@ -114,6 +114,7 @@ targets:
       - path: Tests/FestivalCoreTests/FirstRunDemoRotationTests.swift
       - path: Tests/FestivalCoreTests/FirstRunPathSampleTests.swift
       - path: Tests/FestivalUITests/FirstRunSongInfoDemoPolicyTests.swift
+      - path: Tests/FestivalUITests/FirstRunStatisticsDemoPolicyTests.swift
       - path: Tests/FestivalUITests/UIKitReloadGateTests.swift
       - path: Tests/FestivalUITests/UIKitNativeScrollEdgeTests.swift
       - path: Tests/FestivalUITests/UKObservedPageDragTests.swift
