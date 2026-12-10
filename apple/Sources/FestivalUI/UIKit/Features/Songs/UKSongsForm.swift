@@ -290,11 +290,13 @@ final class UKToggleRow: UIView, UIGestureRecognizerDelegate {
     }
 
     let toggle = UKRowSwitch()
+    private let honoursDebugStill: Bool
 
     init(
         title: String, hint: String?, identifier: String, accessibilityHint: String?,
         visual: UIView?, accessibilityLabel: String?, metrics: Metrics = .form
     ) {
+        honoursDebugStill = metrics == .lesson
         super.init(frame: .zero)
         let label: UIView
         if let visual {
@@ -334,13 +336,15 @@ final class UKToggleRow: UIView, UIGestureRecognizerDelegate {
         toggle.framePadding = metrics == .lesson
             ? .zero : UIEdgeInsets(top: -6, left: -16, bottom: -6, right: -16)
         let row = UIStackView(arrangedSubviews: [texts, toggle])
+        let verticalInset: CGFloat = metrics == .lesson ? 8 : 0
         row.spacing = 12
         row.alignment = .center
         row.translatesAutoresizingMaskIntoConstraints = false
         addSubview(row)
         NSLayoutConstraint.activate([
             row.leadingAnchor.constraint(equalTo: leadingAnchor), row.trailingAnchor.constraint(equalTo: trailingAnchor),
-            row.topAnchor.constraint(equalTo: topAnchor), row.bottomAnchor.constraint(equalTo: bottomAnchor),
+            row.topAnchor.constraint(equalTo: topAnchor, constant: verticalInset),
+            row.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -verticalInset),
         ])
         isAccessibilityElement = false
         let tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
@@ -351,7 +355,12 @@ final class UKToggleRow: UIView, UIGestureRecognizerDelegate {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-    @objc private func tapped() { toggle.flip(animated: !UKAccessibility.reduceMotion) }
+    @objc private func tapped() {
+        toggle.flip(
+            animated: !UKAccessibility.reduceMotion
+                && !(honoursDebugStill && DebugAnimationOverride.stillBackground)
+        )
+    }
 
     func gestureRecognizer(
         _ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch

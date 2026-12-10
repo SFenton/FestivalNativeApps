@@ -176,6 +176,13 @@ final class UKInstrumentSelectorView: UIView {
     private var accordion: UKAccordionView<Instrument>?
     private var lastWidth: CGFloat = 0
 
+    /// First surviving native control to receive focus after a guide refit removes a row.
+    var focusFallbackElement: UIView? {
+        row?.arrangedSubviews.first {
+            $0.isAccessibilityElement
+        } ?? buttons.first
+    }
+
     /// The selection rules; set to change the available instruments or states.
     var selection: InstrumentSelection { didSet { previewIndex = 0; rebuildRow(); accordion?.follow(effective) } }
     /// The chosen instrument.
@@ -265,6 +272,12 @@ final class UKInstrumentSelectorView: UIView {
     // MARK: Rows
 
     private func rebuildRow() {
+        let focusedIdentifier: String?
+        if UIAccessibility.isVoiceOverRunning {
+            focusedIdentifier = row.flatMap(Self.focusedIdentifier(in:))
+        } else {
+            focusedIdentifier = nil
+        }
         row?.removeFromSuperview()
         buttons = []
         guard lastWidth > 0 || compactOverride != nil else { return }
@@ -304,6 +317,13 @@ final class UKInstrumentSelectorView: UIView {
         ])
         row = stack
         updateStates(animated: false)
+        if let focusedIdentifier {
+            let replacement = Self.accessibilityView(with: focusedIdentifier, in: stack)
+                ?? focusFallbackElement
+            if let replacement {
+                UIAccessibility.post(notification: .layoutChanged, argument: replacement)
+            }
+        }
     }
 
     private func choose(_ next: Instrument?) {
@@ -411,6 +431,24 @@ final class UKInstrumentSelectorView: UIView {
         } else {
             stack.insertArrangedSubview(replacement, at: 1)
         }
+    }
+
+    private static func focusedIdentifier(in view: UIView) -> String? {
+        if view.isAccessibilityElement, view.isFocused { return view.accessibilityIdentifier }
+        for child in view.subviews {
+            if let identifier = focusedIdentifier(in: child) { return identifier }
+        }
+        return nil
+    }
+
+    private static func accessibilityView(
+        with identifier: String, in view: UIView
+    ) -> UIView? {
+        if view.accessibilityIdentifier == identifier { return view }
+        for child in view.subviews {
+            if let match = accessibilityView(with: identifier, in: child) { return match }
+        }
+        return nil
     }
 }
 #endif
