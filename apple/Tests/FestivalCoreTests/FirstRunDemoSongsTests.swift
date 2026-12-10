@@ -111,6 +111,46 @@ struct FirstRunDemoSongsTests {
         ) == nil)
     }
 
+    @Test("Item Shop overview uses Shop-only art when matched, otherwise the catalogue")
+    func itemShopPool() throws {
+        let catalog = try ["a", "b", "c", "d"].map { try song($0) }
+        let members = FirstRunDemoSongs.pickItemShop(
+            from: catalog, shopIDs: ["b", "d"], count: 4, seed: 7
+        )
+        #expect(Set(members.map(\.songId)) == ["b", "d"])
+        let fallback = FirstRunDemoSongs.pickItemShop(
+            from: catalog, shopIDs: ["missing"], count: 4, seed: 7
+        )
+        #expect(Set(fallback.map(\.songId)) == ["a", "b", "c", "d"])
+        #expect(
+            FirstRunDemoSongs.pickItemShop(
+                from: catalog, shopIDs: ["b", "d"], count: 4, seed: 7
+            ) == members
+        )
+        let ten = try (0..<10).map { try song("item-\($0)") }
+        #expect(
+            FirstRunDemoSongs.pickItemShop(
+                from: ten, shopIDs: [], count: 10, seed: 7
+            ) != FirstRunDemoSongs.pickItemShop(
+                from: ten, shopIDs: [], count: 10, seed: 8
+            )
+        )
+        #expect(FirstRunDemoSongs.pickItemShop(
+            from: catalog, shopIDs: [], count: 0, seed: 7
+        ).isEmpty)
+    }
+
+    @Test("A New song that is also Leaving is never given the gold lesson tone")
+    func newAndLeavingPrecedence() throws {
+        let catalog = try [song("both"), song("plain")]
+        let offers = [
+            "both": try offer("both", new: true, leaving: true),
+        ]
+        #expect(FirstRunDemoSongs.newInShopSamples(
+            from: catalog, offers: offers, capacity: 3
+        ) == nil)
+    }
+
     @Test("Leaving samples reserve red for genuinely leaving rows and plain backfill")
     func leavingSamples() throws {
         let catalog = try ["leaving", "regular", "plain"].map { try song($0) }
@@ -126,6 +166,22 @@ struct FirstRunDemoSongsTests {
         #expect(FirstRunDemoSongs.leavingTomorrowSamples(
             from: catalog, offers: ["regular": offers["regular"]!], capacity: 4
         ) == nil)
+    }
+
+    @Test("Shop Leaving uses red, green and plain web-cycle positions")
+    func leavingWebCycle() throws {
+        let catalog = try ["leaving", "regular", "plain"].map { try song($0) }
+        let offers = try [
+            offer("leaving", leaving: true),
+            offer("regular"),
+        ].reduce(into: [String: ShopSong]()) { $0[$1.songId] = $1 }
+        let samples = try #require(FirstRunDemoSongs.leavingTomorrowSamples(
+            from: catalog, offers: offers, capacity: 3, usesWebCycle: true
+        ))
+        #expect(samples.map(\.song.songId) == ["leaving", "regular", "plain"])
+        #expect(samples.map(\.phase) == [
+            .highlighted(.leavingTomorrow), .inShop, .plain,
+        ])
     }
 
     // MARK: Placeholders

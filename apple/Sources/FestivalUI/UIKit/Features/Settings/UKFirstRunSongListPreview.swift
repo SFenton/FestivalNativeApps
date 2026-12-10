@@ -8,7 +8,7 @@ import UIKit
 /// Read-only guide demos using native rows, artwork and the bounded catalogue.
 /// The enclosing slide, not its decorative rows, is a VoiceOver stop.
 @MainActor
-final class UKFirstRunSongListPreview: UIView {
+final class UKFirstRunSongListPreview: UIView, UKFirstRunDemoHosting {
     private static let rowSpacing: CGFloat = 8
     /// The catalogue presentation and sample values for a guide slide.
     enum Kind {
@@ -130,12 +130,14 @@ final class UKFirstRunSongListPreview: UIView {
     private var isActive = false
     private var mayLoadArtwork = false
     private var configuredWidth: CGFloat = 0
+    private var overviewRows: [Song]?
+    private let overviewSeed: UInt64
 
     /// Tiles or cards that play a staggered guide entrance, in visual order.
     var entrances: [(view: UIView, delay: TimeInterval)] {
         if let suggestions { return suggestions.entrances }
         if let rivalDetail { return rivalDetail.entrances }
-        return (grid?.tiles ?? slots.map(\.card)).enumerated().compactMap { index, view in
+        return (grid?.visibleTiles ?? slots.map(\.card)).enumerated().compactMap { index, view in
             kind.entranceDelay(at: index).map { (view, $0) }
         }
     }
@@ -147,8 +149,9 @@ final class UKFirstRunSongListPreview: UIView {
     init(session: FestivalSession, kind: Kind = .songList, layout: @escaping () -> DeviceLayout = { .standardPhone }) {
         self.session = session
         self.kind = kind
+        overviewSeed = UInt64.random(in: UInt64.min...UInt64.max)
         if case .itemShopOverview = kind {
-            grid = UKFirstRunAlbumGrid(count: kind.visibleCount)
+            grid = UKFirstRunAlbumGrid()
         } else {
             grid = nil
         }
@@ -171,6 +174,9 @@ final class UKFirstRunSongListPreview: UIView {
         clipsToBounds = true
         isUserInteractionEnabled = false
         accessibilityElementsHidden = true
+        if case .itemShopOverview = kind {
+            accessibilityIdentifier = "fst.first-run.demo.shop-overview.canvas"
+        }
         if let grid { addSubview(grid) }
         if let shopHeader { ukPin(shopHeader) }
         if let suggestions { ukPin(suggestions) }
@@ -224,6 +230,40 @@ final class UKFirstRunSongListPreview: UIView {
     override func didMoveToWindow() {
         super.didMoveToWindow()
         refreshPlayback()
+    }
+
+    static func firstRunDemoMetrics(for traits: UITraitCollection) -> FirstRunDemoMetrics {
+        FirstRunDemoMetrics(
+            fit: .uniform(design: CGSize(width: 520, height: 300), minScale: 0)
+        )
+    }
+
+    var firstRunDemoMetrics: FirstRunDemoMetrics {
+        if case .itemShopOverview = kind {
+            return FirstRunDemoMetrics(
+                minimumHeight: 96, preferredHeight: 300, fit: .reflow
+            )
+        }
+        return type(of: self).firstRunDemoMetrics(for: traitCollection)
+    }
+
+    func firstRunDemoAvailableSizeDidChange(_ stage: FirstRunStage) {
+        grid?.frame = bounds
+        grid?.apply(stage)
+        grid?.layoutIfNeeded()
+        configuredWidth = 0
+        configureContent()
+    }
+
+    func firstRunDemoEntranceRise(for view: UIView) -> CGFloat {
+        min(
+            CGFloat(FirstRunMotion.entranceRise),
+            max(0, bounds.maxY - view.convert(view.bounds, to: self).maxY)
+        )
+    }
+
+    func firstRunDemoSetActive(_ active: Bool, animated: Bool) {
+        setActive(active)
     }
 
     /// - Parameter active: Whether the guide is stopped on this slide.
@@ -300,6 +340,27 @@ final class UKFirstRunSongListPreview: UIView {
     }
 
     private func bindSessionPool() {
+        if case .itemShopOverview = kind {
+            var shopIDs: [String] = []
+            if let shop = session.currentShop,
+               session.shopError == nil,
+               !shop.isStale,
+               SongShopPublicationPolicy.matches(
+                   catalogue: session.firstRunSongPoolObservation ?? -1,
+                   shop: shop.observedPublicationId,
+                   current: session.publicationId
+               ) {
+                shopIDs = shop.shop.songs.map(\.songId)
+            }
+            let seed = DebugAnimationOverride.stillBackground ? 0 : overviewSeed
+            let rows = FirstRunDemoSongs.pickItemShop(
+                from: session.firstRunSongPool, shopIDs: shopIDs,
+                count: FirstRunDemoSongs.sessionPoolSize, seed: seed
+            )
+            overviewRows = rows.isEmpty ? nil : rows
+            configureContent()
+            return
+        }
         let visibleCount = kind.visibleCount
         let count = kind.rotates ? FirstRunDemoSongs.rotationPoolSize : visibleCount
         let songs = session.firstRunDemoSongs(count: count, prefersShop: kind.prefersShop)
@@ -355,7 +416,7 @@ final class UKFirstRunSongListPreview: UIView {
         guard bounds.width > 0 else { return }
         configuredWidth = bounds.width
         if let grid {
-            grid.configure(rows: rotation?.rows, session: mayLoadArtwork ? session : nil)
+            grid.configure(rows: overviewRows, session: mayLoadArtwork ? session : nil)
             return
         }
         if let shopHeader {
@@ -618,73 +679,136 @@ private final class UKFirstRunRankedSongRow: UIView {
 
 // MARK: - Item Shop overview
 
-/// Three columns of decorative square album tiles; muted until catalogue artwork is usable.
+/// Fitted decorative square album tiles; muted until catalogue artwork is usable.
 private final class UKFirstRunAlbumGrid: UIView {
-    private static let columns = 3
-    private static let spacing: CGFloat = 8
-    let tiles: [UIView]
-    private var paths: [String?]?
+    private static let gap = CGFloat(FirstRunAlbumGridFit.gap)
+    private var tiles: [Tile] = []
+    private var songs: [Song]?
     private var session: FestivalSession?
-    private var renderedSide: CGFloat = 0
+    private var stage = CGSize.zero
+    private var fit = FirstRunAlbumGridFit(columns: 0, rows: 0, side: 0)
 
-    init(count: Int) {
-        tiles = (0..<count).map { _ in
-            let tile = UIView()
-            tile.backgroundColor = BrandUIColors.surfaceMuted
-            tile.layer.cornerRadius = 8
-            tile.layer.cornerCurve = .continuous
-            tile.clipsToBounds = true
-            return tile
-        }
-        super.init(frame: .zero)
-        tiles.forEach(addSubview)
+    /// Visible tiles in row-major reading order.
+    var visibleTiles: [UIView] {
+        tiles.prefix(min(songs?.count ?? fit.capacity, fit.capacity)).map { $0 as UIView }
+    }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        accessibilityIdentifier = "fst.first-run.demo.shop-overview.grid"
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
+    /// Publishes the current stage and re-solves whole tiles.
+    func apply(_ stage: FirstRunStage) {
+        self.stage = stage.size
+        solveFit()
+        setNeedsLayout()
+    }
+
+    /// Binds the shuffled Shop overview pool; nil is the muted no-data state.
+    ///
+    /// - Parameters:
+    ///   - rows: Publication-matched catalogue songs, or nil before data resolves.
+    ///   - session: Active artwork cache owner; nil suppresses art work.
     func configure(rows: [Song]?, session: FestivalSession?) {
-        let paths = rows?.map(\.albumArt)
-        guard paths != self.paths || session !== self.session else { return }
-        self.paths = paths
+        self.songs = rows
         self.session = session
-        clearArtwork()
+        solveFit()
         setNeedsLayout()
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        let columns = Self.columns
-        let stepSpacing = Self.spacing
-        let side = (bounds.width - CGFloat(columns - 1) * stepSpacing) / CGFloat(columns)
-        guard side > 0 else { return }
-        if side != renderedSide {
-            renderedSide = side
-            clearArtwork()
+        guard fit.columns > 0, fit.rows > 0, fit.side > 0 else {
+            tiles.forEach { $0.isHidden = true }
+            return
         }
-        let count = min(tiles.count, paths?.count ?? tiles.count)
+        ensureTiles(min((songs?.count ?? fit.capacity), fit.capacity))
+        let count = min(songs?.count ?? fit.capacity, fit.capacity)
+        let columns = fit.columns
         let rowCount = (count + columns - 1) / columns
-        let height = CGFloat(rowCount) * side + CGFloat(max(0, rowCount - 1)) * stepSpacing
-        let top = max(0, (bounds.height - height) / 2)
+        let side = CGFloat(fit.side)
+        let width = CGFloat(columns) * side + CGFloat(columns - 1) * Self.gap
+        let height = CGFloat(rowCount) * side + CGFloat(max(0, rowCount - 1)) * Self.gap
+        let left = floor((bounds.width - width) / 2)
+        let top = floor((bounds.height - height) / 2)
         for (index, tile) in tiles.enumerated() {
             tile.isHidden = index >= count
             guard index < count else { continue }
-            tile.bounds = CGRect(x: 0, y: 0, width: side, height: side)
-            tile.center = CGPoint(
-                x: CGFloat(index % columns) * (side + stepSpacing) + side / 2,
-                y: top + CGFloat(index / columns) * (side + stepSpacing) + side / 2
+            tile.frame = CGRect(
+                x: left + CGFloat(index % columns) * (side + Self.gap),
+                y: top + CGFloat(index / columns) * (side + Self.gap),
+                width: side, height: side
             )
-            if tile.subviews.isEmpty, let session, let raw = paths?[index] {
-                let artwork = UKArtworkTileView(size: side)
-                artwork.translatesAutoresizingMaskIntoConstraints = true
-                tile.addSubview(artwork)
-                artwork.configure(raw: raw, session: session)
-            }
+            tile.configure(song: songs.flatMap { $0.indices.contains(index) ? $0[index] : nil }, session: session)
         }
     }
 
-    private func clearArtwork() {
-        for tile in tiles { tile.subviews.forEach { $0.removeFromSuperview() } }
+    private func solveFit() {
+        let width = Double(stage.width)
+        let height = Double(stage.height)
+        let scale = Double(UIScreen.main.scale)
+        let solved = FirstRunAlbumGridFit.solve(width: width, height: height, scale: scale)
+        fit = songs.map {
+            solved.fitted(toPool: $0.count, width: width, height: height, scale: scale)
+        } ?? solved
+    }
+
+    private func ensureTiles(_ count: Int) {
+        while tiles.count < count {
+            let index = tiles.count
+            let tile = Tile(index: index)
+            tiles.append(tile)
+            addSubview(tile)
+        }
+        for tile in tiles.dropFirst(count) {
+            tile.isHidden = true
+            tile.configure(song: nil, session: nil)
+        }
+    }
+
+    @MainActor
+    private final class Tile: UIView {
+        private let artwork = UKArtworkTileView(size: 44, cornerRadius: 12)
+
+        init(index: Int) {
+            super.init(frame: .zero)
+            backgroundColor = BrandUIColors.surfaceMuted
+            layer.cornerRadius = 12
+            layer.cornerCurve = .continuous
+            layer.borderWidth = 1
+            layer.borderColor = BrandUIColors.glassBorder.cgColor
+            clipsToBounds = true
+            isAccessibilityElement = false
+            accessibilityElementsHidden = true
+            accessibilityIdentifier = "fst.first-run.demo.shop-overview.tile.\(index)"
+            artwork.translatesAutoresizingMaskIntoConstraints = true
+            artwork.isHidden = true
+            addSubview(artwork)
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            artwork.frame = bounds
+            artwork.setSize(bounds.width)
+        }
+
+        func configure(song: Song?, session: FestivalSession?) {
+            artwork.setSize(bounds.width)
+            guard let song, let session else {
+                artwork.suspend()
+                artwork.isHidden = true
+                return
+            }
+            artwork.isHidden = false
+            artwork.configure(raw: song.albumArt, session: session)
+        }
     }
 }
 

@@ -153,4 +153,105 @@ struct FirstRunUIKitDemoTests {
         #expect(starts.value == 0)
     }
 }
+
+@MainActor
+@Suite("UIKit first-run Item Shop demos")
+struct FirstRunShopUIKitDemoTests {
+    private final class Starts: @unchecked Sendable {
+        private let lock = NSLock()
+        private var count = 0
+
+        var value: Int { lock.withLock { count } }
+
+        func increment() {
+            lock.withLock { count += 1 }
+        }
+    }
+
+    private func descendants(in view: UIView) -> [UIView] {
+        [view] + view.subviews.flatMap { descendants(in: $0) }
+    }
+
+    private func identified(_ identifier: String, in view: UIView) throws -> UIView {
+        try #require(descendants(in: view).first {
+            $0.accessibilityIdentifier == identifier
+        })
+    }
+
+    private func sessionWithoutReads(_ starts: Starts) -> FestivalSession {
+        FestivalSession(factory: { [starts] in
+            starts.increment()
+            throw FestivalAPIError.invalidResource
+        })
+    }
+
+    @Test("Shop row family mounts without reads and uses slide-specific metrics and cadence")
+    func rowFamilyUsesShopContract() throws {
+        let starts = Starts()
+        let newDemo = UKFirstRunSongsPreview(
+            session: sessionWithoutReads(starts), kind: .itemShopRows(.new)
+        )
+        newDemo.frame = CGRect(x: 0, y: 0, width: 360, height: 220)
+        newDemo.firstRunDemoAvailableSizeDidChange(
+            .init(size: newDemo.bounds.size, isSplit: true, reduceMotion: true)
+        )
+        newDemo.firstRunDemoSetActive(true, animated: false)
+        newDemo.layoutIfNeeded()
+        #expect(newDemo.firstRunDemoMetrics.minimumHeight == 66)
+        #expect(newDemo.firstRunDemoEntranceItems.first?.delay == 0)
+        #expect(newDemo.firstRunDemoEntranceItems.dropFirst().first?.delay == 0.08)
+        _ = try identified("fst.first-run.demo.shop-new-items.ring.0", in: newDemo)
+        #expect(descendants(in: newDemo).first {
+            $0.accessibilityIdentifier == "fst.first-run.demo.shop-new-items.caption"
+        }?.isHidden == true)
+
+        let leavingDemo = UKFirstRunSongsPreview(
+            session: sessionWithoutReads(starts), kind: .itemShopRows(.leavingTomorrow)
+        )
+        #expect(leavingDemo.firstRunDemoMetrics.minimumHeight == 84)
+        #expect(newDemo.accessibilityElementsHidden && leavingDemo.accessibilityElementsHidden)
+        #expect(starts.value == 0)
+    }
+
+    @Test("Shop overview uses a measured reflow grid and canonical tile geometry")
+    func overviewUsesStageContract() throws {
+        let starts = Starts()
+        let demo = UKFirstRunSongListPreview(
+            session: sessionWithoutReads(starts), kind: .itemShopOverview
+        )
+        demo.frame = CGRect(x: 0, y: 0, width: 360, height: 285)
+        demo.firstRunDemoAvailableSizeDidChange(
+            .init(size: demo.bounds.size, isSplit: true, reduceMotion: true)
+        )
+        demo.firstRunDemoSetActive(true, animated: false)
+        demo.layoutIfNeeded()
+        #expect(demo.firstRunDemoMetrics.fit == .reflow)
+        #expect(demo.firstRunDemoMetrics.minimumHeight == 96)
+        _ = try identified("fst.first-run.demo.shop-overview.canvas", in: demo)
+        _ = try identified("fst.first-run.demo.shop-overview.grid", in: demo)
+        let tiles = descendants(in: demo).filter {
+            $0.accessibilityIdentifier?.hasPrefix(
+                "fst.first-run.demo.shop-overview.tile."
+            ) == true && !$0.isHidden
+        }
+        #expect(tiles.count == 15)
+        for tile in tiles {
+            #expect(demo.bounds.contains(tile.convert(tile.bounds, to: demo)))
+            #expect(tile.layer.cornerRadius == 12)
+            #expect(tile.layer.borderWidth == 1)
+        }
+        #expect(demo.accessibilityElementsHidden)
+        #expect(starts.value == 0)
+    }
+
+    @Test("Artwork tile's production default remains unchanged by the guide resize seam")
+    func artworkResizeSeamKeepsProductionDefault() {
+        let tile = UKArtworkTileView(size: 44)
+        #expect(tile.intrinsicContentSize == CGSize(width: 44, height: 44))
+        #expect(tile.layer.cornerRadius == 10)
+        tile.setSize(68.8)
+        #expect(tile.intrinsicContentSize == CGSize(width: 68.8, height: 68.8))
+        #expect(tile.layer.cornerRadius == 10)
+    }
+}
 #endif
