@@ -83,6 +83,17 @@ final class UKCardView: UIView {
     var isCapsule: Bool { didSet { applyShape() } }
     /// Clips ``contentView`` to the card's corners (flush rows in a group card).
     var clipsContent = false { didSet { contentView.clipsToBounds = clipsContent; applyShape() } }
+    /// Fades only the card material and rim, leaving row entrances independently animated.
+    var surfaceAlpha: CGFloat {
+        get { tint.alpha }
+        set {
+            let alpha = min(1, max(0, newValue))
+            tint.alpha = alpha
+            rim.alpha = alpha
+        }
+    }
+    /// Material-only entrance targets; changing their alpha never fades or moves card content.
+    var materialEntranceViews: [UIView] { [tint, rim] }
     /// Creates a card.
     ///
     /// - Parameters:

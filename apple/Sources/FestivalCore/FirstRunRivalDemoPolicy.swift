@@ -1,5 +1,113 @@
 import Foundation
 
+// MARK: - Compete hub fit
+
+/// Measured whole-row layouts for the Compete hub's ranking and rivals phases.
+public enum FirstRunCompeteHubFit {
+    /// Complete Above/Below row counts for the hub's rivals phase.
+    public struct RivalCounts: Equatable, Sendable {
+        public let above: Int
+        public let below: Int
+
+        public init(above: Int, below: Int) {
+            self.above = above
+            self.below = below
+        }
+    }
+
+    /// The largest complete composition available to each phase.
+    public struct Solution: Equatable, Sendable {
+        /// Ranking rows before the final player row, or nil when the player row does not fit.
+        public let rankingRows: Int?
+        /// Rival allocation, or nil while the hub must hold on rankings.
+        public let rivals: RivalCounts?
+        public let rankingHeight: Double
+        public let rivalsHeight: Double
+
+        public init(
+            rankingRows: Int?, rivals: RivalCounts?,
+            rankingHeight: Double, rivalsHeight: Double
+        ) {
+            self.rankingRows = rankingRows
+            self.rivals = rivals
+            self.rankingHeight = max(0, rankingHeight)
+            self.rivalsHeight = max(0, rivalsHeight)
+        }
+    }
+
+    /// Solves both phases at their committed phase contents' measured heights.
+    ///
+    /// - Parameters:
+    ///   - fitHeight: Stage height after reserving motion travel.
+    ///   - rankingRowHeights: Top-ranking rows in source order.
+    ///   - playerRowHeight: Measured height of the final "You" row.
+    ///   - rivalRowHeight: Tallest canonical padded rival row.
+    ///   - headingHeight: Tallest canonical group heading.
+    ///   - hairline: In-card separator height.
+    ///   - headingGap: Gap from a heading to its card.
+    ///   - groupGap: Gap between the Above and Below groups.
+    ///   - pool: Maximum rows available in either direction.
+    /// - Returns: Complete ranking and rivals fits; nil phase values defer to the modal fallback or rank hold.
+    public static func solve(
+        fitHeight: Double,
+        rankingRowHeights: [Double],
+        playerRowHeight: Double,
+        rivalRowHeight: Double,
+        headingHeight: Double,
+        hairline: Double = 1,
+        headingGap: Double = 8,
+        groupGap: Double = 12,
+        pool: Int = 6
+    ) -> Solution {
+        let capacity = max(0, fitHeight)
+        guard capacity > 0, playerRowHeight.isFinite, playerRowHeight > 0,
+              rivalRowHeight.isFinite, rivalRowHeight > 0,
+              headingHeight.isFinite, headingHeight > 0,
+              hairline.isFinite, hairline >= 0,
+              headingGap.isFinite, headingGap >= 0,
+              groupGap.isFinite, groupGap >= 0
+        else {
+            return .init(rankingRows: nil, rivals: nil, rankingHeight: 0, rivalsHeight: 0)
+        }
+
+        let ranking = rankingRowHeights.filter { $0.isFinite && $0 > 0 }
+        var rankingRows: Int?
+        var rankingHeight = 0.0
+        for count in stride(from: min(8, ranking.count), through: 0, by: -1) {
+            let height = ranking.prefix(count).reduce(0, +)
+                + playerRowHeight + Double(count) * hairline
+            if height <= capacity + 0.000_1 {
+                rankingRows = count
+                rankingHeight = height
+                break
+            }
+        }
+
+        var rivals: RivalCounts?
+        var rivalsHeight = 0.0
+        let cappedPool = max(0, pool)
+        for total in stride(from: cappedPool * 2, through: 2, by: -1) {
+            let above = min((total + 1) / 2, cappedPool)
+            let below = min(total - above, cappedPool)
+            guard below > 0 else { continue }
+            func groupHeight(_ rows: Int) -> Double {
+                headingHeight + headingGap + Double(rows) * rivalRowHeight
+                    + Double(max(0, rows - 1)) * hairline
+            }
+            let height = groupHeight(above) + groupGap + groupHeight(below)
+            if height <= capacity + 0.000_1 {
+                rivals = .init(above: above, below: below)
+                rivalsHeight = height
+                break
+            }
+        }
+        return .init(
+            rankingRows: rankingRows, rivals: rivals,
+            rankingHeight: rankingHeight, rivalsHeight: rivalsHeight
+        )
+    }
+}
+
 // MARK: - Rivals overview fit
 
 /// Measured fit for the first-run Rivals overview's canonical Above/Below groups.

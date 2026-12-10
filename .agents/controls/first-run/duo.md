@@ -18,29 +18,37 @@
 4. Sort, Navigation and Filter expose real 44 pt controls in the demonstrated visual order.
    A short drag does not select, and a qualifying horizontal drag from a row or selector
    pages without activating it. A UISwitch keeps ownership of its native drag.
-5. HIG [Designing for iPhone Duo](https://developer.apple.com/design/human-interface-guidelines/designing-for-iphone-duo)
-   requires state and hierarchy to survive pose changes. HIG
-   [Accessibility](https://developer.apple.com/design/human-interface-guidelines/accessibility)
-   requires the full labels and minimum targets used here.
-6. Player History Score History stacks whole canonical rows inside the safe width
+5. Leaderboards re-solves the same measured policy after every display/pose change. The
+   overview and Your Rank hide whole rows without moving #42 or its CTA; the interactive
+   Rank By lesson keeps a selected visible metric, with its 5 s deadline preserved for
+   geometry-only reflow and re-armed when the visible count changes.
+6. Compete uses the same canonical pieces: its Leaderboards twin is the measured R9
+   overview, Hub alternates complete ranking and rival groups, and Rivals reuses the
+   measured Above/Below group specimen. Fold or rotation refits whole rows without
+   replaying an entrance or introducing a second card style.
+7. Player History Score History stacks whole canonical rows inside the safe width
    beside the physical rail. Both folded-landscape rail edges use the split only
    when the five-row sample's measured unshrunk width and the 220 pt narration
    column fit.
-7. Player History Sort shares the Songs `UKFirstRunSortDemo`, keeps local state
+8. Player History Sort shares the Songs `UKFirstRunSortDemo`, keeps local state
    across pose changes and centers the guide title in the usable sheet bar while
    Back and Close remain separate 44 pt rail-safe targets. Its mode window always
    contains the selected mode.
-8. Rivals overview, instrument sections and Head-to-Head rows are refitted from the
+9. Rivals overview, instrument sections and Head-to-Head rows are refitted from the
    published stage after fold or rotation. They preserve committed windows and the
    next five-second deadline, never subtract the physical rail locally and never
    clip a whole grouped card to manufacture a pose-specific count. The header, pills,
    separators and rank badge remain inside the stage at both folded landscape rails.
-9. Item Shop's 2–5-column artwork grid re-solves from the published outer/inner stage on
+10. Item Shop's 2–5-column artwork grid re-solves from the published outer/inner stage on
    every pose. Mounted tiles resize in place and retain painted art during exact-size
    re-decode. The shared Shop row family keeps every 1 pt outset pulse inside the stage,
    drops whole trailing rows first and preserves the live group's pulse epoch across
    reflow, fold and foreground resume. [HIG Layout](https://developer.apple.com/design/human-interface-guidelines/layout)
    favours adapting content instead of clipping it; the modal never subtracts the rail twice.
+11. HIG [Designing for iPhone Duo](https://developer.apple.com/design/human-interface-guidelines/designing-for-iphone-duo)
+   requires state and hierarchy to survive pose changes. HIG
+   [Accessibility](https://developer.apple.com/design/human-interface-guidelines/accessibility)
+   requires the full labels and minimum targets used here.
 
 ## Evidence
 
@@ -52,3 +60,7 @@
   controls, no decorative row leakage, Back/Close/Next/Done reachability and the
   system accessibility audit. Player History journeys additionally keep local Sort
   state through reflow and verify the compact or whole-control fallback at AX.
+- The largest-text journey walks folded Duo and checks narration/demo order, 44 pt controls,
+  no decorative row leakage, Back/Close/Next/Done reachability and the system accessibility
+  audit. Rank By participates as the live demo, with heading/hint/visible rows after the
+  narration and before dots.

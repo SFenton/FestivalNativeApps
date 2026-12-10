@@ -305,6 +305,8 @@ final class UKGroupSectionView: UIView {
     private let surface: Surface
     /// Visible header holder, exposed so guide motion can stagger it independently.
     private(set) var headerView: UIView?
+    private var contentCard: UKCardView?
+    private var separators: [ObjectIdentifier: UKHairlineView] = [:]
     /// Material or form card, exposed so guide motion never multiplies a parent fade.
     private(set) var cardView: UIView = .init()
     private var onWidthChange: ((CGFloat, UITraitCollection) -> Void)?
@@ -363,6 +365,7 @@ final class UKGroupSectionView: UIView {
             let material = UKCardView(cornerRadius: Self.cornerRadius)
             material.embed(cardContent)
             if case .flush = rows { material.clipsContent = true }
+            contentCard = material
             card = material
         case .form:
             let group = Self.inset(cardContent, horizontal: 0)
@@ -435,6 +438,7 @@ final class UKGroupSectionView: UIView {
     /// - Parameter rows: The row views.
     func setRows(_ rows: [UIView]) {
         rowStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        separators.removeAll()
         if surface == .form, case .padded = rowStyle {
             Self.formRows(rows).forEach(rowStack.addArrangedSubview)
             return
@@ -445,12 +449,24 @@ final class UKGroupSectionView: UIView {
                     ? UKHairlineView(leadingInset: Self.formInset, trailingInset: Self.formInset, color: .separator)
                     : UKHairlineView(leadingInset: rowStyle.separatorInset)
                 rowStack.addArrangedSubview(separator)
+                separators[ObjectIdentifier(row)] = separator
             }
             switch rowStyle {
             case .padded: rowStack.addArrangedSubview(Self.paddedRow(row))
             case .flush: rowStack.addArrangedSubview(row)
             }
         }
+    }
+
+    /// The material surface, for consumers that fade the card independently of its rows.
+    var cardSurface: UKCardView? { contentCard }
+
+    /// The hairline immediately above a row, if it is not the first row.
+    ///
+    /// - Parameter row: Row passed to ``setRows(_:)``.
+    /// - Returns: The separator to animate or hide with that row.
+    func separator(above row: UIView) -> UKHairlineView? {
+        separators[ObjectIdentifier(row)]
     }
 
     /// Builds padded form rows with the dividers inside their height. Disclosure children

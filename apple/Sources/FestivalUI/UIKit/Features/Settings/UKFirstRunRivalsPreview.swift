@@ -420,9 +420,11 @@ final class UKFirstRunRivalGroupsPreview: UKFirstRunRivalPlaybackView, UKFirstRu
                     displayName: entry.displayName, behindCount: entry.behindCount,
                     aheadCount: entry.aheadCount, direction: .above, identifier: ""
                 )
-                return UKSelfSizing.fittingHeight(
-                    of: UKGroupSectionView.paddedRow(row), width: width
-                )
+                let padded = UKGroupSectionView.paddedRow(row)
+                padded.frame = CGRect(x: 0, y: 0, width: width, height: 1)
+                padded.setNeedsLayout()
+                padded.layoutIfNeeded()
+                return UKSelfSizing.fittingHeight(of: padded, width: width)
             }.max() ?? 58
         }
         return measured

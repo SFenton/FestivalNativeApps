@@ -120,6 +120,77 @@ final class FirstRunJourneyTests: XCTestCase {
         done.tap()
     }
 
+    /// Records the three Leaderboards lessons for the current device/pose.
+    @MainActor
+    func testRecordAllLeaderboardsGuideSlidesForEvidence() throws {
+        try recordAllLeaderboardsGuideSlides(orientation: nil, form: "current")
+    }
+
+    /// Records the Leaderboards lessons in portrait.
+    @MainActor
+    func testRecordAllLeaderboardsGuideSlidesPortraitForEvidence() throws {
+        try recordAllLeaderboardsGuideSlides(orientation: .portrait, form: "portrait")
+    }
+
+    /// Records the Leaderboards lessons with the left rail.
+    @MainActor
+    func testRecordAllLeaderboardsGuideSlidesLandscapeForEvidence() throws {
+        try recordAllLeaderboardsGuideSlides(
+            orientation: .landscapeLeft, form: "landscape-left"
+        )
+    }
+
+    /// Records the Leaderboards lessons with the mirrored right rail.
+    @MainActor
+    func testRecordAllLeaderboardsGuideSlidesLandscapeRightForEvidence() throws {
+        try recordAllLeaderboardsGuideSlides(
+            orientation: .landscapeRight, form: "landscape-right"
+        )
+    }
+
+    @MainActor
+    private func recordAllLeaderboardsGuideSlides(
+        orientation: UIDeviceOrientation?, form: String
+    ) throws {
+        continueAfterFailure = false
+        if let orientation { XCUIDevice.shared.orientation = orientation }
+        let app = guideReplayApp()
+        app.launchEnvironment["FST_DEBUG_ORIENTATIONS"] = "all"
+        app.launch()
+        let replay = app.buttons["fst.settings.first-run.leaderboards"]
+        SongsUITestSupport.reveal(replay, in: app, scrollingUp: true)
+        XCTAssertTrue(replay.waitForExistence(timeout: FestivalApp.budget(10)))
+        replay.tap()
+        if let orientation {
+            XCUIDevice.shared.orientation = orientation
+            Thread.sleep(forTimeInterval: FestivalApp.budget(1.0))
+        }
+        let slides = [
+            (id: "leaderboards-overview", title: "Global Rankings"),
+            (id: "leaderboards-experimental-metrics", title: "Experimental Ranking Metrics"),
+            (id: "leaderboards-your-rank", title: "Your Rank"),
+        ]
+        let next = app.buttons["fst.first-run.next"]
+        XCTAssertTrue(next.waitForExistence(timeout: FestivalApp.budget(15)))
+        for (index, definition) in slides.enumerated() {
+            let narration = slide(app, titled: definition.title)
+            XCTAssertTrue(
+                narration.waitForExistence(timeout: FestivalApp.budget(10)),
+                definition.title
+            )
+            waitForPage(app, "\(index + 1) of \(slides.count)")
+            Thread.sleep(forTimeInterval: FestivalApp.budget(1.0))
+            SongsUITestSupport.record(
+                app, name: "fre-leaderboards-\(form)-\(index + 1)-\(definition.id)"
+            )
+            persistEvidence(app, slide: definition.id)
+            if index < slides.count - 1 { next.tap() }
+        }
+        let done = app.buttons["fst.first-run.done"]
+        XCTAssertTrue(done.isHittable)
+        done.tap()
+    }
+
     @MainActor
     private func persistEvidence(_ app: XCUIApplication, slide: String) {
         guard let root = ProcessInfo.processInfo.environment["FST_FRE_EVIDENCE_DIR"],
@@ -422,7 +493,7 @@ final class FirstRunJourneyTests: XCTestCase {
         try assertGuidePageAccessible(app, slide: narration, page: 3, last: true, form: "Your Rank AX5")
     }
 
-    /// The opt-in metrics lesson illustrates Rank By without a live menu.
+    /// The opt-in metrics lesson selects local Rank By choices without writing a live menu.
     @MainActor
     func testExperimentalRankingGuideUsesReadOnlyChoices() throws {
         continueAfterFailure = false
@@ -437,8 +508,18 @@ final class FirstRunJourneyTests: XCTestCase {
         SongsUITestSupport.record(app, name: "leaderboards-guide-experimental-metrics")
         let lines = RecognizedText.lines(in: narration.screenshot()).map(\.text)
         XCTAssertTrue(lines.contains { $0.hasSuffix("Adjusted Percentile") }, "The illustration needs its first choice: \(lines)")
-        XCTAssertTrue(lines.contains { $0.contains("Estimated skill") }, "The choice needs its own explanation: \(lines)")
-        XCTAssertFalse(narration.buttons.firstMatch.exists)
+        XCTAssertTrue(lines.contains { $0.contains("Choose how players are ranked") }, "The shared Rank By hint is visible: \(lines)")
+        let adjusted = app.buttons[
+            "fst.first-run.demo.leaderboards-experimental-metrics.adjusted"
+        ]
+        let weighted = app.buttons[
+            "fst.first-run.demo.leaderboards-experimental-metrics.weighted"
+        ]
+        XCTAssertTrue(adjusted.waitForExistence(timeout: FestivalApp.budget(5)))
+        XCTAssertTrue(adjusted.isSelected)
+        weighted.tap()
+        XCTAssertTrue(weighted.isSelected)
+        XCTAssertFalse(adjusted.isSelected)
         let window = app.windows.firstMatch.frame
         if window.height >= 800, window.width < 450 {
             let capture = app.screenshot()
@@ -447,7 +528,42 @@ final class FirstRunJourneyTests: XCTestCase {
             })
             let bottom = lastLine.frame.maxY * window.height / capture.image.size.height
             let dots = app.descendants(matching: .any).matching(identifier: "fst.first-run.dots").firstMatch
-            XCTAssertGreaterThan(dots.frame.minY - bottom, 25, "The illustration must not crowd the narration into the pager.")
+            let shellGap = CGFloat(12) * 0.96
+            XCTAssertGreaterThanOrEqual(
+                dots.frame.minY - bottom, shellGap - 1,
+                "The modal's 12 pt narration-to-pager gap must stay clear."
+            )
+        }
+    }
+
+    /// The interactive Rank By example keeps narration, row choices and actions in order at AX5.
+    @MainActor
+    func testExperimentalRankingGuideReadsInOrderAtLargestText() throws {
+        continueAfterFailure = false
+        let app = guideReplayApp()
+        app.launchArguments += [
+            "-UIPreferredContentSizeCategoryName",
+            UIContentSizeCategory.accessibilityExtraExtraExtraLarge.rawValue,
+        ]
+        replayGuide("leaderboards", in: app)
+        waitForPage(app, "1 of 3")
+        app.buttons["fst.first-run.next"].tap()
+        waitForPage(app, "2 of 3")
+        let narration = slide(app, titled: "Experimental Ranking Metrics")
+        XCTAssertTrue(narration.waitForExistence(timeout: FestivalApp.budget(5)))
+        try assertGuidePageAccessible(
+            app, slide: narration, page: 2, last: false, form: "Experimental Ranking Metrics AX5",
+            interactiveDemoPrefix: "fst.first-run.demo.leaderboards-experimental-metrics"
+        )
+        let choices = app.buttons.matching(
+            NSPredicate(format: "identifier BEGINSWITH %@",
+                        "fst.first-run.demo.leaderboards-experimental-metrics.")
+        )
+        let selected = choices.allElementsBoundByIndex.filter(\.isSelected)
+        XCTAssertEqual(selected.count, 1)
+        for row in choices.allElementsBoundByIndex {
+            XCTAssertGreaterThanOrEqual(row.frame.height, 44 * 0.96)
+            XCTAssertTrue(row.label.contains("Percentile") || row.label.contains("Rate") || row.label.contains("Max Score"))
         }
     }
 
@@ -520,6 +636,45 @@ final class FirstRunJourneyTests: XCTestCase {
             }
             app.terminate()
         }
+    }
+
+    /// All three Compete lessons keep their canonical sample rows out of the reading order.
+    @MainActor
+    func testCompeteGuideReadsInOrderAtLargestText() throws {
+        continueAfterFailure = false
+        let app = guideReplayApp()
+        app.launchEnvironment.removeValue(forKey: "FST_DEBUG_STILL_BACKGROUND")
+        app.launchArguments += [
+            "-UIPreferredContentSizeCategoryName",
+            UIContentSizeCategory.accessibilityExtraExtraExtraLarge.rawValue,
+            "-fst.accessibility.reduceMotion", "YES",
+        ]
+        replayGuide("compete", in: app)
+        for (index, title) in ["Compete Hub", "Leaderboards", "Rivals"].enumerated() {
+            let page = index + 1
+            if page > 1 { app.buttons["fst.first-run.next"].tap() }
+            waitForPage(app, "\(page) of 3")
+            let narration = slide(app, titled: title)
+            XCTAssertTrue(narration.waitForExistence(timeout: FestivalApp.budget(5)))
+            try assertGuidePageAccessible(
+                app, slide: narration, page: page, last: page == 3,
+                form: "Compete AX5"
+            )
+            XCTAssertFalse(
+                app.descendants(matching: .any).matching(
+                    NSPredicate(
+                        format: "identifier BEGINSWITH %@",
+                        "fst.first-run.demo.compete-"
+                    )
+                ).firstMatch.exists,
+                "Compete's decorative demo must add no accessibility stops"
+            )
+        }
+        app.buttons["fst.first-run.done"].tap()
+        XCTAssertTrue(
+            app.buttons["fst.first-run.close"]
+                .waitForNonExistence(timeout: FestivalApp.budget(5))
+        )
     }
 
     /// Rivals keeps samples out of the reading order, even with redacted titles and no motion.
@@ -1011,7 +1166,7 @@ final class FirstRunJourneyTests: XCTestCase {
         XCTAssertFalse(page.buttons.firstMatch.exists, file: file, line: line)
         XCTAssertFalse(page.descendants(matching: .any).matching(
             NSPredicate(format: "label CONTAINS %@ OR label CONTAINS %@ OR label == %@",
-                        score, hiddenName, "View all rankings (12,480)")
+                        score, hiddenName, "View all rankings")
         ).firstMatch.exists, "the sample is decorative", file: file, line: line)
     }
 

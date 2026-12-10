@@ -2,6 +2,57 @@ import Foundation
 import Testing
 @testable import FestivalCore
 
+@Suite("First-run Compete hub measured fit")
+struct FirstRunCompeteHubFitTests {
+    @Test("Compete hub keeps complete rankings and balanced rivals at target boundaries")
+    func targetBoundaries() {
+        let ranking = Array(repeating: 48.0, count: 8)
+        func solve(_ height: Double) -> FirstRunCompeteHubFit.Solution {
+            FirstRunCompeteHubFit.solve(
+                fitHeight: height,
+                rankingRowHeights: ranking,
+                playerRowHeight: 48,
+                rivalRowHeight: 57,
+                headingHeight: 22
+            )
+        }
+        #expect(solve(229).rankingRows == 3)
+        #expect(solve(229).rivals == .init(above: 1, below: 1))
+        #expect(solve(273).rankingRows == 4)
+        #expect(solve(273).rivals == .init(above: 2, below: 1))
+        #expect(solve(390).rankingRows == 6)
+        #expect(solve(390).rivals == .init(above: 3, below: 2))
+        #expect(solve(186).rankingRows == 2)
+        #expect(solve(186).rivals == .init(above: 1, below: 1))
+        #expect(solve(185.99).rivals == nil)
+        #expect(solve(47).rankingRows == nil)
+    }
+
+    @Test("Compete hub uses real row measurements and never caps pools at a layout class")
+    func maximalMeasuredFit() {
+        let solution = FirstRunCompeteHubFit.solve(
+            fitHeight: 1_000,
+            rankingRowHeights: Array(repeating: 48.0, count: 8),
+            playerRowHeight: 64,
+            rivalRowHeight: 10,
+            headingHeight: 10,
+            pool: 6
+        )
+        #expect(solution.rankingRows == 8)
+        #expect(solution.rivals == .init(above: 6, below: 6))
+
+        let tall = FirstRunCompeteHubFit.solve(
+            fitHeight: 64,
+            rankingRowHeights: [80],
+            playerRowHeight: 64,
+            rivalRowHeight: 80,
+            headingHeight: 20
+        )
+        #expect(tall.rankingRows == 0)
+        #expect(tall.rivals == nil)
+    }
+}
+
 @Suite("First-run Rivals measured fit")
 struct FirstRunRivalDemoPolicyTests {
     @Test("Rivals overview is maximal, splits evenly, and caps each pool at six")

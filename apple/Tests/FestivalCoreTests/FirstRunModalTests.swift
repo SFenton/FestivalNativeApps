@@ -88,6 +88,28 @@ struct FirstRunModalTests {
     #expect(plan.footer.y + plan.footer.height <= 310)
 }
 
+@Test func modalLayoutNarrowsTheSplitDemoBeforeTheNarrationScrolls() {
+    // SE landscape: the narration fits only when the demo gives up its spare width.
+    func plan(narrow: Double?) -> FirstRunModalLayout {
+        FirstRunModalLayout.solve(.init(
+            width: 667, height: 310, leadingMargin: 24, trailingMargin: 24,
+            stackedNarrationHeight: 160, splitNarrationHeight: 260,
+            narrowSplitNarrationHeight: narrow,
+            minimumNarrationLineHeight: 22, minimumDemoHeight: 180, minimumDemoWidth: 250,
+            preferredDemoHeight: 300, stackedFooterHeight: 106
+        ))
+    }
+    let narrowed = plan(narrow: 200)
+    #expect(narrowed.arrangement == .split)
+    #expect(narrowed.scrollMode == .none)
+    #expect(narrowed.stage.width == 250)
+    #expect(narrowed.narration.x == narrowed.stage.x + 250 + 16)
+    // Still too tall when narrowed: keep the default split and scroll the narration.
+    let scrolling = plan(narrow: 240)
+    #expect(scrolling.scrollMode == .narration)
+    #expect(scrolling.stage.width > 250)
+}
+
 @Test func formAndDetentSizingKeepTheWebReferenceWithinTheWindow() {
     let form = FirstRunModalSizing.regular(
         windowWidth: 834, windowHeight: 1_210, safeWidth: 834, safeHeight: 1_210,
