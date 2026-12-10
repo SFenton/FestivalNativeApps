@@ -29,6 +29,13 @@
    section only when both complete sections fit; overview and Head-to-Head show the
    largest complete row prefix and leave surplus stage space empty rather than adding
    a guide-only cap, scale or crop.
+9. Item Shop overview uses the 520 pt form-sheet stage for a measured 2–5-column artwork
+   grid with 4 pt gutters, canonical 12 pt corners and no fixed row cap. The three row
+   lessons use whole measured cards from the same native guide-row family as Songs;
+   a sparse or publication-limited plan refits whole rows and never invents a status.
+   [HIG Motion](https://developer.apple.com/design/human-interface-guidelines/motion)
+   and [VoiceOver](https://developer.apple.com/design/human-interface-guidelines/voiceover)
+   apply to the shared pulse/hidden-demo policy.
 
 ## Evidence
 

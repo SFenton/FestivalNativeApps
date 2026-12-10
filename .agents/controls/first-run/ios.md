@@ -36,13 +36,22 @@
   inactive/opaque presentation holds the stroke at peak and Reduce Motion settles it
   still ([HIG Motion](https://developer.apple.com/design/human-interface-guidelines/motion);
   [shop-offer-status](../../patterns/shop-offer-status.md)).
-- The Item Shop guide shows a three-column artwork overview and native catalogue rows
-  for the three highlight lessons. A loaded Shop feed from the catalogue's observed
-  publication can put Shop songs first; the guide does not fetch offers. The green,
-  gold, and red phases are examples, not a report of the displayed songs' offer states.
-  Use the shared 60 ms tile and 80 ms row entrance intervals. The narration is the only
-  slide element exposed to VoiceOver; demos never open the store
-  ([HIG Onboarding](https://developer.apple.com/design/human-interface-guidelines/onboarding)).
+- The Item Shop overview uses the modal's measured stage to solve a 2–5-column grid of
+  whole `UKArtworkTileView` squares with the canonical 12 pt corners, 4 pt gap and
+  loading arc. A publication-matched loaded Shop pool is shown without padding;
+  otherwise the bounded catalogue pool is shuffled. Pose changes reuse and resize the
+  mounted tiles, keeping the painted image while the exact-size cache entry re-decodes.
+  The guide never fetches the catalogue or Shop feed.
+- The three Item Shop row lessons share `UKFirstRunSongsPreview` with Songs 7–9:
+  measured `UKSongRowView` cards, 4 pt gaps, truthful publication-matched New/Leaving/
+  membership tones and the same one-epoch outset `UKRowPulseBorderView` style. Highlight
+  uses 125 ms steps; New and Leaving use 80 ms. Preference-off replay is redacted and
+  untoned, while missing matching data is redacted with static lesson rings. No named row
+  claims a status the session cannot prove.
+  HIG [Motion](https://developer.apple.com/design/human-interface-guidelines/motion)
+  favours optional motion, while
+  [VoiceOver](https://developer.apple.com/design/human-interface-guidelines/voiceover)
+  supports hiding the inert demonstration while the narration carries the lesson.
 - The Songs Instrument Icons and Song Metadata slides render the shared sample chips and
   score fields on catalogue rows. Their examples do not read the user's scores or apply
   the saved visual order. They rotate on the same clock as Song List. Both renderers
@@ -675,10 +684,10 @@ rotation on the web either.
 | `rivals-overview` | `FirstRunRivalsOverviewDemo` | Above/Below rival rows (3 each), staggered and rotating |
 | `rivals-instruments` | `FirstRunRivalsInstrumentsDemo` | Per-instrument rival sections under the real `InstrumentSectionHeader`, rotating 2 slots per tick |
 | `rivals-detail` | `FirstRunRivalsDetailDemo` | Category card ("Closest Battles" first) of 3 catalogue songs with demo rank comparisons; cycles the web's 6 categories |
-| `shop-overview` | `FirstRunShopOverviewDemo` | 3-column grid of 6 Item Shop/catalogue song art tiles |
-| `shop-highlighting` | `FirstRunShopHighlightingDemo` | Real Songs rows (`SongRowView`) alternate the green Item Shop pulse and none |
-| `shop-new-items` | `FirstRunShopNewItemsDemo` | Real Songs rows cycle gold/green/none by index (`FirstRunShopRowPhase`, no timer) |
-| `shop-leaving-tomorrow` | `FirstRunShopLeavingTomorrowDemo` | Real Songs rows cycle red/green/none by index |
+| `shop-overview` | `UKFirstRunSongListPreview(.itemShopOverview)` | Measured 2–5-column grid of whole `UKArtworkTileView` tiles |
+| `shop-highlighting` | `UKFirstRunSongsPreview(.itemShopRows(nil))` | Truthful membership alternates green and plain guide rows |
+| `shop-new-items` | `UKFirstRunSongsPreview(.itemShopRows(.new))` | Truthful gold/green/plain guide rows, without the Songs caption |
+| `shop-leaving-tomorrow` | `UKFirstRunSongsPreview(.itemShopRows(.leavingTomorrow))` | Truthful red/green/plain guide rows plus the simulation caption |
 
 Simplified vs. the web on every demo: song-using demos show catalogue songs and their art, but
 ranks, scores and percentiles are static demo numbers rather than the player's session data

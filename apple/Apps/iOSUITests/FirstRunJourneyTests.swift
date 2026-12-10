@@ -300,9 +300,11 @@ final class FirstRunJourneyTests: XCTestCase {
     @MainActor
     func testItemShopGuideShowsReadOnlyCatalogueExamples() {
         continueAfterFailure = false
-        let app = guideReplayApp()
+        let app = fixtureApp()
         app.launchEnvironment["FST_DEBUG_PROFILE"] = "fixture-player-1:Fixture Player 1"
-        replayGuide("shop", in: app)
+        app.launchEnvironment["FST_DEBUG_TAB"] = "shop"
+        app.launchEnvironment["FST_DEBUG_STILL_BACKGROUND"] = "1"
+        app.launch()
 
         let next = app.buttons["fst.first-run.next"]
         XCTAssertTrue(next.waitForExistence(timeout: FestivalApp.budget(15)))

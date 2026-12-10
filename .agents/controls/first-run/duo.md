@@ -35,6 +35,12 @@
    next five-second deadline, never subtract the physical rail locally and never
    clip a whole grouped card to manufacture a pose-specific count. The header, pills,
    separators and rank badge remain inside the stage at both folded landscape rails.
+9. Item Shop's 2–5-column artwork grid re-solves from the published outer/inner stage on
+   every pose. Mounted tiles resize in place and retain painted art during exact-size
+   re-decode. The shared Shop row family keeps every 1 pt outset pulse inside the stage,
+   drops whole trailing rows first and preserves the live group's pulse epoch across
+   reflow, fold and foreground resume. [HIG Layout](https://developer.apple.com/design/human-interface-guidelines/layout)
+   favours adapting content instead of clipping it; the modal never subtracts the rail twice.
 
 ## Evidence
 

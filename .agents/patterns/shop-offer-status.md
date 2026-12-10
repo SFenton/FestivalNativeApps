@@ -42,7 +42,11 @@ trailing controls: `UKFirstRunSongsPreview` uses `UKSongRowView`'s `GuideExample
 the `UKRowPulseBorderView`; the tone is drawn only on that outset ring and the narration
 carries the meaning. Highlighting-off replay uses redacted/plain rows (or the Highlights
 preference card), and named rows are never assigned a tone without a matching loaded Shop
-snapshot. Other production and SwiftUI row controls keep R2's bag/clock behavior.
+snapshot. Its opt-in guide pulse uses the web ease-in-out keyframes, one epoch from the
+first live bind, per-tone peak opacity and a static peak whenever motion is held; Low Data
+stops artwork only. The shared family is consumed by the three Songs Shop slides and all
+three Item Shop row slides. Other production and SwiftUI row controls keep R2's bag/clock
+behavior and the production shared-clock style.
 
 In UIKit Songs, reserve the configured SF Symbol's fitted width for the noninteractive bag, not a square text line height. This lets the adjacent status wrap only when needed ([Apple HIG SF Symbols](https://developer.apple.com/design/human-interface-guidelines/sf-symbols) and [Typography](https://developer.apple.com/design/human-interface-guidelines/typography)). The official Shop link keeps its independent target.
 Measure the bag and status as one Shop group with `SongRowLayoutPolicy.shopIconGap` between them. The gap between unrelated trailing items belongs outside the group; counting it inside shifts the bag and shrinks the adjacent chip column.

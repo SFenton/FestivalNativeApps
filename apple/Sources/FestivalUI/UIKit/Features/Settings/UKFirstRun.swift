@@ -982,7 +982,6 @@ final class UKFirstRunSlideView: UIView {
     func setActive(_ active: Bool, animated: Bool, keepsEntrance: Bool = false) {
         isActiveSlide = active
         accessibilityElementsHidden = !active
-        cataloguePreview?.setActive(active)
         rankingsPreview?.setActive(active)
         competitionPreview?.setActive(active)
         statisticsPreview?.setActive(active)
@@ -1010,7 +1009,10 @@ final class UKFirstRunSlideView: UIView {
         let motionEnabled = FirstRunMotion.entranceAnimates(
             reduceMotion: UKAccessibility.reduceMotion, stillBackground: DebugAnimationOverride.stillBackground
         ) && !UKAccessibility.cardIsOpaque
-        let delays = FirstRunMotion.textDelays(slideId: slide.id)
+        let delays = slide.id == "shop-highlighting"
+            ? (title: 3 * FirstRunMotion.staggerSeconds,
+               description: 4 * FirstRunMotion.staggerSeconds)
+            : FirstRunMotion.textDelays(slideId: slide.id)
         func place(
             _ view: UIView, delay: Double,
             rise: CGFloat = CGFloat(FirstRunMotion.entranceRise)
@@ -1021,7 +1023,11 @@ final class UKFirstRunSlideView: UIView {
             )
         }
         for entrance in cataloguePreview?.entrances ?? [] {
-            place(entrance.view, delay: entrance.delay)
+            place(
+                entrance.view, delay: entrance.delay,
+                rise: cataloguePreview?.firstRunDemoEntranceRise(for: entrance.view)
+                    ?? CGFloat(FirstRunMotion.entranceRise)
+            )
         }
         if let rankingsPreview {
             for (index, item) in rankingsPreview.entranceItems.enumerated() {
