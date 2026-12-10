@@ -101,6 +101,15 @@ struct FirstRunRotatingDemoDataTests {
         #expect(FirstRunSuggestionsCategoryCardDemo.window(of: [], template: 2).isEmpty)
     }
 
+    @Test("A renderer can request a stride-five category window")
+    func categoryStrideWindow() {
+        let pool = FirstRunDemoSongs.placeholders(count: 12)
+        let window = FirstRunSuggestionsCategoryCardDemo.window(
+            of: pool, template: 2, songsPerCard: 5, stride: 5
+        )
+        #expect(window.map(\.songId) == [pool[10].songId, pool[11].songId, pool[0].songId, pool[1].songId, pool[2].songId])
+    }
+
     @Test("Template song details follow the web's songMeta")
     func categoryItems() {
         let songs = FirstRunDemoSongs.placeholders(count: 2)
@@ -109,6 +118,20 @@ struct FirstRunRotatingDemoDataTests {
         #expect(templates[1].category(songs).songs.map(\.percentileDisplay) == ["Top 3%", "Top 4%"])
         #expect(templates[2].category(songs).songs.map(\.instrument) == [.lead, .bass])
         #expect(templates[3].category(songs).songs.map(\.instrument) == [.drums, .drums])
+    }
+
+    @Test("The scrolling window never repeats songs from a short pool")
+    func scrollingWindowsDoNotWrap() {
+        let pool = FirstRunDemoSongs.placeholders(count: 3)
+        #expect(FirstRunSuggestionsCategoryCardDemo.window(
+            of: pool, template: 0, songsPerCard: 2, stride: 2, wraps: false
+        ).count == 2)
+        #expect(FirstRunSuggestionsCategoryCardDemo.window(
+            of: pool, template: 1, songsPerCard: 2, stride: 2, wraps: false
+        ).count == 1)
+        #expect(FirstRunSuggestionsCategoryCardDemo.window(
+            of: pool, template: 2, songsPerCard: 2, stride: 2, wraps: false
+        ).isEmpty)
     }
 
     @Test("Instrument rival slots walk their own above/below pools and wrap")

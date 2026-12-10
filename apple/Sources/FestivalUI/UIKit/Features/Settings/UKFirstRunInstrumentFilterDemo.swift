@@ -6,6 +6,11 @@ import UIKit
 /// Shared live instrument-filter lesson for Songs and Suggestions first-run demos.
 @MainActor
 final class UKFirstRunInstrumentFilterDemo: UIView, UKFirstRunDemoHosting {
+    enum Lesson {
+        case songs
+        case suggestions
+    }
+
     enum Heading {
         case perInstrument
         case fixed(String)
@@ -22,29 +27,34 @@ final class UKFirstRunInstrumentFilterDemo: UIView, UKFirstRunDemoHosting {
         let key: String
         let title: String
         let hint: String
+        let defaultValue: Bool
     }
 
-    private static let toggles = [
+    private static let songToggles = [
         Toggle(
             key: "season", title: "Season",
-            hint: "Filter by the season in which the score was achieved."
+            hint: "Filter by the season in which the score was achieved.",
+            defaultValue: false
         ),
         Toggle(
             key: "percentile", title: "Percentile",
-            hint: "Show or hide songs based on their leaderboard ranking bracket."
+            hint: "Show or hide songs based on their leaderboard ranking bracket.",
+            defaultValue: false
         ),
         Toggle(
             key: "stars", title: "Stars",
-            hint: "Filter songs by the number of stars on your high score."
+            hint: "Filter songs by the number of stars on your high score.",
+            defaultValue: true
         ),
         Toggle(
             key: "intensity", title: "Song Intensity",
-            hint: "Filter by the song's difficulty rating for the selected instrument."
+            hint: "Filter by the song's difficulty rating for the selected instrument.",
+            defaultValue: false
         ),
     ]
 
-    private let headingMode: Heading
-    private let identifierPrefix: String
+    private let lesson: Lesson
+    private let toggles: [Toggle]
     private let instruments: [Instrument]
     private let selector: UKInstrumentSelectorView
     private let contentGroup = UIView()
@@ -56,15 +66,34 @@ final class UKFirstRunInstrumentFilterDemo: UIView, UKFirstRunDemoHosting {
     private var fit = FirstRunFilterDemoFit.Result(showsHeading: false, rowCount: 0)
 
     /// Creates the shared Songs/Suggestions lesson.
-    init(
-        heading: Heading = .perInstrument,
-        instruments: [Instrument] = Instrument.allCases.filter(UKSettings.visibleInstruments().contains),
-        identifierPrefix: String = "fst.first-run.demo.songs-filter"
+    convenience init(
+        instruments: [Instrument] = Instrument.allCases.filter(UKSettings.visibleInstruments().contains)
     ) {
-        headingMode = heading
-        self.identifierPrefix = identifierPrefix
+        self.init(lesson: .songs, instruments: instruments)
+    }
+
+    /// Creates a lesson with the shared selector and row family.
+    ///
+    /// - Parameters:
+    ///   - lesson: The Songs or Suggestions copy and local value defaults.
+    ///   - instruments: Ordered, Settings-visible charts used by the lesson.
+    init(
+        lesson: Lesson,
+        instruments: [Instrument] = Instrument.allCases.filter(UKSettings.visibleInstruments().contains)
+    ) {
+        self.lesson = lesson
+        toggles = switch lesson {
+        case .songs: Self.songToggles
+        case .suggestions: SuggestionCategoryType.allCases.map {
+            Toggle(
+                key: $0.rawValue, title: $0.label, hint: $0.filterDescription,
+                defaultValue: true
+            )
+        }
+        }
         self.instruments = instruments
         selected = instruments.first
+        let identifierPrefix = Self.identifierPrefix(for: lesson)
         selector = UKInstrumentSelectorView(
             instruments: instruments, selected: instruments.first,
             required: false, compact: nil, deferSelection: false, look: .graph,
@@ -83,16 +112,16 @@ final class UKFirstRunInstrumentFilterDemo: UIView, UKFirstRunDemoHosting {
         addSubview(selector)
         addSubview(contentGroup)
         contentGroup.addSubview(headingLabel)
-        for definition in Self.toggles {
+        for definition in toggles {
             let row = UKToggleRow(
                 title: definition.title, hint: definition.hint,
                 identifier: "\(identifierPrefix).toggle.\(definition.key)",
                 accessibilityHint: definition.hint, visual: nil,
                 accessibilityLabel: definition.title, metrics: .lesson
             )
-            row.toggle.addAction(UIAction { [weak self] _ in
-                guard let self, let selected = self.selected else { return }
-                var chart = self.values[selected] ?? Self.defaults
+            row.toggle.addAction(UIAction { [weak self, weak row] _ in
+                guard let self, let row, let selected = self.selected else { return }
+                var chart = self.values[selected] ?? self.defaults
                 chart[definition.key] = row.toggle.isOn
                 self.values[selected] = chart
             }, for: .valueChanged)
@@ -143,6 +172,7 @@ final class UKFirstRunInstrumentFilterDemo: UIView, UKFirstRunDemoHosting {
 
     func firstRunDemoClaimsHorizontalPan(at point: CGPoint) -> Bool {
         rows.values.contains {
+            guard !$0.isHidden else { return false }
             let frame = $0.toggle.convert($0.toggle.bounds, to: self)
             return frame.contains(point)
         }
@@ -153,13 +183,6 @@ final class UKFirstRunInstrumentFilterDemo: UIView, UKFirstRunDemoHosting {
         solveFit()
         layoutFit()
     }
-
-    private static let defaults = [
-        "season": false,
-        "percentile": false,
-        "stars": true,
-        "intensity": false,
-    ]
 
     private func select(_ instrument: Instrument?) {
         selected = instrument
@@ -188,17 +211,19 @@ final class UKFirstRunInstrumentFilterDemo: UIView, UKFirstRunDemoHosting {
         if UIAccessibility.isVoiceOverRunning, let instrument {
             UIAccessibility.post(
                 notification: .announcement,
-                argument: headingMode.text(for: instrument)
+                argument: announcement(for: instrument)
             )
         }
     }
 
     private func applySelection(animated: Bool) {
-        headingLabel.text = headingMode.text(for: selected)
-        let chartValues = selected.flatMap { values[$0] } ?? Self.defaults
-        for definition in Self.toggles {
+        headingLabel.text = heading.text(for: selected)
+        let chartValues = selected.flatMap { values[$0] } ?? defaults
+        for definition in toggles {
             rows[definition.key]?.toggle.setOn(
-                chartValues[definition.key] ?? false, animated: animated && !UKAccessibility.reduceMotion
+                chartValues[definition.key] ?? false,
+                animated: animated && !UKAccessibility.reduceMotion
+                    && !DebugAnimationOverride.stillBackground
             )
         }
         contentGroup.isHidden = selected == nil
@@ -210,7 +235,7 @@ final class UKFirstRunInstrumentFilterDemo: UIView, UKFirstRunDemoHosting {
         let headingHeight = headingLabel.sizeThatFits(
             CGSize(width: width, height: .greatestFiniteMagnitude)
         ).height
-        let heights = Self.toggles.map {
+        let heights = toggles.map {
             rows[$0.key]?.systemLayoutSizeFitting(
                 CGSize(width: width, height: UIView.layoutFittingCompressedSize.height),
                 withHorizontalFittingPriority: .required,
@@ -228,22 +253,27 @@ final class UKFirstRunInstrumentFilterDemo: UIView, UKFirstRunDemoHosting {
 
     private func layoutFit() {
         let width = bounds.width
+        let focusedRow = rows.first { $0.value.toggle.isFocused }
         let selectorHeight: CGFloat = 64
         let headingHeight = fit.showsHeading ? ceil(headingLabel.sizeThatFits(
             CGSize(width: width, height: .greatestFiniteMagnitude)
         ).height) : 0
         var rowsHeight: CGFloat = 0
-        let rowHeights = Self.toggles.map {
+        let rowHeights = toggles.map {
             max(44, rows[$0.key]?.systemLayoutSizeFitting(
                 CGSize(width: width, height: UIView.layoutFittingCompressedSize.height),
                 withHorizontalFittingPriority: .required,
                 verticalFittingPriority: .fittingSizeLevel
             ).height ?? 44)
         }
-        for (index, definition) in Self.toggles.enumerated() {
+        for (index, definition) in toggles.enumerated() {
             let visible = index < fit.rowCount
             rows[definition.key]?.isHidden = !visible
             if visible { rowsHeight += rowHeights[index] }
+        }
+        if let focusedRow, toggles.firstIndex(where: { $0.key == focusedRow.key }) ?? 0 >= fit.rowCount,
+           let fallback = selector.focusFallbackElement {
+            UIAccessibility.post(notification: .layoutChanged, argument: fallback)
         }
         headingLabel.isHidden = !fit.showsHeading
         let groupHeight = (fit.showsHeading ? headingHeight + 4 : 0) + rowsHeight
@@ -261,12 +291,37 @@ final class UKFirstRunInstrumentFilterDemo: UIView, UKFirstRunDemoHosting {
             headingLabel.frame = CGRect(x: 0, y: 0, width: width, height: headingHeight)
             y = headingHeight + 4
         }
-        for (index, definition) in Self.toggles.enumerated() where index < fit.rowCount {
+        for (index, definition) in toggles.enumerated() where index < fit.rowCount {
             let height = rowHeights[index]
             rows[definition.key]?.frame = CGRect(x: 0, y: y, width: width, height: height)
             y += height
         }
         contentGroup.isHidden = selected == nil
+    }
+
+    private var heading: Heading {
+        switch lesson {
+        case .songs: .perInstrument
+        case .suggestions: .fixed(FirstRunCatalog.suggestionsInstrumentTypesHeading)
+        }
+    }
+
+    private var defaults: [String: Bool] {
+        Dictionary(uniqueKeysWithValues: toggles.map { ($0.key, $0.defaultValue) })
+    }
+
+    private func announcement(for instrument: Instrument) -> String {
+        switch lesson {
+        case .songs: heading.text(for: instrument)
+        case .suggestions: instrument.label
+        }
+    }
+
+    private static func identifierPrefix(for lesson: Lesson) -> String {
+        switch lesson {
+        case .songs: "fst.first-run.demo.songs-filter"
+        case .suggestions: "fst.first-run.demo.suggestions-instrument-filter"
+        }
     }
 }
 #endif

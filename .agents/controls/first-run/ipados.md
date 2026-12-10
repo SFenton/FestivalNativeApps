@@ -36,7 +36,11 @@
    [HIG Motion](https://developer.apple.com/design/human-interface-guidelines/motion)
    and [VoiceOver](https://developer.apple.com/design/human-interface-guidelines/voiceover)
    apply to the shared pulse/hidden-demo policy.
-10. HIG [Layout](https://developer.apple.com/design/human-interface-guidelines/layout) and
+10. Suggestions category cards and the six-card glide use the same measured whole-row
+    rules and scene horizontal size class as the Suggestions page. The global and
+    per-instrument filter lessons expose native switches after narration; values remain
+    local to the guide and rows disappear as whole units before body overflow.
+11. HIG [Layout](https://developer.apple.com/design/human-interface-guidelines/layout) and
    [Typography](https://developer.apple.com/design/human-interface-guidelines/typography)
    favor whole content and adaptable text over a cropped or shrunken miniature. HIG
    [Accessibility](https://developer.apple.com/design/human-interface-guidelines/accessibility)

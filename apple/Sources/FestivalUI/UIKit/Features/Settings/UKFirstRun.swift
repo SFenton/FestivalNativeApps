@@ -779,14 +779,16 @@ final class UKFirstRunSlideView: UIView {
         case "shop-highlighting": UKFirstRunSongsPreview(session: session, kind: .itemShopRows(nil))
         case "shop-new-items": UKFirstRunSongsPreview(session: session, kind: .itemShopRows(.new))
         case "shop-leaving-tomorrow": UKFirstRunSongsPreview(session: session, kind: .itemShopRows(.leavingTomorrow))
+        case "suggestions-category-card":
+            UKFirstRunSongsPreview(session: session, kind: .suggestions(.category))
+        case "suggestions-infinite-scroll":
+            UKFirstRunSongsPreview(session: session, kind: .suggestions(.scrolling))
         default: nil
         }
         cataloguePreview = switch slide.id {
         case "songinfo-shop-button": UKFirstRunSongListPreview(session: session, kind: .songDetailShop(.inShop), layout: layout)
         case "songinfo-new-in-shop": UKFirstRunSongListPreview(session: session, kind: .songDetailShop(.new), layout: layout)
         case "songinfo-leaving-tomorrow": UKFirstRunSongListPreview(session: session, kind: .songDetailShop(.leaving), layout: layout)
-        case "suggestions-category-card": UKFirstRunSongListPreview(session: session, kind: .suggestions(.category))
-        case "suggestions-infinite-scroll": UKFirstRunSongListPreview(session: session, kind: .suggestions(.scrolling))
         case "shop-overview": UKFirstRunSongListPreview(session: session, kind: .itemShopOverview)
         case "statistics-top-songs": UKFirstRunSongListPreview(session: session, kind: .rankedSongs)
         default: nil
@@ -821,11 +823,10 @@ final class UKFirstRunSlideView: UIView {
             demo = UKFirstRunNavigationDemo(session: session, layout: layout)
         } else if slide.id == "songs-filter" {
             demo = UKFirstRunInstrumentFilterDemo()
+        } else if slide.id == "suggestions-global-filter" {
+            demo = UKFirstRunSuggestionTypesDemo()
         } else if slide.id == "suggestions-instrument-filter" {
-            demo = UKFirstRunInstrumentFilterDemo(
-                heading: .fixed("Instrument Filters"),
-                identifierPrefix: "fst.first-run.demo.suggestions-instrument-filter"
-            )
+            demo = UKFirstRunInstrumentFilterDemo(lesson: .suggestions)
         } else if slide.id == "leaderboards-experimental-metrics" {
             demo = UKFirstRunRankByPreview()
         } else if let rivalsPreview {
@@ -1129,14 +1130,6 @@ final class UKFirstRunControllerPreview: UIView, UKFirstRunDemoHosting {
     /// - Parameter slideID: The guide slide's catalogue identifier.
     static func make(for slideID: String) -> UKFirstRunControllerPreview? {
         switch slideID {
-        case "suggestions-global-filter", "suggestions-instrument-filter":
-            UKFirstRunControllerPreview(
-                UKSuggestionsFilterViewController(
-                    applied: SuggestionFilterSettings(),
-                    visibleInstruments: slideID == "suggestions-global-filter" ? [] : [.lead, .bass, .drums, .vocals]
-                ) { _ in },
-                height: 460
-            )
         default: nil
         }
     }

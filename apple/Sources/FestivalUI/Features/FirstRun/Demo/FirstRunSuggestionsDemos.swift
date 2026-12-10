@@ -9,7 +9,7 @@ import FestivalDesign
 /// web's four category templates with the next songs, and fades back in.
 struct FirstRunSuggestionsCategoryCardDemo: View {
     /// Songs each card shows.
-    static let songsPerCard = 2
+    nonisolated static let songsPerCard = 2
 
     @FirstRunReduceMotion private var reduceMotion
     @State private var template = 0
@@ -39,9 +39,30 @@ struct FirstRunSuggestionsCategoryCardDemo: View {
     /// The songs a template shows: the pool window starting at `template × songsPerCard`,
     /// as the web's `start = templateIdx * MAX_DEMO_SONGS`.
     static func window(of pool: [Song], template: Int) -> [Song] {
+        window(of: pool, template: template, songsPerCard: songsPerCard, stride: songsPerCard)
+    }
+
+    /// Builds a category window for a renderer-specific row count and stride.
+    ///
+    /// - Parameters:
+    ///   - pool: Deterministic guide song pool.
+    ///   - template: Zero-based category index.
+    ///   - songsPerCard: Maximum songs to draw in this card.
+    ///   - stride: Distance between the starts of consecutive template windows.
+    ///   - wraps: Whether a short pool wraps. The scrolling guide disables this.
+    /// - Returns: A prefix from the requested window; no result repeats unless `wraps` is true.
+    static func window(
+        of pool: [Song], template: Int, songsPerCard: Int, stride: Int, wraps: Bool = true
+    ) -> [Song] {
         guard !pool.isEmpty else { return [] }
-        let start = template * songsPerCard
-        return (0..<songsPerCard).map { pool[(start + $0) % pool.count] }
+        let safeTemplate = max(0, template)
+        let cardCount = max(0, songsPerCard)
+        let start = safeTemplate * max(1, stride)
+        if wraps {
+            return (0..<cardCount).map { pool[(start + $0) % pool.count] }
+        }
+        guard start < pool.count else { return [] }
+        return Array(pool[start..<min(pool.count, start + cardCount)])
     }
 
     /// One of the web's `TEMPLATES`.
@@ -63,13 +84,13 @@ struct FirstRunSuggestionsCategoryCardDemo: View {
 
     nonisolated static let templates: [Template] = [
         Template(
-            key: "unfc_guitar", title: "Finish the Lead FCs",
+            key: "unfc_Solo_Guitar", title: "Finish the Lead FCs",
             description: "Play these songs again on Lead and grab an FC!", type: .nearFC, instrument: .lead
         ) { song, index in
             SuggestionSongItem(song: song, instrument: .lead, percent: Double(100 - index * 2))
         },
         Template(
-            key: "pct_push_bass", title: "Percentile Push: Bass",
+            key: "pct_push_Solo_Bass", title: "Percentile Push: Bass",
             description: "Replay these Bass songs to jump to the next percentile bracket.",
             type: .percentilePush, instrument: .bass
         ) { song, index in
@@ -82,7 +103,7 @@ struct FirstRunSuggestionsCategoryCardDemo: View {
             SuggestionSongItem(song: song, instrument: [Instrument.lead, .bass, .drums, .vocals][index % 4])
         },
         Template(
-            key: "unplayed_drums", title: "New on Drums",
+            key: "unplayed_Solo_Drums", title: "New on Drums",
             description: "Songs you haven't played on Drums yet.", type: .unplayed, instrument: .drums
         ) { song, _ in
             SuggestionSongItem(song: song, instrument: .drums)
@@ -94,7 +115,7 @@ struct FirstRunSuggestionsCategoryCardDemo: View {
         templates[0],
         templates[1],
         Template(
-            key: "stale_vocals_1", title: "Play Tap Vocals This Season",
+            key: "stale_Solo_Vocals_1", title: "Play Tap Vocals This Season",
             description: "Songs you haven't played on Tap Vocals this season.", type: .stale, instrument: .vocals
         ) { song, _ in
             SuggestionSongItem(song: song, instrument: .vocals)

@@ -45,7 +45,11 @@
    drops whole trailing rows first and preserves the live group's pulse epoch across
    reflow, fold and foreground resume. [HIG Layout](https://developer.apple.com/design/human-interface-guidelines/layout)
    favours adapting content instead of clipping it; the modal never subtracts the rail twice.
-11. HIG [Designing for iPhone Duo](https://developer.apple.com/design/human-interface-guidelines/designing-for-iphone-duo)
+11. Suggestions receives the window scene's horizontal size class on both outer-display
+    rail sides, so percentile metadata stacks only when the measured title column is under
+    120 pt or text is an accessibility size. Fold, rotation and rail-side changes preserve
+    the committed card/track anchor and local switch values without replaying an entrance.
+12. HIG [Designing for iPhone Duo](https://developer.apple.com/design/human-interface-guidelines/designing-for-iphone-duo)
    requires state and hierarchy to survive pose changes. HIG
    [Accessibility](https://developer.apple.com/design/human-interface-guidelines/accessibility)
    requires the full labels and minimum targets used here.
@@ -59,8 +63,6 @@
 - The largest-text journey walks folded Duo and checks narration/demo order, 44 pt
   controls, no decorative row leakage, Back/Close/Next/Done reachability and the
   system accessibility audit. Player History journeys additionally keep local Sort
-  state through reflow and verify the compact or whole-control fallback at AX.
-- The largest-text journey walks folded Duo and checks narration/demo order, 44 pt controls,
-  no decorative row leakage, Back/Close/Next/Done reachability and the system accessibility
-  audit. Rank By participates as the live demo, with heading/hint/visible rows after the
-  narration and before dots.
+  state through reflow and verify the compact or whole-control fallback at AX. Rank By
+  participates as the live demo, with heading/hint/visible rows after the narration and
+  before dots.

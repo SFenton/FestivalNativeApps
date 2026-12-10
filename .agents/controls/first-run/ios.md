@@ -86,18 +86,31 @@
   the store, and use the shared three-second pulse only while active and motion
   is allowed. The narration describes the sample state without relying on colour
   or exposing the decorative button ([HIG Motion](https://developer.apple.com/design/human-interface-guidelines/motion)).
-- Suggestions' category and scrolling lessons use the native category card with sample
-  templates and bounded catalogue songs, never the selected player's recommendation feed.
-  Rows cannot open songs and stay out of the narration; unavailable catalogue titles and
-  artists are redacted. SwiftUI removes the decorative nodes from the pager's underlying
-  accessibility tree instead of relying on a hidden ancestor. In short UIKit viewports,
-  the rotating card keeps its heading at the top if it cannot fit centered.
-  The single category swaps on the shared five-second clock using
-  400 ms fades. The scrolling track uses the shared 100 ms wait, 30 pt/s glide and
-  [scroll edge fades](../../patterns/scroll-edge.md). Keep both illustrations still
-  under Reduce Motion, and stop decorative motion and artwork when the slide or scene
-  is inactive, the network is constrained, or cards use opaque accessibility presentation
-  ([HIG Motion](https://developer.apple.com/design/human-interface-guidelines/motion)).
+- Suggestions' category lesson uses the production `UKSuggestionCardView` heading above one
+  flush group, and fits the largest whole one-to-five-row sample into the published stage.
+  It keeps the five-song template stride, production-format category keys, native pills and
+  the shared 120 pt title-column guard; no guide scales, crops or substitutes a parallel
+  card. The rotating card is centred and swaps on the monotonic five-second clock with a
+  400 ms ease fade and an eight-point rise. Low Data stops artwork but keeps the non-artwork
+  swap; an inactive scene or opaque card holds the committed template. Reduce Motion or the
+  still override settles the Lead template
+  ([HIG Motion](https://developer.apple.com/design/human-interface-guidelines/motion),
+  [section headers](../../patterns/section-headers.md)).
+- Suggestions' scrolling lesson uses the same native cards in one six-card track with
+  24 pt gaps, or fewer complete two-song cards when the published session pool is short.
+  It never calls `catalog()`. The viewport owns 36 pt
+  [scroll-edge fades](../../patterns/scroll-edge.md), a 100 ms start, and a raw-display-clock
+  30 pt/s glide at the display's preferred maximum cadence (including 120 Hz screens).
+  Activation is retained until layout publishes overflow, so the display link starts after
+  the track is measurable. Low Data continues text motion while suppressing artwork; Reduce Motion,
+  still and opaque presentation hold at the top with artwork where allowed
+  ([HIG Accessibility](https://developer.apple.com/design/human-interface-guidelines/accessibility):
+  "reduce automatic and repetitive animation"). An inactive scene pauses in place and
+  resumes from the same offset ([HIG Multitasking](https://developer.apple.com/design/human-interface-guidelines/multitasking):
+  "resume as if uninterrupted").
+  Category and scrolling demo
+  nodes remain outside the accessibility tree and never open a song
+  ([HIG VoiceOver](https://developer.apple.com/design/human-interface-guidelines/voiceover)).
 - Song Info's View Player Scores and Top Scores Per Instrument lessons use the shared
   [score rows](../../patterns/leaderboard-row.md) and [View All button](../../patterns/view-all-cta.md)
   in one card with synthetic data. The history illustration mutes its last row;
@@ -189,14 +202,18 @@
   rows, a compact teaching minimum, narration/body scroll or the split-column branch.
   A resting card is never clipped ([HIG Typography](https://developer.apple.com/design/human-interface-guidelines/typography),
   [HIG Layout](https://developer.apple.com/design/human-interface-guidelines/layout)).
-- Songs Sort, Navigation and Filter are deliberately interactive local lessons. They
+- Songs Sort, Navigation and Filter and both Suggestions filter lessons are deliberately
+  interactive local demonstrations. They
   use `UKRadioRow`, `UKSortDirectionControl`, the shell's applied tab/rail/flyout set,
   `UKInstrumentSelectorView` and `UKToggleRow`—never a scaled child controller or a
   route. State resets on remount, survives a fold/rotation/reflow, and never writes
   `UKSettings` or production sort/filter state. The demo controls follow narration in
   the reading order and remain named, selected-state buttons/switches at full
   Dynamic Type. `UKFirstRunInstrumentFilterDemo` is also the Suggestions instrument
-  lesson. [HIG Onboarding](https://developer.apple.com/design/human-interface-guidelines/onboarding)
+  lesson, configured with 13 category switches, a fixed "Per-Instrument Types" heading
+  and the selected instrument's spoken announcement. Suggestions' global lesson fits the
+  maximal whole switch-row prefix and keeps fitted-out values in its visit-local state.
+  [HIG Onboarding](https://developer.apple.com/design/human-interface-guidelines/onboarding)
   supports learning through interaction; [HIG Tab bars](https://developer.apple.com/design/human-interface-guidelines/tab-bars)
   and   [HIG Toggles](https://developer.apple.com/design/human-interface-guidelines/toggles)
   supply the native semantics.

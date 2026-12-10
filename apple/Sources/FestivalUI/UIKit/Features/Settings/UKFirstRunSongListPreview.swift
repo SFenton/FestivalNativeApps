@@ -18,7 +18,6 @@ final class UKFirstRunSongListPreview: UIView, UKFirstRunDemoHosting {
         case itemShopRows(ShopHighlight?)
         case songDetailShop(ShopStatusTone)
         case rankedSongs
-        case suggestions(UKFirstRunSuggestionsPreview.Mode)
         var visibleCount: Int {
             switch self {
             case .songList, .shop: 3
@@ -27,14 +26,13 @@ final class UKFirstRunSongListPreview: UIView, UKFirstRunDemoHosting {
             case .itemShopOverview, .itemShopRows(.some): 6
             case .itemShopRows(nil): 4
             case .rankedSongs: FirstRunStatisticsSamples.topSongPercentiles.count
-            case let .suggestions(mode): mode.songCount
             }
         }
 
         var rotates: Bool {
             switch self {
             case .songList, .instrumentIcons, .metadata, .rankedSongs: true
-            case .shop, .itemShopOverview, .itemShopRows, .songDetailShop, .suggestions: false
+            case .shop, .itemShopOverview, .itemShopRows, .songDetailShop: false
             }
         }
 
@@ -67,7 +65,7 @@ final class UKFirstRunSongListPreview: UIView, UKFirstRunDemoHosting {
 
         @MainActor func example(for song: Song) -> UKSongRowView.GuideExample? {
             switch self {
-            case .songList, .shop, .itemShopOverview, .itemShopRows, .songDetailShop, .rankedSongs, .suggestions:
+            case .songList, .shop, .itemShopOverview, .itemShopRows, .songDetailShop, .rankedSongs:
                 return nil
             case .instrumentIcons:
                 return .instrumentIcons(
@@ -114,7 +112,6 @@ final class UKFirstRunSongListPreview: UIView, UKFirstRunDemoHosting {
     private let kind: Kind
     private let grid: UKFirstRunAlbumGrid?
     private let shopHeader: UKFirstRunShopHeader?
-    private let suggestions: UKFirstRunSuggestionsPreview?
     private let networkObservation = UKObservationBag()
     private let sessionObservation = UKObservationBag()
     private var settingsObserver: UKAccessibilityObserver?
@@ -130,7 +127,6 @@ final class UKFirstRunSongListPreview: UIView, UKFirstRunDemoHosting {
 
     /// Tiles or cards that play a staggered guide entrance, in visual order.
     var entrances: [(view: UIView, delay: TimeInterval)] {
-        if let suggestions { return suggestions.entrances }
         return (grid?.visibleTiles ?? slots.map(\.card)).enumerated().compactMap { index, view in
             kind.entranceDelay(at: index).map { (view, $0) }
         }
@@ -154,11 +150,6 @@ final class UKFirstRunSongListPreview: UIView, UKFirstRunDemoHosting {
         } else {
             shopHeader = nil
         }
-        if case let .suggestions(mode) = kind {
-            suggestions = UKFirstRunSuggestionsPreview(session: session, mode: mode)
-        } else {
-            suggestions = nil
-        }
         super.init(frame: .zero)
         clipsToBounds = true
         isUserInteractionEnabled = false
@@ -168,8 +159,7 @@ final class UKFirstRunSongListPreview: UIView, UKFirstRunDemoHosting {
         }
         if let grid { addSubview(grid) }
         if let shopHeader { ukPin(shopHeader) }
-        if let suggestions { ukPin(suggestions) }
-        for index in 0..<(grid == nil && shopHeader == nil && suggestions == nil ? kind.visibleCount : 0) {
+        for index in 0..<(grid == nil && shopHeader == nil ? kind.visibleCount : 0) {
             let slot = Slot(kind: kind, index: index)
             addSubview(slot.card)
             slots.append(slot)
@@ -293,10 +283,6 @@ final class UKFirstRunSongListPreview: UIView, UKFirstRunDemoHosting {
             mayLoadArtwork = artEnabled
             configureContent()
         }
-        suggestions?.setPlayback(
-            enabled: artEnabled && !UKAccessibility.reduceMotion && !DebugAnimationOverride.stillBackground,
-            hardEdge: UKAccessibility.hardEdge(traitCollection)
-        )
         configurePulses()
         if visible { bindSessionPool() }
         let runs = FirstRunDemoTickerPolicy.runs(
@@ -396,10 +382,6 @@ final class UKFirstRunSongListPreview: UIView, UKFirstRunDemoHosting {
         }
         if let shopHeader {
             shopHeader.configure(song: rotation?.rows.first, session: session, allowsArtwork: mayLoadArtwork)
-            return
-        }
-        if let suggestions {
-            suggestions.configure(songs: rotation?.rows, allowsArtwork: mayLoadArtwork)
             return
         }
         for index in slots.indices { configure(slot: index) }

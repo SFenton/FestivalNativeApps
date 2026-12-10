@@ -1,13 +1,30 @@
 #if os(iOS)
 import FestivalCore
+import FestivalDesign
 import UIKit
 
-/// The Suggestions guide's sample cards, using the page's native card and the shared
-/// templates. The guide supplies bounded catalogue songs and owns artwork permission.
 @MainActor
-final class UKFirstRunSuggestionsPreview: UIView {
-    enum Mode {
-        case category, scrolling
+private final class UKFirstRunSuggestionsDisplayTarget: NSObject {
+    weak var owner: UKFirstRunSuggestionsPreview?
+
+    @objc func tick(_ link: CADisplayLink) {
+        owner?.displayFrame(link)
+    }
+}
+
+/// The Suggestions guide's native category cards and measured, inert scrolling track.
+@MainActor
+final class UKFirstRunSuggestionsPreview: UIView, UKFirstRunDemoHosting {
+    enum Mode: Equatable {
+        case category
+        case scrolling
+
+        var slideID: String {
+            switch self {
+            case .category: "suggestions-category-card"
+            case .scrolling: "suggestions-infinite-scroll"
+            }
+        }
 
         fileprivate var templates: [FirstRunSuggestionsCategoryCardDemo.Template] {
             switch self {
@@ -16,170 +33,536 @@ final class UKFirstRunSuggestionsPreview: UIView {
             }
         }
 
-        /// Maximum songs drawn across this demo's cards.
-        var songCount: Int { templates.count * FirstRunSuggestionsCategoryCardDemo.songsPerCard }
+        var songCount: Int {
+            switch self {
+            case .category:
+                FirstRunSuggestionsCategoryCardDemo.templates.count * 5
+            case .scrolling:
+                FirstRunSuggestionsCategoryCardDemo.scrollTemplates.count
+                    * FirstRunSuggestionsCategoryCardDemo.songsPerCard
+            }
+        }
+    }
+
+    private struct TrackAnchor {
+        let index: Int
+        let distance: CGFloat
     }
 
     private let session: FestivalSession
     private let mode: Mode
+    private let clip = UIView()
     private let track = UIStackView()
-    private let slots: [UIView]
+    private let displayTarget = UKFirstRunSuggestionsDisplayTarget()
     private var pool: [Song]
-    private var artwork = false
+    private var cards: [UKSuggestionCardView] = []
+    private var stage = FirstRunStage(size: .zero, isSplit: false, reduceMotion: false)
     private var currentTemplate = 0
-    private var playbackTask: Task<Void, Never>?
-    private var swapAnimator: UIViewPropertyAnimator?
+    private var categoryRowCount = 0
+    private var poolSignature = ""
+    private var isActive = false
+    private var mayLoadArtwork = false
+    private var rotationTask: Task<Void, Never>?
+    private var swapGeneration = 0
+    private var displayLink: CADisplayLink?
+    private var lastDisplayTimestamp: CFTimeInterval?
+    private var glideStartsAt: CFTimeInterval?
+    private var glideHasStarted = false
+    private var scrollOffset: Double = 0
     private var edgeMask: UKEdgeFadeMask?
     private var lastEdges: FirstRunAutoScroll.Edges?
     private var hardEdge = false
-    private var startedAt: CFTimeInterval?
+    private var pendingAnchor: TrackAnchor?
+    private var scrollEnabled = false
+    private var holdsScrollAtTop = false
+    private var heldAtTop = false
 
-    /// Each scrolling card cascades separately; the single category swaps as a unit.
-    var entrances: [(view: UIView, delay: TimeInterval)] {
-        guard mode == .scrolling else { return [] }
-        return slots.enumerated().map { ($0.element, Double($0.offset) * FirstRunMotion.staggerSeconds) }
-    }
-
+    /// Creates a measured Suggestions demo over the session-published song pool.
+    ///
     /// - Parameters:
-    ///   - session: The guide's shared session, used only for artwork.
-    ///   - mode: One rotating card or the scrolling stack.
+    ///   - session: Shared session; the demo only reads its already-published pool.
+    ///   - mode: One rotating card or the six-card scrolling track.
     init(session: FestivalSession, mode: Mode) {
         self.session = session
         self.mode = mode
         pool = FirstRunDemoSongs.placeholders(count: mode.songCount)
-        slots = (0..<(mode == .scrolling ? mode.templates.count : 1)).map { _ in UIView() }
         super.init(frame: .zero)
+        clipsToBounds = true
         isUserInteractionEnabled = false
         accessibilityElementsHidden = true
-        clipsToBounds = true
+        accessibilityIdentifier = "fst.first-run.demo.\(mode.slideID)"
+        clip.translatesAutoresizingMaskIntoConstraints = true
+        clip.clipsToBounds = true
+        clip.accessibilityIdentifier = mode == .scrolling
+            ? "fst.first-run.demo.\(mode.slideID).track-clip" : nil
         track.axis = .vertical
-        track.spacing = 12
-        track.translatesAutoresizingMaskIntoConstraints = false
-        slots.forEach(track.addArrangedSubview)
-        addSubview(track)
-        NSLayoutConstraint.activate([
-            track.leadingAnchor.constraint(equalTo: leadingAnchor),
-            track.trailingAnchor.constraint(equalTo: trailingAnchor),
-        ])
+        track.spacing = mode == .scrolling ? 24 : 0
+        track.alignment = .fill
+        track.translatesAutoresizingMaskIntoConstraints = true
+        track.accessibilityIdentifier = mode == .scrolling
+            ? "fst.first-run.demo.\(mode.slideID).track" : nil
+        clip.addSubview(track)
+        addSubview(clip)
         if mode == .scrolling {
-            track.topAnchor.constraint(equalTo: topAnchor).isActive = true
-            edgeMask = UKEdgeFadeMask(view: self)
-        } else {
-            let center = track.centerYAnchor.constraint(equalTo: centerYAnchor)
-            center.priority = .defaultLow
-            NSLayoutConstraint.activate([track.topAnchor.constraint(greaterThanOrEqualTo: topAnchor), center])
+            accessibilityIdentifier = "fst.first-run.demo.\(mode.slideID).viewport"
+            edgeMask = UKEdgeFadeMask(view: clip)
         }
-        rebuild()
+        displayTarget.owner = self
+        registerForTraitChanges([
+            UITraitPreferredContentSizeCategory.self,
+            UITraitHorizontalSizeClass.self,
+        ]) { (self: UKFirstRunSuggestionsPreview, _) in
+            self.captureAnchorForLayout()
+            self.cancelSwapWithoutStoppingClock()
+            self.rebuildCards()
+        }
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-    deinit { playbackTask?.cancel() }
+    isolated deinit {
+        rotationTask?.cancel()
+        displayLink?.invalidate()
+    }
+
+    static func firstRunDemoMetrics(for traits: UITraitCollection) -> FirstRunDemoMetrics {
+        FirstRunDemoMetrics(minimumHeight: 180, preferredHeight: 300, fit: .reflow)
+    }
+
+    var firstRunDemoMetrics: FirstRunDemoMetrics {
+        FirstRunDemoMetrics(
+            minimumHeight: minimumSampleHeight,
+            preferredHeight: 300,
+            fit: .reflow,
+            interactive: false
+        )
+    }
+
+    func firstRunDemoAvailableSizeDidChange(_ stage: FirstRunStage) {
+        if stage.size != self.stage.size {
+            captureAnchorForLayout()
+            cancelSwapWithoutStoppingClock()
+        }
+        self.stage = stage
+        rebuildCards()
+        firstRunDemoSetActive(isActive, animated: false)
+        setNeedsLayout()
+    }
+
+    var firstRunDemoEntranceItems: [(view: UIView, delay: TimeInterval)] {
+        guard isActive || cards.isEmpty == false else { return [] }
+        if mode == .category {
+            return cards.prefix(1).map { ($0, 0) }
+        }
+        return cards.enumerated().map {
+            ($0.element, Double($0.offset) * FirstRunMotion.staggerSeconds)
+        }
+    }
+
+    func firstRunDemoEntranceRise(for view: UIView) -> CGFloat {
+        let requested: CGFloat = mode == .category ? 8 : CGFloat(FirstRunMotion.entranceRise)
+        let lowerClearance = max(
+            0,
+            bounds.maxY - view.convert(view.bounds, to: self).maxY
+        )
+        return min(requested, lowerClearance)
+    }
+
+    func firstRunDemoSetActive(_ active: Bool, animated: Bool) {
+        isActive = active
+        let still = stage.reduceMotion
+            || UKAccessibility.reduceMotion
+            || DebugAnimationOverride.stillBackground
+        setPlayback(
+            enabled: active && !still && !UKAccessibility.cardIsOpaque,
+            hardEdge: UKAccessibility.hardEdge(traitCollection),
+            settleAtStart: still,
+            holdsAtTop: still || UKAccessibility.cardIsOpaque
+        )
+    }
+
+    func firstRunDemoClaimsHorizontalPan(at point: CGPoint) -> Bool { false }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if let horizontal = window?.windowScene?.traitCollection.horizontalSizeClass {
+            traitOverrides.horizontalSizeClass = horizontal
+        }
+        captureAnchorForLayout()
+        cancelSwapWithoutStoppingClock()
+        rebuildCards()
+    }
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        clip.frame = bounds
+        let width = max(0, bounds.width)
+        guard width > 0 else { return }
+        let height = measuredTrackHeight(at: width)
+        let y = mode == .category ? max(0, (bounds.height - height) / 2) : 0
+        track.frame = CGRect(x: 0, y: y, width: width, height: max(0, height))
+        track.layoutIfNeeded()
         edgeMask?.layout()
-        updateScroll(at: CACurrentMediaTime(), refreshingMask: true)
+        restoreAnchorIfNeeded()
+        cards.forEach { $0.beginDeferredArtwork() }
+        updateScroll(refreshingMask: true)
+        refreshScrollLink()
     }
 
-    /// Refreshes the currently displayed cards and gates their decorative art.
-    ///
-    /// - Parameters:
-    ///   - songs: Successful, bounded catalogue result; nil retains the redacted layout.
-    ///   - allowsArtwork: True only on the active slide in a visible, unconstrained scene.
+    // MARK: - Data and cards
+
     func configure(songs: [Song]?, allowsArtwork: Bool) {
-        let nextPool = songs ?? (pool.first?.isFirstRunPlaceholder == true
-            ? pool : FirstRunDemoSongs.placeholders(count: mode.songCount))
-        guard pool != nextPool || artwork != allowsArtwork else { return }
-        pool = nextPool
-        artwork = allowsArtwork
-        rebuild()
+        let next = songs ?? FirstRunDemoSongs.placeholders(count: mode.songCount)
+        let signature = next.map(\.songId).joined(separator: "|")
+        guard signature != poolSignature || pool.count != next.count
+                || allowsArtwork != mayLoadArtwork else { return }
+        let poolChanged = signature != poolSignature || pool.count != next.count
+        captureAnchorForLayout()
+        poolSignature = signature
+        pool = next
+        mayLoadArtwork = allowsArtwork
+        if poolChanged {
+            stopRotation()
+        } else {
+            cancelSwapWithoutStoppingClock()
+        }
+        settleCommittedContent()
+        rebuildCards()
+        firstRunDemoSetActive(isActive, animated: false)
     }
 
-    /// Starts or cancels the current lesson's motion without restarting it on a layout pass.
-    ///
-    /// - Parameters:
-    ///   - enabled: Whether decorative motion is allowed.
-    ///   - hardEdge: Whether the fade ramps must be replaced by a clipped edge.
-    func setPlayback(enabled: Bool, hardEdge: Bool) {
-        if self.hardEdge != hardEdge {
-            self.hardEdge = hardEdge
-            updateScroll(at: CACurrentMediaTime(), refreshingMask: true)
+    private func rebuildCards() {
+        guard stage.size.width > 0 else { return }
+        track.arrangedSubviews.forEach {
+            track.removeArrangedSubview($0)
+            $0.removeFromSuperview()
         }
-        if enabled, playbackTask == nil {
-            startedAt = CACurrentMediaTime()
-            playbackTask = Task { [weak self, mode] in
-                while !Task.isCancelled {
-                    do {
-                        try await Task.sleep(for: mode == .scrolling ? .milliseconds(33) : FirstRunDemoTiming.swapInterval)
-                    } catch { return }
-                    guard let self else { return }
-                    switch mode {
-                    case .category: await self.advanceCategory()
-                    case .scrolling: self.updateScroll(at: CACurrentMediaTime())
-                    }
-                }
-            }
-        } else if !enabled, let playbackTask {
-            playbackTask.cancel()
-            self.playbackTask = nil
-            startedAt = nil
-            if swapAnimator?.state == .active { swapAnimator?.stopAnimation(true) }
-            swapAnimator = nil
-            track.alpha = 1
-            track.transform = .identity
-            updateScroll(at: CACurrentMediaTime())
-        }
-    }
-
-    private func rebuild() {
-        for (index, slot) in slots.enumerated() {
-            slot.subviews.forEach { $0.removeFromSuperview() }
-            let template = mode == .scrolling ? index : currentTemplate
-            let songs = FirstRunSuggestionsCategoryCardDemo.window(of: pool, template: template)
-            let card = UKSuggestionCardView(
-                category: mode.templates[template].category(songs), session: session,
-                presentation: .guide(allowsArtwork: artwork)
+        cards.removeAll()
+        switch mode {
+        case .category:
+            let template = mode.templates[currentTemplate]
+            let candidates = FirstRunSuggestionsCategoryCardDemo.window(
+                of: pool, template: currentTemplate, songsPerCard: 5, stride: 5
             )
-            slot.ukPin(card)
+            categoryRowCount = 0
+            var selected: UKSuggestionCardView?
+            for count in 1...min(5, max(1, candidates.count)) {
+                let candidate = makeCard(
+                    template: template,
+                    songs: Array(candidates.prefix(count)),
+                    identifierPrefix: "fst.first-run.demo.\(mode.slideID).card"
+                )
+                guard candidate.fittedHeight(
+                    at: stage.size.width, traits: guideTraits
+                ) <= stage.size.height + 0.5 else { break }
+                selected = candidate
+                categoryRowCount = count
+            }
+            if let selected {
+                track.addArrangedSubview(selected)
+                cards = [selected]
+            }
+        case .scrolling:
+            for (index, template) in mode.templates.enumerated() {
+                let songs = FirstRunSuggestionsCategoryCardDemo.window(
+                    of: pool, template: index,
+                    songsPerCard: FirstRunSuggestionsCategoryCardDemo.songsPerCard,
+                    stride: FirstRunSuggestionsCategoryCardDemo.songsPerCard,
+                    wraps: false
+                )
+                guard songs.count == FirstRunSuggestionsCategoryCardDemo.songsPerCard else { continue }
+                let card = makeCard(
+                    template: template, songs: songs,
+                    identifierPrefix: "fst.first-run.demo.\(mode.slideID).card.\(template.key)"
+                )
+                track.addArrangedSubview(card)
+                cards.append(card)
+            }
         }
         setNeedsLayout()
     }
 
-    private func advanceCategory() async {
-        animateCategory(visible: false)
-        do { try await Task.sleep(for: FirstRunDemoTiming.fade) } catch { return }
-        currentTemplate = (currentTemplate + 1) % mode.templates.count
-        rebuild()
-        animateCategory(visible: true)
+    private func makeCard(
+        template: FirstRunSuggestionsCategoryCardDemo.Template,
+        songs: [Song],
+        identifierPrefix: String
+    ) -> UKSuggestionCardView {
+        UKSuggestionCardView(
+            category: template.category(songs),
+            session: session,
+            presentation: .guide(allowsArtwork: mayLoadArtwork),
+            defersArtwork: true,
+            guideRegularWidth: guideTraits.horizontalSizeClass == .regular,
+            guideRowWidth: stage.size.width,
+            guideIdentifierPrefix: identifierPrefix
+        )
     }
 
-    private func animateCategory(visible: Bool) {
-        let timing = UICubicTimingParameters(controlPoint1: CGPoint(x: 0.25, y: 0.1), controlPoint2: CGPoint(x: 0.25, y: 1))
-        let animator = UIViewPropertyAnimator(duration: FirstRunDemoTiming.fadeSeconds, timingParameters: timing)
-        animator.addAnimations { [track] in
-            track.alpha = visible ? 1 : 0
-            track.transform = visible ? .identity : CGAffineTransform(translationX: 0, y: 8)
+    private var guideTraits: UITraitCollection {
+        var traits = traitCollection
+        if let horizontal = window?.windowScene?.traitCollection.horizontalSizeClass {
+            traits = traits.modifyingTraits { $0.horizontalSizeClass = horizontal }
         }
-        swapAnimator = animator
-        animator.startAnimation()
+        return traits
     }
 
-    private func updateScroll(at time: CFTimeInterval, refreshingMask: Bool = false) {
-        guard let edgeMask else { return }
-        let maxOffset = Double(max(0, track.bounds.height - bounds.height))
-        let offset = FirstRunAutoScroll.offset(elapsed: startedAt.map { time - $0 } ?? 0, maxOffset: maxOffset)
-        track.transform = CGAffineTransform(translationX: 0, y: -offset)
-        let edges = FirstRunAutoScroll.edges(offset: offset, maxOffset: maxOffset)
+    private func measuredTrackHeight(at width: CGFloat) -> CGFloat {
+        guard !cards.isEmpty else { return 0 }
+        let heights = cards.map {
+            ceil($0.fittedHeight(at: width, traits: guideTraits))
+        }
+        return heights.reduce(0, +)
+            + track.spacing * CGFloat(max(0, cards.count - 1))
+    }
+
+    private var minimumSampleHeight: CGFloat {
+        let traits = traitCollection
+        let line = { (style: UIFont.TextStyle) in
+            UIFont.preferredFont(forTextStyle: style, compatibleWith: traits).lineHeight
+        }
+        let heading = line(.headline) + 2 + 2 * line(.subheadline)
+        let accessibility = traits.preferredContentSizeCategory.isAccessibilityCategory
+        let text = max(44, line(.subheadline) + 2 + line(.caption1))
+        let row: CGFloat = switch mode {
+        case .category:
+            20 + text + 6 + 44
+        case .scrolling:
+            accessibility ? 20 + text + 6 + 44 : 64
+        }
+        let edge: CGFloat = mode == .scrolling ? 36 : 0
+        let measured = ceil(heading + 8 + row + 1 + edge)
+        return max(CGFloat(180), measured)
+    }
+
+    private func captureAnchorForLayout() {
+        guard mode == .scrolling, pendingAnchor == nil else { return }
+        let top = CGFloat(scrollOffset)
+        if let index = cards.indices.first(where: {
+            cards[$0].frame.maxY > top
+        }) {
+            pendingAnchor = TrackAnchor(
+                index: index, distance: max(0, top - cards[index].frame.minY)
+            )
+        }
+    }
+
+    private func restoreAnchorIfNeeded() {
+        guard let pendingAnchor else { return }
+        self.pendingAnchor = nil
+        guard cards.indices.contains(pendingAnchor.index) else {
+            scrollOffset = 0
+            return
+        }
+        let restored = cards[pendingAnchor.index].frame.minY + pendingAnchor.distance
+        scrollOffset = Double(max(0, min(maxScrollOffset, restored)))
+    }
+
+    // MARK: - Category rotation
+
+    func setPlayback(
+        enabled: Bool, hardEdge: Bool, settleAtStart: Bool, holdsAtTop: Bool
+    ) {
+        self.hardEdge = hardEdge
+        if mode == .scrolling {
+            scrollEnabled = enabled
+            holdsScrollAtTop = holdsAtTop
+            updateScroll(refreshingMask: true)
+            refreshScrollLink()
+            return
+        }
+        switch mode {
+        case .category:
+            refreshCategoryRotation(enabled: enabled, settleAtStart: settleAtStart)
+        case .scrolling:
+            break
+        }
+    }
+
+    private func refreshCategoryRotation(enabled: Bool, settleAtStart: Bool) {
+        if settleAtStart {
+            currentTemplate = 0
+            stopRotation()
+            settleCommittedContent()
+            rebuildCards()
+            return
+        }
+        guard enabled, rotationTask == nil else {
+            if !enabled {
+                stopRotation()
+                settleCommittedContent()
+            }
+            return
+        }
+        rotationTask = Task { [weak self] in
+            let clock = ContinuousClock()
+            var deadline = clock.now + FirstRunDemoTiming.swapInterval
+            while !Task.isCancelled {
+                do {
+                    try await clock.sleep(until: deadline)
+                } catch {
+                    return
+                }
+                guard let self else { return }
+                await self.swapCategory()
+                deadline += FirstRunDemoTiming.swapInterval
+            }
+        }
+    }
+
+    private func swapCategory() async {
+        guard let card = cards.first else { return }
+        let generation = swapGeneration
+        let timing = UICubicTimingParameters(
+            controlPoint1: CGPoint(x: 0.25, y: 0.1),
+            controlPoint2: CGPoint(x: 0.25, y: 1)
+        )
+        let outgoing = UIViewPropertyAnimator(
+            duration: FirstRunDemoTiming.fadeSeconds, timingParameters: timing
+        )
+        outgoing.addAnimations {
+            card.alpha = 0
+            card.transform = CGAffineTransform(
+                translationX: 0, y: self.categoryRise(for: card)
+            )
+        }
+        outgoing.startAnimation()
+        do {
+            try await Task.sleep(for: FirstRunDemoTiming.fade)
+        } catch {
+            return
+        }
+        guard !Task.isCancelled, generation == swapGeneration else { return }
+        currentTemplate = (currentTemplate + 1) % mode.templates.count
+        rebuildCards()
+        layoutIfNeeded()
+        guard let incoming = cards.first else { return }
+        incoming.alpha = 0
+        incoming.transform = CGAffineTransform(
+            translationX: 0, y: categoryRise(for: incoming)
+        )
+        let entry = UIViewPropertyAnimator(
+            duration: FirstRunDemoTiming.fadeSeconds, timingParameters: timing
+        )
+        entry.addAnimations {
+            incoming.alpha = 1
+            incoming.transform = .identity
+        }
+        entry.startAnimation()
+    }
+
+    private func categoryRise(for card: UIView) -> CGFloat {
+        let clearance = max(
+            0,
+            bounds.maxY - card.convert(card.bounds, to: self).maxY
+        )
+        return min(8, clearance)
+    }
+
+    private func stopRotation() {
+        rotationTask?.cancel()
+        rotationTask = nil
+        swapGeneration &+= 1
+        cards.forEach { $0.layer.removeAllAnimations() }
+    }
+
+    private func cancelSwapWithoutStoppingClock() {
+        guard mode == .category else { return }
+        swapGeneration &+= 1
+        cards.forEach { $0.layer.removeAllAnimations() }
+    }
+
+    private func settleCommittedContent() {
+        cards.forEach {
+            $0.layer.removeAllAnimations()
+            $0.alpha = 1
+            $0.transform = .identity
+        }
+    }
+
+    // MARK: - Infinite scroll
+
+    private var maxScrollOffset: CGFloat {
+        max(0, track.bounds.height - clip.bounds.height)
+    }
+
+    private func refreshScrollLink() {
+        if holdsScrollAtTop {
+            stopDisplayLink(preserveOffset: false)
+            scrollOffset = 0
+            glideHasStarted = false
+            heldAtTop = true
+            updateScroll(refreshingMask: true)
+            return
+        }
+        if scrollEnabled, maxScrollOffset > 0 {
+            heldAtTop = false
+            guard displayLink == nil else { return }
+            lastDisplayTimestamp = nil
+            glideStartsAt = CACurrentMediaTime() + (glideHasStarted ? 0 : FirstRunAutoScroll.startDelay)
+            let link = CADisplayLink(target: displayTarget, selector: #selector(UKFirstRunSuggestionsDisplayTarget.tick(_:)))
+            let maximum = Float(
+                window?.screen.maximumFramesPerSecond
+                    ?? UIScreen.main.maximumFramesPerSecond
+            )
+            link.preferredFrameRateRange = CAFrameRateRange(
+                minimum: 30, maximum: maximum, preferred: maximum
+            )
+            link.add(to: .main, forMode: .common)
+            displayLink = link
+        } else {
+            stopDisplayLink(preserveOffset: true)
+            updateScroll(refreshingMask: true)
+        }
+    }
+
+    func displayFrame(_ link: CADisplayLink) {
+        let now = link.timestamp
+        if let glideStartsAt, now < glideStartsAt {
+            return
+        }
+        guard let previousTimestamp = lastDisplayTimestamp else {
+            self.lastDisplayTimestamp = now
+            glideHasStarted = true
+            return
+        }
+        self.lastDisplayTimestamp = now
+        scrollOffset = FirstRunAutoScroll.advance(
+            offset: scrollOffset, dt: now - previousTimestamp,
+            maxOffset: Double(maxScrollOffset)
+        )
+        updateScroll(refreshingMask: false)
+    }
+
+    private func stopDisplayLink(preserveOffset: Bool) {
+        displayLink?.invalidate()
+        displayLink = nil
+        lastDisplayTimestamp = nil
+        glideStartsAt = nil
+        if !preserveOffset {
+            scrollOffset = 0
+        }
+    }
+
+    private func updateScroll(refreshingMask: Bool) {
+        guard mode == .scrolling, let edgeMask else { return }
+        let maxOffset = Double(maxScrollOffset)
+        if heldAtTop { scrollOffset = 0 }
+        scrollOffset = min(max(0, scrollOffset), maxOffset)
+        let rounded = ceil(scrollOffset * Double(UIScreen.main.scale)) / Double(UIScreen.main.scale)
+        track.transform = CGAffineTransform(translationX: 0, y: -CGFloat(rounded))
+        let edges = FirstRunAutoScroll.edges(offset: scrollOffset, maxOffset: maxOffset)
         guard refreshingMask || edges != lastEdges else { return }
         lastEdges = edges
-        let ramp = min(bounds.height / 2, CGFloat(ScrollEdgeFade.ramp(FirstRunAutoScroll.edgeFade, hardEdge: hardEdge)))
+        let ramp = min(
+            clip.bounds.height / 2,
+            CGFloat(ScrollEdgeFade.ramp(FirstRunAutoScroll.edgeFade, hardEdge: hardEdge))
+        )
         edgeMask.apply(stops: [
             (0, edges.top && ramp > 0 ? 0 : 1),
             (ramp, 1),
-            (bounds.height - ramp, 1),
-            (bounds.height, edges.bottom && ramp > 0 ? 0 : 1),
+            (clip.bounds.height - ramp, 1),
+            (clip.bounds.height, edges.bottom && ramp > 0 ? 0 : 1),
         ])
     }
 }

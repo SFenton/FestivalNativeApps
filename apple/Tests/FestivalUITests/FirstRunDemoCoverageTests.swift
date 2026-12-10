@@ -35,7 +35,12 @@ import FestivalCore
     /// The infinite-scroll demo shows the web's six category templates in its order.
     @Test func infiniteScrollUsesTheWebsSixTemplates() {
         #expect(FirstRunSuggestionsCategoryCardDemo.scrollTemplates.map(\.key) == [
-            "unfc_guitar", "pct_push_bass", "stale_vocals_1", "near_fc_any", "unplayed_drums", "variety_pack",
+            "unfc_Solo_Guitar", "pct_push_Solo_Bass", "stale_Solo_Vocals_1",
+            "near_fc_any", "unplayed_Solo_Drums", "variety_pack",
         ])
+        let instruments = FirstRunSuggestionsCategoryCardDemo.scrollTemplates.map {
+            SuggestionRowLayout.categoryInstrument($0.key)
+        }
+        #expect(instruments == [.lead, .bass, .vocals, nil, .drums, nil])
     }
 }
