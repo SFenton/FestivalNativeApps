@@ -303,7 +303,10 @@ final class UKGroupSectionView: UIView {
     private let actionHolder = UIView()
     private let rowStyle: FestivalGroupRows
     private let surface: Surface
-    private var headerView: UIView?
+    /// Visible header holder, exposed so guide motion can stagger it independently.
+    private(set) var headerView: UIView?
+    /// Material or form card, exposed so guide motion never multiplies a parent fade.
+    private(set) var cardView: UIView = .init()
     private var onWidthChange: ((CGFloat, UITraitCollection) -> Void)?
     private var measuredWidth: CGFloat?
     private var measuredTextSize: UIContentSizeCategory?
@@ -373,6 +376,7 @@ final class UKGroupSectionView: UIView {
             group.clipsToBounds = true
             card = group
         }
+        cardView = card
         let headerView = header.map { Self.inset($0, horizontal: surface == .form ? Self.formInset : 4) }
         self.headerView = headerView
         let outer = UIStackView(arrangedSubviews: [headerView, card].compactMap { $0 })

@@ -185,7 +185,7 @@ public struct FirstRunWindowRotation<Element> {
     /// Items to page through.
     public let pool: [Element]
     /// Items shown at once.
-    public let count: Int
+    public private(set) var count: Int
     private var start = 0
 
     /// - Parameters:
@@ -200,6 +200,14 @@ public struct FirstRunWindowRotation<Element> {
     public var rows: [Element] {
         guard !pool.isEmpty else { return [] }
         return (0..<count).map { pool[(start + $0) % pool.count] }
+    }
+
+    /// Keeps the committed starting item while changing how many rows are visible.
+    ///
+    /// - Parameter visible: New whole-row count, clamped to the pool.
+    public mutating func resize(visible: Int) {
+        count = min(max(0, visible), pool.count)
+        if !pool.isEmpty { start %= pool.count }
     }
 
     /// Move to the next window.

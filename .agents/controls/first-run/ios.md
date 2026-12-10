@@ -113,16 +113,23 @@
   without opening a menu or changing the selected metric. At standard heights, center the
   illustration in the space left by narration, allowing the rim to crop instead of crowding
   the pager. Short previews prioritize the first choices. Compete Hub alternates between
-  sample rankings and Above You/Below You cards. Compete Rivals and Your Rivals alternate the group that changes;
-  Per-Instrument Rivals changes two rows without replacing their headers. These previews
-  use the shared ranking and rival rows, five-second swap clock and 80 ms entrance steps
-  where applicable. Head-to-Head uses sample rank pairs and three bounded catalogue
-  songs, redacts missing titles, and restaggers rows as its example category changes.
-  The compact preview clips rows after the category heading, not the heading itself.
-  These lessons do not query rivals or scores. Only narration and pager controls are
-  interactive or spoken; Reduce Motion keeps each sample still
+  sample rankings and Above You/Below You cards. Compete Rivals retains its shared
+  ranking/rival groups. The Rivals overview uses the canonical `UKRivalRowView` inside
+  one titled `UKGroupSectionView` per direction: it solves the largest whole-row
+  split from the live row/header heights, then one labelled compact row, then modal
+  overflow. Per-Instrument Rivals uses the same row group for complete instrument
+  sections and keeps the canonical chevron, inert. Geometry-only reflow preserves
+  the current windows and absolute five-second deadlines; only a row-count or pool
+  change re-arms. Head-to-Head uses `UKRivalSongRowView` in one grouped category card
+  and only the session-published `firstRunSongPool`; unavailable songs are wordless
+  redactions at the measured row height, never a raw song id. All three lessons use
+  the shared 400 ms entrance, 80/100 ms row steps, no scaling, no clipping and
+  hidden demo subtrees. They do not query rivals, scores, catalogue or Shop state.
+  Only narration and pager controls are spoken; Reduce Motion keeps the first sample,
+  while Low Data affects Head-to-Head artwork only
   ([HIG Onboarding](https://developer.apple.com/design/human-interface-guidelines/onboarding),
   [HIG Motion](https://developer.apple.com/design/human-interface-guidelines/motion),
+  [HIG Accessibility](https://developer.apple.com/design/human-interface-guidelines/accessibility),
   [HIG VoiceOver](https://developer.apple.com/design/human-interface-guidelines/voiceover)).
 - Global Statistics, Per-Instrument Stats and Percentile Rankings use the same sample
   data in both renderers. The UIKit previews reuse the native Statistics tiles,

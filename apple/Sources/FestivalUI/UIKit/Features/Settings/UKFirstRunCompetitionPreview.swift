@@ -7,7 +7,7 @@ import UIKit
 @MainActor
 final class UKFirstRunCompetitionPreview: UIView {
     private enum Mode {
-        case metrics, hub, groups(Int), instruments
+        case metrics, hub, groups(Int)
     }
 
     private let mode: Mode
@@ -17,8 +17,6 @@ final class UKFirstRunCompetitionPreview: UIView {
     private var below: FirstRunWindowRotation<FirstRunDemoPool.RivalEntry>
     private var rivalSlots: [UIView] = []
     private var metricIcons: [UIImageView] = []
-    private var positions = Array(repeating: 0, count: 6)
-    private var previousSlots: Set<Int> = []
     private var tick = 0
     private var active = false
     private var playback: Task<Void, Never>?
@@ -36,8 +34,6 @@ final class UKFirstRunCompetitionPreview: UIView {
         case "leaderboards-experimental-metrics": mode = .metrics
         case "compete-hub": mode = .hub
         case "compete-rivals": mode = .groups(2)
-        case "rivals-overview": mode = .groups(3)
-        case "rivals-instruments": mode = .instruments
         default: return nil
         }
         let count = if case let .groups(visible) = mode { visible } else { 2 }
@@ -63,7 +59,6 @@ final class UKFirstRunCompetitionPreview: UIView {
         case .metrics: makeMetrics()
         case .hub: renderHub()
         case .groups: makeGroups(stagger: true)
-        case .instruments: makeInstruments()
         }
         accessibilityObserver = UKAccessibilityObserver { [weak self] in self?.refreshPlayback() }
         let centerObserver = NotificationCenter.default
@@ -166,21 +161,6 @@ final class UKFirstRunCompetitionPreview: UIView {
         }
     }
 
-    private func makeInstruments() {
-        stack.spacing = 12
-        for (index, instrument) in FirstRunRivalsInstrumentsDemo.instruments.enumerated() {
-            let heading = UKInstrumentSectionHeaderView(scope: .instrument(instrument), title: "\(instrument.label) Rivals")
-            let (group, slots) = Self.makeRivalCard(count: 2)
-            let section = UIStackView(arrangedSubviews: [heading, group])
-            section.axis = .vertical
-            section.spacing = 6
-            stack.addArrangedSubview(section)
-            rivalSlots += slots
-            entranceItems += [heading] + slots
-            replaceInstrumentRivals([index * 2, index * 2 + 1])
-        }
-    }
-
     private static func makeRivalCard(count: Int) -> (UKGroupSectionView, [UIView]) {
         let card = UKGroupSectionView(rows: .flush(separatorInset: 16))
         let slots = (0..<count).map { _ in UIView() }
@@ -194,13 +174,6 @@ final class UKFirstRunCompetitionPreview: UIView {
             displayName: rival.displayName, behindCount: rival.behindCount, aheadCount: rival.aheadCount,
             direction: direction, identifier: ""
         ))
-    }
-
-    private func replaceInstrumentRivals(_ indices: [Int]) {
-        for index in indices {
-            guard let rival = FirstRunRivalsInstrumentsDemo.rival(slot: index, position: positions[index]) else { continue }
-            Self.setRival(rival, direction: index.isMultiple(of: 2) ? .above : .below, in: rivalSlots[index])
-        }
     }
 
     private func refreshPlayback(sceneActive: Bool? = nil) {
@@ -251,14 +224,6 @@ final class UKFirstRunCompetitionPreview: UIView {
                     Self.setRival(rival, direction: top ? .above : .below, in: slot)
                 }
             }
-        case .instruments:
-            let indices = FirstRunDemoRotation.swapIndices(rowCount: positions.count, tick: tick, avoiding: previousSlots)
-            await swap(indices.map { rivalSlots[$0] }, drop: 4) {
-                tick += 1
-                previousSlots = Set(indices)
-                for index in indices { positions[index] += 1 }
-                replaceInstrumentRivals(indices)
-            }
         }
     }
 
@@ -282,139 +247,6 @@ final class UKFirstRunCompetitionPreview: UIView {
         }
         self.animator = animator
         animator.startAnimation()
-    }
-}
-
-// MARK: - Head-to-head lesson
-
-/// The head-to-head guide's sample standings and bounded catalogue titles; no opponent lookup.
-@MainActor
-final class UKFirstRunRivalDetailPreview: UIView {
-    nonisolated static let rowCount = 3
-
-    private let track = UIStackView()
-    private let heading = UKLabel(style: .subheadline, weight: .bold)
-    private let rows = (0..<UKFirstRunRivalDetailPreview.rowCount).map { _ in UKCardView(cornerRadius: 12) }
-    private var shownSongs: [Song]?
-    private var shownPhase: Int?
-    private var shownArtwork = false
-
-    /// Heading then comparison rows, each with its reference entrance delay.
-    var entrances: [(view: UIView, delay: TimeInterval)] {
-        [(heading, 0)] + rows.enumerated().map { ($0.element, Double($0.offset + 1) * FirstRunMotion.detailStaggerSeconds) }
-    }
-
-    /// Builds the illustration before the catalogue is available.
-    init(session: FestivalSession) {
-        super.init(frame: .zero)
-        clipsToBounds = true
-        isUserInteractionEnabled = false
-        accessibilityElementsHidden = true
-        track.axis = .vertical
-        track.spacing = 10
-        track.addArrangedSubview(heading)
-        rows.forEach(track.addArrangedSubview)
-        track.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(track)
-        let center = track.centerYAnchor.constraint(equalTo: centerYAnchor)
-        center.priority = .defaultLow
-        NSLayoutConstraint.activate([
-            track.leadingAnchor.constraint(equalTo: leadingAnchor),
-            track.trailingAnchor.constraint(equalTo: trailingAnchor),
-            track.topAnchor.constraint(greaterThanOrEqualTo: topAnchor), center,
-        ])
-        configure(songs: nil, phase: 0, session: session, allowsArtwork: false)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
-
-    /// Updates sample standings and catalogue content without adding an interactive route.
-    ///
-    /// - Parameters:
-    ///   - songs: Bounded catalogue rows, or nil for redaction.
-    ///   - phase: The number of completed swaps.
-    ///   - session: Shared cache for decorative artwork.
-    ///   - allowsArtwork: Whether the current guide may load and animate song content.
-    func configure(songs: [Song]?, phase: Int, session: FestivalSession, allowsArtwork: Bool) {
-        guard songs != shownSongs || phase != shownPhase || allowsArtwork != shownArtwork else { return }
-        shownSongs = songs
-        shownPhase = phase
-        shownArtwork = allowsArtwork
-        let categories = FirstRunDemoPool.rivalDetailCategories
-        let category = categories[phase % categories.count]
-        heading.text = category.title
-        for (index, card) in rows.enumerated() {
-            let song = songs.flatMap { $0.indices.contains(index) ? $0[index] : nil }
-            let ranks = category.ranks[index]
-            card.contentView.subviews.forEach { $0.removeFromSuperview() }
-            card.contentView.ukPin(Self.comparison(song, ranks: ranks, session: session, allowsArtwork: allowsArtwork),
-                                   insets: UIEdgeInsets(top: 10, left: 10, bottom: 10, right: 10))
-        }
-    }
-
-    /// Replays the per-row entrance after a category swap, or clears interrupted motion.
-    func stagger(animated: Bool) {
-        for (view, delay) in entrances {
-            UKFirstRunSlideView.enter(view, delay: delay, visible: true, animated: animated)
-        }
-    }
-
-    private static func comparison(
-        _ song: Song?, ranks: FirstRunDemoPool.RivalComparison, session: FestivalSession, allowsArtwork: Bool
-    ) -> UIView {
-        let artwork = UKArtworkTileView(size: 44)
-        if let song, allowsArtwork {
-            artwork.configure(raw: song.albumArt, session: session)
-        } else {
-            artwork.backgroundColor = BrandUIColors.surfaceMuted
-        }
-        let title: UIView
-        if let song {
-            let label = UKRowLabel(song.title, font: UKFont.font(.subheadline, weight: .semibold))
-            title = label
-        } else {
-            let redaction = UIView()
-            redaction.backgroundColor = BrandUIColors.textPrimary.withAlphaComponent(0.18)
-            redaction.layer.cornerRadius = 4
-            redaction.translatesAutoresizingMaskIntoConstraints = false
-            let holder = UIView()
-            holder.addSubview(redaction)
-            NSLayoutConstraint.activate([
-                redaction.leadingAnchor.constraint(equalTo: holder.leadingAnchor),
-                redaction.widthAnchor.constraint(equalToConstant: 100),
-                redaction.heightAnchor.constraint(equalToConstant: 10),
-                holder.heightAnchor.constraint(equalToConstant: 17),
-                redaction.centerYAnchor.constraint(equalTo: holder.centerYAnchor),
-            ])
-            title = holder
-        }
-        let ranks = UIStackView(arrangedSubviews: [
-            rank(ranks.userRank, symbol: "person.fill", tint: BrandUIColors.accentBlue),
-            rank(ranks.rivalRank, symbol: "person.fill.badge.plus", tint: BrandUIColors.statusRed),
-            UIView(),
-        ])
-        ranks.spacing = 10
-        let info = UIStackView(arrangedSubviews: [title, ranks])
-        info.axis = .vertical
-        info.spacing = 2
-        let row = UIStackView(arrangedSubviews: [artwork, info])
-        row.alignment = .center
-        row.spacing = 12
-        return row
-    }
-
-    private static func rank(_ value: Int, symbol: String, tint: UIColor) -> UIView {
-        let icon = UIImageView(image: UIImage(systemName: symbol))
-        icon.preferredSymbolConfiguration = .init(font: UKFont.font(.caption2, weight: .semibold))
-        icon.tintColor = tint
-        icon.setContentHuggingPriority(.required, for: .horizontal)
-        let label = UKLabel("#\(value)", style: .caption2, weight: .semibold, color: tint, lines: 1)
-        label.setContentHuggingPriority(.required, for: .horizontal)
-        let row = UIStackView(arrangedSubviews: [icon, label])
-        row.alignment = .center
-        row.spacing = 4
-        return row
     }
 }
 #endif

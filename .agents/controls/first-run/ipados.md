@@ -20,6 +20,10 @@
 5. HIG [Layout](https://developer.apple.com/design/human-interface-guidelines/layout) and
    [Typography](https://developer.apple.com/design/human-interface-guidelines/typography)
    favor whole content and adaptable text over a cropped or shrunken miniature.
+6. Rivals uses measured whole canonical groups. Portrait can add a second instrument
+   section only when both complete sections fit; overview and Head-to-Head show the
+   largest complete row prefix and leave surplus stage space empty rather than adding
+   a guide-only cap, scale or crop.
 
 ## Evidence
 

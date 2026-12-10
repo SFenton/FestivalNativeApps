@@ -19,8 +19,6 @@ final class UKFirstRunSongListPreview: UIView {
         case songDetailShop(ShopStatusTone)
         case rankedSongs
         case suggestions(UKFirstRunSuggestionsPreview.Mode)
-        case rivalDetail
-
         var visibleCount: Int {
             switch self {
             case .songList, .shop: 3
@@ -30,13 +28,12 @@ final class UKFirstRunSongListPreview: UIView {
             case .itemShopRows(nil): 4
             case .rankedSongs: FirstRunStatisticsSamples.topSongPercentiles.count
             case let .suggestions(mode): mode.songCount
-            case .rivalDetail: UKFirstRunRivalDetailPreview.rowCount
             }
         }
 
         var rotates: Bool {
             switch self {
-            case .songList, .instrumentIcons, .metadata, .rankedSongs, .rivalDetail: true
+            case .songList, .instrumentIcons, .metadata, .rankedSongs: true
             case .shop, .itemShopOverview, .itemShopRows, .songDetailShop, .suggestions: false
             }
         }
@@ -70,7 +67,7 @@ final class UKFirstRunSongListPreview: UIView {
 
         @MainActor func example(for song: Song) -> UKSongRowView.GuideExample? {
             switch self {
-            case .songList, .shop, .itemShopOverview, .itemShopRows, .songDetailShop, .rankedSongs, .suggestions, .rivalDetail:
+            case .songList, .shop, .itemShopOverview, .itemShopRows, .songDetailShop, .rankedSongs, .suggestions:
                 return nil
             case .instrumentIcons:
                 return .instrumentIcons(
@@ -118,7 +115,6 @@ final class UKFirstRunSongListPreview: UIView {
     private let grid: UKFirstRunAlbumGrid?
     private let shopHeader: UKFirstRunShopHeader?
     private let suggestions: UKFirstRunSuggestionsPreview?
-    private let rivalDetail: UKFirstRunRivalDetailPreview?
     private let networkObservation = UKObservationBag()
     private let sessionObservation = UKObservationBag()
     private var settingsObserver: UKAccessibilityObserver?
@@ -126,7 +122,6 @@ final class UKFirstRunSongListPreview: UIView {
     private var slots: [Slot] = []
     private var rotation: FirstRunRowRotation<Song>?
     private var rotationTask: Task<Void, Never>?
-    private var rivalPhase = 0
     private var isActive = false
     private var mayLoadArtwork = false
     private var configuredWidth: CGFloat = 0
@@ -134,7 +129,6 @@ final class UKFirstRunSongListPreview: UIView {
     /// Tiles or cards that play a staggered guide entrance, in visual order.
     var entrances: [(view: UIView, delay: TimeInterval)] {
         if let suggestions { return suggestions.entrances }
-        if let rivalDetail { return rivalDetail.entrances }
         return (grid?.tiles ?? slots.map(\.card)).enumerated().compactMap { index, view in
             kind.entranceDelay(at: index).map { (view, $0) }
         }
@@ -162,11 +156,6 @@ final class UKFirstRunSongListPreview: UIView {
         } else {
             suggestions = nil
         }
-        if case .rivalDetail = kind {
-            rivalDetail = UKFirstRunRivalDetailPreview(session: session)
-        } else {
-            rivalDetail = nil
-        }
         super.init(frame: .zero)
         clipsToBounds = true
         isUserInteractionEnabled = false
@@ -174,8 +163,7 @@ final class UKFirstRunSongListPreview: UIView {
         if let grid { addSubview(grid) }
         if let shopHeader { ukPin(shopHeader) }
         if let suggestions { ukPin(suggestions) }
-        if let rivalDetail { ukPin(rivalDetail) }
-        for index in 0..<(grid == nil && shopHeader == nil && suggestions == nil && rivalDetail == nil ? kind.visibleCount : 0) {
+        for index in 0..<(grid == nil && shopHeader == nil && suggestions == nil ? kind.visibleCount : 0) {
             let slot = Slot(kind: kind, index: index)
             addSubview(slot.card)
             slots.append(slot)
@@ -290,12 +278,6 @@ final class UKFirstRunSongListPreview: UIView {
                 slot.card.layer.removeAllAnimations()
                 slot.card.alpha = 1
             }
-            if let rivalDetail {
-                rivalDetail.layer.removeAllAnimations()
-                rivalDetail.alpha = 1
-                rivalDetail.transform = .identity
-                rivalDetail.stagger(animated: false)
-            }
         }
     }
 
@@ -322,18 +304,12 @@ final class UKFirstRunSongListPreview: UIView {
         guard var next = rotation else { return }
         let indices = next.nextSwap()
         guard !indices.isEmpty else { return }
-        let cards: [UIView] = if let rivalDetail { [rivalDetail] } else { indices.map { slots[$0].card } }
-        animateOpacity(of: cards, to: 0, drop: rivalDetail == nil ? 0 : 4)
+        let cards = indices.map { slots[$0].card }
+        animateOpacity(of: cards, to: 0)
         do { try await Task.sleep(for: FirstRunDemoTiming.fade) } catch { return }
         next.replace(indices)
         rotation = next
-        if let rivalDetail {
-            rivalPhase += 1
-            configureContent()
-            rivalDetail.stagger(animated: true)
-        } else {
-            for index in indices { configure(slot: index) }
-        }
+        for index in indices { configure(slot: index) }
         setNeedsLayout()
         animateOpacity(of: cards, to: 1)
     }
@@ -341,11 +317,10 @@ final class UKFirstRunSongListPreview: UIView {
     private func animateOpacity(of cards: [UIView], to alpha: CGFloat, drop: CGFloat = 0) {
         let timing = UICubicTimingParameters(controlPoint1: CGPoint(x: 0.25, y: 0.1), controlPoint2: CGPoint(x: 0.25, y: 1))
         let animator = UIViewPropertyAnimator(duration: FirstRunDemoTiming.fadeSeconds, timingParameters: timing)
-        let offset = rivalDetail == nil ? nil : drop
         animator.addAnimations {
             for card in cards {
                 card.alpha = alpha
-                if let offset { card.transform = CGAffineTransform(translationX: 0, y: offset) }
+                if drop != 0 { card.transform = CGAffineTransform(translationX: 0, y: drop) }
             }
         }
         animator.startAnimation()
@@ -364,10 +339,6 @@ final class UKFirstRunSongListPreview: UIView {
         }
         if let suggestions {
             suggestions.configure(songs: rotation?.rows, allowsArtwork: mayLoadArtwork)
-            return
-        }
-        if let rivalDetail {
-            rivalDetail.configure(songs: rotation?.rows, phase: rivalPhase, session: session, allowsArtwork: mayLoadArtwork)
             return
         }
         for index in slots.indices { configure(slot: index) }
