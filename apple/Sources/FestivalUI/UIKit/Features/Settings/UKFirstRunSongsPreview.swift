@@ -48,8 +48,17 @@ final class UKFirstRunSongsPreview: UIView, UKFirstRunDemoHosting {
 
         var reservesCaption: Bool {
             switch self {
-            case .shop(.new), .shop(.leaving), .itemShopRows(.new), .itemShopRows(.leavingTomorrow): true
+            case .shop(.new), .shop(.leaving), .itemShopRows(.leavingTomorrow): true
             default: false
+            }
+        }
+
+        var entranceStagger: Double {
+            switch self {
+            case .itemShopRows(.new), .itemShopRows(.leavingTomorrow):
+                FirstRunMotion.rowStaggerSeconds
+            default:
+                FirstRunMotion.staggerSeconds
             }
         }
 
@@ -233,11 +242,14 @@ final class UKFirstRunSongsPreview: UIView, UKFirstRunDemoHosting {
     }
 
     var firstRunDemoEntranceItems: [(view: UIView, delay: TimeInterval)] {
+        if dataState == .preference, kind.isHighlightLesson {
+            return [(view: statusCard, delay: 0)]
+        }
         var items: [(view: UIView, delay: TimeInterval)] = slots.prefix(fittedCount).enumerated().map { index, slot in
-            (view: slot.card, delay: Double(index) * FirstRunMotion.staggerSeconds)
+            (view: slot.card, delay: Double(index) * kind.entranceStagger)
         }
         if kind.reservesCaption, !caption.isHidden {
-            items.append((view: caption, delay: Double(fittedCount) * FirstRunMotion.staggerSeconds))
+            items.append((view: caption, delay: Double(fittedCount) * kind.entranceStagger))
         }
         return items
     }
@@ -251,9 +263,10 @@ final class UKFirstRunSongsPreview: UIView, UKFirstRunDemoHosting {
     }
 
     func firstRunDemoEntranceRise(for view: UIView) -> CGFloat {
-        min(
+        let clearance = view === caption || view === statusCard ? 0 : Self.ringClearance
+        return min(
             CGFloat(FirstRunMotion.entranceRise),
-            max(0, bounds.maxY - view.convert(view.bounds, to: self).maxY)
+            max(0, bounds.maxY - view.convert(view.bounds, to: self).maxY - clearance)
         )
     }
 
@@ -360,7 +373,8 @@ final class UKFirstRunSongsPreview: UIView, UKFirstRunDemoHosting {
             )
         case .shop(.leaving), .itemShopRows(.leavingTomorrow):
             return FirstRunDemoSongs.leavingTomorrowSamples(
-                from: catalog, offers: session.shopOffersById
+                from: catalog, offers: session.shopOffersById,
+                usesWebCycle: kind == .itemShopRows(.leavingTomorrow)
             )
         default:
             return nil
@@ -390,7 +404,8 @@ final class UKFirstRunSongsPreview: UIView, UKFirstRunDemoHosting {
         let candidates = fittingSongs()
         let heights = candidates.map { measuredHeight(for: $0, width: width) }
         let captionHeight = kind.reservesCaption ? measuredCaptionHeight(width: width) : 0
-        let localChrome = captionHeight > 0 ? Self.captionGap + captionHeight : 0
+        let ringChrome = kind.isSongShopLesson ? 2 * Self.ringClearance : 0
+        let localChrome = (captionHeight > 0 ? Self.captionGap + captionHeight : 0) + ringChrome
         var count = FirstRunDemoRowsFit.count(
             availableHeight: Double(stage.size.height),
             rowHeights: heights.map(Double.init),

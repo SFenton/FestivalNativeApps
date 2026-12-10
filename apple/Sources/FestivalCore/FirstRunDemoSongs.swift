@@ -126,6 +126,28 @@ public enum FirstRunDemoSongs {
         return songs.shuffled(using: &generator)
     }
 
+    /// Picks an Item Shop overview pool without padding or initiating a read.
+    ///
+    /// A matching Shop intersection is shown by itself; otherwise the method shuffles
+    /// every distinct art-bearing catalogue song. Both branches are stable for a seed.
+    ///
+    /// - Parameters:
+    ///   - catalog: Session-published, art-bearing catalogue projection.
+    ///   - shopIDs: IDs from an already-loaded, publication-matched Shop snapshot.
+    ///   - count: Maximum result count.
+    ///   - seed: Stable activation seed.
+    /// - Returns: A shuffled, bounded catalogue subset.
+    public static func pickItemShop(
+        from catalog: [Song], shopIDs: [String], count: Int, seed: UInt64
+    ) -> [Song] {
+        guard count > 0 else { return [] }
+        let eligible = eligibleSongs(from: catalog)
+        let memberIDs = Set(shopIDs)
+        let members = eligible.filter { memberIDs.contains($0.songId) }
+        let pool = members.isEmpty ? eligible : members
+        return Array(shuffled(pool, seed: seed).prefix(count))
+    }
+
     /// Alternates matching Shop members and non-members for the Highlights lesson.
     ///
     /// - Parameters:
@@ -181,7 +203,10 @@ public enum FirstRunDemoSongs {
         from catalog: [Song], offers: [String: ShopSong], capacity: Int = rotationPoolSize
     ) -> [ShopSample]? {
         let eligible = eligibleSongs(from: catalog)
-        let newSongs = eligible.filter { offers[$0.songId]?.isNew == true }
+        let newSongs = eligible.filter {
+            guard let offer = offers[$0.songId] else { return false }
+            return offer.isNew && !offer.leavingTomorrow
+        }
         let regular = eligible.filter {
             guard let offer = offers[$0.songId] else { return false }
             return !newSongs.contains(where: { $0.songId == offer.songId })
@@ -226,18 +251,21 @@ public enum FirstRunDemoSongs {
         return samples.isEmpty ? nil : samples
     }
 
-    /// Builds red/plain rows for the Leaving Tomorrow lesson.
+    /// Builds red/plain or red/green/plain rows for the Leaving Tomorrow lessons.
     ///
-    /// The first `ceil(capacity / 2)` slots are eligible for red, but an exhausted red pool
-    /// is filled by plain named rows rather than another Shop tone.
+    /// The Songs guide uses a leading `ceil(capacity / 2)` red group. The Shop guide can
+    /// opt into the web's repeating red/green/plain positions. An exhausted tone becomes
+    /// a plain named row rather than borrowing the lesson tone.
     ///
     /// - Parameters:
     ///   - catalog: Session-published, art-bearing catalogue projection.
     ///   - offers: The matching loaded Shop rows keyed by song ID.
     ///   - capacity: Maximum samples to produce.
+    ///   - usesWebCycle: Whether slots use the Item Shop guide's red/green/plain cycle.
     /// - Returns: Nil when no genuinely leaving catalogue song is eligible.
     public static func leavingTomorrowSamples(
-        from catalog: [Song], offers: [String: ShopSong], capacity: Int = rotationPoolSize
+        from catalog: [Song], offers: [String: ShopSong], capacity: Int = rotationPoolSize,
+        usesWebCycle: Bool = false
     ) -> [ShopSample]? {
         let eligible = eligibleSongs(from: catalog)
         var leaving = eligible.filter { offers[$0.songId]?.leavingTomorrow == true }
@@ -253,9 +281,14 @@ public enum FirstRunDemoSongs {
         for index in 0..<max(0, capacity) {
             let song: Song?
             let phase: FirstRunShopRowPhase
-            if index < redCount, let red = takeUnused(from: &leaving, used: &used) {
+            let wantsRed = usesWebCycle ? index.isMultiple(of: 3) : index < redCount
+            let wantsGreen = usesWebCycle && index % 3 == 1
+            if wantsRed, let red = takeUnused(from: &leaving, used: &used) {
                 song = red
                 phase = .highlighted(.leavingTomorrow)
+            } else if wantsGreen, let member = takeUnused(from: &regular, used: &used) {
+                song = member
+                phase = .inShop
             } else if let plain = takeUnused(from: &regular, used: &used)
                 ?? takeUnused(from: &others, used: &used) {
                 song = plain
