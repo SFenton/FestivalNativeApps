@@ -54,12 +54,12 @@ enum FirstRunDemoPool {
         let behind: Int
 
         // `RivalRowDisplayable`, so demos render the real `RivalRowContent`. That row's
-        // "ahead" pill reads `behindCount` (songs the rival is behind the player on).
+        // "ahead" pill reads `behindCount` (songs the rival trails the player on).
         var accountId: String { "fre-\(name)" }
         var displayName: String? { name }
         var sharedSongCount: Int { shared }
-        var behindCount: Int { ahead }
-        var aheadCount: Int { behind }
+        var behindCount: Int { behind }
+        var aheadCount: Int { ahead }
     }
 
     /// Rivals above the player, matching the web's `DEMO_RIVALS_ABOVE` pool; demos page

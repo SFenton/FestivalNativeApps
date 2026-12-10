@@ -21,10 +21,19 @@
    overview and Your Rank hide whole rows without moving #42 or its CTA; the interactive
    Rank By lesson keeps a selected visible metric, with its 5 s deadline preserved for
    geometry-only reflow and re-armed when the visible count changes.
-6. HIG [Designing for iPhone Duo](https://developer.apple.com/design/human-interface-guidelines/designing-for-iphone-duo)
+6. Compete uses the same canonical pieces: its Leaderboards twin is the measured R9
+   overview, Hub alternates complete ranking and rival groups, and Rivals reuses the
+   measured Above/Below group specimen. Fold or rotation refits whole rows without
+   replaying an entrance or introducing a second card style.
+7. HIG [Designing for iPhone Duo](https://developer.apple.com/design/human-interface-guidelines/designing-for-iphone-duo)
    requires state and hierarchy to survive pose changes. HIG
    [Accessibility](https://developer.apple.com/design/human-interface-guidelines/accessibility)
    requires the full labels and minimum targets used here.
+8. Rivals overview, instrument sections and Head-to-Head rows are refitted from the
+   published stage after fold or rotation. They preserve committed windows and the
+   next five-second deadline, never subtract the physical rail locally and never
+   clip a whole grouped card to manufacture a pose-specific count. The header, pills,
+   separators and rank badge remain inside the stage at both folded landscape rails.
 
 ## Evidence
 

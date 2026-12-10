@@ -523,7 +523,11 @@ final class UKRivalSongRowView: UIControl {
     ///   - playerName: The player's display name.
     ///   - rivalName: The rival's display name.
     ///   - opensSong: Whether the row opens the song.
-    init(song: RivalSongComparison, albumArt: String?, session: FestivalSession, playerName: String, rivalName: String, opensSong: Bool) {
+    ///   - redactsSongText: Replace unavailable catalogue words with real-row-size placeholders.
+    init(
+        song: RivalSongComparison, albumArt: String?, session: FestivalSession,
+        playerName: String, rivalName: String, opensSong: Bool, redactsSongText: Bool = false
+    ) {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         let standing = RivalSongStanding(rankDelta: song.rankDelta)
@@ -537,14 +541,21 @@ final class UKRivalSongRowView: UIControl {
             leading.addArrangedSubview(UKInstrumentIconView(instrument, size: 22, hidesFromAccessibility: true))
         }
         leading.widthAnchor.constraint(equalToConstant: Self.artSize).isActive = true
-        let title = UKRowLabel(
-            song.title ?? song.songId, font: UKFont.font(.body, weight: .semibold)
-        )
+        let title: UIView
+        if redactsSongText {
+            title = UKRivalSongTextRedaction(width: 154, height: 12)
+        } else {
+            title = UKRowLabel(
+                song.title ?? song.songId, font: UKFont.font(.body, weight: .semibold)
+            )
+        }
         let column = UIStackView(arrangedSubviews: [title])
         column.axis = .vertical
         column.spacing = 4
         column.alignment = .fill
-        if let artist = song.artist {
+        if redactsSongText {
+            column.addArrangedSubview(UKRivalSongTextRedaction(width: 108, height: 10))
+        } else if let artist = song.artist {
             column.addArrangedSubview(UKRowLabel(artist, font: UKFont.font(.caption1)))
         }
         let accessibilitySize = UKFont.isAccessibilitySize(traitCollection)
@@ -616,6 +627,32 @@ final class UKRivalSongRowView: UIControl {
         stack.setContentCompressionResistancePriority(.required, for: .horizontal)
         return stack
     }
+}
+
+private final class UKRivalSongTextRedaction: UIView {
+    init(width: CGFloat, height: CGFloat) {
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        let bar = UIView()
+        bar.backgroundColor = BrandUIColors.surfaceMuted
+        bar.layer.cornerRadius = 4
+        bar.layer.cornerCurve = .continuous
+        bar.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(bar)
+        let preferredWidth = bar.widthAnchor.constraint(equalToConstant: width)
+        preferredWidth.priority = .defaultHigh
+        NSLayoutConstraint.activate([
+            bar.leadingAnchor.constraint(equalTo: leadingAnchor),
+            bar.topAnchor.constraint(equalTo: topAnchor),
+            bar.bottomAnchor.constraint(equalTo: bottomAnchor),
+            preferredWidth,
+            bar.widthAnchor.constraint(lessThanOrEqualToConstant: width),
+            heightAnchor.constraint(equalToConstant: max(1, height)),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 }
 
 // MARK: - Instrument section header

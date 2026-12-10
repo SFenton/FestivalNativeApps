@@ -41,7 +41,7 @@ final class UKFirstRunRankingsPreview: UIView, UKFirstRunDemoHosting {
         default: return nil
         }
         super.init(frame: .zero)
-        clipsToBounds = true
+        clipsToBounds = false
         isUserInteractionEnabled = false
         accessibilityElementsHidden = true
         translatesAutoresizingMaskIntoConstraints = true
@@ -65,10 +65,12 @@ final class UKFirstRunRankingsPreview: UIView, UKFirstRunDemoHosting {
                 title: Instrument.lead.label, instrument: .lead, variant: .leaderboard
             )
             rows = Self.rankingRows(Array(FirstRunDemoPool.rankings.prefix(8)), showsSongsColumn: false)
-            header?.accessibilityIdentifier = "fst.first-run.demo.leaderboards-overview.header"
-            card.accessibilityIdentifier = "fst.first-run.demo.leaderboards-overview.card"
+            let prefix = "fst.first-run.demo.\(slideID)"
+            accessibilityIdentifier = prefix
+            header?.accessibilityIdentifier = "\(prefix).header"
+            card.accessibilityIdentifier = "\(prefix).card"
             rows.enumerated().forEach { index, row in
-                row.accessibilityIdentifier = "fst.first-run.demo.leaderboards-overview.row.\(index + 1)"
+                row.accessibilityIdentifier = "\(prefix).row.\(index + 1)"
             }
         case .yourRank:
             rows = Self.rankingRows(FirstRunDemoPool.rankingNeighborhood, showsSongsColumn: false)
