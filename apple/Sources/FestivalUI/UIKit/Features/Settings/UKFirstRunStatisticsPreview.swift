@@ -229,11 +229,11 @@ final class UKFirstRunStatisticsPreview: UIView, UKFirstRunDemoHosting {
             ) ?? 1
         )
         table.setVisibleRowCount(count)
-        table.layoutIfNeeded()
         let height = heights.chrome + heights.header
             + heights.rows.prefix(count).reduce(0) { $0 + heights.separator + $1 }
         let top = snap(max(0, (stage.size.height - height) / 2))
         table.frame = CGRect(x: 0, y: top, width: stage.size.width, height: height)
+        table.layoutIfNeeded()
         entranceRise = min(
             CGFloat(FirstRunMotion.entranceRise),
             max(0, floor(snap(stage.size.height - table.frame.maxY)))

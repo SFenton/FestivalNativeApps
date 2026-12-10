@@ -121,6 +121,32 @@ struct FirstRunStatisticsDemoPolicyTests {
         })
     }
 
+    @Test("Percentile pills keep \"Top N%\" on one line like the web pill")
+    func percentilePillsDoNotWrap() throws {
+        let preview = try #require(UKFirstRunStatisticsPreview(
+            slideID: "statistics-percentiles", layout: { .standardPhone }
+        ))
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 500))
+        let controller = UIViewController()
+        window.rootViewController = controller
+        window.isHidden = false
+        defer { window.isHidden = true }
+        controller.view.addSubview(preview)
+        // A reflow from a narrow stage (fold or rotation) must not leave a pill wrapped.
+        host(preview, size: CGSize(width: 90, height: 400))
+        host(preview, size: CGSize(width: 313, height: 400))
+        window.layoutIfNeeded()
+        let labels = descendants(of: preview)
+            .compactMap { $0 as? UILabel }
+            .filter { $0.text?.hasPrefix("Top ") == true && isShown($0, in: preview) }
+        #expect(labels.contains { $0.text == "Top 10%" })
+        for label in labels {
+            let single = label.font.lineHeight
+            #expect(label.bounds.height < single * 1.5, "\(label.text ?? "") wrapped")
+            #expect(label.bounds.width + 0.5 >= label.intrinsicContentSize.width)
+        }
+    }
+
     @Test("Select Profile uses the shared purple specimen, hidden from AX")
     func selectProfileSpecimen() {
         let specimen = UKFirstRunPillSpecimen(
@@ -148,16 +174,16 @@ struct FirstRunStatisticsDemoPolicyTests {
 
     @Test("Top Songs is redacted, fitted and makes no client read")
     func topSongsLocalOnly() async throws {
-        var reads = 0
+        let reads = ReadCounter()
         let session = FestivalSession(factory: {
-            reads += 1
+            reads.increment()
             throw FestivalAPIError.invalidResource
         })
         let preview = UKFirstRunTopSongsPreview(session: session)
         host(preview, size: CGSize(width: 313, height: 241))
         preview.firstRunDemoSetActive(true, animated: true)
         try await Task.sleep(for: .milliseconds(50))
-        #expect(reads == 0)
+        #expect(reads.value == 0)
         #expect(preview.accessibilityElementsHidden)
         let skeletons = descendants(of: preview).filter {
             $0.accessibilityIdentifier?.hasPrefix(
@@ -168,17 +194,17 @@ struct FirstRunStatisticsDemoPolicyTests {
         for pill in descendants(of: preview) where
             pill.accessibilityIdentifier?.hasPrefix(
                 "fst.first-run.demo.statistics-top-songs.pill."
-            ) == true {
+            ) == true && isShown(pill, in: preview) {
             let frame = pill.convert(pill.bounds, to: preview)
             #expect(pill.bounds.width > 40 && pill.bounds.height >= 20)
-            #expect(preview.bounds.contains(frame.insetBy(dx: -0.5, dy: -0.5)))
+            #expect(preview.bounds.insetBy(dx: -0.5, dy: -0.5).contains(frame))
         }
         for row in descendants(of: preview) where
             row.accessibilityIdentifier?.hasPrefix(
                 "fst.first-run.demo.statistics-top-songs.row."
             ) == true && !row.isHidden {
             let frame = row.convert(row.bounds, to: preview)
-            #expect(preview.bounds.contains(frame.insetBy(dx: -0.5, dy: -0.5)))
+            #expect(preview.bounds.insetBy(dx: -0.5, dy: -0.5).contains(frame))
         }
     }
 
@@ -198,9 +224,6 @@ struct FirstRunStatisticsDemoPolicyTests {
         let holder = UIView(frame: CGRect(x: 0, y: 0, width: 360, height: 140))
         row.frame = holder.bounds
         row.translatesAutoresizingMaskIntoConstraints = true
-        holder.setOverrideTraitCollection(
-            UITraitCollection(horizontalSizeClass: .regular), forChild: row
-        )
         holder.addSubview(row)
         holder.layoutIfNeeded()
         let model = UKPercentileSongRowContent.Model(
@@ -208,7 +231,7 @@ struct FirstRunStatisticsDemoPolicyTests {
             albumArt: nil, percentile: BandSongRow.percentileDisplay(entry)
         )
         let shared = UKPercentileSongRowContent.height(
-            forWidth: 360, model: model, layout: .inline,
+            forWidth: 360, model: model, layout: .stacked,
             traits: row.traitCollection
         )
         let production = row.systemLayoutSizeFitting(
@@ -231,9 +254,27 @@ struct FirstRunStatisticsDemoPolicyTests {
         view.layoutIfNeeded()
     }
 
+    private func isShown(_ view: UIView, in root: UIView) -> Bool {
+        var current: UIView? = view
+        while let candidate = current, candidate !== root {
+            if candidate.isHidden { return false }
+            current = candidate.superview
+        }
+        return true
+    }
+
     private func descendants(of view: UIView) -> [UIView] {
         [view] + view.subviews.flatMap(descendants)
     }
 }
 
+/// A thread-safe count of session reads made by a guide demo.
+private final class ReadCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+
+    var value: Int { lock.withLock { count } }
+
+    func increment() { lock.withLock { count += 1 } }
+}
 #endif

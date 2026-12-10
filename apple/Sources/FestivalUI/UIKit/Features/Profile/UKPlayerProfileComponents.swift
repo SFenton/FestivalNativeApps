@@ -45,8 +45,11 @@ final class UKPercentilePillView: UIView {
         let isTopOne = topPercent <= 1
         let isGold = topPercent <= 5
         let font = UKFont.font(.subheadline, weight: isGold ? .bold : .semibold, monospacedDigit: true, italic: isTopOne)
-        label = UKLabel("Top \(topPercent)%", style: .subheadline, color: isGold ? BrandUIColors.gold : BrandUIColors.textPrimary, lines: 0, alignment: .center)
+        label = UKLabel("Top \(topPercent)%", style: .subheadline, color: isGold ? BrandUIColors.gold : BrandUIColors.textPrimary, lines: 1, alignment: .center)
         label.font = font
+        // The web pill never wraps; a wrapping label first laid out narrow keeps that width
+        // and breaks "Top 10%" inside the 76 pt minimum.
+        label.setContentCompressionResistancePriority(.defaultHigh + 10, for: .horizontal)
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         layer.addSublayer(shape)
