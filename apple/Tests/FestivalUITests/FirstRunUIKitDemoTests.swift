@@ -134,6 +134,76 @@ struct FirstRunUIKitDemoTests {
         #expect(demo.accessibilityElementsHidden)
     }
 
+    @Test("Every Songs row kind publishes a pure whole-row body measurement")
+    func songsKindsMeasureWholeRowsWithoutMutatingTheDemo() {
+        let kinds: [UKFirstRunSongsPreview.Kind] = [
+            .songList, .instrumentIcons, .metadata,
+            .shop(.highlights), .shop(.new), .shop(.leaving),
+            .itemShopRows(nil), .itemShopRows(.new), .itemShopRows(.leavingTomorrow),
+        ]
+        for kind in kinds {
+            let demo = UKFirstRunSongsPreview(
+                session: sessionWithoutReads(Starts()), kind: kind
+            )
+            demo.traitOverrides.preferredContentSizeCategory =
+                .accessibilityExtraExtraExtraLarge
+            demo.frame = CGRect(x: 0, y: 0, width: 313, height: 169)
+            let frames = descendants(in: demo).map { ($0, $0.frame, $0.isHidden) }
+            let first = demo.firstRunDemoBodyHeight(width: 313)
+            let second = demo.firstRunDemoBodyHeight(width: 313)
+            #expect((first ?? 0) > 0, "\(kind.slideID) publishes a compact whole row")
+            #expect(first == second, "\(kind.slideID) is stable across repeated measurement")
+            for (view, frame, hidden) in frames {
+                #expect(view.frame == frame, "\(kind.slideID) did not move \(view)")
+                #expect(view.isHidden == hidden, "\(kind.slideID) did not change visibility")
+            }
+        }
+    }
+
+    @Test("SE landscape AX5 Songs icons resolves a split into scrollable body mode")
+    func seLandscapeAX5SongsIconsEscapesNarrowSplit() async throws {
+        let definition = try #require(
+            FirstRunCatalog.slides(for: .songs).first { $0.id == "songs-icons" }
+        )
+        let carousel = UKFirstRunCarouselViewController(
+            page: .songs, slides: [definition], session: sessionWithoutReads(Starts())
+        ) {}
+        carousel.traitOverrides.preferredContentSizeCategory =
+            .accessibilityExtraExtraExtraLarge
+        carousel.traitOverrides.horizontalSizeClass = .regular
+        carousel.traitOverrides.verticalSizeClass = .compact
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 667, height: 297))
+        window.rootViewController = carousel
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        carousel.view.layoutIfNeeded()
+        try await Task.sleep(for: .milliseconds(20))
+        carousel.view.layoutIfNeeded()
+        carousel.presentationDidFinish(animated: false)
+        carousel.view.layoutIfNeeded()
+
+        let plan = try #require(carousel.appliedPlan)
+        #expect(plan.arrangement == .stacked)
+        #expect(plan.scrollMode == .body)
+        let stage = try #require(descendants(in: carousel.view).first {
+            $0.accessibilityIdentifier == "fst.first-run.stage"
+        })
+        #expect(stage.bounds.width > 600)
+        let row = try #require(descendants(in: carousel.view).first {
+            $0.accessibilityIdentifier == "fst.first-run.demo.songs-icons.row.0"
+                && !$0.isHidden
+        })
+        let rowFrame = row.convert(row.bounds, to: stage)
+        #expect(stage.bounds.insetBy(dx: -0.5, dy: -0.5).contains(rowFrame))
+        #expect(descendants(in: carousel.view).compactMap { $0 as? UIScrollView }.contains {
+            $0.isScrollEnabled && $0.contentSize.height > $0.bounds.height
+        })
+
+        carousel.view.layoutIfNeeded()
+        let dirty = descendants(in: carousel.view).filter { $0.layer.needsLayout() }
+        #expect(dirty.isEmpty, "layout settles immediately: \(dirty.map { type(of: $0) })")
+    }
+
     @Test("AX5 body mode keeps whole Songs icon and metadata rows inside the stage")
     func songsRowsRemainWholeAtAX5BodyWidth() throws {
         for (slideID, rowID) in [

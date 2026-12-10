@@ -334,55 +334,190 @@ struct FirstRunSongInfoDemoPolicyTests {
         #expect(chart.bounds.height <= preview.bounds.height)
     }
 
-    @Test("SE landscape keeps bar selection in the split layout at default text")
+    @Test("SE landscape keeps bar selection in the split layout at default and XXXL text")
     func barSelectionFitsSELandscapeSplit() throws {
+        for category in [
+            UIContentSizeCategory.large, .extraExtraExtraLarge,
+        ] {
+            let preview = try #require(
+                UKFirstRunSongChartPreview(slideID: "songinfo-bar-select")
+            )
+            preview.traitOverrides.preferredContentSizeCategory = category
+            preview.updateTraitsIfNeeded()
+            let metrics = preview.firstRunDemoMetrics
+            let plan = FirstRunModalLayout.solve(.init(
+                width: 667, height: 297, leadingMargin: 24, trailingMargin: 24,
+                stackedNarrationHeight: 120, splitNarrationHeight: 120,
+                narrowSplitNarrationHeight: 120,
+                minimumNarrationLineHeight: 22,
+                minimumDemoHeight: Double(metrics.minimumHeight),
+                minimumDemoWidth: Double(metrics.minimumWidth),
+                preferredDemoHeight: Double(metrics.preferredHeight),
+                stackedFooterHeight: 110
+            ))
+
+            #expect(metrics.minimumHeight <= 207, "\(category): \(metrics.minimumHeight)")
+            #expect(plan.arrangement == .split, "\(category) stays split")
+            #expect(plan.scrollMode != .body, "\(category) keeps the complete split demo")
+            #expect(plan.stage.height == 207)
+            #expect(plan.stage.width == Double(metrics.minimumWidth))
+
+            preview.frame = CGRect(
+                x: plan.stage.x, y: 0,
+                width: plan.stage.width, height: plan.stage.height
+            )
+            preview.firstRunDemoAvailableSizeDidChange(.init(
+                size: preview.bounds.size, isSplit: true, reduceMotion: false
+            ))
+            preview.layoutIfNeeded()
+            for identifier in [
+                "fst.first-run.demo.songinfo-bar-select.legend",
+                "fst.first-run.demo.songinfo-bar-select.detail",
+                "fst.first-run.demo.songinfo-bar-select.chart",
+            ] {
+                let view = try #require(descendants(of: preview).first {
+                    $0.accessibilityIdentifier == identifier
+                })
+                let frame = preview.convert(view.bounds, from: view)
+                #expect(
+                    preview.bounds.insetBy(dx: -0.5, dy: -0.5).contains(frame),
+                    "\(category) contains \(identifier)"
+                )
+            }
+            let legend = try #require(descendants(of: preview).first {
+                $0.accessibilityIdentifier == "fst.first-run.demo.songinfo-bar-select.legend"
+            })
+            for label in descendants(of: legend).compactMap({ $0 as? UILabel }) {
+                let frame = legend.convert(label.bounds, from: label)
+                #expect(legend.bounds.insetBy(dx: -0.5, dy: -0.5).contains(frame))
+                #expect(label.bounds.width > 0 && label.bounds.height > 0)
+            }
+        }
+    }
+
+    @Test("AX5 narrow Song Info charts measure and draw one healthy heading plot")
+    func ax5NarrowSongInfoChartsStayReadable() throws {
+        for slideID in ["songinfo-chart", "songinfo-bar-select"] {
+            let preview = try #require(UKFirstRunSongChartPreview(slideID: slideID))
+            preview.traitOverrides.preferredContentSizeCategory =
+                .accessibilityExtraExtraExtraLarge
+            preview.updateTraitsIfNeeded()
+            let cardFrame = preview.subviews.first?.frame
+            let subviews = preview.subviews
+            let first = try #require(preview.firstRunDemoBodyHeight(width: 340))
+            let second = preview.firstRunDemoBodyHeight(width: 340)
+            #expect(first.isFinite && first > 0)
+            #expect(second == first, "body measurement is repeatable")
+            #expect(preview.subviews == subviews)
+            #expect(preview.subviews.first?.frame == cardFrame)
+
+            preview.frame = CGRect(x: 0, y: 0, width: 340, height: first)
+            preview.firstRunDemoAvailableSizeDidChange(.init(
+                size: preview.bounds.size, isSplit: false, reduceMotion: true
+            ))
+            preview.layoutIfNeeded()
+            preview.setNeedsLayout()
+            preview.layoutIfNeeded()
+
+            let layout = UKScoreHistoryChartView.demoLayout(
+                rows: FirstRunDemoPool.chartHistory(now: Date()),
+                size: preview.bounds.size, traits: preview.traitCollection,
+                includesDetail: slideID == "songinfo-bar-select"
+            )
+            #expect(layout.titles == .heading)
+            let plot = try #require(descendants(of: preview).compactMap {
+                $0 as? UKScoreHistoryPlotView
+            }.first)
+            plot.layoutIfNeeded()
+            #expect(abs(plot.axisFont.pointSize - layout.axisFont.pointSize) < 0.01)
+            #expect(plot.plotRect.width >= 96)
+            #expect(plot.plotRect.width >= plot.bounds.width * 0.45 - 0.5)
+
+            let visible = FirstRunDemoPool.chartHistory(now: Date())
+                .suffix(layout.visibleCount)
+                .map { SongScoreHistoryChartMath.dateLabel($0) }
+            let widths = visible.map {
+                UKHistoryChartViewport.labelWidth($0, font: layout.axisFont)
+            }
+            let centres = visible.indices.map {
+                plot.windowDomain.x($0, in: plot.plotRect)
+            }
+            let fitted = HistoryChartWindow.dateLabelLefts(
+                centres: centres, widths: widths, in: plot.bounds, gap: 6
+            )
+            let labels = fitted.enumerated().compactMap { index, left in
+                left.map { ($0, widths[index]) }
+            }
+            for index in labels.indices where index > 0 {
+                let previousRight = labels[index - 1].0 + labels[index - 1].1 + 6
+                #expect(previousRight <= labels[index].0 + 0.5)
+            }
+
+            let legend = try #require(descendants(of: preview).first {
+                $0.accessibilityIdentifier == "fst.first-run.demo.\(slideID).legend"
+            })
+            for label in descendants(of: legend).compactMap({ $0 as? UILabel }) {
+                let frame = legend.convert(label.bounds, from: label)
+                #expect(legend.bounds.insetBy(dx: -0.5, dy: -0.5).contains(frame))
+            }
+            for identifier in [
+                "fst.first-run.demo.\(slideID).card",
+                "fst.first-run.demo.\(slideID).legend",
+                "fst.first-run.demo.\(slideID).chart",
+            ] {
+                let view = try #require(descendants(of: preview).first {
+                    $0.accessibilityIdentifier == identifier
+                })
+                let frame = preview.convert(view.bounds, from: view)
+                #expect(preview.bounds.insetBy(dx: -0.5, dy: -0.5).contains(frame))
+            }
+        }
+    }
+
+    @Test("Folded Duo XXXL detail keeps the complete date without truncation")
+    func narrowXXXLDetailUsesCompleteMediumDate() throws {
         let preview = try #require(UKFirstRunSongChartPreview(slideID: "songinfo-bar-select"))
-        preview.traitOverrides.preferredContentSizeCategory = .large
+        preview.traitOverrides.preferredContentSizeCategory = .extraExtraExtraLarge
         preview.updateTraitsIfNeeded()
-        let metrics = preview.firstRunDemoMetrics
-        let plan = FirstRunModalLayout.solve(.init(
-            width: 667, height: 297, leadingMargin: 24, trailingMargin: 24,
-            stackedNarrationHeight: 120, splitNarrationHeight: 120,
-            narrowSplitNarrationHeight: 120,
-            minimumNarrationLineHeight: 22,
-            minimumDemoHeight: Double(metrics.minimumHeight),
-            minimumDemoWidth: Double(metrics.minimumWidth),
-            preferredDemoHeight: Double(metrics.preferredHeight),
-            stackedFooterHeight: 110
-        ))
-
-        #expect(metrics.minimumHeight <= 207)
-        #expect(plan.arrangement == .split)
-        #expect(plan.scrollMode != .body)
-        #expect(plan.stage.height == 207)
-        #expect(plan.stage.width == Double(metrics.minimumWidth))
-
-        preview.frame = CGRect(
-            x: plan.stage.x, y: 0, width: plan.stage.width, height: plan.stage.height
-        )
+        let height = try #require(preview.firstRunDemoBodyHeight(width: 340))
+        preview.frame = CGRect(x: 0, y: 0, width: 340, height: height)
         preview.firstRunDemoAvailableSizeDidChange(.init(
-            size: preview.bounds.size, isSplit: true, reduceMotion: false
+            size: preview.bounds.size, isSplit: false, reduceMotion: true
         ))
         preview.layoutIfNeeded()
-        for identifier in [
-            "fst.first-run.demo.songinfo-bar-select.legend",
-            "fst.first-run.demo.songinfo-bar-select.detail",
-            "fst.first-run.demo.songinfo-bar-select.chart",
-        ] {
-            let view = try #require(descendants(of: preview).first {
-                $0.accessibilityIdentifier == identifier
-            })
-            let frame = preview.convert(view.bounds, from: view)
-            #expect(preview.bounds.insetBy(dx: -0.5, dy: -0.5).contains(frame))
-        }
-        let legend = try #require(descendants(of: preview).first {
-            $0.accessibilityIdentifier == "fst.first-run.demo.songinfo-bar-select.legend"
+        preview.setNeedsLayout()
+        preview.layoutIfNeeded()
+
+        let row = try #require(descendants(of: preview).compactMap {
+            $0 as? UKScoreHistoryRowView
+        }.first)
+        let entries = FirstRunDemoPool.chartHistory(now: Date())
+        let selected = try #require(entries.last)
+        let mediumDate = try #require(selected.displayDate).formatted(
+            .dateTime.month(.abbreviated).day().year()
+        )
+        let chartDate = SongScoreHistoryChartMath.dateLabel(selected)
+        let date = try #require(descendants(of: row).compactMap { $0 as? UILabel }.first {
+            $0.text == mediumDate || $0.text == chartDate
         })
-        for label in descendants(of: legend).compactMap({ $0 as? UILabel }) {
-            let frame = legend.convert(label.bounds, from: label)
-            #expect(legend.bounds.insetBy(dx: -0.5, dy: -0.5).contains(frame))
-            #expect(label.bounds.width > 0 && label.bounds.height > 0)
-        }
+        #expect(!(date.text?.contains("…") ?? false))
+        if row.demoUsesReflow { #expect(date.numberOfLines == 0) }
+        let needed = date.sizeThatFits(
+            CGSize(
+                width: CGFloat.greatestFiniteMagnitude,
+                height: CGFloat.greatestFiniteMagnitude
+            )
+        )
+        #expect(date.bounds.width + 0.5 >= needed.width)
+
+        let reflow = UKScoreHistoryRowView.demoDatePresentation(
+            entries: entries, width: 252, scoreTemplate: nil,
+            traits: preview.traitCollection
+        )
+        #expect(reflow.reflows)
+        #expect(reflow.dateStyle == .medium)
+        let rowFrame = row.convert(row.bounds, to: preview)
+        #expect(preview.bounds.insetBy(dx: -0.5, dy: -0.5).contains(rowFrame))
     }
 
     @Test("AX5 bar selection keeps every legend label whole in the body scroll")

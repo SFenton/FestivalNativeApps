@@ -47,6 +47,9 @@ final class UKScoreHistoryPlotView: UKHistoryChartViewport {
     var onPage: ((Int) -> Void)?
     private var heightConstraint: NSLayoutConstraint?
     private let accuracyCeiling = UILabel()
+    private var demoAxisFont: UIFont?
+
+    override var axisFont: UIFont { demoAxisFont ?? super.axisFont }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -248,6 +251,8 @@ final class UKScoreHistoryPlotView: UKHistoryChartViewport {
 
     /// Applies a measured demo plot shape while preserving the live defaults.
     func applyDemo(_ layout: UKScoreHistoryChartView.DemoLayout) {
+        demoAxisFont = layout.axisFont
+        accuracyCeiling.font = axisFont
         heightConstraint?.constant = layout.plotHeight
         showsGridlines = false
         selectionStyle = layout.selectionStyle
@@ -293,12 +298,13 @@ final class UKScoreHistoryChartView: UIView {
         let legendHeight: CGFloat
         let detailHeight: CGFloat
         let minimumHeight: CGFloat
+        let axisFont: UIFont
 
         init(
             plotHeight: CGFloat, visibleCount: Int, titles: Titles,
             tickLevel: TickLevel, selectionStyle: SelectionStyle,
             legendHeight: CGFloat = 0, detailHeight: CGFloat = 0,
-            minimumHeight: CGFloat = 0
+            minimumHeight: CGFloat = 0, axisFont: UIFont
         ) {
             self.plotHeight = plotHeight
             self.visibleCount = max(1, visibleCount)
@@ -308,6 +314,7 @@ final class UKScoreHistoryChartView: UIView {
             self.legendHeight = max(0, legendHeight)
             self.detailHeight = max(0, detailHeight)
             self.minimumHeight = max(0, minimumHeight)
+            self.axisFont = axisFont
         }
     }
 
@@ -321,6 +328,7 @@ final class UKScoreHistoryChartView: UIView {
     private let instrument: Instrument
     private let reservesPager: Bool
     private let currentSeason: Int?
+    private let chartWidth: CGFloat
     private let plot = UKScoreHistoryPlotView()
     private let stack = UIStackView()
     private let detailHolder = UIView()
@@ -353,6 +361,7 @@ final class UKScoreHistoryChartView: UIView {
         self.instrument = instrument
         self.reservesPager = reservesPager
         self.currentSeason = currentSeason
+        self.chartWidth = chartWidth
         self.configuration = configuration
         points = rows.enumerated().map { index, entry in
             .init(
@@ -444,18 +453,14 @@ final class UKScoreHistoryChartView: UIView {
         rows: [ScoreHistoryEntry], size: CGSize, traits: UITraitCollection,
         includesDetail: Bool = false
     ) -> DemoLayout {
-        let axisFont = UKHistoryChartViewport.axisFont(for: traits)
+        let chartWidth = max(0, size.width - 28)
+        let axisFont = demoAxisFont(chartWidth: chartWidth, traits: traits)
         let dates = rows.map { SongScoreHistoryChartMath.dateLabel($0) }
         let widestDate = dates.map {
             UKHistoryChartViewport.labelWidth($0, font: axisFont)
         }.max() ?? 0
         let minimumSlot = max(RankHistoryPaging.minBarWidth, widestDate + 6)
-        let axisGutter = ceil(("400k" as NSString).size(
-            withAttributes: [.font: axisFont]
-        ).width) + 4 + ceil(("100%" as NSString).size(
-            withAttributes: [.font: axisFont]
-        ).width) + 4
-        let chartWidth = max(0, size.width - 28)
+        let axisGutter = demoAxisGutter(font: axisFont)
         let rotatedWidth = chartWidth - axisGutter
             - 2 * (UKRotatedAxisTitle.width(for: traits) + 2)
         let headingWidth = chartWidth - axisGutter
@@ -464,7 +469,10 @@ final class UKScoreHistoryChartView: UIView {
         }
         let rotatedCount = count(rotatedWidth)
         let headingCount = count(headingWidth)
-        let titles: DemoLayout.Titles = rotatedCount >= headingCount ? .rotated : .heading
+        let minimumRotatedPlot = max(96, minimumSlot, chartWidth * 0.45)
+        let canRotate = !traits.preferredContentSizeCategory.isAccessibilityCategory
+            && rotatedWidth >= minimumRotatedPlot
+        let titles: DemoLayout.Titles = canRotate ? .rotated : .heading
         let visibleCount = max(1, min(rows.count, titles == .rotated ? rotatedCount : headingCount))
         let headingHeight = titles == .heading
             ? ceil(UIFont.preferredFont(forTextStyle: .caption1, compatibleWith: traits).lineHeight + 4)
@@ -483,15 +491,22 @@ final class UKScoreHistoryChartView: UIView {
         )
         let legendHeight = UKSelfSizing.fittingHeight(of: legend, width: chartWidth)
         let detailHeight = includesDetail
-            ? sample.map {
-                UKSelfSizing.fittingHeight(
-                    of: UKScoreHistoryRowView(
-                        entry: $0, isBest: false, seasonColumn: false, currentSeason: nil,
-                        grouped: false, scoreTemplate: nil, traits: traits
-                    ),
-                    width: chartWidth
+            ? {
+                let presentation = UKScoreHistoryRowView.demoDatePresentation(
+                    entries: sample, width: chartWidth, scoreTemplate: nil, traits: traits
                 )
-            }.max() ?? 0
+                return sample.map {
+                    UKSelfSizing.fittingHeight(
+                        of: UKScoreHistoryRowView(
+                            entry: $0, isBest: false, seasonColumn: false, currentSeason: nil,
+                            grouped: false, scoreTemplate: nil,
+                            dateStyle: presentation.dateStyle,
+                            reflows: presentation.reflows, traits: traits
+                        ),
+                        width: chartWidth
+                    )
+                }.max() ?? 0
+            }()
             : 0
         let minimumPlotHeight = axisFont.lineHeight * 2 + 12 + 18
         let headingChrome = titles == .heading ? headingHeight + 10 : 0
@@ -510,8 +525,32 @@ final class UKScoreHistoryChartView: UIView {
             plotHeight: plotHeight, visibleCount: visibleCount, titles: titles,
             tickLevel: tickLevel, selectionStyle: includesDetail ? .stroke : .dim,
             legendHeight: legendHeight, detailHeight: detailHeight,
-            minimumHeight: chrome + minimumPlotHeight
+            minimumHeight: chrome + minimumPlotHeight, axisFont: axisFont
         )
+    }
+
+    private static func demoAxisGutter(font: UIFont) -> CGFloat {
+        ceil(("400k" as NSString).size(withAttributes: [.font: font]).width)
+            + 4
+            + ceil(("100%" as NSString).size(withAttributes: [.font: font]).width)
+            + 4
+    }
+
+    private static func demoAxisFont(
+        chartWidth: CGFloat, traits: UITraitCollection
+    ) -> UIFont {
+        let preferred = UKHistoryChartViewport.axisFont(for: traits)
+        let standard = UKHistoryChartViewport.axisFont(
+            for: UITraitCollection(preferredContentSizeCategory: .large)
+        )
+        let healthyPlot = max(96, chartWidth * 0.45)
+        let maximumGutter = max(0, chartWidth - healthyPlot)
+        var pointSize = preferred.pointSize
+        while pointSize > standard.pointSize,
+              demoAxisGutter(font: preferred.withSize(pointSize)) > maximumGutter {
+            pointSize = max(standard.pointSize, pointSize - 1)
+        }
+        return preferred.withSize(pointSize)
     }
 
     private func applyWindow(animated: Bool = false) {
@@ -556,9 +595,14 @@ final class UKScoreHistoryChartView: UIView {
         selectedIndex = index
         plot.selectedIndex = layout.selectionStyle == .stroke ? index : nil
         detailHolder.subviews.forEach { $0.removeFromSuperview() }
+        let presentation = UKScoreHistoryRowView.demoDatePresentation(
+            entries: rows, width: chartWidth, scoreTemplate: nil, traits: traitCollection
+        )
         let row = UKScoreHistoryRowView(
             entry: rows[index], isBest: false, seasonColumn: false,
-            currentSeason: currentSeason, grouped: false, scoreTemplate: nil
+            currentSeason: currentSeason, grouped: false, scoreTemplate: nil,
+            dateStyle: presentation.dateStyle, reflows: presentation.reflows,
+            traits: traitCollection
         )
         row.accessibilityIdentifier = "fst.first-run.demo.songinfo-bar-select.detail"
         row.translatesAutoresizingMaskIntoConstraints = false
@@ -726,15 +770,19 @@ final class UKScoreHistoryChartView: UIView {
             holder = UIView()
             holder.addSubview(row)
             var constraints = [
-                row.centerXAnchor.constraint(equalTo: holder.centerXAnchor),
                 row.topAnchor.constraint(equalTo: holder.topAnchor),
                 row.bottomAnchor.constraint(equalTo: holder.bottomAnchor),
-                row.leadingAnchor.constraint(greaterThanOrEqualTo: holder.leadingAnchor),
             ]
             if isDemo {
-                constraints.append(
-                    row.trailingAnchor.constraint(lessThanOrEqualTo: holder.trailingAnchor)
-                )
+                constraints += [
+                    row.leadingAnchor.constraint(equalTo: holder.leadingAnchor),
+                    row.trailingAnchor.constraint(equalTo: holder.trailingAnchor),
+                ]
+            } else {
+                constraints += [
+                    row.centerXAnchor.constraint(equalTo: holder.centerXAnchor),
+                    row.leadingAnchor.constraint(greaterThanOrEqualTo: holder.leadingAnchor),
+                ]
             }
             NSLayoutConstraint.activate(constraints)
             // Static text, not a control (the audit judged it an 18 pt interactive element otherwise).

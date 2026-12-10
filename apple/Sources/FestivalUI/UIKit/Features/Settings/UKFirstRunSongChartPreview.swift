@@ -92,6 +92,16 @@ final class UKFirstRunSongChartPreview: UIView, UKFirstRunDemoHosting {
         )
     }
 
+    func firstRunDemoBodyHeight(width: CGFloat) -> CGFloat? {
+        guard width > 0 else { return nil }
+        let layout = UKScoreHistoryChartView.demoLayout(
+            rows: FirstRunDemoPool.chartHistory(now: presentationDate),
+            size: CGSize(width: width, height: 0), traits: traitCollection,
+            includesDetail: showsSelection
+        )
+        return ceil(layout.minimumHeight)
+    }
+
     var firstRunDemoEntranceItems: [(view: UIView, delay: TimeInterval)] {
         var items: [(view: UIView, delay: TimeInterval)] = [(card, 0)]
         if let chart { items.append((chart, 0)) }
@@ -150,7 +160,8 @@ final class UKFirstRunSongChartPreview: UIView, UKFirstRunDemoHosting {
             configuration: .demo(.init(
                 plotHeight: layout.plotHeight, visibleCount: visibleEntries.count,
                 titles: layout.titles, tickLevel: layout.tickLevel,
-                selectionStyle: showsSelection ? .stroke : .dim
+                selectionStyle: showsSelection ? .stroke : .dim,
+                axisFont: layout.axisFont
             )),
             traits: traitCollection
         )

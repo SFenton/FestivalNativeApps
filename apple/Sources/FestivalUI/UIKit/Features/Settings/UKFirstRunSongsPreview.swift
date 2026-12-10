@@ -244,7 +244,7 @@ final class UKFirstRunSongsPreview: UIView, UKFirstRunDemoHosting {
 
     func firstRunDemoBodyHeight(width: CGFloat) -> CGFloat? {
         if let suggestions { return suggestions.firstRunDemoBodyHeight(width: width) }
-        guard width > 0, kind == .instrumentIcons || kind == .metadata else { return nil }
+        guard width > 0 else { return nil }
         let contentWidth = max(0, width - 2 * Self.ringClearance)
         guard let song = fittingSongs().first else { return nil }
         let row = measuredHeight(for: song, width: contentWidth)

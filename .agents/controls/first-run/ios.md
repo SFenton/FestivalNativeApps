@@ -75,13 +75,19 @@
   ([HIG Charts](https://developer.apple.com/design/human-interface-guidelines/charts):
   "Hide visible axis and tick text labels from assistive technologies").
   The demo reserves the legend's fitted wrapped height and the tallest visible
-  production detail row, not fixed estimates. The selection lesson declares an
-  honest 360 pt split minimum so the canonical chart uses its compact title
-  chrome; its legend keeps the three full labels with a 4 pt row gap at standard
-  text and stacks the accuracy items at accessibility sizes. The chart receives
-  its host traits during construction, so an AX5 body-scroll layout cannot first
-  measure the standard-text legend. The complete date, score and badge remain in
-  the production row.
+  production detail row, not fixed estimates. The demo's tick font grows with
+  Dynamic Type only while it leaves at least 45% of the chart, or 96 pt, for the
+  plot; measurement and Core Graphics drawing use the same resolved font. Tight
+  and accessibility layouts use the heading titles instead of spending two
+  columns on rotated axis titles. The demo legend pins every wrapped label inside
+  its fitted width. The selection lesson declares an honest 360 pt split minimum
+  so the canonical chart uses its compact title chrome; its legend keeps the
+  three full labels with a 4 pt row gap at standard text and stacks the accuracy
+  items at accessibility sizes. The chart receives its host traits during
+  construction, so an AX5 body-scroll layout cannot first measure the
+  standard-text legend. The complete date, score and badge remain in the
+  production row; a date that cannot fit one line chooses the compact chart date
+  or explicitly reflows the full medium date.
   Reflow preserves a still-visible selection, otherwise it selects the newest
   visible score; inactive and opaque pauses retain the remaining ticker deadline
   (PR #897; [HIG Typography](https://developer.apple.com/design/human-interface-guidelines/typography)).
@@ -267,11 +273,13 @@
   pixel-rounded stages. When the measured ladder reaches combined body scrolling,
   `UKFirstRunDemoHosting.firstRunDemoBodyHeight(width:)` may raise the stage above
   its standard metrics to the height of the demo's smallest whole compact sample
-  at the actual width and live traits. A stacked narration-scroll plan also uses
-  that compact measurement when it has entered the overflow ladder; a stacked
-  plan stays unchanged when its published stage already fits the sample, and
-  split plans never read the hook. This keeps canonical rows,
-  menus, headings and CTAs at 1× instead of cropping a fixed-size stage
+  at the actual width and live traits. The modal runs that pure measurement after
+  either a split or stacked candidate. A split whose measured sample does not fit
+  re-solves to stacked body overflow rather than mounting a blank or clipped
+  column; a plan whose published stage fits the sample stays unchanged. Body-height
+  measurement must use detached views and never mutate mounted hierarchy, frames
+  or layout. This keeps canonical rows, menus, headings and CTAs at 1× instead of
+  cropping a fixed-size stage
   ([HIG Layout](https://developer.apple.com/design/human-interface-guidelines/layout);
   [HIG Typography](https://developer.apple.com/design/human-interface-guidelines/typography)
   says to let content reflow as text grows). Geometry-only re-applies keep demo

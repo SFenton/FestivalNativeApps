@@ -130,15 +130,10 @@ final class UKFirstRunSongScoresPreview: UIView, UKFirstRunDemoHosting {
 
     func firstRunDemoBodyHeight(width: CGFloat) -> CGFloat? {
         guard width > 0 else { return nil }
-        refitRows(at: width)
-        let previousCount = visibleRows
-        let headingHeight = heading.map {
-            UKSelfSizing.fittingHeight(of: $0, width: width)
-        } ?? 0
-        let headingGap: CGFloat = heading == nil ? 0 : 8
-        card.setVisibleRowCount(1)
-        let measured = ceil(headingHeight + headingGap + card.fittedHeight(at: width))
-        card.setVisibleRowCount(previousCount)
+        let measured = Self.measuredCompactHeight(
+            mode: mode, scoreHistoryEntries: scoreHistoryEntries,
+            topScoreEntries: topScoreEntries, width: width, traits: traitCollection
+        )
         return max(measured, measuredBodyHeight ?? 0)
     }
 
@@ -244,31 +239,16 @@ final class UKFirstRunSongScoresPreview: UIView, UKFirstRunDemoHosting {
         switch mode {
         case .scoreHistory:
             let columns = LeaderboardRowColumns.scoreHistory(scoreHistoryEntries.map(\.newScore))
-            let mediumWidth = UKScoreHistoryRowView.oneLineWidth(
-                entries: scoreHistoryEntries, scoreTemplate: columns.scoreLabel,
-                dateStyle: .medium, traits: traits
+            let presentation = UKScoreHistoryRowView.demoDatePresentation(
+                entries: scoreHistoryEntries, width: width,
+                scoreTemplate: columns.scoreLabel, traits: traits
             )
-            let chartWidth = UKScoreHistoryRowView.oneLineWidth(
-                entries: scoreHistoryEntries, scoreTemplate: columns.scoreLabel,
-                dateStyle: .chart, traits: traits
-            )
-            let dateStyle: UKScoreHistoryRowView.DateStyle
-            let reflows: Bool
-            if UKFont.isAccessibilitySize(traits) || mediumWidth <= width {
-                dateStyle = .medium
-                reflows = false
-            } else if chartWidth <= width {
-                dateStyle = .chart
-                reflows = false
-            } else {
-                dateStyle = .medium
-                reflows = true
-            }
             return scoreHistoryEntries.enumerated().map { index, entry in
                 let row = UKScoreHistoryRowView(
                     entry: entry, isBest: false, seasonColumn: false, currentSeason: nil,
-                    grouped: true, scoreTemplate: columns.scoreLabel, dateStyle: dateStyle,
-                    reflows: reflows, traits: traits
+                    grouped: true, scoreTemplate: columns.scoreLabel,
+                    dateStyle: presentation.dateStyle, reflows: presentation.reflows,
+                    traits: traits
                 )
                 row.traitOverrides.preferredContentSizeCategory =
                     traits.preferredContentSizeCategory
@@ -326,6 +306,21 @@ final class UKFirstRunSongScoresPreview: UIView, UKFirstRunDemoHosting {
         )
         let topScoreEntries = topScores()
         let width: CGFloat = mode == .scoreHistory ? 320 : 260
+        return FirstRunDemoMetrics(
+            minimumHeight: measuredCompactHeight(
+                mode: mode, scoreHistoryEntries: scoreHistoryEntries,
+                topScoreEntries: topScoreEntries, width: width, traits: traits
+            ),
+            minimumWidth: width,
+            preferredHeight: mode == .scoreHistory ? 300 : 319,
+            fit: .reflow
+        )
+    }
+
+    private static func measuredCompactHeight(
+        mode: Mode, scoreHistoryEntries: [ScoreHistoryEntry],
+        topScoreEntries: [LeaderboardEntry], width: CGFloat, traits: UITraitCollection
+    ) -> CGFloat {
         var minimumHeight: CGFloat = mode == .scoreHistory ? 116 : 172
         traits.performAsCurrent {
             let samples = rows(
@@ -369,12 +364,7 @@ final class UKFirstRunSongScoresPreview: UIView, UKFirstRunDemoHosting {
                 headingHeight + headingGap + card.fittedHeight(at: width)
             )
         }
-        return FirstRunDemoMetrics(
-            minimumHeight: minimumHeight,
-            minimumWidth: width,
-            preferredHeight: mode == .scoreHistory ? 300 : 319,
-            fit: .reflow
-        )
+        return minimumHeight
     }
 
     private static func topScores() -> [LeaderboardEntry] {

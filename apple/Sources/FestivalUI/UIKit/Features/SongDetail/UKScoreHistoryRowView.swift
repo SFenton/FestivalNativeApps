@@ -19,6 +19,12 @@ final class UKScoreHistoryRowView: UIView {
         case chart
     }
 
+    /// The width-aware date treatment for a first-run detail row.
+    struct DemoDatePresentation: Equatable {
+        let dateStyle: DateStyle
+        let reflows: Bool
+    }
+
     private enum SeasonShape: Equatable {
         case none, pill, emptySlot
     }
@@ -120,6 +126,9 @@ final class UKScoreHistoryRowView: UIView {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    /// Whether the row uses its explicit complete-content reflow shape.
+    var demoUsesReflow: Bool { shape?.reflows == true }
 
     private struct Model {
         var entry: ScoreHistoryEntry
@@ -389,6 +398,33 @@ final class UKScoreHistoryRowView: UIView {
         score.updateTraitsIfNeeded()
         measured = ceil(28 + 30 + dateWidth + score.intrinsicContentSize.width + 76)
         return measured
+    }
+
+    /// Resolves the first-run detail row's date without allowing an ellipsis or font shrink.
+    static func demoDatePresentation(
+        entries: [ScoreHistoryEntry], width: CGFloat, scoreTemplate: String?,
+        traits: UITraitCollection
+    ) -> DemoDatePresentation {
+        guard !entries.isEmpty else {
+            return DemoDatePresentation(dateStyle: .medium, reflows: false)
+        }
+        if UKFont.isAccessibilitySize(traits) {
+            return DemoDatePresentation(dateStyle: .medium, reflows: false)
+        }
+        let widestScore = scoreTemplate
+            ?? LeaderboardRowColumns.scoreHistory(entries.map(\.newScore)).scoreLabel
+        let mediumWidth = oneLineWidth(
+            entries: entries, scoreTemplate: widestScore, dateStyle: .medium, traits: traits
+        )
+        if mediumWidth <= width {
+            return DemoDatePresentation(dateStyle: .medium, reflows: false)
+        }
+        let chartWidth = oneLineWidth(
+            entries: entries, scoreTemplate: widestScore, dateStyle: .chart, traits: traits
+        )
+        return chartWidth <= width
+            ? DemoDatePresentation(dateStyle: .chart, reflows: false)
+            : DemoDatePresentation(dateStyle: .medium, reflows: true)
     }
 }
 #endif

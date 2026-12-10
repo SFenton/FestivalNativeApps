@@ -26,6 +26,7 @@ final class UKFirstRunCarouselViewController: UIViewController, UIGestureRecogni
     private var accessibilityObserver: UKAccessibilityObserver?
     private var lastLayout = ""
     private(set) var viewing: FirstRunViewing
+    private(set) var appliedPlan: FirstRunModalLayout?
 
     /// Called after a measured layout change so the presentation can update detents.
     var geometryDidChange: (() -> Void)?
@@ -247,8 +248,7 @@ final class UKFirstRunCarouselViewController: UIViewController, UIGestureRecogni
             singleSlide: slides.count == 1
         )
         var plan = FirstRunModalLayout.solve(layoutInput)
-        if plan.arrangement == .stacked,
-           let measured = activeSlide?.demoBodyHeight(width: CGFloat(plan.stage.width)),
+        if let measured = activeSlide?.demoBodyHeight(width: CGFloat(plan.stage.width)),
            measured > metrics.minimumHeight,
            measured > CGFloat(plan.stage.height) {
             plan = FirstRunModalLayout.solve(.init(
@@ -269,6 +269,7 @@ final class UKFirstRunCarouselViewController: UIViewController, UIGestureRecogni
                 singleSlide: layoutInput.singleSlide
             ))
         }
+        appliedPlan = plan
         activeSlide?.frame = body.bounds
         activeSlide?.apply(plan)
         layoutFooter(plan)
