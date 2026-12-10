@@ -70,6 +70,35 @@ import Testing
     #expect(FirstRunAutoScroll.edges(offset: 0, maxOffset: 0) == Edges(top: false, bottom: false))
 }
 
+/// Display time is time-based at both 60 and 120 Hz, including a late first frame.
+@Test func autoScrollAdvancesFromRawDisplayTime() {
+    let sixtyHz = FirstRunAutoScroll.advance(
+        offset: 12, dt: 1.0 / 60, maxOffset: 300
+    )
+    let oneTwentyHz = FirstRunAutoScroll.advance(
+        offset: 12, dt: 1.0 / 120, maxOffset: 300
+    )
+    let lateFrame = FirstRunAutoScroll.advance(offset: 12, dt: 0.25, maxOffset: 300)
+    #expect(abs(sixtyHz - 12.5) < 0.000_1)
+    #expect(abs(oneTwentyHz - 12.25) < 0.000_1)
+    #expect(abs(lateFrame - 19.5) < 0.000_1)
+}
+
+/// A measured track becomes eligible to glide without waiting for another activation.
+@Test func autoScrollPlaybackBecomesEligibleAfterOverflow() {
+    let base = InfiniteScrollPlayback(
+        isActiveSlide: true, reduceMotion: false, stillBackground: false,
+        opaqueCard: false, sceneActive: true, lowData: false, maxOffset: 0
+    )
+    let measured = InfiniteScrollPlayback(
+        isActiveSlide: base.isActiveSlide, reduceMotion: base.reduceMotion,
+        stillBackground: base.stillBackground, opaqueCard: base.opaqueCard,
+        sceneActive: base.sceneActive, lowData: base.lowData, maxOffset: 240
+    )
+    #expect(!base.glides)
+    #expect(measured.glides)
+}
+
 // MARK: - Demo models
 
 /// Demo score rows and percentile bands can be built in code for the real page views.

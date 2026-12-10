@@ -195,7 +195,9 @@ final class UKFirstRunSongsPreview: UIView, UKFirstRunDemoHosting {
                 guard let scene = note.object as? UIScene else { return }
                 MainActor.assumeIsolated {
                     guard self?.window?.windowScene === scene else { return }
-                    self?.refreshPlayback()
+                    self?.refreshPlayback(
+                        sceneActive: name == UIScene.didActivateNotification
+                    )
                 }
             }
         }
@@ -248,8 +250,8 @@ final class UKFirstRunSongsPreview: UIView, UKFirstRunDemoHosting {
                 slot.card.transform = .identity
             }
         }
-        refreshPlayback()
         suggestions?.firstRunDemoSetActive(active, animated: animated)
+        refreshPlayback()
     }
 
     var firstRunDemoEntranceItems: [(view: UIView, delay: TimeInterval)] {
@@ -570,7 +572,13 @@ final class UKFirstRunSongsPreview: UIView, UKFirstRunDemoHosting {
                 slot.row.isHidden = true
                 slot.skeleton.isHidden = false
                 let placeholder = FirstRunDemoSongs.placeholders(count: 1).first
-                if let placeholder {
+                let width = max(0, stage.size.width - 2 * Self.ringClearance)
+                if kind == .instrumentIcons, let placeholder,
+                   case let .instrumentIcons(badges) = example(for: placeholder) {
+                    slot.skeleton.setChips(badges, traits: traitCollection)
+                    slot.height = measuredHeight(for: placeholder, width: width)
+                } else if let placeholder {
+                    slot.skeleton.setChips([], traits: traitCollection)
                     slot.height = measuredHeight(
                         for: placeholder,
                         width: max(0, stage.size.width - 2 * Self.ringClearance)
@@ -656,11 +664,12 @@ final class UKFirstRunSongsPreview: UIView, UKFirstRunDemoHosting {
 
     // MARK: Playback
 
-    private func refreshPlayback() {
+    private func refreshPlayback(sceneActive: Bool? = nil) {
         caption.textColor = UKAccessibility.cardIsOpaque
             ? BrandUIColors.textSecondary : BrandUIColors.textMuted
         let visible = isActive
-            && window?.windowScene?.activationState == .foregroundActive
+            && (sceneActive
+                ?? (window?.windowScene?.activationState == .foregroundActive))
         let constrained = ArtworkNetworkStatus.shared.isConstrained
         let nextArtwork = visible && !constrained && !UKAccessibility.cardIsOpaque
         if mayLoadArtwork != nextArtwork {

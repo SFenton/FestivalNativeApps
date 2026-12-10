@@ -73,6 +73,8 @@ final class UKFirstRunSuggestionsPreview: UIView, UKFirstRunDemoHosting {
     private var lastEdges: FirstRunAutoScroll.Edges?
     private var hardEdge = false
     private var pendingAnchor: TrackAnchor?
+    private var scrollEnabled = false
+    private var holdsScrollAtTop = false
     private var heldAtTop = false
 
     /// Creates a measured Suggestions demo over the session-published song pool.
@@ -205,6 +207,7 @@ final class UKFirstRunSuggestionsPreview: UIView, UKFirstRunDemoHosting {
         restoreAnchorIfNeeded()
         cards.forEach { $0.beginDeferredArtwork() }
         updateScroll(refreshingMask: true)
+        refreshScrollLink()
     }
 
     // MARK: - Data and cards
@@ -362,13 +365,17 @@ final class UKFirstRunSuggestionsPreview: UIView, UKFirstRunDemoHosting {
     ) {
         self.hardEdge = hardEdge
         if mode == .scrolling {
+            scrollEnabled = enabled
+            holdsScrollAtTop = holdsAtTop
             updateScroll(refreshingMask: true)
+            refreshScrollLink()
+            return
         }
         switch mode {
         case .category:
             refreshCategoryRotation(enabled: enabled, settleAtStart: settleAtStart)
         case .scrolling:
-            refreshScrollLink(enabled: enabled, holdsAtTop: holdsAtTop)
+            break
         }
     }
 
@@ -479,8 +486,8 @@ final class UKFirstRunSuggestionsPreview: UIView, UKFirstRunDemoHosting {
         max(0, track.bounds.height - clip.bounds.height)
     }
 
-    private func refreshScrollLink(enabled: Bool, holdsAtTop: Bool) {
-        if holdsAtTop {
+    private func refreshScrollLink() {
+        if holdsScrollAtTop {
             stopDisplayLink(preserveOffset: false)
             scrollOffset = 0
             glideHasStarted = false
@@ -488,13 +495,19 @@ final class UKFirstRunSuggestionsPreview: UIView, UKFirstRunDemoHosting {
             updateScroll(refreshingMask: true)
             return
         }
-        if enabled, maxScrollOffset > 0 {
+        if scrollEnabled, maxScrollOffset > 0 {
             heldAtTop = false
             guard displayLink == nil else { return }
             lastDisplayTimestamp = nil
             glideStartsAt = CACurrentMediaTime() + (glideHasStarted ? 0 : FirstRunAutoScroll.startDelay)
             let link = CADisplayLink(target: displayTarget, selector: #selector(UKFirstRunSuggestionsDisplayTarget.tick(_:)))
-            link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
+            let maximum = Float(
+                window?.screen.maximumFramesPerSecond
+                    ?? UIScreen.main.maximumFramesPerSecond
+            )
+            link.preferredFrameRateRange = CAFrameRateRange(
+                minimum: 30, maximum: maximum, preferred: maximum
+            )
             link.add(to: .main, forMode: .common)
             displayLink = link
         } else {

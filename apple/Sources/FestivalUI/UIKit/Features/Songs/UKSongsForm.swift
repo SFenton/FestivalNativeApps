@@ -341,8 +341,11 @@ final class UKToggleRow: UIView, UIGestureRecognizerDelegate {
         row.alignment = .center
         row.translatesAutoresizingMaskIntoConstraints = false
         addSubview(row)
+        // The native switch's frame overhangs its alignment rect; lesson rows have no card padding to absorb it.
+        let trailing: CGFloat = metrics == .lesson ? max(0, toggle.alignmentRectInsets.right) : 0
         NSLayoutConstraint.activate([
-            row.leadingAnchor.constraint(equalTo: leadingAnchor), row.trailingAnchor.constraint(equalTo: trailingAnchor),
+            row.leadingAnchor.constraint(equalTo: leadingAnchor),
+            row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -trailing),
             row.topAnchor.constraint(equalTo: topAnchor, constant: verticalInset),
             row.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -verticalInset),
         ])

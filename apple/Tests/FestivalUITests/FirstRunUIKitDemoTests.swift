@@ -57,6 +57,30 @@ struct FirstRunUIKitDemoTests {
         #expect(starts.value == 0)
     }
 
+    @Test("Icons placeholders show status chips inside the measured card", arguments: [
+        CGFloat(323), 520,
+    ])
+    func iconsPlaceholderShowsChips(width: CGFloat) throws {
+        let demo = UKFirstRunSongsPreview(
+            session: sessionWithoutReads(Starts()), kind: .instrumentIcons
+        )
+        demo.frame = CGRect(x: 0, y: 0, width: width, height: 320)
+        demo.firstRunDemoAvailableSizeDidChange(
+            .init(size: demo.bounds.size, isSplit: true, reduceMotion: true)
+        )
+        demo.layoutIfNeeded()
+        let skeleton = try identified(
+            "fst.first-run.demo.songs-icons.skeleton.0", in: demo
+        )
+        #expect(!skeleton.isHidden)
+        skeleton.layoutIfNeeded()
+        let chips = try #require(
+            descendants(in: skeleton).first { $0 is UKSongStatusChipsView }
+        )
+        #expect(chips.bounds.height > 0)
+        #expect(skeleton.bounds.insetBy(dx: -0.5, dy: -0.5).contains(chips.frame))
+    }
+
     @Test("Songs row demos publish measured reflow metrics and sibling IDs")
     func rowFamilyUsesStageContract() throws {
         let starts = Starts()
@@ -100,6 +124,64 @@ struct FirstRunUIKitDemoTests {
         #expect(demo.firstRunDemoMetrics.interactive)
         #expect(demo.firstRunDemoMetrics.minimumWidth == 220)
         #expect(starts.value == 0)
+    }
+
+    @Test("Sort lesson lays out and reads visible modes in catalogue order", arguments: [
+        CGSize(width: 323, height: 260), CGSize(width: 472, height: 330),
+    ])
+    func sortLessonKeepsModeOrder(size: CGSize) throws {
+        let demo = UKFirstRunSortDemo(session: sessionWithoutReads(Starts()))
+        demo.frame = CGRect(origin: .zero, size: size)
+        demo.firstRunDemoAvailableSizeDidChange(
+            .init(size: size, isSplit: true, reduceMotion: true)
+        )
+        demo.layoutIfNeeded()
+        let rows = ["title", "artist", "year"].compactMap { mode in
+            descendants(in: demo).first {
+                $0.accessibilityIdentifier == "fst.first-run.demo.songs-sort.mode.\(mode)"
+                    && $0.superview != nil && !$0.isHidden
+            }
+        }
+        try #require(rows.count >= 2)
+        let tops = rows.map { $0.convert($0.bounds, to: demo).minY }
+        #expect(tops == tops.sorted())
+        let group = try #require(rows.first?.superview)
+        let order = (group.accessibilityElements ?? []).compactMap {
+            ($0 as? UIView)?.accessibilityIdentifier
+        }.filter { $0.contains(".mode.") && !$0.hasSuffix(".heading") }
+        #expect(order == rows.compactMap(\.accessibilityIdentifier))
+    }
+
+    @Test("Filter lesson rows keep their switches and insets inside the stage", arguments: [
+        CGSize(width: 323, height: 300), CGSize(width: 360, height: 420),
+    ])
+    func filterLessonRowsFitStage(size: CGSize) throws {
+        let demo = UKFirstRunInstrumentFilterDemo(instruments: [.lead, .bass])
+        demo.frame = CGRect(origin: .zero, size: size)
+        demo.firstRunDemoAvailableSizeDidChange(
+            .init(size: size, isSplit: true, reduceMotion: true)
+        )
+        demo.layoutIfNeeded()
+        let switches = descendants(in: demo).compactMap { $0 as? UKRowSwitch }
+            .filter { $0.row?.isHidden == false }
+        try #require(!switches.isEmpty)
+        var previousBottom = -CGFloat.infinity
+        for item in switches {
+            let row = try #require(item.row)
+            row.layoutIfNeeded()
+            let rowFrame = row.convert(row.bounds, to: demo)
+            let switchFrame = item.convert(item.bounds, to: demo)
+            #expect(demo.bounds.insetBy(dx: -0.5, dy: -0.5).contains(rowFrame))
+            #expect(rowFrame.insetBy(dx: -0.5, dy: -0.5).contains(switchFrame))
+            #expect(rowFrame.minY >= previousBottom - 0.5)
+            previousBottom = rowFrame.maxY
+            for label in descendants(in: row).compactMap({ $0 as? UILabel })
+                where !label.isHidden && !(label.text ?? "").isEmpty {
+                let frame = label.convert(label.bounds, to: row)
+                #expect(frame.minY >= 7.5 && frame.maxY <= row.bounds.height - 7.5)
+                #expect(frame.maxX <= switchFrame.minX - rowFrame.minX - 11.5)
+            }
+        }
     }
 
     @Test("Filter lesson exposes chart state and switch rows through its own IDs")
@@ -314,6 +396,25 @@ struct FirstRunSuggestionsUIKitDemoTests {
             in: scrolling
         )
         #expect(starts.value == 0)
+    }
+
+    @Test("Infinite scroll starts after activation when layout creates overflow")
+    func infiniteScrollStartsAfterMeasuredOverflow() async throws {
+        let demo = UKFirstRunSuggestionsPreview(
+            session: sessionWithoutReads(Starts()), mode: .scrolling
+        )
+        demo.frame = CGRect(x: 0, y: 0, width: 360, height: 180)
+        demo.firstRunDemoAvailableSizeDidChange(
+            .init(size: demo.bounds.size, isSplit: false, reduceMotion: false)
+        )
+        demo.firstRunDemoSetActive(true, animated: false)
+        demo.layoutIfNeeded()
+        let track = try identified(
+            "fst.first-run.demo.suggestions-infinite-scroll.track", in: demo
+        )
+        #expect(track.bounds.height > demo.bounds.height)
+        try await Task.sleep(for: .milliseconds(350))
+        #expect(track.transform.ty < -1)
     }
 }
 #endif

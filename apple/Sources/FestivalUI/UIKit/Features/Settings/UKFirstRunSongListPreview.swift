@@ -677,9 +677,11 @@ final class UKFirstRunSongSkeleton: UIView {
     private let tile = UIView()
     private let title = UIView()
     private let subtitle = UIView()
+    private var chips: UKSongStatusChipsView?
     private let inset: CGFloat
     private let gap: CGFloat
     private let artSize: CGFloat
+    private static let chipGap: CGFloat = 12
 
     init(inset: CGFloat = UKSongRowView.padH, gap: CGFloat = UKSongRowView.padH, artSize: CGFloat = 44) {
         self.inset = inset
@@ -697,13 +699,66 @@ final class UKFirstRunSongSkeleton: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
+    /// Shows real instrument status chips under the skeleton bars, or removes them.
+    ///
+    /// - Parameters:
+    ///   - badges: Illustrative statuses in service order; empty removes the chips.
+    ///   - traits: Traits used to size the chips.
+    func setChips(_ badges: [SongInstrumentBadge], traits: UITraitCollection) {
+        guard !badges.isEmpty else {
+            chips?.removeFromSuperview()
+            chips = nil
+            setNeedsLayout()
+            return
+        }
+        if let chips, chips.configure(badges: badges, keyboard: false, traits: traits) {
+            setNeedsLayout()
+            return
+        }
+        chips?.removeFromSuperview()
+        let view = UKSongStatusChipsView(badges: badges, keyboard: false, traits: traits)
+        view.isAccessibilityElement = false
+        view.accessibilityElementsHidden = true
+        addSubview(view)
+        chips = view
+        setNeedsLayout()
+    }
+
+    /// Height of the placeholder card content at `width`.
+    ///
+    /// - Parameter width: Card width.
+    /// - Returns: Height including vertical padding, art and any chip lines.
+    func height(forWidth width: CGFloat) -> CGFloat {
+        guard let chips else { return artSize + 2 * UKSongRowView.padV }
+        let content = max(0, width - 2 * inset)
+        return ceil(2 * UKSongRowView.padV + artSize + Self.chipGap + chips.height(forWidth: content))
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
-        tile.frame = CGRect(x: inset, y: (bounds.height - artSize) / 2, width: artSize, height: artSize)
+        let artY = chips == nil ? (bounds.height - artSize) / 2 : UKSongRowView.padV
+        tile.frame = CGRect(x: inset, y: artY, width: artSize, height: artSize)
         let textX = tile.frame.maxX + gap
         let available = max(0, bounds.width - textX - inset)
-        title.frame = CGRect(x: textX, y: bounds.midY - 14, width: min(154, available), height: 12)
-        subtitle.frame = CGRect(x: textX, y: bounds.midY + 4, width: min(108, available), height: 10)
+        let midY = tile.frame.midY
+        title.frame = CGRect(x: textX, y: midY - 14, width: min(154, available), height: 12)
+        subtitle.frame = CGRect(x: textX, y: midY + 4, width: min(108, available), height: 10)
+        guard let chips else { return }
+        let content = max(0, bounds.width - 2 * inset)
+        if bounds.height + 0.5 >= height(forWidth: bounds.width) {
+            chips.frame = CGRect(
+                x: inset, y: tile.frame.maxY + Self.chipGap,
+                width: content, height: chips.height(forWidth: content)
+            )
+        } else {
+            // Wide real rows put chips under the title column; mirror that at the measured height.
+            title.frame.origin.y = artY + 2
+            subtitle.frame.origin.y = title.frame.maxY + 6
+            chips.frame = CGRect(
+                x: textX, y: subtitle.frame.maxY + 6,
+                width: available, height: chips.height(forWidth: available)
+            )
+        }
     }
 }
 #endif

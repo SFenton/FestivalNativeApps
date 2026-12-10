@@ -91,9 +91,15 @@
   24 pt gaps, or fewer complete two-song cards when the published session pool is short.
   It never calls `catalog()`. The viewport owns 36 pt
   [scroll-edge fades](../../patterns/scroll-edge.md), a 100 ms start, and a raw-display-clock
-  30 pt/s glide. Low Data continues text motion while suppressing artwork; Reduce Motion,
-  still and opaque presentation hold at the top with artwork where allowed. An inactive
-  scene pauses in place and resumes from the same offset. Category and scrolling demo
+  30 pt/s glide at the display's preferred maximum cadence (including 120 Hz screens).
+  Activation is retained until layout publishes overflow, so the display link starts after
+  the track is measurable. Low Data continues text motion while suppressing artwork; Reduce Motion,
+  still and opaque presentation hold at the top with artwork where allowed
+  ([HIG Accessibility](https://developer.apple.com/design/human-interface-guidelines/accessibility):
+  "reduce automatic and repetitive animation"). An inactive scene pauses in place and
+  resumes from the same offset ([HIG Multitasking](https://developer.apple.com/design/human-interface-guidelines/multitasking):
+  "resume as if uninterrupted").
+  Category and scrolling demo
   nodes remain outside the accessibility tree and never open a song
   ([HIG VoiceOver](https://developer.apple.com/design/human-interface-guidelines/voiceover)).
 - Song Info's View Player Scores and Top Scores Per Instrument lessons use the shared
