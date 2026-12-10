@@ -25,6 +25,10 @@
    larger text remeasures the shared `UKFirstRunSortDemo`.
 7. The active slide's measured preferred composition can grow the regular sheet.
    Closing or reflowing the guide never writes the page's saved Score History sort.
+8. Rivals uses measured whole canonical groups. Portrait can add a second instrument
+   section only when both complete sections fit; overview and Head-to-Head show the
+   largest complete row prefix and leave surplus stage space empty rather than adding
+   a guide-only cap, scale or crop.
 
 ## Evidence
 

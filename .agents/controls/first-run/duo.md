@@ -30,6 +30,11 @@
    across pose changes and centers the guide title in the usable sheet bar while
    Back and Close remain separate 44 pt rail-safe targets. Its mode window always
    contains the selected mode.
+8. Rivals overview, instrument sections and Head-to-Head rows are refitted from the
+   published stage after fold or rotation. They preserve committed windows and the
+   next five-second deadline, never subtract the physical rail locally and never
+   clip a whole grouped card to manufacture a pose-specific count. The header, pills,
+   separators and rank badge remain inside the stage at both folded landscape rails.
 
 ## Evidence
 

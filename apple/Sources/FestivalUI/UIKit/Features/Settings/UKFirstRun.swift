@@ -711,6 +711,7 @@ final class UKFirstRunSlideView: UIView {
     private let songsPreview: UKFirstRunSongsPreview?
     private let cataloguePreview: UKFirstRunSongListPreview?
     private let rankingsPreview: UKFirstRunRankingsPreview?
+    private let rivalsPreview: UKFirstRunRivalPlaybackView?
     private let competitionPreview: UKFirstRunCompetitionPreview?
     private let statisticsPreview: UKFirstRunStatisticsPreview?
     private let songChartPreview: UKFirstRunSongChartPreview?
@@ -770,13 +771,18 @@ final class UKFirstRunSlideView: UIView {
         case "songinfo-leaving-tomorrow": UKFirstRunSongListPreview(session: session, kind: .songDetailShop(.leaving), layout: layout)
         case "suggestions-category-card": UKFirstRunSongListPreview(session: session, kind: .suggestions(.category))
         case "suggestions-infinite-scroll": UKFirstRunSongListPreview(session: session, kind: .suggestions(.scrolling))
-        case "rivals-detail": UKFirstRunSongListPreview(session: session, kind: .rivalDetail)
         case "shop-overview": UKFirstRunSongListPreview(session: session, kind: .itemShopOverview)
         case "statistics-top-songs": UKFirstRunSongListPreview(session: session, kind: .rankedSongs)
         default: nil
         }
         rankingsPreview = UKFirstRunRankingsPreview(slideID: slide.id)
-        competitionPreview = UKFirstRunCompetitionPreview(slideID: slide.id)
+        rivalsPreview = switch slide.id {
+        case "rivals-overview": UKFirstRunRivalGroupsPreview()
+        case "rivals-instruments": UKFirstRunRivalInstrumentsPreview()
+        case "rivals-detail": UKFirstRunRivalsDetailPreview(session: session)
+        default: nil
+        }
+        competitionPreview = rivalsPreview == nil ? UKFirstRunCompetitionPreview(slideID: slide.id) : nil
         statisticsPreview = UKFirstRunStatisticsPreview(slideID: slide.id, layout: layout)
         songChartPreview = UKFirstRunSongChartPreview(slideID: slide.id)
         pathsPreview = slide.id == "songinfo-paths" ? UKFirstRunPathsPreview(layout: layout) : nil
@@ -802,6 +808,8 @@ final class UKFirstRunSlideView: UIView {
                 heading: .fixed("Instrument Filters"),
                 identifierPrefix: "fst.first-run.demo.suggestions-instrument-filter"
             )
+        } else if let rivalsPreview {
+            demo = rivalsPreview
         } else if let cataloguePreview {
             demo = cataloguePreview
         } else if let rankingsPreview {
@@ -875,7 +883,8 @@ final class UKFirstRunSlideView: UIView {
         get {
             guard !demoSlot.isInteractive else { return super.accessibilityFrame }
             let union = demoSlot.frame.union(narrationScroll.frame)
-            return UIAccessibility.convertToScreenCoordinates(union, in: contentScroll)
+            let visible = union.intersection(contentScroll.bounds)
+            return UIAccessibility.convertToScreenCoordinates(visible, in: contentScroll)
         }
         set { super.accessibilityFrame = newValue }
     }
@@ -894,7 +903,7 @@ final class UKFirstRunSlideView: UIView {
         contentScroll.isScrollEnabled = bodyMode
         if bodyMode {
             let width = bounds.width - 32
-            let stageHeight: CGFloat = 180
+            let stageHeight = max(CGFloat(180), demoMetrics.minimumHeight)
             demoSlot.frame = CGRect(x: 16, y: 8, width: width, height: stageHeight)
             narrationScroll.frame = CGRect(
                 x: 16, y: stageHeight + 16, width: width,

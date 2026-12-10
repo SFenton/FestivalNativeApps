@@ -206,6 +206,39 @@ public struct RivalSongComparison: Decodable, Sendable, Equatable, Identifiable 
     public var id: String {
         "\(songId)|\(instrument)|\(userInstrument ?? "")|\(rivalInstrument ?? "")"
     }
+
+    /// Creates a shared-song comparison for a first-party sample or a decoded service result.
+    ///
+    /// - Parameters:
+    ///   - songId: Catalogue song identifier.
+    ///   - title: Known song title.
+    ///   - artist: Known artist.
+    ///   - instrument: Chart or combo scope.
+    ///   - userInstrument: The player's specific instrument, when relevant.
+    ///   - rivalInstrument: The rival's specific instrument, when relevant.
+    ///   - userRank: Player rank on the shared chart.
+    ///   - rivalRank: Rival rank on the shared chart.
+    ///   - rankDelta: Positive when the player leads.
+    ///   - userScore: Optional player score.
+    ///   - rivalScore: Optional rival score.
+    public init(
+        songId: String, title: String?, artist: String?, instrument: String,
+        userInstrument: String? = nil, rivalInstrument: String? = nil,
+        userRank: Int, rivalRank: Int, rankDelta: Int,
+        userScore: Int? = nil, rivalScore: Int? = nil
+    ) {
+        self.songId = songId
+        self.title = title
+        self.artist = artist
+        self.instrument = instrument
+        self.userInstrument = userInstrument
+        self.rivalInstrument = rivalInstrument
+        self.userRank = userRank
+        self.rivalRank = rivalRank
+        self.rankDelta = rankDelta
+        self.userScore = userScore
+        self.rivalScore = rivalScore
+    }
 }
 
 /// A song either player has scored that the other has not (`songsToCompete` /
