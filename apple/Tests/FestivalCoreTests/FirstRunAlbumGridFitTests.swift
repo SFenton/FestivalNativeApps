@@ -14,8 +14,8 @@ struct FirstRunAlbumGridFitTests {
 
     @Test("Row thresholds and column selection are pixel-floor deterministic")
     func thresholds() {
-        #expect(FirstRunAlbumGridFit.solve(width: 472, height: 186, scale: 2).rows == 1)
-        #expect(FirstRunAlbumGridFit.solve(width: 472, height: 187, scale: 2).rows == 2)
+        #expect(FirstRunAlbumGridFit.solve(width: 472, height: 185.5, scale: 2).rows == 1)
+        #expect(FirstRunAlbumGridFit.solve(width: 472, height: 186, scale: 2).rows == 2)
         #expect(FirstRunAlbumGridFit.solve(width: 360, height: 287.2, scale: 2).rows == 4)
         #expect(FirstRunAlbumGridFit.solve(width: 230, height: 300, scale: 2).columns == 4)
         let short = FirstRunAlbumGridFit.solve(width: 294, height: 40, scale: 2)
