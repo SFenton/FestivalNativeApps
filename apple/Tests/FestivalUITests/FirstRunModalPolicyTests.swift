@@ -426,7 +426,7 @@ struct FirstRunModalPolicyTests {
             width: 667, height: 331, leadingMargin: 24, trailingMargin: 24,
             stackedNarrationHeight: 120, splitNarrationHeight: 120,
             minimumNarrationLineHeight: 22, minimumDemoHeight: 180,
-            preferredDemoHeight: 268, minimumDemoWidth: 320,
+            minimumDemoWidth: 320, preferredDemoHeight: 268,
             stackedFooterHeight: 110
         ))
         #expect(expanded.arrangement == .split)
@@ -437,7 +437,7 @@ struct FirstRunModalPolicyTests {
             width: 590, height: 450, leadingMargin: 24, trailingMargin: 24,
             stackedNarrationHeight: 100, splitNarrationHeight: 100,
             minimumNarrationLineHeight: 22, minimumDemoHeight: 180,
-            preferredDemoHeight: 268, minimumDemoWidth: 500,
+            minimumDemoWidth: 500, preferredDemoHeight: 268,
             stackedFooterHeight: 110
         ))
         #expect(stacked.arrangement == .stacked)

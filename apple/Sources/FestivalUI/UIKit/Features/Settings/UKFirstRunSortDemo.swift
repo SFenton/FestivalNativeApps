@@ -69,6 +69,7 @@ private final class UKFirstRunSortComposition: UIView {
             rows.append(row)
         }
         block.addArrangedSubview(modes)
+        modes.accessibilityElements = rows
         stack.addArrangedSubview(block)
         stack.axis = .vertical
         stack.spacing = 10
@@ -210,12 +211,13 @@ final class UKFirstRunSortDemo: UIView, UKFirstRunDemoHosting {
 
     var firstRunDemoEntranceItems: [(view: UIView, delay: TimeInterval)] {
         guard let composition else { return [] }
-        return [
-            (composition.entranceBlock, 0),
-            (composition.directionBlock, FirstRunMotion.secondGroupSeconds),
-        ].compactMap { item in
-            item.0.map { (view: $0, delay: item.1) }
+        var items: [(view: UIView, delay: TimeInterval)] = [
+            (composition.entranceBlock, 0)
+        ]
+        if let direction = composition.directionBlock {
+            items.append((direction, FirstRunMotion.secondGroupSeconds))
         }
+        return items
     }
 
     func firstRunDemoSetActive(_ active: Bool, animated: Bool) {
@@ -242,7 +244,7 @@ final class UKFirstRunSortDemo: UIView, UKFirstRunDemoHosting {
     ) -> FirstRunSortDemoConfiguration {
         let available = session.selectedPlayer != nil
             && session.playerLoadState == .available
-        var modes = SongSortMode.allCases.filter { $0 != .hasFC }
+        var modes: [SongSortMode] = [.title, .artist, .year]
         if available, !modes.contains(.hasFC) { modes.append(.hasFC) }
         return FirstRunSortDemoConfiguration(
             idPrefix: "fst.first-run.demo.songs-sort",
@@ -290,6 +292,7 @@ final class UKFirstRunSortDemo: UIView, UKFirstRunDemoHosting {
         composition?.removeFromSuperview()
         composition = next
         addSubview(next)
+        next.translatesAutoresizingMaskIntoConstraints = true
         next.frame = CGRect(
             x: (bounds.width - width) / 2,
             y: max(0, (stage.size.height - height) / 2),

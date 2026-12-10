@@ -46,7 +46,6 @@ public struct FirstRunDemoMetrics: Equatable, Sendable {
         self.minimumHeight = max(0, minimumHeight)
         self.minimumWidth = max(0, minimumWidth)
         self.preferredHeight = max(minimumHeight, preferredHeight)
-        self.minimumWidth = max(0, minimumWidth)
         self.fit = fit
         self.interactive = interactive
     }

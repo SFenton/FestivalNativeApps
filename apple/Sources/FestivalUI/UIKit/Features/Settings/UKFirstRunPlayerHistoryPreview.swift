@@ -84,6 +84,21 @@ final class UKFirstRunScoreListDemo: UIView, UKFirstRunDemoHosting {
         }
     }
 
+    /// Compatibility seam for fit-rule hosted tests; slot consumers use protocol items.
+    var entranceItems: [UIView] { entranceViews }
+
+    /// Whether the admitted sample uses alpha only because it cannot reserve rise.
+    var usesOpacityOnlyEntrance: Bool {
+        switch fit {
+        case let .rows(_, opacityOnly):
+            return opacityOnly
+        case .compact:
+            return true
+        case .unavailable:
+            return false
+        }
+    }
+
     static func firstRunDemoMetrics(
         for traits: UITraitCollection
     ) -> FirstRunDemoMetrics {
@@ -270,6 +285,11 @@ final class UKFirstRunScoreListDemo: UIView, UKFirstRunDemoHosting {
 
     func firstRunDemoSetActive(_ active: Bool, animated: Bool) {
         if !active { settle() }
+    }
+
+    /// Marks whether this preview belongs to the committed page.
+    func setActive(_ active: Bool) {
+        firstRunDemoSetActive(active, animated: false)
     }
 
     private func settle() {

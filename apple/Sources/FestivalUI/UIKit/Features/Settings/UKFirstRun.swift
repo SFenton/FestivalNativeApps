@@ -139,6 +139,7 @@ final class UKFirstRunCarouselViewController: UIViewController, UIGestureRecogni
             self.geometryDidChange?()
         }
 
+        configureRailChrome()
         mount(at: 0, animated: false)
         updateControls(animated: false)
     }
@@ -413,7 +414,10 @@ final class UKFirstRunCarouselViewController: UIViewController, UIGestureRecogni
         primary.setNeedsLayout()
         primary.accessibilityIdentifier = value.primaryFinishes
             ? "fst.first-run.done" : "fst.first-run.next"
-        navigationItem.setLeftBarButton(value.showsBack ? makeBackItem() : nil, animated: animated)
+        navigationItem.setLeftBarButton(
+            makeLeftItem(showsBack: value.showsBack),
+            animated: animated
+        )
     }
 
     private var hasVerticalBar: Bool {
@@ -427,6 +431,7 @@ final class UKFirstRunCarouselViewController: UIViewController, UIGestureRecogni
     /// Uses the gate-failure custom-view ladder only when the Duo bar is vertical.
     private func configureRailChrome() {
         navigationController?.navigationBar.clipsToBounds = !hasVerticalBar
+        configureRailTitle()
         let close = if hasVerticalBar {
             UIBarButtonItem(customView: UKFirstRunRailTarget(
                 visual: UKSystemClose.button(identifier: "") {},
@@ -437,7 +442,36 @@ final class UKFirstRunCarouselViewController: UIViewController, UIGestureRecogni
         }
         if #available(iOS 27.1, *) { close.axisBehavior = .horizontalOnly }
         navigationItem.rightBarButtonItem = close
-        navigationItem.setLeftBarButton(controls.showsBack ? makeBackItem() : nil, animated: false)
+        navigationItem.setLeftBarButton(
+            makeLeftItem(showsBack: controls.showsBack),
+            animated: false
+        )
+    }
+
+    private func configureRailTitle() {
+        guard hasVerticalBar else {
+            navigationItem.titleView = nil
+            return
+        }
+        if let label = navigationItem.titleView as? UKLabel {
+            label.text = title
+            return
+        }
+        let label = UKLabel(
+            title ?? "",
+            style: .headline,
+            weight: .semibold,
+            lines: 1,
+            alignment: .center
+        )
+        label.accessibilityIdentifier = "fst.first-run.title"
+        label.accessibilityTraits = .header
+        navigationItem.titleView = label
+    }
+
+    private func makeLeftItem(showsBack: Bool) -> UIBarButtonItem? {
+        if showsBack { return makeBackItem() }
+        return nil
     }
 
     private func makeBackItem() -> UIBarButtonItem {
@@ -1076,24 +1110,6 @@ final class UKFirstRunControllerPreview: UIView, UKFirstRunDemoHosting {
     /// - Parameter slideID: The guide slide's catalogue identifier.
     static func make(for slideID: String) -> UKFirstRunControllerPreview? {
         switch slideID {
-        case "songs-sort":
-            UKFirstRunControllerPreview(
-                UKSongsSortSheetController(mode: .title, ascending: true, showShop: true, shopAvailable: true) { _, _ in },
-                height: 420
-            )
-        case "songs-navigation":
-            UKFirstRunControllerPreview(navigationDemo(), height: 150)
-        case "songs-filter":
-            UKFirstRunControllerPreview(
-                UKSongsFilterSheetController(.init(
-                    appliedGeneral: SongGeneralFilter(shop: .availableOnly),
-                    showShop: true, shopAvailable: true, availableDecades: [1970, 1980, 1990, 2000, 2010, 2020],
-                    availableDurations: [], appliedPlayerFilter: SongPlayerScoreFilter(), appliedInstrument: .lead,
-                    visibleInstruments: Set(Instrument.allCases), selectedPlayer: true, scoreAvailable: true,
-                    invalidScoreFilteringEnabled: false, availableSeasons: []
-                )) { _, _, _ in },
-                height: 460
-            )
         case "suggestions-global-filter", "suggestions-instrument-filter":
             UKFirstRunControllerPreview(
                 UKSuggestionsFilterViewController(

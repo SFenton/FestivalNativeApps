@@ -77,7 +77,6 @@ public struct FirstRunModalLayout: Equatable, Sendable {
             self.minimumNarrationLineHeight = max(0, minimumNarrationLineHeight)
             self.minimumDemoHeight = max(0, minimumDemoHeight)
             self.minimumDemoWidth = max(0, minimumDemoWidth)
-            self.minimumDemoWidth = max(0, minimumDemoWidth)
             self.preferredDemoHeight = max(0, preferredDemoHeight)
             self.stackedFooterHeight = max(0, stackedFooterHeight)
             self.inlineFooterHeight = max(0, inlineFooterHeight)

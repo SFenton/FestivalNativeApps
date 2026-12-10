@@ -5592,7 +5592,7 @@
             "symbol": "FirstRunSortDemoConfiguration"
           },
           {
-            "path": "apple/Sources/FestivalUI/UIKit/Features/Settings/UKFirstRunPlayerHistoryPreview.swift",
+            "path": "apple/Sources/FestivalUI/UIKit/Features/Settings/UKFirstRunSortDemo.swift",
             "symbol": "UKFirstRunSortDemo"
           },
           {
