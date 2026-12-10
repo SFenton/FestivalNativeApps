@@ -35,6 +35,24 @@ public enum FirstRunPathSample {
         }
     }
 
+    /// A note centre guaranteed to leave a glyph radius of clearance inside a staff.
+    public struct NotePoint: Equatable, Sendable {
+        /// Horizontal coordinate in points.
+        public let x: Double
+        /// Vertical coordinate in points.
+        public let y: Double
+
+        /// Creates a point.
+        ///
+        /// - Parameters:
+        ///   - x: Horizontal coordinate in points.
+        ///   - y: Vertical coordinate in points.
+        public init(x: Double, y: Double) {
+            self.x = x
+            self.y = y
+        }
+    }
+
     /// Builds the same signature for a given staff, instrument and difficulty.
     ///
     /// - Parameters:
@@ -59,6 +77,26 @@ public enum FirstRunPathSample {
         return Staff(
             notes: notes,
             bandMeasure: (instrumentIndex + difficultyIndex + max(0, index)) % 4
+        )
+    }
+
+    /// Places one note inside a staff-sized note lane with edge clearance for its glyph.
+    ///
+    /// - Parameters:
+    ///   - note: The note to place.
+    ///   - width: Full staff width in points.
+    ///   - height: Full staff height in points.
+    ///   - glyphRadius: Maximum radius of the note glyph.
+    /// - Returns: The glyph's centre in the staff's coordinate space.
+    public static func notePoint(
+        for note: Note, width: Double, height: Double, glyphRadius: Double
+    ) -> NotePoint {
+        let inset = max(0, min(glyphRadius, width / 2, height / 2))
+        let laneWidth = max(0, width - inset * 2)
+        let laneHeight = max(0, height - inset * 2)
+        return NotePoint(
+            x: inset + laneWidth * Double(note.beat) / 16,
+            y: inset + laneHeight * Double(note.lane) / 4
         )
     }
 

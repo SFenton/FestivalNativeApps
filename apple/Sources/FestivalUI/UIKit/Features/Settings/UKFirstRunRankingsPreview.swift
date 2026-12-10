@@ -196,9 +196,9 @@ final class UKFirstRunRankingsPreview: UIView, UKFirstRunDemoHosting {
         }
         if selected == 0 {
             selected = 1
-            card.setVisibleRowCount(1)
-            cardHeight = ceil(card.fittedHeight(at: width))
         }
+        card.setVisibleRowCount(selected)
+        cardHeight = ceil(card.fittedHeight(at: width))
         visibleRows = selected
         if case .scoreHistory = mode, let first = rows.first, !UKAccessibility.hardEdge(traitCollection) {
             card.surfaceTopFade = UKSelfSizing.fittingHeight(of: first, width: width)

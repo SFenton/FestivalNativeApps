@@ -18,8 +18,10 @@ final class UKFirstRunSongChartPreview: UIView, UKFirstRunDemoHosting {
     private var visibleCount = 0
     private var active = false
     private var playbackTask: Task<Void, Never>?
-    private var playbackEpoch: ContinuousClock.Instant?
-    private var playbackTick = 0
+    private var playbackDeadline = FirstRunDemoPausableDeadline(
+        interval: FirstRunDemoTiming.barSelectInterval
+    )
+    private var playbackRunStarted: ContinuousClock.Instant?
     private var swapAnimator: UIViewPropertyAnimator?
     private var observer: UKAccessibilityObserver?
     nonisolated(unsafe) private var sceneObservers: [NSObjectProtocol] = []
@@ -67,13 +69,26 @@ final class UKFirstRunSongChartPreview: UIView, UKFirstRunDemoHosting {
     }
 
     static func firstRunDemoMetrics(for traits: UITraitCollection) -> FirstRunDemoMetrics {
-        FirstRunDemoMetrics(minimumHeight: 180, minimumWidth: 220, preferredHeight: 300, fit: .reflow)
+        let layout = UKScoreHistoryChartView.demoLayout(
+            rows: FirstRunDemoPool.chartHistory(now: Date()),
+            size: CGSize(width: 220, height: 0), traits: traits
+        )
+        return FirstRunDemoMetrics(
+            minimumHeight: ceil(layout.minimumHeight),
+            minimumWidth: 220, preferredHeight: 300, fit: .reflow
+        )
     }
 
     var firstRunDemoMetrics: FirstRunDemoMetrics {
-        FirstRunDemoMetrics(
-            minimumHeight: showsSelection ? 208 : 180,
-            minimumWidth: 220, preferredHeight: 300, fit: .reflow
+        let width: CGFloat = showsSelection ? 320 : 220
+        let layout = UKScoreHistoryChartView.demoLayout(
+            rows: FirstRunDemoPool.chartHistory(now: presentationDate),
+            size: CGSize(width: width, height: 0), traits: traitCollection,
+            includesDetail: showsSelection
+        )
+        return FirstRunDemoMetrics(
+            minimumHeight: ceil(layout.minimumHeight),
+            minimumWidth: width, preferredHeight: 300, fit: .reflow
         )
     }
 
@@ -93,14 +108,15 @@ final class UKFirstRunSongChartPreview: UIView, UKFirstRunDemoHosting {
         let all = FirstRunDemoPool.chartHistory(now: presentationDate)
         let layout = UKScoreHistoryChartView.demoLayout(
             rows: all, size: stage.size, traits: traitCollection,
-            reservedBelow: showsSelection ? 48 : 0
+            includesDetail: showsSelection
         )
         let countChanged = layout.visibleCount != visibleCount
         visibleCount = layout.visibleCount
         visibleEntries = Array(all.suffix(visibleCount))
         let selection = showsSelection ? selectedID : nil
-        selectedID = visibleEntries.contains(where: { $0.changedAt == selection })
-            ? selection : visibleEntries.first?.changedAt
+        selectedID = FirstRunDemoSelection.resolve(
+            selected: selection, visible: visibleEntries.map(\.changedAt)
+        )
         rebuildChart(layout: layout)
         if countChanged { rearmPlayback() }
         refreshPlayback()
@@ -122,6 +138,9 @@ final class UKFirstRunSongChartPreview: UIView, UKFirstRunDemoHosting {
     }
 
     private func rebuildChart(layout: UKScoreHistoryChartView.DemoLayout) {
+        swapAnimator?.stopAnimation(true)
+        swapAnimator = nil
+        chart?.demoDetail.alpha = 1
         let previousSelection = showsSelection ? selectedID : nil
         let graph = UIView()
         graph.clipsToBounds = false
@@ -150,8 +169,8 @@ final class UKFirstRunSongChartPreview: UIView, UKFirstRunDemoHosting {
         if let previousSelection,
            let index = visibleEntries.firstIndex(where: { $0.changedAt == previousSelection }) {
             chart.applyDemoSelection(index)
-        } else if showsSelection {
-            chart.applyDemoSelection(0)
+        } else if showsSelection, let last = visibleEntries.indices.last {
+            chart.applyDemoSelection(last)
         }
         setNeedsLayout()
         layoutIfNeeded()
@@ -169,9 +188,7 @@ final class UKFirstRunSongChartPreview: UIView, UKFirstRunDemoHosting {
         if running {
             startPlaybackIfNeeded()
         } else {
-            playbackTask?.cancel()
-            playbackTask = nil
-            playbackEpoch = nil
+            pausePlayback()
             swapAnimator?.stopAnimation(true)
             swapAnimator = nil
             chart?.demoDetail.alpha = 1
@@ -184,27 +201,37 @@ final class UKFirstRunSongChartPreview: UIView, UKFirstRunDemoHosting {
 
     private func startPlaybackIfNeeded() {
         guard playbackTask == nil else { return }
-        playbackEpoch = ContinuousClock.now
-        playbackTick = 0
+        let started = ContinuousClock.now
+        playbackRunStarted = started
+        let remaining = playbackDeadline.remaining
         playbackTask = Task { @MainActor [weak self] in
             guard let self else { return }
+            var target = started.advanced(by: remaining)
             while !Task.isCancelled {
-                self.playbackTick += 1
-                guard let epoch = self.playbackEpoch else { return }
-                let target = epoch.advanced(by: .milliseconds(2_500 * self.playbackTick))
                 do { try await Task.sleep(until: target, tolerance: .milliseconds(8), clock: .continuous) }
                 catch { return }
                 guard !Task.isCancelled else { return }
+                self.playbackDeadline.rearm()
+                self.playbackRunStarted = target
+                target = target.advanced(by: FirstRunDemoTiming.barSelectInterval)
                 await self.advanceSelection()
             }
         }
     }
 
     private func rearmPlayback() {
+        pausePlayback()
+        playbackDeadline.rearm()
+        if active, visibleEntries.count >= 2 { startPlaybackIfNeeded() }
+    }
+
+    private func pausePlayback() {
+        if let started = playbackRunStarted {
+            playbackDeadline.pause(after: ContinuousClock.now - started)
+        }
         playbackTask?.cancel()
         playbackTask = nil
-        playbackEpoch = nil
-        if active, visibleEntries.count >= 2 { startPlaybackIfNeeded() }
+        playbackRunStarted = nil
     }
 
     private func advanceSelection() async {
@@ -229,8 +256,10 @@ final class UKFirstRunSongChartPreview: UIView, UKFirstRunDemoHosting {
             chart.demoDetail.alpha = 1
             return
         }
-        let current = visibleEntries.firstIndex(where: { $0.changedAt == selectedID }) ?? 0
+        let current = visibleEntries.firstIndex(where: { $0.changedAt == selectedID })
+            ?? 0
         let next = (current + 1) % visibleEntries.count
+        guard self.chart === chart else { return }
         selectedID = visibleEntries[next].changedAt
         chart.applyDemoSelection(next)
         let inAnimator = UIViewPropertyAnimator(

@@ -47,5 +47,23 @@ struct FirstRunPathSampleTests {
             ) == input.count
         )
     }
+
+    @Test("Edge notes keep their whole glyph inside the staff")
+    func noteGlyphClearance() {
+        let radius = 3.5
+        let width = 247.0
+        let height = 36.0
+        for beat in 0..<16 {
+            for lane in 0..<5 {
+                let point = FirstRunPathSample.notePoint(
+                    for: NotePointFixture(beat: beat, lane: lane, isStar: false), width: width,
+                    height: height, glyphRadius: radius
+                )
+                #expect(point.x >= radius && point.x + radius <= width)
+                #expect(point.y >= radius && point.y + radius <= height)
+            }
+        }
+    }
 }
+private typealias NotePointFixture = FirstRunPathSample.Note
 

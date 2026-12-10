@@ -13,6 +13,8 @@ final class UKFirstRunPathsPreview: UIView, UKFirstRunDemoHosting {
     private var stage = FirstRunStage(size: .zero, isSplit: false, reduceMotion: false)
     private var instrument: Instrument = .lead
     private var difficulty: PathDifficulty = .expert
+    private var committedInstrument: Instrument = .lead
+    private var committedDifficulty: PathDifficulty = .expert
     private var selectorRow: UIView?
     private var selectorHeight: CGFloat = 44
     private var active = false
@@ -176,10 +178,10 @@ final class UKFirstRunPathsPreview: UIView, UKFirstRunDemoHosting {
             height: max(0, stage.size.height - selectorHeight - 8)
         )
         chart.layoutIfNeeded()
-        chart.setSample(instrument: instrument, difficulty: difficulty)
+        chart.setSample(instrument: committedInstrument, difficulty: committedDifficulty)
     }
 
-    private func choose(instrument: Instrument, difficulty: PathDifficulty) {
+    func choose(instrument: Instrument, difficulty: PathDifficulty) {
         guard self.instrument != instrument || self.difficulty != difficulty else { return }
         let changedInstrument = self.instrument != instrument
         self.instrument = instrument
@@ -208,7 +210,9 @@ final class UKFirstRunPathsPreview: UIView, UKFirstRunDemoHosting {
 
     private func commitPendingIfNeeded() {
         guard let pending else { return }
-        chart.setSample(instrument: pending.0, difficulty: pending.1)
+        committedInstrument = pending.0
+        committedDifficulty = pending.1
+        chart.setSample(instrument: committedInstrument, difficulty: committedDifficulty)
         self.pending = nil
     }
 }
@@ -382,8 +386,12 @@ private final class UKFirstRunPathStaffView: UIView {
                 context.strokePath()
             }
             for note in sample.notes {
-                let x = staff.minX + staff.width * CGFloat(note.beat) / 16
-                let y = staff.minY + staff.height * CGFloat(note.lane) / 4
+                let point = FirstRunPathSample.notePoint(
+                    for: note, width: Double(staff.width), height: Double(staff.height),
+                    glyphRadius: 3.5
+                )
+                let x = staff.minX + CGFloat(point.x)
+                let y = staff.minY + CGFloat(point.y)
                 let color = Self.fretColors[note.lane]
                 color.setFill()
                 context.setFillColor(color.cgColor)

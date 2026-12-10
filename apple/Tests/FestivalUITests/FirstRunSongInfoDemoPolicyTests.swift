@@ -153,7 +153,62 @@ struct FirstRunSongInfoDemoPolicyTests {
             #expect(card?.frame.maxY ?? 1_000 <= preview.bounds.maxY)
             #expect(card?.frame.minY ?? -1 >= preview.bounds.minY)
             #expect(card?.frame.width == preview.bounds.width)
+            if let card = card as? UKGroupSectionView {
+                #expect(abs(card.frame.height - card.fittedHeight(at: preview.bounds.width)) <= 0.5)
+            }
         }
+    }
+
+    @Test("Bar selection measures its wrapped legend and complete detail row")
+    func barSelectionMeasuredChrome() throws {
+        let preview = try #require(UKFirstRunSongChartPreview(slideID: "songinfo-bar-select"))
+        preview.frame = CGRect(x: 0, y: 0, width: 320, height: 260)
+        preview.firstRunDemoAvailableSizeDidChange(.init(
+            size: preview.bounds.size, isSplit: true, reduceMotion: true
+        ))
+        preview.layoutIfNeeded()
+
+        #expect(preview.firstRunDemoMetrics.minimumWidth == 320)
+        let legend = try #require(descendants(of: preview).first {
+            $0.accessibilityIdentifier == "fst.first-run.demo.songinfo-bar-select.legend"
+        })
+        let detail = try #require(descendants(of: preview).first {
+            $0.accessibilityIdentifier == "fst.first-run.demo.songinfo-bar-select.detail"
+        })
+        let chart = try #require(descendants(of: preview).compactMap {
+            $0 as? UKScoreHistoryChartView
+        }.first)
+        let layout = UKScoreHistoryChartView.demoLayout(
+            rows: FirstRunDemoPool.chartHistory(now: Date()), size: preview.bounds.size,
+            traits: preview.traitCollection, includesDetail: true
+        )
+        #expect(layout.legendHeight > 40)
+        #expect(layout.detailHeight >= 48)
+        #expect(preview.firstRunDemoMetrics.minimumHeight <= preview.bounds.height)
+        for view in [legend, detail] {
+            let frame = preview.convert(view.bounds, from: view)
+            #expect(preview.bounds.insetBy(dx: -0.5, dy: -0.5).contains(frame))
+        }
+        let entry = try #require(FirstRunDemoPool.chartHistory(now: Date()).last)
+        let row = UKScoreHistoryRowView(
+            entry: entry, isBest: false, seasonColumn: false, currentSeason: nil,
+            grouped: false, scoreTemplate: nil, traits: preview.traitCollection
+        )
+        row.frame = CGRect(x: 0, y: 0, width: 292, height: layout.detailHeight)
+        row.layoutIfNeeded()
+        if let date = descendants(of: row).compactMap({ $0 as? UILabel }).first(where: {
+            $0.text?.contains(",") == true
+        }) {
+            #expect(
+                date.bounds.width + 0.5 >= date.sizeThatFits(
+                    CGSize(
+                        width: CGFloat.greatestFiniteMagnitude,
+                        height: CGFloat.greatestFiniteMagnitude
+                    )
+                ).width
+            )
+        }
+        #expect(chart.bounds.height <= preview.bounds.height)
     }
 
     @Test("Paths exposes two live menu buttons and one chart image at native hit sizes")
@@ -181,6 +236,30 @@ struct FirstRunSongInfoDemoPolicyTests {
         #expect(instrument?.bounds.width ?? 0 >= 44 && instrument?.bounds.height ?? 0 >= 44)
         #expect(difficulty?.bounds.width ?? 0 >= 44 && difficulty?.bounds.height ?? 0 >= 44)
         #expect(all.allSatisfy { !($0.accessibilityIdentifier?.hasPrefix("fst.paths.") == true) })
+    }
+
+    @Test("Paths keeps the old sample through fade-out and commits the latest choice")
+    func pathsCommitAfterFadeOut() async throws {
+        let preview = UKFirstRunPathsPreview(layout: { .standardPhone })
+        preview.frame = CGRect(x: 0, y: 0, width: 313, height: 241)
+        preview.firstRunDemoAvailableSizeDidChange(.init(
+            size: preview.bounds.size, isSplit: true, reduceMotion: false
+        ))
+        preview.firstRunDemoSetActive(true, animated: true)
+        preview.layoutIfNeeded()
+        let chart = try #require(descendants(of: preview).first {
+            $0.accessibilityIdentifier == "fst.first-run.demo.songinfo-paths.chart"
+        })
+        #expect(chart.accessibilityValue == "Lead, Expert")
+
+        preview.choose(instrument: .bass, difficulty: .medium)
+        #expect(chart.accessibilityValue == "Lead, Expert")
+        preview.choose(instrument: .drums, difficulty: .hard)
+        #expect(chart.accessibilityValue == "Lead, Expert")
+        for _ in 0..<80 where chart.accessibilityValue != "Drums, Hard" {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(chart.accessibilityValue == "Drums, Hard")
     }
 
     private func descendants(of view: UIView) -> [UIView] {
