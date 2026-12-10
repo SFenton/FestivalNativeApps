@@ -23,6 +23,7 @@ final class UKFirstRunSongScoresPreview: UIView, UKFirstRunDemoHosting {
     private var visibleRows = 0
     private var active = false
     private var observer: UKAccessibilityObserver?
+    private var measuredBodyHeight: CGFloat?
 
     /// The delay between successive illustrations in the entrance.
     let staggerInterval: Double
@@ -122,6 +123,19 @@ final class UKFirstRunSongScoresPreview: UIView, UKFirstRunDemoHosting {
         }
     }
 
+    func firstRunDemoBodyHeight(width: CGFloat) -> CGFloat? {
+        guard width > 0 else { return nil }
+        let previousCount = visibleRows
+        let headingHeight = heading.map {
+            UKSelfSizing.fittingHeight(of: $0, width: width)
+        } ?? 0
+        let headingGap: CGFloat = heading == nil ? 0 : 8
+        card.setVisibleRowCount(1)
+        let measured = ceil(headingHeight + headingGap + card.fittedHeight(at: width))
+        card.setVisibleRowCount(previousCount)
+        return max(measured, measuredBodyHeight ?? 0)
+    }
+
     var firstRunDemoEntranceItems: [(view: UIView, delay: TimeInterval)] {
         entranceItems.enumerated().map {
             ($0.element, Double($0.offset) * staggerInterval)
@@ -157,10 +171,14 @@ final class UKFirstRunSongScoresPreview: UIView, UKFirstRunDemoHosting {
     private func fitContent() {
         guard stage.size.width > 0, stage.size.height > 0 else { return }
         let width = stage.size.width
+        card.setVisibleRowCount(1)
         let headingHeight = heading.map {
             UKSelfSizing.fittingHeight(of: $0, width: width)
         } ?? 0
         let headingGap: CGFloat = heading == nil ? 0 : 8
+        measuredBodyHeight = ceil(
+            headingHeight + headingGap + card.fittedHeight(at: width)
+        )
         var selected = 0
         var cardHeight: CGFloat = 0
         for count in 1...rows.count {

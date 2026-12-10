@@ -124,6 +124,13 @@ final class UKFirstRunCarouselViewController: UIViewController, UIGestureRecogni
             self.configureRailChrome()
             self.view.setNeedsLayout()
             self.geometryDidChange?()
+            Task { @MainActor [weak self] in
+                await Task.yield()
+                guard let self else { return }
+                self.view.setNeedsLayout()
+                self.view.layoutIfNeeded()
+                self.geometryDidChange?()
+            }
         }
         accessibilityObserver = UKAccessibilityObserver { [weak self] in
             guard let self else { return }
@@ -226,7 +233,7 @@ final class UKFirstRunCarouselViewController: UIViewController, UIGestureRecogni
         let narrowSplitTextHeight: Double? = narrowSplitWidth > splitWidth
             ? activeSlide.map { Double($0.measuredNarrationHeight(width: CGFloat(max(0, narrowSplitWidth - 48)))) }
             : nil
-        let plan = FirstRunModalLayout.solve(.init(
+        let layoutInput = FirstRunModalLayout.Input(
             width: width, height: height, leadingMargin: leading, trailingMargin: trailing,
             stackedNarrationHeight: stackedTextHeight,
             splitNarrationHeight: splitTextHeight,
@@ -238,7 +245,30 @@ final class UKFirstRunCarouselViewController: UIViewController, UIGestureRecogni
             stackedFooterHeight: stackedFooter,
             inlineFooterHeight: Double(inlineFooterHeight()),
             singleSlide: slides.count == 1
-        ))
+        )
+        var plan = FirstRunModalLayout.solve(layoutInput)
+        if plan.arrangement == .stacked,
+           let measured = activeSlide?.demoBodyHeight(width: CGFloat(plan.stage.width)),
+           measured > metrics.minimumHeight,
+           measured > CGFloat(plan.stage.height) {
+            plan = FirstRunModalLayout.solve(.init(
+                width: layoutInput.width, height: layoutInput.height,
+                leadingMargin: layoutInput.leadingMargin,
+                trailingMargin: layoutInput.trailingMargin,
+                stackedNarrationHeight: layoutInput.stackedNarrationHeight,
+                splitNarrationHeight: layoutInput.splitNarrationHeight,
+                narrowSplitNarrationHeight: layoutInput.narrowSplitNarrationHeight,
+                minimumNarrationLineHeight: layoutInput.minimumNarrationLineHeight,
+                minimumDemoHeight: max(
+                    Double(metrics.minimumHeight), Double(measured)
+                ),
+                minimumDemoWidth: layoutInput.minimumDemoWidth,
+                preferredDemoHeight: layoutInput.preferredDemoHeight,
+                stackedFooterHeight: layoutInput.stackedFooterHeight,
+                inlineFooterHeight: layoutInput.inlineFooterHeight,
+                singleSlide: layoutInput.singleSlide
+            ))
+        }
         activeSlide?.frame = body.bounds
         activeSlide?.apply(plan)
         layoutFooter(plan)
@@ -410,6 +440,16 @@ final class UKFirstRunCarouselViewController: UIViewController, UIGestureRecogni
         body.insertSubview(slide, at: 0)
         body.accessibilityElements = [slide, dots, primary]
         preview?.controller.didMove(toParent: self)
+        slide.geometryDidChange = { [weak self, weak slide] in
+            guard let self, self.activeSlide === slide else { return }
+            Task { @MainActor [weak self] in
+                await Task.yield()
+                guard let self else { return }
+                self.view.setNeedsLayout()
+                self.view.layoutIfNeeded()
+                self.geometryDidChange?()
+            }
+        }
         applyLayout()
         if activates { slide.setActive(true, animated: animated) }
     }
@@ -756,6 +796,12 @@ final class UKFirstRunSlideView: UIView {
 
     /// Stage metrics for the mounted demo.
     var demoMetrics: FirstRunDemoMetrics { demoSlot.metrics }
+    /// The mounted demo changed a stage-size requirement after trait reflow.
+    var geometryDidChange: (() -> Void)?
+    /// Body-mode height measured at the actual stage width.
+    func demoBodyHeight(width: CGFloat) -> CGFloat? {
+        demoSlot.bodyHeight(width: width)
+    }
 
     /// Whether this slide is the page on screen.
     private(set) var isActiveSlide = false
@@ -883,6 +929,7 @@ final class UKFirstRunSlideView: UIView {
         }
         demoSlot = UKFirstRunDemoSlot(demo: demo)
         super.init(frame: .zero)
+        demoSlot.geometryDidChange = { [weak self] in self?.geometryDidChange?() }
         translatesAutoresizingMaskIntoConstraints = true
         contentScroll.contentInsetAdjustmentBehavior = .never
         contentScroll.alwaysBounceVertical = false
@@ -948,7 +995,8 @@ final class UKFirstRunSlideView: UIView {
         if bodyMode {
             let width = bounds.width - 32
             let stageHeight = max(
-                CGFloat(180), demoMetrics.minimumHeight, demoMetrics.preferredHeight
+                CGFloat(180), demoMetrics.minimumHeight, demoMetrics.preferredHeight,
+                demoBodyHeight(width: width) ?? 0
             )
             demoSlot.frame = CGRect(x: 16, y: 8, width: width, height: stageHeight)
             narrationScroll.frame = CGRect(

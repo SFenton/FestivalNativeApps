@@ -21,6 +21,7 @@ final class UKFirstRunPathsPreview: UIView, UKFirstRunDemoHosting {
     private var swapGeneration = 0
     private var pending: (Instrument, PathDifficulty)?
     private var observer: UKAccessibilityObserver?
+    private var measuredBodyHeight: CGFloat?
     nonisolated(unsafe) private var sceneObservers: [NSObjectProtocol] = []
 
     /// Creates the local, session-free lesson.
@@ -34,6 +35,7 @@ final class UKFirstRunPathsPreview: UIView, UKFirstRunDemoHosting {
         chart.translatesAutoresizingMaskIntoConstraints = true
         addSubview(selectorHolder)
         addSubview(chart)
+        chart.setSample(instrument: instrument, difficulty: difficulty)
         rebuildSelectors()
         observer = UKAccessibilityObserver { [weak self] in
             guard let self else { return }
@@ -81,6 +83,30 @@ final class UKFirstRunPathsPreview: UIView, UKFirstRunDemoHosting {
 
     var firstRunDemoMetrics: FirstRunDemoMetrics {
         Self.firstRunDemoMetrics(for: traitCollection)
+    }
+
+    func firstRunDemoBodyHeight(width: CGFloat) -> CGFloat? {
+        guard width > 0 else { return nil }
+        let previousFrame = selectorHolder.frame
+        selectorHolder.frame = CGRect(x: 0, y: 0, width: width, height: 0)
+        selectorHolder.layoutIfNeeded()
+        selectorRow?.layoutIfNeeded()
+        let target = CGSize(width: width, height: .greatestFiniteMagnitude)
+        let selectors = ceil(
+            selectorHolder.systemLayoutSizeFitting(
+                target,
+                withHorizontalFittingPriority: .required,
+                verticalFittingPriority: .fittingSizeLevel
+            ).height
+        )
+        let measured = max(
+            ceil(selectors + 8 + chart.minimumSampleHeight(at: width)),
+            measuredBodyHeight ?? 0
+        )
+        selectorHolder.frame = previousFrame
+        selectorHolder.layoutIfNeeded()
+        selectorRow?.layoutIfNeeded()
+        return measured
     }
 
     var firstRunDemoEntranceItems: [(view: UIView, delay: TimeInterval)] {
@@ -176,6 +202,9 @@ final class UKFirstRunPathsPreview: UIView, UKFirstRunDemoHosting {
         chart.frame = CGRect(
             x: 0, y: selectorHeight + 8, width: stage.size.width,
             height: max(0, stage.size.height - selectorHeight - 8)
+        )
+        measuredBodyHeight = ceil(
+            selectorHeight + 8 + chart.minimumSampleHeight(at: stage.size.width)
         )
         chart.layoutIfNeeded()
         chart.setSample(instrument: committedInstrument, difficulty: committedDifficulty)
@@ -283,6 +312,20 @@ final class UKFirstRunPathChartView: UIView {
         accessibilityValue = "\(instrument.label), \(difficulty.label)"
         staffView.apply(instrument: instrument, difficulty: difficulty)
         setNeedsLayout()
+    }
+
+    /// Height for the title, selection and one complete staff at `width`.
+    func minimumSampleHeight(at width: CGFloat) -> CGFloat {
+        let inset: CGFloat = 14
+        let contentWidth = max(0, width - inset * 2)
+        let title = ceil(paperTitle.sizeThatFits(
+            CGSize(width: contentWidth, height: .greatestFiniteMagnitude)
+        ).height)
+        let selection = ceil(selectionLabel.sizeThatFits(
+            CGSize(width: contentWidth, height: .greatestFiniteMagnitude)
+        ).height)
+        let staffTop = 10 + title + 2 + selection + 8
+        return max(104, ceil(staffTop + 36 + 8))
     }
 
     func fadeSwappingContent(alpha: CGFloat, duration: TimeInterval, completion: (() -> Void)?) {

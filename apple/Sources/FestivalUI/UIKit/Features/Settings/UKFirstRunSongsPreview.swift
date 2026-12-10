@@ -139,6 +139,7 @@ final class UKFirstRunSongsPreview: UIView, UKFirstRunDemoHosting {
     private var sourceSignature = ""
     private var suggestionSongs: [Song]?
     private var activationSeed: UInt64
+    private var measuredBodyHeight: CGFloat?
 
     /// Creates a stage-aware Songs guide demo.
     init(session: FestivalSession, kind: Kind) {
@@ -239,6 +240,18 @@ final class UKFirstRunSongsPreview: UIView, UKFirstRunDemoHosting {
             minimum = kind.reservesCaption ? 84 : 66
         }
         return FirstRunDemoMetrics(minimumHeight: minimum, preferredHeight: 300, fit: .reflow)
+    }
+
+    func firstRunDemoBodyHeight(width: CGFloat) -> CGFloat? {
+        if let suggestions { return suggestions.firstRunDemoBodyHeight(width: width) }
+        guard width > 0, kind == .instrumentIcons || kind == .metadata else { return nil }
+        let contentWidth = max(0, width - 2 * Self.ringClearance)
+        guard let song = fittingSongs().first else { return nil }
+        let row = measuredHeight(for: song, width: contentWidth)
+        let captionHeight = kind.reservesCaption
+            ? measuredCaptionHeight(width: contentWidth) : 0
+        let chrome = captionHeight > 0 ? Self.captionGap + captionHeight : 0
+        return max(ceil(row + chrome), measuredBodyHeight ?? 0)
     }
 
     func firstRunDemoAvailableSizeDidChange(_ stage: FirstRunStage) {
@@ -443,7 +456,9 @@ final class UKFirstRunSongsPreview: UIView, UKFirstRunDemoHosting {
             return
         }
         let width = max(0, stage.size.width - 2 * Self.ringClearance)
-        let candidates = fittingSongs()
+        let fittedSongs = fittingSongs()
+        let candidates = fittedSongs.isEmpty
+            ? FirstRunDemoSongs.placeholders(count: 24) : fittedSongs
         let heights = candidates.map { measuredHeight(for: $0, width: width) }
         let captionHeight = kind.reservesCaption ? measuredCaptionHeight(width: width) : 0
         let ringChrome = kind.isSongShopLesson ? 2 * Self.ringClearance : 0
@@ -454,7 +469,11 @@ final class UKFirstRunSongsPreview: UIView, UKFirstRunDemoHosting {
             spacing: Double(Self.rowGap),
             localChromeHeight: Double(localChrome)
         )
-        if count == 0, let first = heights.first, first + localChrome <= stage.size.height {
+        let compactHeight = firstRunDemoBodyHeight(width: stage.size.width)
+        measuredBodyHeight = heights.first.map { ceil($0 + localChrome) }
+        if count == 0,
+           let compactHeight,
+           compactHeight <= stage.size.height + 0.5 {
             count = 1
         }
         fittedCount = max(kind.isSongShopLesson ? 1 : 0, min(count, candidates.count, 24))

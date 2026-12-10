@@ -60,6 +60,11 @@ public protocol UKFirstRunDemoHosting: AnyObject {
     static func firstRunDemoMetrics(for traits: UITraitCollection) -> FirstRunDemoMetrics
     /// Metrics for this mounted demo, allowing one host type to declare per-slide values.
     var firstRunDemoMetrics: FirstRunDemoMetrics { get }
+    /// The minimum whole demo sample needed at `width` in a stacked overflow plan.
+    ///
+    /// - Parameter width: The body-stage width after safe-area and modal insets.
+    /// - Returns: A measured whole-sample height, or `nil` when the standard metrics suffice.
+    func firstRunDemoBodyHeight(width: CGFloat) -> CGFloat?
     /// Applies a pixel-rounded stage. Repeated calls with the same stage are harmless.
     func firstRunDemoAvailableSizeDidChange(_ stage: FirstRunStage)
     /// Entrance targets owned by this demo, in visual order.
@@ -81,6 +86,8 @@ public protocol UKFirstRunDemoHosting: AnyObject {
 public extension UKFirstRunDemoHosting {
     /// Default metrics for legacy decorative hosts.
     var firstRunDemoMetrics: FirstRunDemoMetrics { .init() }
+    /// Standard stage metrics remain sufficient in body mode.
+    func firstRunDemoBodyHeight(width: CGFloat) -> CGFloat? { nil }
     /// Legacy demos own no additional entrance targets.
     var firstRunDemoEntranceItems: [(view: UIView, delay: TimeInterval)] { [] }
     /// Default web entrance rise.
@@ -107,6 +114,8 @@ final class UKFirstRunDemoSlot: UIView {
     private var lastPublication: FirstRunStage?
     private var lastTraits = ""
     private var interactionAllowed = true
+    /// A mounted demo changed its measured body requirement.
+    var geometryDidChange: (() -> Void)?
     private let fallbackMetrics = FirstRunDemoMetrics(
         fit: .uniform(design: CGSize(width: 520, height: 300), minScale: 0)
     )
@@ -115,6 +124,14 @@ final class UKFirstRunDemoSlot: UIView {
     var metrics: FirstRunDemoMetrics {
         guard let hosting = demo as? any UKFirstRunDemoHosting else { return fallbackMetrics }
         return hosting.firstRunDemoMetrics
+    }
+    /// Stacked-overflow height needed by a measured compact sample.
+    func bodyHeight(width: CGFloat) -> CGFloat? {
+        demo.updateTraitsIfNeeded()
+        guard width > 0, let hosting = demo as? any UKFirstRunDemoHosting,
+              let height = hosting.firstRunDemoBodyHeight(width: width), height.isFinite
+        else { return nil }
+        return ceil(max(0, height))
     }
 
     /// Whether the contained demo exposes native interactions and accessibility.
@@ -181,6 +198,7 @@ final class UKFirstRunDemoSlot: UIView {
         updateInteractivity()
 
         if let hosting = demo as? any UKFirstRunDemoHosting {
+            let previousBodyHeight = bodyHeight(width: rounded.width)
             let metrics = self.metrics
             demo.transform = .identity
             demo.frame = bounds
@@ -196,6 +214,9 @@ final class UKFirstRunDemoSlot: UIView {
                     demo.center = CGPoint(x: bounds.midX, y: bounds.midY)
                     demo.transform = CGAffineTransform(scaleX: scale, y: scale)
                 }
+            }
+            if bodyHeight(width: rounded.width) != previousBodyHeight {
+                geometryDidChange?()
             }
             return
         }

@@ -1,5 +1,5 @@
 #if os(iOS)
-import FestivalCore
+@testable import FestivalCore
 import FestivalDesign
 import Foundation
 import Testing
@@ -35,6 +35,40 @@ struct FirstRunUIKitDemoTests {
             starts.increment()
             throw FestivalAPIError.invalidResource
         })
+    }
+
+    private func ax5BodyStage(
+        page: FirstRunPageKey, slideID: String
+    ) throws -> (host: UIView, slide: UKFirstRunSlideView, stage: UIView) {
+        let definition = try #require(
+            FirstRunCatalog.slides(for: page).first { $0.id == slideID }
+        )
+        let slide = UKFirstRunSlideView(
+            page: page, slide: definition,
+            session: sessionWithoutReads(Starts()),
+            scoreHistoryEntries: [], preview: nil, layout: { .standardPhone }
+        )
+        slide.traitOverrides.preferredContentSizeCategory =
+            .accessibilityExtraExtraExtraLarge
+        slide.traitOverrides.horizontalSizeClass = .regular
+        let host = UIView(frame: CGRect(x: 0, y: 0, width: 488, height: 760))
+        host.addSubview(slide)
+        slide.apply(.init(
+            arrangement: .stacked,
+            footerArrangement: .inline,
+            scrollMode: .body,
+            stage: .init(x: 16, y: 8, width: 456, height: 300),
+            narration: .init(x: 16, y: 316, width: 456, height: 300),
+            footer: .init(x: 16, y: 694, width: 456, height: 66),
+            leadingMargin: 16,
+            trailingMargin: 16
+        ))
+        host.layoutIfNeeded()
+        let stage = try #require(descendants(in: slide).first {
+            $0.accessibilityIdentifier == "fst.first-run.stage"
+        })
+        #expect(abs(stage.bounds.width - 456) <= 0.5)
+        return (host, slide, stage)
     }
 
     @Test("Mounted Songs row demos never start catalogue or Shop work")
@@ -98,6 +132,72 @@ struct FirstRunUIKitDemoTests {
         _ = try identified("fst.first-run.demo.songs-new-in-shop.row.0", in: demo)
         _ = try identified("fst.first-run.demo.songs-new-in-shop.skeleton.0", in: demo)
         #expect(demo.accessibilityElementsHidden)
+    }
+
+    @Test("AX5 body mode keeps whole Songs icon and metadata rows inside the stage")
+    func songsRowsRemainWholeAtAX5BodyWidth() throws {
+        for (slideID, rowID) in [
+            ("songs-icons", "fst.first-run.demo.songs-icons.row.0"),
+            ("songs-metadata", "fst.first-run.demo.songs-metadata.row.0"),
+        ] {
+            let mounted = try ax5BodyStage(page: .songs, slideID: slideID)
+            let row = try identified(rowID, in: mounted.slide)
+            let frame = row.convert(row.bounds, to: mounted.stage)
+            #expect(!row.isHidden, "\(slideID) has one complete row")
+            #expect(
+                mounted.stage.bounds.insetBy(dx: -0.5, dy: -0.5).contains(frame),
+                "\(slideID) row remains inside the body stage"
+            )
+            #expect(
+                descendants(in: mounted.slide).first {
+                    $0.accessibilityIdentifier == "fst.first-run.demo.\(slideID).canvas"
+                }?.accessibilityElementsHidden == true
+            )
+            withExtendedLifetime(mounted.host) {}
+        }
+    }
+
+    @Test("AX5 form-sheet overflow budgets a whole Songs compact sample")
+    func formSheetOverflowUsesActualWidthSample() async throws {
+        let definition = try #require(
+            FirstRunCatalog.slides(for: .songs).first { $0.id == "songs-icons" }
+        )
+        let carousel = UKFirstRunCarouselViewController(
+            page: .songs, slides: [definition],
+            session: sessionWithoutReads(Starts())
+        ) {}
+        carousel.traitOverrides.preferredContentSizeCategory =
+            .accessibilityExtraExtraExtraLarge
+        carousel.traitOverrides.horizontalSizeClass = .regular
+        let navigation = UINavigationController(rootViewController: carousel)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 520, height: 983))
+        window.rootViewController = navigation
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        navigation.view.layoutIfNeeded()
+        try await Task.sleep(for: .milliseconds(20))
+        navigation.view.layoutIfNeeded()
+        carousel.presentationDidFinish(animated: false)
+        carousel.view.layoutIfNeeded()
+
+        let slide = try #require(
+            descendants(in: carousel.view).compactMap { $0 as? UKFirstRunSlideView }.first
+        )
+        let stage = try #require(descendants(in: carousel.view).first {
+            $0.accessibilityIdentifier == "fst.first-run.stage"
+        })
+        let row = try #require(
+            descendants(in: carousel.view).first {
+                $0.accessibilityIdentifier == "fst.first-run.demo.songs-icons.row.0"
+            },
+            "stage=\(stage.bounds.size), required=\(slide.demoBodyHeight(width: stage.bounds.width) ?? -1)"
+        )
+        let frame = row.convert(row.bounds, to: stage)
+        #expect(!row.isHidden)
+        #expect(stage.bounds.insetBy(dx: -0.5, dy: -0.5).contains(frame))
+        if let required = slide.demoBodyHeight(width: stage.bounds.width) {
+            #expect(stage.bounds.height + 0.5 >= required)
+        }
     }
 
     @Test("Sort lesson controls mutate only local state and remain named buttons")
@@ -724,6 +824,60 @@ struct FirstRunSuggestionsUIKitDemoTests {
             in: scrolling
         )
         #expect(starts.value == 0)
+    }
+
+    @Test("AX5 body mode keeps a Suggestions heading and whole first row")
+    func categoryCardKeepsCompactSampleAtAX5BodyWidth() throws {
+        let definition = try #require(
+            FirstRunCatalog.slides(for: .suggestions).first {
+                $0.id == "suggestions-category-card"
+            }
+        )
+        let slide = UKFirstRunSlideView(
+            page: .suggestions, slide: definition,
+            session: sessionWithoutReads(Starts()),
+            scoreHistoryEntries: [], preview: nil, layout: { .standardPhone }
+        )
+        slide.traitOverrides.preferredContentSizeCategory =
+            .accessibilityExtraExtraExtraLarge
+        slide.traitOverrides.horizontalSizeClass = .regular
+        let host = UIView(frame: CGRect(x: 0, y: 0, width: 488, height: 760))
+        host.addSubview(slide)
+        slide.apply(.init(
+            arrangement: .stacked,
+            footerArrangement: .inline,
+            scrollMode: .body,
+            stage: .init(x: 16, y: 8, width: 456, height: 300),
+            narration: .init(x: 16, y: 316, width: 456, height: 300),
+            footer: .init(x: 16, y: 694, width: 456, height: 66),
+            leadingMargin: 16,
+            trailingMargin: 16
+        ))
+        host.layoutIfNeeded()
+        let stage = try #require(descendants(in: slide).first {
+            $0.accessibilityIdentifier == "fst.first-run.stage"
+        })
+        let card = try identified(
+            "fst.first-run.demo.suggestions-category-card.card", in: slide
+        )
+        let heading = try identified(
+            "fst.first-run.demo.suggestions-category-card.card.heading", in: slide
+        )
+        let row = try identified(
+            "fst.first-run.demo.suggestions-category-card.card.row.0", in: slide
+        )
+        for item in [card, heading, row] {
+            let frame = item.convert(item.bounds, to: stage)
+            #expect(stage.bounds.insetBy(dx: -0.5, dy: -0.5).contains(frame))
+        }
+        #expect(
+            descendants(in: slide).contains {
+                $0.accessibilityIdentifier
+                    == "fst.first-run.demo.suggestions-category-card"
+                    && $0.accessibilityElementsHidden
+            }
+        )
+        withExtendedLifetime(host) {}
     }
 
     @Test("Infinite scroll starts after activation when layout creates overflow")

@@ -159,6 +159,39 @@ struct FirstRunSongInfoDemoPolicyTests {
         }
     }
 
+    @Test("AX5 body mode keeps one whole Song Info row and its action")
+    func scoreCardsKeepCompactSampleAtAX5BodyWidth() throws {
+        for (slideID, rowID, actionID) in [
+            (
+                "songinfo-view-all",
+                "fst.first-run.demo.songinfo-view-all.row.0",
+                "fst.first-run.demo.songinfo-view-all.cta"
+            ),
+            (
+                "songinfo-top-scores",
+                "fst.first-run.demo.songinfo-top-scores.row.1",
+                "fst.first-run.demo.songinfo-top-scores.view-all"
+            ),
+        ] {
+            let mounted = try ax5BodyStage(slideID: slideID)
+            for identifier in [rowID, actionID] {
+                let item = try #require(descendants(of: mounted.slide).first {
+                    $0.accessibilityIdentifier == identifier && !$0.isHidden
+                })
+                let frame = item.convert(item.bounds, to: mounted.stage)
+                #expect(
+                    mounted.stage.bounds.insetBy(dx: -0.5, dy: -0.5).contains(frame),
+                    "\(slideID) keeps \(identifier) whole"
+                )
+            }
+            #expect(descendants(of: mounted.slide).contains {
+                $0.accessibilityIdentifier == "fst.first-run.demo.\(slideID)"
+                    && $0.accessibilityElementsHidden
+            })
+            withExtendedLifetime(mounted.host) {}
+        }
+    }
+
     @Test("Bar selection measures its compact legend and complete detail row")
     func barSelectionMeasuredChrome() throws {
         let preview = try #require(UKFirstRunSongChartPreview(slideID: "songinfo-bar-select"))
@@ -324,6 +357,34 @@ struct FirstRunSongInfoDemoPolicyTests {
         #expect(all.allSatisfy { !($0.accessibilityIdentifier?.hasPrefix("fst.paths.") == true) })
     }
 
+    @Test("AX5 body mode keeps both Paths menus and a complete first staff")
+    func pathsKeepsCompactStaffAtAX5BodyWidth() throws {
+        let mounted = try ax5BodyStage(slideID: "songinfo-paths")
+        let instrument = try #require(descendants(of: mounted.slide).first {
+            $0.accessibilityIdentifier
+                == "fst.first-run.demo.songinfo-paths.instrument"
+        })
+        let difficulty = try #require(descendants(of: mounted.slide).first {
+            $0.accessibilityIdentifier
+                == "fst.first-run.demo.songinfo-paths.difficulty"
+        })
+        let chart = try #require(descendants(of: mounted.slide).first {
+            $0.accessibilityIdentifier
+                == "fst.first-run.demo.songinfo-paths.chart"
+        })
+        for item in [instrument, difficulty, chart] {
+            let frame = item.convert(item.bounds, to: mounted.stage)
+            #expect(mounted.stage.bounds.insetBy(dx: -0.5, dy: -0.5).contains(frame))
+        }
+        #expect(instrument.bounds.width >= 44 && instrument.bounds.height >= 44)
+        #expect(difficulty.bounds.width >= 44 && difficulty.bounds.height >= 44)
+        #expect(chart.bounds.height >= 104)
+        #expect(instrument.accessibilityTraits.contains(.button))
+        #expect(difficulty.accessibilityTraits.contains(.button))
+        #expect(chart.accessibilityTraits.contains(.image))
+        withExtendedLifetime(mounted.host) {}
+    }
+
     @Test("Paths keeps the old sample through fade-out and commits the latest choice")
     func pathsCommitAfterFadeOut() async throws {
         let preview = UKFirstRunPathsPreview(layout: { .standardPhone })
@@ -350,6 +411,40 @@ struct FirstRunSongInfoDemoPolicyTests {
 
     private func descendants(of view: UIView) -> [UIView] {
         [view] + view.subviews.flatMap(descendants)
+    }
+
+    private func ax5BodyStage(
+        slideID: String
+    ) throws -> (host: UIView, slide: UKFirstRunSlideView, stage: UIView) {
+        let definition = try #require(
+            FirstRunCatalog.slides(for: .songInfo).first { $0.id == slideID }
+        )
+        let slide = UKFirstRunSlideView(
+            page: .songInfo, slide: definition,
+            session: FestivalSession(factory: { throw FestivalAPIError.invalidResource }),
+            scoreHistoryEntries: [], preview: nil, layout: { .standardPhone }
+        )
+        slide.traitOverrides.preferredContentSizeCategory =
+            .accessibilityExtraExtraExtraLarge
+        slide.traitOverrides.horizontalSizeClass = .regular
+        let host = UIView(frame: CGRect(x: 0, y: 0, width: 488, height: 760))
+        host.addSubview(slide)
+        slide.apply(.init(
+            arrangement: .stacked,
+            footerArrangement: .inline,
+            scrollMode: .body,
+            stage: .init(x: 16, y: 8, width: 456, height: 300),
+            narration: .init(x: 16, y: 316, width: 456, height: 300),
+            footer: .init(x: 16, y: 694, width: 456, height: 66),
+            leadingMargin: 16,
+            trailingMargin: 16
+        ))
+        host.layoutIfNeeded()
+        let stage = try #require(descendants(of: slide).first {
+            $0.accessibilityIdentifier == "fst.first-run.stage"
+        })
+        #expect(abs(stage.bounds.width - 456) <= 0.5)
+        return (host, slide, stage)
     }
 }
 #endif

@@ -255,8 +255,19 @@
   `preferredHeight` and `.reflow`/interactive behavior through the one stage API.
   The modal uses the active slide's metrics for split/stack sizing and the fitting
   sheet height, keeps title-to-description spacing at 10 pt and supplies
-  pixel-rounded stages. Geometry-only re-applies keep demo state, pulse epoch and
-  rotation deadlines; the carousel still pins Back, dots and Next/Done.
+  pixel-rounded stages. When the measured ladder reaches combined body scrolling,
+  `UKFirstRunDemoHosting.firstRunDemoBodyHeight(width:)` may raise the stage above
+  its standard metrics to the height of the demo's smallest whole compact sample
+  at the actual width and live traits. A stacked narration-scroll plan also uses
+  that compact measurement when it has entered the overflow ladder; a stacked
+  plan stays unchanged when its published stage already fits the sample, and
+  split plans never read the hook. This keeps canonical rows,
+  menus, headings and CTAs at 1× instead of cropping a fixed-size stage
+  ([HIG Layout](https://developer.apple.com/design/human-interface-guidelines/layout);
+  [HIG Typography](https://developer.apple.com/design/human-interface-guidelines/typography)
+  says to let content reflow as text grows). Geometry-only re-applies keep demo
+  state, pulse epoch and rotation deadlines; the carousel still pins Back, dots
+  and Next/Done.
 - Player History Score History is the canonical `UKBoardScoreHistoryRowView` in a measured
   prefix of the five relative-date samples. It never crops or shrinks a row: the fit admits
   the largest whole prefix with 4 pt gaps and 12 pt entrance clearance, and AX uses the

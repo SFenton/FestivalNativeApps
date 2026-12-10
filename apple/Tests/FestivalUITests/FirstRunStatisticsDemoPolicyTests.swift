@@ -178,6 +178,51 @@ struct FirstRunStatisticsDemoPolicyTests {
         #expect(abs(stage.bounds.height - required) <= 0.5)
     }
 
+    @Test("AX5 body mode keeps the Statistics overview's first complete row")
+    func overviewKeepsWholeRowAtAX5BodyWidth() throws {
+        let catalogSlide = try #require(
+            FirstRunCatalog.slides(for: .statistics).first {
+                $0.id == "statistics-overview"
+            }
+        )
+        let slide = UKFirstRunSlideView(
+            page: .statistics, slide: catalogSlide,
+            session: FestivalSession(factory: { throw FestivalAPIError.invalidResource }),
+            scoreHistoryEntries: [], preview: nil, layout: { .standardPhone }
+        )
+        slide.traitOverrides.preferredContentSizeCategory =
+            .accessibilityExtraExtraExtraLarge
+        slide.traitOverrides.horizontalSizeClass = .regular
+        let container = UIView(frame: CGRect(x: 0, y: 0, width: 488, height: 760))
+        container.addSubview(slide)
+        slide.apply(.init(
+            arrangement: .stacked,
+            footerArrangement: .inline,
+            scrollMode: .body,
+            stage: .init(x: 16, y: 8, width: 456, height: 300),
+            narration: .init(x: 16, y: 316, width: 456, height: 300),
+            footer: .init(x: 16, y: 694, width: 456, height: 66),
+            leadingMargin: 16,
+            trailingMargin: 16
+        ))
+        container.layoutIfNeeded()
+        let stage = try #require(descendants(of: slide).first {
+            $0.accessibilityIdentifier == "fst.first-run.stage"
+        })
+        let tile = try #require(descendants(of: slide).first {
+            $0.accessibilityIdentifier
+                == "fst.first-run.demo.statistics-overview.tile.songs-played"
+                && isShown($0, in: slide)
+        })
+        let frame = tile.convert(tile.bounds, to: stage)
+        #expect(stage.bounds.insetBy(dx: -0.5, dy: -0.5).contains(frame))
+        #expect(descendants(of: slide).contains {
+            $0.accessibilityIdentifier == "fst.first-run.demo.statistics-overview"
+                && $0.accessibilityElementsHidden
+        })
+        withExtendedLifetime(container) {}
+    }
+
     @Test("Accessibility minima cover the first complete Statistics sample")
     func accessibilityMetricsCoverFirstSample() throws {
         for slideID in [

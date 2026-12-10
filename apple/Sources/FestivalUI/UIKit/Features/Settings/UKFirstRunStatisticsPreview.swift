@@ -22,6 +22,7 @@ final class UKFirstRunStatisticsPreview: UIView, UKFirstRunDemoHosting {
     private var stage = FirstRunStage(size: .zero, isSplit: false, reduceMotion: false)
     private var entranceRise: CGFloat = CGFloat(FirstRunMotion.entranceRise)
     private var lastFitSignature: String?
+    private var measuredBodyHeight: CGFloat?
 
     /// Creates one measured Statistics guide preview.
     ///
@@ -129,6 +130,11 @@ final class UKFirstRunStatisticsPreview: UIView, UKFirstRunDemoHosting {
         )
     }
 
+    func firstRunDemoBodyHeight(width: CGFloat) -> CGFloat? {
+        guard width > 0 else { return nil }
+        return max(ceil(minimumHeight(at: width)), measuredBodyHeight ?? 0)
+    }
+
     var firstRunDemoEntranceItems: [(view: UIView, delay: TimeInterval)] {
         if let table {
             return [(table, 0)]
@@ -168,6 +174,7 @@ final class UKFirstRunStatisticsPreview: UIView, UKFirstRunDemoHosting {
 
     private func fitContent() {
         guard stage.size.width > 0, stage.size.height > 0 else { return }
+        measuredBodyHeight = ceil(minimumHeight(at: stage.size.width))
         let signature = "\(stage.size.width)|\(stage.size.height)|" +
             "\(traitCollection.preferredContentSizeCategory.rawValue)"
         guard signature != lastFitSignature else { return }

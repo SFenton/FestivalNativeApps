@@ -76,6 +76,7 @@ final class UKFirstRunSuggestionsPreview: UIView, UKFirstRunDemoHosting {
     private var scrollEnabled = false
     private var holdsScrollAtTop = false
     private var heldAtTop = false
+    private var measuredBodyHeight: CGFloat?
 
     /// Creates a measured Suggestions demo over the session-published song pool.
     ///
@@ -137,6 +138,29 @@ final class UKFirstRunSuggestionsPreview: UIView, UKFirstRunDemoHosting {
             fit: .reflow,
             interactive: false
         )
+    }
+
+    func firstRunDemoBodyHeight(width: CGFloat) -> CGFloat? {
+        guard mode == .category, width > 0 else { return nil }
+        let required = measuredCategoryBodyHeight(at: width)
+        return required.map { max($0, measuredBodyHeight ?? 0) }
+    }
+
+    private func measuredCategoryBodyHeight(at width: CGFloat) -> CGFloat? {
+        mode.templates.enumerated().compactMap { index, template in
+            let candidates = FirstRunSuggestionsCategoryCardDemo.window(
+                of: pool, template: index, songsPerCard: 1, stride: 1
+            )
+            guard let song = candidates.first else { return nil as CGFloat? }
+            return ceil(
+                makeCard(
+                    template: template,
+                    songs: [song],
+                    identifierPrefix: "fst.first-run.demo.\(mode.slideID).body-measure",
+                    guideRowWidth: width
+                ).fittedHeight(at: width, traits: guideTraits)
+            )
+        }.max()
     }
 
     func firstRunDemoAvailableSizeDidChange(_ stage: FirstRunStage) {
@@ -234,6 +258,9 @@ final class UKFirstRunSuggestionsPreview: UIView, UKFirstRunDemoHosting {
 
     private func rebuildCards() {
         guard stage.size.width > 0 else { return }
+        if mode == .category {
+            measuredBodyHeight = measuredCategoryBodyHeight(at: stage.size.width)
+        }
         track.arrangedSubviews.forEach {
             track.removeArrangedSubview($0)
             $0.removeFromSuperview()
@@ -286,7 +313,8 @@ final class UKFirstRunSuggestionsPreview: UIView, UKFirstRunDemoHosting {
     private func makeCard(
         template: FirstRunSuggestionsCategoryCardDemo.Template,
         songs: [Song],
-        identifierPrefix: String
+        identifierPrefix: String,
+        guideRowWidth: CGFloat? = nil
     ) -> UKSuggestionCardView {
         UKSuggestionCardView(
             category: template.category(songs),
@@ -294,7 +322,7 @@ final class UKFirstRunSuggestionsPreview: UIView, UKFirstRunDemoHosting {
             presentation: .guide(allowsArtwork: mayLoadArtwork),
             defersArtwork: true,
             guideRegularWidth: guideTraits.horizontalSizeClass == .regular,
-            guideRowWidth: stage.size.width,
+            guideRowWidth: guideRowWidth ?? stage.size.width,
             guideIdentifierPrefix: identifierPrefix
         )
     }

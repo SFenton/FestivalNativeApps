@@ -54,6 +54,15 @@
    [Accessibility](https://developer.apple.com/design/human-interface-guidelines/accessibility)
    (**should**, 200% text and 44×44 pt iPad targets) applies to the radio lesson; HIG
    Materials keeps the content-layer ranking card on standard material.
+14. In the stacked overflow path (combined body scroll or narration scroll), the form
+    sheet grows the stage to the mounted demo's measured whole compact sample at the
+    live portrait width and current traits. The extra stage height is demo-local
+    measurement, not a split-plan height change; a stacked stage that already fits
+    its sample is unchanged. Back, Close, page position and Next/Done remain pinned.
+    This follows
+    HIG [Layout](https://developer.apple.com/design/human-interface-guidelines/layout)
+    and [Typography](https://developer.apple.com/design/human-interface-guidelines/typography)
+    by preserving complete rows and native text size instead of clipping a preview.
 
 ## Evidence
 
