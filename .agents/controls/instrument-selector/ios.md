@@ -9,6 +9,8 @@
 - `UKInstrumentSelectorView` can opt into a guide-only selection duration and CSS ease;
   the production default remains 200 ms ease-out. Compact centre replacement keeps the
   Previous/Next instances, so activating an arrow does not discard VoiceOver focus; an
-  arrow-driven first-run chart change announces its new lesson heading. First Run Songs
-  and Suggestions use this opt-in at 150 ms without writing Settings or issuing work.
+  arrow-driven first-run chart change announces its new lesson heading. A width-driven
+  full/compact rebuild restores the matching identifier (or the first surviving selector
+  control) instead of dropping focus. First Run Songs and Suggestions use this opt-in at
+  150 ms without writing Settings or issuing work.
 - Used on: Song Detail Score History (graph look, required; `fst.song-detail.history.instrument`), Suggestions Filter instrument-specific (`fst.suggestions.filter.instrument-picker`), and Songs Filter (`fst.songs.filter.instrument`, filter look, `deferSelection: true`). Tapping the selected Songs icon clears the instrument and hides the Season/Percentile/Stars/Intensity rows. The player profile has no instrument switcher on the web (its Rank History cards are one instrument each), so none is added. Paths uses a native instrument menu instead (issue #88; [chopt-paths/ios.md](../chopt-paths/ios.md)). Full Rankings' instrument pill may adopt it.

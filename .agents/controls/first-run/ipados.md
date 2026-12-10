@@ -17,7 +17,11 @@
 4. Sort, Navigation and Filter remain interactive at Large and AX text. Their rows wrap,
    the flyout/lesson becomes scrollable only after the modal fallback requires it, and
    Back/Close/dots/Next remain pinned outside that scroll.
-5. HIG [Layout](https://developer.apple.com/design/human-interface-guidelines/layout) and
+5. Suggestions category cards and the six-card glide use the same measured whole-row
+   rules and scene horizontal size class as the Suggestions page. The global and
+   per-instrument filter lessons expose native switches after narration; values remain
+   local to the guide and rows disappear as whole units before body overflow.
+6. HIG [Layout](https://developer.apple.com/design/human-interface-guidelines/layout) and
    [Typography](https://developer.apple.com/design/human-interface-guidelines/typography)
    favor whole content and adaptable text over a cropped or shrunken miniature.
 

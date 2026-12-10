@@ -1108,33 +1108,111 @@ final class FirstRunJourneyTests: XCTestCase {
         }
     }
 
-    /// Suggestions shows the global category switches and the four instrument switches
-    /// in separate guide previews, without letting the user activate them.
+    /// Suggestions filter lessons mutate only visit-local state and reset on re-entry.
     @MainActor
-    func testSuggestionsGuideShowsReadOnlyGlobalAndInstrumentFilters() {
+    func testSuggestionsFilterGuideTogglesLocallyAndResetsOnReentry() {
         continueAfterFailure = false
-        let app = fixtureApp()
-        app.launchEnvironment["FST_DEBUG_TAB"] = "suggestions"
-        app.launchEnvironment["FST_DEBUG_PROFILE"] = "fixture-player-1:Fixture Player 1"
-        app.launchEnvironment["FST_DEBUG_STILL_BACKGROUND"] = "1"
-        app.launch()
+        let app = guideReplayApp()
+        replayGuide("suggestions", in: app)
+        let next = app.buttons["fst.first-run.next"]
+        XCTAssertTrue(next.waitForExistence(timeout: FestivalApp.budget(15)))
+        next.tap()
+        waitForPage(app, "2 of 4")
+        let nearFC = app.switches[
+            "fst.first-run.demo.suggestions-global-filter.toggle.nearFC"
+        ]
+        XCTAssertTrue(nearFC.waitForExistence(timeout: 5))
+        XCTAssertEqual(nearFC.value as? String, "1")
+        nearFC.coordinate(
+            withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5)
+        ).tap()
+        XCTAssertEqual(nearFC.value as? String, "0")
+
+        next.tap()
+        waitForPage(app, "3 of 4")
+        let instrumentNearFC = app.switches[
+            "fst.first-run.demo.suggestions-instrument-filter.toggle.nearFC"
+        ]
+        XCTAssertTrue(instrumentNearFC.waitForExistence(timeout: 5))
+        instrumentNearFC.tap()
+        XCTAssertEqual(instrumentNearFC.value as? String, "0")
+        let instrumentNext = app.buttons[
+            "fst.first-run.demo.suggestions-instrument-filter.instrument.next"
+        ]
+        XCTAssertTrue(instrumentNext.waitForExistence(timeout: 5))
+        instrumentNext.tap()
+        XCTAssertEqual(instrumentNearFC.value as? String, "1")
+        let instrumentPrevious = app.buttons[
+            "fst.first-run.demo.suggestions-instrument-filter.instrument.previous"
+        ]
+        instrumentPrevious.tap()
+        XCTAssertEqual(instrumentNearFC.value as? String, "0")
+        let instrumentCentre = app.buttons[
+            "fst.first-run.demo.suggestions-instrument-filter.instrument.centre"
+        ]
+        instrumentCentre.tap()
+        XCTAssertTrue(instrumentNearFC.waitForNonExistence(timeout: 5))
+        instrumentPrevious.tap()
+        XCTAssertTrue(instrumentNearFC.waitForExistence(timeout: 5))
+        XCTAssertEqual(instrumentNearFC.value as? String, "1")
+
+        next.tap()
+        waitForPage(app, "4 of 4")
+        app.buttons["fst.first-run.back"].tap()
+        waitForPage(app, "3 of 4")
+        XCTAssertEqual(instrumentNearFC.value as? String, "1")
+        app.buttons["fst.first-run.back"].tap()
+        waitForPage(app, "2 of 4")
+        XCTAssertEqual(nearFC.value as? String, "1")
+    }
+
+    /// Both Suggestions filter lessons stay named, ordered and reachable at AX5.
+    @MainActor
+    func testSuggestionsFilterGuideReadsInOrderAtLargestText() throws {
+        continueAfterFailure = false
+        let app = guideReplayApp()
+        app.launchArguments += [
+            "-UIPreferredContentSizeCategoryName",
+            UIContentSizeCategory.accessibilityExtraExtraExtraLarge.rawValue,
+        ]
+        replayGuide("suggestions", in: app)
         let next = app.buttons["fst.first-run.next"]
         XCTAssertTrue(next.waitForExistence(timeout: FestivalApp.budget(15)))
         next.tap()
         waitForPage(app, "2 of 4")
         let global = slide(app, titled: "Filter Suggestions")
         XCTAssertTrue(global.waitForExistence(timeout: 5))
-        XCTAssertEqual(global.elementType, .staticText)
-        XCTAssertNotNil(RecognizedText.recognizeLine("Star Progress", in: global).text)
-        XCTAssertFalse(app.switches["fst.suggestions.filter.type.starProgress"].exists)
+        try assertGuidePageAccessible(
+            app, slide: global, page: 2, last: false, form: "Suggestions global filter AX5",
+            interactiveDemoPrefix: "fst.first-run.demo.suggestions-global-filter."
+        )
+        let visibleGlobalSwitches = app.switches.matching(
+            NSPredicate(
+                format: "identifier BEGINSWITH %@",
+                "fst.first-run.demo.suggestions-global-filter.toggle."
+            )
+        ).allElementsBoundByIndex
+        XCTAssertFalse(visibleGlobalSwitches.isEmpty)
+        for control in visibleGlobalSwitches {
+            XCTAssertGreaterThanOrEqual(control.frame.height, 44 * 0.96)
+            XCTAssertTrue(control.isHittable)
+            XCTAssertFalse(control.label.isEmpty)
+            XCTAssertEqual(control.value as? String, "1")
+        }
+        try auditGuidePage(app, title: "Filter Suggestions", form: "Suggestions global filter AX5")
 
         next.tap()
         waitForPage(app, "3 of 4")
         let instruments = slide(app, titled: "Per-Instrument Filters")
         XCTAssertTrue(instruments.waitForExistence(timeout: 5))
-        XCTAssertEqual(instruments.elementType, .staticText)
-        XCTAssertNotNil(RecognizedText.recognizeLine("Drums", in: instruments).text)
-        XCTAssertFalse(app.switches["fst.suggestions.filter.instrument.Solo_Drums"].exists)
+        try assertGuidePageAccessible(
+            app, slide: instruments, page: 3, last: false, form: "Suggestions instrument filter AX5",
+            interactiveDemoPrefix: "fst.first-run.demo.suggestions-instrument-filter."
+        )
+        try auditGuidePage(
+            app, title: "Per-Instrument Filters",
+            form: "Suggestions instrument filter AX5"
+        )
         XCTAssertTrue(next.isHittable)
     }
 
