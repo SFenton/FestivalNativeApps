@@ -341,10 +341,13 @@ final class UKScoreHistoryChartView: UIView {
     ///   - chartWidth: The card's measured width (the page size).
     ///   - reservesPager: Keep the pager row's space even when one page holds everything.
     ///   - currentSeason: The catalogue's current season, for the detail row.
+    ///   - configuration: The live production chart or the opt-in guide presentation.
+    ///   - traits: Optional guide traits when the chart is created before joining its host.
     init(
         rows: [ScoreHistoryEntry], instrument: Instrument, chartWidth: CGFloat,
         reservesPager: Bool, currentSeason: Int?,
-        configuration: Configuration = .live
+        configuration: Configuration = .live,
+        traits: UITraitCollection? = nil
     ) {
         self.rows = rows
         self.instrument = instrument
@@ -407,7 +410,7 @@ final class UKScoreHistoryChartView: UIView {
         } else {
             stack.addArrangedSubview(plot)
         }
-        let legend = legend()
+        let legend = legend(traits: traits)
         legendView = legend
         stack.addArrangedSubview(legend)
         if case .live = configuration, paging.needsPagination {
@@ -475,7 +478,9 @@ final class UKScoreHistoryChartView: UIView {
                 gold: SongScoreHistoryModel.isGold(entry)
             )
         }
-        let legend = Self.makeLegend(points: points, isDemo: true, traits: traits)
+        let legend = Self.makeLegend(
+            points: points, isDemo: true, compactDemo: includesDetail, traits: traits
+        )
         let legendHeight = UKSelfSizing.fittingHeight(of: legend, width: chartWidth)
         let detailHeight = includesDetail
             ? sample.map {
@@ -503,7 +508,7 @@ final class UKScoreHistoryChartView: UIView {
         else { tickLevel = .endpoints }
         return DemoLayout(
             plotHeight: plotHeight, visibleCount: visibleCount, titles: titles,
-            tickLevel: tickLevel, selectionStyle: .stroke,
+            tickLevel: tickLevel, selectionStyle: includesDetail ? .stroke : .dim,
             legendHeight: legendHeight, detailHeight: detailHeight,
             minimumHeight: chrome + minimumPlotHeight
         )
@@ -613,12 +618,16 @@ final class UKScoreHistoryChartView: UIView {
         return row
     }
 
-    private func legend() -> UIView {
-        Self.makeLegend(points: points, isDemo: configuration.isDemo, traits: traitCollection)
+    private func legend(traits: UITraitCollection? = nil) -> UIView {
+        Self.makeLegend(
+            points: points, isDemo: configuration.isDemo,
+            compactDemo: configuration.usesCompactDemoLegend,
+            traits: traits ?? traitCollection
+        )
     }
 
     private static func makeLegend(
-        points: [UKScoreHistoryPlotView.Point], isDemo: Bool,
+        points: [UKScoreHistoryPlotView.Point], isDemo: Bool, compactDemo: Bool = false,
         traits: UITraitCollection
     ) -> UIView {
         var holder: UIView!
@@ -673,12 +682,14 @@ final class UKScoreHistoryChartView: UIView {
             score.alignment = .center
             items.append(score)
             let row: UIStackView
+            var accuracyGroup: UIStackView?
             if isDemo, items.count == 3 {
                 let first = UIStackView(arrangedSubviews: Array(items.prefix(2)))
                 first.spacing = 16
                 first.alignment = .center
                 row = UIStackView(arrangedSubviews: [first, items[2]])
                 row.axis = .vertical
+                accuracyGroup = first
             } else {
                 row = UIStackView(arrangedSubviews: items)
             }
@@ -693,12 +704,17 @@ final class UKScoreHistoryChartView: UIView {
                     for child in view.subviews { fitLabels(in: child) }
                 }
                 fitLabels(in: row)
+                if let accuracyGroup {
+                    accuracyGroup.axis = stacked ? .vertical : .horizontal
+                    accuracyGroup.spacing = stacked ? 6 : 16
+                    accuracyGroup.alignment = stacked ? .fill : .center
+                }
                 if isDemo, items.count == 3 {
                     row.axis = .vertical
                 } else {
                     row.axis = stacked ? .vertical : .horizontal
                 }
-                row.spacing = stacked ? 6 : 16
+                row.spacing = stacked ? 6 : compactDemo ? 4 : 16
                 row.alignment = stacked ? .fill : .center
             }
             fit(row, traits: traits)
@@ -827,6 +843,11 @@ private extension UKScoreHistoryChartView.Configuration {
     var isDemo: Bool {
         if case .demo = self { return true }
         return false
+    }
+
+    var usesCompactDemoLegend: Bool {
+        guard case let .demo(layout) = self else { return false }
+        return layout.selectionStyle == .stroke
     }
 }
 #endif
