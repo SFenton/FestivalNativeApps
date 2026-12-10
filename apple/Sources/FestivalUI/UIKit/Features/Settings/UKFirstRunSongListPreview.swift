@@ -1,7 +1,6 @@
 #if os(iOS)
 import FestivalCore
 import FestivalDesign
-import OSLog
 import UIKit
 
 // MARK: - Song List preview
@@ -11,8 +10,6 @@ import UIKit
 @MainActor
 final class UKFirstRunSongListPreview: UIView {
     private static let rowSpacing: CGFloat = 8
-    private static let logger = Logger(subsystem: "com.sfenton.festivalscoretracker", category: "FirstRun")
-
     /// The catalogue presentation and sample values for a guide slide.
     enum Kind {
         case songList, instrumentIcons, metadata
@@ -123,11 +120,11 @@ final class UKFirstRunSongListPreview: UIView {
     private let suggestions: UKFirstRunSuggestionsPreview?
     private let rivalDetail: UKFirstRunRivalDetailPreview?
     private let networkObservation = UKObservationBag()
+    private let sessionObservation = UKObservationBag()
     private var settingsObserver: UKAccessibilityObserver?
     nonisolated(unsafe) private var sceneObservers: [NSObjectProtocol] = []
     private var slots: [Slot] = []
     private var rotation: FirstRunRowRotation<Song>?
-    private var loadTask: Task<Void, Never>?
     private var rotationTask: Task<Void, Never>?
     private var rivalPhase = 0
     private var isActive = false
@@ -191,6 +188,12 @@ final class UKFirstRunSongListPreview: UIView {
             _ = ArtworkNetworkStatus.shared.isConstrained
             self?.refreshPlayback()
         }
+        sessionObservation.observe { [weak self] in
+            _ = session.firstRunSongPool
+            _ = session.currentShop
+            _ = session.publicationRevision
+            self?.bindSessionPool()
+        }
         let center = NotificationCenter.default
         sceneObservers = [UIScene.didActivateNotification, UIScene.willDeactivateNotification].map { name in
             center.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
@@ -215,7 +218,6 @@ final class UKFirstRunSongListPreview: UIView {
 
     deinit {
         sceneObservers.forEach { NotificationCenter.default.removeObserver($0) }
-        loadTask?.cancel()
         rotationTask?.cancel()
     }
 
@@ -268,30 +270,7 @@ final class UKFirstRunSongListPreview: UIView {
             hardEdge: UKAccessibility.hardEdge(traitCollection)
         )
         configurePulses()
-        if visible, rotation == nil, loadTask == nil {
-            let visibleCount = kind.visibleCount
-            let count = kind.rotates ? FirstRunDemoSongs.rotationPoolSize : visibleCount
-            let prefersShop = kind.prefersShop
-            loadTask = Task { [weak self, session] in
-                do {
-                    let payload = try await session.catalog()
-                    try Task.checkCancellation()
-                    let songs = session.firstRunDemoSongs(from: payload, count: count, prefersShop: prefersShop)
-                    guard let self, !songs.isEmpty else { return }
-                    self.rotation = FirstRunRowRotation(pool: songs, visible: visibleCount)
-                    self.configureContent()
-                    self.refreshPlayback()
-                } catch is CancellationError {
-                    return
-                } catch {
-                    guard !Task.isCancelled else { return }
-                    Self.logger.notice("Guide catalogue preview kept its placeholders: \(String(describing: error), privacy: .private)")
-                }
-            }
-        } else if !visible {
-            loadTask?.cancel()
-            loadTask = nil
-        }
+        if visible { bindSessionPool() }
         let runs = FirstRunDemoTickerPolicy.runs(
             active: artEnabled, enabled: kind.rotates && rotation?.canRotate == true, constrained: constrained,
             reduceMotion: UKAccessibility.reduceMotion, stillBackground: DebugAnimationOverride.stillBackground
@@ -317,6 +296,25 @@ final class UKFirstRunSongListPreview: UIView {
                 rivalDetail.transform = .identity
                 rivalDetail.stagger(animated: false)
             }
+        }
+    }
+
+    private func bindSessionPool() {
+        let visibleCount = kind.visibleCount
+        let count = kind.rotates ? FirstRunDemoSongs.rotationPoolSize : visibleCount
+        let songs = session.firstRunDemoSongs(count: count, prefersShop: kind.prefersShop)
+        let signature = songs.map(\.songId)
+        if songs.isEmpty {
+            if rotation != nil {
+                rotation = nil
+                configureContent()
+            }
+            return
+        }
+        if rotation.map({ $0.pool.map(\.songId) }) != signature {
+            rotation = FirstRunRowRotation(pool: songs, visible: visibleCount)
+            configureContent()
+            refreshPlayback()
         }
     }
 
@@ -693,7 +691,7 @@ private final class UKFirstRunAlbumGrid: UIView {
 // MARK: - Redacted row
 
 /// Neutral Song List placeholder geometry; never renders or exposes an invented song.
-private final class UKFirstRunSongSkeleton: UIView {
+final class UKFirstRunSongSkeleton: UIView {
     private let tile = UIView()
     private let title = UIView()
     private let subtitle = UIView()

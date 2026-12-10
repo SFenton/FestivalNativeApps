@@ -41,6 +41,12 @@ Apple Songs, Band Detail and Suggestions use the same `GoldSkewBadgeShape` as fu
 
 UIKit Songs exposes individual pill test IDs when VoiceOver is off. Their frames come from the pill flow's placement plan, not the subviews' frames, which may still be unset when the row is first exposed. VoiceOver keeps the combined row rather than separate stops (R5; [Apple HIG VoiceOver](https://developer.apple.com/design/human-interface-guidelines/voiceover)).
 
+At accessibility text sizes, `UKSongMetadataFieldView` keeps the canonical intensity
+meter whenever it fits. If the available pill width cannot contain the seven-bar
+graphic, it renders "Intensity N of 7" with the same field height and spoken value
+instead of clipping or shrinking the meter. The First Run metadata card uses the same
+branch; it does not have a private meter.
+
 Android consumers:
 
 - `SeasonPill`: Songs rows (`ui/songs/SongRow.kt` `MetadataPill`, current season from the row projection), Suggestions rows (`SuggestionCardView` `RowMetadata`), Song Detail instrument cards and song leaderboards (`SongDetailScreen` `SeasonCell` / `StackedScoreRow`), the Song Detail Score History card (`SongHistoryCard`), Score History rows (`PlayerHistoryScreen` `HistoryRow`) and the First Run Songs demo (through `MetadataPill`).

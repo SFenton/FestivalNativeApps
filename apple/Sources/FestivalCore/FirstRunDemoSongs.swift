@@ -12,18 +12,20 @@ public enum FirstRunDemoSongs {
     /// Artist marker the web uses to pick neutral, first-party demo songs.
     public static let preferredArtistMarker = "Epic Games"
 
+    /// Maximum catalogue projection retained by a session for first-run demos.
+    public static let sessionPoolSize = 512
+
     /// Bounds the song pool for rotating previews and their artwork.
     public static let rotationPoolSize = 24
 
     /// Prefix of every placeholder `songId`; never a real catalogue identifier.
     static let placeholderPrefix = "fre-placeholder-"
 
-    /// Illustrative Shop states for the three Songs guide slides, independent of the live Shop.
+    /// The three Songs Shop lessons, used to route a guide to its shared row family.
     public enum ShopPreview {
         case highlights, new, leaving
 
-        /// - Parameter index: Zero-based slot in the Songs preview.
-        /// - Returns: The Shop highlight illustrated in that slot, if any.
+        /// Web-cycle phase for decorative renderer compatibility; UIKit uses live samples.
         public func highlight(at index: Int) -> ShopHighlight? {
             switch self {
             case .highlights:
@@ -35,6 +37,20 @@ public enum FirstRunDemoSongs {
             case .new: index == 0 ? .new : nil
             case .leaving: index == 0 ? .leavingTomorrow : nil
             }
+        }
+    }
+
+    /// One bounded row example paired with the truthful Shop tone its guide may draw.
+    public struct ShopSample: Equatable, Sendable {
+        /// Catalogue song named by the row.
+        public let song: Song
+        /// Highlight supported by the matching loaded Shop snapshot.
+        public let phase: FirstRunShopRowPhase
+
+        /// Creates one guide sample.
+        public init(song: Song, phase: FirstRunShopRowPhase) {
+            self.song = song
+            self.phase = phase
         }
     }
 
@@ -67,6 +83,194 @@ public enum FirstRunDemoSongs {
         return result
     }
 
+    /// Publishes a bounded, art-bearing catalogue projection for guide consumers.
+    ///
+    /// The projection keeps catalogue order and distinct song IDs. It starts only after a
+    /// real catalogue owner has succeeded; mounting a guide never initiates that read.
+    ///
+    /// - Parameter catalog: A successfully observed catalogue snapshot.
+    /// - Returns: At most ``sessionPoolSize`` eligible songs in catalogue order.
+    public static func sessionPool(from catalog: [Song]) -> [Song] {
+        var seen = Set<String>()
+        var pool: [Song] = []
+        for song in catalog {
+            guard pool.count < sessionPoolSize else { break }
+            guard !song.isFirstRunPlaceholder,
+                  !(song.albumArt ?? "").isEmpty else { continue }
+            if seen.insert(song.songId).inserted { pool.append(song) }
+        }
+        return pool
+    }
+
+    /// Picks only Epic Games songs with artwork, without the general picker's fallback.
+    ///
+    /// - Parameters:
+    ///   - catalog: Session-published song projection.
+    ///   - count: Maximum result count.
+    /// - Returns: Bounded Epic-only songs in their original order.
+    public static func pickEpicOnly(from catalog: [Song], count: Int) -> [Song] {
+        pick(
+            from: catalog.filter { $0.artist.contains(preferredArtistMarker) },
+            count: count
+        )
+    }
+
+    /// Returns a repeatable shuffle for one demo activation.
+    ///
+    /// - Parameters:
+    ///   - songs: Eligible songs to shuffle without replacement.
+    ///   - seed: Stable activation seed, injectable by tests.
+    /// - Returns: The shuffled songs.
+    public static func shuffled(_ songs: [Song], seed: UInt64) -> [Song] {
+        var generator = SplitMix64(seed: seed)
+        return songs.shuffled(using: &generator)
+    }
+
+    /// Alternates matching Shop members and non-members for the Highlights lesson.
+    ///
+    /// - Parameters:
+    ///   - catalog: Session-published, art-bearing catalogue projection.
+    ///   - offers: The matching loaded Shop rows keyed by song ID.
+    ///   - capacity: Maximum samples to produce.
+    /// - Returns: Nil when the matching snapshot has no eligible Shop member;
+    ///   otherwise truthful green/plain examples in catalogue order.
+    public static func shopHighlightSamples(
+        from catalog: [Song], offers: [String: ShopSong], capacity: Int = rotationPoolSize
+    ) -> [ShopSample]? {
+        let eligible = eligibleSongs(from: catalog)
+        let members = eligible.filter { offers[$0.songId] != nil }
+        let others = eligible.filter { offers[$0.songId] == nil }
+        guard !members.isEmpty else { return nil }
+        var used = Set<String>()
+        var samples: [ShopSample] = []
+        var memberIndex = 0
+        var otherIndex = 0
+        for index in 0..<max(0, capacity) {
+            let wantsMember = index.isMultiple(of: 2)
+            let song: Song?
+            if wantsMember, memberIndex < members.count {
+                song = members[memberIndex]; memberIndex += 1
+            } else if !wantsMember, otherIndex < others.count {
+                song = others[otherIndex]; otherIndex += 1
+            } else if memberIndex < members.count {
+                song = members[memberIndex]; memberIndex += 1
+            } else if otherIndex < others.count {
+                song = others[otherIndex]; otherIndex += 1
+            } else {
+                song = nil
+            }
+            guard let song, used.insert(song.songId).inserted else { break }
+            samples.append(
+                ShopSample(song: song, phase: offers[song.songId] == nil ? .plain : .inShop)
+            )
+        }
+        return samples.isEmpty ? nil : samples
+    }
+
+    /// Builds gold/green/plain rows for the New in Item Shop lesson.
+    ///
+    /// A gold slot becomes a plain named row when no eligible new song remains; it never
+    /// borrows a regular Shop member's green tone.
+    ///
+    /// - Parameters:
+    ///   - catalog: Session-published, art-bearing catalogue projection.
+    ///   - offers: The matching loaded Shop rows keyed by song ID.
+    ///   - capacity: Maximum samples to produce.
+    /// - Returns: Nil when the snapshot has no eligible New song.
+    public static func newInShopSamples(
+        from catalog: [Song], offers: [String: ShopSong], capacity: Int = rotationPoolSize
+    ) -> [ShopSample]? {
+        let eligible = eligibleSongs(from: catalog)
+        let newSongs = eligible.filter { offers[$0.songId]?.isNew == true }
+        let regular = eligible.filter {
+            guard let offer = offers[$0.songId] else { return false }
+            return !newSongs.contains(where: { $0.songId == offer.songId })
+        }
+        let others = eligible.filter { offers[$0.songId] == nil }
+        guard !newSongs.isEmpty else { return nil }
+        var pools = (new: newSongs, regular: regular, other: others)
+        var used = Set<String>()
+        var samples: [ShopSample] = []
+        for index in 0..<max(0, capacity) {
+            let sample: ShopSample?
+            switch index % 3 {
+            case 0:
+                if let song = takeUnused(from: &pools.new, used: &used) {
+                    sample = ShopSample(song: song, phase: .highlighted(.new))
+                } else if let song = takeUnused(from: &pools.regular, used: &used)
+                    ?? takeUnused(from: &pools.other, used: &used) {
+                    sample = ShopSample(song: song, phase: .plain)
+                } else {
+                    sample = nil
+                }
+            case 1:
+                if let song = takeUnused(from: &pools.regular, used: &used) {
+                    sample = ShopSample(song: song, phase: .inShop)
+                } else if let song = takeUnused(from: &pools.other, used: &used) {
+                    sample = ShopSample(song: song, phase: .plain)
+                } else {
+                    sample = nil
+                }
+            default:
+                if let song = takeUnused(from: &pools.other, used: &used)
+                    ?? takeUnused(from: &pools.regular, used: &used) {
+                    sample = ShopSample(song: song, phase: .plain)
+                } else {
+                    sample = nil
+                }
+            }
+            guard let sample else { continue }
+            samples.append(sample)
+            if samples.count == capacity { break }
+        }
+        return samples.isEmpty ? nil : samples
+    }
+
+    /// Builds red/plain rows for the Leaving Tomorrow lesson.
+    ///
+    /// The first `ceil(capacity / 2)` slots are eligible for red, but an exhausted red pool
+    /// is filled by plain named rows rather than another Shop tone.
+    ///
+    /// - Parameters:
+    ///   - catalog: Session-published, art-bearing catalogue projection.
+    ///   - offers: The matching loaded Shop rows keyed by song ID.
+    ///   - capacity: Maximum samples to produce.
+    /// - Returns: Nil when no genuinely leaving catalogue song is eligible.
+    public static func leavingTomorrowSamples(
+        from catalog: [Song], offers: [String: ShopSong], capacity: Int = rotationPoolSize
+    ) -> [ShopSample]? {
+        let eligible = eligibleSongs(from: catalog)
+        var leaving = eligible.filter { offers[$0.songId]?.leavingTomorrow == true }
+        var regular = eligible.filter {
+            guard let offer = offers[$0.songId] else { return false }
+            return !offer.leavingTomorrow
+        }
+        var others = eligible.filter { offers[$0.songId] == nil }
+        guard !leaving.isEmpty else { return nil }
+        let redCount = (max(0, capacity) + 1) / 2
+        var used = Set<String>()
+        var samples: [ShopSample] = []
+        for index in 0..<max(0, capacity) {
+            let song: Song?
+            let phase: FirstRunShopRowPhase
+            if index < redCount, let red = takeUnused(from: &leaving, used: &used) {
+                song = red
+                phase = .highlighted(.leavingTomorrow)
+            } else if let plain = takeUnused(from: &regular, used: &used)
+                ?? takeUnused(from: &others, used: &used) {
+                song = plain
+                phase = .plain
+            } else {
+                song = nil
+                phase = .plain
+            }
+            guard let song else { continue }
+            samples.append(ShopSample(song: song, phase: phase))
+            if samples.count == capacity { break }
+        }
+        return samples.isEmpty ? nil : samples
+    }
+
     /// Neutral stand-ins shown while the catalogue loads or is unavailable.
     ///
     /// They carry no artist, year, duration or artwork, and their text exists only to size a
@@ -87,6 +291,58 @@ public enum FirstRunDemoSongs {
         guard let data = try? JSONSerialization.data(withJSONObject: objects),
               let songs = try? JSONDecoder().decode([Song].self, from: data) else { return [] }
         return songs
+    }
+
+    private static func eligibleSongs(from catalog: [Song]) -> [Song] {
+        var seen = Set<String>()
+        return catalog.filter {
+            guard !$0.isFirstRunPlaceholder, !($0.albumArt ?? "").isEmpty else { return false }
+            return seen.insert($0.songId).inserted
+        }
+    }
+
+    private static func takeUnused(from songs: inout [Song], used: inout Set<String>) -> Song? {
+        while let first = songs.first {
+            songs.removeFirst()
+            if used.insert(first.songId).inserted { return first }
+        }
+        return nil
+    }
+}
+
+// MARK: - Shop guide tone
+
+/// The guide's truthful row-level Shop state.
+///
+/// The case does not imply a row belongs to the Shop unless ``highlight`` is present or
+/// the phase is ``inShop``. This type is shared by every Item Shop first-run row family.
+public enum FirstRunShopRowPhase: Equatable, Sendable {
+    /// No ring.
+    case plain
+    /// A regular, matching Shop member.
+    case inShop
+    /// A matching New or Leaving member.
+    case highlighted(ShopHighlight)
+
+    /// The lesson's New/Leaving status, if it is not a regular membership row.
+    public var highlight: ShopHighlight? {
+        if case let .highlighted(highlight) = self { return highlight }
+        return nil
+    }
+
+    /// The web's repeated illustrative phase by slot; used only when data is not live.
+    ///
+    /// - Parameters:
+    ///   - index: Zero-based row position.
+    ///   - highlight: The slide's gold/red lesson, or nil for green/plain.
+    /// - Returns: The guide's skeleton-outline phase.
+    public static func phase(at index: Int, highlight: ShopHighlight?) -> Self {
+        guard let highlight else { return index.isMultiple(of: 2) ? .inShop : .plain }
+        switch index % 3 {
+        case 0: return .highlighted(highlight)
+        case 1: return .inShop
+        default: return .plain
+        }
     }
 }
 

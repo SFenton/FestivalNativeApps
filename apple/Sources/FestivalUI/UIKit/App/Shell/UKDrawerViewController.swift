@@ -847,7 +847,7 @@ final class UKDrawerRow: UIControl {
     private let stack = UIStackView()
     private let iconView = UIImageView()
     private let label = UILabel()
-    private let isCurrent: Bool
+    private var isCurrent: Bool
     private let tint: UIColor?
 
     /// Creates a row.
@@ -922,6 +922,28 @@ final class UKDrawerRow: UIControl {
                 ? UIColor.white.withAlphaComponent(0.12)
                 : (isCurrent ? BrandUIColors.accentBlue.withAlphaComponent(0.28) : .clear)
         }
+    }
+
+    /// Updates the row's production current-page fill and selected accessibility trait.
+    ///
+    /// - Parameter current: Whether this row names the active example destination.
+    func setCurrent(_ current: Bool) {
+        guard current != isCurrent else { return }
+        isCurrent = current
+        backgroundColor = current ? BrandUIColors.accentBlue.withAlphaComponent(0.28) : .clear
+        accessibilityTraits = current ? [.button, .selected] : .button
+    }
+
+    /// Hides and scopes decorative child snapshots under a named First Run parent.
+    ///
+    /// - Parameter prefix: Accessibility identifier prefix of the demonstration row.
+    func setFirstRunDecorativeIdentifier(_ prefix: String) {
+        iconView.accessibilityIdentifier = "\(prefix).icon"
+        iconView.isAccessibilityElement = false
+        iconView.accessibilityElementsHidden = true
+        label.accessibilityIdentifier = "\(prefix).label"
+        label.isAccessibilityElement = false
+        label.accessibilityElementsHidden = true
     }
 }
 #endif

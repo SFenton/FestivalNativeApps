@@ -9,10 +9,16 @@ import UIKit
 /// opacity follows the shared 2 s clock, played by the render server; still under Reduce
 /// Motion, an inactive scene or the UI-test still override.
 final class UKRowPulseBorderView: UIView {
+    private enum Style: Equatable {
+        case production
+        case guide(origin: CFTimeInterval, peak: Double)
+    }
+
     private let border = CALayer()
-    private var tone: ShopStatusTone?
+    private var color: UIColor?
     private var radius: CGFloat = 12
     private var allowsMotion = true
+    private var style = Style.production
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -29,13 +35,39 @@ final class UKRowPulseBorderView: UIView {
 
     /// Sets the tone and whether the owning surface permits motion.
     func configure(tone: ShopStatusTone?, cornerRadius: CGFloat, allowsMotion: Bool = true) {
-        guard tone != self.tone || cornerRadius != radius || allowsMotion != self.allowsMotion else { return }
-        self.tone = tone
+        configure(
+            color: tone.map(Self.color), cornerRadius: cornerRadius,
+            guideOrigin: nil, guidePeak: ShopRowPulseBorder.peak, allowsMotion: allowsMotion
+        )
+    }
+
+    /// Sets a pulse colour while preserving the canonical outset geometry.
+    ///
+    /// Supplying `guideOrigin` opts into the guide's one-epoch, CSS ease-in-out
+    /// keyframes. Production callers omit it and keep the shared Songs/Shop clock.
+    ///
+    /// - Parameters:
+    ///   - color: Border colour, or nil to hide the pulse.
+    ///   - cornerRadius: Radius of the owning row.
+    ///   - guideOrigin: Shared guide-group Core Animation epoch; nil uses production timing.
+    ///   - guidePeak: Peak guide opacity in `0...1`.
+    ///   - allowsMotion: Whether the scene and accessibility policy permit animation.
+    func configure(
+        color: UIColor?, cornerRadius: CGFloat = 12,
+        guideOrigin: CFTimeInterval? = nil, guidePeak: Double = ShopRowPulseBorder.peak,
+        allowsMotion: Bool = true
+    ) {
+        let peak = min(1, max(0, guidePeak))
+        let nextStyle = guideOrigin.map { Style.guide(origin: $0, peak: peak) } ?? .production
+        guard color != self.color || cornerRadius != radius || allowsMotion != self.allowsMotion
+            || nextStyle != style else { return }
+        self.color = color
         radius = cornerRadius
         self.allowsMotion = allowsMotion
+        style = nextStyle
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        border.borderColor = tone.map { Self.color($0).cgColor }
+        border.borderColor = color?.cgColor
         CATransaction.commit()
         setNeedsLayout()
         replan()
@@ -76,8 +108,28 @@ final class UKRowPulseBorderView: UIView {
         border.removeAnimation(forKey: "pulse")
         let running = allowsMotion && window != nil && !UKAccessibility.reduceMotion && !DebugAnimationOverride.stillBackground
             && window?.windowScene?.activationState == .foregroundActive
-        guard tone != nil, running else {
-            border.opacity = Float(ShopRowPulseBorder.peak)
+        guard color != nil, running else {
+            border.opacity = Float(currentPeak)
+            CATransaction.commit()
+            return
+        }
+        if case let .guide(origin, peak) = style {
+            let animation = CAKeyframeAnimation(keyPath: "opacity")
+            animation.values = [0, peak, 0].map { NSNumber(value: $0) }
+            animation.keyTimes = FirstRunDemoTiming.guidePulseKeyTimes.map(NSNumber.init(value:))
+            let ease = CAMediaTimingFunction(controlPoints: 0.42, 0, 0.58, 1)
+            animation.timingFunctions = [ease, ease]
+            animation.duration = FirstRunDemoTiming.guidePulseSeconds
+            animation.repeatCount = .infinity
+            animation.isRemovedOnCompletion = false
+            animation.fillMode = .both
+            animation.beginTime = origin
+            animation.preferredFrameRateRange = CAFrameRateRange(
+                minimum: 10, maximum: ShopPulseClock.framesPerSecond,
+                preferred: ShopPulseClock.framesPerSecond
+            )
+            border.opacity = 0
+            border.add(animation, forKey: "pulse")
             CATransaction.commit()
             return
         }
@@ -96,6 +148,11 @@ final class UKRowPulseBorderView: UIView {
         animation.preferredFrameRateRange = CAFrameRateRange(minimum: 10, maximum: fps, preferred: fps)
         border.add(animation, forKey: "pulse")
         CATransaction.commit()
+    }
+
+    private var currentPeak: Double {
+        if case let .guide(_, peak) = style { return peak }
+        return ShopRowPulseBorder.peak
     }
 }
 

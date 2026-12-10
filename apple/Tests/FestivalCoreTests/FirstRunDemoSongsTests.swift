@@ -10,6 +10,17 @@ private func song(_ id: String, artist: String = "Band", art: String? = "art/\(U
     return try JSONDecoder().decode(Song.self, from: JSONSerialization.data(withJSONObject: record))
 }
 
+private func offer(
+    _ id: String, new: Bool = false, leaving: Bool = false
+) throws -> ShopSong {
+    let object: [String: Any] = [
+        "songId": id, "title": "Title \(id)", "artist": "Band",
+        "albumArt": "shop/\(id).jpg", "isNew": new, "leavingTomorrow": leaving,
+        "shopUrl": "https://www.fortnite.com/item-shop/jam-tracks/\(id)",
+    ]
+    return try JSONDecoder().decode(ShopSong.self, from: JSONSerialization.data(withJSONObject: object))
+}
+
 // MARK: - Picking
 
 @Suite("FirstRunDemoSongs")
@@ -52,6 +63,69 @@ struct FirstRunDemoSongsTests {
     func deduplicates() throws {
         let catalog = try [song("a"), song("a"), song("b")]
         #expect(FirstRunDemoSongs.pick(from: catalog, count: 3).map(\.songId) == ["a", "b"])
+    }
+
+    @Test("The session projection is art-bearing, ordered, distinct and bounded")
+    func boundedSessionProjection() throws {
+        let songs = try (0..<(FirstRunDemoSongs.sessionPoolSize + 25)).map { try song("s\($0)") }
+        let pool = try FirstRunDemoSongs.sessionPool(from: [song("dup", art: nil)] + songs + songs)
+        #expect(pool.count == FirstRunDemoSongs.sessionPoolSize)
+        #expect(pool.map(\.songId) == (0..<FirstRunDemoSongs.sessionPoolSize).map { "s\($0)" })
+    }
+
+    @Test("The Epic-only picker has no non-Epic fallback")
+    func epicOnlyPicker() throws {
+        let catalog = try [song("other"), song("epic-1", artist: "Epic Games"), song("epic-2", artist: "Epic Games UK")]
+        #expect(
+            FirstRunDemoSongs.pickEpicOnly(from: catalog, count: 8).map(\.songId)
+                == ["epic-1", "epic-2"]
+        )
+    }
+
+    // MARK: Shop row family
+
+    @Test("Highlight samples alternate real membership and never claim a non-Shop row")
+    func highlightSamples() throws {
+        let catalog = try ["member", "plain", "second-member"].map { try song($0) }
+        let offers = try ["member", "second-member"].reduce(into: [String: ShopSong]()) {
+            $0[$1] = try offer($1)
+        }
+        let samples = try #require(FirstRunDemoSongs.shopHighlightSamples(from: catalog, offers: offers))
+        #expect(samples.map(\.song.songId) == ["member", "plain", "second-member"])
+        #expect(samples.map(\.phase) == [.inShop, .plain, .inShop])
+        #expect(FirstRunDemoSongs.shopHighlightSamples(from: catalog, offers: [:]) == nil)
+    }
+
+    @Test("New samples keep exhausted gold slots plain and never borrow a regular tone")
+    func newSamples() throws {
+        let catalog = try ["new", "regular", "plain"].map { try song($0) }
+        let offers = try [
+            offer("new", new: true),
+            offer("regular"),
+        ].reduce(into: [String: ShopSong]()) { $0[$1.songId] = $1 }
+        let samples = try #require(FirstRunDemoSongs.newInShopSamples(from: catalog, offers: offers, capacity: 4))
+        #expect(samples.map(\.song.songId) == ["new", "regular", "plain"])
+        #expect(samples.map(\.phase) == [.highlighted(.new), .inShop, .plain])
+        #expect(FirstRunDemoSongs.newInShopSamples(
+            from: catalog, offers: ["regular": offers["regular"]!], capacity: 4
+        ) == nil)
+    }
+
+    @Test("Leaving samples reserve red for genuinely leaving rows and plain backfill")
+    func leavingSamples() throws {
+        let catalog = try ["leaving", "regular", "plain"].map { try song($0) }
+        let offers = try [
+            offer("leaving", leaving: true),
+            offer("regular"),
+        ].reduce(into: [String: ShopSong]()) { $0[$1.songId] = $1 }
+        let samples = try #require(
+            FirstRunDemoSongs.leavingTomorrowSamples(from: catalog, offers: offers, capacity: 4)
+        )
+        #expect(samples.map(\.song.songId) == ["leaving", "regular", "plain"])
+        #expect(samples.map(\.phase) == [.highlighted(.leavingTomorrow), .plain, .plain])
+        #expect(FirstRunDemoSongs.leavingTomorrowSamples(
+            from: catalog, offers: ["regular": offers["regular"]!], capacity: 4
+        ) == nil)
     }
 
     // MARK: Placeholders

@@ -5,18 +5,37 @@
 
 ## UIKit live previews
 
-- The Song List slide reuses the native Songs card and row, with the shared bounded
-  catalogue selection and row-swap timing. Without usable catalogue songs it shows
-  redacted rows, never invented titles. It does not expose preview rows as actions;
-  the slide's narration is one static-text element.
+- Every song-using guide reads the session-published `firstRunSongPool`, populated only
+  when an app-owned catalogue request succeeds. A guide never calls `session.catalog()`
+  or `session.shop()`: while the pool is absent it shows wordless redacted rows at the
+  real measured height, then binds in place without a second entrance. The picker applies
+  the shared Epic-first policy once; the Icons lesson is Epic-only with no fallback.
+  HIG [Onboarding](https://developer.apple.com/design/human-interface-guidelines/onboarding)
+  recommends teaching through the real interface, while [Loading](https://developer.apple.com/design/human-interface-guidelines/loading)
+  permits placeholder graphics during unavailable content.
+- The Song List, Instrument Icons and Metadata lessons use the canonical `UKSongRowView`
+  guide examples, `UKCardView` and measured whole-row fit. They never scale, clamp type,
+  crop a resting row or add a guide-only row style. Instrument Icons follows the visible
+  Settings chart set; Metadata uses the structured row and the intensity meter (or
+  "Intensity N of 7" when that meter cannot fit at AX text).
+  [HIG Typography](https://developer.apple.com/design/human-interface-guidelines/typography)
+  says to keep legibility and let content adapt as text grows.
 - Only an active, visible slide can rotate, and decorative artwork stops under Low Data
   Mode or opaque presentation. Reduce Motion freezes rotation. HIG
   [Onboarding](https://developer.apple.com/design/human-interface-guidelines/onboarding)
   recommends onboarding that is optional and focused on the app's actual experience.
-- The three Songs Shop slides explain sample statuses on catalogue rows, without looking
-  up Shop membership or exposing purchase actions. They use the shared
-  [Shop offer status](../../patterns/shop-offer-status.md) components; inactive previews
-  and Reduce Motion keep the outline still ([HIG Motion](https://developer.apple.com/design/human-interface-guidelines/motion)).
+- The three Songs Shop slides share one truthful Shop row family on `UKSongRowView`:
+  the guide's pulse is the only tone, so the row has no bag, clock, duration, pills,
+  chevron or link. A ring surrounds a named song only when the already-loaded Shop
+  snapshot matches the catalogue publication and supports that exact tone; missing data
+  uses static redacted rings, and highlighting-off uses plain redacted rows (the
+  Highlights replay instead shows the preference-status card). One live bind owns the
+  pulse epoch across reflow and resume. `UKRowPulseBorderView.configure(color:)` keeps
+  the canonical outset geometry and a two-second CSS ease-in-out cycle; production
+  rows retain their shared-clock style. Low Data suppresses artwork only, while
+  inactive/opaque presentation holds the stroke at peak and Reduce Motion settles it
+  still ([HIG Motion](https://developer.apple.com/design/human-interface-guidelines/motion);
+  [shop-offer-status](../../patterns/shop-offer-status.md)).
 - The Item Shop guide shows a three-column artwork overview and native catalogue rows
   for the three highlight lessons. A loaded Shop feed from the catalogue's observed
   publication can put Shop songs first; the guide does not fetch offers. The green,
@@ -138,19 +157,28 @@
 - Back keeps the guide's accent tint on both the horizontal navigation bar and the
   folded Duo rail. It stays a single native, named button, absent on the first
   lesson ([HIG Toolbars](https://developer.apple.com/design/human-interface-guidelines/toolbars)).
-- At standard text sizes the preview takes the space left by the narration and its bottom
-  gap, bounded to 170–320 pt as in SwiftUI. On a short viewport the decorative insets yield
-  to the narration before it needs to scroll. Compact height and accessibility sizes keep
-  the 120 pt preview and scrollable narration
-  ([HIG Typography](https://developer.apple.com/design/human-interface-guidelines/typography)).
-  For Songs and Shop row previews taller than the available space, crop the lower rows
-  rather than cutting off both the first and last examples.
-- Songs Sort and Filter, Player History Sort, and the two Suggestions Filter slides embed
-  their native forms, cropped to the preview viewport without sheet navigation. The forms
-  are inert and do not read or write the user's settings. The slide, not its preview rows,
-  is the accessible element.
-- The Songs Navigation slide uses a native tab controller with the same sample sections as
-  SwiftUI, but no routes, accessory or exposed actions ([HIG Tab bars](https://developer.apple.com/design/human-interface-guidelines/tab-bars)).
+- Every UIKit demo publishes stage requirements through `UKFirstRunDemoHosting`; the
+  modal's measured ladder consumes them instead of applying a 170–320 pt type or a fixed
+  preview crop. At standard and accessibility sizes, whole content reflows to fewer
+  rows, a compact teaching minimum, narration/body scroll or the split-column branch.
+  A resting card is never clipped ([HIG Typography](https://developer.apple.com/design/human-interface-guidelines/typography),
+  [HIG Layout](https://developer.apple.com/design/human-interface-guidelines/layout)).
+- Songs Sort, Navigation and Filter are deliberately interactive local lessons. They
+  use `UKRadioRow`, `UKSortDirectionControl`, the shell's applied tab/rail/flyout set,
+  `UKInstrumentSelectorView` and `UKToggleRow`—never a scaled child controller or a
+  route. State resets on remount, survives a fold/rotation/reflow, and never writes
+  `UKSettings` or production sort/filter state. The demo controls follow narration in
+  the reading order and remain named, selected-state buttons/switches at full
+  Dynamic Type. `UKFirstRunInstrumentFilterDemo` is also the Suggestions instrument
+  lesson. [HIG Onboarding](https://developer.apple.com/design/human-interface-guidelines/onboarding)
+  supports learning through interaction; [HIG Tab bars](https://developer.apple.com/design/human-interface-guidelines/tab-bars)
+  and [HIG Toggles](https://developer.apple.com/design/human-interface-guidelines/toggles)
+  supply the native semantics.
+- `UKFirstRunDemoMetrics` publishes `minimumHeight`, `minimumWidth`, `preferredHeight`
+  and `.reflow`/interactive behavior through the one stage API. The modal uses those
+  metrics for split/stack sizing, keeps title-to-description spacing at 10 pt and
+  supplies pixel-rounded stages. Geometry-only re-applies keep demo state, pulse
+  epoch and rotation deadlines; the carousel still pins Back, dots and Next/Done.
 
 ## Architecture
 

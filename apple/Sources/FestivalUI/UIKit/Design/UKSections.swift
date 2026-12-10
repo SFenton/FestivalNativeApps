@@ -11,6 +11,9 @@ import UIKit
 final class UKSectionHeaderView: UIView, UKWidthDependent {
     private let hingeProvider: (() -> CGRect?)?
     private var textTrailing: NSLayoutConstraint?
+    private let subtitleLabel: UKLabel
+    private let subtitleText: String?
+    private let textStack = UIStackView()
 
     /// Creates a section header.
     ///
@@ -18,31 +21,36 @@ final class UKSectionHeaderView: UIView, UKWidthDependent {
     ///   - title: Title Case heading text.
     ///   - subtitle: Optional supporting line (white).
     ///   - identifier: Optional test identifier for the heading itself.
+    ///   - subtitleIdentifier: Optional identifier for the supporting line.
     ///   - usesSwiftUILeading: Match the SwiftUI line spacing when the subtitle wraps.
     ///   - hingeProvider: Active fold in window coordinates for a full-width section.
     init(
-        _ title: String, subtitle: String? = nil, identifier: String? = nil, usesSwiftUILeading: Bool = false,
+        _ title: String, subtitle: String? = nil, identifier: String? = nil,
+        subtitleIdentifier: String? = nil, usesSwiftUILeading: Bool = false,
         hingeProvider: (() -> CGRect?)? = nil
     ) {
         self.hingeProvider = hingeProvider
+        subtitleText = subtitle
+        subtitleLabel = UKLabel(subtitle, style: .subheadline, usesSwiftUILeading: usesSwiftUILeading)
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         let titleLabel = UKLabel(title, style: .headline).asHeader()
         titleLabel.setContentCompressionResistancePriority(.required, for: .vertical)
         titleLabel.accessibilityIdentifier = identifier
-        let subtitleLabel = UKLabel(subtitle, style: .subheadline, usesSwiftUILeading: usesSwiftUILeading)
+        subtitleLabel.accessibilityIdentifier = subtitleIdentifier
         subtitleLabel.setContentCompressionResistancePriority(.required, for: .vertical)
         subtitleLabel.isHidden = subtitle == nil
-        let stack = UIStackView(arrangedSubviews: [titleLabel, subtitleLabel])
-        stack.axis = .vertical
-        stack.spacing = 2
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(stack)
-        let trailing = stack.trailingAnchor.constraint(equalTo: trailingAnchor)
+        textStack.addArrangedSubview(titleLabel)
+        textStack.addArrangedSubview(subtitleLabel)
+        textStack.axis = .vertical
+        textStack.spacing = 2
+        textStack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(textStack)
+        let trailing = textStack.trailingAnchor.constraint(equalTo: trailingAnchor)
         textTrailing = trailing
         NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor), trailing,
-            stack.topAnchor.constraint(equalTo: topAnchor), stack.bottomAnchor.constraint(equalTo: bottomAnchor),
+            textStack.leadingAnchor.constraint(equalTo: leadingAnchor), trailing,
+            textStack.topAnchor.constraint(equalTo: topAnchor), textStack.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
     }
 
@@ -67,6 +75,25 @@ final class UKSectionHeaderView: UIView, UKWidthDependent {
     override func layoutSubviews() {
         super.layoutSubviews()
         prepare(width: bounds.width)
+    }
+
+    /// Shows or hides the optional support line without replacing the heading.
+    ///
+    /// - Parameter visible: Whether the subtitle participates in layout and accessibility.
+    func setSubtitleVisible(_ visible: Bool) {
+        let shouldShow = visible && subtitleText != nil
+        if shouldShow {
+            if subtitleLabel.superview == nil {
+                textStack.addArrangedSubview(subtitleLabel)
+            }
+            subtitleLabel.text = subtitleText
+            subtitleLabel.accessibilityElementsHidden = false
+        } else {
+            subtitleLabel.text = nil
+            subtitleLabel.accessibilityElementsHidden = true
+            subtitleLabel.removeFromSuperview()
+        }
+        setNeedsLayout()
     }
 }
 

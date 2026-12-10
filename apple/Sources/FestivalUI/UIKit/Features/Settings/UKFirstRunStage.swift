@@ -32,16 +32,19 @@ public struct FirstRunDemoMetrics: Equatable, Sendable {
     }
 
     public let minimumHeight: CGFloat
+    /// Narrowest width that can retain whole native controls.
+    public let minimumWidth: CGFloat
     public let preferredHeight: CGFloat
     public let fit: Fit
     public let interactive: Bool
 
     /// Creates first-run demo metrics.
     public init(
-        minimumHeight: CGFloat = 180, preferredHeight: CGFloat = 300,
+        minimumHeight: CGFloat = 180, minimumWidth: CGFloat = 0, preferredHeight: CGFloat = 300,
         fit: Fit = .reflow, interactive: Bool = false
     ) {
         self.minimumHeight = max(0, minimumHeight)
+        self.minimumWidth = max(0, minimumWidth)
         self.preferredHeight = max(minimumHeight, preferredHeight)
         self.fit = fit
         self.interactive = interactive
@@ -55,8 +58,41 @@ public struct FirstRunDemoMetrics: Equatable, Sendable {
 public protocol UKFirstRunDemoHosting: AnyObject {
     /// Metrics read once for a geometry/category pass.
     static func firstRunDemoMetrics(for traits: UITraitCollection) -> FirstRunDemoMetrics
+    /// Metrics for this mounted demo, allowing one host type to declare per-slide values.
+    var firstRunDemoMetrics: FirstRunDemoMetrics { get }
     /// Applies a pixel-rounded stage. Repeated calls with the same stage are harmless.
     func firstRunDemoAvailableSizeDidChange(_ stage: FirstRunStage)
+    /// Entrance targets owned by this demo, in visual order.
+    var firstRunDemoEntranceItems: [(view: UIView, delay: TimeInterval)] { get }
+    /// Rise for one entrance item, capped by the measured stage clearance.
+    func firstRunDemoEntranceRise(for view: UIView) -> CGFloat
+    /// Tells a demo that the slide is current and may start or pause local work.
+    func firstRunDemoSetActive(_ active: Bool, animated: Bool)
+    /// An active description override, for demos whose narration follows the layout variant.
+    var firstRunDemoNarrationDescription: String? { get }
+    /// An optional extra sentence carried by the single narration stop.
+    var firstRunDemoNarrationValue: String? { get }
+    /// Whether a horizontal pan beginning here is owned by the demo rather than the pager.
+    func firstRunDemoClaimsHorizontalPan(at point: CGPoint) -> Bool
+}
+
+public extension UKFirstRunDemoHosting {
+    /// Default metrics for legacy decorative hosts.
+    var firstRunDemoMetrics: FirstRunDemoMetrics { .init() }
+    /// Legacy demos own no additional entrance targets.
+    var firstRunDemoEntranceItems: [(view: UIView, delay: TimeInterval)] { [] }
+    /// Default web entrance rise.
+    func firstRunDemoEntranceRise(for view: UIView) -> CGFloat {
+        CGFloat(FirstRunMotion.entranceRise)
+    }
+    /// Legacy demos have no activation seam.
+    func firstRunDemoSetActive(_ active: Bool, animated: Bool) {}
+    /// Legacy demos use the catalogue narration unchanged.
+    var firstRunDemoNarrationDescription: String? { nil }
+    /// Legacy demos add no narration value.
+    var firstRunDemoNarrationValue: String? { nil }
+    /// Horizontal swipes page unless a specific control owns them.
+    func firstRunDemoClaimsHorizontalPan(at point: CGPoint) -> Bool { false }
 }
 
 /// Measured stage host that publishes a stable stage and fits legacy decorative
@@ -73,11 +109,30 @@ final class UKFirstRunDemoSlot: UIView {
     /// Current demo metrics for layout budgeting.
     var metrics: FirstRunDemoMetrics {
         guard let hosting = demo as? any UKFirstRunDemoHosting else { return fallbackMetrics }
-        return type(of: hosting).firstRunDemoMetrics(for: traitCollection)
+        return hosting.firstRunDemoMetrics
     }
 
     /// Whether the contained demo exposes native interactions and accessibility.
     var isInteractive: Bool { metrics.interactive }
+    /// Root whose native controls participate in the interactive reading order.
+    var accessibilityRoot: UIView { demo }
+    /// Demo-owned entrance targets.
+    var entranceItems: [(view: UIView, delay: TimeInterval)] {
+        (demo as? any UKFirstRunDemoHosting)?.firstRunDemoEntranceItems ?? []
+    }
+    /// Rise assigned to one demo entrance item.
+    func entranceRise(for view: UIView) -> CGFloat {
+        (demo as? any UKFirstRunDemoHosting)?.firstRunDemoEntranceRise(for: view)
+            ?? CGFloat(FirstRunMotion.entranceRise)
+    }
+    /// Demo-specific active narration.
+    var narrationDescription: String? {
+        (demo as? any UKFirstRunDemoHosting)?.firstRunDemoNarrationDescription
+    }
+    /// Demo-specific narration value.
+    var narrationValue: String? {
+        (demo as? any UKFirstRunDemoHosting)?.firstRunDemoNarrationValue
+    }
 
     /// Creates a stage around one active slide demo.
     init(demo: UIView) {
@@ -169,6 +224,18 @@ final class UKFirstRunDemoSlot: UIView {
     func setInteractionAllowed(_ allowed: Bool) {
         interactionAllowed = allowed
         updateInteractivity()
+    }
+
+    /// Publishes slide activity to an opted-in demo.
+    func setActive(_ active: Bool, animated: Bool) {
+        (demo as? any UKFirstRunDemoHosting)?.firstRunDemoSetActive(active, animated: animated)
+    }
+
+    /// Converts the pager's point into the mounted demo and asks whether it owns the pan.
+    func claimsHorizontalPan(at point: CGPoint) -> Bool {
+        guard isInteractive, let hosting = demo as? any UKFirstRunDemoHosting else { return false }
+        let local = convert(point, to: demo)
+        return hosting.firstRunDemoClaimsHorizontalPan(at: local)
     }
 
     private func updateInteractivity() {

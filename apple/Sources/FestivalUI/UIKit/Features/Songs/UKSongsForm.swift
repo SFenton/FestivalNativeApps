@@ -232,9 +232,9 @@ class UKFormViewController: UIViewController, UKModalScrollProviding {
     /// A choice row of an inline picker: the label with a trailing checkmark when selected.
     func radioRow(
         _ title: String, subtitle: String? = nil, identifier: String, selected: @escaping () -> Bool,
-        enabled: Bool = true, select: @escaping () -> Void
+        enabled: Bool = true, density: UKRadioRow.Density = .form, select: @escaping () -> Void
     ) -> UIView {
-        let row = UKRadioRow(title: title, subtitle: subtitle, identifier: identifier)
+        let row = UKRadioRow(title: title, subtitle: subtitle, identifier: identifier, density: density)
         row.heightAnchor.constraint(greaterThanOrEqualToConstant: UKGroupSectionView.minimumRowHeight).isActive = true
         nonisolated(unsafe) let select = select
         row.addAction(UIAction { [weak self] _ in
@@ -282,23 +282,48 @@ class UKFormViewController: UIViewController, UKModalScrollProviding {
 // MARK: - Toggle row
 
 /// A switch row.
-final class UKToggleRow: UIView {
+final class UKToggleRow: UIView, UIGestureRecognizerDelegate {
+    /// Metrics variant for production forms or an in-content First Run lesson.
+    enum Metrics: Equatable {
+        case form
+        case lesson
+    }
+
     let toggle = UKRowSwitch()
 
     init(
         title: String, hint: String?, identifier: String, accessibilityHint: String?,
-        visual: UIView?, accessibilityLabel: String?
+        visual: UIView?, accessibilityLabel: String?, metrics: Metrics = .form
     ) {
         super.init(frame: .zero)
-        let label: UIView = visual ?? UKLabel(title)
+        let label: UIView
+        if let visual {
+            label = visual
+        } else {
+            switch metrics {
+            case .form:
+                label = UKLabel(title)
+            case .lesson:
+                label = UKLabel(title, style: .subheadline, weight: .semibold)
+            }
+        }
+        label.accessibilityIdentifier = "\(identifier).label"
         let texts = UIStackView(arrangedSubviews: [label])
         texts.alignment = visual == nil ? .fill : .leading
         texts.axis = .vertical
         texts.spacing = 2
-        if let hint { texts.addArrangedSubview(UKLabel(hint, style: .footnote)) }
+        if let hint {
+            let hintLabel: UKLabel = switch metrics {
+            case .form: UKLabel(hint, style: .footnote)
+            case .lesson: UKLabel(hint, style: .caption1)
+            }
+            hintLabel.accessibilityIdentifier = "\(identifier).hint"
+            texts.addArrangedSubview(hintLabel)
+        }
         texts.isUserInteractionEnabled = false
         texts.accessibilityElementsHidden = accessibilityLabel != nil
-        toggle.onTintColor = BrandUIColors.accentBlue
+        toggle.onTintColor = metrics == .lesson
+            ? UKAccessibility.formControlTint(traitCollection) : BrandUIColors.accentBlue
         toggle.setContentHuggingPriority(.required, for: .horizontal)
         // At large Dynamic Type the title wraps; the switch never compresses past the card.
         toggle.setContentCompressionResistancePriority(.required, for: .horizontal)
@@ -306,7 +331,8 @@ final class UKToggleRow: UIView {
         toggle.accessibilityHint = accessibilityHint
         toggle.accessibilityIdentifier = identifier
         toggle.row = self
-        toggle.framePadding = UIEdgeInsets(top: -6, left: -16, bottom: -6, right: -16)
+        toggle.framePadding = metrics == .lesson
+            ? .zero : UIEdgeInsets(top: -6, left: -16, bottom: -6, right: -16)
         let row = UIStackView(arrangedSubviews: [texts, toggle])
         row.spacing = 12
         row.alignment = .center
@@ -317,22 +343,37 @@ final class UKToggleRow: UIView {
             row.topAnchor.constraint(equalTo: topAnchor), row.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
         isAccessibilityElement = false
-        addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapped)))
+        let tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
+        tap.delegate = self
+        addGestureRecognizer(tap)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-    @objc private func tapped() { toggle.flip() }
+    @objc private func tapped() { toggle.flip(animated: !UKAccessibility.reduceMotion) }
+
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch
+    ) -> Bool {
+        !(touch.view?.isDescendant(of: toggle) ?? false)
+    }
 }
 
 // MARK: - Radio row
 
 /// One choice of an inline picker.
 final class UKRadioRow: UIControl {
-    private let check = UIImageView(image: UIImage(systemName: "checkmark"))
+    /// Vertical rhythm for production form rows or compact guide rows.
+    enum Density: Equatable {
+        case form
+        case compact
+    }
 
-    init(title: String, subtitle: String?, identifier: String) {
+    private let check = UIImageView(image: UIImage(systemName: "checkmark"))
+    private var touchOrigin: CGPoint?
+
+    init(title: String, subtitle: String?, identifier: String, density: Density = .form) {
         super.init(frame: .zero)
         let label = UKLabel(title)
         let texts = UIStackView(arrangedSubviews: [label])
@@ -340,6 +381,8 @@ final class UKRadioRow: UIControl {
         texts.spacing = 2
         if let subtitle { texts.addArrangedSubview(UKLabel(subtitle, style: .footnote)) }
         texts.isUserInteractionEnabled = false
+        texts.accessibilityElementsHidden = true
+        check.accessibilityElementsHidden = true
         check.tintColor = BrandUIColors.accentBlue
         check.setContentHuggingPriority(.required, for: .horizontal)
         check.setContentCompressionResistancePriority(.required, for: .horizontal)
@@ -351,12 +394,15 @@ final class UKRadioRow: UIControl {
         row.isUserInteractionEnabled = false
         row.translatesAutoresizingMaskIntoConstraints = false
         addSubview(row)
-        let padding = UKGroupSectionView.formTextPadding
+        let padding: CGFloat = density == .compact ? 0 : UKGroupSectionView.formTextPadding
         NSLayoutConstraint.activate([
             row.leadingAnchor.constraint(equalTo: leadingAnchor), row.trailingAnchor.constraint(equalTo: trailingAnchor),
             row.topAnchor.constraint(equalTo: topAnchor, constant: padding),
             row.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -padding),
         ])
+        if density == .compact {
+            heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+        }
         isAccessibilityElement = true
         accessibilityLabel = title
         accessibilityTraits = .button
@@ -369,6 +415,20 @@ final class UKRadioRow: UIControl {
     override var isSelected: Bool { didSet { updateAppearance() } }
     override var isEnabled: Bool { didSet { updateAppearance() } }
     override var isHighlighted: Bool { didSet { updateAppearance() } }
+
+    override func beginTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
+        touchOrigin = touch.location(in: self)
+        return super.beginTracking(touch, with: event)
+    }
+
+    override func continueTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
+        guard let touchOrigin,
+              hypot(
+                  touch.location(in: self).x - touchOrigin.x,
+                  touch.location(in: self).y - touchOrigin.y
+              ) <= 12 else { return false }
+        return super.continueTracking(touch, with: event)
+    }
 
     private func updateAppearance() {
         check.isHidden = !isSelected
@@ -383,6 +443,7 @@ final class UKRadioRow: UIControl {
 // MARK: - Sort direction
 
 /// Grows a rect to at least the 44 pt minimum target, centred on the original.
+@MainActor
 private func ukMinimumTarget(_ rect: CGRect) -> CGRect {
     let minimum = UKSortDirectionControl.minimumTarget
     return rect.insetBy(
@@ -393,6 +454,8 @@ private func ukMinimumTarget(_ rect: CGRect) -> CGRect {
 
 /// A direction segment whose 36 pt capsule keeps a 44 pt hit and accessibility frame.
 private final class UKSortDirectionButton: UIButton {
+    private var touchOrigin: CGPoint?
+
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
         ukMinimumTarget(bounds).contains(point)
     }
@@ -400,6 +463,20 @@ private final class UKSortDirectionButton: UIButton {
     override var accessibilityFrame: CGRect {
         get { ukMinimumTarget(super.accessibilityFrame) }
         set { super.accessibilityFrame = newValue }
+    }
+
+    override func beginTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
+        touchOrigin = touch.location(in: self)
+        return super.beginTracking(touch, with: event)
+    }
+
+    override func continueTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
+        guard let touchOrigin,
+              hypot(
+                  touch.location(in: self).x - touchOrigin.x,
+                  touch.location(in: self).y - touchOrigin.y
+              ) <= 12 else { return false }
+        return super.continueTracking(touch, with: event)
     }
 }
 
@@ -424,6 +501,7 @@ final class UKSortDirectionControl: UIView {
     private var choices: [(ascending: Bool, button: UIButton, arrow: UIImageView)] = []
     private let ascendingDetail: String
     private let descendingDetail: String
+    private let heading: String?
     private var userInitiatedChange = false
     var ascending: Bool {
         didSet {
@@ -434,19 +512,27 @@ final class UKSortDirectionControl: UIView {
     }
     var onChange: ((Bool) -> Void)?
 
-    init(ascending: Bool, identifier: String, ascendingDetail: String = "A–Z, low to high", descendingDetail: String = "Z–A, high to low") {
+    init(
+        ascending: Bool, identifier: String, heading: String? = nil,
+        ascendingDetail: String = "A–Z, low to high",
+        descendingDetail: String = "Z–A, high to low"
+    ) {
         self.ascending = ascending
+        self.heading = heading
         self.ascendingDetail = ascendingDetail
         self.descendingDetail = descendingDetail
         super.init(frame: .zero)
         title.isAccessibilityElement = false
         detail.isAccessibilityElement = false
+        title.accessibilityElementsHidden = true
+        detail.accessibilityElementsHidden = true
         copy.addArrangedSubview(title)
         copy.addArrangedSubview(detail)
         copy.axis = .vertical
         copy.spacing = 2
         copy.isAccessibilityElement = true
         copy.accessibilityTraits = .staticText
+        copy.accessibilityIdentifier = "\(identifier).copy"
         pill.spacing = 4
         pill.isLayoutMarginsRelativeArrangement = true
         pill.layoutMargins = UIEdgeInsets(top: 3, left: 3, bottom: 3, right: 3)
@@ -545,7 +631,7 @@ final class UKSortDirectionControl: UIView {
     private func apply(animated: Bool, userInitiated: Bool) {
         let paragraph = NSMutableParagraphStyle()
         paragraph.usesDefaultHyphenation = true
-        let directionTitle = ascending ? "Ascending" : "Descending"
+        let directionTitle = heading ?? (ascending ? "Ascending" : "Descending")
         let directionDetail = ascending ? ascendingDetail : descendingDetail
         let updateTitle = {
             self.title.attributedText = NSAttributedString(
@@ -566,7 +652,11 @@ final class UKSortDirectionControl: UIView {
             updateTitle()
             updateDetail()
         }
-        copy.accessibilityLabel = "\(directionTitle), \(directionDetail)"
+        copy.accessibilityLabel = if let heading {
+            "\(heading), \(directionDetail)"
+        } else {
+            "\(directionTitle), \(directionDetail)"
+        }
         for (up, button, arrow) in choices {
             let selected = ascending == up
             var configuration = button.configuration

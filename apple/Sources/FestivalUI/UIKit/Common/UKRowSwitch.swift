@@ -23,9 +23,10 @@ final class UKRowSwitch: UISwitch {
     }
 
     /// Flips the switch as a tap on the row does, and reports the change.
-    @objc func flip() {
+    /// - Parameter animated: Whether the thumb animates to the opposite value.
+    @objc func flip(animated: Bool = true) {
         guard isEnabled else { return }
-        setOn(!isOn, animated: true)
+        setOn(!isOn, animated: animated)
         sendActions(for: .valueChanged)
     }
 }

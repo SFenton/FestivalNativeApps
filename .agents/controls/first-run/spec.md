@@ -3,7 +3,7 @@
 > **What:** platform-neutral behavior for the onboarding slide carousels shown the first time a
 > user visits a page, and their Settings "view again" replay. **Read when:** touching any page's
 > onboarding, the seen-state store, or the Settings "First Run Guides" section, on any platform.
-> Platform notes: [ios.md](ios.md).
+> Platform notes: [ios.md](ios.md), [ipados.md](ipados.md), [duo.md](duo.md).
 
 Source: `FortniteFestivalWeb/src/firstRun/types.ts`, `contexts/FirstRunContext.tsx`,
 `hooks/ui/{useFirstRun.ts,useRegisterFirstRun.ts}`, `components/firstRun/FirstRunCarousel.tsx`,
