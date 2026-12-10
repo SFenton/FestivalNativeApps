@@ -511,7 +511,9 @@ final class FirstRunJourneyTests: XCTestCase {
                     NSPredicate(format: "label IN %@", samples)
                 ).firstMatch.exists, "The sample is outside the narration")
                 if title == "Head-to-Head" {
-                    XCTAssertNotNil(RecognizedText.recognizeLine("Fixture Pulse", in: narration).text)
+                    // Songs rotate through Epic-first catalogue rows, so any fixture title proves the row is not redacted.
+                    XCTAssertTrue(illustration.localizedCaseInsensitiveContains("Fixture "),
+                                  "Head-to-Head should show a catalogue song title: \(illustration)")
                 }
             }
             app.terminate()
