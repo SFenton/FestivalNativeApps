@@ -1138,12 +1138,13 @@ final class FirstRunJourneyTests: XCTestCase {
         XCTAssertTrue(next.isHittable)
     }
 
-    /// The Score History guide uses sample scores and the local sort form without interactive controls.
+    /// The Score History guide uses five fixed sample rows and a local interactive sort form.
     @MainActor
-    func testHistoryGuideShowsReadOnlySortForm() {
+    func testHistoryGuideSortDemoIsInteractiveAndLocal() throws {
         continueAfterFailure = false
         let app = fixtureApp()
         app.launchEnvironment["FST_DEBUG_PROFILE"] = "fixture-history-multi:Multi History"
+        app.launchEnvironment["FST_DEBUG_FIRST_RUN_DATE"] = "2026-10-01"
         app.launchEnvironment["FST_DEBUG_STILL_BACKGROUND"] = "1"
         app.launch()
         let close = app.buttons["fst.first-run.close"]
@@ -1163,13 +1164,17 @@ final class FirstRunJourneyTests: XCTestCase {
         let scores = slide(app, titled: "Score History")
         XCTAssertTrue(scores.waitForExistence(timeout: FestivalApp.budget(15)))
         XCTAssertEqual(scores.elementType, .staticText)
-        for score in ["486,500", "412,300", "289,600"] {
+        for score in ["486,500", "412,300", "347,100", "289,600", "218,400"] {
             XCTAssertTrue(
                 RecognizedText.showsWhole(score, in: RecognizedText.recognizeLine(score, in: scores).text),
                 "The preview draws the sample score \(score)"
             )
         }
-        XCTAssertFalse(scores.descendants(matching: .any)["fst.first-run.history.0"].exists)
+        XCTAssertFalse(
+            scores.descendants(matching: .any)[
+                "fst.first-run.demo.playerhistory-score-list.row.0"
+            ].exists
+        )
         XCTAssertFalse(scores.buttons.firstMatch.exists)
         SongsUITestSupport.record(app, name: "first-run-history-sample-scores")
         XCTAssertTrue(next.isHittable)
@@ -1177,10 +1182,163 @@ final class FirstRunJourneyTests: XCTestCase {
         waitForPage(app, "2 of 2")
         let sort = slide(app, titled: "Sort Scores")
         XCTAssertTrue(sort.waitForExistence(timeout: 5))
+        XCTAssertEqual(
+            sort.label,
+            "Sort Scores. Tap Sort to reorder by date, score, accuracy, or season — ascending or descending."
+        )
         XCTAssertEqual(sort.elementType, .staticText)
-        XCTAssertNotNil(RecognizedText.recognizeLine("Accuracy", in: sort).text)
+        let scoreMode = app.buttons[
+            "fst.first-run.demo.playerhistory-sort.mode.score"
+        ]
+        let descending = app.buttons[
+            "fst.first-run.demo.playerhistory-sort.direction.descending"
+        ]
+        let copy = app.staticTexts[
+            "fst.first-run.demo.playerhistory-sort.direction.copy"
+        ]
+        XCTAssertTrue(scoreMode.isSelected)
+        XCTAssertTrue(descending.isSelected)
+        XCTAssertEqual(
+            copy.label,
+            "Sort Direction, Descending (newest first, high–low)"
+        )
         XCTAssertFalse(app.descendants(matching: .any)["fst.history.sort.mode"].exists)
-        XCTAssertTrue(app.buttons["fst.first-run.done"].isHittable)
+
+        let date = app.buttons["fst.first-run.demo.playerhistory-sort.mode.date"]
+        date.tap()
+        wait(for: [XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "selected == true"), object: date
+        )], timeout: 5)
+        XCTAssertTrue(date.isSelected)
+        let ascending = app.buttons[
+            "fst.first-run.demo.playerhistory-sort.direction.ascending"
+        ]
+        ascending.tap()
+        wait(for: [XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "selected == true"), object: ascending
+        )], timeout: 5)
+        XCTAssertTrue(ascending.isSelected)
+        XCTAssertEqual(
+            copy.label,
+            "Sort Direction, Ascending (oldest first, low–high)"
+        )
+
+        let accuracy = app.buttons[
+            "fst.first-run.demo.playerhistory-sort.mode.accuracy"
+        ]
+        XCTAssertTrue(accuracy.waitForExistence(timeout: 5))
+        let start = accuracy.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(
+            forDuration: 0.05,
+            thenDragTo: start.withOffset(CGVector(dx: 80, dy: 0))
+        )
+        waitForPage(app, "1 of 2")
+        next.tap()
+        waitForPage(app, "2 of 2")
+        XCTAssertTrue(scoreMode.isSelected, "A remount resets the local mode")
+        XCTAssertTrue(descending.isSelected, "A remount resets the local direction")
+
+        let ascendingStart = ascending.coordinate(
+            withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)
+        )
+        ascendingStart.press(
+            forDuration: 0.05,
+            thenDragTo: ascendingStart.withOffset(CGVector(dx: 20, dy: 0))
+        )
+        waitForPage(app, "2 of 2")
+        XCTAssertTrue(descending.isSelected, "A short drag never flips direction")
+        XCTAssertGreaterThanOrEqual(scoreMode.frame.height, 44 * 0.96)
+        XCTAssertGreaterThanOrEqual(descending.frame.height, 36)
+        Thread.sleep(forTimeInterval: 0.5)
+        try auditGuidePage(app, title: "Sort Scores", form: "history")
+
+        app.buttons["fst.first-run.done"].tap()
+        let openSort = app.buttons["fst.history.sort.open"]
+        XCTAssertTrue(openSort.waitForExistence(timeout: 10))
+        XCTAssertEqual(openSort.value as? String, "Score, descending")
+        XCTAssertFalse(
+            app.descendants(matching: .any)[
+                "fst.first-run.demo.playerhistory-sort.root"
+            ].exists
+        )
+    }
+
+    /// Settings replay uses the same fixed date anchor and exposes the interactive controls.
+    @MainActor
+    func testHistoryGuideSettingsReplayUsesTheLocalDatePool() {
+        continueAfterFailure = false
+        let app = guideReplayApp()
+        app.launchEnvironment["FST_DEBUG_FIRST_RUN_DATE"] = "2026-10-01"
+        replayGuide("playerhistory", in: app)
+        let scores = slide(app, titled: "Score History")
+        XCTAssertTrue(scores.waitForExistence(timeout: FestivalApp.budget(15)))
+        for date in ["Oct 1, 2026", "Sep 24, 2026", "Sep 10, 2026", "Aug 27, 2026", "Aug 6, 2026"] {
+            XCTAssertTrue(
+                RecognizedText.recognizeLine(date, in: scores).text?.contains(date) == true,
+                "Replay draws \(date)"
+            )
+        }
+        app.buttons["fst.first-run.next"].tap()
+        waitForPage(app, "2 of 2")
+        XCTAssertTrue(
+            app.buttons["fst.first-run.demo.playerhistory-sort.mode.score"].exists
+        )
+        XCTAssertTrue(
+            app.buttons["fst.first-run.demo.playerhistory-sort.direction.descending"].isSelected
+        )
+    }
+
+    /// AX5 keeps the interactive sort's visible window, targets and reading path usable.
+    @MainActor
+    func testHistoryGuideSortDemoAccessibleAtLargestText() throws {
+        continueAfterFailure = false
+        let app = guideReplayApp()
+        app.launchArguments += [
+            "-UIPreferredContentSizeCategoryName",
+            UIContentSizeCategory.accessibilityExtraExtraExtraLarge.rawValue,
+        ]
+        replayGuide("playerhistory", in: app)
+        let scoreHistory = slide(app, titled: "Score History")
+        XCTAssertTrue(scoreHistory.waitForExistence(timeout: FestivalApp.budget(15)))
+        XCTAssertFalse(
+            app.descendants(matching: .any)[
+                "fst.first-run.demo.playerhistory-score-list.row.0"
+            ].exists
+        )
+        app.buttons["fst.first-run.next"].tap()
+        waitForPage(app, "2 of 2")
+        let narration = slide(app, titled: "Sort Scores")
+        XCTAssertTrue(narration.waitForExistence(timeout: 5))
+        let mode = app.buttons[
+            "fst.first-run.demo.playerhistory-sort.mode.score"
+        ]
+        XCTAssertTrue(mode.waitForExistence(timeout: 5))
+        XCTAssertTrue(mode.isSelected)
+        XCTAssertGreaterThanOrEqual(mode.frame.width, 44)
+        XCTAssertGreaterThanOrEqual(mode.frame.height, 44)
+
+        let directions = [
+            app.buttons["fst.first-run.demo.playerhistory-sort.direction.ascending"],
+            app.buttons["fst.first-run.demo.playerhistory-sort.direction.descending"],
+        ]
+        for direction in directions where direction.exists {
+            XCTAssertGreaterThanOrEqual(direction.frame.width, 44)
+            XCTAssertGreaterThanOrEqual(direction.frame.height, 36)
+        }
+        let snapshot = try app.snapshot()
+        let nodes = Self.flatten(snapshot)
+        let narrationIndex = try XCTUnwrap(
+            nodes.firstIndex { $0.node.label == narration.label }
+        )
+        let modeIndex = try XCTUnwrap(
+            nodes.firstIndex { $0.node.identifier == mode.identifier }
+        )
+        let pageIndex = try XCTUnwrap(
+            nodes.firstIndex { $0.node.identifier == "fst.first-run.dots" }
+        )
+        XCTAssertLessThan(narrationIndex, modeIndex)
+        XCTAssertLessThan(modeIndex, pageIndex)
+        try auditGuidePage(app, title: "Sort Scores", form: "history-ax5")
     }
 
     /// Wait until the carousel has closed and Songs is interactive again.

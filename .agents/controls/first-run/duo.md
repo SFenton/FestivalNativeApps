@@ -1,7 +1,8 @@
 # First-run experiences — iPhone Duo notes
 
-> **What:** the UIKit Songs guide on the folded outer display and the unfolded inner
-> display. Behavior: [spec.md](spec.md); shared Apple implementation: [ios.md](ios.md).
+> **What:** UIKit first-run guide behavior on the folded outer display and unfolded
+> inner display. Behavior: [spec.md](spec.md); shared Apple implementation:
+> [ios.md](ios.md).
 
 ## Rules
 
@@ -21,6 +22,14 @@
    requires state and hierarchy to survive pose changes. HIG
    [Accessibility](https://developer.apple.com/design/human-interface-guidelines/accessibility)
    requires the full labels and minimum targets used here.
+6. Player History Score History stacks whole canonical rows inside the safe width
+   beside the physical rail. Both folded-landscape rail edges use the split only
+   when the five-row sample's measured unshrunk width and the 220 pt narration
+   column fit.
+7. Player History Sort shares the Songs `UKFirstRunSortDemo`, keeps local state
+   across pose changes and centers the guide title in the usable sheet bar while
+   Back and Close remain separate 44 pt rail-safe targets. Its mode window always
+   contains the selected mode.
 
 ## Evidence
 
@@ -28,6 +37,7 @@
   landscape, are captured through `FirstRunJourneyTests`' settled nine-slide evidence
   journey. The same journey uses `FST_DEBUG_STILL_BACKGROUND=1`; pulse motion has separate
   unit timing coverage.
-- The largest-text journey walks folded Duo and checks narration/demo order, 44 pt controls,
-  no decorative row leakage, Back/Close/Next/Done reachability and the system accessibility
-  audit.
+- The largest-text journey walks folded Duo and checks narration/demo order, 44 pt
+  controls, no decorative row leakage, Back/Close/Next/Done reachability and the
+  system accessibility audit. Player History journeys additionally keep local Sort
+  state through reflow and verify the compact or whole-control fallback at AX.

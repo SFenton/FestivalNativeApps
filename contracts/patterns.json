@@ -5588,6 +5588,14 @@
             "symbol": "ShopSortChoice"
           },
           {
+            "path": "apple/Sources/FestivalCore/FirstRunDemoSort.swift",
+            "symbol": "FirstRunSortDemoConfiguration"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/UIKit/Features/Settings/UKFirstRunPlayerHistoryPreview.swift",
+            "symbol": "UKFirstRunSortDemo"
+          },
+          {
             "path": "apple/Sources/FestivalUI/Features/Shop/ShopScreen.swift",
             "symbol": "ShopScreen"
           }
