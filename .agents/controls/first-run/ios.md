@@ -55,28 +55,33 @@
 - The Score History overview uses the [shared Score History row](../../patterns/leaderboard-row.md)
   with the same illustrative scores as SwiftUI. Rows cascade before the text and are
   visible immediately under Reduce Motion ([HIG Motion](https://developer.apple.com/design/human-interface-guidelines/motion)).
-- Song Info's two chart lessons draw the same three sample accuracy bars, with
-  score annotations or a selection outline and detail strip. They share the
-  [UIKit chart date axis](../../patterns/chart-date-axis.md), not the live chart's
-  score axis or loader. Only the active selection lesson rotates: it uses the
-  shared 2.5 s wait and 300 ms detail fades, and rests on the first bar under
-  Reduce Motion. The narration is the only accessible element in the slide
+- Song Info's two chart lessons use one opt-in `.demo` configuration of the
+  production `UKScoreHistoryChartView`: the same score domain, marks, colours,
+  dates and axes, with no grid, no pager or gestures, a measured visible suffix
+  and the [shared date axis](../../patterns/chart-date-axis.md). The detail
+  lesson adds the production score row and a 3 pt purple bar stroke; it advances
+  on a 2.5 s start-to-start clock with 150 ms fades around a 300 ms swap. Both
+  hosts are inert and the narration is the only accessible element
   ([HIG Charts](https://developer.apple.com/design/human-interface-guidelines/charts):
   "Hide visible axis and tick text labels from assistive technologies").
-- Optimal Paths reuses the viewer's collapsed selector labels with a local placeholder.
-  It creates no native menus and never requests a path. The selectors enter before
-  the placeholder; both are decorative, including at accessibility text sizes
+- Optimal Paths uses the production Instrument and Difficulty pop-up-button row
+  with local `FirstRunPathSample` paper art. The menu state is local, survives
+  geometry changes and resets on remount; there is no View menu, path request,
+  spinner or route. A 300 ms CSS-ease fade out/in changes only the selection
+  label and staves, while the menus and paper stay fixed. Instrument, Difficulty
+  and one labelled chart image are exposed in that reading order
   ([HIG Menus](https://developer.apple.com/design/human-interface-guidelines/menus),
   [HIG VoiceOver](https://developer.apple.com/design/human-interface-guidelines/voiceover)).
-- Song Info's three Item Shop lessons use one bounded catalogue example and the
-  real action's presentation policy: a green, gold or red disc in horizontal
-  chrome, a plain labelled capsule on the folded rail or with highlighting off.
-  In a narrow preview the capsule wraps its two words before compressing the
-  song header. In a wide preview the label stays on one line.
-  They redact song content without a catalogue, never fetch Shop offers or open
-  the store, and use the shared three-second pulse only while active and motion
-  is allowed. The narration describes the sample state without relying on colour
-  or exposing the decorative button ([HIG Motion](https://developer.apple.com/design/human-interface-guidelines/motion)).
+- Song Info's three Item Shop lessons use one `UKFirstRunPillSpecimen` beside the
+  production Shop action. The intrinsic capsule selects wide, small, wrapped or
+  stacked by measurement with 4 pt clearance; it never scales, stretches,
+  ellipsizes or reads settings/session data. All three use `ukBase`, the canonical
+  tone and 0.8 peak, a 3 s guide-local CSS-ease epoch, outline `bag`, and a
+  white/black per-sample foreground that stays at least 4.5:1. Inactive, opaque,
+  Reduce Motion and Still hold the tone; Low Data does not. The specimen is hidden
+  from VoiceOver and the narration names the native **Item Shop button in the
+  toolbar** ([HIG Motion](https://developer.apple.com/design/human-interface-guidelines/motion),
+  [HIG Toolbars](https://developer.apple.com/design/human-interface-guidelines/toolbars)).
 - Suggestions' category and scrolling lessons use the native category card with sample
   templates and bounded catalogue songs, never the selected player's recommendation feed.
   Rows cannot open songs and stay out of the narration; unavailable catalogue titles and
@@ -89,13 +94,15 @@
   under Reduce Motion, and stop decorative motion and artwork when the slide or scene
   is inactive, the network is constrained, or cards use opaque accessibility presentation
   ([HIG Motion](https://developer.apple.com/design/human-interface-guidelines/motion)).
-- Song Info's View Player Scores and Top Scores Per Instrument lessons use the shared
-  [score rows](../../patterns/leaderboard-row.md) and [View All button](../../patterns/view-all-cta.md)
-  in one card with synthetic data. The history illustration mutes its last row;
-  the leaderboard illustration introduces the Lead heading before its rows.
-  Cascades use the 125 ms guide step. The CTA is inert and its pulse stays still
-  off-slide and under Reduce Motion. These examples add no stops or sample data to
-  the narration ([HIG VoiceOver](https://developer.apple.com/design/human-interface-guidelines/voiceover),
+- Song Info's View Player Scores and Top Scores Per Instrument lessons use the
+  production [score rows](../../patterns/leaderboard-row.md),
+  [View All button](../../patterns/view-all-cta.md) and shared group card. They
+  fit the largest whole prefix plus CTA, use the production Lead heading builder,
+  and centre as one unit without scaling. View Player Scores applies a backing/rim
+  top fade only; Top Scores always keeps the Lead heading. The CTA's canonical
+  `UKRowPulseBorderView` is 2 pt outset 1, peaks at 0.70, and keeps one 2 s guide
+  epoch. The examples are hidden and the narration adds no sample data
+  ([HIG VoiceOver](https://developer.apple.com/design/human-interface-guidelines/voiceover),
   [HIG Motion](https://developer.apple.com/design/human-interface-guidelines/motion)).
 - Global Rankings and Compete's Leaderboards slide share one illustrative Lead card;
   Your Rank uses the same native [ranking rows](../../patterns/leaderboard-row.md)

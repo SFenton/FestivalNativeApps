@@ -1,0 +1,191 @@
+#if os(iOS)
+import Foundation
+import Testing
+import UIKit
+@testable import FestivalCore
+@testable import FestivalUI
+
+@Suite("FirstRunSongInfoDemoPolicy")
+@MainActor
+struct FirstRunSongInfoDemoPolicyTests {
+    @Test(arguments: [-12, 14])
+    func chartFixturesUseLocalNoonAcrossTimeZones(hours: Int) throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(secondsFromGMT: hours * 3_600))
+        let now = try #require(
+            ISO8601DateFormatter().date(from: "2026-10-01T18:00:00\(hours >= 0 ? "+" : "-")\(String(format: "%02d:00", abs(hours)))")
+        )
+        let entries = FirstRunDemoPool.chartHistory(now: now, calendar: calendar)
+        #expect(entries.map(\.newScore) == [218_400, 347_100, 486_500])
+        #expect(entries.map { $0.accuracy } == [620_000, 780_000, 1_000_000])
+        for entry in entries {
+            let date = try #require(entry.displayDate)
+            #expect(calendar.component(.hour, from: date) == 12)
+        }
+        #expect(entries.map { calendar.component(.day, from: $0.displayDate!) } == [29, 30, 1])
+    }
+
+    @Test("Score-list fixture freezes five production rows in newest-first order")
+    func scoreListFixture() {
+        let entries = FirstRunDemoPool.scoreHistoryDemo(now: Date())
+        #expect(entries.map(\.newScore) == [486_500, 412_300, 347_100, 289_600, 218_400])
+        #expect(entries.first?.isFullCombo == true)
+        #expect(entries.dropFirst().allSatisfy { $0.isFullCombo == false })
+    }
+
+    @Test("Pill fit uses wide, small and wrapped whole variants")
+    func pillFit() {
+        #expect(PillSpecimenGeometry.variant(
+            stage: CGSize(width: 313, height: 241),
+            wideOneLine: CGSize(width: 257, height: 72),
+            smallOneLine: CGSize(width: 101, height: 48),
+            smallWrapped: CGSize(width: 180, height: 84)
+        ) == .wide)
+        #expect(PillSpecimenGeometry.variant(
+            stage: CGSize(width: 260, height: 120),
+            wideOneLine: CGSize(width: 257, height: 72),
+            smallOneLine: CGSize(width: 101, height: 48),
+            smallWrapped: CGSize(width: 252, height: 84)
+        ) == .small)
+        #expect(PillSpecimenGeometry.variant(
+            stage: CGSize(width: 200, height: 100),
+            wideOneLine: CGSize(width: 257, height: 72),
+            smallOneLine: CGSize(width: 194, height: 48),
+            smallWrapped: CGSize(width: 190, height: 82)
+        ) == .smallWrapped)
+        #expect(PillSpecimenGeometry.variant(
+            stage: CGSize(width: 200, height: 80),
+            wideOneLine: CGSize(width: 257, height: 72),
+            smallOneLine: CGSize(width: 194, height: 48),
+            smallWrapped: CGSize(width: 190, height: 82)
+        ) == .smallStacked)
+    }
+
+    @Test("Every pulse sample keeps the highest-contrast label")
+    func pillContrast() {
+        for tone in [ShopStatusTone.inShop, .new, .leaving] {
+            for frame in 0...90 {
+                let alpha = PillSpecimenCurve.alpha(at: Double(frame) / 30)
+                #expect(PillSpecimenForeground.contrast(tone, overlayAlpha: alpha) >= 4.5)
+            }
+        }
+        for tone in [ShopStatusTone.inShop, .leaving] {
+            #expect(!(0...90).contains {
+                PillSpecimenForeground.usesDark(tone, overlayAlpha: PillSpecimenCurve.alpha(at: Double($0) / 30))
+            })
+        }
+        #expect((0...90).contains {
+            PillSpecimenForeground.usesDark(.new, overlayAlpha: PillSpecimenCurve.alpha(at: Double($0) / 30))
+        })
+    }
+
+    @Test("Guide curve distinguishes CSS ease from the production raised cosine")
+    func guideCurve() {
+        #expect(abs(PillSpecimenCurve.alpha(at: 0) - 0) < 0.0001)
+        #expect(abs(PillSpecimenCurve.alpha(at: 0.75) - 0.4) < 0.02)
+        #expect(abs(PillSpecimenCurve.alpha(at: 1.5) - 0.8) < 0.0001)
+        #expect(abs(PillSpecimenCurve.alpha(at: 2.25) - 0.4) < 0.02)
+        #expect(abs(PillSpecimenCurve.alpha(at: 3) - 0) < 0.0001)
+        let css = PillSpecimenCurve.alpha(at: 0.45) / ShopStatusTone.peakOpacity
+        let cosine = ShopStatusBreathe.intensity(at: 0.45, animating: true)
+        #expect(abs(css - cosine) > 0.01)
+    }
+
+    @Test("Capsule pulse fills the bounds and keeps a half-height radius")
+    func capsuleShape() {
+        let wide = ShopPulseShape.capsuleFill.geometry(in: CGSize(width: 255, height: 72))
+        #expect(wide.frame == CGRect(x: 0, y: 0, width: 255, height: 72))
+        #expect(wide.cornerRadius == 36 && wide.borderWidth == 0)
+        let tall = ShopPulseShape.capsuleFill.geometry(in: CGSize(width: 120, height: 150))
+        #expect(tall.cornerRadius == 60)
+    }
+
+    @Test("The three specimens use the same measured stage API and stay hidden")
+    func specimenHosting() {
+        for (id, tone) in [
+            ("songinfo-shop-button", ShopStatusTone.inShop),
+            ("songinfo-new-in-shop", .new),
+            ("songinfo-leaving-tomorrow", .leaving),
+        ] {
+            let specimen = UKFirstRunPillSpecimen(tone: tone, slideID: id)
+            specimen.frame = CGRect(x: 0, y: 0, width: 313, height: 241)
+            specimen.firstRunDemoAvailableSizeDidChange(.init(
+                size: specimen.bounds.size, isSplit: true, reduceMotion: true
+            ))
+            specimen.layoutIfNeeded()
+            #expect(specimen.accessibilityElementsHidden)
+            #expect(specimen.accessibilityIdentifier == "fst.first-run.demo.\(id)")
+            #expect(specimen.firstRunDemoMetrics.fit == .reflow)
+            #expect(specimen.firstRunDemoMetrics.minimumHeight >= 56)
+            let pill = descendants(of: specimen).first {
+                $0.accessibilityIdentifier == "fst.first-run.demo.\(id).pill"
+            }
+            #expect(pill?.bounds.width ?? 0 > 0)
+            #expect(pill?.bounds.height ?? 0 > 0)
+            #expect(abs((pill?.center.x ?? 0) - specimen.bounds.midX) <= 1)
+            #expect(abs((pill?.center.y ?? 0) - specimen.bounds.midY) <= 1)
+            let label = descendants(of: specimen).first {
+                $0.accessibilityIdentifier == "fst.first-run.demo.\(id).pill.label"
+            }
+            #expect(label?.bounds.width ?? 0 > 0 && label?.bounds.height ?? 0 > 0)
+            if let pill, let label {
+                #expect(pill.bounds.contains(label.convert(label.bounds, to: pill)))
+                if let label = label as? UILabel {
+                    #expect(label.bounds.height <= label.font.lineHeight * 1.2)
+                }
+            }
+        }
+    }
+
+    @Test("Score and leaderboard cards fill the measured stage without partial rows")
+    func scoreCardFit() throws {
+        for id in ["songinfo-view-all", "songinfo-top-scores"] {
+            let preview = try #require(UKFirstRunRankingsPreview(slideID: id))
+            preview.frame = CGRect(x: 0, y: 0, width: 360, height: 285)
+            preview.firstRunDemoAvailableSizeDidChange(.init(
+                size: preview.bounds.size, isSplit: true, reduceMotion: true
+            ))
+            preview.layoutIfNeeded()
+            let card = descendants(of: preview).first {
+                $0.accessibilityIdentifier == "fst.first-run.demo.\(id).card"
+            }
+            #expect(card != nil)
+            #expect(card?.frame.maxY ?? 1_000 <= preview.bounds.maxY)
+            #expect(card?.frame.minY ?? -1 >= preview.bounds.minY)
+            #expect(card?.frame.width == preview.bounds.width)
+        }
+    }
+
+    @Test("Paths exposes two live menu buttons and one chart image at native hit sizes")
+    func pathsHosting() {
+        let preview = UKFirstRunPathsPreview(layout: { .standardPhone })
+        preview.frame = CGRect(x: 0, y: 0, width: 313, height: 241)
+        preview.firstRunDemoAvailableSizeDidChange(.init(
+            size: preview.bounds.size, isSplit: true, reduceMotion: false
+        ))
+        preview.layoutIfNeeded()
+        #expect(preview.firstRunDemoMetrics.interactive)
+        let all = descendants(of: preview)
+        let instrument = all.first {
+            $0.accessibilityIdentifier == "fst.first-run.demo.songinfo-paths.instrument"
+        }
+        let difficulty = all.first {
+            $0.accessibilityIdentifier == "fst.first-run.demo.songinfo-paths.difficulty"
+        }
+        let chart = all.first {
+            $0.accessibilityIdentifier == "fst.first-run.demo.songinfo-paths.chart"
+        }
+        #expect(instrument?.accessibilityTraits.contains(.button) == true)
+        #expect(difficulty?.accessibilityTraits.contains(.button) == true)
+        #expect(chart?.accessibilityTraits.contains(.image) == true)
+        #expect(instrument?.bounds.width ?? 0 >= 44 && instrument?.bounds.height ?? 0 >= 44)
+        #expect(difficulty?.bounds.width ?? 0 >= 44 && difficulty?.bounds.height ?? 0 >= 44)
+        #expect(all.allSatisfy { !($0.accessibilityIdentifier?.hasPrefix("fst.paths.") == true) })
+    }
+
+    private func descendants(of view: UIView) -> [UIView] {
+        [view] + view.subviews.flatMap(descendants)
+    }
+}
+#endif
+

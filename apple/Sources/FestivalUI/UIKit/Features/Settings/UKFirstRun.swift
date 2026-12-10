@@ -646,6 +646,7 @@ final class UKFirstRunSlideView: UIView {
     private let statisticsPreview: UKFirstRunStatisticsPreview?
     private let songChartPreview: UKFirstRunSongChartPreview?
     private let pathsPreview: UKFirstRunPathsPreview?
+    private let pillPreview: UKFirstRunPillSpecimen?
     private let historyRows: [UKBoardScoreHistoryRowView]
     private let titleLabel: UKLabel
     private let descriptionLabel: UKLabel
@@ -655,6 +656,9 @@ final class UKFirstRunSlideView: UIView {
     var allowsInteraction = true {
         didSet {
             demoSlot.setInteractionAllowed(allowsInteraction)
+            demoSlot.setActive(
+                allowsInteraction && isActiveSlide, animated: allowsInteraction && isActiveSlide
+            )
         }
     }
 
@@ -695,9 +699,6 @@ final class UKFirstRunSlideView: UIView {
         default: nil
         }
         cataloguePreview = switch slide.id {
-        case "songinfo-shop-button": UKFirstRunSongListPreview(session: session, kind: .songDetailShop(.inShop), layout: layout)
-        case "songinfo-new-in-shop": UKFirstRunSongListPreview(session: session, kind: .songDetailShop(.new), layout: layout)
-        case "songinfo-leaving-tomorrow": UKFirstRunSongListPreview(session: session, kind: .songDetailShop(.leaving), layout: layout)
         case "suggestions-category-card": UKFirstRunSongListPreview(session: session, kind: .suggestions(.category))
         case "suggestions-infinite-scroll": UKFirstRunSongListPreview(session: session, kind: .suggestions(.scrolling))
         case "rivals-detail": UKFirstRunSongListPreview(session: session, kind: .rivalDetail)
@@ -710,6 +711,16 @@ final class UKFirstRunSlideView: UIView {
         statisticsPreview = UKFirstRunStatisticsPreview(slideID: slide.id, layout: layout)
         songChartPreview = UKFirstRunSongChartPreview(slideID: slide.id)
         pathsPreview = slide.id == "songinfo-paths" ? UKFirstRunPathsPreview(layout: layout) : nil
+        pillPreview = switch slide.id {
+        case "songinfo-shop-button":
+            UKFirstRunPillSpecimen(tone: .inShop, slideID: slide.id)
+        case "songinfo-new-in-shop":
+            UKFirstRunPillSpecimen(tone: .new, slideID: slide.id)
+        case "songinfo-leaving-tomorrow":
+            UKFirstRunPillSpecimen(tone: .leaving, slideID: slide.id)
+        default:
+            nil
+        }
         historyRows = slide.id == "playerhistory-score-list" ? Self.makeHistoryRows() : []
         layoutProvider = layout
         titleLabel = UKLabel(slide.title, style: .title2, weight: .bold, alignment: .center)
@@ -744,6 +755,8 @@ final class UKFirstRunSlideView: UIView {
             demo = songChartPreview
         } else if let pathsPreview {
             demo = pathsPreview
+        } else if let pillPreview {
+            demo = pillPreview
         } else if !historyRows.isEmpty {
             let preview = UIView()
             preview.clipsToBounds = true
@@ -932,10 +945,8 @@ final class UKFirstRunSlideView: UIView {
         isActiveSlide = active
         accessibilityElementsHidden = !active
         cataloguePreview?.setActive(active)
-        rankingsPreview?.setActive(active)
         competitionPreview?.setActive(active)
         statisticsPreview?.setActive(active)
-        songChartPreview?.setActive(active)
         demoSlot.setActive(active, animated: active && animated)
         allowsInteraction = active
         if !keepsEntrance { positionEntrance(visible: active, animated: active && animated) }
@@ -973,11 +984,6 @@ final class UKFirstRunSlideView: UIView {
         for entrance in cataloguePreview?.entrances ?? [] {
             place(entrance.view, delay: entrance.delay)
         }
-        if let rankingsPreview {
-            for (index, item) in rankingsPreview.entranceItems.enumerated() {
-                place(item, delay: Double(index) * rankingsPreview.staggerInterval)
-            }
-        }
         if let competitionPreview {
             for (index, item) in competitionPreview.entranceItems.enumerated() {
                 place(item, delay: Double(index) * FirstRunMotion.rowStaggerSeconds)
@@ -985,10 +991,6 @@ final class UKFirstRunSlideView: UIView {
         }
         if let content = statisticsPreview?.entranceContent {
             place(content, delay: 0)
-        }
-        if let pathsPreview {
-            place(pathsPreview.selectors, delay: 0)
-            place(pathsPreview.path, delay: FirstRunMotion.staggerSeconds)
         }
         for entrance in demoSlot.entranceItems {
             place(
@@ -1005,10 +1007,8 @@ final class UKFirstRunSlideView: UIView {
 
     private var entranceViews: [UIView] {
         var views = cataloguePreview?.entrances.map(\.view) ?? []
-        if let rankingsPreview { views += rankingsPreview.entranceItems }
         if let competitionPreview { views += competitionPreview.entranceItems }
         if let content = statisticsPreview?.entranceContent { views.append(content) }
-        if let pathsPreview { views += [pathsPreview.selectors, pathsPreview.path] }
         views += demoSlot.entranceItems.map(\.view)
         views += historyRows
         views += [titleLabel, descriptionLabel]
