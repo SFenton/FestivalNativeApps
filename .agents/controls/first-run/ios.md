@@ -75,8 +75,13 @@
   ([HIG Charts](https://developer.apple.com/design/human-interface-guidelines/charts):
   "Hide visible axis and tick text labels from assistive technologies").
   The demo reserves the legend's fitted wrapped height and the tallest visible
-  production detail row, not fixed estimates, and its 320 pt selection minimum
-  keeps the complete date, score and badge in the canonical horizontal row.
+  production detail row, not fixed estimates. The selection lesson declares an
+  honest 360 pt split minimum so the canonical chart uses its compact title
+  chrome; its legend keeps the three full labels with a 4 pt row gap at standard
+  text and stacks the accuracy items at accessibility sizes. The chart receives
+  its host traits during construction, so an AX5 body-scroll layout cannot first
+  measure the standard-text legend. The complete date, score and badge remain in
+  the production row.
   Reflow preserves a still-visible selection, otherwise it selects the newest
   visible score; inactive and opaque pauses retain the remaining ticker deadline
   (PR #897; [HIG Typography](https://developer.apple.com/design/human-interface-guidelines/typography)).

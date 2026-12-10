@@ -80,7 +80,7 @@ final class UKFirstRunSongChartPreview: UIView, UKFirstRunDemoHosting {
     }
 
     var firstRunDemoMetrics: FirstRunDemoMetrics {
-        let width: CGFloat = showsSelection ? 320 : 220
+        let width: CGFloat = showsSelection ? 360 : 220
         let layout = UKScoreHistoryChartView.demoLayout(
             rows: FirstRunDemoPool.chartHistory(now: presentationDate),
             size: CGSize(width: width, height: 0), traits: traitCollection,
@@ -151,7 +151,8 @@ final class UKFirstRunSongChartPreview: UIView, UKFirstRunDemoHosting {
                 plotHeight: layout.plotHeight, visibleCount: visibleEntries.count,
                 titles: layout.titles, tickLevel: layout.tickLevel,
                 selectionStyle: showsSelection ? .stroke : .dim
-            ))
+            )),
+            traits: traitCollection
         )
         chart.translatesAutoresizingMaskIntoConstraints = false
         chart.accessibilityIdentifier = "fst.first-run.demo.\(slideID).chart"
