@@ -37,7 +37,7 @@ Both are shared by seven web files (song rows, Suggestions, Song Detail, leaderb
 
 Apple song rows (Songs and Band Detail) use `SongMetadataFieldView` in SwiftUI and `UKSongMetadataFieldView` in UIKit. In a Band Detail stack, the shared field keeps its measured width and the song information takes the spare space. The row name includes the percentile (R5).
 
-Apple Songs, Band Detail and Suggestions use the same `GoldSkewBadgeShape` as full-combo accuracy for Top 1%. The shear applies to the outline, not the label or the layout frame. Top 5% stays upright. Profile's percentile table already draws both tiers.
+Apple Songs, Band Detail and Suggestions use the same `GoldSkewBadgeShape` as full-combo accuracy for Top 1%. The shear applies to the outline, not the label or the layout frame. Top 5% stays upright. Profile's percentile table already draws both tiers. The Statistics Top Songs first-run row uses Band's extracted `UKPercentileSongRowContent` and the same `UKSongMetadataFieldView` field; redacted rows retain the illustrative pill.
 
 UIKit Songs exposes individual pill test IDs when VoiceOver is off. Their frames come from the pill flow's placement plan, not the subviews' frames, which may still be unset when the row is first exposed. VoiceOver keeps the combined row rather than separate stops (R5; [Apple HIG VoiceOver](https://developer.apple.com/design/human-interface-guidelines/voiceover)).
 

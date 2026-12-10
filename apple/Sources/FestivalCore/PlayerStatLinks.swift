@@ -354,4 +354,28 @@ public enum StatGridColumns {
         let fit = Int(((width + spacing) / (minimumTileWidth + spacing)).rounded(.down))
         return min(max(fit, minimumColumns), maximumColumns)
     }
+
+    /// Largest number of complete rows that fit the available vertical budget.
+    ///
+    /// - Parameters:
+    ///   - rowHeights: Measured heights of source-ordered grid rows.
+    ///   - spacing: Gap between consecutive rows.
+    ///   - available: Vertical space available to the rows.
+    /// - Returns: A whole-row count; zero is allowed when one row is infeasible.
+    public static func fittedRows(
+        rowHeights: [Double], spacing: Double = spacing, available: Double
+    ) -> Int {
+        guard available > 0 else { return 0 }
+        var used = 0.0
+        var count = 0
+        for height in rowHeights {
+            let gap = count == 0 ? 0 : max(0, spacing)
+            guard height.isFinite, height > 0, used + gap + height <= available + 0.000_1 else {
+                break
+            }
+            used += gap + height
+            count += 1
+        }
+        return count
+    }
 }

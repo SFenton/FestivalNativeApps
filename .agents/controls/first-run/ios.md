@@ -131,25 +131,30 @@
   ([HIG Onboarding](https://developer.apple.com/design/human-interface-guidelines/onboarding),
   [HIG Motion](https://developer.apple.com/design/human-interface-guidelines/motion),
   [HIG VoiceOver](https://developer.apple.com/design/human-interface-guidelines/voiceover)).
-- Global Statistics, Per-Instrument Stats and Percentile Rankings use the same sample
-  data in both renderers. The UIKit previews reuse the native Statistics tiles,
-  instrument header and percentile table without linking to Songs or reading the
-  selected player's scores. The instrument header and table enter before the narration
-  with motion on. The SwiftUI grid and table replace their accessibility representation
-  so their stat links cannot appear inside the narration; the UIKit examples likewise
-  expose no sample actions
+- Global Statistics and Per-Instrument Stats use production tile builders over shared
+  session-free samples. UIKit's `UKStatGridView.maxRows` admits only complete rows
+  chosen by `StatGridColumns.fittedRows`; the canonical tile, `.stat` columns, chevrons,
+  instrument header, material and value formatting stay unchanged. Percentile Rankings
+  uses the production table with links off and a measured header-plus-row prefix. The
+  instrument header, tiles and table enter before narration and no sample action or
+  identifier reaches VoiceOver
   ([HIG Onboarding](https://developer.apple.com/design/human-interface-guidelines/onboarding),
+  [HIG Typography](https://developer.apple.com/design/human-interface-guidelines/typography),
   [HIG VoiceOver](https://developer.apple.com/design/human-interface-guidelines/voiceover)).
-- Select Player Profile draws a decorative Select button for the shared example player;
-  Drill Into Your Data draws the actual Statistics tiles with sample values and the
-  production chevrons. They do not change selection or apply a filter. Both reuse the
-  guide's two-second outline pulse, stationary when the slide or scene is inactive
-  or Reduce Motion is on ([HIG Motion](https://developer.apple.com/design/human-interface-guidelines/motion)).
-- Highest and Lowest Rank Breakdown centers four catalogue cards in the clipped preview.
-  The artist and optional year accompany each title, and the gold sample percentage stays
-  with its slot as two songs rotate on the shared catalogue clock. A missing catalogue
-  redacts art and song text, not the illustrative percentages. The preview is decorative;
-  only the narration reaches VoiceOver, and Reduce Motion keeps the rows still
+- Select Player Profile is one inert, centered `UKFirstRunPillSpecimen` with the native
+  **Select** label and `person.crop.circle.badge.plus` glyph. Its purple 3 s guide-local
+  breathe is the same contrast/resolver component as the Song Info Shop lessons. Drill
+  Into Your Data uses actual Statistics tiles and the canonical outset 2 pt row pulse
+  only on linked tiles. Neither specimen changes selection or applies a filter
+  ([HIG Motion](https://developer.apple.com/design/human-interface-guidelines/motion)).
+- Highest and Lowest Rank Breakdown reuses the extracted Band
+  `UKPercentileSongRowContent`: a separate 12 pt card per row, 44 pt art, artist/year
+  text and the canonical percentile field. The largest measured whole-row prefix fills
+  the stage. A 5 s start-to-start deadline swaps distinct session-published songs without
+  calling `catalog()`; Low Data hides artwork only. No pool means wordless redacted row
+  content with the lesson's sample percentile pill. The preview is decorative, so only
+  narration reaches VoiceOver, and Reduce Motion, inactive scenes and opaque presentation
+  keep the rows still
   ([HIG VoiceOver](https://developer.apple.com/design/human-interface-guidelines/voiceover),
   [HIG Motion](https://developer.apple.com/design/human-interface-guidelines/motion)).
 - The UIKit pager starts an incoming slide's fade as soon as its movement is committed,

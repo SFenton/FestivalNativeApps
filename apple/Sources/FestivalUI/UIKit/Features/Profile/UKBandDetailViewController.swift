@@ -633,7 +633,7 @@ final class UKBandSongRowView: UIControl {
     private let song: Song?
     private let onOpen: (AppRoute) -> Void
     private let layoutProvider: () -> DeviceLayout
-    private var content: UIView?
+    private var content: UKPercentileSongRowContent?
 
     /// Creates the row.
     ///
@@ -681,53 +681,37 @@ final class UKBandSongRowView: UIControl {
     }
 
     private func rebuild(session: FestivalSession) {
-        content?.removeFromSuperview()
         build(session: session)
     }
 
     private func build(session: FestivalSession) {
-        let art = UKArtworkTileView(size: 44)
-        art.configure(raw: song?.albumArt, session: session)
-        art.isAccessibilityElement = false
-        let title = UKRowLabel(
-            BandSongRow.title(song), font: UKFont.font(.subheadline, weight: .semibold)
-        )
-        var texts: [UIView] = [title]
-        if let subtitle = BandSongRow.subtitle(song) {
-            let line = UKRowLabel(subtitle, font: UKFont.font(.caption1))
-            texts.append(line)
-        }
-        let textStack = UIStackView(arrangedSubviews: texts)
-        textStack.axis = .vertical
-        textStack.spacing = 2
-        let info = UIStackView(arrangedSubviews: [art, textStack])
-        info.spacing = 12
-        info.alignment = .center
-        let badge = BandSongRow.percentileDisplay(entry).map { text in
-            let field = UKSongMetadataFieldView(
-                field: .percentile(text, tier: SuggestionSongRowView.tier(text)), traits: traitCollection
+        if let content {
+            content.update(
+                model: .init(
+                    title: BandSongRow.title(song),
+                    subtitle: BandSongRow.subtitle(song),
+                    albumArt: song?.albumArt,
+                    percentile: BandSongRow.percentileDisplay(entry)
+                ),
+                layout: twoRow ? .stacked : .inline,
+                traits: traitCollection,
+                session: session
             )
-            field.setContentHuggingPriority(.required, for: .horizontal)
-            return field
+            return
         }
-        let stack: UIStackView
-        if twoRow {
-            // The pill sits trailing under the song.
-            var rows: [UIView] = [info]
-            if let badge { rows.append(UIStackView(arrangedSubviews: [UIView(), badge])) }
-            stack = UIStackView(arrangedSubviews: rows)
-            stack.axis = .vertical
-            stack.alignment = .fill
-            stack.spacing = 6
-        } else {
-            stack = UIStackView(arrangedSubviews: [info] + (badge.map { [$0] } ?? []))
-            stack.axis = .horizontal
-            stack.alignment = .center
-            stack.spacing = 12
-        }
-        stack.isUserInteractionEnabled = false
-        ukPin(stack, insets: UIEdgeInsets(top: 10, left: 10, bottom: 10, right: 10))
-        content = stack
+        let view = UKPercentileSongRowContent(
+            model: .init(
+                title: BandSongRow.title(song),
+                subtitle: BandSongRow.subtitle(song),
+                albumArt: song?.albumArt,
+                percentile: BandSongRow.percentileDisplay(entry)
+            ),
+            layout: twoRow ? .stacked : .inline,
+            traits: traitCollection,
+            session: session
+        )
+        ukPin(view)
+        content = view
     }
 
     override var isHighlighted: Bool {

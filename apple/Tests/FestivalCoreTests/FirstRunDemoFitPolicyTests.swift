@@ -46,4 +46,36 @@ struct FirstRunDemoFitPolicyTests {
             rowHeights: [54]
         ) == .init(showsHeading: false, rowCount: 0))
     }
+
+    @Test("Stat grids fit whole rows at exact boundaries")
+    func statGridWholeRows() {
+        #expect(StatGridColumns.fittedRows(
+            rowHeights: [66, 74, 66], spacing: 8, available: 222
+        ) == 3)
+        #expect(StatGridColumns.fittedRows(
+            rowHeights: [66, 74, 66], spacing: 8, available: 221.9
+        ) == 2)
+        #expect(StatGridColumns.fittedRows(
+            rowHeights: [66], spacing: 8, available: 65
+        ) == 0)
+        #expect(StatGridColumns.fittedRows(
+            rowHeights: [], spacing: 8, available: 300
+        ) == 0)
+    }
+
+    @Test("A card prefix requires its complete first item")
+    func cardPrefix() {
+        #expect(FirstRunDemoFit.prefixCount(
+            available: 214.33, fixed: 34.33, items: [45, 45, 45, 45]
+        ) == 4)
+        #expect(FirstRunDemoFit.prefixCount(
+            available: 214.32, fixed: 34.33, items: [45, 45, 45, 45]
+        ) == 3)
+        #expect(FirstRunDemoFit.prefixCount(
+            available: 79.32, fixed: 34.33, items: [45]
+        ) == nil)
+        #expect(FirstRunDemoFit.prefixCount(
+            available: 79.33, fixed: 34.33, items: [45]
+        ) == 1)
+    }
 }

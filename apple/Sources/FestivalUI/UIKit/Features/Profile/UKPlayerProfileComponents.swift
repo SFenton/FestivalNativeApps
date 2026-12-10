@@ -88,6 +88,14 @@ final class UKPercentilePillView: UIView {
 
 // MARK: - Percentile table card
 
+/// Measured parts of one production percentile table, used to fit a whole-row prefix.
+struct PercentileTableHeights: Equatable {
+    let header: CGFloat
+    let separator: CGFloat
+    let rows: [CGFloat]
+    let chrome: CGFloat
+}
+
 /// One instrument's percentile table on its own card (``PlayerPercentileTableCard``): a
 /// "Percentile | Songs" header, then one row per non-empty "Top N%" band. A row opens Songs
 /// filtered to that band when the page allows the link; otherwise it is plain.
@@ -99,6 +107,14 @@ final class UKPlayerPercentileTableCardView: UIView {
     private let stack = UIStackView()
     private var buckets: [PlayerPercentileBucket]
     private var renderedRows: [PlayerPercentileRowState]?
+    private var headerView: UIView?
+    private var separators: [UIView] = []
+    private var rowViews: [UIView] = []
+    private var visibleRowCount: Int?
+    /// Optional guide-only identifier root; nil leaves production IDs unchanged.
+    var identifierPrefix: String? {
+        didSet { applyIdentifiers() }
+    }
 
     /// Creates the card.
     ///
@@ -131,19 +147,63 @@ final class UKPlayerPercentileTableCardView: UIView {
     /// Re-evaluates which rows link (the page's selection or identity changed).
     func refreshLinks() { rebuild() }
 
+    /// Limits the card to a measured best-first row prefix without rebuilding row views.
+    ///
+    /// - Parameter count: Visible rows, or nil to restore the production table.
+    func setVisibleRowCount(_ count: Int?) {
+        visibleRowCount = count.map { min(max(0, $0), rowViews.count) }
+        applyVisibility()
+    }
+
+    /// Measures every table part at the required width.
+    ///
+    /// - Parameter width: Card width in points.
+    /// - Returns: Header, one separator, each row and measured card chrome.
+    func fittingHeights(width: CGFloat) -> PercentileTableHeights {
+        let size = CGSize(width: max(1, width), height: UIView.layoutFittingCompressedSize.height)
+        func height(of view: UIView) -> CGFloat {
+            let scale = max(1, view.traitCollection.displayScale)
+            return ceil(view.systemLayoutSizeFitting(
+                size, withHorizontalFittingPriority: .required,
+                verticalFittingPriority: .fittingSizeLevel
+            ).height * scale) / scale
+        }
+        return PercentileTableHeights(
+            header: headerView.map(height) ?? 0,
+            separator: separators.first.map(height) ?? 1,
+            rows: rowViews.map(height),
+            chrome: 0
+        )
+    }
+
     private func rebuild() {
         let rows = PlayerPercentileTableRows.resolve(
             buckets: buckets, instrument: instrument, linkFilter: linkFilter
         )
-        guard rows != renderedRows else { return }
+        guard rows != renderedRows else {
+            applyVisibility()
+            applyIdentifiers()
+            return
+        }
         renderedRows = rows
         stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        headerView = nil
+        separators.removeAll()
+        rowViews.removeAll()
         guard !rows.isEmpty else { return }
-        stack.addArrangedSubview(header())
+        let header = header()
+        headerView = header
+        stack.addArrangedSubview(header)
         for state in rows {
-            stack.addArrangedSubview(UKHairlineView())
-            stack.addArrangedSubview(row(state.bucket, link: state.link))
+            let separator = UKHairlineView()
+            let band = row(state.bucket, link: state.link)
+            separators.append(separator)
+            rowViews.append(band)
+            stack.addArrangedSubview(separator)
+            stack.addArrangedSubview(band)
         }
+        applyVisibility()
+        applyIdentifiers()
     }
 
     private func header() -> UIView {
@@ -200,6 +260,33 @@ final class UKPlayerPercentileTableCardView: UIView {
     /// - Parameter bucket: One non-empty band.
     /// - Returns: Row and VoiceOver label.
     static func label(_ bucket: PlayerPercentileBucket) -> String { PlayerPercentileTableCard.label(bucket) }
+
+    private func applyVisibility() {
+        let count = visibleRowCount ?? rowViews.count
+        for index in rowViews.indices {
+            let hidden = index >= count
+            rowViews[index].isHidden = hidden
+            separators[index].isHidden = hidden
+        }
+    }
+
+    private func applyIdentifiers() {
+        guard !rowViews.isEmpty else { return }
+        if let identifierPrefix {
+            accessibilityIdentifier = "\(identifierPrefix).card"
+            headerView?.accessibilityIdentifier = "\(identifierPrefix).header"
+            for (index, row) in rowViews.enumerated() {
+                row.accessibilityIdentifier = "\(identifierPrefix).row.\(index)"
+            }
+        } else {
+            accessibilityIdentifier = "fst.player.percentiles.\(instrument.rawValue)"
+            headerView?.accessibilityIdentifier = nil
+            for (index, row) in rowViews.enumerated() {
+                row.accessibilityIdentifier =
+                    "fst.player.percentile-row.\(instrument.rawValue).\(buckets[index].topPercent)"
+            }
+        }
+    }
 }
 
 // MARK: - Instrument stats card

@@ -275,14 +275,16 @@ final class UKFirstRunPulseGroup {
     /// Creates guide borders at the first live bind epoch.
     init(
         targets: [UIView], shape: FirstRunGlowShape,
-        identifier: String = "", origin: CFTimeInterval? = nil
+        identifier: String = "", identifiers: [String] = [],
+        origin: CFTimeInterval? = nil
     ) {
         radius = shape.cornerRadius ?? PurpleActionSurface.cornerRadius
         self.origin = origin
         pulses = targets.enumerated().map { index, target in
             let pulse = UKRowPulseBorderView()
-            pulse.accessibilityIdentifier = identifier.isEmpty || targets.count == 1
-                ? identifier : "\(identifier).\(index)"
+            pulse.accessibilityIdentifier = identifiers.indices.contains(index)
+                ? identifiers[index]
+                : identifier.isEmpty || targets.count == 1 ? identifier : "\(identifier).\(index)"
             pulse.translatesAutoresizingMaskIntoConstraints = false
             target.addSubview(pulse)
             NSLayoutConstraint.activate([

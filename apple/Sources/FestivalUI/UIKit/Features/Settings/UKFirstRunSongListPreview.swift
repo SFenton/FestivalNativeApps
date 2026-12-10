@@ -16,7 +16,6 @@ final class UKFirstRunSongListPreview: UIView {
         case shop(FirstRunDemoSongs.ShopPreview)
         case itemShopOverview
         case itemShopRows(ShopHighlight?)
-        case rankedSongs
         case suggestions(UKFirstRunSuggestionsPreview.Mode)
         case rivalDetail
 
@@ -27,7 +26,6 @@ final class UKFirstRunSongListPreview: UIView {
             case .metadata: 1
             case .itemShopOverview, .itemShopRows(.some): 6
             case .itemShopRows(nil): 4
-            case .rankedSongs: FirstRunStatisticsSamples.topSongPercentiles.count
             case let .suggestions(mode): mode.songCount
             case .rivalDetail: UKFirstRunRivalDetailPreview.rowCount
             }
@@ -35,7 +33,7 @@ final class UKFirstRunSongListPreview: UIView {
 
         var rotates: Bool {
             switch self {
-            case .songList, .instrumentIcons, .metadata, .rankedSongs, .rivalDetail: true
+            case .songList, .instrumentIcons, .metadata, .rivalDetail: true
             case .shop, .itemShopOverview, .itemShopRows, .suggestions: false
             }
         }
@@ -44,7 +42,6 @@ final class UKFirstRunSongListPreview: UIView {
             switch self {
             case .itemShopOverview: Double(index) * FirstRunMotion.tileStaggerSeconds
             case .itemShopRows: Double(index) * FirstRunMotion.rowStaggerSeconds
-            case .rankedSongs: Double(index + 1) * FirstRunMotion.staggerSeconds
             default: nil
             }
         }
@@ -69,7 +66,7 @@ final class UKFirstRunSongListPreview: UIView {
 
         @MainActor func example(for song: Song) -> UKSongRowView.GuideExample? {
             switch self {
-            case .songList, .shop, .itemShopOverview, .itemShopRows, .rankedSongs, .suggestions, .rivalDetail:
+            case .songList, .shop, .itemShopOverview, .itemShopRows, .suggestions, .rivalDetail:
                 return nil
             case .instrumentIcons:
                 return .instrumentIcons(
@@ -85,7 +82,6 @@ final class UKFirstRunSongListPreview: UIView {
     @MainActor private struct Slot {
         enum Content {
             case song(UKSongRowView, UKFirstRunSongSkeleton)
-            case ranked(UKFirstRunRankedSongRow)
         }
 
         let card = UKCardView(cornerRadius: 12)
@@ -95,18 +91,12 @@ final class UKFirstRunSongListPreview: UIView {
 
         init(kind: Kind, index: Int) {
             card.translatesAutoresizingMaskIntoConstraints = true
-            if case .rankedSongs = kind {
-                let row = UKFirstRunRankedSongRow(percentile: FirstRunStatisticsSamples.topSongPercentiles[index])
-                card.contentView.addSubview(row)
-                content = .ranked(row)
-            } else {
-                let row = UKSongRowView()
-                let skeleton = UKFirstRunSongSkeleton()
-                row.isHidden = true
-                card.contentView.addSubview(row)
-                card.contentView.addSubview(skeleton)
-                content = .song(row, skeleton)
-            }
+            let row = UKSongRowView()
+            let skeleton = UKFirstRunSongSkeleton()
+            row.isHidden = true
+            card.contentView.addSubview(row)
+            card.contentView.addSubview(skeleton)
+            content = .song(row, skeleton)
             card.addSubview(pulse)
             pulse.isHidden = true
         }
@@ -230,7 +220,7 @@ final class UKFirstRunSongListPreview: UIView {
         let visible = slots.filter { !$0.card.isHidden }
         let height = visible.reduce(0) { $0 + $1.height } + Self.rowSpacing * CGFloat(max(0, visible.count - 1))
         let centeredY = (bounds.height - height) / 2
-        var y = if case .rankedSongs = kind { centeredY } else { max(0, centeredY) }
+        var y = max(0, centeredY)
         for slot in visible {
             slot.card.bounds = CGRect(x: 0, y: 0, width: bounds.width, height: slot.height)
             slot.card.center = CGPoint(x: bounds.midX, y: y + slot.height / 2)
@@ -238,8 +228,6 @@ final class UKFirstRunSongListPreview: UIView {
             case let .song(row, skeleton):
                 row.frame = slot.card.bounds
                 skeleton.frame = slot.card.bounds
-            case let .ranked(row):
-                row.frame = slot.card.bounds
             }
             slot.pulse.frame = slot.card.bounds
             y += slot.height + Self.rowSpacing
@@ -378,12 +366,6 @@ final class UKFirstRunSongListPreview: UIView {
     private func configure(slot index: Int) {
         let rows = rotation?.rows
         slots[index].card.isHidden = rows.map { !$0.indices.contains(index) } ?? false
-        if case let .ranked(row) = slots[index].content {
-            let song = rows.flatMap { $0.indices.contains(index) ? $0[index] : nil }
-            row.configure(song: song, session: session, allowsArtwork: mayLoadArtwork)
-            slots[index].height = row.preferredHeight
-            return
-        }
         guard case let .song(row, skeleton) = slots[index].content else { return }
         guard let rows, rows.indices.contains(index) else { return }
         var input = UKSongRowInput(song: rows[index], session: session)
@@ -396,78 +378,6 @@ final class UKFirstRunSongListPreview: UIView {
         row.isHidden = false
         skeleton.isHidden = true
         slots[index].height = row.height(forWidth: configuredWidth)
-    }
-}
-
-// MARK: - Ranked catalogue example
-
-/// A compact, decorative Statistics row with a fixed illustrative percentile per slot.
-private final class UKFirstRunRankedSongRow: UIView {
-    private static let inset: CGFloat = 10
-    private static let gap: CGFloat = 12
-    private static let artSize: CGFloat = 44
-    private let artwork = UKArtworkTileView(size: artSize)
-    private let skeleton = UKFirstRunSongSkeleton(inset: inset, gap: gap)
-    private let title = UKRowLabel("", font: UKFont.font(.subheadline, weight: .semibold))
-    private let subtitle = UKRowLabel("", font: UKFont.font(.caption1))
-    private let lines = UIStackView()
-    private let rank: UKLabel
-
-    /// - Parameter percentile: Illustrative top percentage for this slot, not a player score.
-    init(percentile: Double) {
-        let value = percentile.formatted(.number.precision(.fractionLength(1)))
-        rank = UKLabel("Top \(value)%", style: .caption1, weight: .semibold, color: BrandUIColors.gold, lines: 1)
-        super.init(frame: .zero)
-        lines.axis = .vertical
-        lines.spacing = 2
-        lines.translatesAutoresizingMaskIntoConstraints = false
-        for label in [title, subtitle] {
-            label.wrapsAtAccessibilitySizes = false
-            lines.addArrangedSubview(label)
-        }
-        rank.setContentCompressionResistancePriority(.required, for: .horizontal)
-        rank.setContentHuggingPriority(.required, for: .horizontal)
-        skeleton.translatesAutoresizingMaskIntoConstraints = false
-        for child in [skeleton, artwork, lines, rank] { addSubview(child) }
-        NSLayoutConstraint.activate([
-            artwork.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.inset),
-            artwork.centerYAnchor.constraint(equalTo: centerYAnchor),
-            lines.leadingAnchor.constraint(equalTo: artwork.trailingAnchor, constant: Self.gap),
-            lines.centerYAnchor.constraint(equalTo: centerYAnchor),
-            lines.trailingAnchor.constraint(equalTo: rank.leadingAnchor, constant: -2 * Self.gap),
-            rank.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.inset),
-            rank.centerYAnchor.constraint(equalTo: centerYAnchor),
-            skeleton.leadingAnchor.constraint(equalTo: leadingAnchor),
-            skeleton.trailingAnchor.constraint(equalTo: lines.trailingAnchor, constant: Self.inset),
-            skeleton.topAnchor.constraint(equalTo: topAnchor),
-            skeleton.bottomAnchor.constraint(equalTo: bottomAnchor),
-        ])
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
-
-    /// The padded row fits the artwork and both lines at the current text size.
-    var preferredHeight: CGFloat {
-        2 * Self.inset + max(
-            Self.artSize, rank.intrinsicContentSize.height,
-            title.intrinsicContentSize.height + lines.spacing + subtitle.intrinsicContentSize.height
-        )
-    }
-
-    /// - Parameters:
-    ///   - song: The catalogue example, or nil to redact the artwork and song text.
-    ///   - session: The shared artwork cache and service.
-    ///   - allowsArtwork: Whether the active slide can load and animate decorative content.
-    func configure(song: Song?, session: FestivalSession, allowsArtwork: Bool) {
-        title.text = song?.title ?? ""
-        subtitle.text = song.map(FirstRunStatisticsSamples.topSongSubtitle) ?? ""
-        title.font = UKFont.font(.subheadline, weight: .semibold)
-        subtitle.font = UKFont.font(.caption1)
-        artwork.configure(raw: allowsArtwork ? song?.albumArt : nil, session: session)
-        artwork.isHidden = song == nil
-        lines.isHidden = song == nil
-        skeleton.isHidden = song != nil
     }
 }
 

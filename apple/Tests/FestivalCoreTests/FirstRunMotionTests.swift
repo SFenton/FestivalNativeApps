@@ -65,6 +65,20 @@ import Testing
     #expect(unknown.title == 0 && unknown.description == 0.125)
 }
 
+@Test func statisticsSelectionCopyUsesTheSharedReplayKey() throws {
+    let slide = try #require(
+        FirstRunCatalog.slides(for: .statistics).first {
+            $0.id == "statistics-select-profile"
+        }
+    )
+    #expect(
+        slide.description
+            == "Open a player's profile and tap Select in the toolbar to make it your selected profile and see all of their tracked data. If you've already selected someone, tap Switch instead."
+    )
+    #expect(slide.version == 1)
+    #expect(slide.hashedContent == "statistics-select-profile")
+}
+
 /// Reduce Motion and the UI-test still override show content at rest.
 @Test func entrancesStopUnderReduceMotion() {
     #expect(FirstRunMotion.entranceAnimates(reduceMotion: false, stillBackground: false))

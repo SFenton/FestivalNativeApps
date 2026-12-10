@@ -1,7 +1,45 @@
 #if os(iOS)
 import FestivalCore
 import FestivalDesign
+import SwiftUI
 import UIKit
+
+/// One guide-local capsule tone. Shop cases map to the production Shop status tokens;
+/// profile selection is deliberately not a new Shop state.
+enum PillSpecimenTone: Equatable, Sendable {
+    case inShop
+    case new
+    case leaving
+    case selectProfile
+
+    var label: String {
+        self == .selectProfile ? ProfileIdentityAction.select.shortTitle : "Item Shop"
+    }
+
+    var systemImage: String {
+        self == .selectProfile ? ProfileIdentityAction.select.systemImage : "bag"
+    }
+
+    var target: Color {
+        switch self {
+        case .inShop: ShopStatusTone.inShop.target
+        case .new: ShopStatusTone.new.target
+        case .leaving: ShopStatusTone.leaving.target
+        case .selectProfile: Color(BrandUIColors.accentPurple)
+        }
+    }
+
+    var ukTarget: UIColor {
+        switch self {
+        case .inShop: ShopStatusTone.inShop.ukTarget
+        case .new: ShopStatusTone.new.ukTarget
+        case .leaving: ShopStatusTone.leaving.ukTarget
+        case .selectProfile: BrandUIColors.accentPurple
+        }
+    }
+
+    var hasWidePreset: Bool { self != .selectProfile }
+}
 
 /// Measured capsule variants used by the Song Info Item Shop specimens.
 enum PillSpecimenVariant: Equatable {
@@ -27,16 +65,16 @@ enum PillSpecimenGeometry {
     /// Measures the capsule at a candidate width without applying a transform.
     static func size(
         variant: PillSpecimenVariant, availableWidth: CGFloat, text: String,
-        traits: UITraitCollection = .current
+        traits: UITraitCollection = .current, tone: PillSpecimenTone = .inShop
     ) -> CGSize {
         var result = CGSize.zero
         traits.performAsCurrent {
-            let wide = variant == .wide
+            let wide = variant == .wide && tone.hasWidePreset
             let font = UKFont.font(wide ? .title1 : .caption1, weight: .semibold)
             let glyph: CGFloat = wide ? 28 : 16
-            let gap: CGFloat = wide ? 10 : 4
+            let gap: CGFloat = wide ? 10 : tone == .selectProfile ? 8 : 4
             let leading: CGFloat = wide ? 36 : 10
-            let trailing: CGFloat = wide ? 48 : 10
+            let trailing: CGFloat = wide ? 48 : tone == .selectProfile ? 12 : 10
             let minimumHeight: CGFloat = wide ? 72 : 48
             let natural = ceil((text as NSString).size(withAttributes: [.font: font]).width)
             let stacked = variant == .smallStacked
@@ -83,18 +121,18 @@ enum PillSpecimenForeground {
     static let crossoverLuminance = 0.1791
 
     /// Whether the foreground uses black at one sample of the 0...0.8 tone overlay.
-    static func usesDark(_ tone: ShopStatusTone, overlayAlpha alpha: Double) -> Bool {
+    static func usesDark(_ tone: PillSpecimenTone, overlayAlpha alpha: Double) -> Bool {
         luminance(composite(tone: tone, alpha: min(ShopStatusTone.peakOpacity, max(0, alpha))))
             > crossoverLuminance
     }
 
     /// Maximum WCAG contrast of the black/white label against one sample.
-    static func contrast(_ tone: ShopStatusTone, overlayAlpha alpha: Double) -> Double {
+    static func contrast(_ tone: PillSpecimenTone, overlayAlpha alpha: Double) -> Double {
         let value = luminance(composite(tone: tone, alpha: min(ShopStatusTone.peakOpacity, max(0, alpha))))
         return max(1.05 / (value + 0.05), (value + 0.05) / 0.05)
     }
 
-    private static func composite(tone: ShopStatusTone, alpha: Double) -> (Double, Double, Double) {
+    private static func composite(tone: PillSpecimenTone, alpha: Double) -> (Double, Double, Double) {
         let base = ShopStatusTone.ukBase.rgb
         let target = tone.ukTarget.rgb
         return (
@@ -147,9 +185,9 @@ enum PillSpecimenCurve {
     }
 }
 
-/// One inert, session-free Item Shop capsule shared by Song Info slides 6 through 8.
+/// One inert, session-free capsule shared by Song Info and Statistics profile selection.
 final class UKFirstRunPillSpecimen: UIView, UKFirstRunDemoHosting {
-    private let tone: ShopStatusTone
+    private let tone: PillSpecimenTone
     private let slideID: String
     private let canvas = UIView()
     private let card = UKCardView(cornerRadius: 36, capsule: true)
@@ -157,10 +195,10 @@ final class UKFirstRunPillSpecimen: UIView, UKFirstRunDemoHosting {
     private let pulseAlias = UIView()
     private let lightStack = UIStackView()
     private let darkStack = UIStackView()
-    private let lightLabel = UKLabel("Item Shop", style: .caption1, weight: .semibold, alignment: .center)
-    private let darkLabel = UKLabel("Item Shop", style: .caption1, weight: .semibold, alignment: .center)
-    private let lightIcon = UIImageView(image: UIImage(systemName: "bag"))
-    private let darkIcon = UIImageView(image: UIImage(systemName: "bag"))
+    private let lightLabel: UKLabel
+    private let darkLabel: UKLabel
+    private let lightIcon: UIImageView
+    private let darkIcon: UIImageView
     private var iconSizeConstraints: [NSLayoutConstraint] = []
     private var stage = FirstRunStage(size: .zero, isSplit: false, reduceMotion: false)
     private var variant = PillSpecimenVariant.wide
@@ -170,9 +208,13 @@ final class UKFirstRunPillSpecimen: UIView, UKFirstRunDemoHosting {
     nonisolated(unsafe) private var sceneObservers: [NSObjectProtocol] = []
 
     /// Creates a tone-specific lesson specimen.
-    init(tone: ShopStatusTone, slideID: String) {
+    init(tone: PillSpecimenTone, slideID: String) {
         self.tone = tone
         self.slideID = slideID
+        lightLabel = UKLabel(tone.label, style: .caption1, weight: .semibold, alignment: .center)
+        darkLabel = UKLabel(tone.label, style: .caption1, weight: .semibold, alignment: .center)
+        lightIcon = UIImageView(image: UIImage(systemName: tone.systemImage))
+        darkIcon = UIImageView(image: UIImage(systemName: tone.systemImage))
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = true
         isUserInteractionEnabled = false
@@ -304,23 +346,23 @@ final class UKFirstRunPillSpecimen: UIView, UKFirstRunDemoHosting {
     private func applyVariant() {
         guard stage.size.width > 0, stage.size.height > 0 else { return }
         let wide = PillSpecimenGeometry.size(
-            variant: .wide, availableWidth: stage.size.width - 8, text: "Item Shop",
-            traits: traitCollection
+            variant: .wide, availableWidth: stage.size.width - 8, text: tone.label,
+            traits: traitCollection, tone: tone
         )
         let small = PillSpecimenGeometry.size(
-            variant: .small, availableWidth: stage.size.width - 8, text: "Item Shop",
-            traits: traitCollection
+            variant: .small, availableWidth: stage.size.width - 8, text: tone.label,
+            traits: traitCollection, tone: tone
         )
         let wrapped = PillSpecimenGeometry.size(
-            variant: .smallWrapped, availableWidth: stage.size.width - 8, text: "Item Shop",
-            traits: traitCollection
+            variant: .smallWrapped, availableWidth: stage.size.width - 8, text: tone.label,
+            traits: traitCollection, tone: tone
         )
         variant = PillSpecimenGeometry.variant(
             stage: stage.size, wideOneLine: wide, smallOneLine: small, smallWrapped: wrapped
         )
         let size = PillSpecimenGeometry.size(
-            variant: variant, availableWidth: stage.size.width - 8, text: "Item Shop",
-            traits: traitCollection
+            variant: variant, availableWidth: stage.size.width - 8, text: tone.label,
+            traits: traitCollection, tone: tone
         )
         let origin = CGPoint(
             x: round((stage.size.width - size.width) * UIScreen.main.scale / 2) / UIScreen.main.scale,
@@ -329,9 +371,10 @@ final class UKFirstRunPillSpecimen: UIView, UKFirstRunDemoHosting {
         card.frame = CGRect(origin: origin, size: size)
         card.layoutIfNeeded()
         for stack in [lightStack, darkStack] { stack.frame = card.contentView.bounds }
-        let textStyle: UIFont.TextStyle = variant == .wide ? .title1 : .caption1
-        let glyphSize: CGFloat = variant == .wide ? 28 : 16
-        let stackGap: CGFloat = variant == .wide ? 10 : 4
+        let usesWide = variant == .wide && tone.hasWidePreset
+        let textStyle: UIFont.TextStyle = usesWide ? .title1 : .caption1
+        let glyphSize: CGFloat = usesWide ? 28 : 16
+        let stackGap: CGFloat = usesWide ? 10 : tone == .selectProfile ? 8 : 4
         let isStacked = variant == .smallStacked
         for icon in [lightIcon, darkIcon] {
             icon.preferredSymbolConfiguration = UIImage.SymbolConfiguration(
@@ -346,8 +389,9 @@ final class UKFirstRunPillSpecimen: UIView, UKFirstRunDemoHosting {
             stack.axis = isStacked ? .vertical : .horizontal
             stack.spacing = stackGap
             stack.layoutMargins = UIEdgeInsets(
-                top: variant == .wide ? 10 : 8, left: variant == .wide ? 36 : 10,
-                bottom: variant == .wide ? 10 : 8, right: variant == .wide ? 48 : 10
+                top: usesWide ? 10 : 8, left: usesWide ? 36 : 10,
+                bottom: usesWide ? 10 : 8,
+                right: usesWide ? 48 : tone == .selectProfile ? 12 : 10
             )
             stack.isLayoutMarginsRelativeArrangement = true
             stack.layoutIfNeeded()
