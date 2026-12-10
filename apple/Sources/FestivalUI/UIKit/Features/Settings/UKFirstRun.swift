@@ -42,6 +42,11 @@ final class UKFirstRunCarouselViewController: UIViewController, UIGestureRecogni
     /// Inline-footer height needed by the current primary label.
     func inlineFooterHeight() -> CGFloat { primaryTargetHeight + 16 }
 
+    /// Preferred stage budget published by the mounted slide's demo.
+    var preferredDemoHeight: Double {
+        Double(activeSlide?.demoMetrics.preferredHeight ?? 300)
+    }
+
     /// Pages shown so far.
     var viewedSlides: [FirstRunSlide] { viewing.seenSlides(slides) }
 
@@ -173,12 +178,15 @@ final class UKFirstRunCarouselViewController: UIViewController, UIGestureRecogni
         let stackedWidth = max(0, min(720, width - leading - trailing))
         let demoWidth = min(360, 0.52 * max(0, stackedWidth - 16), max(0, stackedWidth - 16 - 220))
         let splitWidth = max(220, stackedWidth - 16 - demoWidth)
+        let metrics = activeSlide?.demoMetrics ?? FirstRunDemoMetrics()
         let plan = FirstRunModalLayout.solve(.init(
             width: width, height: height, leadingMargin: leading, trailingMargin: trailing,
             stackedNarrationHeight: measuredNarrationHeight(width: CGFloat(max(0, stackedWidth - 48))),
             splitNarrationHeight: measuredNarrationHeight(width: CGFloat(max(0, splitWidth - 48))),
             minimumNarrationLineHeight: minimumNarrationLineHeight,
-            minimumDemoHeight: 180, preferredDemoHeight: 300,
+            minimumDemoHeight: Double(metrics.minimumHeight),
+            minimumDemoWidth: Double(metrics.minimumWidth),
+            preferredDemoHeight: Double(metrics.preferredHeight),
             stackedFooterHeight: stackedFooter,
             inlineFooterHeight: Double(inlineFooterHeight()),
             singleSlide: slides.count == 1
@@ -631,6 +639,7 @@ final class UKFirstRunSlideView: UIView {
     private let contentScroll = UKScrollView()
     private let narrationScroll = UKScrollView()
     private let demoSlot: UKFirstRunDemoSlot
+    private let songsPreview: UKFirstRunSongsPreview?
     private let cataloguePreview: UKFirstRunSongListPreview?
     private let rankingsPreview: UKFirstRunRankingsPreview?
     private let competitionPreview: UKFirstRunCompetitionPreview?
@@ -654,6 +663,9 @@ final class UKFirstRunSlideView: UIView {
         demoSlot.isInteractive ? narrationScroll : self
     }
 
+    /// Stage metrics for the mounted demo.
+    var demoMetrics: FirstRunDemoMetrics { demoSlot.metrics }
+
     /// Whether this slide is the page on screen.
     private(set) var isActiveSlide = false
 
@@ -670,13 +682,19 @@ final class UKFirstRunSlideView: UIView {
         preview: UKFirstRunControllerPreview?, layout: @escaping () -> DeviceLayout
     ) {
         self.slide = slide
+        songsPreview = switch slide.id {
+        case "songs-song-list": UKFirstRunSongsPreview(session: session, kind: .songList)
+        case "songs-icons": UKFirstRunSongsPreview(session: session, kind: .instrumentIcons)
+        case "songs-metadata": UKFirstRunSongsPreview(session: session, kind: .metadata)
+        case "songs-shop-highlight": UKFirstRunSongsPreview(session: session, kind: .shop(.highlights))
+        case "songs-new-in-shop": UKFirstRunSongsPreview(session: session, kind: .shop(.new))
+        case "songs-leaving-tomorrow": UKFirstRunSongsPreview(session: session, kind: .shop(.leaving))
+        case "shop-highlighting": UKFirstRunSongsPreview(session: session, kind: .itemShopRows(nil))
+        case "shop-new-items": UKFirstRunSongsPreview(session: session, kind: .itemShopRows(.new))
+        case "shop-leaving-tomorrow": UKFirstRunSongsPreview(session: session, kind: .itemShopRows(.leavingTomorrow))
+        default: nil
+        }
         cataloguePreview = switch slide.id {
-        case "songs-song-list": UKFirstRunSongListPreview(session: session)
-        case "songs-icons": UKFirstRunSongListPreview(session: session, kind: .instrumentIcons)
-        case "songs-metadata": UKFirstRunSongListPreview(session: session, kind: .metadata)
-        case "songs-shop-highlight": UKFirstRunSongListPreview(session: session, kind: .shop(.highlights))
-        case "songs-new-in-shop": UKFirstRunSongListPreview(session: session, kind: .shop(.new))
-        case "songs-leaving-tomorrow": UKFirstRunSongListPreview(session: session, kind: .shop(.leaving))
         case "songinfo-shop-button": UKFirstRunSongListPreview(session: session, kind: .songDetailShop(.inShop), layout: layout)
         case "songinfo-new-in-shop": UKFirstRunSongListPreview(session: session, kind: .songDetailShop(.new), layout: layout)
         case "songinfo-leaving-tomorrow": UKFirstRunSongListPreview(session: session, kind: .songDetailShop(.leaving), layout: layout)
@@ -684,9 +702,6 @@ final class UKFirstRunSlideView: UIView {
         case "suggestions-infinite-scroll": UKFirstRunSongListPreview(session: session, kind: .suggestions(.scrolling))
         case "rivals-detail": UKFirstRunSongListPreview(session: session, kind: .rivalDetail)
         case "shop-overview": UKFirstRunSongListPreview(session: session, kind: .itemShopOverview)
-        case "shop-highlighting": UKFirstRunSongListPreview(session: session, kind: .itemShopRows(nil))
-        case "shop-new-items": UKFirstRunSongListPreview(session: session, kind: .itemShopRows(.new))
-        case "shop-leaving-tomorrow": UKFirstRunSongListPreview(session: session, kind: .itemShopRows(.leavingTomorrow))
         case "statistics-top-songs": UKFirstRunSongListPreview(session: session, kind: .rankedSongs)
         default: nil
         }
@@ -704,7 +719,20 @@ final class UKFirstRunSlideView: UIView {
         paragraph.lineSpacing = 2
         descriptionLabel.attributedText = NSAttributedString(string: slide.description, attributes: [.paragraphStyle: paragraph])
         let demo: UIView
-        if let cataloguePreview {
+        if let songsPreview {
+            demo = songsPreview
+        } else if slide.id == "songs-sort" {
+            demo = UKFirstRunSortDemo(session: session)
+        } else if slide.id == "songs-navigation" {
+            demo = UKFirstRunNavigationDemo(session: session, layout: layout)
+        } else if slide.id == "songs-filter" {
+            demo = UKFirstRunInstrumentFilterDemo()
+        } else if slide.id == "suggestions-instrument-filter" {
+            demo = UKFirstRunInstrumentFilterDemo(
+                heading: .fixed("Instrument Filters"),
+                identifierPrefix: "fst.first-run.demo.suggestions-instrument-filter"
+            )
+        } else if let cataloguePreview {
             demo = cataloguePreview
         } else if let rankingsPreview {
             demo = rankingsPreview
@@ -778,7 +806,7 @@ final class UKFirstRunSlideView: UIView {
         if demoSlot.isInteractive {
             isAccessibilityElement = false
             narrationScroll.isAccessibilityElement = true
-            accessibilityElements = [narrationScroll, demoSlot]
+            accessibilityElements = [narrationScroll, demoSlot.accessibilityRoot]
         } else {
             isAccessibilityElement = true
             narrationScroll.isAccessibilityElement = false
@@ -830,6 +858,11 @@ final class UKFirstRunSlideView: UIView {
             isSplit: plan.arrangement == .split,
             reduceMotion: UKAccessibility.reduceMotion
         ))
+        if let description = demoSlot.narrationDescription {
+            updateNarrationDescription(description)
+        }
+        narrationScroll.accessibilityValue = demoSlot.narrationValue
+        accessibilityValue = demoSlot.narrationValue
         competitionPreview?.setCompact(
             layoutProvider().heightClass == .compact || UKFont.isAccessibilitySize(traitCollection)
         )
@@ -858,7 +891,19 @@ final class UKFirstRunSlideView: UIView {
     private func measuredNarrationHeight(width: CGFloat) -> CGFloat {
         let titleSize = titleLabel.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
         let descriptionSize = descriptionLabel.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
-        return ceil(titleSize.height + 8 + descriptionSize.height)
+        return ceil(titleSize.height + 10 + descriptionSize.height)
+    }
+
+    private func updateNarrationDescription(_ description: String) {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = .center
+        paragraph.lineSpacing = 2
+        descriptionLabel.attributedText = NSAttributedString(
+            string: description, attributes: [.paragraphStyle: paragraph]
+        )
+        accessibilityLabel = "\(slide.title). \(description)"
+        narrationScroll.accessibilityLabel = accessibilityLabel
+        setNeedsLayout()
     }
 
     /// Builds the same illustrative scores and shared columns as the SwiftUI guide, never
@@ -891,6 +936,7 @@ final class UKFirstRunSlideView: UIView {
         competitionPreview?.setActive(active)
         statisticsPreview?.setActive(active)
         songChartPreview?.setActive(active)
+        demoSlot.setActive(active, animated: active && animated)
         allowsInteraction = active
         if !keepsEntrance { positionEntrance(visible: active, animated: active && animated) }
     }
@@ -898,6 +944,7 @@ final class UKFirstRunSlideView: UIView {
     /// Whether a body swipe starts inside an opted-in interactive demo.
     func interactiveDemoContains(_ point: CGPoint) -> Bool {
         demoSlot.isInteractive && demoSlot.frame.contains(point)
+            && demoSlot.claimsHorizontalPan(at: point)
     }
 
     /// Cancels all entrance work and settles the committed page at rest.
@@ -912,10 +959,16 @@ final class UKFirstRunSlideView: UIView {
     private func positionEntrance(visible: Bool, animated: Bool) {
         let motionEnabled = FirstRunMotion.entranceAnimates(
             reduceMotion: UKAccessibility.reduceMotion, stillBackground: DebugAnimationOverride.stillBackground
-        )
+        ) && !UKAccessibility.cardIsOpaque
         let delays = FirstRunMotion.textDelays(slideId: slide.id)
-        func place(_ view: UIView, delay: Double) {
-            Self.enter(view, delay: delay, visible: visible || !motionEnabled, animated: animated && motionEnabled)
+        func place(
+            _ view: UIView, delay: Double,
+            rise: CGFloat = CGFloat(FirstRunMotion.entranceRise)
+        ) {
+            Self.enter(
+                view, delay: delay, visible: visible || !motionEnabled,
+                animated: animated && motionEnabled, rise: rise
+            )
         }
         for entrance in cataloguePreview?.entrances ?? [] {
             place(entrance.view, delay: entrance.delay)
@@ -937,6 +990,12 @@ final class UKFirstRunSlideView: UIView {
             place(pathsPreview.selectors, delay: 0)
             place(pathsPreview.path, delay: FirstRunMotion.staggerSeconds)
         }
+        for entrance in demoSlot.entranceItems {
+            place(
+                entrance.view, delay: entrance.delay,
+                rise: demoSlot.entranceRise(for: entrance.view)
+            )
+        }
         for (index, row) in historyRows.enumerated() {
             place(row, delay: Double(index) * FirstRunMotion.staggerSeconds)
         }
@@ -950,18 +1009,22 @@ final class UKFirstRunSlideView: UIView {
         if let competitionPreview { views += competitionPreview.entranceItems }
         if let content = statisticsPreview?.entranceContent { views.append(content) }
         if let pathsPreview { views += [pathsPreview.selectors, pathsPreview.path] }
+        views += demoSlot.entranceItems.map(\.view)
         views += historyRows
         views += [titleLabel, descriptionLabel]
         return views
     }
 
     /// Positions an illustration before or after the carousel's staggered entrance.
-    static func enter(_ view: UIView, delay: Double, visible: Bool, animated: Bool) {
+    static func enter(
+        _ view: UIView, delay: Double, visible: Bool, animated: Bool,
+        rise: CGFloat = CGFloat(FirstRunMotion.entranceRise)
+    ) {
         view.layer.removeAllAnimations()
         let held = animated || !visible
         view.alpha = held ? 0 : 1
         view.transform = held
-            ? CGAffineTransform(translationX: 0, y: FirstRunMotion.entranceRise) : .identity
+            ? CGAffineTransform(translationX: 0, y: rise) : .identity
         guard animated else { return }
         let animator = UIViewPropertyAnimator(
             duration: FirstRunMotion.entranceSeconds,
@@ -1010,27 +1073,9 @@ final class UKFirstRunControllerPreview: UIView, UKFirstRunDemoHosting {
     /// - Parameter slideID: The guide slide's catalogue identifier.
     static func make(for slideID: String) -> UKFirstRunControllerPreview? {
         switch slideID {
-        case "songs-sort":
-            UKFirstRunControllerPreview(
-                UKSongsSortSheetController(mode: .title, ascending: true, showShop: true, shopAvailable: true) { _, _ in },
-                height: 420
-            )
-        case "songs-navigation":
-            UKFirstRunControllerPreview(navigationDemo(), height: 150)
-        case "songs-filter":
-            UKFirstRunControllerPreview(
-                UKSongsFilterSheetController(.init(
-                    appliedGeneral: SongGeneralFilter(shop: .availableOnly),
-                    showShop: true, shopAvailable: true, availableDecades: [1970, 1980, 1990, 2000, 2010, 2020],
-                    availableDurations: [], appliedPlayerFilter: SongPlayerScoreFilter(), appliedInstrument: .lead,
-                    visibleInstruments: Set(Instrument.allCases), selectedPlayer: true, scoreAvailable: true,
-                    invalidScoreFilteringEnabled: false, availableSeasons: []
-                )) { _, _, _ in },
-                height: 460
-            )
         case "playerhistory-sort":
             UKFirstRunControllerPreview(UKPlayerHistorySortViewController(mode: .score, ascending: false) { _, _ in }, height: 420)
-        case "suggestions-global-filter", "suggestions-instrument-filter":
+        case "suggestions-global-filter":
             UKFirstRunControllerPreview(
                 UKSuggestionsFilterViewController(
                     applied: SuggestionFilterSettings(),
@@ -1047,24 +1092,6 @@ final class UKFirstRunControllerPreview: UIView, UKFirstRunDemoHosting {
         previewHeight = height
         super.init(frame: .zero)
         clipsToBounds = true
-    }
-
-    /// Shows the same example tabs and initial selection as the SwiftUI guide.
-    private static func navigationDemo() -> UITabBarController {
-        let tabs = UITabBarController()
-        if #available(iOS 26.0, *) { tabs.tabBarMinimizeBehavior = .never }
-        tabs.viewControllers = FirstRunNativeNavigationDemo.tabs.enumerated().map { index, section in
-            let page = UIViewController()
-            page.view.backgroundColor = BrandUIColors.appBackground
-            page.tabBarItem = UITabBarItem(title: section.title, image: UIImage(systemName: section.symbol), tag: index)
-            return page
-        }
-        let appearance = UITabBarAppearance()
-        appearance.configureWithTransparentBackground()
-        tabs.tabBar.standardAppearance = appearance
-        tabs.tabBar.scrollEdgeAppearance = appearance
-        tabs.tabBar.accessibilityElementsHidden = true
-        return tabs
     }
 
     @available(*, unavailable)
@@ -1191,17 +1218,19 @@ final class UKFirstRunPresentation: NSObject, UISheetPresentationControllerDeleg
         let width = max(0, min(520, safe.width - 48))
         let textWidth = max(0, width - 48)
         let textHeight = carousel.measuredNarrationHeight(width: textWidth)
+        let preferredDemoHeight = carousel.preferredDemoHeight
         let regularSize = FirstRunModalSizing.regular(
             windowWidth: window.width, windowHeight: window.height,
             safeWidth: safe.width, safeHeight: safe.height,
             navigationBarHeight: barHeight,
-            narrationHeight: textHeight, preferredDemoHeight: 300,
+            narrationHeight: textHeight, preferredDemoHeight: preferredDemoHeight,
             footerHeight: carousel.stackedFooterHeight(regularWidth: true)
         )
         sizing.regular = regular
         sizing.regularHeight = regularSize.height
         sizing.compactNeeded = FirstRunModalSizing.compactNeeded(
-            navigationBarHeight: barHeight, narrationHeight: textHeight, preferredDemoHeight: 300,
+            navigationBarHeight: barHeight, narrationHeight: textHeight,
+            preferredDemoHeight: preferredDemoHeight,
             footerHeight: carousel.stackedFooterHeight(regularWidth: false)
         )
         if regular {

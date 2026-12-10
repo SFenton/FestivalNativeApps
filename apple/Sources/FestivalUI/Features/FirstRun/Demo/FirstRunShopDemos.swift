@@ -32,39 +32,6 @@ struct FirstRunShopOverviewDemo: View {
 
 // MARK: - Shop rows (highlighting / new items / leaving tomorrow)
 
-/// One phase of the web shop demos' row cycle (`ShopHighlightingDemo`, `ShopNewItemsDemo`,
-/// `ShopLeavingTomorrowDemo`).
-enum FirstRunShopRowPhase: Equatable {
-    /// No highlight.
-    case plain
-    /// In the shop: green pulse.
-    case inShop
-    /// New or leaving tomorrow: gold or red pulse.
-    case highlighted(ShopHighlight)
-
-    /// The status badge inside an outlined row, if any.
-    var highlight: ShopHighlight? {
-        if case let .highlighted(badge) = self { return badge }
-        return nil
-    }
-
-    /// The phases the web demo cycles each row through by index.
-    ///
-    /// - Parameters:
-    ///   - index: Row position.
-    ///   - highlight: The slide's badge (`nil`: the highlighting slide's green/plain pairs).
-    /// - Returns: `index % 2` green/plain without a badge; otherwise `index % 3`
-    ///   badge/green/plain.
-    static func phase(at index: Int, highlight: ShopHighlight?) -> Self {
-        guard let highlight else { return index.isMultiple(of: 2) ? .inShop : .plain }
-        switch index % 3 {
-        case 0: return .highlighted(highlight)
-        case 1: return .inShop
-        default: return .plain
-        }
-    }
-}
-
 /// The Songs/Item Shop list's real rows (``FirstRunSongRow`` over ``SongRowView``) in the
 /// web demo's highlight cycle, cascading in 80 ms apart like its `FadeIn delay={i * 80}`.
 private struct FirstRunShopRows: View {

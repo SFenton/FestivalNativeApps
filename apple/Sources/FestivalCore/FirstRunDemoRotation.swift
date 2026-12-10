@@ -17,6 +17,10 @@ public enum FirstRunDemoTiming {
     public static let barSelectInterval: Duration = .milliseconds(2_500)
     /// Detail-card fade of the bar-select demo in seconds (web `BarSelectDemo`'s 300 ms).
     public static let barSelectFadeSeconds: Double = 0.3
+    /// One first-run row pulse cycle: trough, web peak, trough.
+    public static let guidePulseSeconds: Double = 2
+    /// CSS keyframe locations for the guide pulse's two ease-in-out intervals.
+    public static let guidePulseKeyTimes: [Double] = [0, 0.5, 1]
 
     /// Fade duration as a `Duration`, for sleeping between fade-out and swap.
     public static var fade: Duration { .milliseconds(Int(fadeSeconds * 1_000)) }
@@ -111,6 +115,33 @@ public struct FirstRunRowRotation<Element: Identifiable> {
         !rows.isEmpty && Set(pool.map(\.id)).count > Set(rows.map(\.id)).count
     }
 
+    /// Keeps the visible prefix while a measured stage asks for a different row count.
+    ///
+    /// A resize never resets already-visible rows. Newly requested slots fill from the
+    /// pool without duplicates; removed trailing slots disappear without animation.
+    ///
+    /// - Parameter visible: New visible-row count.
+    public mutating func resize(visible: Int) {
+        let target = min(pool.count, max(0, visible))
+        if rows.count > target {
+            rows.removeLast(rows.count - target)
+            return
+        }
+        while rows.count < target {
+            var found: Element?
+            for _ in 0..<pool.count {
+                let candidate = pool[cursor % pool.count]
+                cursor = (cursor + 1) % pool.count
+                if !rows.contains(where: { $0.id == candidate.id }) {
+                    found = candidate
+                    break
+                }
+            }
+            guard let found else { break }
+            rows.append(found)
+        }
+    }
+
     /// Choose the rows to swap next and advance the tick; empty when ``canRotate`` is false.
     ///
     /// - Returns: Ascending row indices to fade out and replace with ``replace(_:)``.
@@ -124,15 +155,20 @@ public struct FirstRunRowRotation<Element: Identifiable> {
 
     /// Replace each row in `indices` with the next pool item that is not visible.
     ///
-    /// - Parameter indices: Rows from ``nextSwap()``; out-of-range indices are ignored.
-    public mutating func replace(_ indices: [Int]) {
+    /// - Parameters:
+    ///   - indices: Rows from ``nextSwap()``; out-of-range indices are ignored.
+    ///   - accepts: Whether a candidate fits the destination slot; used by AX demos.
+    public mutating func replace(
+        _ indices: [Int],
+        accepts: (Int, Element) -> Bool = { _, _ in true }
+    ) {
         guard !pool.isEmpty else { return }
         for index in indices where rows.indices.contains(index) {
             let visible = Set(rows.map(\.id))
             for _ in 0..<pool.count {
                 let candidate = pool[cursor % pool.count]
                 cursor = (cursor + 1) % pool.count
-                if !visible.contains(candidate.id) {
+                if !visible.contains(candidate.id), accepts(index, candidate) {
                     rows[index] = candidate
                     break
                 }

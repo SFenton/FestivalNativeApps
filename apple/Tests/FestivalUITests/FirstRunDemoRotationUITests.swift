@@ -150,6 +150,11 @@ struct FirstRunRotatingDemoDataTests {
         #expect(FirstRunSongMetadataExample.records.count == 10)
         let gold = FirstRunSongMetadataExample.records[0].pills
         #expect(gold.contains(.stars(count: 5, gold: true)))
+        #expect(gold.last == .intensity(4))
+        #expect(gold.allSatisfy {
+            if case .difficulty = $0 { return false }
+            return true
+        })
     }
 }
 

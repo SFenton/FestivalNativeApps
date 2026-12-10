@@ -37,6 +37,13 @@ The web gives New no accessible text at all; the natives add it (R3).
 
 Apple consumers: Songs rows, Item Shop list rows (`SongRowView` with `SongRowShopOffer`), Item Shop grid cards (`ShopScreen` in a regular-width window: iPadOS, macOS and the unfolded iPhone Duo) and the first-run Songs/Shop demos (`FirstRunNativeShopDemo`, `FirstRunShopDemos`, both through `FirstRunSongRow` → `SongRowView`). Tests: `ShopRowAccessibilityTests` (`newShopRowsDrawNoBadgeButStillSayNew`, `newShopCardsDrawNoPillButStillSayNew`, `shopRowsNameTheirActionsAndShopState`, `shopRowsReadInVisualOrderWithFullSizeBagTargets`), `ShopScreenRenderTests` (gold outline, no gold glyph) and the iOS `ShopJourneyTests` compact-row journey (clock before bag).
 
+The UIKit first-run Shop row family is an approved inert exception to the production
+trailing controls: `UKFirstRunSongsPreview` uses `UKSongRowView`'s `GuideExample` plus
+the `UKRowPulseBorderView`; the tone is drawn only on that outset ring and the narration
+carries the meaning. Highlighting-off replay uses redacted/plain rows (or the Highlights
+preference card), and named rows are never assigned a tone without a matching loaded Shop
+snapshot. Other production and SwiftUI row controls keep R2's bag/clock behavior.
+
 In UIKit Songs, reserve the configured SF Symbol's fitted width for the noninteractive bag, not a square text line height. This lets the adjacent status wrap only when needed ([Apple HIG SF Symbols](https://developer.apple.com/design/human-interface-guidelines/sf-symbols) and [Typography](https://developer.apple.com/design/human-interface-guidelines/typography)). The official Shop link keeps its independent target.
 Measure the bag and status as one Shop group with `SongRowLayoutPolicy.shopIconGap` between them. The gap between unrelated trailing items belongs outside the group; counting it inside shifts the bag and shrinks the adjacent chip column.
 

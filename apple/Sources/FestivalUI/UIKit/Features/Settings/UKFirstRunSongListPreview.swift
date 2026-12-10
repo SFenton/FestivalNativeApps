@@ -1,7 +1,6 @@
 #if os(iOS)
 import FestivalCore
 import FestivalDesign
-import OSLog
 import UIKit
 
 // MARK: - Song List preview
@@ -11,8 +10,6 @@ import UIKit
 @MainActor
 final class UKFirstRunSongListPreview: UIView {
     private static let rowSpacing: CGFloat = 8
-    private static let logger = Logger(subsystem: "com.sfenton.festivalscoretracker", category: "FirstRun")
-
     /// The catalogue presentation and sample values for a guide slide.
     enum Kind {
         case songList, instrumentIcons, metadata
@@ -123,11 +120,11 @@ final class UKFirstRunSongListPreview: UIView {
     private let suggestions: UKFirstRunSuggestionsPreview?
     private let rivalDetail: UKFirstRunRivalDetailPreview?
     private let networkObservation = UKObservationBag()
+    private let sessionObservation = UKObservationBag()
     private var settingsObserver: UKAccessibilityObserver?
     nonisolated(unsafe) private var sceneObservers: [NSObjectProtocol] = []
     private var slots: [Slot] = []
     private var rotation: FirstRunRowRotation<Song>?
-    private var loadTask: Task<Void, Never>?
     private var rotationTask: Task<Void, Never>?
     private var rivalPhase = 0
     private var isActive = false
@@ -191,6 +188,12 @@ final class UKFirstRunSongListPreview: UIView {
             _ = ArtworkNetworkStatus.shared.isConstrained
             self?.refreshPlayback()
         }
+        sessionObservation.observe { [weak self] in
+            _ = session.firstRunSongPool
+            _ = session.currentShop
+            _ = session.publicationRevision
+            self?.bindSessionPool()
+        }
         let center = NotificationCenter.default
         sceneObservers = [UIScene.didActivateNotification, UIScene.willDeactivateNotification].map { name in
             center.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
@@ -215,7 +218,6 @@ final class UKFirstRunSongListPreview: UIView {
 
     deinit {
         sceneObservers.forEach { NotificationCenter.default.removeObserver($0) }
-        loadTask?.cancel()
         rotationTask?.cancel()
     }
 
@@ -268,30 +270,7 @@ final class UKFirstRunSongListPreview: UIView {
             hardEdge: UKAccessibility.hardEdge(traitCollection)
         )
         configurePulses()
-        if visible, rotation == nil, loadTask == nil {
-            let visibleCount = kind.visibleCount
-            let count = kind.rotates ? FirstRunDemoSongs.rotationPoolSize : visibleCount
-            let prefersShop = kind.prefersShop
-            loadTask = Task { [weak self, session] in
-                do {
-                    let payload = try await session.catalog()
-                    try Task.checkCancellation()
-                    let songs = session.firstRunDemoSongs(from: payload, count: count, prefersShop: prefersShop)
-                    guard let self, !songs.isEmpty else { return }
-                    self.rotation = FirstRunRowRotation(pool: songs, visible: visibleCount)
-                    self.configureContent()
-                    self.refreshPlayback()
-                } catch is CancellationError {
-                    return
-                } catch {
-                    guard !Task.isCancelled else { return }
-                    Self.logger.notice("Guide catalogue preview kept its placeholders: \(String(describing: error), privacy: .private)")
-                }
-            }
-        } else if !visible {
-            loadTask?.cancel()
-            loadTask = nil
-        }
+        if visible { bindSessionPool() }
         let runs = FirstRunDemoTickerPolicy.runs(
             active: artEnabled, enabled: kind.rotates && rotation?.canRotate == true, constrained: constrained,
             reduceMotion: UKAccessibility.reduceMotion, stillBackground: DebugAnimationOverride.stillBackground
@@ -317,6 +296,25 @@ final class UKFirstRunSongListPreview: UIView {
                 rivalDetail.transform = .identity
                 rivalDetail.stagger(animated: false)
             }
+        }
+    }
+
+    private func bindSessionPool() {
+        let visibleCount = kind.visibleCount
+        let count = kind.rotates ? FirstRunDemoSongs.rotationPoolSize : visibleCount
+        let songs = session.firstRunDemoSongs(count: count, prefersShop: kind.prefersShop)
+        let signature = songs.map(\.songId)
+        if songs.isEmpty {
+            if rotation != nil {
+                rotation = nil
+                configureContent()
+            }
+            return
+        }
+        if rotation.map({ $0.pool.map(\.songId) }) != signature {
+            rotation = FirstRunRowRotation(pool: songs, visible: visibleCount)
+            configureContent()
+            refreshPlayback()
         }
     }
 
@@ -693,13 +691,15 @@ private final class UKFirstRunAlbumGrid: UIView {
 // MARK: - Redacted row
 
 /// Neutral Song List placeholder geometry; never renders or exposes an invented song.
-private final class UKFirstRunSongSkeleton: UIView {
+final class UKFirstRunSongSkeleton: UIView {
     private let tile = UIView()
     private let title = UIView()
     private let subtitle = UIView()
+    private var chips: UKSongStatusChipsView?
     private let inset: CGFloat
     private let gap: CGFloat
     private let artSize: CGFloat
+    private static let chipGap: CGFloat = 12
 
     init(inset: CGFloat = UKSongRowView.padH, gap: CGFloat = UKSongRowView.padH, artSize: CGFloat = 44) {
         self.inset = inset
@@ -717,13 +717,66 @@ private final class UKFirstRunSongSkeleton: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
+    /// Shows real instrument status chips under the skeleton bars, or removes them.
+    ///
+    /// - Parameters:
+    ///   - badges: Illustrative statuses in service order; empty removes the chips.
+    ///   - traits: Traits used to size the chips.
+    func setChips(_ badges: [SongInstrumentBadge], traits: UITraitCollection) {
+        guard !badges.isEmpty else {
+            chips?.removeFromSuperview()
+            chips = nil
+            setNeedsLayout()
+            return
+        }
+        if let chips, chips.configure(badges: badges, keyboard: false, traits: traits) {
+            setNeedsLayout()
+            return
+        }
+        chips?.removeFromSuperview()
+        let view = UKSongStatusChipsView(badges: badges, keyboard: false, traits: traits)
+        view.isAccessibilityElement = false
+        view.accessibilityElementsHidden = true
+        addSubview(view)
+        chips = view
+        setNeedsLayout()
+    }
+
+    /// Height of the placeholder card content at `width`.
+    ///
+    /// - Parameter width: Card width.
+    /// - Returns: Height including vertical padding, art and any chip lines.
+    func height(forWidth width: CGFloat) -> CGFloat {
+        guard let chips else { return artSize + 2 * UKSongRowView.padV }
+        let content = max(0, width - 2 * inset)
+        return ceil(2 * UKSongRowView.padV + artSize + Self.chipGap + chips.height(forWidth: content))
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
-        tile.frame = CGRect(x: inset, y: (bounds.height - artSize) / 2, width: artSize, height: artSize)
+        let artY = chips == nil ? (bounds.height - artSize) / 2 : UKSongRowView.padV
+        tile.frame = CGRect(x: inset, y: artY, width: artSize, height: artSize)
         let textX = tile.frame.maxX + gap
         let available = max(0, bounds.width - textX - inset)
-        title.frame = CGRect(x: textX, y: bounds.midY - 14, width: min(154, available), height: 12)
-        subtitle.frame = CGRect(x: textX, y: bounds.midY + 4, width: min(108, available), height: 10)
+        let midY = tile.frame.midY
+        title.frame = CGRect(x: textX, y: midY - 14, width: min(154, available), height: 12)
+        subtitle.frame = CGRect(x: textX, y: midY + 4, width: min(108, available), height: 10)
+        guard let chips else { return }
+        let content = max(0, bounds.width - 2 * inset)
+        if bounds.height + 0.5 >= height(forWidth: bounds.width) {
+            chips.frame = CGRect(
+                x: inset, y: tile.frame.maxY + Self.chipGap,
+                width: content, height: chips.height(forWidth: content)
+            )
+        } else {
+            // Wide real rows put chips under the title column; mirror that at the measured height.
+            title.frame.origin.y = artY + 2
+            subtitle.frame.origin.y = title.frame.maxY + 6
+            chips.frame = CGRect(
+                x: textX, y: subtitle.frame.maxY + 6,
+                width: available, height: chips.height(forWidth: available)
+            )
+        }
     }
 }
 #endif

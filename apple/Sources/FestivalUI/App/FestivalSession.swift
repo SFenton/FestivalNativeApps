@@ -72,6 +72,10 @@ final class FestivalSession {
     private(set) var publicationId: Int?
     private(set) var publicationRevision = 0
     private(set) var artworkPaths: [String] = []
+    /// Bounded catalogue projection first-run demos may read without starting work.
+    private(set) var firstRunSongPool: [Song] = []
+    /// Publication observed with ``firstRunSongPool``.
+    private(set) var firstRunSongPoolObservation: Int?
     private(set) var currentShop: ShopPayload?
     private(set) var shopOffersById: [String: ShopSong] = [:]
     private(set) var shopError: String?
@@ -212,6 +216,8 @@ final class FestivalSession {
             sourceArtworkPaths = candidates
             artworkPaths = Array(candidates.shuffled().prefix(100))
         }
+        firstRunSongPool = FirstRunDemoSongs.sessionPool(from: payload.catalog.songs)
+        firstRunSongPoolObservation = payload.observedPublicationId
         return payload
     }
 
@@ -695,6 +701,8 @@ final class FestivalSession {
                 shopError = nil
                 sourceArtworkPaths.removeAll()
                 artworkPaths.removeAll()
+                firstRunSongPool.removeAll()
+                firstRunSongPoolObservation = nil
                 cancelAllArtworkPrefetches()
                 cancelThumbnailLoads()
                 thumbnails.removeAllObjects()

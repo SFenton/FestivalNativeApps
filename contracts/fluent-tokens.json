@@ -8,6 +8,7 @@
     "glassBorder": "rgba(255,255,255,0.08)",
     "textPrimary": "#FFFFFF",
     "textSecondary": "#D7DEE8",
+    "textTertiary": "#9AA6B2",
     "textMuted": "#8899AA",
     "accentBlue": "#2D82E6",
     "accentPurple": "#7C3AED",

@@ -121,6 +121,8 @@ final class UKSongInfoView: UIView {
 final class UKSongRowView: UIView {
     /// Illustrative guide content only; no selected-player state or saved visual order.
     enum GuideExample {
+        /// A plain catalogue row: art, title and `artist · year` only.
+        case plainSong
         case instrumentIcons([SongInstrumentBadge])
         case metadata(score: Int, fields: [SongMetadataField])
     }
@@ -344,12 +346,15 @@ final class UKSongRowView: UIView {
     }
 
     private func configureGuide(_ example: GuideExample, song: Song) {
-        let subtitle = [song.artist, song.year.map(String.init), song.formattedDuration]
+        let year = song.year.flatMap { $0 > 0 ? String($0) : nil }
+        let subtitle = [song.artist, year]
             .compactMap { $0 }.joined(separator: " · ")
         info.configure(title: song.title, subtitle: subtitle, wraps: isAX, displayScale: layoutTraits.displayScale)
-        pieces.kind = isAX ? .plainAX : .plain
         switch example {
+        case .plainSong:
+            pieces.kind = isAX ? .plainAX : .plain
         case let .instrumentIcons(badges):
+            pieces.kind = isAX ? .plainAX : .plain
             let keyboard = song.usesKeyboardIcon
             let chips = reuseDynamic(
                 { UKSongStatusChipsView(badges: badges, keyboard: keyboard, traits: layoutTraits) },
@@ -357,6 +362,7 @@ final class UKSongRowView: UIView {
             )
             pieces.chips = chips
         case let .metadata(score, fields):
+            pieces.kind = .structured
             let scoreField = SongMetadataField.score(score)
             let primary = reuseDynamic(
                 { UKSongMetadataFieldView(field: scoreField, traits: layoutTraits) },

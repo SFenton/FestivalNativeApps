@@ -53,6 +53,8 @@ public struct FirstRunModalLayout: Equatable, Sendable {
         public let splitNarrationHeight: Double
         public let minimumNarrationLineHeight: Double
         public let minimumDemoHeight: Double
+        /// Narrowest width the active demo can retain without clipping controls.
+        public let minimumDemoWidth: Double
         public let preferredDemoHeight: Double
         public let stackedFooterHeight: Double
         public let inlineFooterHeight: Double
@@ -63,6 +65,7 @@ public struct FirstRunModalLayout: Equatable, Sendable {
             width: Double, height: Double, leadingMargin: Double = 24, trailingMargin: Double = 24,
             stackedNarrationHeight: Double, splitNarrationHeight: Double,
             minimumNarrationLineHeight: Double, minimumDemoHeight: Double = 180,
+            minimumDemoWidth: Double = 0,
             preferredDemoHeight: Double = 300, stackedFooterHeight: Double,
             inlineFooterHeight: Double = 66, singleSlide: Bool = false
         ) {
@@ -74,6 +77,7 @@ public struct FirstRunModalLayout: Equatable, Sendable {
             self.splitNarrationHeight = max(0, splitNarrationHeight)
             self.minimumNarrationLineHeight = max(0, minimumNarrationLineHeight)
             self.minimumDemoHeight = max(0, minimumDemoHeight)
+            self.minimumDemoWidth = max(0, minimumDemoWidth)
             self.preferredDemoHeight = max(0, preferredDemoHeight)
             self.stackedFooterHeight = max(0, stackedFooterHeight)
             self.inlineFooterHeight = max(0, inlineFooterHeight)
@@ -184,7 +188,7 @@ public struct FirstRunModalLayout: Equatable, Sendable {
         )
         let textWidth = body.width - columnGap - demoWidth
         let slotHeight = input.height - input.inlineFooterHeight - gap.top - gap.bottom
-        guard demoWidth >= 240, textWidth >= 220,
+        guard demoWidth >= max(240, input.minimumDemoWidth), textWidth >= 220,
               narrationScrolls || input.splitNarrationHeight <= slotHeight,
               slotHeight >= input.minimumDemoHeight,
               slotHeight >= input.minimumNarrationLineHeight

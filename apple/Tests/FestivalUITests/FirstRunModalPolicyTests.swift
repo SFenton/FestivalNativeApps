@@ -1,3 +1,4 @@
+#if os(iOS)
 import FestivalCore
 import Foundation
 import Testing
@@ -117,3 +118,4 @@ struct FirstRunModalPolicyTests {
         ) == .portrait)
     }
 }
+#endif

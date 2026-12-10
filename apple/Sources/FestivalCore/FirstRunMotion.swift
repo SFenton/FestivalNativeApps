@@ -18,6 +18,8 @@ public enum FirstRunMotion {
     public static let presentationRise: Double = 10
     /// The web's `STAGGER_INTERVAL` between cascade steps, in seconds.
     public static let staggerSeconds: Double = 0.125
+    /// Delay before the second group in Filter/Sort-style demos enters.
+    public static let demoGroupDelaySeconds: Double = 0.3
     /// Row cascade of leaderboard, rival and Item Shop row demos (web `delay={i * 80}`).
     public static let rowStaggerSeconds: Double = 0.08
     /// Album-art cascade of the Item Shop overview grid (web `delay={i * 60}`).

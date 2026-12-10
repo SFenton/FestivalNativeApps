@@ -1,4 +1,5 @@
 import XCTest
+import UIKit
 
 /// First-run carousel journeys (operator batch 6 item 6.7, batch 7; Apple's onboarding layout
 /// since issue #25): Next/Done at the bottom, Back in the navigation bar only after the
@@ -43,6 +44,99 @@ final class FirstRunJourneyTests: XCTestCase {
             .matching(NSPredicate(format: "label BEGINSWITH %@", "\(title). ")).firstMatch
     }
 
+    /// Records the settled nine-slide matrix for the current device/pose.
+    @MainActor
+    func testRecordAllSongsGuideSlidesForEvidence() throws {
+        try recordAllSongsGuideSlides(orientation: nil, form: "current")
+    }
+
+    /// Records the nine-slide matrix after forcing portrait presentation.
+    @MainActor
+    func testRecordAllSongsGuideSlidesPortraitForEvidence() throws {
+        try recordAllSongsGuideSlides(orientation: .portrait, form: "portrait")
+    }
+
+    /// Records the nine-slide matrix after forcing landscape presentation.
+    @MainActor
+    func testRecordAllSongsGuideSlidesLandscapeForEvidence() throws {
+        try recordAllSongsGuideSlides(
+            orientation: .landscapeLeft, form: "landscape-left"
+        )
+    }
+
+    /// Records the mirror landscape rotation for the Duo's opposite rail edge.
+    @MainActor
+    func testRecordAllSongsGuideSlidesLandscapeRightForEvidence() throws {
+        try recordAllSongsGuideSlides(
+            orientation: .landscapeRight, form: "landscape-right"
+        )
+    }
+
+    @MainActor
+    private func recordAllSongsGuideSlides(
+        orientation: UIDeviceOrientation?, form: String
+    ) throws {
+        continueAfterFailure = false
+        if let orientation { XCUIDevice.shared.orientation = orientation }
+        let app = fixtureApp()
+        app.launchEnvironment["FST_DEBUG_PROFILE"] = "fixture-player-1:Fixture Player 1"
+        app.launchEnvironment["FST_DEBUG_STILL_BACKGROUND"] = "1"
+        app.launchEnvironment["FST_DEBUG_ORIENTATIONS"] = "all"
+        app.launch()
+        if let orientation {
+            XCUIDevice.shared.orientation = orientation
+            Thread.sleep(forTimeInterval: FestivalApp.budget(1.0))
+        }
+        let next = app.buttons["fst.first-run.next"]
+        XCTAssertTrue(next.waitForExistence(timeout: FestivalApp.budget(15)))
+        let slides = [
+            (id: "songs-song-list", title: "Song List"),
+            (id: "songs-sort", title: "Sort Songs"),
+            (id: "songs-navigation", title: "Navigation"),
+            (id: "songs-filter", title: "Filter Songs"),
+            (id: "songs-icons", title: "Instrument Icons"),
+            (id: "songs-metadata", title: "Song Metadata"),
+            (id: "songs-shop-highlight", title: "Item Shop Highlights"),
+            (id: "songs-new-in-shop", title: "New in the Item Shop"),
+            (id: "songs-leaving-tomorrow", title: "Leaving Tomorrow"),
+        ]
+        XCTAssertEqual(slides.count, 9)
+        for (index, definition) in slides.enumerated() {
+            let narration = slide(app, titled: definition.title)
+            XCTAssertTrue(
+                narration.waitForExistence(timeout: FestivalApp.budget(10)),
+                definition.title
+            )
+            waitForPage(app, "\(index + 1) of 9")
+            Thread.sleep(forTimeInterval: FestivalApp.budget(1.0))
+            SongsUITestSupport.record(
+                app, name: "fre-songs-\(form)-\(index + 1)-\(definition.id)"
+            )
+            persistEvidence(app, slide: definition.id)
+            if index < slides.count - 1 { next.tap() }
+        }
+        let done = app.buttons["fst.first-run.done"]
+        XCTAssertTrue(done.isHittable)
+        done.tap()
+    }
+
+    @MainActor
+    private func persistEvidence(_ app: XCUIApplication, slide: String) {
+        guard let root = ProcessInfo.processInfo.environment["FST_FRE_EVIDENCE_DIR"],
+              let target = ProcessInfo.processInfo.environment["FST_FRE_EVIDENCE_TARGET"],
+              let data = app.screenshot().image.pngData() else { return }
+        let directory = URL(fileURLWithPath: root, isDirectory: true)
+            .appendingPathComponent(target, isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(
+                at: directory, withIntermediateDirectories: true
+            )
+            try data.write(to: directory.appendingPathComponent("\(slide).png"))
+        } catch {
+            XCTFail("Could not persist \(target)/\(slide): \(error)")
+        }
+    }
+
     /// The Songs guide renders real fixture songs while only the slide's narration is exposed.
     @MainActor
     func testSongListGuideRendersRealRowsWithoutDemoActions() throws {
@@ -64,9 +158,9 @@ final class FirstRunJourneyTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(next.frame.height, 44)
     }
 
-    /// The selected Songs guide shows native Sort, Navigation and Filter previews without exposing their controls.
+    /// The selected Songs guide teaches Sort, Navigation and Filter through local live controls.
     @MainActor
-    func testSongsGuideShowsReadOnlySortAndFilterForms() {
+    func testSongsGuideSortNavigationAndFilterLessonsAreInteractive() {
         continueAfterFailure = false
         let app = fixtureApp()
         app.launchEnvironment["FST_DEBUG_PROFILE"] = "fixture-player-1:Fixture Player 1"
@@ -82,24 +176,38 @@ final class FirstRunJourneyTests: XCTestCase {
         let dots = app.descendants(matching: .any)["fst.first-run.dots"]
         XCTAssertEqual(sort.frame.midX, next.frame.midX, accuracy: 3, "The slide stays inside the footer's safe column")
         XCTAssertEqual(dots.frame.midX, next.frame.midX, accuracy: 3)
-        XCTAssertNotNil(RecognizedText.recognizeLine("Item Shop", in: sort).text, "The Sort preview draws its Item Shop option")
-        XCTAssertFalse(app.buttons["fst.songs.sort.mode"].exists)
+        let artist = app.buttons["fst.first-run.demo.songs-sort.mode.artist"]
+        XCTAssertTrue(artist.waitForExistence(timeout: 5))
+        artist.tap()
+        XCTAssertTrue(artist.isSelected)
+        let ascending = app.buttons[
+            "fst.first-run.demo.songs-sort.direction.ascending"
+        ]
+        XCTAssertTrue(ascending.exists)
+        ascending.tap()
+        XCTAssertTrue(ascending.isSelected)
         next.tap()
         waitForPage(app, "3 of 9")
         let navigation = slide(app, titled: "Navigation")
         XCTAssertTrue(navigation.waitForExistence(timeout: FestivalApp.budget(5)))
         XCTAssertEqual(navigation.elementType, .staticText)
-        XCTAssertFalse(navigation.buttons.firstMatch.exists, "Example tabs must not be separate actions")
-        if app.windows.firstMatch.frame.size == CGSize(width: 402, height: 874) {
-            XCTAssertNotNil(RecognizedText.recognizeLine("Compete", in: navigation).text, "The preview draws the native tabs")
-        }
+        let settings = app.buttons["fst.first-run.demo.songs-navigation.settings"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 5))
+        XCTAssertTrue(settings.isHittable)
+        settings.tap()
+        XCTAssertTrue(
+            slide(app, titled: "Navigation").waitForExistence(timeout: FestivalApp.budget(2)),
+            "A demo selection does not open Settings or leave the guide"
+        )
         next.tap()
         waitForPage(app, "4 of 9")
         let filter = slide(app, titled: "Filter Songs")
         XCTAssertTrue(filter.waitForExistence(timeout: FestivalApp.budget(5)))
         XCTAssertEqual(filter.elementType, .staticText)
-        XCTAssertNotNil(RecognizedText.recognizeLine("Duration", in: filter).text)
-        XCTAssertFalse(app.descendants(matching: .any)["fst.songs.filter.duration"].exists)
+        let season = app.switches["fst.first-run.demo.songs-filter.toggle.season"]
+        XCTAssertTrue(season.waitForExistence(timeout: 5))
+        season.tap()
+        XCTAssertEqual(season.value as? String, "1")
         XCTAssertTrue(next.isHittable)
     }
 
@@ -121,13 +229,13 @@ final class FirstRunJourneyTests: XCTestCase {
         XCTAssertTrue(icons.waitForExistence(timeout: FestivalApp.budget(5)))
         XCTAssertEqual(icons.elementType, .staticText)
         let size = app.windows.firstMatch.frame.size
-        if size == CGSize(width: 466, height: 678) {
-            XCTAssertNotNil(RecognizedText.recognizeLine("Synthetic Quartet", in: icons).text)
-        } else {
-            for title in ["Fixture Pulse", "Fixture Orbit"] {
-                XCTAssertNotNil(RecognizedText.recognizeLine(title, in: icons).text)
-            }
-        }
+        let iconLines = RecognizedText.lines(in: icons.screenshot())
+        XCTAssertFalse(
+            iconLines.contains {
+                ["Fixture Pulse", "Fixture Orbit"].contains($0.text)
+            },
+            "The Epic-only icons pool never borrows non-Epic catalogue songs"
+        )
         XCTAssertFalse(icons.descendants(matching: .any)["fst.songs.instrument-status.fixture-pulse"].exists)
         SongsUITestSupport.record(app, name: "guide-songs-instrument-icons")
 
@@ -1921,6 +2029,9 @@ final class FirstRunJourneyTests: XCTestCase {
         ("Song List", "Browse and search the entire Festival library. Tap a song to see leaderboards and more details."),
         ("Sort Songs", "Tap the sort button to reorder by default song data. Select a player profile to narrow it down even more."),
         ("Navigation", "Use the bottom tabs to navigate the app. Select a player profile to see even more options."),
+        ("Filter Songs", "Filter down the song list by global data, and refine it with per-instrument filters."),
+        ("Instrument Icons", "When showing all instruments, quickly identify songs you've FC'd (gold), played (green), or haven't played (red)."),
+        ("Song Metadata", "When filtering to a single instrument, see more details about your best score. Customize the order, and what appears, in Settings."),
         ("Item Shop Highlights", "Songs currently available in the Item Shop are highlighted with a pulsing glow so you can spot them at a glance."),
         ("New in the Item Shop", "New songs in Festival that are in the item shop for the first time pulse gold, while regular shop songs keep the green highlight."),
         ("Leaving Tomorrow", "Songs about to leave the Item Shop pulse red so you know which ones to grab before they're gone."),
@@ -1964,6 +2075,7 @@ final class FirstRunJourneyTests: XCTestCase {
                 ?? "http://127.0.0.1:8765",
             "FST_UI_TEST_CLEAR_PROFILE": "1",
             "FST_DEBUG_FIRST_RUN": "force",
+            "FST_DEBUG_PROFILE": "fixture-player-1:Fixture Player 1",
         ]
         if let duoWindow {
             environment["FST_DEBUG_DUO_WINDOW_REMOTE"] = "1"
@@ -1990,10 +2102,28 @@ final class FirstRunJourneyTests: XCTestCase {
             waitForPage(app, "\(page) of \(slides.count)")
             // Past the entrance cascade and the title and description fade.
             Thread.sleep(forTimeInterval: FestivalApp.budget(1.5))
-            XCTAssertEqual(slide.label, "\(expected.title). \(expected.description)",
+            let expectedDescription: String
+            if expected.title == "Navigation", duoWindow != nil {
+                expectedDescription = "Use the tabs along the side of the screen to navigate the app. Select a player profile to see even more options."
+            } else if expected.title == "Navigation",
+                      UIDevice.current.userInterfaceIdiom == .pad {
+                expectedDescription = "Open the navigation menu to switch between sections. Select a player profile to see even more options."
+            } else {
+                expectedDescription = expected.description
+            }
+            XCTAssertEqual(slide.label, "\(expected.title). \(expectedDescription)",
                            "page \(page) reads its title and description only (\(form))")
-            try assertGuidePageAccessible(app, slide: slide, page: page, last: last, form: form)
-            if [2, 3, slides.count].contains(page) {
+            let interactivePrefix: String? = switch page {
+            case 2: "fst.first-run.demo.songs-sort."
+            case 3: "fst.first-run.demo.songs-navigation."
+            case 4: "fst.first-run.demo.songs-filter."
+            default: nil
+            }
+            try assertGuidePageAccessible(
+                app, slide: slide, page: page, last: last, form: form,
+                interactiveDemoPrefix: interactivePrefix
+            )
+            if [2, 3, 4, slides.count].contains(page) {
                 SongsUITestSupport.record(app, name: "first-run-songs-\(page)-ax5-\(form)")
                 try auditGuidePage(app, title: expected.title, form: form)
             }
@@ -2024,7 +2154,8 @@ final class FirstRunJourneyTests: XCTestCase {
     /// - Throws: An unreadable snapshot.
     @MainActor
     private func assertGuidePageAccessible(
-        _ app: XCUIApplication, slide: XCUIElement, page: Int, last: Bool, form: String
+        _ app: XCUIApplication, slide: XCUIElement, page: Int, last: Bool, form: String,
+        interactiveDemoPrefix: String? = nil
     ) throws {
         let all = Self.flatten(try app.snapshot())
         let slideFrame = slide.frame
@@ -2046,12 +2177,13 @@ final class FirstRunJourneyTests: XCTestCase {
             let node = entry.node
             guard readableTypes.contains(node.elementType), node.frame.intersects(visibleSlide),
                   !node.identifier.hasPrefix("fst.first-run."), node.label != "Sheet Grabber",
+                  interactiveDemoPrefix.map({ !node.identifier.hasPrefix($0) }) ?? true,
                   entry.path != slidePath,
                   !(node.label.isEmpty && node.identifier.isEmpty && slidePath.map { $0.starts(with: entry.path) } == true),
                   !bars.contains(where: { entry.path.starts(with: $0) }) else { return false }
             return true
         }.map { "\($0.node.elementType.rawValue) '\($0.node.label)' #\($0.node.identifier) \($0.node.frame)" }
-        XCTAssertEqual(leaks, [], "page \(page): the demo's controls reach VoiceOver (\(form))")
+        XCTAssertEqual(leaks, [], "page \(page): unexpected demo controls reach VoiceOver (\(form))")
 
         // Reading order: slide, dots, Next or Done.
         let action = last ? "fst.first-run.done" : "fst.first-run.next"
@@ -2060,6 +2192,13 @@ final class FirstRunJourneyTests: XCTestCase {
         let dotsIndex = try XCTUnwrap(order.firstIndex(of: "fst.first-run.dots"), "dots (\(form))")
         let actionIndex = try XCTUnwrap(order.firstIndex(of: action), "\(action) (\(form))")
         XCTAssertLessThan(slideIndex, dotsIndex, "page \(page): the slide reads before the dots (\(form))")
+        if let interactiveDemoPrefix {
+            let demoIndexes = all.enumerated().compactMap {
+                $0.element.node.identifier.hasPrefix(interactiveDemoPrefix) ? $0.offset : nil
+            }
+            XCTAssertFalse(demoIndexes.isEmpty, "page \(page): the live lesson is reachable (\(form))")
+            XCTAssertTrue(demoIndexes.allSatisfy { $0 > slideIndex && $0 < dotsIndex })
+        }
         XCTAssertLessThan(dotsIndex, actionIndex, "page \(page): the dots read before \(action) (\(form))")
         XCTAssertFalse(app.buttons["fst.first-run.skip"].exists, "Skip is not part of the modal (\(form))")
 

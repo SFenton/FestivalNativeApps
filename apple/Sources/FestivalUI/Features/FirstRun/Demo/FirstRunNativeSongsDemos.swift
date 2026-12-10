@@ -14,18 +14,22 @@ extension EnvironmentValues {
 
 extension FestivalSession {
     /// - Parameters:
-    ///   - payload: The catalogue the guide uses.
     ///   - count: Maximum number of songs to return.
     ///   - prefersShop: Whether to prefer an already-loaded, matching Shop feed.
-    /// - Returns: Catalogue songs with artwork, without fetching a Shop feed.
-    func firstRunDemoSongs(from payload: CatalogPayload, count: Int, prefersShop: Bool) -> [Song] {
+    /// - Returns: Session-published catalogue songs with artwork, without starting a read.
+    func firstRunDemoSongs(count: Int, prefersShop: Bool) -> [Song] {
         let preferred: [String]
-        if prefersShop, let shop = currentShop, shop.observedPublicationId == payload.observedPublicationId {
+        if prefersShop, let shop = currentShop,
+           SongShopPublicationPolicy.matches(
+               catalogue: firstRunSongPoolObservation ?? -1,
+               shop: shop.observedPublicationId,
+               current: publicationId
+           ) {
             preferred = shop.sortedSongs.map(\.songId)
         } else {
             preferred = []
         }
-        return FirstRunDemoSongs.pick(from: payload.catalog.songs, count: count, preferring: preferred)
+        return FirstRunDemoSongs.pick(from: firstRunSongPool, count: count, preferring: preferred)
     }
 }
 
@@ -84,16 +88,16 @@ struct FirstRunCatalogueSongs<Content: View>: View {
         content(live?.rows ?? FirstRunDemoSongs.placeholders(count: count), live == nil ? nil : session)
             .environment(\.firstRunFadingRows, fading)
             .environment(\.firstRunSwapTick, swapTick)
-            .task { await load() }
+            .task(id: session?.firstRunSongPool.count) { load() }
             .firstRunDemoTicker(enabled: rotates && live?.canRotate == true, usesArtwork: true) {
                 await swap()
             }
     }
 
-    private func load() async {
-        guard live == nil, let session, let payload = try? await session.catalog() else { return }
+    private func load() {
+        guard live == nil, let session else { return }
         let poolSize = rotates ? max(count, FirstRunDemoSongs.rotationPoolSize) : count
-        let picked = session.firstRunDemoSongs(from: payload, count: poolSize, prefersShop: source == .itemShop)
+        let picked = session.firstRunDemoSongs(count: poolSize, prefersShop: source == .itemShop)
         guard !picked.isEmpty else { return }
         withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) {
             live = FirstRunRowRotation(pool: picked, visible: count)
@@ -488,14 +492,20 @@ enum FirstRunSongMetadataExample {
         let season: Int
         let difficulty: Int
 
-        @MainActor var pills: [SongMetadataField] {
+        @MainActor var pills: [SongMetadataField] { fields(currentSeason: nil) }
+
+        /// Builds the web field order with a catalogue-reported current season.
+        ///
+        /// - Parameter currentSeason: Positive season from the same observed catalogue.
+        /// - Returns: Score metadata in the guide's fixed order.
+        @MainActor func fields(currentSeason: Int?) -> [SongMetadataField] {
             [
                 .accuracy(accuracy, fullCombo: fullCombo, percentageVisible: true,
                           tint: try? ScoreFormatting.accuracyTint(accuracy)),
                 .stars(count: min(stars, 5), gold: stars >= 6),
                 .percentile(percentile, tier: SuggestionSongRowView.tier(percentile)),
-                .season(season, current: false),
-                .difficulty(difficulty),
+                .season(season, current: (currentSeason ?? 0) > 0 && season == currentSeason),
+                .intensity(Double(difficulty)),
             ]
         }
     }
