@@ -982,19 +982,32 @@ final class UKFirstRunSlideView: UIView {
         let width = max(0, narrationScroll.bounds.width - 48)
         let titleSize = titleLabel.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
         let descriptionSize = descriptionLabel.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
-        titleLabel.frame = CGRect(
-            x: 24, y: 0, width: width, height: ceil(titleSize.height)
+        setUntransformedFrame(
+            titleLabel,
+            CGRect(x: 24, y: 0, width: width, height: ceil(titleSize.height))
         )
-        descriptionLabel.frame = CGRect(
-            x: 24, y: titleLabel.frame.maxY + 10,
-            width: width, height: ceil(descriptionSize.height)
+        let descriptionY = titleLabel.bounds.height + 10
+        setUntransformedFrame(
+            descriptionLabel,
+            CGRect(
+                x: 24, y: descriptionY,
+                width: width, height: ceil(descriptionSize.height)
+            )
         )
-        narrationHeight = descriptionLabel.frame.maxY
+        narrationHeight = descriptionY + descriptionLabel.bounds.height
         narrationScroll.contentSize = CGSize(
             width: narrationScroll.bounds.width,
             height: max(narrationScroll.bounds.height, narrationHeight)
         )
         narrationScroll.isScrollEnabled = allowsScrolling
+        if !allowsScrolling {
+            narrationScroll.setContentOffset(.zero, animated: false)
+        }
+    }
+
+    private func setUntransformedFrame(_ view: UIView, _ frame: CGRect) {
+        view.bounds = CGRect(origin: .zero, size: frame.size)
+        view.center = CGPoint(x: frame.midX, y: frame.midY)
     }
 
     func measuredNarrationHeight(width: CGFloat) -> CGFloat {

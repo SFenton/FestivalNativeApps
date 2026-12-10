@@ -148,6 +148,26 @@ final class FirstRunJourneyTests: XCTestCase {
         )
     }
 
+    /// Records the Compete Hub and Leaderboards lessons for the current device/pose.
+    @MainActor
+    func testRecordCompeteGuideSlidesForEvidence() throws {
+        try recordCompeteGuideSlides(orientation: nil, form: "current")
+    }
+
+    /// Records the Compete lessons after forcing portrait presentation.
+    @MainActor
+    func testRecordCompeteGuideSlidesPortraitForEvidence() throws {
+        try recordCompeteGuideSlides(orientation: .portrait, form: "portrait")
+    }
+
+    /// Records the Compete lessons after forcing landscape-left presentation.
+    @MainActor
+    func testRecordCompeteGuideSlidesLandscapeForEvidence() throws {
+        try recordCompeteGuideSlides(
+            orientation: .landscapeLeft, form: "landscape-left"
+        )
+    }
+
     @MainActor
     private func recordAllLeaderboardsGuideSlides(
         orientation: UIDeviceOrientation?, form: String
@@ -192,10 +212,87 @@ final class FirstRunJourneyTests: XCTestCase {
     }
 
     @MainActor
-    private func persistEvidence(_ app: XCUIApplication, slide: String) {
+    private func recordCompeteGuideSlides(
+        orientation: UIDeviceOrientation?, form: String
+    ) throws {
+        continueAfterFailure = false
+        let onlySlide = ProcessInfo.processInfo.environment["FST_FRE_EVIDENCE_SLIDE"]
+        let defersOrientationUntilCapture =
+            ProcessInfo.processInfo.environment["FST_FRE_EVIDENCE_AX5"] == "1"
+            && onlySlide != nil
+        if defersOrientationUntilCapture {
+            XCUIDevice.shared.orientation = .portrait
+        }
+        let app = guideReplayApp()
+        app.launchEnvironment["FST_DEBUG_ORIENTATIONS"] = "all"
+        if onlySlide == "compete-hub" {
+            app.launchEnvironment["FST_DEBUG_STILL_BACKGROUND"] = "1"
+        } else {
+            app.launchEnvironment.removeValue(forKey: "FST_DEBUG_STILL_BACKGROUND")
+        }
+        if ProcessInfo.processInfo.environment["FST_FRE_EVIDENCE_AX5"] == "1" {
+            app.launchArguments += [
+                "-UIPreferredContentSizeCategoryName",
+                UIContentSizeCategory.accessibilityExtraExtraExtraLarge.rawValue,
+            ]
+        }
+        replayGuide("compete", in: app)
+        if !defersOrientationUntilCapture, let orientation {
+            XCUIDevice.shared.orientation = orientation
+            Thread.sleep(forTimeInterval: FestivalApp.budget(1.0))
+        }
+        let slides = [
+            (id: "compete-hub", title: "Compete Hub"),
+            (id: "compete-leaderboards", title: "Leaderboards"),
+            (id: "compete-rivals", title: "Rivals"),
+        ]
+        let next = app.buttons["fst.first-run.next"]
+        XCTAssertTrue(next.waitForExistence(timeout: FestivalApp.budget(15)))
+        for (index, definition) in slides.enumerated() {
+            let narration = slide(app, titled: definition.title)
+            XCTAssertTrue(
+                narration.waitForExistence(timeout: FestivalApp.budget(10)),
+                definition.title
+            )
+            waitForPage(app, "\(index + 1) of \(slides.count)")
+            Thread.sleep(forTimeInterval: FestivalApp.budget(1.5))
+            if index < 2 && (onlySlide == nil || onlySlide == definition.id) {
+                if defersOrientationUntilCapture, let orientation {
+                    XCUIDevice.shared.orientation = orientation
+                    Thread.sleep(forTimeInterval: FestivalApp.budget(1.0))
+                }
+                if orientation?.isLandscape == true {
+                    let window = app.windows.firstMatch.frame
+                    XCTAssertTrue(
+                        window.width > window.height,
+                        "Debug orientation did not make the first-run window landscape: \(window)"
+                    )
+                }
+                persistEvidence(app, slide: definition.id, fullScreen: true)
+                SongsUITestSupport.record(
+                    app, name: "fre-compete-\(form)-\(definition.id)"
+                )
+                if onlySlide != nil {
+                    app.terminate()
+                    return
+                }
+            }
+            if index < slides.count - 1 { next.tap() }
+        }
+        let done = app.buttons["fst.first-run.done"]
+        XCTAssertTrue(done.isHittable)
+        done.tap()
+    }
+
+    @MainActor
+    private func persistEvidence(
+        _ app: XCUIApplication, slide: String, fullScreen: Bool = false
+    ) {
         guard let root = ProcessInfo.processInfo.environment["FST_FRE_EVIDENCE_DIR"],
               let target = ProcessInfo.processInfo.environment["FST_FRE_EVIDENCE_TARGET"],
-              let data = app.screenshot().image.pngData() else { return }
+              let data = (fullScreen
+                  ? XCUIScreen.main.screenshot()
+                  : app.screenshot()).image.pngData() else { return }
         let directory = URL(fileURLWithPath: root, isDirectory: true)
             .appendingPathComponent(target, isDirectory: true)
         do {

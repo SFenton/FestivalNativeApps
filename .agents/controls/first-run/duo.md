@@ -22,9 +22,10 @@
    overview and Your Rank hide whole rows without moving #42 or its CTA; the interactive
    Rank By lesson keeps a selected visible metric, with its 5 s deadline preserved for
    geometry-only reflow and re-armed when the visible count changes.
-6. Compete uses the same canonical pieces: its Leaderboards twin is the measured R9
-   overview, Hub alternates complete ranking and rival groups, and Rivals reuses the
-   measured Above/Below group specimen. Fold or rotation refits whole rows without
+6.    Compete uses the same canonical pieces: its Leaderboards twin is the measured R9
+   overview, Hub alternates a Lead-headed complete ranking group with complete rival
+   groups, and Rivals reuses the measured Above/Below group specimen. Hub centres a
+   group at most 472 pt wide; Leaderboards fills the published stage. Fold or rotation refits whole rows without
    replaying an entrance or introducing a second card style.
 7. Player History Score History stacks whole canonical rows inside the safe width
    beside the physical rail. Both folded-landscape rail edges use the split only

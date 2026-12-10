@@ -745,4 +745,69 @@ struct FirstRunSuggestionsUIKitDemoTests {
         #expect(track.transform.ty < -1)
     }
 }
+
+@MainActor
+@Suite("UIKit first-run narration layout")
+struct FirstRunNarrationLayoutUITests {
+    private func descendants(in view: UIView) -> [UIView] {
+        [view] + view.subviews.flatMap { descendants(in: $0) }
+    }
+
+    @Test("Narration relayout keeps Compete and a non-Compete slide inside its clip")
+    func transformedTextKeepsRestingFrames() throws {
+        let cases: [(FirstRunPageKey, FirstRunSlide)] = [
+            (.songs, try #require(
+                FirstRunCatalog.slides(for: .songs).first {
+                    $0.id == "songs-song-list"
+                }
+            )),
+            (.compete, try #require(
+                FirstRunCatalog.slides(for: .compete).first {
+                    $0.id == "compete-hub"
+                }
+            )),
+        ]
+        let plan = FirstRunModalLayout.solve(.init(
+            width: 520, height: 500,
+            stackedNarrationHeight: 100, splitNarrationHeight: 100,
+            minimumNarrationLineHeight: 30, minimumDemoHeight: 180,
+            preferredDemoHeight: 300, stackedFooterHeight: 88
+        ))
+
+        for (page, definition) in cases {
+            let slide = UKFirstRunSlideView(
+                page: page, slide: definition,
+                session: FestivalSession(factory: {
+                    throw FestivalAPIError.invalidResource
+                }),
+                scoreHistoryEntries: [],
+                preview: nil, layout: { .standardPhone }
+            )
+            slide.frame = CGRect(x: 0, y: 0, width: 520, height: 500)
+            slide.apply(plan)
+            let title = try #require(descendants(in: slide).compactMap {
+                $0 as? UILabel
+            }.first { $0.text == definition.title })
+            let description = try #require(descendants(in: slide).compactMap {
+                $0 as? UILabel
+            }.first { $0.text == definition.description })
+            let narration = try #require(descendants(in: slide).first {
+                $0 is UKScrollView
+                    && $0.accessibilityIdentifier == "fst.first-run.narration"
+            })
+
+            title.transform = CGAffineTransform(translationX: 0, y: 12)
+            description.transform = CGAffineTransform(translationX: 0, y: 12)
+            slide.apply(plan)
+            title.transform = .identity
+            description.transform = .identity
+
+            for label in [title, description] {
+                let frame = label.convert(label.bounds, to: narration)
+                #expect(frame.minY >= -0.5)
+                #expect(frame.maxY <= narration.bounds.maxY + 0.5)
+            }
+        }
+    }
+}
 #endif
