@@ -18,7 +18,7 @@
    the flyout/lesson becomes scrollable only after the modal fallback requires it, and
    Back/Close/dots/Next remain pinned outside that scroll.
 5. Leaderboards uses the same measured rows as iPhone: the overview and Compete twin fit
-   complete native rows, Your Rank keeps #42 in the player-centred window and the
+   a Lead heading plus complete native rows at full stage width, Your Rank keeps #42 in the player-centred window and the
    experimental-rank lesson remains locally interactive with 44 pt radio targets.
 6. HIG [Layout](https://developer.apple.com/design/human-interface-guidelines/layout) and
    [Typography](https://developer.apple.com/design/human-interface-guidelines/typography)

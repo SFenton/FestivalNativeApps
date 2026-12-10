@@ -99,8 +99,9 @@
   [HIG Motion](https://developer.apple.com/design/human-interface-guidelines/motion)).
 - Global Rankings and Compete's Leaderboards slide share one measured Lead header and
   R9 grouped card of the production `UKRankingRowView`, with the songs slot omitted
-  and no View All action. Whole rows are fitted at 1× from the published stage; below
-  the minimum headed sample the header disappears before the modal fallback takes over.
+  and no View All action. Whole rows are fitted at 1× from the published stage. The
+  Lead header and first row are one minimum sample; if that sample does not fit, the
+  modal's accessible body overflow takes over rather than showing a row-only card.
   Your Rank uses the same rows around #42, with the player's full purple band, the
   bare in-card [View All surface](../../patterns/view-all-cta.md), and the canonical
   outset `UKRowPulseBorderView` sharing one guide epoch. All decorative rows remain
@@ -123,7 +124,9 @@
   VoiceOver/Switch Control/Full Keyboard Access focused, or opaque. Re-entry resets to
   Adjusted. There is no card, ring-dot fork, row hint, scale or crop. Compete Hub
   alternates complete ranking and canonical Above/Below groups on the fixed five-second
-  clock; Compete Leaderboards reuses Global Rankings' measured R9 specimen. Compete
+  clock, with the canonical Lead instrument header above the ranking phase; the
+  complete phase is capped at 472 pt and centred inside a wider stage. Compete
+  Leaderboards reuses Global Rankings' measured R9 specimen at full stage width. Compete
   Rivals and Your Rivals reuse the canonical `UKRivalRowView` group: the largest complete
   split fits first, then a labelled one-row compact sample, then modal overflow.
   Per-Instrument Rivals uses the same row group for complete instrument sections.

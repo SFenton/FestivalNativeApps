@@ -45,6 +45,7 @@ final class UKFirstRunRankingsPreview: UIView, UKFirstRunDemoHosting {
         isUserInteractionEnabled = false
         accessibilityElementsHidden = true
         translatesAutoresizingMaskIntoConstraints = true
+        card.translatesAutoresizingMaskIntoConstraints = true
 
         switch kind {
         case .history:
@@ -85,6 +86,7 @@ final class UKFirstRunRankingsPreview: UIView, UKFirstRunDemoHosting {
                     "fst.first-run.demo.leaderboards-your-rank.row.\(entry.rank)"
             }
         }
+        header?.translatesAutoresizingMaskIntoConstraints = true
         card.setRows(rows)
         card.setAction(action)
         if let header { addSubview(header) }
@@ -142,8 +144,6 @@ final class UKFirstRunRankingsPreview: UIView, UKFirstRunDemoHosting {
         let rowHeight = measuredRowHeights(width: width).first ?? 48
         if kind == .yourRank {
             minimumHeight = rowHeight + measuredActionBlock(width: width)
-        } else if UKFont.isAccessibilitySize(traitCollection) {
-            minimumHeight = rowHeight
         } else {
             minimumHeight = measuredHeaderHeight(width: width)
                 + UKInstrumentSectionHeaderView.spacingToCard + rowHeight

@@ -54,7 +54,7 @@ public enum FirstRunRankingsFit {
         }
     }
 
-    /// Solves the largest complete heading-and-row group, then the whole-row fallback.
+    /// Solves the largest complete heading-and-row group.
     ///
     /// - Parameters:
     ///   - availableHeight: Published stage height.
@@ -63,7 +63,7 @@ public enum FirstRunRankingsFit {
     ///   - rowHeights: Measured ranking-row heights in source order.
     ///   - separatorHeight: Height of each hairline between grouped rows.
     ///   - displayScale: Display scale used for deterministic pixel rounding.
-    /// - Returns: A whole fit, or a zero-row result for modal body overflow.
+    /// - Returns: A headed whole fit, or a zero-row result for modal body overflow.
     public static func solve(
         availableHeight: Double,
         headerHeight: Double,
@@ -90,11 +90,7 @@ public enum FirstRunRankingsFit {
             return Result(showsHeader: true, rowCount: count, requiredHeight: required)
         }
 
-        let compact = rows[0]
-        if compact <= capacity + 0.000_1 {
-            return Result(showsHeader: false, rowCount: 1, requiredHeight: compact)
-        }
-        return Result(showsHeader: false, rowCount: 0, requiredHeight: compact)
+        return Result(showsHeader: false, rowCount: 0, requiredHeight: 0)
     }
 }
 

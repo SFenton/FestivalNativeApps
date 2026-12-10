@@ -41,6 +41,8 @@ public enum FirstRunCompeteHubFit {
     ///   - fitHeight: Stage height after reserving motion travel.
     ///   - rankingRowHeights: Top-ranking rows in source order.
     ///   - playerRowHeight: Measured height of the final "You" row.
+    ///   - rankingHeaderHeight: Measured Lead header height.
+    ///   - rankingHeaderGap: Gap from the Lead header to its grouped card.
     ///   - rivalRowHeight: Tallest canonical padded rival row.
     ///   - headingHeight: Tallest canonical group heading.
     ///   - hairline: In-card separator height.
@@ -52,6 +54,8 @@ public enum FirstRunCompeteHubFit {
         fitHeight: Double,
         rankingRowHeights: [Double],
         playerRowHeight: Double,
+        rankingHeaderHeight: Double = 0,
+        rankingHeaderGap: Double = 8,
         rivalRowHeight: Double,
         headingHeight: Double,
         hairline: Double = 1,
@@ -62,6 +66,8 @@ public enum FirstRunCompeteHubFit {
         let capacity = max(0, fitHeight)
         guard capacity > 0, playerRowHeight.isFinite, playerRowHeight > 0,
               rivalRowHeight.isFinite, rivalRowHeight > 0,
+              rankingHeaderHeight.isFinite, rankingHeaderHeight >= 0,
+              rankingHeaderGap.isFinite, rankingHeaderGap >= 0,
               headingHeight.isFinite, headingHeight > 0,
               hairline.isFinite, hairline >= 0,
               headingGap.isFinite, headingGap >= 0,
@@ -71,10 +77,13 @@ public enum FirstRunCompeteHubFit {
         }
 
         let ranking = rankingRowHeights.filter { $0.isFinite && $0 > 0 }
+        let rankingFixed = rankingHeaderHeight > 0
+            ? rankingHeaderHeight + rankingHeaderGap
+            : 0
         var rankingRows: Int?
         var rankingHeight = 0.0
         for count in stride(from: min(8, ranking.count), through: 0, by: -1) {
-            let height = ranking.prefix(count).reduce(0, +)
+            let height = rankingFixed + ranking.prefix(count).reduce(0, +)
                 + playerRowHeight + Double(count) * hairline
             if height <= capacity + 0.000_1 {
                 rankingRows = count

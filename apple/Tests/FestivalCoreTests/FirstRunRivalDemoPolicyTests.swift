@@ -51,6 +51,25 @@ struct FirstRunCompeteHubFitTests {
         #expect(tall.rankingRows == 0)
         #expect(tall.rivals == nil)
     }
+
+    @Test("The Compete hub never drops its Lead heading from the ranking sample")
+    func rankingSampleRequiresLeadHeader() {
+        let minimum = 38.0 + 8.0 + 48.0
+        let solve: (Double) -> FirstRunCompeteHubFit.Solution = { height in
+            FirstRunCompeteHubFit.solve(
+                fitHeight: height,
+                rankingRowHeights: [48],
+                playerRowHeight: 48,
+                rankingHeaderHeight: 38,
+                rivalRowHeight: 57,
+                headingHeight: 22
+            )
+        }
+        #expect(solve(minimum - 0.01).rankingRows == nil)
+        #expect(solve(minimum).rankingRows == 0)
+        #expect(solve(minimum).rankingHeight == minimum)
+        #expect(solve(minimum + 49).rankingRows == 1)
+    }
 }
 
 @Suite("First-run Rivals measured fit")

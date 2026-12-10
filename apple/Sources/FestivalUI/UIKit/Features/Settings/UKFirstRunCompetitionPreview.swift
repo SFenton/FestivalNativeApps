@@ -11,11 +11,22 @@ final class UKFirstRunCompetitionPreview:
     private struct Measurements {
         let rankingRows: [CGFloat]
         let playerRow: CGFloat
+        let rankingHeader: CGFloat
         let rivalRow: CGFloat
-        let heading: CGFloat
+        let rivalHeading: CGFloat
+    }
+
+    private struct MeasurementKey: Hashable {
+        let width: Int
+        let category: String
     }
 
     private static let identifier = "fst.first-run.demo.compete-hub"
+    private let rankingPhase = UIView()
+    private let rankingHeader = UKInstrumentSectionHeaderView(
+        title: Instrument.lead.label, instrument: .lead, variant: .leaderboard
+    )
+    private let measurementHost = UIView()
     private let leaderboard = UKGroupSectionView(
         rows: .flush(separatorInset: UKLeaderboardMetrics.horizontalPadding)
     )
@@ -25,6 +36,8 @@ final class UKFirstRunCompetitionPreview:
         rankingRows: 0, rivals: nil, rankingHeight: 0, rivalsHeight: 0
     )
     private var showsRivals = false
+    private var measurementCache: [MeasurementKey: Measurements] = [:]
+    private var metricsCache: [MeasurementKey: FirstRunDemoMetrics] = [:]
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -32,10 +45,19 @@ final class UKFirstRunCompetitionPreview:
         isUserInteractionEnabled = false
         accessibilityElementsHidden = true
         accessibilityIdentifier = Self.identifier
-        leaderboard.accessibilityIdentifier = "\(Self.identifier).leaderboard"
+        rankingPhase.accessibilityIdentifier = "\(Self.identifier).leaderboard"
+        rankingHeader.accessibilityIdentifier = "\(Self.identifier).leaderboard.header"
+        leaderboard.accessibilityIdentifier = "\(Self.identifier).leaderboard.card"
         rivals.accessibilityIdentifier = "\(Self.identifier).rivals"
-        addSubview(leaderboard)
+        rankingHeader.translatesAutoresizingMaskIntoConstraints = true
+        leaderboard.translatesAutoresizingMaskIntoConstraints = true
+        measurementHost.isHidden = true
+        measurementHost.translatesAutoresizingMaskIntoConstraints = true
+        rankingPhase.addSubview(rankingHeader)
+        rankingPhase.addSubview(leaderboard)
+        addSubview(rankingPhase)
         addSubview(rivals)
+        addSubview(measurementHost)
         rebuildLeaderboard(count: 0)
         rebuildRivals(.init(above: 1, below: 1))
         commitPhase(showsRivals: false)
@@ -55,25 +77,33 @@ final class UKFirstRunCompetitionPreview:
 
     var firstRunDemoMetrics: FirstRunDemoMetrics {
         let width: CGFloat = 240
+        let key = measurementKey(for: width)
+        if let cached = metricsCache[key] { return cached }
         let measurements = measure(at: width)
         let twoRankings = measurements.rankingRows.prefix(2).reduce(0, +)
-            + measurements.playerRow + 2 * FestivalLeadingHairline.height
+            + measurements.playerRow + measurements.rankingHeader
+            + UKInstrumentSectionHeaderView.spacingToCard
+            + 2 * FestivalLeadingHairline.height
         let fourRankings = measurements.rankingRows.prefix(4).reduce(0, +)
-            + measurements.playerRow + 4 * FestivalLeadingHairline.height
+            + measurements.playerRow + measurements.rankingHeader
+            + UKInstrumentSectionHeaderView.spacingToCard
+            + 4 * FestivalLeadingHairline.height
         let oneAndOne = 2 * (
-            measurements.heading + UKGroupSectionView.paddedRowInset / 2
+            measurements.rivalHeading + UKGroupSectionView.paddedRowInset / 2
                 + measurements.rivalRow
         ) + 12
         let twoAndOne = 2 * (
-            measurements.heading + UKGroupSectionView.paddedRowInset / 2
+            measurements.rivalHeading + UKGroupSectionView.paddedRowInset / 2
         ) + 3 * measurements.rivalRow
             + FestivalLeadingHairline.height + 12
-        return FirstRunDemoMetrics(
+        let metrics = FirstRunDemoMetrics(
             minimumHeight: ceil(max(180, max(twoRankings, oneAndOne) + 12)),
             minimumWidth: 240,
             preferredHeight: ceil(max(fourRankings, twoAndOne) + 12),
             fit: .reflow
         )
+        cache(metrics, for: key)
+        return metrics
     }
 
     func firstRunDemoAvailableSizeDidChange(_ stage: FirstRunStage) {
@@ -98,7 +128,7 @@ final class UKFirstRunCompetitionPreview:
     }
 
     override var firstRunAnimatedViews: [UIView] {
-        [leaderboard, rivals] + rivalGroups.flatMap {
+        [rankingPhase, rivals] + rivalGroups.flatMap {
             [$0.section, $0.section.cardView] + $0.slots
         }
     }
@@ -109,8 +139,8 @@ final class UKFirstRunCompetitionPreview:
 
     override func firstRunPerformSwap() async {
         guard firstRunHasAutomaticWork else { return }
-        let outgoing = showsRivals ? rivals : leaderboard
-        let incoming = showsRivals ? leaderboard : rivals
+        let outgoing = showsRivals ? rivals : rankingPhase
+        let incoming = showsRivals ? rankingPhase : rivals
         let outgoingDrop = min(
             6, max(0, bounds.maxY - outgoing.convert(outgoing.bounds, to: self).maxY)
         )
@@ -138,13 +168,23 @@ final class UKFirstRunCompetitionPreview:
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        let width = bounds.width
+        let width = min(472, bounds.width)
         guard width > 0 else { return }
-        let rankingHeight = ceil(leaderboard.fittedHeight(at: width))
-        leaderboard.frame = CGRect(
-            x: 0, y: max(0, (bounds.height - rankingHeight) / 2),
+        let x = (bounds.width - width) / 2
+        let headerHeight = ceil(UKSelfSizing.fittingHeight(of: rankingHeader, width: width))
+        let cardHeight = ceil(leaderboard.fittedHeight(at: width))
+        let rankingHeight = headerHeight
+            + UKInstrumentSectionHeaderView.spacingToCard + cardHeight
+        rankingPhase.frame = CGRect(
+            x: x, y: max(0, (bounds.height - rankingHeight) / 2),
             width: width, height: rankingHeight
         )
+        rankingHeader.frame = CGRect(x: 0, y: 0, width: width, height: headerHeight)
+        leaderboard.frame = CGRect(
+            x: 0, y: headerHeight + UKInstrumentSectionHeaderView.spacingToCard,
+            width: width, height: cardHeight
+        )
+        rankingHeader.layoutIfNeeded()
         leaderboard.layoutIfNeeded()
 
         let heights = rivalGroups.map { ceil($0.section.fittedHeight(at: width)) }
@@ -152,7 +192,7 @@ final class UKFirstRunCompetitionPreview:
             + 12 * CGFloat(max(0, rivalGroups.count - 1))
         let rivalY = max(0, (bounds.height - rivalHeight) / 2)
         rivals.frame = CGRect(
-            x: 0, y: rivalY, width: width, height: rivalHeight
+            x: x, y: rivalY, width: width, height: rivalHeight
         )
         var y: CGFloat = 0
         for (group, height) in zip(rivalGroups, heights) {
@@ -165,13 +205,16 @@ final class UKFirstRunCompetitionPreview:
 
     private func refit(geometryChanged: Bool) {
         guard stage.size.width > 0, stage.size.height > 0 else { return }
-        let measurements = measure(at: stage.size.width)
+        let width = min(472, stage.size.width)
+        let measurements = measure(at: width)
         let next = FirstRunCompeteHubFit.solve(
             fitHeight: Double(max(0, stage.size.height - 12)),
             rankingRowHeights: measurements.rankingRows.map(Double.init),
             playerRowHeight: Double(measurements.playerRow),
+            rankingHeaderHeight: Double(measurements.rankingHeader),
+            rankingHeaderGap: Double(UKInstrumentSectionHeaderView.spacingToCard),
             rivalRowHeight: Double(measurements.rivalRow),
-            headingHeight: Double(measurements.heading)
+            headingHeight: Double(measurements.rivalHeading)
         )
         let changed = next.rankingRows != solution.rankingRows
             || next.rivals != solution.rivals
@@ -194,6 +237,8 @@ final class UKFirstRunCompetitionPreview:
     }
 
     private func measure(at width: CGFloat) -> Measurements {
+        let key = measurementKey(for: width)
+        if let cached = measurementCache[key] { return cached }
         let entries = FirstRunDemoPool.rankings
             .map { entry -> CGFloat in
                 let row = UKFirstRunRankingsPreview.rankingRows(
@@ -204,6 +249,9 @@ final class UKFirstRunCompetitionPreview:
         let player = UKFirstRunRankingsPreview.rankingRows(
             [FirstRunDemoPool.rankingNeighborhood[3]], showsSongsColumn: false
         )[0]
+        let rankingHeader = UKInstrumentSectionHeaderView(
+            title: Instrument.lead.label, instrument: .lead, variant: .leaderboard
+        )
         let rivals = FirstRunDemoPool.rivalsAbove + FirstRunDemoPool.rivalsBelow
         let rivalHeight = rivals.map { entry -> CGFloat in
             let row = UKRivalRowView(
@@ -221,19 +269,45 @@ final class UKFirstRunCompetitionPreview:
             UKSectionHeaderView("Above You"),
             UKSectionHeaderView("Below You"),
         ].map { settledHeight(of: $0, width: max(1, width - 8)) }.max() ?? 21
-        return .init(
+        let result = Measurements(
             rankingRows: entries,
             playerRow: settledHeight(of: player, width: width),
+            rankingHeader: settledHeight(of: rankingHeader, width: width),
             rivalRow: rivalHeight,
-            heading: heading
+            rivalHeading: heading
+        )
+        if measurementCache.count >= 8 { measurementCache.removeAll(keepingCapacity: true) }
+        measurementCache[key] = result
+        return result
+    }
+
+    private func measurementKey(for width: CGFloat) -> MeasurementKey {
+        let scale = window?.screen.scale ?? UIScreen.main.scale
+        return MeasurementKey(
+            width: Int((width * scale).rounded()),
+            category: traitCollection.preferredContentSizeCategory.rawValue
         )
     }
 
+    private func cache(_ metrics: FirstRunDemoMetrics, for key: MeasurementKey) {
+        if metricsCache.count >= 8 { metricsCache.removeAll(keepingCapacity: true) }
+        metricsCache[key] = metrics
+    }
+
     private func settledHeight(of view: UIView, width: CGFloat) -> CGFloat {
+        view.traitOverrides.preferredContentSizeCategory =
+            traitCollection.preferredContentSizeCategory
+        let translatedForMeasurement = view.translatesAutoresizingMaskIntoConstraints
+        view.translatesAutoresizingMaskIntoConstraints = true
+        measurementHost.addSubview(view)
         view.frame = CGRect(x: 0, y: 0, width: width, height: 1)
+        view.updateTraitsIfNeeded()
         view.setNeedsLayout()
         view.layoutIfNeeded()
-        return UKSelfSizing.fittingHeight(of: view, width: width)
+        let height = UKSelfSizing.fittingHeight(of: view, width: width)
+        view.removeFromSuperview()
+        view.translatesAutoresizingMaskIntoConstraints = translatedForMeasurement
+        return height
     }
 
     private func rebuildLeaderboard(count: Int) {
@@ -292,11 +366,11 @@ final class UKFirstRunCompetitionPreview:
 
     private func commitPhase(showsRivals: Bool) {
         self.showsRivals = showsRivals
-        leaderboard.isHidden = showsRivals
+        rankingPhase.isHidden = showsRivals
         rivals.isHidden = !showsRivals
-        leaderboard.alpha = 1
+        rankingPhase.alpha = 1
         rivals.alpha = 1
-        leaderboard.transform = .identity
+        rankingPhase.transform = .identity
         rivals.transform = .identity
         updateSnapshot()
     }

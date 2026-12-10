@@ -4,17 +4,17 @@ import Testing
 
 @Suite("FirstRunRankingsFit")
 struct FirstRunRankingsFitTests {
-    @Test("Overview uses measured whole rows, then the compact sample")
+    @Test("Overview keeps the heading with every complete sample")
     func overviewFit() {
         let full = FirstRunRankingsFit.solve(
             availableHeight: 288, headerHeight: 38, rowHeights: Array(repeating: 48, count: 8)
         )
         #expect(full == .init(showsHeader: true, rowCount: 5, requiredHeight: 288))
 
-        let compact = FirstRunRankingsFit.solve(
+        let incomplete = FirstRunRankingsFit.solve(
             availableHeight: 48, headerHeight: 38, rowHeights: [48]
         )
-        #expect(compact == .init(showsHeader: false, rowCount: 1, requiredHeight: 48))
+        #expect(incomplete == .init(showsHeader: false, rowCount: 0, requiredHeight: 0))
         #expect(FirstRunRankingsFit.solve(
             availableHeight: 47, headerHeight: 38, rowHeights: [48]
         ).rowCount == 0)
@@ -29,7 +29,8 @@ struct FirstRunRankingsFitTests {
             availableHeight: 92.99, headerHeight: 38.01, rowHeights: [48.01], displayScale: 2
         )
         #expect(!compact.showsHeader)
-        #expect(compact.rowCount == 1)
+        #expect(compact.rowCount == 0)
+        #expect(compact.requiredHeight == 0)
         #expect(FirstRunRankingsFit.solve(
             availableHeight: 47.99, headerHeight: 38.01, rowHeights: [48.01], displayScale: 2
         ).rowCount == 0)

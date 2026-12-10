@@ -148,9 +148,15 @@ struct FirstRunCompeteDemosUITests {
             .init(size: demo.bounds.size, isSplit: false, reduceMotion: true)
         )
         demo.layoutIfNeeded()
-        _ = try identified("fst.first-run.demo.compete-leaderboards.header", in: demo)
-        _ = try identified("fst.first-run.demo.compete-leaderboards.card", in: demo)
+        let header = try identified(
+            "fst.first-run.demo.compete-leaderboards.header", in: demo
+        )
+        let card = try identified(
+            "fst.first-run.demo.compete-leaderboards.card", in: demo
+        )
         _ = try identified("fst.first-run.demo.compete-leaderboards.row.1", in: demo)
+        #expect(abs(header.convert(header.bounds, to: demo).width - demo.bounds.width) <= 0.5)
+        #expect(abs(card.convert(card.bounds, to: demo).width - demo.bounds.width) <= 0.5)
         #expect(demo.accessibilityElementsHidden)
         #expect(!demo.isUserInteractionEnabled)
         #expect(descendants(in: demo).allSatisfy {
@@ -170,6 +176,12 @@ struct FirstRunCompeteDemosUITests {
         let board = try identified(
             "fst.first-run.demo.compete-hub.leaderboard", in: demo
         )
+        let header = try identified(
+            "fst.first-run.demo.compete-hub.leaderboard.header", in: demo
+        )
+        let card = try identified(
+            "fst.first-run.demo.compete-hub.leaderboard.card", in: demo
+        )
         let above = try identified(
             "fst.first-run.demo.compete-hub.rivals.above.card", in: demo
         )
@@ -181,12 +193,67 @@ struct FirstRunCompeteDemosUITests {
         let labels = descendants(in: above).compactMap { ($0 as? UILabel)?.text }
         #expect(labels.contains("66 ahead"))
         #expect(labels.contains("82 behind"))
-        for view in [board, above, below] {
+        for view in [board, header, card, above, below] {
             let frame = view.convert(view.bounds, to: demo)
             #expect(frame.minY >= -0.5 && frame.maxY <= demo.bounds.maxY + 0.5)
         }
+        #expect(abs(board.convert(board.bounds, to: demo).width - 472) <= 0.5)
+        #expect(abs(board.convert(board.bounds, to: demo).midX - demo.bounds.midX) <= 0.5)
+        #expect(!header.isHidden)
         #expect(demo.firstRunDemoMetrics.fit == .reflow)
         #expect(demo.accessibilityElementsHidden)
+    }
+
+    @Test("Compete ranking samples stay whole at AX5 and retain Lead")
+    func competeRankingSamplesFitAtAX5() throws {
+        let demos: [() throws -> UIView] = [
+            { UKFirstRunCompetitionPreview(frame: .zero) },
+            {
+                try #require(
+                    UKFirstRunRankingsPreview(slideID: "compete-leaderboards")
+                )
+            },
+        ]
+        for makeDemo in demos {
+            let host = UIViewController()
+            host.traitOverrides.preferredContentSizeCategory =
+                .accessibilityExtraExtraExtraLarge
+            let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 294, height: 360))
+            window.rootViewController = host
+            let demo = try makeDemo()
+            host.view.addSubview(demo)
+            window.makeKeyAndVisible()
+            defer { window.isHidden = true }
+            demo.frame = CGRect(x: 0, y: 0, width: 294, height: 360)
+            host.updateTraitsIfNeeded()
+            let hosting = try #require(demo as? any UKFirstRunDemoHosting)
+            hosting.firstRunDemoAvailableSizeDidChange(
+                .init(size: demo.bounds.size, isSplit: true, reduceMotion: true)
+            )
+            demo.layoutIfNeeded()
+
+            let prefix = demo is UKFirstRunCompetitionPreview
+                ? "fst.first-run.demo.compete-hub.leaderboard"
+                : "fst.first-run.demo.compete-leaderboards"
+            let header = try identified("\(prefix).header", in: demo)
+            let card = try identified("\(prefix).card", in: demo)
+            let rowID = demo is UKFirstRunCompetitionPreview
+                ? "fst.first-run.demo.compete-hub.leaderboard.you"
+                : "\(prefix).row.1"
+            let row = try identified(rowID, in: demo)
+            #expect(!header.isHidden && !card.isHidden && !row.isHidden)
+            for view in [header, card, row] {
+                let frame = view.convert(view.bounds, to: demo)
+                #expect(demo.bounds.insetBy(dx: -0.5, dy: -0.5).contains(frame))
+            }
+            let ranking = try #require(
+                descendants(in: row).compactMap { $0 as? UKRankingRowView }.first
+            )
+            let value = ranking.debugRatingLabel.convert(
+                ranking.debugRatingLabel.bounds, to: demo
+            )
+            #expect(demo.bounds.insetBy(dx: -0.5, dy: -0.5).contains(value))
+        }
     }
 
     @Test("Compete hub preserves its committed phase through same-count reflow")
