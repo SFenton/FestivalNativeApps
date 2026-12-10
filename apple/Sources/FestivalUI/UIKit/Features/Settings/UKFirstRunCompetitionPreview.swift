@@ -3,20 +3,18 @@ import FestivalCore
 import FestivalDesign
 import UIKit
 
-/// Read-only Rank By, Compete Hub and Rivals illustrations over the shared sample data.
+/// Read-only Compete Hub and Rivals illustrations over the shared sample data.
 @MainActor
 final class UKFirstRunCompetitionPreview: UIView {
     private enum Mode {
-        case metrics, hub, groups(Int), instruments
+        case hub, groups(Int), instruments
     }
 
     private let mode: Mode
     private let stack = UIStackView()
-    private var metricTop: NSLayoutConstraint?
     private var above: FirstRunWindowRotation<FirstRunDemoPool.RivalEntry>
     private var below: FirstRunWindowRotation<FirstRunDemoPool.RivalEntry>
     private var rivalSlots: [UIView] = []
-    private var metricIcons: [UIImageView] = []
     private var positions = Array(repeating: 0, count: 6)
     private var previousSlots: Set<Int> = []
     private var tick = 0
@@ -33,7 +31,6 @@ final class UKFirstRunCompetitionPreview: UIView {
     /// - Parameter slideID: The registered lesson ID, or an unrelated lesson to skip.
     init?(slideID: String) {
         switch slideID {
-        case "leaderboards-experimental-metrics": mode = .metrics
         case "compete-hub": mode = .hub
         case "compete-rivals": mode = .groups(2)
         case "rivals-overview": mode = .groups(3)
@@ -53,14 +50,12 @@ final class UKFirstRunCompetitionPreview: UIView {
         addSubview(stack)
         let center = stack.centerYAnchor.constraint(equalTo: centerYAnchor)
         center.priority = .defaultLow
-        let top = stack.topAnchor.constraint(greaterThanOrEqualTo: topAnchor)
         NSLayoutConstraint.activate([
             stack.leadingAnchor.constraint(equalTo: leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: trailingAnchor), center,
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor),
+            stack.topAnchor.constraint(greaterThanOrEqualTo: topAnchor), center,
         ])
-        if case .metrics = mode { metricTop = top } else { top.isActive = true }
         switch mode {
-        case .metrics: makeMetrics()
         case .hub: renderHub()
         case .groups: makeGroups(stagger: true)
         case .instruments: makeInstruments()
@@ -96,49 +91,6 @@ final class UKFirstRunCompetitionPreview: UIView {
     func setActive(_ active: Bool) {
         self.active = active
         refreshPlayback()
-    }
-
-    /// Keep Rank By's first choice visible in compact and accessibility-size previews.
-    ///
-    /// - Parameter compact: Whether the slide uses its short, scrolling layout.
-    func setCompact(_ compact: Bool) {
-        if let metricTop, metricTop.isActive != compact { metricTop.isActive = compact }
-    }
-
-    private func makeMetrics() {
-        let metrics = FirstRunLeaderboardsExperimentalMetricsDemo.metrics
-        let choices = UIStackView(arrangedSubviews: [UKLabel("Rank By", style: .caption1, weight: .semibold)])
-        choices.axis = .vertical
-        choices.spacing = 10
-        for (title, description) in metrics {
-            let icon = UIImageView()
-            icon.preferredSymbolConfiguration = .init(font: UKFont.font(.body))
-            icon.setContentHuggingPriority(.required, for: .horizontal)
-            metricIcons.append(icon)
-            let column = UIStackView(arrangedSubviews: [
-                UKLabel(title, style: .body),
-                UKLabel(description, style: .caption2, color: BrandUIColors.textMuted),
-            ])
-            column.axis = .vertical
-            column.spacing = 1
-            let row = UIStackView(arrangedSubviews: [icon, column])
-            row.alignment = .center
-            row.spacing = 8
-            choices.addArrangedSubview(row)
-        }
-        let card = UKCardView(cornerRadius: 16)
-        let inset = UIEdgeInsets(top: 14, left: 14, bottom: 14, right: 14)
-        card.contentView.ukPin(choices, insets: inset)
-        stack.addArrangedSubview(card)
-        updateMetric()
-    }
-
-    private func updateMetric() {
-        for (index, icon) in metricIcons.enumerated() {
-            let selected = index == tick % metricIcons.count
-            icon.image = UIImage(systemName: selected ? "largecircle.fill.circle" : "circle")
-            icon.tintColor = selected ? BrandUIColors.accentBlue : BrandUIColors.textMuted
-        }
     }
 
     private func renderHub() {
@@ -232,9 +184,6 @@ final class UKFirstRunCompetitionPreview: UIView {
 
     private func advance() async {
         switch mode {
-        case .metrics:
-            tick += 1
-            updateMetric()
         case .hub:
             await swap([stack], drop: 6) {
                 tick += 1

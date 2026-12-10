@@ -97,30 +97,40 @@
   off-slide and under Reduce Motion. These examples add no stops or sample data to
   the narration ([HIG VoiceOver](https://developer.apple.com/design/human-interface-guidelines/voiceover),
   [HIG Motion](https://developer.apple.com/design/human-interface-guidelines/motion)).
-- Global Rankings and Compete's Leaderboards slide share one illustrative Lead card;
-  Your Rank uses the same native [ranking rows](../../patterns/leaderboard-row.md)
-  with the sample player's purple band. All three use the grouped
-  [View All surface](../../patterns/view-all-cta.md), the 80 ms ranking cascade,
-  and the shared pulse, which stays still under Reduce Motion or when the slide
-  or scene is inactive. The rows and View All are decorative, not live scores or
-  actions; the slide has one narration before the pager.
+- Global Rankings and Compete's Leaderboards slide share one measured Lead header and
+  R9 grouped card of the production `UKRankingRowView`, with the songs slot omitted
+  and no View All action. Whole rows are fitted at 1× from the published stage; below
+  the minimum headed sample the header disappears before the modal fallback takes over.
+  Your Rank uses the same rows around #42, with the player's full purple band, the
+  bare in-card [View All surface](../../patterns/view-all-cta.md), and the canonical
+  outset `UKRowPulseBorderView` sharing one guide epoch. All decorative rows remain
+  VoiceOver-hidden and inert; Global Rankings and Your Rank have one narration stop
+  before the pager. The 80 ms row cascade never replays on a resize or fold.
   [HIG Onboarding](https://developer.apple.com/design/human-interface-guidelines/onboarding)
   recommends focusing lessons on the actual experience;
   [HIG Motion](https://developer.apple.com/design/human-interface-guidelines/motion)
   calls for making motion optional.
 - The automatic Experimental Ranking Metrics lesson follows the same Settings gate as the
-  Rank By menu; Settings can still replay the full guide. It illustrates the four choices
-  without opening a menu or changing the selected metric. At standard heights, center the
-  illustration in the space left by narration, allowing the rim to crop instead of crowding
-  the pager. Short previews prioritize the first choices. Compete Hub alternates between
+  Rank By menu; Settings can still replay the full guide. It is one flat interactive
+  `UKSectionHeaderView` plus the production compact `UKRadioRow` list: tapping selects only
+  local demo state, never Settings or a production metric. The complete heading, hint and
+  four rows fit at Large; smaller stages keep a whole-row prefix, dropping the hint before
+  rows. On short standard-size layouts the shell gets a measured three-row minimum so it
+  never collapses the interactive lesson to a single choice; the live fit may then keep all
+  four rows without the hint and scroll the narration. AX keeps the one-row floor.
+  Selection advances every 5 s across only the visible rows, re-arms on a tap or
+  visible-count change, and holds at the current selection while inactive, pressed,
+  VoiceOver/Switch Control/Full Keyboard Access focused, or opaque. Re-entry resets to
+  Adjusted. There is no card, ring-dot fork, row hint, scale or crop. Compete Hub alternates between
   sample rankings and Above You/Below You cards. Compete Rivals and Your Rivals alternate the group that changes;
   Per-Instrument Rivals changes two rows without replacing their headers. These previews
   use the shared ranking and rival rows, five-second swap clock and 80 ms entrance steps
   where applicable. Head-to-Head uses sample rank pairs and three bounded catalogue
   songs, redacts missing titles, and restaggers rows as its example category changes.
   The compact preview clips rows after the category heading, not the heading itself.
-  These lessons do not query rivals or scores. Only narration and pager controls are
-  interactive or spoken; Reduce Motion keeps each sample still
+  These lessons do not query rivals or scores. Decorative leaderboard samples stay
+  VoiceOver-hidden; Rank By exposes its heading, hint and visible rows before the pager.
+  Reduce Motion keeps each sample still
   ([HIG Onboarding](https://developer.apple.com/design/human-interface-guidelines/onboarding),
   [HIG Motion](https://developer.apple.com/design/human-interface-guidelines/motion),
   [HIG VoiceOver](https://developer.apple.com/design/human-interface-guidelines/voiceover)).
@@ -420,9 +430,12 @@ unnecessary. The source files are `apple-hig/references/hig/designing-for-iphone
   - rotating demos never tick: they rest on their first state with no fade or transition.
   - Every First Run motion reads the one `@FirstRunReduceMotion` value (system or app).
     Never read `accessibilityReduceMotion` alone in `FirstRun/`.
-- **Pulses** reuse the Item Shop row pulse (`ShopPulseLayer`, `ShopRowPulseBorder`; see
-  [Apple architecture](../../platforms/apple/architecture.md)). Accent blue marks a CTA. Song rows and the
-  Song Details action pulse in their own Item Shop tone.
+- **Pulses** reuse the Item Shop row pulse (`ShopPulseLayer`, `ShopRowPulseBorder`;
+  `UKRowPulseBorderView`; see [Apple architecture](../../platforms/apple/architecture.md)).
+  Accent blue marks a CTA. Your Rank supplies the guide's 2 s ease-in-out keyframes,
+  0/.7/0 peak and one slide epoch to the canonical 2 pt/1 pt-outset border; a reflow,
+  fold or resume keeps that phase. Song rows and the Song Details action pulse in their
+  own Item Shop tone.
 - **Skip removed (agent decision, FRE modal 2026-12-09; the owner may override).**
   - Close is the only early dismissal. It follows the same `closed()` bookkeeping path as the
     old Skip, so only committed/displayed slides are recorded.
@@ -621,9 +634,9 @@ rotation on the web either.
 | `suggestions-global-filter` | `FirstRunSuggestionsGlobalFilterDemo` | The real `SuggestionsFilterSheet` in a sheet preview |
 | `suggestions-instrument-filter` | `FirstRunSuggestionsInstrumentFilterDemo` | The same sheet with its per-instrument sections |
 | `suggestions-infinite-scroll` | `FirstRunSuggestionsInfiniteScrollDemo` | The web's 6 category cards glide up at 30 pt/s and loop, with 36 pt edge fades only on edges hiding cards (`FirstRunAutoScroll`); still under Reduce Motion |
-| `leaderboards-overview` | `FirstRunLeaderboardsOverviewDemo` | Instrument header + top rankings |
-| `leaderboards-experimental-metrics` | `FirstRunLeaderboardsExperimentalMetricsDemo` | Metric radio list with hints |
-| `leaderboards-your-rank` | `FirstRunLeaderboardsYourRankDemo` | Rank neighborhood, player row highlighted, pulsing "View all rankings" |
+| `leaderboards-overview` | `UKFirstRunRankingsPreview` / `FirstRunLeaderboardsOverviewDemo` | Shared instrument header + measured grouped native rows, no CTA |
+| `leaderboards-experimental-metrics` | `UKFirstRunRankByPreview` / `FirstRunLeaderboardsExperimentalMetricsDemo` | Interactive production radio rows, local-only visible-row rotation, no card or row hints |
+| `leaderboards-your-rank` | `UKFirstRunRankingsPreview` / `FirstRunLeaderboardsYourRankDemo` | Measured rank window, player band, bare canonical CTA and guide-epoch pulse |
 | `compete-hub` | `FirstRunCompeteHubDemo` | Alternates compact rankings and rivals above/below, like the web |
 | `compete-leaderboards` | `FirstRunCompeteLeaderboardsDemo` | Reuses `FirstRunLeaderboardsOverviewDemo` |
 | `compete-rivals` | `FirstRunCompeteRivalsDemo` | Above/Below rival rows (2 each), rotating |

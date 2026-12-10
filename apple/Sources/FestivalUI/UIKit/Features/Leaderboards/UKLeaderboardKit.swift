@@ -426,6 +426,8 @@ final class UKRankingRowView: UIView {
         var bayesian: String?
         var emphasized = false
         var showsChevron = false
+        /// Whether the production songs column participates in either row arrangement.
+        var showsSongsColumn = true
         var columns: LeaderboardRowColumns?
         var identifier: String
         /// A link to a profile or band; false is a read-only row.
@@ -518,7 +520,8 @@ final class UKRankingRowView: UIView {
         #endif
         self.model = model
         let stacked = UKFont.isAccessibilitySize(traitCollection)
-        let hidesSongs = model.columns?.showsSongs == false && !stacked
+        let hidesSongs = !model.showsSongsColumn
+            || model.columns?.showsSongs == false && !stacked
         rankLabel.text = "#\(model.rank.formatted())"
         nameLabel.text = model.name
         nameLabel.font = UKFont.font(.body, weight: model.emphasized ? .bold : nil)
@@ -544,7 +547,7 @@ final class UKRankingRowView: UIView {
         accessibilityLabel = model.spokenOverride ?? [
             "#\(model.rank.formatted())", model.name, shownSongs, model.rating, model.bayesian,
         ].compactMap { $0 }.joined(separator: ", ")
-        accessibilityValue = hidesSongs ? model.spokenSongs : nil
+        accessibilityValue = model.showsSongsColumn && hidesSongs ? model.spokenSongs : nil
         accessibilityHint = model.hint
     }
 
@@ -560,9 +563,9 @@ final class UKRankingRowView: UIView {
     private func arrange(stacked: Bool, model: Model, hidesSongs: Bool) {
         let next = Arrangement(
             stacked: stacked,
-            hidesSongs: stacked ? false : hidesSongs,
-            showsChevron: stacked ? false : model.showsChevron,
-            reservesChevron: stacked ? false : !model.showsChevron && model.columns != nil
+            hidesSongs: hidesSongs,
+            showsChevron: model.showsSongsColumn && !stacked && model.showsChevron,
+            reservesChevron: model.showsSongsColumn && !stacked && !model.showsChevron && model.columns != nil
         )
         line.isHidden = stacked
         accessibilityLine.isHidden = !stacked
@@ -582,8 +585,10 @@ final class UKRankingRowView: UIView {
             head.axis = .horizontal
             head.alignment = .firstBaseline
             head.spacing = 8
-            valuesLine.addArrangedSubview(songsSlot)
-            valuesLine.addArrangedSubview(valuesGap)
+            if !hidesSongs {
+                valuesLine.addArrangedSubview(songsSlot)
+                valuesLine.addArrangedSubview(valuesGap)
+            }
             valuesLine.addArrangedSubview(ratingSlot)
             accessibilityLine.addArrangedSubview(head)
             accessibilityLine.addArrangedSubview(valuesLine)
@@ -667,6 +672,8 @@ final class UKRankingRowView: UIView {
     var debugRatingLabel: UILabel { ratingLabel }
     /// The songs label used to verify fixed-column trailing alignment.
     var debugSongsLabel: UILabel { songsLabel }
+    /// Whether the songs slot participates in the current one-line or stacked arrangement.
+    var debugSongsSlotIsMounted: Bool { songsSlot.superview != nil }
     /// The disclosure view, including an opacity-reserved slot.
     var debugChevron: UIImageView { chevron }
     #endif

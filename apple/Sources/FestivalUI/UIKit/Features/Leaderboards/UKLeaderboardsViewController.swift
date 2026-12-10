@@ -490,17 +490,7 @@ final class UKLeaderboardsViewController:
     }
 
     private func cardHeader(_ title: String, instrument: Instrument?) -> UIView {
-        let stack = UIStackView()
-        stack.axis = .horizontal
-        stack.spacing = 10
-        stack.alignment = .center
-        if let instrument { stack.addArrangedSubview(UKInstrumentIconView(instrument, size: UKFont.scaled(36, relativeTo: .title3), hidesFromAccessibility: true)) }
-        let label = UKLabel(title, style: .title3, weight: .bold).asHeader()
-        label.isAccessibilityElement = true
-        stack.addArrangedSubview(label)
-        stack.addArrangedSubview(UIView())
-        stack.heightAnchor.constraint(greaterThanOrEqualToConstant: 36).isActive = true
-        return ukPadded(stack, UIEdgeInsets(top: 0, left: 0, bottom: 2, right: 0))
+        UKInstrumentSectionHeaderView(title: title, instrument: instrument, variant: .leaderboard)
     }
 
     private func skeleton() -> [UIView] {
@@ -539,7 +529,7 @@ final class UKLeaderboardsViewController:
     ) -> UIView {
         let stack = UIStackView(arrangedSubviews: [header, section])
         stack.axis = .vertical
-        stack.spacing = 6
+        stack.spacing = UKInstrumentSectionHeaderView.spacingToCard
         stack.isAccessibilityElement = false
         stack.accessibilityContainerType = .semanticGroup
         stack.accessibilityIdentifier = containerIdentifier

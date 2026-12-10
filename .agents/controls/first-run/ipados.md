@@ -17,9 +17,15 @@
 4. Sort, Navigation and Filter remain interactive at Large and AX text. Their rows wrap,
    the flyout/lesson becomes scrollable only after the modal fallback requires it, and
    Back/Close/dots/Next remain pinned outside that scroll.
-5. HIG [Layout](https://developer.apple.com/design/human-interface-guidelines/layout) and
+5. Leaderboards uses the same measured rows as iPhone: the overview and Compete twin fit
+   complete native rows, Your Rank keeps #42 in the player-centred window and the
+   experimental-rank lesson remains locally interactive with 44 pt radio targets.
+6. HIG [Layout](https://developer.apple.com/design/human-interface-guidelines/layout) and
    [Typography](https://developer.apple.com/design/human-interface-guidelines/typography)
-   favor whole content and adaptable text over a cropped or shrunken miniature.
+   favor whole content and adaptable text over a cropped or shrunken miniature. HIG
+   [Accessibility](https://developer.apple.com/design/human-interface-guidelines/accessibility)
+   (**should**, 200% text and 44×44 pt iPad targets) applies to the radio lesson; HIG
+   Materials keeps the content-layer ranking card on standard material.
 
 ## Evidence
 
@@ -28,3 +34,5 @@
 - The shared iPhone/iPad UIKit unit suites pin local-only demo state, no service reads,
   measured metrics and test identifiers; the iOS-family accessibility journey checks the
   interactive control order and audit at the largest text.
+- Leaderboards fit/rotation core tests, `FirstRunUIKitDemoTests` and the interactive Rank
+  By AX5 journey pin whole-row fit, player visibility, no clipping and one selected row.

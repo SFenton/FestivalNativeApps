@@ -624,41 +624,95 @@ final class UKRivalSongRowView: UIControl {
 /// small size): a 36 pt icon beside a bold subheadline, or for a combo its icons in a row
 /// above the label.
 final class UKInstrumentSectionHeaderView: UIView {
+    /// Production density for the page/card chrome above a leaderboard.
+    enum Variant {
+        /// Compete and Rivals' compact card header.
+        case compact
+        /// Leaderboards' full card header, also used by its first-run lesson.
+        case leaderboard
+    }
+
+    /// Space from a leaderboard header to its grouped card.
+    static let spacingToCard: CGFloat = 6
+
     /// Creates a header.
     ///
     /// - Parameters:
     ///   - scope: The board: one instrument or a combo.
     ///   - title: Label override, defaulting to the scope's name.
-    init(scope: RankingScope, title: String? = nil) {
+    init(scope: RankingScope, title: String? = nil, variant: Variant = .compact) {
         super.init(frame: .zero)
+        configure(title: title ?? scope.label, instrument: {
+            if case let .instrument(instrument) = scope { return instrument }
+            return nil
+        }(), combo: {
+            if case let .combo(combo) = scope { return combo }
+            return nil
+        }(), variant: variant)
+    }
+
+    /// Creates a leaderboard card header without requiring a Compete ranking scope.
+    ///
+    /// - Parameters:
+    ///   - title: Visible card title.
+    ///   - instrument: Optional icon before the title.
+    ///   - variant: Header density.
+    init(title: String, instrument: Instrument?, variant: Variant = .leaderboard) {
+        super.init(frame: .zero)
+        configure(title: title, instrument: instrument, combo: nil, variant: variant)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    private func configure(
+        title: String, instrument: Instrument?, combo: RankingCombo?, variant: Variant
+    ) {
         translatesAutoresizingMaskIntoConstraints = false
-        let label = UKLabel(title ?? scope.label, style: .subheadline, weight: .bold).asHeader()
+        let leaderboard = variant == .leaderboard
+        let label = UKLabel(
+            title, style: leaderboard ? .title3 : .subheadline, weight: .bold
+        ).asHeader()
         let content: UIView
-        switch scope {
-        case let .instrument(instrument):
-            let row = UIStackView(arrangedSubviews: [UKInstrumentIconView(instrument, size: 36, hidesFromAccessibility: true), label])
+        if let instrument {
+            let row = UIStackView(arrangedSubviews: [
+                UKInstrumentIconView(
+                    instrument,
+                    size: leaderboard ? UKFont.scaled(36, relativeTo: .title3) : 36,
+                    hidesFromAccessibility: true
+                ),
+                label,
+            ] + (leaderboard ? [UIView()] : []))
             row.axis = .horizontal
-            row.spacing = 8
+            row.spacing = leaderboard ? 10 : 8
             row.alignment = .center
             content = row
-        case let .combo(combo):
+        } else if let combo {
             let column = UIStackView(arrangedSubviews: [UKInstrumentIconRow(instruments: combo.instruments, side: 36), label])
             column.axis = .vertical
             column.spacing = 2
             column.alignment = .leading
             content = column
+        } else {
+            let row = UIStackView(arrangedSubviews: [label, UIView()])
+            row.axis = .horizontal
+            row.alignment = .center
+            content = row
         }
         content.translatesAutoresizingMaskIntoConstraints = false
         addSubview(content)
+        let inset: CGFloat = leaderboard ? 0 : 4
+        let bottomInset: CGFloat = leaderboard ? 2 : 0
         NSLayoutConstraint.activate([
-            content.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
-            content.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -4),
-            content.topAnchor.constraint(equalTo: topAnchor), content.bottomAnchor.constraint(equalTo: bottomAnchor),
+            content.leadingAnchor.constraint(equalTo: leadingAnchor, constant: inset),
+            leaderboard
+                ? content.trailingAnchor.constraint(equalTo: trailingAnchor)
+                : content.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -inset),
+            content.topAnchor.constraint(equalTo: topAnchor),
+            content.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -bottomInset),
+            heightAnchor.constraint(greaterThanOrEqualToConstant: leaderboard ? 36 : 0),
         ])
     }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 }
 
 // MARK: - Layout helpers
