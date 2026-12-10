@@ -1,0 +1,229 @@
+#if os(iOS)
+import FestivalCore
+import Foundation
+import Testing
+import UIKit
+@testable import FestivalUI
+
+@MainActor
+@Suite("UIKit first-run Rivals demos")
+struct FirstRunRivalDemosUITests {
+    private final class Starts: @unchecked Sendable {
+        private let lock = NSLock()
+        private var count = 0
+        var value: Int { lock.withLock { count } }
+        func increment() { lock.withLock { count += 1 } }
+    }
+
+    private func sessionWithoutReads(_ starts: Starts) -> FestivalSession {
+        FestivalSession(factory: { [starts] in
+            starts.increment()
+            throw FestivalAPIError.invalidResource
+        })
+    }
+
+    private func descendants(in view: UIView) -> [UIView] {
+        [view] + view.subviews.flatMap { descendants(in: $0) }
+    }
+
+    private func identified(_ identifier: String, in view: UIView) throws -> UIView {
+        try #require(descendants(in: view).first { $0.accessibilityIdentifier == identifier })
+    }
+
+    @Test("Rivals demos publish reflow metrics, canonical rows and stable IDs")
+    func stageContractAndIds() throws {
+        let starts = Starts()
+        let demos: [any UKFirstRunDemoHosting] = [
+            UKFirstRunRivalGroupsPreview(),
+            UKFirstRunRivalInstrumentsPreview(),
+            UKFirstRunRivalsDetailPreview(session: sessionWithoutReads(starts)),
+        ]
+        for (index, hosting) in demos.enumerated() {
+            let demo = hosting as! UIView
+            demo.frame = CGRect(
+                x: 0, y: 0, width: index == 1 ? 472 : 360,
+                height: index == 1 ? 402 : 300
+            )
+            hosting.firstRunDemoAvailableSizeDidChange(
+                .init(size: demo.bounds.size, isSplit: false, reduceMotion: true)
+            )
+            hosting.firstRunDemoSetActive(true, animated: false)
+            demo.layoutIfNeeded()
+            #expect(hosting.firstRunDemoMetrics.fit == .reflow)
+            #expect(hosting.firstRunDemoMetrics.minimumWidth == 240)
+            #expect(demo.accessibilityElementsHidden)
+        }
+        #expect(starts.value == 0)
+    }
+
+    @Test("Overview uses whole canonical Above and Below groups")
+    func overviewFitIsVisible() throws {
+        let demo = UKFirstRunRivalGroupsPreview()
+        demo.frame = CGRect(x: 0, y: 0, width: 472, height: 402)
+        demo.firstRunDemoAvailableSizeDidChange(
+            .init(size: demo.bounds.size, isSplit: false, reduceMotion: true)
+        )
+        demo.layoutIfNeeded()
+        let above = try identified("fst.first-run.demo.rivals-overview.above.card", in: demo)
+        let below = try identified("fst.first-run.demo.rivals-overview.below.card", in: demo)
+        _ = try identified("fst.first-run.demo.rivals-overview.above.row.0", in: demo)
+        #expect(descendants(in: above).contains { $0 is UKRivalRowView })
+        #expect(descendants(in: below).contains { $0 is UKRivalRowView })
+        let labels = descendants(in: above).compactMap { ($0 as? UILabel)?.text }
+        #expect(labels.contains("66 ahead"))
+        #expect(labels.contains("82 behind"))
+        try assertInsideStage([above, below], demo: demo)
+    }
+
+    @Test("Per-instrument rows keep canonical chevrons and whole cards")
+    func instrumentsFitIsVisible() throws {
+        let demo = UKFirstRunRivalInstrumentsPreview()
+        demo.frame = CGRect(x: 0, y: 0, width: 472, height: 402)
+        demo.firstRunDemoAvailableSizeDidChange(
+            .init(size: demo.bounds.size, isSplit: false, reduceMotion: true)
+        )
+        demo.layoutIfNeeded()
+        let lead = try identified("fst.first-run.demo.rivals-instruments.card.Solo_Guitar", in: demo)
+        _ = try identified("fst.first-run.demo.rivals-instruments.row.Solo_Guitar.0", in: demo)
+        _ = try identified("fst.first-run.demo.rivals-instruments.row.Solo_Guitar.1", in: demo)
+        #expect(descendants(in: lead).filter { $0 is UIImageView }.contains {
+            $0.accessibilityIdentifier == nil
+        })
+        try assertInsideStage([lead], demo: demo)
+    }
+
+    @Test("Head-to-head redacts unavailable catalogue words without fallback IDs")
+    func detailUsesCanonicalRowsAndWordlessRedaction() throws {
+        let starts = Starts()
+        let demo = UKFirstRunRivalsDetailPreview(session: sessionWithoutReads(starts))
+        demo.frame = CGRect(x: 0, y: 0, width: 360, height: 285)
+        demo.firstRunDemoAvailableSizeDidChange(
+            .init(size: demo.bounds.size, isSplit: true, reduceMotion: true)
+        )
+        demo.firstRunDemoSetActive(true, animated: false)
+        demo.layoutIfNeeded()
+        let row = try identified("fst.first-run.demo.rivals-detail.row.0", in: demo)
+        let card = try identified("fst.first-run.demo.rivals-detail.group", in: demo)
+        #expect(descendants(in: row).contains { $0 is UKRivalSongRowView })
+        let labels = descendants(in: row).compactMap { $0 as? UILabel }.map(\.text).compactMap { $0 }
+        #expect(!labels.contains { $0.contains("fst-first-run-placeholder") })
+        let rows = descendants(in: demo).filter {
+            $0.accessibilityIdentifier?.hasPrefix("fst.first-run.demo.rivals-detail.row.") == true
+        }
+        #expect(!rows.isEmpty)
+        try assertInsideStage([card] + rows, demo: demo)
+        #expect(starts.value == 0)
+    }
+
+    private func assertInsideStage(_ views: [UIView], demo: UIView) throws {
+        for view in views {
+            let frame = view.convert(view.bounds, to: demo)
+            #expect(frame.minX >= -0.5 && frame.minY >= -0.5)
+            #expect(frame.maxX <= demo.bounds.maxX + 0.5)
+            #expect(frame.maxY <= demo.bounds.maxY + 0.5)
+        }
+    }
+}
+
+@MainActor
+@Suite("UIKit first-run Compete demos")
+struct FirstRunCompeteDemosUITests {
+    private func descendants(in view: UIView) -> [UIView] {
+        [view] + view.subviews.flatMap { descendants(in: $0) }
+    }
+
+    private func identified(_ identifier: String, in view: UIView) throws -> UIView {
+        try #require(descendants(in: view).first {
+            $0.accessibilityIdentifier == identifier
+        })
+    }
+
+    @Test("Compete leaderboard twin reuses the overview specimen and slide IDs")
+    func competeLeaderboardUsesOverviewTwin() throws {
+        let demo = try #require(
+            UKFirstRunRankingsPreview(slideID: "compete-leaderboards")
+        )
+        demo.frame = CGRect(x: 0, y: 0, width: 472, height: 402)
+        demo.firstRunDemoAvailableSizeDidChange(
+            .init(size: demo.bounds.size, isSplit: false, reduceMotion: true)
+        )
+        demo.layoutIfNeeded()
+        _ = try identified("fst.first-run.demo.compete-leaderboards.header", in: demo)
+        _ = try identified("fst.first-run.demo.compete-leaderboards.card", in: demo)
+        _ = try identified("fst.first-run.demo.compete-leaderboards.row.1", in: demo)
+        #expect(demo.accessibilityElementsHidden)
+        #expect(!demo.isUserInteractionEnabled)
+        #expect(descendants(in: demo).allSatisfy {
+            $0.accessibilityIdentifier != "fst.first-run.demo.leaderboards-overview.header"
+        })
+    }
+
+    @Test("Compete hub fits canonical ranking and rival phases inside the stage")
+    func competeHubFitsMeasuredPhases() throws {
+        let demo = UKFirstRunCompetitionPreview(frame: .zero)
+        demo.frame = CGRect(x: 0, y: 0, width: 472, height: 402)
+        demo.firstRunDemoAvailableSizeDidChange(
+            .init(size: demo.bounds.size, isSplit: false, reduceMotion: true)
+        )
+        demo.layoutIfNeeded()
+
+        let board = try identified(
+            "fst.first-run.demo.compete-hub.leaderboard", in: demo
+        )
+        let above = try identified(
+            "fst.first-run.demo.compete-hub.rivals.above.card", in: demo
+        )
+        let below = try identified(
+            "fst.first-run.demo.compete-hub.rivals.below.card", in: demo
+        )
+        _ = try identified("fst.first-run.demo.compete-hub.leaderboard.you", in: demo)
+        _ = try identified("fst.first-run.demo.compete-hub.rivals.above.row.1", in: demo)
+        let labels = descendants(in: above).compactMap { ($0 as? UILabel)?.text }
+        #expect(labels.contains("66 ahead"))
+        #expect(labels.contains("82 behind"))
+        for view in [board, above, below] {
+            let frame = view.convert(view.bounds, to: demo)
+            #expect(frame.minY >= -0.5 && frame.maxY <= demo.bounds.maxY + 0.5)
+        }
+        #expect(demo.firstRunDemoMetrics.fit == .reflow)
+        #expect(demo.accessibilityElementsHidden)
+    }
+
+    @Test("Compete hub preserves its committed phase through same-count reflow")
+    func competeHubKeepsPhaseOnReflow() async throws {
+        let demo = UKFirstRunCompetitionPreview(frame: .zero)
+        demo.frame = CGRect(x: 0, y: 0, width: 472, height: 402)
+        demo.firstRunDemoAvailableSizeDidChange(
+            .init(size: demo.bounds.size, isSplit: false, reduceMotion: true)
+        )
+        demo.layoutIfNeeded()
+        await demo.firstRunPerformSwap()
+        #expect(demo.accessibilityValue == "rivals")
+
+        demo.frame = CGRect(x: 0, y: 0, width: 480, height: 402)
+        demo.firstRunDemoAvailableSizeDidChange(
+            .init(size: demo.bounds.size, isSplit: false, reduceMotion: true)
+        )
+        demo.layoutIfNeeded()
+        #expect(demo.accessibilityValue == "rivals")
+    }
+
+    @Test("Compete rivals twin uses the Rivals whole-group specimen")
+    func competeRivalsUsesSharedGroupPreview() throws {
+        let demo = UKFirstRunRivalGroupsPreview(slideID: "compete-rivals")
+        demo.frame = CGRect(x: 0, y: 0, width: 472, height: 402)
+        demo.firstRunDemoAvailableSizeDidChange(
+            .init(size: demo.bounds.size, isSplit: false, reduceMotion: true)
+        )
+        demo.layoutIfNeeded()
+
+        let above = try identified("fst.first-run.demo.compete-rivals.above", in: demo)
+        let below = try identified("fst.first-run.demo.compete-rivals.below", in: demo)
+        _ = try identified("fst.first-run.demo.compete-rivals.above.row.0", in: demo)
+        #expect(descendants(in: above).contains { $0 is UKRivalRowView })
+        #expect(descendants(in: below).contains { $0 is UKRivalRowView })
+        #expect(demo.accessibilityElementsHidden)
+        #expect(demo.firstRunDemoMetrics.fit == .reflow)
+    }
+}
+#endif

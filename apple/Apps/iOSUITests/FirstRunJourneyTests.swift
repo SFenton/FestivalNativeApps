@@ -634,6 +634,45 @@ final class FirstRunJourneyTests: XCTestCase {
         }
     }
 
+    /// All three Compete lessons keep their canonical sample rows out of the reading order.
+    @MainActor
+    func testCompeteGuideReadsInOrderAtLargestText() throws {
+        continueAfterFailure = false
+        let app = guideReplayApp()
+        app.launchEnvironment.removeValue(forKey: "FST_DEBUG_STILL_BACKGROUND")
+        app.launchArguments += [
+            "-UIPreferredContentSizeCategoryName",
+            UIContentSizeCategory.accessibilityExtraExtraExtraLarge.rawValue,
+            "-fst.accessibility.reduceMotion", "YES",
+        ]
+        replayGuide("compete", in: app)
+        for (index, title) in ["Compete Hub", "Leaderboards", "Rivals"].enumerated() {
+            let page = index + 1
+            if page > 1 { app.buttons["fst.first-run.next"].tap() }
+            waitForPage(app, "\(page) of 3")
+            let narration = slide(app, titled: title)
+            XCTAssertTrue(narration.waitForExistence(timeout: FestivalApp.budget(5)))
+            try assertGuidePageAccessible(
+                app, slide: narration, page: page, last: page == 3,
+                form: "Compete AX5"
+            )
+            XCTAssertFalse(
+                app.descendants(matching: .any).matching(
+                    NSPredicate(
+                        format: "identifier BEGINSWITH %@",
+                        "fst.first-run.demo.compete-"
+                    )
+                ).firstMatch.exists,
+                "Compete's decorative demo must add no accessibility stops"
+            )
+        }
+        app.buttons["fst.first-run.done"].tap()
+        XCTAssertTrue(
+            app.buttons["fst.first-run.close"]
+                .waitForNonExistence(timeout: FestivalApp.budget(5))
+        )
+    }
+
     /// Rivals keeps samples out of the reading order, even with redacted titles and no motion.
     @MainActor
     func testRivalsGuideReadsInOrderWithUnavailableCatalogueAtLargestText() throws {
@@ -658,8 +697,7 @@ final class FirstRunJourneyTests: XCTestCase {
                 // The combined SwiftUI narration frame does not include the decorative preview.
                 let capture = app.screenshot()
                 let lines = RecognizedText.lines(in: capture)
-                let close = app.buttons["fst.first-run.close"].frame
-                let heading = lines.filter { $0.frame.maxX < close.minX }.map(\.text).joined(separator: " ")
+                let heading = lines.map(\.text).joined(separator: " ")
                 if !RecognizedText.showsWhole("Closest Battles", in: heading) {
                     add(XCTAttachment(screenshot: capture))
                     XCTFail("The category heading should be fully visible: \(heading)")

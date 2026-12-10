@@ -658,6 +658,7 @@ final class UKFirstRunSlideView: UIView {
     private let songsPreview: UKFirstRunSongsPreview?
     private let cataloguePreview: UKFirstRunSongListPreview?
     private let rankingsPreview: UKFirstRunRankingsPreview?
+    private let rivalsPreview: UKFirstRunRivalPlaybackView?
     private let competitionPreview: UKFirstRunCompetitionPreview?
     private let statisticsPreview: UKFirstRunStatisticsPreview?
     private let songChartPreview: UKFirstRunSongChartPreview?
@@ -716,13 +717,20 @@ final class UKFirstRunSlideView: UIView {
         case "songinfo-leaving-tomorrow": UKFirstRunSongListPreview(session: session, kind: .songDetailShop(.leaving), layout: layout)
         case "suggestions-category-card": UKFirstRunSongListPreview(session: session, kind: .suggestions(.category))
         case "suggestions-infinite-scroll": UKFirstRunSongListPreview(session: session, kind: .suggestions(.scrolling))
-        case "rivals-detail": UKFirstRunSongListPreview(session: session, kind: .rivalDetail)
         case "shop-overview": UKFirstRunSongListPreview(session: session, kind: .itemShopOverview)
         case "statistics-top-songs": UKFirstRunSongListPreview(session: session, kind: .rankedSongs)
         default: nil
         }
         rankingsPreview = UKFirstRunRankingsPreview(slideID: slide.id)
-        competitionPreview = UKFirstRunCompetitionPreview(slideID: slide.id)
+        rivalsPreview = switch slide.id {
+        case "compete-rivals": UKFirstRunRivalGroupsPreview(slideID: "compete-rivals")
+        case "rivals-overview": UKFirstRunRivalGroupsPreview()
+        case "rivals-instruments": UKFirstRunRivalInstrumentsPreview()
+        case "rivals-detail": UKFirstRunRivalsDetailPreview(session: session)
+        default: nil
+        }
+        competitionPreview = slide.id == "compete-hub"
+            ? UKFirstRunCompetitionPreview(frame: .zero) : nil
         statisticsPreview = UKFirstRunStatisticsPreview(slideID: slide.id, layout: layout)
         songChartPreview = UKFirstRunSongChartPreview(slideID: slide.id)
         pathsPreview = slide.id == "songinfo-paths" ? UKFirstRunPathsPreview(layout: layout) : nil
@@ -750,6 +758,8 @@ final class UKFirstRunSlideView: UIView {
             )
         } else if slide.id == "leaderboards-experimental-metrics" {
             demo = UKFirstRunRankByPreview()
+        } else if let rivalsPreview {
+            demo = rivalsPreview
         } else if let cataloguePreview {
             demo = cataloguePreview
         } else if let rankingsPreview {
@@ -836,7 +846,8 @@ final class UKFirstRunSlideView: UIView {
         get {
             guard !demoSlot.isInteractive else { return super.accessibilityFrame }
             let union = demoSlot.frame.union(narrationScroll.frame)
-            return UIAccessibility.convertToScreenCoordinates(union, in: contentScroll)
+            let visible = union.intersection(contentScroll.bounds)
+            return UIAccessibility.convertToScreenCoordinates(visible, in: contentScroll)
         }
         set { super.accessibilityFrame = newValue }
     }
@@ -947,7 +958,6 @@ final class UKFirstRunSlideView: UIView {
         isActiveSlide = active
         accessibilityElementsHidden = !active
         cataloguePreview?.setActive(active)
-        competitionPreview?.setActive(active)
         statisticsPreview?.setActive(active)
         songChartPreview?.setActive(active)
         demoSlot.setActive(active, animated: active && animated)
@@ -987,11 +997,6 @@ final class UKFirstRunSlideView: UIView {
         for entrance in cataloguePreview?.entrances ?? [] {
             place(entrance.view, delay: entrance.delay)
         }
-        if let competitionPreview {
-            for (index, item) in competitionPreview.entranceItems.enumerated() {
-                place(item, delay: Double(index) * FirstRunMotion.rowStaggerSeconds)
-            }
-        }
         if let content = statisticsPreview?.entranceContent {
             place(content, delay: 0)
         }
@@ -1014,7 +1019,6 @@ final class UKFirstRunSlideView: UIView {
 
     private var entranceViews: [UIView] {
         var views = cataloguePreview?.entrances.map(\.view) ?? []
-        if let competitionPreview { views += competitionPreview.entranceItems }
         if let content = statisticsPreview?.entranceContent { views.append(content) }
         if let pathsPreview { views += [pathsPreview.selectors, pathsPreview.path] }
         views += demoSlot.entranceItems.map(\.view)

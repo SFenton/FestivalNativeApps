@@ -128,6 +128,12 @@ struct FirstRunRotatingDemoDataTests {
         #expect(FirstRunDemoPool.rivalsBelow.map(\.name) == [
             "DrumSurge", "ShredLord", "NoteCrush", "AxelStrike", "LowTide", "OffBeat",
         ])
+        #expect(FirstRunDemoPool.rivalsAbove[0].behindCount == 66)
+        #expect(FirstRunDemoPool.rivalsAbove[0].aheadCount == 82)
+        #expect(FirstRunDemoPool.rivalsBelow[0].behindCount == 84)
+        #expect(FirstRunDemoPool.rivalsBelow[0].aheadCount == 58)
+        #expect(FirstRunDemoPool.instrumentRivals[.lead]?.above[0].behindCount == 62)
+        #expect(FirstRunDemoPool.instrumentRivals[.lead]?.above[0].aheadCount == 78)
     }
 
     @Test("Rivals detail cycles the web's six categories, four rank rows each")

@@ -3,367 +3,306 @@ import FestivalCore
 import FestivalDesign
 import UIKit
 
-/// Read-only Compete Hub and Rivals illustrations over the shared sample data.
+/// Measured ranking and rival phases for the Compete Hub first-run lesson.
 @MainActor
-final class UKFirstRunCompetitionPreview: UIView {
-    private enum Mode {
-        case hub, groups(Int), instruments
+final class UKFirstRunCompetitionPreview:
+    UKFirstRunRivalPlaybackView, UKFirstRunDemoHosting
+{
+    private struct Measurements {
+        let rankingRows: [CGFloat]
+        let playerRow: CGFloat
+        let rivalRow: CGFloat
+        let heading: CGFloat
     }
 
-    private let mode: Mode
-    private let stack = UIStackView()
-    private var above: FirstRunWindowRotation<FirstRunDemoPool.RivalEntry>
-    private var below: FirstRunWindowRotation<FirstRunDemoPool.RivalEntry>
-    private var rivalSlots: [UIView] = []
-    private var positions = Array(repeating: 0, count: 6)
-    private var previousSlots: Set<Int> = []
-    private var tick = 0
-    private var active = false
-    private var playback: Task<Void, Never>?
-    private var animator: UIViewPropertyAnimator?
-    private var animatedViews: [UIView] = []
-    private var accessibilityObserver: UKAccessibilityObserver?
-    private nonisolated(unsafe) var sceneObservers: [NSObjectProtocol] = []
+    private static let identifier = "fst.first-run.demo.compete-hub"
+    private let leaderboard = UKGroupSectionView(
+        rows: .flush(separatorInset: UKLeaderboardMetrics.horizontalPadding)
+    )
+    private let rivals = UIView()
+    private var rivalGroups: [UKFirstRunRivalRowGroup] = []
+    private var solution = FirstRunCompeteHubFit.Solution(
+        rankingRows: 0, rivals: nil, rankingHeight: 0, rivalsHeight: 0
+    )
+    private var showsRivals = false
 
-    /// Headers and rows that enter using the guide's 80 ms ranking cascade.
-    private(set) var entranceItems: [UIView] = []
-
-    /// - Parameter slideID: The registered lesson ID, or an unrelated lesson to skip.
-    init?(slideID: String) {
-        switch slideID {
-        case "compete-hub": mode = .hub
-        case "compete-rivals": mode = .groups(2)
-        case "rivals-overview": mode = .groups(3)
-        case "rivals-instruments": mode = .instruments
-        default: return nil
-        }
-        let count = if case let .groups(visible) = mode { visible } else { 2 }
-        above = FirstRunWindowRotation(pool: FirstRunDemoPool.rivalsAbove, count: count)
-        below = FirstRunWindowRotation(pool: FirstRunDemoPool.rivalsBelow, count: count)
-        super.init(frame: .zero)
-        clipsToBounds = true
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        clipsToBounds = false
         isUserInteractionEnabled = false
         accessibilityElementsHidden = true
-        stack.axis = .vertical
-        stack.spacing = 8
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(stack)
-        let center = stack.centerYAnchor.constraint(equalTo: centerYAnchor)
-        center.priority = .defaultLow
-        NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: trailingAnchor),
-            stack.topAnchor.constraint(greaterThanOrEqualTo: topAnchor), center,
-        ])
-        switch mode {
-        case .hub: renderHub()
-        case .groups: makeGroups(stagger: true)
-        case .instruments: makeInstruments()
-        }
-        accessibilityObserver = UKAccessibilityObserver { [weak self] in self?.refreshPlayback() }
-        let centerObserver = NotificationCenter.default
-        sceneObservers = [UIScene.didActivateNotification, UIScene.willDeactivateNotification].map { name in
-            centerObserver.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
-                guard let scene = note.object as? UIScene else { return }
-                let sceneID = ObjectIdentifier(scene)
-                MainActor.assumeIsolated {
-                    guard let self, let scene = self.window?.windowScene, ObjectIdentifier(scene) == sceneID else { return }
-                    self.refreshPlayback(sceneActive: name == UIScene.didActivateNotification)
-                }
-            }
-        }
+        accessibilityIdentifier = Self.identifier
+        leaderboard.accessibilityIdentifier = "\(Self.identifier).leaderboard"
+        rivals.accessibilityIdentifier = "\(Self.identifier).rivals"
+        addSubview(leaderboard)
+        addSubview(rivals)
+        rebuildLeaderboard(count: 0)
+        rebuildRivals(.init(above: 1, below: 1))
+        commitPhase(showsRivals: false)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-    deinit {
-        sceneObservers.forEach(NotificationCenter.default.removeObserver)
-        playback?.cancel()
-    }
+    // MARK: UKFirstRunDemoHosting
 
-    override func didMoveToWindow() {
-        super.didMoveToWindow()
-        refreshPlayback()
-    }
-
-    /// - Parameter active: Whether this illustration is on the current slide.
-    func setActive(_ active: Bool) {
-        self.active = active
-        refreshPlayback()
-    }
-
-    private func renderHub() {
-        stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        rivalSlots.removeAll()
-        if tick.isMultiple(of: 2) {
-            let rows = Array(FirstRunDemoPool.rankings.prefix(4)) + [FirstRunDemoPool.rankingNeighborhood[3]]
-            let card = UKGroupSectionView(rows: .flush(separatorInset: UKLeaderboardMetrics.horizontalPadding))
-            card.setRows(UKFirstRunRankingsPreview.rankingRows(rows))
-            stack.addArrangedSubview(card)
-        } else {
-            makeGroups(stagger: false)
-        }
-    }
-
-    private func makeGroups(stagger: Bool) {
-        for (title, entries, direction) in [("Above You", above.rows, RivalDirection.above), ("Below You", below.rows, .below)] {
-            let heading = UKLabel(title, style: .subheadline, weight: .bold)
-            let (group, slots) = Self.makeRivalCard(count: entries.count)
-            for (slot, rival) in zip(slots, entries) { Self.setRival(rival, direction: direction, in: slot) }
-            stack.addArrangedSubview(heading)
-            stack.addArrangedSubview(group)
-            rivalSlots += slots
-            if stagger { entranceItems += [heading] + slots }
-        }
-    }
-
-    private func makeInstruments() {
-        stack.spacing = 12
-        for (index, instrument) in FirstRunRivalsInstrumentsDemo.instruments.enumerated() {
-            let heading = UKInstrumentSectionHeaderView(scope: .instrument(instrument), title: "\(instrument.label) Rivals")
-            let (group, slots) = Self.makeRivalCard(count: 2)
-            let section = UIStackView(arrangedSubviews: [heading, group])
-            section.axis = .vertical
-            section.spacing = 6
-            stack.addArrangedSubview(section)
-            rivalSlots += slots
-            entranceItems += [heading] + slots
-            replaceInstrumentRivals([index * 2, index * 2 + 1])
-        }
-    }
-
-    private static func makeRivalCard(count: Int) -> (UKGroupSectionView, [UIView]) {
-        let card = UKGroupSectionView(rows: .flush(separatorInset: 16))
-        let slots = (0..<count).map { _ in UIView() }
-        card.setRows(slots.map { UKGroupSectionView.paddedRow($0) })
-        return (card, slots)
-    }
-
-    private static func setRival(_ rival: FirstRunDemoPool.RivalEntry, direction: RivalDirection, in slot: UIView) {
-        slot.subviews.forEach { $0.removeFromSuperview() }
-        slot.ukPin(UKRivalRowView(
-            displayName: rival.displayName, behindCount: rival.behindCount, aheadCount: rival.aheadCount,
-            direction: direction, identifier: ""
-        ))
-    }
-
-    private func replaceInstrumentRivals(_ indices: [Int]) {
-        for index in indices {
-            guard let rival = FirstRunRivalsInstrumentsDemo.rival(slot: index, position: positions[index]) else { continue }
-            Self.setRival(rival, direction: index.isMultiple(of: 2) ? .above : .below, in: rivalSlots[index])
-        }
-    }
-
-    private func refreshPlayback(sceneActive: Bool? = nil) {
-        let visible = active && (sceneActive ?? (window?.windowScene?.activationState == .foregroundActive))
-        let runs = FirstRunDemoTickerPolicy.runs(
-            active: visible, enabled: true, constrained: false,
-            reduceMotion: UKAccessibility.reduceMotion, stillBackground: DebugAnimationOverride.stillBackground
+    static func firstRunDemoMetrics(for traits: UITraitCollection) -> FirstRunDemoMetrics {
+        FirstRunDemoMetrics(
+            minimumHeight: 200, minimumWidth: 240,
+            preferredHeight: 259, fit: .reflow
         )
-        if runs, playback == nil {
-            playback = Task { [weak self] in
-                while !Task.isCancelled {
-                    do { try await Task.sleep(for: FirstRunDemoTiming.swapInterval) } catch { return }
-                    guard let self else { return }
-                    await self.advance()
-                }
-            }
-        } else if !runs, let playback {
-            playback.cancel()
-            self.playback = nil
-            if animator?.state == .active { animator?.stopAnimation(true) }
-            animator = nil
-            for view in animatedViews {
-                view.alpha = 1
-                view.transform = .identity
-            }
-            animatedViews.removeAll()
+    }
+
+    var firstRunDemoMetrics: FirstRunDemoMetrics {
+        let width: CGFloat = 240
+        let measurements = measure(at: width)
+        let twoRankings = measurements.rankingRows.prefix(2).reduce(0, +)
+            + measurements.playerRow + 2 * FestivalLeadingHairline.height
+        let fourRankings = measurements.rankingRows.prefix(4).reduce(0, +)
+            + measurements.playerRow + 4 * FestivalLeadingHairline.height
+        let oneAndOne = 2 * (
+            measurements.heading + UKGroupSectionView.paddedRowInset / 2
+                + measurements.rivalRow
+        ) + 12
+        let twoAndOne = 2 * (
+            measurements.heading + UKGroupSectionView.paddedRowInset / 2
+        ) + 3 * measurements.rivalRow
+            + FestivalLeadingHairline.height + 12
+        return FirstRunDemoMetrics(
+            minimumHeight: ceil(max(180, max(twoRankings, oneAndOne) + 12)),
+            minimumWidth: 240,
+            preferredHeight: ceil(max(fourRankings, twoAndOne) + 12),
+            fit: .reflow
+        )
+    }
+
+    func firstRunDemoAvailableSizeDidChange(_ stage: FirstRunStage) {
+        let geometryChanged = self.stage != stage
+        firstRunApplyStage(stage)
+        refit(geometryChanged: geometryChanged)
+    }
+
+    func firstRunDemoSetActive(_ active: Bool, animated: Bool) {
+        if active, !isFirstRunActive { commitPhase(showsRivals: false) }
+        firstRunSetActive(active, animated: animated)
+    }
+
+    var firstRunDemoEntranceItems: [(view: UIView, delay: TimeInterval)] { [] }
+
+    func firstRunDemoEntranceRise(for view: UIView) -> CGFloat { 0 }
+
+    // MARK: Playback
+
+    override var firstRunHasAutomaticWork: Bool {
+        solution.rankingRows != nil && solution.rivals != nil
+    }
+
+    override var firstRunAnimatedViews: [UIView] {
+        [leaderboard, rivals] + rivalGroups.flatMap {
+            [$0.section, $0.section.cardView] + $0.slots
         }
     }
 
-    private func advance() async {
-        switch mode {
-        case .hub:
-            await swap([stack], drop: 6) {
-                tick += 1
-                renderHub()
-            }
-        case let .groups(count):
-            let top = tick.isMultiple(of: 2)
-            let range = top ? 0..<count : count..<(2 * count)
-            let slots = Array(rivalSlots[range])
-            await swap(slots, drop: 4) {
-                tick += 1
-                if top { above.advance() } else { below.advance() }
-                for (slot, rival) in zip(slots, top ? above.rows : below.rows) {
-                    Self.setRival(rival, direction: top ? .above : .below, in: slot)
-                }
-            }
-        case .instruments:
-            let indices = FirstRunDemoRotation.swapIndices(rowCount: positions.count, tick: tick, avoiding: previousSlots)
-            await swap(indices.map { rivalSlots[$0] }, drop: 4) {
-                tick += 1
-                previousSlots = Set(indices)
-                for index in indices { positions[index] += 1 }
-                replaceInstrumentRivals(indices)
-            }
+    override func firstRunResetStillState() {
+        commitPhase(showsRivals: false)
+    }
+
+    override func firstRunPerformSwap() async {
+        guard firstRunHasAutomaticWork else { return }
+        let outgoing = showsRivals ? rivals : leaderboard
+        let incoming = showsRivals ? leaderboard : rivals
+        let outgoingDrop = min(
+            6, max(0, bounds.maxY - outgoing.convert(outgoing.bounds, to: self).maxY)
+        )
+        firstRunFade([outgoing], alpha: 0, drop: outgoingDrop)
+        do { try await Task.sleep(for: FirstRunDemoTiming.fade) }
+        catch {
+            settleFirstRunMotion()
+            return
         }
+        incoming.isHidden = false
+        incoming.alpha = 0
+        incoming.transform = CGAffineTransform(translationX: 0, y: min(
+            6, max(0, bounds.maxY - incoming.convert(incoming.bounds, to: self).maxY)
+        ))
+        outgoing.isHidden = true
+        outgoing.alpha = 1
+        outgoing.transform = .identity
+        showsRivals.toggle()
+        updateSnapshot()
+        setNeedsLayout()
+        firstRunFade([incoming], alpha: 1)
     }
 
-    private func swap(_ views: [UIView], drop: CGFloat, update: () -> Void) async {
-        animatedViews = views
-        fade(views, alpha: 0, y: drop)
-        do { try await Task.sleep(for: FirstRunDemoTiming.fade) } catch { return }
-        guard !Task.isCancelled else { return }
-        update()
-        fade(views, alpha: 1, y: 0)
-    }
+    // MARK: Layout
 
-    private func fade(_ views: [UIView], alpha: CGFloat, y: CGFloat) {
-        let curve = UICubicTimingParameters(controlPoint1: CGPoint(x: 0.25, y: 0.1), controlPoint2: CGPoint(x: 0.25, y: 1))
-        let animator = UIViewPropertyAnimator(duration: FirstRunDemoTiming.fadeSeconds, timingParameters: curve)
-        animator.addAnimations {
-            for view in views {
-                view.alpha = alpha
-                view.transform = CGAffineTransform(translationX: 0, y: y)
-            }
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let width = bounds.width
+        guard width > 0 else { return }
+        let rankingHeight = ceil(leaderboard.fittedHeight(at: width))
+        leaderboard.frame = CGRect(
+            x: 0, y: max(0, (bounds.height - rankingHeight) / 2),
+            width: width, height: rankingHeight
+        )
+        leaderboard.layoutIfNeeded()
+
+        let heights = rivalGroups.map { ceil($0.section.fittedHeight(at: width)) }
+        let rivalHeight = heights.reduce(0, +)
+            + 12 * CGFloat(max(0, rivalGroups.count - 1))
+        let rivalY = max(0, (bounds.height - rivalHeight) / 2)
+        rivals.frame = CGRect(
+            x: 0, y: rivalY, width: width, height: rivalHeight
+        )
+        var y: CGFloat = 0
+        for (group, height) in zip(rivalGroups, heights) {
+            group.section.frame = CGRect(x: 0, y: y, width: width, height: height)
+            group.section.layoutIfNeeded()
+            y += height + 12
         }
-        self.animator = animator
-        animator.startAnimation()
-    }
-}
-
-// MARK: - Head-to-head lesson
-
-/// The head-to-head guide's sample standings and bounded catalogue titles; no opponent lookup.
-@MainActor
-final class UKFirstRunRivalDetailPreview: UIView {
-    nonisolated static let rowCount = 3
-
-    private let track = UIStackView()
-    private let heading = UKLabel(style: .subheadline, weight: .bold)
-    private let rows = (0..<UKFirstRunRivalDetailPreview.rowCount).map { _ in UKCardView(cornerRadius: 12) }
-    private var shownSongs: [Song]?
-    private var shownPhase: Int?
-    private var shownArtwork = false
-
-    /// Heading then comparison rows, each with its reference entrance delay.
-    var entrances: [(view: UIView, delay: TimeInterval)] {
-        [(heading, 0)] + rows.enumerated().map { ($0.element, Double($0.offset + 1) * FirstRunMotion.detailStaggerSeconds) }
+        updateSnapshot()
     }
 
-    /// Builds the illustration before the catalogue is available.
-    init(session: FestivalSession) {
-        super.init(frame: .zero)
-        clipsToBounds = true
-        isUserInteractionEnabled = false
-        accessibilityElementsHidden = true
-        track.axis = .vertical
-        track.spacing = 10
-        track.addArrangedSubview(heading)
-        rows.forEach(track.addArrangedSubview)
-        track.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(track)
-        let center = track.centerYAnchor.constraint(equalTo: centerYAnchor)
-        center.priority = .defaultLow
-        NSLayoutConstraint.activate([
-            track.leadingAnchor.constraint(equalTo: leadingAnchor),
-            track.trailingAnchor.constraint(equalTo: trailingAnchor),
-            track.topAnchor.constraint(greaterThanOrEqualTo: topAnchor), center,
-        ])
-        configure(songs: nil, phase: 0, session: session, allowsArtwork: false)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
-
-    /// Updates sample standings and catalogue content without adding an interactive route.
-    ///
-    /// - Parameters:
-    ///   - songs: Bounded catalogue rows, or nil for redaction.
-    ///   - phase: The number of completed swaps.
-    ///   - session: Shared cache for decorative artwork.
-    ///   - allowsArtwork: Whether the current guide may load and animate song content.
-    func configure(songs: [Song]?, phase: Int, session: FestivalSession, allowsArtwork: Bool) {
-        guard songs != shownSongs || phase != shownPhase || allowsArtwork != shownArtwork else { return }
-        shownSongs = songs
-        shownPhase = phase
-        shownArtwork = allowsArtwork
-        let categories = FirstRunDemoPool.rivalDetailCategories
-        let category = categories[phase % categories.count]
-        heading.text = category.title
-        for (index, card) in rows.enumerated() {
-            let song = songs.flatMap { $0.indices.contains(index) ? $0[index] : nil }
-            let ranks = category.ranks[index]
-            card.contentView.subviews.forEach { $0.removeFromSuperview() }
-            card.contentView.ukPin(Self.comparison(song, ranks: ranks, session: session, allowsArtwork: allowsArtwork),
-                                   insets: UIEdgeInsets(top: 10, left: 10, bottom: 10, right: 10))
-        }
-    }
-
-    /// Replays the per-row entrance after a category swap, or clears interrupted motion.
-    func stagger(animated: Bool) {
-        for (view, delay) in entrances {
-            UKFirstRunSlideView.enter(view, delay: delay, visible: true, animated: animated)
-        }
-    }
-
-    private static func comparison(
-        _ song: Song?, ranks: FirstRunDemoPool.RivalComparison, session: FestivalSession, allowsArtwork: Bool
-    ) -> UIView {
-        let artwork = UKArtworkTileView(size: 44)
-        if let song, allowsArtwork {
-            artwork.configure(raw: song.albumArt, session: session)
+    private func refit(geometryChanged: Bool) {
+        guard stage.size.width > 0, stage.size.height > 0 else { return }
+        let measurements = measure(at: stage.size.width)
+        let next = FirstRunCompeteHubFit.solve(
+            fitHeight: Double(max(0, stage.size.height - 12)),
+            rankingRowHeights: measurements.rankingRows.map(Double.init),
+            playerRowHeight: Double(measurements.playerRow),
+            rivalRowHeight: Double(measurements.rivalRow),
+            headingHeight: Double(measurements.heading)
+        )
+        let changed = next.rankingRows != solution.rankingRows
+            || next.rivals != solution.rivals
+        solution = next
+        if let rankingRows = next.rankingRows {
+            rebuildLeaderboard(count: rankingRows)
         } else {
-            artwork.backgroundColor = BrandUIColors.surfaceMuted
+            leaderboard.setRows([])
         }
-        let title: UIView
-        if let song {
-            let label = UKRowLabel(song.title, font: UKFont.font(.subheadline, weight: .semibold))
-            title = label
-        } else {
-            let redaction = UIView()
-            redaction.backgroundColor = BrandUIColors.textPrimary.withAlphaComponent(0.18)
-            redaction.layer.cornerRadius = 4
-            redaction.translatesAutoresizingMaskIntoConstraints = false
-            let holder = UIView()
-            holder.addSubview(redaction)
-            NSLayoutConstraint.activate([
-                redaction.leadingAnchor.constraint(equalTo: holder.leadingAnchor),
-                redaction.widthAnchor.constraint(equalToConstant: 100),
-                redaction.heightAnchor.constraint(equalToConstant: 10),
-                holder.heightAnchor.constraint(equalToConstant: 17),
-                redaction.centerYAnchor.constraint(equalTo: holder.centerYAnchor),
-            ])
-            title = holder
+        if let rivals = next.rivals {
+            rebuildRivals(rivals)
         }
-        let ranks = UIStackView(arrangedSubviews: [
-            rank(ranks.userRank, symbol: "person.fill", tint: BrandUIColors.accentBlue),
-            rank(ranks.rivalRank, symbol: "person.fill.badge.plus", tint: BrandUIColors.statusRed),
-            UIView(),
-        ])
-        ranks.spacing = 10
-        let info = UIStackView(arrangedSubviews: [title, ranks])
-        info.axis = .vertical
-        info.spacing = 2
-        let row = UIStackView(arrangedSubviews: [artwork, info])
-        row.alignment = .center
-        row.spacing = 12
-        return row
+        commitPhase(showsRivals: next.rivals == nil ? false : showsRivals)
+        if changed {
+            firstRunRestartClock()
+        } else if geometryChanged {
+            firstRunSettleAfterGeometryChange()
+        }
+        setNeedsLayout()
     }
 
-    private static func rank(_ value: Int, symbol: String, tint: UIColor) -> UIView {
-        let icon = UIImageView(image: UIImage(systemName: symbol))
-        icon.preferredSymbolConfiguration = .init(font: UKFont.font(.caption2, weight: .semibold))
-        icon.tintColor = tint
-        icon.setContentHuggingPriority(.required, for: .horizontal)
-        let label = UKLabel("#\(value)", style: .caption2, weight: .semibold, color: tint, lines: 1)
-        label.setContentHuggingPriority(.required, for: .horizontal)
-        let row = UIStackView(arrangedSubviews: [icon, label])
-        row.alignment = .center
-        row.spacing = 4
-        return row
+    private func measure(at width: CGFloat) -> Measurements {
+        let entries = FirstRunDemoPool.rankings
+            .map { entry -> CGFloat in
+                let row = UKFirstRunRankingsPreview.rankingRows(
+                    [entry], showsSongsColumn: false
+                )[0]
+                return settledHeight(of: row, width: width)
+            }
+        let player = UKFirstRunRankingsPreview.rankingRows(
+            [FirstRunDemoPool.rankingNeighborhood[3]], showsSongsColumn: false
+        )[0]
+        let rivals = FirstRunDemoPool.rivalsAbove + FirstRunDemoPool.rivalsBelow
+        let rivalHeight = rivals.map { entry -> CGFloat in
+            let row = UKRivalRowView(
+                displayName: entry.displayName,
+                behindCount: entry.behindCount,
+                aheadCount: entry.aheadCount,
+                direction: .above,
+                identifier: ""
+            )
+            return settledHeight(
+                of: UKGroupSectionView.paddedRow(row), width: width
+            )
+        }.max() ?? 58
+        let heading = [
+            UKSectionHeaderView("Above You"),
+            UKSectionHeaderView("Below You"),
+        ].map { settledHeight(of: $0, width: max(1, width - 8)) }.max() ?? 21
+        return .init(
+            rankingRows: entries,
+            playerRow: settledHeight(of: player, width: width),
+            rivalRow: rivalHeight,
+            heading: heading
+        )
+    }
+
+    private func settledHeight(of view: UIView, width: CGFloat) -> CGFloat {
+        view.frame = CGRect(x: 0, y: 0, width: width, height: 1)
+        view.setNeedsLayout()
+        view.layoutIfNeeded()
+        return UKSelfSizing.fittingHeight(of: view, width: width)
+    }
+
+    private func rebuildLeaderboard(count: Int) {
+        let entries = Array(FirstRunDemoPool.rankings.prefix(count))
+            + [FirstRunDemoPool.rankingNeighborhood[3]]
+        let rows = UKFirstRunRankingsPreview.rankingRows(
+            entries, showsSongsColumn: false
+        )
+        for (row, entry) in zip(rows, entries) {
+            row.accessibilityIdentifier = entry.isPlayer
+                ? "\(Self.identifier).leaderboard.you"
+                : "\(Self.identifier).leaderboard.row.\(entry.rank)"
+        }
+        leaderboard.setRows(rows)
+    }
+
+    private func rebuildRivals(_ counts: FirstRunCompeteHubFit.RivalCounts) {
+        rivalGroups.forEach { $0.section.removeFromSuperview() }
+        rivalGroups = [
+            UKFirstRunRivalRowGroup.make(
+                title: "Above You", count: counts.above,
+                identifierPrefix: "\(Self.identifier).rivals.above"
+            ),
+            UKFirstRunRivalRowGroup.make(
+                title: "Below You", count: counts.below,
+                identifierPrefix: "\(Self.identifier).rivals.below"
+            ),
+        ]
+        bind(
+            group: rivalGroups[0],
+            entries: Array(FirstRunDemoPool.rivalsAbove.prefix(counts.above)),
+            direction: .above
+        )
+        bind(
+            group: rivalGroups[1],
+            entries: Array(FirstRunDemoPool.rivalsBelow.prefix(counts.below)),
+            direction: .below
+        )
+        rivalGroups.forEach { rivals.addSubview($0.section) }
+    }
+
+    private func bind(
+        group: UKFirstRunRivalRowGroup,
+        entries: [FirstRunDemoPool.RivalEntry],
+        direction: RivalDirection
+    ) {
+        for (index, entry) in entries.enumerated() {
+            group.slots[index].accessibilityIdentifier =
+                "\(group.section.accessibilityIdentifier ?? "").row.\(index + 1)"
+            group.slots[index].setRival(
+                entry, direction: direction,
+                identifier: group.slots[index].accessibilityIdentifier ?? ""
+            )
+        }
+    }
+
+    private func commitPhase(showsRivals: Bool) {
+        self.showsRivals = showsRivals
+        leaderboard.isHidden = showsRivals
+        rivals.isHidden = !showsRivals
+        leaderboard.alpha = 1
+        rivals.alpha = 1
+        leaderboard.transform = .identity
+        rivals.transform = .identity
+        updateSnapshot()
+    }
+
+    private func updateSnapshot() {
+        accessibilityValue = showsRivals ? "rivals" : "leaderboard"
     }
 }
 #endif

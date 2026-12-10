@@ -26,6 +26,10 @@
    [Accessibility](https://developer.apple.com/design/human-interface-guidelines/accessibility)
    (**should**, 200% text and 44×44 pt iPad targets) applies to the radio lesson; HIG
    Materials keeps the content-layer ranking card on standard material.
+7. Rivals and Compete Rivals use measured whole canonical groups. Portrait can add a second instrument
+   section only when both complete sections fit; overview and Head-to-Head show the
+   largest complete row prefix and leave surplus stage space empty rather than adding
+   a guide-only cap, scale or crop.
 
 ## Evidence
 
