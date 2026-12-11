@@ -638,6 +638,8 @@ final class DriverTests: XCTestCase {
         case let .duoWindow(window):
             DuoWindowSwitch.post(window)
         case let .hinge(radians):
+            // `XCUIDevice.hinge` ships in the iOS 27.3 SDK; older toolchains (CI's Xcode 27.1) must still compile.
+            #if compiler(>=6.4.4) && targetEnvironment(simulator)
             if #available(iOS 27.3, *) {
                 guard let hinge = XCUIDevice.shared.hinge else {
                     throw DriverError.elementNotFound("XCUIHinge")
@@ -645,6 +647,10 @@ final class DriverTests: XCTestCase {
                 hinge.angle = radians
                 Thread.sleep(forTimeInterval: 1)
             }
+            #else
+            _ = radians
+            throw DriverError.elementNotFound("XCUIHinge")
+            #endif
         case .closeWindow:
             guard WindowResize.closeFrontWindow(app) else { throw DriverError.elementNotFound("Close-button") }
         case let .appLaunch(bundle):
