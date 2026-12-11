@@ -365,9 +365,10 @@
     `FirstRunJourneyTests.testGuideTitleIsReadFirstAtLargestText`, Songs and Leaderboards guides,
     in `apple-ci`'s simulator journeys), each guide launched at the default size and at AX5: the
     title is a heading named by its page; across the whole app snapshot (not just the bar) the
-    guide reads title → Close → first slide, and nothing of the page behind the sheet is in the
-    tree except the system "Sheet Grabber" button, which UIKit orders ahead of every grabber
-    sheet's content (sheet chrome, not body: `modal-shell` R2 holds); the title's ink grows
+    guide reads title → Close → first slide in a horizontal bar; on folded Duo UIKit may put
+    system Close in the vertical rail ahead of the title in the raw snapshot, matching the
+    shared [modal shell](../../patterns/modal-shell.md) R24. Nothing of the page behind the
+    sheet is in the tree; the title's ink grows
     ≥ 1.15× from default to AX5 (measured 1.22× "Leaderboards", 1.23× "Songs"; UIKit caps the
     inline bar title, `system-bar-title-size` in [accessibility](../../testing/apple/accessibility.md))
     and reads back whole at both sizes, wholly on screen beside a hittable Close; the AX5 bar
@@ -375,17 +376,20 @@
     cannot reproduce (a hosted `NavigationStack` bridges no window title), so a simulator journey,
     not a hosted test, is its evidence. Animations skip under Reduce Motion. Each slide's
     title and description fade up after its demo cascade (`FirstRunMotion.textDelays`).
-  - **UIKit modal shell:** `UKFirstRunPresentation` presents one `UKSheet` and keeps that
-    controller through fold, unfold and rotation. Regular width uses a 520 pt form sheet;
-    compact width uses the fitting `fst.first-run` page-sheet detent; compact height uses the
-    system full-height adaptation. The presented frame on SE 667×375 and Pro Max 956×440 equals
-    the window bounds, verified by `testSlabLandscapePresentedFrameEqualsWindowBounds`.
-  - **Duo chrome:** Back and Close are `horizontalOnly`. If native 40 pt rail items miss the
-    44 pt gate (measured on iOS 27.3), the first-run variant uses the shared Close visual and a
-    native chevron inside 44 pt custom-view targets with expanded hit/accessibility bounds. It
-    does not change search sheets or disable the scene rail. Folded portrait and both
-    folded-landscape rotations pass `testDuoGuideHeaderStaysClearOfFoldedRails`; the inset-card
-    fallback is not needed.
+  - **UIKit modal shell:** `UKFirstRunPresentation` presents one standard `UKSheet` `.large`
+    controller and keeps it through fold, unfold and rotation. UIKit owns the single detent,
+    default form/page sizing and compact-height full-screen adaptation; the guide sets no
+    grabber, `preferredContentSize`, page-sizing override or custom detent. The presented frame
+    on SE 667×375 and Pro Max 956×440 equals the window bounds, verified by
+    `testSlabLandscapePresentedFrameEqualsWindowBounds`.
+  - **Duo chrome:** the sheet's native `UKSystemClose.barButton` remains untouched and Back is
+    one accent-blue symbol `UIBarButtonItem`. Both keep automatic axis behavior, so folded Duo
+    moves them to the system vertical rail without a custom visual, target wrapper or competing
+    glass platter. `UITraitVerticalBarEdge` reflows the measured stage on rail-side changes.
+    Folded portrait and both folded-landscape rotations use
+    `testDuoGuideHeaderStaysClearOfFoldedRails` to verify placement, distinct controls,
+    hittability and dismissal ([HIG Designing for iPhone
+    Duo](https://developer.apple.com/design/human-interface-guidelines/designing-for-iphone-duo)).
   - **Demo stage:** a demo adopts `UKFirstRunDemoHosting` to receive a pixel-rounded
     `FirstRunStage(size:isSplit:reduceMotion:)`. The active slide alone is mounted.
     `UKFirstRunDemoSlot` publishes a nonzero size, hides decorative demos from VoiceOver and
@@ -399,7 +403,13 @@
     (+12 pt, title at `125·N` ms and description at `125·(N+1)` ms). The rise and fade are
     presentation-only Core Animation (backwards fill); the model transform stays identity, so a
     demo or the narration that sets a frame mid-entrance never lands 12 pt high (sweep
-    2026-12-10: clipped first-slide titles and the Statistics Lead icon). A 50 pt body swipe and
+    2026-12-10: clipped first-slide titles and the Statistics Lead icon). Before the presentation
+    completes, every layout pass holds `UKFirstRunSlideView` in `.pending`: the entire demo stage
+    is a zero-alpha curtain and dynamic entrance items are re-hidden after fitting. Activation
+    changes the slide to `.entered` and lifts the curtain in the same transaction as the
+    backwards-filled child entrances; once entered, later layout, fold and pose changes never
+    re-hide or restart it. Demo playback settles only its own animations, preserving
+    `fst.first-run.entrance.*`. A 50 pt body swipe and
     arrow keys feed the same state machine. Close remains active from every phase. System
     Reduce Motion settles instantly; app-only Reduce Motion and the Debug still override also
     present/dismiss without animation.
@@ -509,23 +519,24 @@ match web behaviors for animations, fades, infinite scrolls … and iOS needs a 
 Next/Skip/Back". HIG Onboarding: "make onboarding fast, fun, and optional" and teach through the
 app's own interface.
 
-### Agent decision (FRE modal, 2026-12-09): keep guide items horizontal and 44 pt
+### Agent decision (FRE modal, 2026-12-11): standard native rail chrome
 
-Question: the owner reported "On Duo the modal's controls sit partly under the status bar
-Wi-Fi/5G area." How should the first-run guide keep its Close and Back clear without changing
-every sheet?
+Question: should First Run retain its custom horizontal 44 pt targets and custom sheet sizing,
+or return to the standard `UKSheet` contract?
 
 | Option | What you'd see | HIG guidance and strength | Trade-off |
 |---|---|---|---|
-| A | Native vertical rail items in the usual system order | Designing for iPhone Duo: "in general, don't override the default bar placement" (guidance); preserve element access across poses (must) | Measured on iOS 27.3 as 40×40 pt, failing the 44 pt acceptance gate. |
-| **B (chosen)** | A horizontal in-sheet bar with `.horizontalOnly`; if native items still render 40 pt, wrap the shared Close visual/chevron in 44 pt custom-view targets | HIG Accessibility: iOS/iPadOS recommended control size is 44×44 pt (recommended); HIG Sheets: provide platform-conventional dismissal; Toolbars: standard Back retraces a hierarchy | First-run-only custom targets; does not alter modal-shell R20 search sheets. |
-| C | An inset card with a complete in-card header and 0.6 scrim | Duo: reserved-region APIs keep important elements clear (guidance) | Visually broader modal treatment; the consensus gate requires it only after B fails. |
+| **A (chosen)** | Standard native Close/Back items and the system large sheet; on folded Duo UIKit may move the items to the vertical rail | Designing for iPhone Duo: "in general, don't override the default bar placement" (guidance); Sheets: prefer standard presentation and components (guidance) | Matches every other `UKSheet`; the system owns rail placement and hit expansion. |
+| B | Keep custom-view targets horizontal and hide the outer bar-button surface | Accessibility recommends 44×44 pt controls (recommended) | Keeps the double-platter visual defect, custom sizing and one divergent sheet. |
+| C | Draw an inset card and complete header inside the sheet body | Duo reserved-region APIs permit custom components (guidance) | Broad modal treatment without an owner choice; unnecessary. |
 
-**Chose B** after A failed the measured target-size gate. It keeps the owner's existing
-Back/Close semantics and passes the folded portrait and both landscape rotations; C remains
-unnecessary. The source files are `apple-hig/references/hig/designing-for-iphone-duo.md`,
-`sheets.md`, `toolbars.md`, `accessibility.md` and `motion.md`. Owner may override with
-`/choose A` or `/choose C`.
+**Chose A.** It supersedes the 2026-12-09 target-frame decision recorded in the
+[modal shell](../../patterns/modal-shell.md): a custom `UIBarButtonItem(customView:)` produced
+two glass platters, and forcing `.horizontalOnly` defeated the platform rail. Standard symbol
+items keep their native names and functional hit regions across poses, while the unmodified
+`.large` sheet removes the non-resizable grabber and custom detent. The source files are
+`apple-hig/references/hig/designing-for-iphone-duo.md`, `sheets.md`, `toolbars.md`,
+`accessibility.md` and `motion.md`.
 
 - **Rule: a demo shows the real control.** When the page has a reusable view for what the slide
   teaches, the demo embeds it inert (`firstRunInert()`), and sheets go in a

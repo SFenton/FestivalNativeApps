@@ -188,7 +188,7 @@ final class UKFirstRunNavigationDemo: UIView, UKFirstRunDemoHosting {
     }
 
     var firstRunDemoEntranceItems: [(view: UIView, delay: TimeInterval)] {
-        [(figure, 0.3)]
+        [(card.isHidden ? figure : card, 0.3)]
     }
 
     var firstRunDemoNarrationDescription: String? {

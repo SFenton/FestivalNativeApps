@@ -14,6 +14,7 @@ class UKFirstRunRivalPlaybackView: UIView {
     private var accessibilityObserver: UKAccessibilityObserver?
     private var nextDeadline: ContinuousClock.Instant?
     private var heldForStillPresentation = false
+    private var firstRunSwapInFlight = false
     nonisolated(unsafe) private var sceneObservers: [NSObjectProtocol] = []
 
     /// - Parameter frame: Initial frame.
@@ -92,8 +93,10 @@ class UKFirstRunRivalPlaybackView: UIView {
     /// Settles all presentation-layer motion at the committed state.
     func settleFirstRunMotion() {
         for view in firstRunAnimatedViews {
-            view.layer.removeAllAnimations()
-            view.alpha = 1
+            UKFirstRunSlideView.removeDemoAnimations(from: view)
+            if isFirstRunActive || firstRunSwapInFlight {
+                view.alpha = 1
+            }
             view.transform = .identity
         }
     }
@@ -165,7 +168,9 @@ class UKFirstRunRivalPlaybackView: UIView {
                 do {
                     try await clock.sleep(until: deadline, tolerance: nil)
                     guard let self else { return }
+                    self.firstRunSwapInFlight = true
                     await self.firstRunPerformSwap()
+                    self.firstRunSwapInFlight = false
                     deadline += FirstRunDemoTiming.swapInterval
                     self.nextDeadline = deadline
                     while deadline <= clock.now {

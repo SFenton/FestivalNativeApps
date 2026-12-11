@@ -7,7 +7,7 @@ import UIKit
 @testable import FestivalUI
 
 @MainActor
-@Suite("UIKit first-run demos")
+@Suite("UIKit first-run demos", .serialized)
 struct FirstRunUIKitDemoTests {
     private final class Starts: @unchecked Sendable {
         private let lock = NSLock()
@@ -35,6 +35,80 @@ struct FirstRunUIKitDemoTests {
             starts.increment()
             throw FestivalAPIError.invalidResource
         })
+    }
+
+    private func accessibilitySettings(
+        reduceMotion: Bool, lessTransparency: Bool = false
+    ) -> () -> Void {
+        let defaults = UserDefaults.standard
+        let keys = [
+            "fst.accessibility.reduceMotion",
+            "fst.accessibility.lessTransparency",
+            "fst.accessibility.moreContrast",
+        ]
+        let saved = keys.map { defaults.object(forKey: $0) }
+        defaults.set(reduceMotion, forKey: keys[0])
+        defaults.set(lessTransparency, forKey: keys[1])
+        defaults.set(false, forKey: keys[2])
+        return {
+            for (key, value) in zip(keys, saved) {
+                if let value {
+                    defaults.set(value, forKey: key)
+                } else {
+                    defaults.removeObject(forKey: key)
+                }
+            }
+        }
+    }
+
+    private func hostCarousel(
+        page: FirstRunPageKey, slideID: String,
+        size: CGSize = CGSize(width: 393, height: 700)
+    ) throws -> (
+        window: UIWindow, carousel: UKFirstRunCarouselViewController,
+        slide: UKFirstRunSlideView, stage: UKFirstRunDemoSlot
+    ) {
+        let definition = try #require(
+            FirstRunCatalog.slides(for: page).first { $0.id == slideID }
+        )
+        let carousel = UKFirstRunCarouselViewController(
+            page: page, slides: [definition], session: sessionWithoutReads(Starts())
+        ) {}
+        let window = UIWindow(frame: CGRect(origin: .zero, size: size))
+        window.rootViewController = carousel
+        window.makeKeyAndVisible()
+        carousel.view.frame = window.bounds
+        carousel.view.setNeedsLayout()
+        carousel.view.layoutIfNeeded()
+        let slide = try #require(
+            descendants(in: carousel.view).compactMap { $0 as? UKFirstRunSlideView }.first
+        )
+        let stage = try #require(
+            descendants(in: slide).compactMap { $0 as? UKFirstRunDemoSlot }.first
+        )
+        return (window, carousel, slide, stage)
+    }
+
+    private func entranceItems(in carousel: UKFirstRunCarouselViewController) -> [UIView] {
+        let stageItems = descendants(in: carousel.view)
+            .compactMap { $0 as? UKFirstRunDemoSlot }
+            .flatMap(\.entranceItems)
+            .map(\.view)
+        let catalogueItems = descendants(in: carousel.view)
+            .compactMap { $0 as? UKFirstRunSongListPreview }
+            .flatMap(\.entrances)
+            .map(\.view)
+        var seen = Set<ObjectIdentifier>()
+        return (catalogueItems + stageItems).filter {
+            seen.insert(ObjectIdentifier($0)).inserted
+        }
+    }
+
+    private func narrationLabels(in slide: UKFirstRunSlideView) -> [UILabel] {
+        let narration = descendants(in: slide).compactMap { $0 as? UKScrollView }.first {
+            $0.accessibilityIdentifier == "fst.first-run.narration"
+        }
+        return narration?.subviews.compactMap { $0 as? UILabel } ?? []
     }
 
     private func ax5BodyStage(
@@ -621,6 +695,170 @@ struct FirstRunUIKitDemoTests {
         carousel.presentationDidFinish(animated: false)
         #expect(slide.isActiveSlide)
         #expect(!slide.accessibilityElementsHidden)
+    }
+
+    @Test("Initial layout holds the stage and rebuilt demo items behind an entrance curtain")
+    func initialLayoutBeforePresentationHoldsStageAndDynamicItemsHidden() throws {
+        let restore = accessibilitySettings(reduceMotion: false)
+        defer { restore() }
+        let cases: [(FirstRunPageKey, String, Bool)] = [
+            (.songs, "songs-song-list", true),
+            (.leaderboards, "leaderboards-overview", true),
+            (.rivals, "rivals-overview", true),
+            (.shop, "shop-overview", true),
+            (.playerHistory, "playerhistory-score-list", true),
+            (.suggestions, "suggestions-category-card", true),
+            (.songInfo, "songinfo-top-scores", true),
+            (.statistics, "statistics-top-songs", true),
+            (.statistics, "statistics-drill-down", true),
+            (.compete, "compete-hub", false),
+            (.statistics, "statistics-select-profile", false),
+        ]
+
+        for (page, slideID, expectsItems) in cases {
+            let hosted = try hostCarousel(page: page, slideID: slideID)
+            defer { hosted.window.isHidden = true }
+            hosted.carousel.view.layoutIfNeeded()
+            hosted.window.frame.size.height = 680
+            hosted.carousel.view.frame = hosted.window.bounds
+            hosted.carousel.view.setNeedsLayout()
+            hosted.carousel.view.layoutIfNeeded()
+
+            let demoItems = entranceItems(in: hosted.carousel)
+            if expectsItems { #expect(!demoItems.isEmpty, "\(slideID) populated entrance items") }
+            #expect(hosted.stage.alpha == 0, "\(slideID) stage")
+            #expect(demoItems.allSatisfy { $0.alpha == 0 }, "\(slideID) demo items")
+            let pendingNarration = narrationLabels(in: hosted.slide)
+            #expect(pendingNarration.count == 2)
+            #expect(pendingNarration.allSatisfy { $0.alpha == 0 })
+            #expect(hosted.slide.accessibilityElementsHidden)
+
+            hosted.carousel.presentationDidFinish(animated: true)
+
+            #expect(hosted.stage.alpha == 1)
+            #expect(!hosted.slide.accessibilityElementsHidden)
+            #expect(demoItems.allSatisfy { $0.alpha == 1 })
+            let enteredNarration = narrationLabels(in: hosted.slide)
+            #expect(enteredNarration.count == 2)
+            #expect(enteredNarration.allSatisfy { $0.alpha == 1 })
+            for item in demoItems + enteredNarration {
+                let fade = try #require(
+                    item.layer.animation(forKey: UKFirstRunSlideView.entranceFadeKey)
+                        as? CABasicAnimation
+                )
+                #expect((fade.fromValue as? NSNumber)?.doubleValue == 0)
+                #expect((fade.toValue as? NSNumber)?.doubleValue == 1)
+                #expect(fade.fillMode == .backwards)
+            }
+            if demoItems.isEmpty {
+                #expect(hosted.stage.layer.animation(
+                    forKey: UKFirstRunSlideView.entranceFadeKey
+                ) is CABasicAnimation)
+            }
+        }
+    }
+
+    @Test(
+        "Reduce Motion and opaque cards settle the first slide before presentation",
+        arguments: [false, true]
+    )
+    func reducedEntranceShowsFirstSlideAtRestBeforePresentation(opaque: Bool) throws {
+        let restore = accessibilitySettings(
+            reduceMotion: !opaque, lessTransparency: opaque
+        )
+        defer { restore() }
+        for (page, slideID) in [
+            (FirstRunPageKey.songs, "songs-song-list"),
+            (.leaderboards, "leaderboards-overview"),
+            (.rivals, "rivals-overview"),
+            (.compete, "compete-hub"),
+        ] {
+            let hosted = try hostCarousel(page: page, slideID: slideID)
+            defer { hosted.window.isHidden = true }
+            #expect(hosted.stage.alpha == 1)
+            let demoItems = entranceItems(in: hosted.carousel)
+            #expect(demoItems.allSatisfy { $0.alpha == 1 })
+            let narration = narrationLabels(in: hosted.slide)
+            #expect(narration.count == 2)
+            #expect(narration.allSatisfy { $0.alpha == 1 })
+            #expect(hosted.stage.layer.animationKeys()?.isEmpty ?? true)
+
+            hosted.carousel.presentationDidFinish(animated: false)
+
+            #expect(hosted.stage.alpha == 1)
+            #expect(demoItems.allSatisfy { $0.alpha == 1 })
+            #expect((demoItems + narration).allSatisfy {
+                $0.layer.animation(forKey: UKFirstRunSlideView.entranceFadeKey) == nil
+            })
+        }
+    }
+
+    @Test("Post-entrance resize preserves the stage and entrance animations")
+    func postEntranceResizeAndPlaybackDoNotRehideOrStripEntrance() throws {
+        let restore = accessibilitySettings(reduceMotion: false)
+        defer { restore() }
+        for (page, slideID) in [
+            (FirstRunPageKey.songs, "songs-song-list"),
+            (.playerHistory, "playerhistory-score-list"),
+            (.rivals, "rivals-overview"),
+        ] {
+            let hosted = try hostCarousel(page: page, slideID: slideID)
+            defer { hosted.window.isHidden = true }
+            let items = entranceItems(in: hosted.carousel)
+            #expect(!items.isEmpty)
+            hosted.carousel.presentationDidFinish(animated: true)
+
+            let withEntrance = items.filter {
+                $0.layer.animation(forKey: UKFirstRunSlideView.entranceFadeKey) != nil
+            }
+            #expect(!withEntrance.isEmpty)
+            hosted.window.frame.size.height = 675
+            hosted.carousel.view.frame = hosted.window.bounds
+            hosted.carousel.view.setNeedsLayout()
+            hosted.carousel.view.layoutIfNeeded()
+
+            #expect(hosted.stage.alpha == 1)
+            #expect(items.allSatisfy { $0.alpha == 1 })
+            #expect(withEntrance.allSatisfy {
+                $0.layer.animation(forKey: UKFirstRunSlideView.entranceFadeKey) != nil
+            })
+        }
+    }
+
+    @Test("Navigation and Song Info score chrome participate in the entrance")
+    func navigationAndSongScoresCardChromeJoinEntrance() throws {
+        let navigation = UKFirstRunNavigationDemo(
+            session: sessionWithoutReads(Starts()), layout: { .standardPhone }
+        )
+        navigation.frame = CGRect(x: 0, y: 0, width: 360, height: 260)
+        navigation.firstRunDemoAvailableSizeDidChange(.init(
+            size: navigation.bounds.size, isSplit: false, reduceMotion: false
+        ))
+        navigation.layoutIfNeeded()
+        let navigationEntrance = navigation.firstRunDemoEntranceItems.map(\.view)
+        #expect(navigationEntrance.count == 1)
+        #expect(navigationEntrance.first is UKCardView)
+
+        let scores = try #require(UKFirstRunSongScoresPreview(slideID: "songinfo-top-scores"))
+        scores.frame = CGRect(x: 0, y: 0, width: 360, height: 300)
+        scores.firstRunDemoAvailableSizeDidChange(.init(
+            size: scores.bounds.size, isSplit: false, reduceMotion: false
+        ))
+        scores.layoutIfNeeded()
+        let group = try #require(
+            descendants(in: scores).compactMap { $0 as? UKGroupSectionView }.first
+        )
+        let scoreEntrance = scores.firstRunDemoEntranceItems.map(\.view)
+        let materials = try #require(group.cardSurface?.materialEntranceViews)
+        #expect(materials.allSatisfy { material in
+            scoreEntrance.contains { $0 === material }
+        })
+        let separators = descendants(in: scores).compactMap { $0 as? UKHairlineView }
+            .filter { !$0.isHidden }
+        #expect(!separators.isEmpty)
+        #expect(separators.allSatisfy { separator in
+            scoreEntrance.contains { $0 === separator }
+        })
     }
 
     @Test("Rank By reflows at AX5 without clipping or drawing partial rows")

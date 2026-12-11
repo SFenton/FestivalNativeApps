@@ -267,41 +267,6 @@ public struct FirstRunModalLayout: Equatable, Sendable {
     }
 }
 
-// MARK: - Sheet sizing
-
-/// Pure first-run sheet sizing for form sheets and compact page-sheet detents.
-public enum FirstRunModalSizing {
-    /// The preferred regular-width form-sheet size.
-    public static func regular(
-        windowWidth: Double, windowHeight: Double, safeWidth: Double, safeHeight: Double,
-        navigationBarHeight: Double, narrationHeight: Double, preferredDemoHeight: Double,
-        footerHeight: Double = 110
-    ) -> (width: Double, height: Double) {
-        let webHeight = windowWidth > 768
-            ? min(720, 0.80 * windowHeight)
-            : min(640, 0.85 * windowHeight)
-        let needed = navigationBarHeight + max(0, footerHeight) + 32 + narrationHeight + preferredDemoHeight
-        let cap = max(0, safeHeight - 48)
-        return (
-            width: max(0, min(520, safeWidth - 48)),
-            height: min(cap, max(webHeight, needed))
-        )
-    }
-
-    /// The content-needed height for a compact-width page sheet.
-    public static func compactNeeded(
-        navigationBarHeight: Double, narrationHeight: Double, preferredDemoHeight: Double,
-        footerHeight: Double = 106
-    ) -> Double {
-        navigationBarHeight + max(0, footerHeight) + 32 + narrationHeight + preferredDemoHeight
-    }
-
-    /// Resolves the compact page detent while retaining the 0.86 portrait look.
-    public static func compactDetent(maximum: Double, needed: Double) -> Double {
-        min(max(0, maximum), max(0.86 * max(0, maximum), needed))
-    }
-}
-
 // MARK: - Demo fit
 
 /// Uniform scale-to-fit math for a decorative, non-interactive first-run demo.

@@ -138,13 +138,32 @@ final class UKFirstRunSongScoresPreview: UIView, UKFirstRunDemoHosting {
     }
 
     var firstRunDemoEntranceItems: [(view: UIView, delay: TimeInterval)] {
-        entranceItems.enumerated().map {
-            ($0.element, Double($0.offset) * staggerInterval)
+        var items: [(UIView, TimeInterval)] = []
+        if let heading {
+            items.append((heading, 0))
         }
+        let rowStart = heading == nil ? 0 : 1
+        if let materials = card.cardSurface?.materialEntranceViews {
+            items += materials.map { ($0, Double(heading == nil ? 0 : 1) * staggerInterval) }
+        }
+        for (index, row) in rows.prefix(visibleRows).enumerated() {
+            let delay = Double(rowStart + index) * staggerInterval
+            items.append((row, delay))
+            if let separator = card.separator(above: row), !separator.isHidden {
+                items.append((separator, delay))
+            }
+        }
+        if visibleRows > 0 {
+            items.append((action, Double(rowStart + visibleRows) * staggerInterval))
+        }
+        return items
     }
 
     func firstRunDemoEntranceRise(for view: UIView) -> CGFloat {
-        view === action ? 9 : 12
+        if card.cardSurface?.materialEntranceViews.contains(where: { $0 === view }) == true {
+            return 0
+        }
+        return view === action ? 9 : 12
     }
 
     func firstRunDemoAvailableSizeDidChange(_ stage: FirstRunStage) {

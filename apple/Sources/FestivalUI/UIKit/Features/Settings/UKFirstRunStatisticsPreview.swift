@@ -612,8 +612,8 @@ final class UKFirstRunTopSongsPreview: UIView, UKFirstRunDemoHosting {
             tickerTask = nil
             nextDeadline = nil
             for slot in slots {
-                slot.card.layer.removeAllAnimations()
-                slot.card.alpha = 1
+                UKFirstRunSlideView.removeDemoAnimations(from: slot.card)
+                if active { slot.card.alpha = 1 }
                 slot.card.transform = .identity
             }
         }

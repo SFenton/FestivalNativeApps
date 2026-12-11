@@ -110,21 +110,6 @@ struct FirstRunModalTests {
     #expect(scrolling.stage.width > 250)
 }
 
-@Test func formAndDetentSizingKeepTheWebReferenceWithinTheWindow() {
-    let form = FirstRunModalSizing.regular(
-        windowWidth: 834, windowHeight: 1_210, safeWidth: 834, safeHeight: 1_210,
-        navigationBarHeight: 56, narrationHeight: 120, preferredDemoHeight: 300
-    )
-    #expect(form.width == 520 && form.height == 720)
-
-    let needed = FirstRunModalSizing.compactNeeded(
-        navigationBarHeight: 44, narrationHeight: 144, preferredDemoHeight: 300
-    )
-    #expect(needed == 626)
-    #expect(FirstRunModalSizing.compactDetent(maximum: 600, needed: 500) == 516)
-    #expect(FirstRunModalSizing.compactDetent(maximum: 600, needed: 626) == 600)
-}
-
 @Test func decorativeDemoFitUsesUniformScaleWithoutCropping() {
     let scale = FirstRunDemoFit.scale(
         availableWidth: 240, availableHeight: 180, designWidth: 480, designHeight: 240

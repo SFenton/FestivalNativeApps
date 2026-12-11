@@ -71,6 +71,7 @@ final class UKFirstRunScoreListDemo: UIView, UKFirstRunDemoHosting {
     private let compactLine = UIView()
     private let compactMark = UIView()
     private var fit = FirstRunScoreListFit.unavailable
+    private var isActive = false
 
     /// The currently admitted entrance views.
     private var entranceViews: [UIView] {
@@ -284,6 +285,7 @@ final class UKFirstRunScoreListDemo: UIView, UKFirstRunDemoHosting {
     }
 
     func firstRunDemoSetActive(_ active: Bool, animated: Bool) {
+        isActive = active
         if !active { settle() }
     }
 
@@ -294,8 +296,8 @@ final class UKFirstRunScoreListDemo: UIView, UKFirstRunDemoHosting {
 
     private func settle() {
         for item in entranceViews + rows {
-            item.layer.removeAllAnimations()
-            item.alpha = 1
+            UKFirstRunSlideView.removeDemoAnimations(from: item)
+            if isActive { item.alpha = 1 }
             item.transform = .identity
         }
     }

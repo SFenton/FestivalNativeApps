@@ -32,9 +32,10 @@
    when the five-row sample's measured unshrunk width and the 220 pt narration
    column fit.
 8. Player History Sort shares the Songs `UKFirstRunSortDemo`, keeps local state
-   across pose changes and centers the guide title in the usable sheet bar while
-   Back and Close remain separate 44 pt rail-safe targets. Its mode window always
-   contains the selected mode.
+   across pose changes and leaves the native guide title, Back and Close to `UKSheet`.
+   Folded poses let UIKit place Back and Close together in the active vertical rail;
+   no custom-view target, `.horizontalOnly` override or feature-local glass replaces the
+   system items. Its mode window always contains the selected mode.
 9. Rivals overview, instrument sections and Head-to-Head rows are refitted from the
    published stage after fold or rotation. They preserve committed windows and the
    next five-second deadline, never subtract the physical rail locally and never

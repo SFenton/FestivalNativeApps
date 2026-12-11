@@ -266,11 +266,7 @@ final class UKFirstRunSongsPreview: UIView, UKFirstRunDemoHosting {
             rotationTask?.cancel()
             rotationTask = nil
             pulseEpoch = nil
-            for slot in slots {
-                slot.card.layer.removeAllAnimations()
-                slot.card.alpha = 1
-                slot.card.transform = .identity
-            }
+            settleSlots()
         }
         suggestions?.firstRunDemoSetActive(active, animated: animated)
         refreshPlayback()
@@ -801,8 +797,8 @@ final class UKFirstRunSongsPreview: UIView, UKFirstRunDemoHosting {
 
     private func settleSlots() {
         for slot in slots {
-            slot.card.layer.removeAllAnimations()
-            slot.card.alpha = 1
+            UKFirstRunSlideView.removeDemoAnimations(from: slot.card)
+            if isActive { slot.card.alpha = 1 }
             slot.card.transform = .identity
         }
     }

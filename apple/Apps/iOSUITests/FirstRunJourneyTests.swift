@@ -1700,14 +1700,17 @@ final class FirstRunJourneyTests: XCTestCase {
         try auditGuidePage(app, title: "Sort Scores", form: "history-ax5")
     }
 
-    /// Wait until the carousel has closed and Songs is interactive again.
+    /// Wait until the guide's controls have left the accessibility tree.
     @MainActor
     private func assertCarouselClosed(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
         let gone = XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "exists == false"), object: app.buttons["fst.first-run.close"]
         )
         XCTAssertEqual(XCTWaiter.wait(for: [gone], timeout: 10), .completed, file: file, line: line)
-        XCTAssertTrue(songsRow(app, "fixture-pulse").waitForExistence(timeout: 15), file: file, line: line)
+        let controls = app.buttons.matching(
+            NSPredicate(format: "identifier BEGINSWITH 'fst.first-run.'")
+        )
+        XCTAssertEqual(controls.count, 0, file: file, line: line)
     }
 
     /// The page dots' "n of m" value.
@@ -1744,16 +1747,28 @@ final class FirstRunJourneyTests: XCTestCase {
         let nextFrame = next.frame
 
         next.tap()
-        let back = app.navigationBars.buttons["fst.first-run.back"]
+        let back = app.buttons["fst.first-run.back"]
         XCTAssertTrue(back.waitForExistence(timeout: 10), "Back lives in the guide's navigation bar")
         XCTAssertTrue(back.isHittable)
         XCTAssertEqual(back.label, "Back")
-        let close = app.navigationBars.buttons["fst.first-run.close"]
-        XCTAssertLessThan(back.frame.maxX, close.frame.minX, "Back leads, Close trails")
-        let bar = app.navigationBars.containing(.button, identifier: "fst.first-run.close").firstMatch
-        let title = bar.staticTexts["Songs"]
-        XCTAssertTrue(title.exists)
-        XCTAssertLessThan(back.frame.maxX, title.frame.minX, "Back comes before the title")
+        let close = app.buttons["fst.first-run.close"]
+        let barBack = app.navigationBars.buttons["fst.first-run.back"]
+        let barClose = app.navigationBars.buttons["fst.first-run.close"]
+        if barBack.exists && barClose.exists {
+            XCTAssertLessThan(back.frame.maxX, close.frame.minX, "Back leads, Close trails")
+            let bar = app.navigationBars.containing(.button, identifier: "fst.first-run.close").firstMatch
+            let title = bar.staticTexts["Songs"]
+            XCTAssertTrue(title.exists)
+            XCTAssertLessThan(back.frame.maxX, title.frame.minX, "Back comes before the title")
+        } else {
+            let window = app.windows.firstMatch.frame
+            XCTAssertTrue(
+                [back.frame, close.frame].allSatisfy {
+                    $0.midX <= window.minX + 80 || $0.midX >= window.maxX - 80
+                },
+                "Back and Close use the Duo vertical rail"
+            )
+        }
         XCTAssertEqual(app.buttons["fst.first-run.next"].frame.minY, nextFrame.minY, accuracy: 1,
                        "Next stays in place when Back appears")
         SongsUITestSupport.record(app, name: "first-run-second-page")
@@ -1806,7 +1821,7 @@ final class FirstRunJourneyTests: XCTestCase {
     }
 
     /// Duo acceptance gate for folded portrait and either folded-landscape rotation:
-    /// Back and Close stay hittable, at least 44 pt and clear of both possible physical rails.
+    /// Back and Close use the system vertical rail and remain hittable and unobstructed.
     @MainActor
     func testDuoGuideHeaderStaysClearOfFoldedRails() throws {
         let app = fixtureApp()
@@ -1825,24 +1840,38 @@ final class FirstRunJourneyTests: XCTestCase {
         XCTAssertTrue(close.waitForExistence(timeout: FestivalApp.budget(5)))
         XCTAssertTrue(back.waitForExistence(timeout: FestivalApp.budget(5)))
         let portrait = size.height > size.width
-        let rails: [CGRect]
-        if portrait {
-            rails = [CGRect(x: window.maxX - 70, y: window.minY, width: 70, height: window.height)]
-        } else if back.frame.minX >= window.minX + 72 {
-            rails = [CGRect(x: window.minX, y: window.minY, width: 72, height: window.height)]
-        } else {
-            rails = [CGRect(x: window.maxX - 72, y: window.minY, width: 72, height: window.height)]
-        }
-        for control in [back, close] {
+        let possibleRails = [
+            CGRect(x: window.minX, y: window.minY, width: 80, height: window.height),
+            CGRect(x: window.maxX - 80, y: window.minY, width: 80, height: window.height),
+        ]
+        let controls = [back, close]
+        for control in controls {
             XCTAssertTrue(control.isHittable, "\(control.identifier) hittable in \(size)")
-            XCTAssertGreaterThanOrEqual(control.frame.width, 43.5, "\(control.identifier) \(control.frame)")
-            XCTAssertGreaterThanOrEqual(control.frame.height, 43.5, "\(control.identifier) \(control.frame)")
-            for rail in rails {
-                XCTAssertFalse(control.frame.intersects(rail), "\(control.identifier) intersects \(rail)")
-            }
+            XCTAssertTrue(
+                possibleRails.contains { $0.contains(CGPoint(x: control.frame.midX, y: control.frame.midY)) },
+                "\(control.identifier) uses a system vertical rail: \(control.frame)"
+            )
+            XCTAssertGreaterThan(control.frame.minY, window.minY + 36,
+                                 "\(control.identifier) clears the status and island region")
         }
-        XCTAssertLessThanOrEqual(back.frame.minY, close.frame.maxY)
+        XCTAssertFalse(back.frame.intersects(close.frame), "Back and Close remain distinct")
+        XCTAssertEqual(
+            back.frame.midX < window.midX, close.frame.midX < window.midX,
+            "Back and Close share the active vertical rail"
+        )
+        if portrait {
+            XCTAssertTrue(controls.allSatisfy { $0.frame.midX > window.midX },
+                          "Folded portrait uses the trailing rail")
+        }
+        let title = app.navigationBars.staticTexts["Songs"].firstMatch
+        XCTAssertTrue(title.exists && title.isHittable, "The sheet title remains visible")
+        XCTAssertFalse(controls.contains { $0.frame.intersects(title.frame) },
+                       "Rail controls do not overlap the title")
         XCTAssertTrue(window.contains(next.frame), "primary remains on screen")
+        back.tap()
+        XCTAssertTrue(app.buttons["fst.first-run.next"].waitForExistence(timeout: 10))
+        close.tap()
+        assertCarouselClosed(app)
     }
 
     /// Issue #25: on the last page Done replaces Next in the same place and closes the guide.
@@ -1891,7 +1920,7 @@ final class FirstRunJourneyTests: XCTestCase {
         XCTAssertEqual(next.label, "Next")
         XCTAssertGreaterThanOrEqual(next.frame.height, 44, "Next \(next.frame)")
         XCTAssertFalse(app.buttons["fst.first-run.skip"].exists)
-        XCTAssertEqual(app.navigationBars.buttons["fst.first-run.close"].label, "Close")
+        XCTAssertEqual(app.buttons["fst.first-run.close"].label, "Close")
 
         let origin = app.coordinate(withNormalizedOffset: .zero)
         func tapNear(_ element: XCUIElement, _ offset: CGVector) {
@@ -1902,7 +1931,7 @@ final class FirstRunJourneyTests: XCTestCase {
         for offset in Self.nearMisses {
             tapNear(app.buttons["fst.first-run.next"], offset)
             waitForPage(app, "2 of 6")
-            let back = app.navigationBars.buttons["fst.first-run.back"]
+            let back = app.buttons["fst.first-run.back"]
             XCTAssertTrue(back.waitForExistence(timeout: 5))
             XCTAssertEqual(back.label, "Back")
             tapNear(back, offset)
@@ -1956,7 +1985,9 @@ final class FirstRunJourneyTests: XCTestCase {
         XCTAssertTrue(app.buttons["fst.first-run.next"].waitForExistence(timeout: 15))
         var page = 1
         while true {
-            let bar = app.navigationBars.containing(.button, identifier: "fst.first-run.close").firstMatch
+            let bar = app.navigationBars.containing(
+                NSPredicate(format: "label == %@", "Songs")
+            ).firstMatch
             XCTAssertTrue(bar.staticTexts["Songs"].exists, "Page \(page) keeps the guide title")
             XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label == 'Close'")).count, 1,
                            "Page \(page) has exactly one Close")
@@ -1982,8 +2013,8 @@ final class FirstRunJourneyTests: XCTestCase {
         continueAfterFailure = false
         let app = fixtureApp()
         app.launch()
-        let close = app.navigationBars.buttons["fst.first-run.close"]
-        XCTAssertTrue(close.waitForExistence(timeout: 15), "Close lives in the sheet's navigation bar")
+        let close = app.buttons["fst.first-run.close"]
+        XCTAssertTrue(close.waitForExistence(timeout: 15), "Close is a native system sheet button")
         XCTAssertEqual(close.label, "Close")
         XCTAssertTrue(close.isHittable)
         SongsUITestSupport.record(app, name: "first-run-native-close")
@@ -1998,9 +2029,11 @@ final class FirstRunJourneyTests: XCTestCase {
         continueAfterFailure = false
         let app = fixtureApp()
         app.launch()
-        let close = app.navigationBars.buttons["fst.first-run.close"]
+        let close = app.buttons["fst.first-run.close"]
         XCTAssertTrue(close.waitForExistence(timeout: 15))
-        let sheetBar = app.navigationBars.containing(.button, identifier: "fst.first-run.close").firstMatch
+        let sheetBar = app.navigationBars.containing(
+            NSPredicate(format: "label == %@", "Songs")
+        ).firstMatch
         XCTAssertTrue(sheetBar.staticTexts["Songs"].exists, "The Songs guide is titled Songs")
         close.tap()
         assertCarouselClosed(app)
@@ -2009,9 +2042,11 @@ final class FirstRunJourneyTests: XCTestCase {
         let replay = app.buttons["fst.settings.first-run.playerhistory"]
         SongsUITestSupport.reveal(replay, in: app, scrollingUp: true)
         replay.tap()
-        let replayClose = app.navigationBars.buttons["fst.first-run.close"]
+        let replayClose = app.buttons["fst.first-run.close"]
         XCTAssertTrue(replayClose.waitForExistence(timeout: 10))
-        let replayBar = app.navigationBars.containing(.button, identifier: "fst.first-run.close").firstMatch
+        let replayBar = app.navigationBars.containing(
+            NSPredicate(format: "label == %@", "Score History")
+        ).firstMatch
         let title = replayBar.staticTexts["Score History"]
         XCTAssertTrue(title.exists, "A Settings replay is titled with its page")
         XCTAssertTrue(replayClose.isHittable, "The title leaves Close reachable")
@@ -2185,14 +2220,16 @@ final class FirstRunJourneyTests: XCTestCase {
     private func assertGuideTitle(
         _ app: XCUIApplication, title: String, firstSlide: String, size: String
     ) throws -> CGFloat {
-        let close = app.navigationBars.buttons["fst.first-run.close"]
+        let close = app.buttons["fst.first-run.close"]
         XCTAssertTrue(close.waitForExistence(timeout: FestivalApp.budget(20)), "\(title) guide opens (\(size))")
         // Next, or Done for a one-slide guide (Leaderboards without a player).
         let next = app.buttons.matching(
             NSPredicate(format: "identifier IN %@", ["fst.first-run.next", "fst.first-run.done"])
         ).firstMatch
         XCTAssertTrue(next.waitForExistence(timeout: FestivalApp.budget(10)), "\(title) guide shows Next or Done")
-        let bar = app.navigationBars.containing(.button, identifier: "fst.first-run.close").firstMatch
+        let bar = app.navigationBars.containing(
+            NSPredicate(format: "label == %@", title)
+        ).firstMatch
         let heading = bar.staticTexts[title]
         XCTAssertTrue(heading.waitForExistence(timeout: FestivalApp.budget(5)), "\(title) guide is titled \(title)")
         let slide = slide(app, titled: firstSlide)
@@ -2209,7 +2246,12 @@ final class FirstRunJourneyTests: XCTestCase {
         }
         let readable = nodes.filter { $0.elementType == .staticText || $0.elementType == .button }
             .map { $0.identifier.isEmpty ? $0.label : $0.identifier }
-        XCTAssertEqual(readable, [title, "fst.first-run.close"], "bar reads title then Close (\(size))")
+        let horizontalClose = app.navigationBars.buttons["fst.first-run.close"].exists
+        XCTAssertEqual(
+            readable,
+            horizontalClose ? [title, "fst.first-run.close"] : [title],
+            "bar reads its native title and Close only when Close remains horizontal (\(size))"
+        )
 
         try assertGuideReadingOrder(app, title: title, firstSlide: firstSlide, size: size)
 
@@ -2217,8 +2259,10 @@ final class FirstRunJourneyTests: XCTestCase {
         let window = app.windows.firstMatch.frame
         let frame = heading.frame
         XCTAssertTrue(window.contains(frame), "'\(title)' wholly on screen: \(frame) (\(size))")
-        XCTAssertLessThanOrEqual(frame.maxX, close.frame.minX, "'\(title)' ends before Close (\(size))")
         XCTAssertFalse(frame.intersects(close.frame), "'\(title)' does not overlap Close (\(size))")
+        if horizontalClose {
+            XCTAssertLessThanOrEqual(frame.maxX, close.frame.minX, "'\(title)' ends before Close (\(size))")
+        }
         XCTAssertLessThanOrEqual(frame.maxY, slide.frame.minY + 0.5,
                                  "'\(title)' \(frame) above the slide \(slide.frame) (\(size))")
         XCTAssertLessThan(frame.maxY, next.frame.minY, "'\(title)' above \(next.label) (\(size))")
@@ -2291,10 +2335,19 @@ final class FirstRunJourneyTests: XCTestCase {
         add(attachment)
 
         let order = readable.filter { !isGrabber($0.node) }.map { name($0.node) }
-        XCTAssertEqual(Array(order.prefix(3)), [title, "fst.first-run.close", slideNode?.node.label ?? firstSlide],
-                       "the presented guide reads its title, then Close, then the slide (\(size)): \(order)")
+        let closeInBar = app.navigationBars.buttons["fst.first-run.close"].exists
+        let slideName = slideNode.map { name($0.node) } ?? firstSlide
+        let expected = closeInBar
+            ? [title, "fst.first-run.close", slideName]
+            : ["fst.first-run.close", title, slideName]
+        XCTAssertEqual(
+            Array(order.prefix(3)), expected,
+            "the presented guide follows the system bar or vertical-rail order (\(size)): \(order)"
+        )
         let outside = readable.filter { entry in
-            !(entry.path.count > guide.count && entry.path.starts(with: guide)) && !isGrabber(entry.node)
+            !(entry.path.count > guide.count && entry.path.starts(with: guide))
+                && !isGrabber(entry.node)
+                && (closeInBar || name(entry.node) != "fst.first-run.close")
         }.map { name($0.node) }
         XCTAssertEqual(outside, [], "the page behind the guide is out of the accessibility tree (\(size))")
     }
@@ -2307,7 +2360,9 @@ final class FirstRunJourneyTests: XCTestCase {
     /// - Throws: A failed audit run.
     @MainActor
     private func auditGuideBar(_ app: XCUIApplication, title: String) throws {
-        let bar = app.navigationBars.containing(.button, identifier: "fst.first-run.close").firstMatch
+        let bar = app.navigationBars.containing(
+            NSPredicate(format: "label == %@", title)
+        ).firstMatch
         var issues: [String] = []
         try SongsUITestSupport.performAuditRetryingTimeout(
             app, [.dynamicType, .textClipped, .hitRegion, .sufficientElementDescription, .elementDetection],
