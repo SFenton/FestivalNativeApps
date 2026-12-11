@@ -16,7 +16,8 @@ private struct SummaryStateCase {
     let gold: Bool
 }
 
-/// Unavailable and hidden-chart fallbacks must paint distinct honest messages.
+/// Unavailable and hidden-chart fallbacks must paint distinct honest messages; a confirmed
+/// unscored or uncharted chart paints nothing, as on the web (#880).
 @MainActor
 @Test func selectedScoreSummaryPaintsEveryUnscoredFallback() throws {
     let profile = try #require(selectedFixtureProfiles()["fixture-player-1"])
@@ -71,7 +72,8 @@ private struct SummaryStateCase {
         )
     }
     #expect(screenshots["not-loaded"] != screenshots["no-visible-chart"])
-    #expect(screenshots["uncharted"] != screenshots["no-bass-score"])
+    #expect(screenshots["uncharted"] == screenshots["no-bass-score"])
+    #expect(screenshots["no-bass-score"] != screenshots["not-loaded"])
     #expect(screenshots["no-bass-score"] != screenshots["valid-lead"])
 }
 #endif

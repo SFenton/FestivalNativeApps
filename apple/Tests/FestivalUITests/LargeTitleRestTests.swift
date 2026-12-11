@@ -132,12 +132,15 @@ private final class WatchProbe {
     }
 }
 
-/// Wait up to `timeout` for `condition`.
+/// Poll `condition` every 5 ms, up to `timeout` of polling.
+///
+/// The budget counts polls rather than wall time: in the parallel bundle the main actor
+/// can be starved past a wall-clock deadline before the watch's own 10 ms task gets a
+/// turn, and the test's next `record` would then cancel that pending settle (#714).
 @MainActor
 private func eventually(_ timeout: Duration = .seconds(2), _ condition: () -> Bool) async -> Bool {
-    let clock = ContinuousClock()
-    let deadline = clock.now + timeout
-    while clock.now < deadline {
+    let polls = Int(timeout / .milliseconds(5))
+    for _ in 0..<polls {
         if condition() { return true }
         try? await Task.sleep(for: .milliseconds(5))
     }

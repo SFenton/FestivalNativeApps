@@ -232,6 +232,18 @@ private func boardRowHeights(
     return heights()
 }
 
+/// Whether a measured non-first row is `expected` tall. Every row after the first sits
+/// under its group segment's 1 pt hairline (`festivalGroupSegment`), which macOS may fold
+/// into the row's accessibility frame, so either height is the same row (#714).
+///
+/// - Parameters:
+///   - measured: Row 3's accessibility frame height.
+///   - expected: The row's own height (row 1's, or the one-line minimum).
+/// - Returns: True when the row is `expected` tall, with or without the hairline.
+private func segmentRow(_ measured: CGFloat, is expected: CGFloat) -> Bool {
+    [expected, expected + FestivalLeadingHairline.height].contains { abs(measured - $0) < 1 }
+}
+
 /// In the trailing pane, one long name turns **every** row into a multi-row card (rows
 /// stay one height); full width, the same board keeps one-line rows and the long name
 /// scrolls (leaderboard-row R3).
@@ -243,10 +255,10 @@ func longNameStacksTheWholeTrailingBoard(trailing: Bool) async throws {
     )
     if trailing {
         #expect(heights.row1 > LeaderboardRowMetrics.minHeight + 16, "heights: \(heights)")
-        #expect(abs(heights.row1 - heights.row3) < 1, "heights: \(heights)")
+        #expect(segmentRow(heights.row3, is: heights.row1), "heights: \(heights)")
     } else {
         #expect(abs(heights.row1 - LeaderboardRowMetrics.minHeight) < 1, "heights: \(heights)")
-        #expect(abs(heights.row3 - LeaderboardRowMetrics.minHeight) < 1, "heights: \(heights)")
+        #expect(segmentRow(heights.row3, is: LeaderboardRowMetrics.minHeight), "heights: \(heights)")
     }
 }
 
@@ -255,7 +267,7 @@ func longNameStacksTheWholeTrailingBoard(trailing: Bool) async throws {
 @Test func fittingNamesKeepOneLineRowsInTheTrailingPane() async throws {
     let heights = try await boardRowHeights(try nameFitLeaderboard(row3Name: "Row 3"), trailing: true)
     #expect(abs(heights.row1 - LeaderboardRowMetrics.minHeight) < 1, "heights: \(heights)")
-    #expect(abs(heights.row3 - LeaderboardRowMetrics.minHeight) < 1, "heights: \(heights)")
+    #expect(segmentRow(heights.row3, is: LeaderboardRowMetrics.minHeight), "heights: \(heights)")
 }
 // MARK: - Band board decision
 
