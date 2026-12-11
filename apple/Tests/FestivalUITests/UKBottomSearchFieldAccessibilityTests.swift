@@ -1,5 +1,5 @@
 #if os(iOS)
-import FestivalCore
+@testable import FestivalCore
 import FestivalDesign
 import Testing
 import UIKit
@@ -64,9 +64,281 @@ struct UKBottomSearchFieldAccessibilityTests {
         var white: CGFloat = 0
         var alpha: CGFloat = 0
         #expect(textColor.getWhite(&white, alpha: &alpha))
-        #expect(white == 1 && alpha == 1)
+        #expect(abs(white - 1) < 0.001 && alpha == 1)
         #expect(field.leftView?.tintColor == BrandUIColors.textPrimary)
         #expect(field.accessibilityLabel == "Filter Songs")
+    }
+
+    @Test("Songs keeps the Duo filter row aligned from loading through the catalogue")
+    func songsLoadingColumnIsStable() throws {
+        let catalogue = try JSONDecoder().decode(SongsResponse.self, from: Data("""
+        {"count":2,"currentSeason":9,"songs":[
+          {"songId":"alpha","title":"Alpha","artist":"Aster","year":2000,"difficulty":{"guitar":2}},
+          {"songId":"beta","title":"Beta","artist":"Birch","year":2010,"difficulty":{"guitar":2}}
+        ]}
+        """.utf8))
+        let payload = CatalogPayload(
+            catalog: catalogue, publicationId: 7, observedPublicationId: 7, isStale: false
+        )
+        let duo = DeviceLayout.resolve(LayoutSignals(
+            size: CGSize(width: 466, height: 678), widthClass: .compact,
+            verticalBarEdge: .trailing, hinge: .closed
+        ))
+        for (category, mode): (UIContentSizeCategory, SongSortMode) in [
+            (.large, .title), (.accessibilityExtraExtraLarge, .title), (.large, .year),
+        ] {
+            let session = FestivalSession(factory: { throw FestivalAPIError.invalidResource })
+            let shell = UKRootViewController()
+            shell.layout = duo
+            var context = UKContext(session: session)
+            let shellState = UKShellState()
+            shellState.layout = duo
+            context.shell = shellState
+            let songs = UKSongsViewController(context: context)
+            songs.settings = SongsSettings()
+            songs.settings.sortMode = mode
+            songs.traitOverrides.preferredContentSizeCategory = category
+            let owner = UIViewController()
+            let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 466, height: 678))
+            window.rootViewController = owner
+            owner.view.frame = window.bounds
+            window.addSubview(owner.view)
+            owner.addChild(shell)
+            shell.view = UIView(frame: owner.view.bounds)
+            owner.view.addSubview(shell.view)
+            shell.didMove(toParent: owner)
+            shell.addChild(songs)
+            songs.view.frame = shell.view.bounds
+            songs.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            shell.view.addSubview(songs.view)
+            songs.didMove(toParent: shell)
+            defer {
+                songs.willMove(toParent: nil)
+                songs.view.removeFromSuperview()
+                songs.removeFromParent()
+                shell.willMove(toParent: nil)
+                shell.view.removeFromSuperview()
+                shell.removeFromParent()
+                window.isHidden = true
+            }
+            songs.installFilterPlacement()
+            songs.view.layoutIfNeeded()
+            let field = try #require(songs.bottomField)
+            let actions = try #require(songs.bottomFilterActions)
+            let column = songs.ukContentColumn
+            if mode == .title {
+                #expect(column.trailing > BottomSearchFieldPlacement.margin)
+                if category.isAccessibilityCategory {
+                    #expect(UKSongSectionIndexView.width(for: category)
+                        > UKSongSectionIndexView.width(for: .large))
+                }
+            } else {
+                #expect(column == .standard)
+            }
+            #expect(field.contentColumn == column)
+            let loadingWidth = field.frame.width
+            let loadingEdge = actions.frame.maxX
+            #expect(loadingWidth > 0)
+            #expect(abs(loadingEdge - (songs.view.safeAreaLayoutGuide.layoutFrame.maxX - column.trailing)) <= 0.5)
+            assertBottomRow(field, actions, revealed: false)
+            #expect(!songs.chromeGate.isRevealed)
+
+            songs.isVisible = true
+            songs.state = .loaded(payload)
+            songs.recompute()
+            #expect(!songs.chromeGate.isRevealed)
+            #expect(field.alpha == 0)
+            songs.installFilterPlacement()
+            songs.view.layoutIfNeeded()
+            #expect(songs.showsIndex == (mode == .title))
+            #expect(songs.ukContentColumn == column)
+            #expect(field.contentColumn == column)
+            #expect(abs(field.frame.width - loadingWidth) <= 0.5)
+            #expect(abs(actions.frame.maxX - loadingEdge) <= 0.5)
+            #expect(field.field.accessibilityLabel == "Filter Songs")
+            #expect(field.field.accessibilityTraits.contains(.searchField))
+            #expect(field.bounds.height >= 44)
+            let controls = actions.orderedAccessibilityElements
+            #expect(controls.map(\.accessibilityIdentifier) == ["fst.songs.sort", "fst.songs.filter"])
+            for control in controls {
+                #expect(control.accessibilityTraits.contains(.button))
+                #expect(control.accessibilityLabel?.isEmpty == false)
+                #expect(control.bounds.width >= 44 && control.bounds.height >= 44)
+            }
+            #expect(field.frame.maxX <= actions.frame.minX)
+        }
+    }
+
+    @Test("Songs reveals the Duo row with its first result and keeps it through reloads")
+    func songsBottomRowRevealLifecycle() async throws {
+        let oldFades = UKFadeIn.isEnabled
+        UKFadeIn.isEnabled = false
+        defer { UKFadeIn.isEnabled = oldFades }
+        let (songs, shell, shellState, window) = makeSongsHost()
+        defer { window.isHidden = true }
+        let field = try #require(songs.bottomField)
+        let actions = try #require(songs.bottomFilterActions)
+        songs.view.layoutIfNeeded()
+        let width = field.frame.width
+        let edge = actions.frame.maxX
+        assertBottomRow(field, actions, revealed: false)
+        var menu = PageToolMenuState()
+
+        let unfolded = DeviceLayout.resolve(LayoutSignals(
+            size: CGSize(width: 932, height: 678), widthClass: .regular,
+            verticalBarEdge: .trailing, hinge: .fullyOpen
+        ))
+        let book = DeviceLayout.resolve(LayoutSignals(
+            size: CGSize(width: 932, height: 678), widthClass: .regular,
+            verticalBarEdge: .trailing, hinge: .partiallyOpen,
+            divisions: [CGRect(x: 454, y: 0, width: 24, height: 678)]
+        ))
+        let folded = shell.layout
+        for layout in [unfolded, book, .standardPhone, folded] {
+            shell.layout = layout
+            shellState.layout = layout
+            songs.installFilterPlacement()
+            assertBottomRow(field, actions, revealed: false)
+            #expect(!songs.chromeGate.isRevealed)
+        }
+
+        songs.state = .loaded(try songsPayload())
+        songs.recompute()
+        #expect(!songs.chromeGate.isRevealed)
+        try await waitForContent(songs)
+        #expect(songs.chromeGate.isRevealed)
+        #expect(!songs.chromeGate.hasRunningRevealAnimator)
+        assertBottomRow(field, actions, revealed: true)
+        songs.view.layoutIfNeeded()
+        #expect(abs(field.frame.width - width) <= 0.5)
+        #expect(abs(actions.frame.maxX - edge) <= 0.5)
+        songs.populatePageMenu(&menu)
+        #expect(menu.page?.sort != nil)
+        #expect(menu.page?.filter != nil)
+
+        songs.refreshing = true
+        songs.recompute()
+        assertBottomRow(field, actions, revealed: true)
+        for layout in [DeviceLayout.standardPhone, folded, unfolded, book, folded] {
+            shell.layout = layout
+            shellState.layout = layout
+            songs.installFilterPlacement()
+            if layout.pose != .standard {
+                assertBottomRow(field, actions, revealed: true)
+            }
+        }
+    }
+
+    @Test("An initial error cannot reveal the Duo row before a successful retry")
+    func songsBottomRowErrorThenRetry() async throws {
+        let oldFades = UKFadeIn.isEnabled
+        UKFadeIn.isEnabled = false
+        defer { UKFadeIn.isEnabled = oldFades }
+        let (songs, _, _, window) = makeSongsHost()
+        defer { window.isHidden = true }
+        let field = try #require(songs.bottomField)
+        let actions = try #require(songs.bottomFilterActions)
+        songs.state = .failed(ServiceIssue(FestivalAPIError.invalidResource))
+        songs.recompute()
+        try await waitForContent(songs)
+        #expect(!songs.chromeGate.isRevealed)
+        assertBottomRow(field, actions, revealed: false)
+        songs.state = .loading
+        songs.recompute()
+        songs.state = .loaded(try songsPayload())
+        songs.recompute()
+        try await waitForContent(songs)
+        #expect(songs.chromeGate.isRevealed)
+        assertBottomRow(field, actions, revealed: true)
+    }
+
+    @Test("The first Duo row fade survives a same-placement refresh")
+    func songsBottomRowFadeSurvivesPlacementRefresh() async throws {
+        let oldFades = UKFadeIn.isEnabled
+        UKFadeIn.isEnabled = true
+        defer { UKFadeIn.isEnabled = oldFades }
+        let (songs, _, _, window) = makeSongsHost()
+        defer { window.isHidden = true }
+        songs.state = .loaded(try songsPayload())
+        songs.recompute()
+        try await waitForContent(songs)
+        songs.chromeGate.reset()
+        songs.chromeGate.revealIfReady(true, animated: true)
+        let animator = try #require(songs.chromeGate.animator)
+        #expect(animator.isRunning)
+        songs.installFilterPlacement()
+        #expect(songs.chromeGate.animator === animator)
+        let deadline = ContinuousClock.now + .seconds(2)
+        while songs.chromeGate.animator != nil && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(songs.chromeGate.animator == nil)
+        let field = try #require(songs.bottomField)
+        let actions = try #require(songs.bottomFilterActions)
+        assertBottomRow(field, actions, revealed: true)
+    }
+
+    private func songsPayload() throws -> CatalogPayload {
+        let catalogue = try JSONDecoder().decode(SongsResponse.self, from: Data("""
+        {"count":2,"currentSeason":9,"songs":[
+          {"songId":"alpha","title":"Alpha","artist":"Aster","year":2000,"difficulty":{"guitar":2}},
+          {"songId":"beta","title":"Beta","artist":"Birch","year":2010,"difficulty":{"guitar":2}}
+        ]}
+        """.utf8))
+        return CatalogPayload(catalog: catalogue, publicationId: 7, observedPublicationId: 7, isStale: false)
+    }
+
+    private func makeSongsHost() -> (UKSongsViewController, UKRootViewController, UKShellState, UIWindow) {
+        let layout = DeviceLayout.resolve(LayoutSignals(
+            size: CGSize(width: 466, height: 678), widthClass: .compact,
+            verticalBarEdge: .trailing, hinge: .closed
+        ))
+        let session = FestivalSession(factory: { throw FestivalAPIError.invalidResource })
+        let shell = UKRootViewController()
+        shell.layout = layout
+        let shellState = UKShellState()
+        shellState.layout = layout
+        var context = UKContext(session: session)
+        context.shell = shellState
+        let songs = UKSongsViewController(context: context)
+        songs.settings = SongsSettings()
+        let owner = UIViewController()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 466, height: 678))
+        window.rootViewController = owner
+        owner.view.frame = window.bounds
+        window.addSubview(owner.view)
+        owner.addChild(shell)
+        shell.view = UIView(frame: owner.view.bounds)
+        owner.view.addSubview(shell.view)
+        shell.didMove(toParent: owner)
+        shell.addChild(songs)
+        songs.view.frame = shell.view.bounds
+        shell.view.addSubview(songs.view)
+        songs.didMove(toParent: shell)
+        songs.isVisible = true
+        songs.installFilterPlacement()
+        songs.view.layoutIfNeeded()
+        return (songs, shell, shellState, window)
+    }
+
+    private func waitForContent(_ songs: UKSongsViewController) async throws {
+        let deadline = ContinuousClock.now + .seconds(4)
+        while !songs.gate.showsContent && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        try #require(songs.gate.showsContent)
+    }
+
+    private func assertBottomRow(
+        _ field: UKBottomSearchField, _ actions: UKSongsFilterActions, revealed: Bool
+    ) {
+        #expect(field.alpha == (revealed ? 1 : 0))
+        #expect(actions.alpha == (revealed ? 1 : 0))
+        #expect(field.isUserInteractionEnabled == revealed)
+        #expect(actions.isUserInteractionEnabled == revealed)
+        #expect(field.accessibilityElementsHidden == !revealed)
+        #expect(actions.accessibilityElementsHidden == !revealed)
+        #expect(field.field.isEnabled == revealed)
     }
 
     @Test("Slab and folded-Duo companions match the painted search magnifier without flipping it")

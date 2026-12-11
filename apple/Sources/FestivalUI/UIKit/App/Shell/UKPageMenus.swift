@@ -77,7 +77,9 @@ extension UKRootViewController {
             experimentalRanks: UKSettings.bool(ExperimentalRanks.storageKey, default: ExperimentalRanks.defaultValue),
             blocked: sheetOpen || frontPage?.presentedViewController != nil
         )
-        (frontPage as? UKPageMenuProviding)?.populatePageMenu(&state)
+        if (frontPage as? UKPageToolsProviding)?.ukChromeRevealGate?.isRevealed != false {
+            (frontPage as? UKPageMenuProviding)?.populatePageMenu(&state)
+        }
         return state
     }
 }

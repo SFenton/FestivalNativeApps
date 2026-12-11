@@ -130,6 +130,7 @@ final class UKSuggestionsViewController:
     )
     private var dataSource: UICollectionViewDiffableDataSource<Section, Item>?
     private var gate: UKReloadGate?
+    private lazy var chromeGate = UKChromeRevealGate(owner: self)
     private var inner: UIView?
     private var mode: Mode?
     private var cards = UKIdentityLRU<String, CachedCard>(
@@ -247,6 +248,7 @@ final class UKSuggestionsViewController:
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
     override var settingsSignature: AnyHashable { UKSettings.visibleInstruments() }
+    override var ukChromeRevealGate: UKChromeRevealGate? { chromeGate }
 
     private var visibleInstruments: Set<Instrument> { UKSettings.visibleInstruments() }
     private var showsFilter: Bool { session.selectedPlayer != nil && session.playerLoadState == .available }
@@ -476,6 +478,7 @@ final class UKSuggestionsViewController:
     // MARK: Build
 
     override func build() {
+        chromeGate.reset()
         mode = nil
         gate = nil
         inner = nil
@@ -558,7 +561,7 @@ final class UKSuggestionsViewController:
             key: key ?? "", isLoading: isFirstPageLoading, spinnerLabel: "Loading Suggestions",
             spinnerIdentifier: "fst.suggestions.loading", prefersDisplayRateOnReload: true
         )
-        gate.onReveal = { [weak self] in self?.view.setNeedsLayout() }
+        gate.onReveal = { [weak self] in self?.revealFirstPage() }
         self.gate = gate
         showFill(gate, edgeToEdge: true)
         collection.backgroundColor = .clear
@@ -600,6 +603,13 @@ final class UKSuggestionsViewController:
         switch viewModel.loadState {
         case .idle, .loading: viewModel.categories.isEmpty
         case .failed, .loaded: false
+        }
+    }
+
+    private func revealFirstPage() {
+        view.setNeedsLayout()
+        if case .loaded = viewModel.loadState {
+            chromeGate.revealIfReady(true)
         }
     }
 
@@ -651,6 +661,9 @@ final class UKSuggestionsViewController:
         defer { UIKitLayoutCostProbe.end(measurement) }
         #endif
         gate?.update(key: session.selectedPlayer?.accountId ?? "", isLoading: isFirstPageLoading)
+        if gate?.showsContent == true {
+            revealFirstPage()
+        }
         inner?.removeFromSuperview()
         inner = nil
         visibleList = viewModel.visibleCategories(appVisibleInstruments: visibleInstruments)

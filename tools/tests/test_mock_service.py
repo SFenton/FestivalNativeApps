@@ -7,7 +7,7 @@ import threading
 import time
 import unittest
 import zlib
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
 from http.client import IncompleteRead
 from unittest.mock import patch
 from urllib.error import HTTPError, URLError
@@ -113,6 +113,88 @@ class MockServiceTests(unittest.TestCase):
         with self.assertRaises(HTTPError) as error:
             urlopen(self.base + "/__fixture__/refresh-test-reads?reset=1")
         self.assertEqual(error.exception.code, 400)
+
+    def test_songs_hold_blocks_only_catalogue_until_release(self):
+        """The explicit Songs hold leaves other reads live and releases pending requests."""
+        for query in ("", "?phase=invalid", "?phase=hold&extra=1"):
+            with self.assertRaises(HTTPError) as error:
+                urlopen(self.base + "/__fixture__/hold-songs" + query)
+            self.assertEqual(error.exception.code, 400)
+        with urlopen(self.base + "/__fixture__/hold-songs?phase=hold") as response:
+            self.assertEqual(json.load(response), {"phase": "hold"})
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            future = pool.submit(urlopen, self.base + "/api/songs")
+            try:
+                deadline = time.monotonic() + 3
+                reads = 0
+                while reads == 0 and time.monotonic() < deadline:
+                    with urlopen(self.base + "/__fixture__/refresh-test-reads") as response:
+                        reads = json.load(response)["songs"]
+                    if reads == 0:
+                        time.sleep(0.01)
+                self.assertEqual(reads, 1)
+                with urlopen(self.base + "/api/publication") as response:
+                    self.assertEqual(json.load(response)["publicationId"], 7)
+                self.assertFalse(future.done())
+            finally:
+                with urlopen(self.base + "/__fixture__/hold-songs?phase=release") as response:
+                    self.assertEqual(json.load(response), {"phase": "release"})
+            with future.result(timeout=3) as response:
+                self.assertEqual(json.load(response)["count"], 2)
+
+    def test_suggestions_and_band_rankings_holds_are_scoped_and_releasable(self):
+        """Each bounded hold parks its intended read without blocking unrelated endpoints."""
+        cases = (
+            ("suggestions", "/api/player/fixture-riv/rivals/all", "/api/player/fixture-riv/rivals/Solo_Guitar"),
+            ("band-rankings", "/api/rankings/bands/Band_Duets?page=1&pageSize=25",
+             "/api/rankings/bands/Band_Duets?page=1&pageSize=10"),
+        )
+        for name, held_path, free_path in cases:
+            with self.subTest(name=name):
+                control = self.base + "/__fixture__/hold-" + name
+                for query in ("", "?phase=invalid", "?phase=hold&extra=1", "?phase=hold&phase=release"):
+                    with self.assertRaises(HTTPError) as error:
+                        urlopen(control + query)
+                    self.assertEqual(error.exception.code, 400)
+                with urlopen(control + "?phase=hold") as response:
+                    self.assertEqual(json.load(response), {"phase": "hold"})
+                ready = (self.server.suggestions_ready if name == "suggestions"
+                         else self.server.band_rankings_ready)
+                started = threading.Event()
+                original_wait = ready.wait
+
+                def observed_wait(timeout):
+                    started.set()
+                    return original_wait(timeout)
+
+                with patch.object(ready, "wait", side_effect=observed_wait), ThreadPoolExecutor(max_workers=1) as pool:
+                    future = pool.submit(urlopen, self.base + held_path)
+                    try:
+                        self.assertTrue(started.wait(timeout=3))
+                        with urlopen(self.base + free_path) as response:
+                            self.assertEqual(response.status, 200)
+                        with self.assertRaises(FutureTimeoutError):
+                            future.result(timeout=0.2)
+                    finally:
+                        with urlopen(control + "?phase=release") as response:
+                            self.assertEqual(json.load(response), {"phase": "release"})
+                    with future.result(timeout=3) as response:
+                        self.assertEqual(response.status, 200)
+
+    def test_suggestions_and_band_rankings_hold_expiry_returns_504(self):
+        """Expired holds fail explicitly rather than serving successful responses."""
+        cases = (
+            (self.server.suggestions_ready, "/api/player/fixture-riv/rivals/all",
+             "fixture_suggestions_hold_expired"),
+            (self.server.band_rankings_ready, "/api/rankings/bands/Band_Duets?pageSize=25",
+             "fixture_band_rankings_hold_expired"),
+        )
+        for ready, path, status in cases:
+            with self.subTest(path=path), patch.object(ready, "wait", return_value=False):
+                with self.assertRaises(HTTPError) as error:
+                    urlopen(self.base + path)
+                self.assertEqual(error.exception.code, 504)
+                self.assertEqual(json.load(error.exception)["status"], status)
 
     def test_dense_suggestions_fixture_has_realistic_scored_rows_and_staggered_art(self):
         """The opt-in loopback case has bounded score and artwork arrival variety."""

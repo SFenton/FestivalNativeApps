@@ -28,6 +28,7 @@ final class UKBandRankingsViewController: UIViewController, UKPageToolsProviding
     private var page: Int
     private var state: RankLoadState<BandRankingsPayload> = .loading
     private var board: BoardSummary?
+    private lazy var chromeGate = UKChromeRevealGate(owner: self)
     private var loadTask: Task<Void, Never>?
     private let boardView: UKBoardView
     nonisolated(unsafe) private var settingsObserver: NSObjectProtocol?
@@ -104,6 +105,8 @@ final class UKBandRankingsViewController: UIViewController, UKPageToolsProviding
         settingsObserver = NotificationCenter.default.addObserver(forName: UKSettings.didChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.settingsChanged() }
         }
+        boardView.gate.onChromeReveal = { [weak self] in self?.revealChromeIfReady() }
+        chromeGate.onChange = { [weak self] _ in self?.applyChrome() }
         lastRankBy = rankBy
         startLoad()
     }
@@ -147,6 +150,7 @@ final class UKBandRankingsViewController: UIViewController, UKPageToolsProviding
         }
         return tools
     }
+    var ukChromeRevealGate: UKChromeRevealGate? { chromeGate }
 
     private lazy var bandTypeRailItem = makeBandTypeRailItem()
 
@@ -245,6 +249,7 @@ final class UKBandRankingsViewController: UIViewController, UKPageToolsProviding
                 board = BoardSummary(totalTeams: payload.rankings.totalTeams, totalPages: payload.rankings.pageCount)
                 state = .loaded(payload)
                 boardView.gate.update(key: requested, isLoading: false)
+                revealChromeIfReady()
                 render()
             } catch is CancellationError {
                 return
@@ -319,7 +324,8 @@ final class UKBandRankingsViewController: UIViewController, UKPageToolsProviding
 
     private func applyChrome() {
         let chrome = boardView.chrome
-        boardView.alignsToSearchRow = board != nil
+        boardView.alignsToSearchRow = chromeGate.isRevealed && board != nil
+        guard chromeGate.isRevealed else { return }
         let bar = self.bar ?? UKRankingsFloatingBar(
             idPrefix: "fst.band-rankings", menuIdentifier: "fst.band-rankings.band-type-menu",
             menuIcon: "person.3.fill", shell: context.shell
@@ -330,6 +336,7 @@ final class UKBandRankingsViewController: UIViewController, UKPageToolsProviding
             state: board.map { RankingsPagerState(page: page, totalPages: $0.totalPages) },
             menu: bandTypeMenu(), menuTitle: bandType.label, verticalBar: verticalBar
         )
+        chromeGate.manage(bar)
         if bar.superview == nil {
             chrome.addArrangedSubview(ukChromePadded(
                 bar,
@@ -340,6 +347,12 @@ final class UKBandRankingsViewController: UIViewController, UKPageToolsProviding
                     right: 0
                 )
             ))
+        }
+    }
+
+    private func revealChromeIfReady() {
+        if case .loaded = state {
+            chromeGate.revealIfReady(boardView.gate.showsContent)
         }
     }
 }

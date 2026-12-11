@@ -63,6 +63,70 @@ final class DuoFilterFieldAccessibilityJourneyTests: XCTestCase {
         ProcessInfo.processInfo.environment["FST_SONGS_SCROLL_FIXTURE_URL"] ?? "http://127.0.0.1:8765"
     }
 
+    /// The bottom tools become reachable only when the first Songs result is revealed.
+    @MainActor
+    func testDuoBottomRowWaitsForSongRowsToReveal() throws {
+        try XCTSkipUnless(
+            (ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] ?? "").contains("Duo"),
+            "Needs the folded Duo"
+        )
+        continueAfterFailure = false
+        let origin = try XCTUnwrap(URL(string: Self.fixtureURL))
+        XCTAssertEqual(origin.scheme, "http")
+        XCTAssertEqual(origin.host, "127.0.0.1")
+        defer { setSongsHold("release") }
+        setSongsHold("hold")
+        let app = FestivalApp.makeApp([
+            "FST_API_BASE_URL": Self.fixtureURL,
+            "FST_DEBUG_ANONYMOUS": "1",
+            "FST_DEBUG_TAB": "songs",
+        ])
+        app.launch()
+        defer { app.terminate() }
+        let spinner = app.activityIndicators["Loading songs"]
+        XCTAssertTrue(spinner.waitForExistence(timeout: FestivalApp.budget(20)))
+        let field = field(in: app)
+        let sort = app.buttons[Self.sort]
+        let filter = app.buttons[Self.filterAction]
+        let card = app.buttons.matching(
+            NSPredicate(format: "identifier BEGINSWITH %@", "fst.songs.row.")
+        ).firstMatch
+        for control in [field, sort, filter, card] {
+            XCTAssertFalse(control.exists)
+            XCTAssertFalse(control.isHittable)
+        }
+        setSongsHold("release")
+        for control in [card, field, sort, filter] {
+            XCTAssertTrue(control.waitForExistence(timeout: FestivalApp.budget(20)))
+            let hittable = expectation(
+                for: NSPredicate(format: "hittable == true"), evaluatedWith: control
+            )
+            wait(for: [hittable], timeout: FestivalApp.budget(20))
+        }
+        for control in [field, sort, filter] {
+            XCTAssertGreaterThanOrEqual(control.frame.width, Self.minimumTarget)
+            XCTAssertGreaterThanOrEqual(control.frame.height, Self.minimumTarget)
+        }
+        XCTAssertEqual(filter.frame.maxX, card.frame.maxX, accuracy: 0.75)
+    }
+
+    /// Sets the bounded loopback hold and waits for acknowledgement.
+    @MainActor
+    private func setSongsHold(_ phase: String) {
+        guard let url = URL(string: "\(Self.fixtureURL)/__fixture__/hold-songs?phase=\(phase)") else {
+            XCTFail("Invalid fixture URL")
+            return
+        }
+        let done = expectation(description: "Songs fixture \(phase)")
+        nonisolated(unsafe) var status: Int?
+        URLSession.shared.dataTask(with: url) { _, response, _ in
+            status = (response as? HTTPURLResponse)?.statusCode
+            done.fulfill()
+        }.resume()
+        wait(for: [done], timeout: 5)
+        XCTAssertEqual(status, 200, "Songs fixture \(phase) failed")
+    }
+
     /// The real outer display keeps the Search button and Filter Songs level and
     /// separate. The field is one reachable search control, not a stop for its icon.
     @MainActor

@@ -61,6 +61,8 @@ struct UKPageTool {
 protocol UKPageToolsProviding: UIViewController {
     /// The page's tools, any order.
     var ukPageTools: [UKPageTool] { get }
+    /// The first-content gate for tools, menus and managed overlays.
+    var ukChromeRevealGate: UKChromeRevealGate? { get }
     /// Prominent actions before the account group in the header or after Back/Close in the rail.
     var ukPinnedBarItems: [UIBarButtonItem] { get }
     /// Whether the page shows the notifications bell (some pages hide it).
@@ -71,6 +73,7 @@ protocol UKPageToolsProviding: UIViewController {
 }
 
 extension UKPageToolsProviding {
+    var ukChromeRevealGate: UKChromeRevealGate? { nil }
     var ukPinnedBarItems: [UIBarButtonItem] { [] }
     var ukShowsNotifications: Bool { true }
     var ukToolsStayInBar: Bool { false }

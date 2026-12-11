@@ -46,6 +46,63 @@ private final class TestUKChromeActions: UKChromeActions {
     func chromePressProfile() { pressedProfile += 1 }
 }
 
+@MainActor
+private final class HostedFloatingToolsPage: UIViewController, UKPageToolsProviding {
+    lazy var revealGate = UKChromeRevealGate(owner: self)
+    var ukChromeRevealGate: UKChromeRevealGate? { revealGate }
+
+    let tool = {
+        let item = UIBarButtonItem(
+            title: "Filter", image: UIImage(systemName: "line.3.horizontal.decrease"),
+            target: nil, action: nil
+        )
+        item.accessibilityIdentifier = "fst.test.floating-tools.filter"
+        item.accessibilityLabel = "Filter"
+        return item
+    }()
+
+    var ukPageTools: [UKPageTool] {
+        [UKPageTool(order: 1, item: tool, verticalBarPlacement: .bottomRail)]
+    }
+}
+
+@MainActor
+private struct HostedFloatingToolsShell {
+    let root: UKRootViewController
+    let window: UIWindow
+    let page: HostedFloatingToolsPage
+    let stack: UKSectionStack
+
+    static func make() -> HostedFloatingToolsShell {
+        let root = UKRootViewController()
+        root.deviceIsPhoneOverride = false
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.rootViewController = root
+        window.makeKeyAndVisible()
+        root.loadViewIfNeeded()
+        window.layoutIfNeeded()
+
+        let page = HostedFloatingToolsPage()
+        let stack = UKSectionStack(section: root.selected, root: page, host: root)
+        root.stacks[root.selected] = stack
+        root.tabs.addChild(stack)
+        stack.view.frame = root.tabs.view.bounds
+        stack.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        root.tabs.view.addSubview(stack.view)
+        stack.didMove(toParent: root.tabs)
+        root.updateFloatingTools()
+        return HostedFloatingToolsShell(root: root, window: window, page: page, stack: stack)
+    }
+
+    func close() {
+        stack.willMove(toParent: nil)
+        stack.view.removeFromSuperview()
+        stack.removeFromParent()
+        window.rootViewController = nil
+        window.isHidden = true
+    }
+}
+
 /// Single owner for the selected-player account controls in each window layout.
 @MainActor
 @Suite("Root account chrome")
@@ -121,6 +178,98 @@ struct UIKitRootChromeInstallationTests {
         safeAreaInsets: EdgeInsets(top: 0, leading: 0, bottom: 34, trailing: 84),
         verticalBarEdge: .trailing, hinge: .closed
     ))
+
+    @Test("A first content reveal installs floating tools once in the selected stack")
+    func firstContentRevealInstallsFloatingTools() throws {
+        let host = HostedFloatingToolsShell.make()
+        defer { host.close() }
+        let root = host.root
+
+        #expect(root.tools(of: host.page).isEmpty)
+        root.updateFloatingTools()
+        #expect(root.floatingTools.isHidden)
+
+        host.page.revealGate.revealIfReady(true, animated: false)
+
+        #expect(root.tools(of: host.page).count == 1)
+        #expect(!root.floatingTools.isHidden)
+        #expect(root.floatingTools.alpha == 1)
+        #expect(root.floatingTools.superview === host.stack.view)
+        #expect(root.floatingTools.isUserInteractionEnabled)
+        #expect(!root.floatingTools.accessibilityElementsHidden)
+    }
+
+    @Test("A modal sheet keeps hosted floating tools visible and refreshes them in place")
+    func modalSheetKeepsHostedFloatingToolsVisible() async throws {
+        let host = HostedFloatingToolsShell.make()
+        defer { host.close() }
+        host.page.revealGate.revealIfReady(true, animated: false)
+        let root = host.root
+        assertVisible(root.floatingTools)
+
+        let sheet = UKSheet.make(
+            UIViewController(),
+            title: "Test Sheet",
+            closeIdentifier: "fst.test.sheet.close"
+        )
+        root.present(sheet, animated: false)
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(root.presentedViewController === sheet)
+        assertVisible(root.floatingTools)
+
+        let originalButton = try #require(
+            button(
+                identifiedBy: "fst.test.floating-tools.filter",
+                in: root.floatingTools
+            )
+        )
+        UKPageToolAppearance.apply(active: true, to: host.page.tool)
+        host.page.ukPageToolsDidChange()
+        let refreshedButton = try #require(
+            button(
+                identifiedBy: "fst.test.floating-tools.filter",
+                in: root.floatingTools
+            )
+        )
+        #expect(refreshedButton === originalButton)
+        #expect(refreshedButton.accessibilityTraits.contains(.selected))
+        #expect(root.floatingTools.layer.animation(forKey: "opacity") == nil)
+        assertVisible(root.floatingTools)
+
+        var dismissed = false
+        root.dismiss(animated: true) { dismissed = true }
+        assertVisible(root.floatingTools)
+        try #require(await FrameTicker.wait(timeout: 3) { dismissed } != nil)
+        #expect(root.presentedViewController == nil)
+        assertVisible(root.floatingTools)
+    }
+
+    @Test("Drawer and Search apply the hosted overlay accessibility policy")
+    func drawerAndSearchApplyHostedOverlayPolicy() async throws {
+        let host = HostedFloatingToolsShell.make()
+        defer { host.close() }
+        host.page.revealGate.revealIfReady(true, animated: false)
+        let root = host.root
+        assertVisible(root.floatingTools)
+        #expect(root.floatingTools.superview === host.stack.view)
+
+        root.openDrawer(animated: false)
+        #expect(root.drawer != nil)
+        #expect(root.tabs.view.accessibilityElementsHidden)
+        #expect(!root.floatingTools.accessibilityElementsHidden)
+        assertVisible(root.floatingTools)
+
+        root.dismissDrawer()
+        #expect(!root.tabs.view.accessibilityElementsHidden)
+        assertVisible(root.floatingTools)
+        try #require(await FrameTicker.wait(timeout: 3) { root.drawer == nil } != nil)
+        assertVisible(root.floatingTools)
+
+        root.searchActive = true
+        root.updateFloatingTools()
+        #expect(root.floatingTools.isHidden)
+        #expect(root.floatingTools.accessibilityElementsHidden)
+    }
 
     @Test("Slab iPhone page tools share one header group before the account spacer")
     func slabPhoneSongDetailToolsShareHeaderGroup() throws {
@@ -380,6 +529,23 @@ struct UIKitRootChromeInstallationTests {
         item.accessibilityIdentifier = identifier
         item.accessibilityLabel = label
         return item
+    }
+
+    private func assertVisible(_ tools: UKFloatingPageToolsView) {
+        #expect(tools.alpha == 1)
+        #expect(!tools.isHidden)
+        #expect(tools.isUserInteractionEnabled)
+        #expect(!tools.accessibilityElementsHidden)
+    }
+
+    private func button(identifiedBy identifier: String, in view: UIView) -> UIButton? {
+        if let button = view as? UIButton, button.accessibilityIdentifier == identifier {
+            return button
+        }
+        for subview in view.subviews {
+            if let match = button(identifiedBy: identifier, in: subview) { return match }
+        }
+        return nil
     }
 }
 

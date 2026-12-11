@@ -106,6 +106,46 @@ struct SongsPipelineTests {
         ) == [.maxDistance, .maxScoreDiff])
     }
 
+    @Test func loadingProjectsOnlyDeterministicSortFallbacks() throws {
+        let player = try JSONDecoder().decode(
+            SelectedPlayerIdentity.self,
+            from: Data(#"{"accountId":"fixture-player","displayName":"Fixture Player"}"#.utf8)
+        )
+        let anonymous = FestivalSession(factory: { throw FestivalAPIError.invalidResource })
+        let selected = FestivalSession(
+            factory: { throw FestivalAPIError.invalidResource }, debugSelectedPlayer: player
+        )
+        func check(
+            _ mode: SongSortMode, player: Bool = false, instrument: Instrument? = nil,
+            visible: Set<Instrument> = [.lead], hideShop: Bool = false,
+            expected: SongSortMode
+        ) {
+            var settings = SongsSettings()
+            settings.sortMode = mode
+            settings.hideShop = hideShop
+            let pipeline = SongsPipeline(
+                session: player ? selected : anonymous, payload: nil,
+                settings: settings, instrument: instrument, visibleInstruments: visible
+            )
+            #expect(pipeline.projectedSortMode == expected)
+            #expect(pipeline.reservesIndexColumn == (expected == .title || expected == .artist))
+        }
+        check(.title, expected: .title)
+        check(.artist, expected: .artist)
+        check(.year, expected: .year)
+        check(.duration, expected: .duration)
+        check(.shop, hideShop: true, expected: .title)
+        check(.shop, expected: .shop)
+        for mode: SongSortMode in [.hasFC, .lastPlayed] {
+            check(mode, expected: .title)
+            check(mode, player: true, visible: [], expected: .title)
+            check(mode, player: true, expected: mode)
+        }
+        check(.score, instrument: .lead, expected: .title)
+        check(.score, player: true, expected: .title)
+        check(.score, player: true, instrument: .lead, expected: .score)
+    }
+
     @Test func scoreSortsPauseWithoutCurrentScoresButIntensityDoesNot() throws {
         let player = try JSONDecoder().decode(SelectedPlayerIdentity.self, from: Data("""
         {"accountId":"fixture-pause","displayName":"Fixture Pause"}

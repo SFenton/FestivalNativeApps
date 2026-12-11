@@ -142,6 +142,7 @@ final class UKRivalsViewController:
 
     private let model = UKRivalsHubModel()
     private var gate: UKReloadGate?
+    private lazy var chromeGate = UKChromeRevealGate(owner: self)
     private var key: UKRivalsHubLoadKey?
     private var loadingObservation: UKObservation?
     private var revealed = false
@@ -322,6 +323,7 @@ final class UKRivalsViewController:
     override var columnSpacing: CGFloat { 24 }
 
     override var settingsSignature: AnyHashable { settingsSnapshot() }
+    override var ukChromeRevealGate: UKChromeRevealGate? { chromeGate }
 
     private func settingsSnapshot() -> SettingsSnapshot {
         SettingsSnapshot(
@@ -357,6 +359,7 @@ final class UKRivalsViewController:
     // MARK: Build
 
     override func build() {
+        chromeGate.reset()
         loadingObservation?.cancel()
         loadingObservation = nil
         preparing = false
@@ -482,6 +485,7 @@ final class UKRivalsViewController:
 
     private func revealPage() {
         revealed = true
+        chromeGate.revealIfReady(true)
         if let initialSections {
             self.initialSections = nil
             publishSections(initialSections)

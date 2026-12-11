@@ -907,6 +907,64 @@ final class UKLeaderboardsJourneyTests: XCTestCase {
     }
 
     #if FST_UIKIT_PORT
+    /// The initial Full Rankings spinner owns the instrument menu until content reveals.
+    @MainActor
+    func testFullRankingsInstrumentWaitsForFirstReveal() async throws {
+        try await Self.setFullRankingsHold("hold")
+        addTeardownBlock { try await Self.setFullRankingsHold("release") }
+        let app = launch(route: "fullRankings:Solo_Guitar")
+        defer { app.terminate() }
+        let spinner = app.activityIndicators["fst.full-rankings.loading"]
+        XCTAssertTrue(spinner.waitForExistence(timeout: FestivalApp.budget(15)))
+        let menu = app.buttons["fst.full-rankings.instrument-menu"]
+        XCTAssertFalse(menu.exists)
+        XCTAssertFalse(menu.isHittable)
+        try await Self.setFullRankingsHold("release")
+        XCTAssertTrue(menu.waitForExistence(timeout: FestivalApp.budget(20)))
+        XCTAssertTrue(menu.isHittable)
+        XCTAssertFalse(menu.label.isEmpty)
+    }
+
+    /// Band size stays available after the first reveal, including during a later switch.
+    @MainActor
+    func testBandRankingsMenuWaitsForFirstReveal() async throws {
+        @Sendable func hold(_ phase: String) async throws {
+            var control = try XCTUnwrap(URLComponents(string: SongsUITestSupport.fixtureURL))
+            try XCTSkipUnless(control.scheme == "http" && control.host == "127.0.0.1" && control.port != nil)
+            control.path = "/__fixture__/hold-band-rankings"
+            control.queryItems = [URLQueryItem(name: "phase", value: phase)]
+            let (data, response) = try await URLSession.shared.data(from: XCTUnwrap(control.url))
+            XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+            XCTAssertEqual(try JSONDecoder().decode([String: String].self, from: data)["phase"], phase)
+        }
+        try await hold("hold")
+        addTeardownBlock { try await hold("release") }
+        let app = launch(route: "bandRankings:Band_Duets")
+        defer { app.terminate() }
+        let spinner = app.activityIndicators["Loading rankings"]
+        XCTAssertTrue(spinner.waitForExistence(timeout: FestivalApp.budget(15)))
+        let menu = app.buttons["fst.band-rankings.band-type-menu"]
+        XCTAssertFalse(menu.exists)
+        XCTAssertFalse(menu.isHittable)
+        try await hold("release")
+        XCTAssertTrue(menu.waitForExistence(timeout: FestivalApp.budget(20)))
+        XCTAssertTrue(menu.isHittable)
+        XCTAssertEqual(menu.label, "Band size")
+        try app.performAccessibilityAudit(for: [.hitRegion, .sufficientElementDescription]) { issue in
+            issue.element?.identifier != "fst.band-rankings.band-type-menu"
+        }
+        try await hold("hold")
+        menu.tap()
+        let trios = app.buttons["fst.band-rankings.band-type.Band_Trios"]
+        XCTAssertTrue(trios.waitForExistence(timeout: 5))
+        trios.tap()
+        XCTAssertTrue(spinner.waitForExistence(timeout: FestivalApp.budget(10)))
+        XCTAssertTrue(menu.isHittable)
+        try await hold("release")
+        XCTAssertTrue(spinner.waitForNonExistence(timeout: FestivalApp.budget(20)))
+        XCTAssertTrue(menu.isHittable)
+    }
+
     /// An incomplete overview exposes neither rows nor section jumps. The fully prepared
     /// accessible grid and its farthest Quick Link arrive together.
     @MainActor

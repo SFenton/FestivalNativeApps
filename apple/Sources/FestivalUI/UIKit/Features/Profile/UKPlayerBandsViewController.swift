@@ -15,7 +15,7 @@ import UIKit
 /// and are not drawn beneath it (issue #305).
 @MainActor
 final class UKPlayerBandsViewController:
-    UIViewController, UICollectionViewDelegate, UKScrollReflowSource {
+    UIViewController, UICollectionViewDelegate, UKPageToolsProviding, UKScrollReflowSource {
     // MARK: Types
 
     private struct RequestKey: Hashable {
@@ -49,6 +49,7 @@ final class UKPlayerBandsViewController:
 
     private let picker = UISegmentedControl()
     private let gate: UKReloadGate
+    private lazy var chromeGate = UKChromeRevealGate(owner: self)
     private lazy var pager = UKRankingsPagerView(idPrefix: "fst.player-bands", shell: context.shell)
     private lazy var pagerHost = ukChromePadded(
         pager,
@@ -119,7 +120,9 @@ final class UKPlayerBandsViewController:
         view.backgroundColor = .clear
         ukInstallAccountItems()
         buildPicker()
+        chromeGate.manage(picker)
         buildContent()
+        gate.onReveal = { [weak self] in self?.revealChromeIfReady() }
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self, UITraitHorizontalSizeClass.self]) { (self: UKPlayerBandsViewController, _) in
             self.updateColumns()
             guard self.batchSize != self.appliedBatchSize, case let .loaded(payload) = self.state else { return }
@@ -390,7 +393,17 @@ final class UKPlayerBandsViewController:
             }
         }
         gate.update(key: requestKey, isLoading: state.isLoading)
+        revealChromeIfReady()
         view.setNeedsLayout()
+    }
+
+    var ukPageTools: [UKPageTool] { [] }
+    var ukChromeRevealGate: UKChromeRevealGate? { chromeGate }
+
+    private func revealChromeIfReady() {
+        if case .loaded = state {
+            chromeGate.revealIfReady(gate.showsContent)
+        }
     }
 
     private func apply(_ rows: [PlayerBandEntry], resettingOffset: Bool = true) {

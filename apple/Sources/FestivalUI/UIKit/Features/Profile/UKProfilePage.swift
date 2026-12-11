@@ -306,6 +306,7 @@ class UKProfileScrollViewController: UIViewController, UIScrollViewDelegate, UKP
 
     // MARK: Page tools
 
+    var ukChromeRevealGate: UKChromeRevealGate? { nil }
     var ukPageTools: [UKPageTool] { quickLinks?.tool.map { [$0] } ?? [] }
 
     /// Whether the shell installs this page's bar and combines its tools with the account group.
