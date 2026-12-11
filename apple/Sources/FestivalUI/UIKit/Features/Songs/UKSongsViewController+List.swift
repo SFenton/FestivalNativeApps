@@ -31,12 +31,18 @@ extension UKSongsViewController: UKContentColumnProviding {
         return layout.widthClass == .regular && layout.heightClass == .regular
     }
 
+    /// Whether the current presentation, or projected sort during loading, needs
+    /// the trailing A–Z rail column.
+    var reservesIndexColumn: Bool {
+        state.isLoading ? makePipeline().reservesIndexColumn : showsIndex
+    }
+
     /// Width to keep clear of the trailing A–Z rail beyond the rows' own margin.
     var scrubberExtraInset: CGFloat {
-        guard showsIndex else { return 0 }
+        guard reservesIndexColumn else { return 0 }
         let reserve = UKSongSectionIndexView.width(for: traitCollection.preferredContentSizeCategory)
             + max(2, ukLayout.cutoutInsets.trailing) + 6
-        return max(0, reserve - 16)
+        return max(0, reserve - BottomSearchFieldPlacement.margin)
     }
 
     var ukContentColumn: ContentColumnInsets {
@@ -227,8 +233,8 @@ extension UKSongsViewController: UKContentColumnProviding {
 
     /// Banner padding comes from the plain List; the folded rail already owns its side's gutter.
     private var noticeRowInsets: NSDirectionalEdgeInsets {
-        var leading: CGFloat = 16
-        var trailing = 16 + scrubberExtraInset
+        var leading = BottomSearchFieldPlacement.margin
+        var trailing = BottomSearchFieldPlacement.margin + scrubberExtraInset
         let layout = noticeWindowLayout
         if usesCoverNoticeRows, case let .verticalBar(edge) = layout.sectionChrome {
             leading = edge == .leading ? 0 : 20
@@ -387,6 +393,9 @@ extension UKSongsViewController: UKContentColumnProviding {
         showsIndex = newShowsIndex
         effectiveMode = mode
         gate.update(key: reloadKey, isLoading: state.isLoading || searchText != settledSearch || refreshing)
+        if gate.showsContent {
+            chromeGate.revealIfReady(presented.allowsBottomFilterRow)
+        }
         applyPresentation(pipeline: pipeline)
         updateTools(pipeline: pipeline)
         updateRefreshAnchor()

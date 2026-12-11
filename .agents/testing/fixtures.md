@@ -74,6 +74,12 @@ Hold control (any listener, no flag; #430): `GET /__fixture__/hold-paths?seconds
 
 Shop hold (dedicated loopback listener): `GET /__fixture__/hold-shop?phase=hold` blocks Shop responses for up to 25 s per read; `phase=release` resumes them. Use it to inspect the actual page spinner, and release in teardown even if an assertion fails.
 
+Songs hold (dedicated loopback listener): `GET /__fixture__/hold-songs?phase=hold|release` blocks only Songs responses for up to 25 s per read (then HTTP 504). Release it in teardown even if an assertion fails.
+
+Suggestions hold (dedicated loopback listener): `GET /__fixture__/hold-suggestions?phase=hold|release` blocks the combined `/api/player/{id}/rivals/all` read used when preparing Suggestions, for up to 25 s per read (then HTTP 504). This is a shared read, not a Suggestions-specific endpoint. Release it in teardown.
+
+Band Rankings hold (dedicated loopback listener): `GET /__fixture__/hold-band-rankings?phase=hold|release` blocks 25-row band ranking list reads for up to 25 s per read (then HTTP 504); overview previews and team details remain available. Release it in teardown.
+
 Shop density and browser: `--shop-dense` adds a third synthetic offer without changing the default two-offer feed. Point the native journey at that listener with `TEST_RUNNER_FST_SHOP_DENSE_FIXTURE_URL=http://127.0.0.1:<port>`. The explicit Debug browser opt-in opens `/__fixture__/shop-browser` on the same loopback origin instead of visiting the real Item Shop.
 
 Full Rankings hold (dedicated loopback listener): `GET /__fixture__/hold-full-rankings?phase=hold|release&target=lead|next|drums` parks exactly one full board (`pageSize=25`): Lead page 1 (the default), Lead page 2, or Drums page 1. Overview previews are unaffected. Use `--large-rankings` to exercise pagination and scrolling.

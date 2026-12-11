@@ -38,6 +38,18 @@ private func fixtureSong(title: String, artist: String = "Artist", year: Int? = 
     #expect(sections.map(\.label) == ["Z", "A"])
 }
 
+@Test func supportedModesMatchMultiSectionResults() throws {
+    let songs = try [
+        fixtureSong(title: "Alpha", artist: "Aster"),
+        fixtureSong(title: "Beta", artist: "Birch"),
+    ]
+    for mode in SongSortMode.allCases {
+        let expected = mode == .title || mode == .artist
+        #expect(SongSectionIndex.supports(mode) == expected)
+        #expect((SongSectionIndex.sections(songs, mode: mode).count > 1) == expected)
+    }
+}
+
 /// Year has no A–Z scrubber (operator, 2026-09-28); it uses decade sections instead.
 @Test func yearHasNoScrubberSections() throws {
     let songs = try [

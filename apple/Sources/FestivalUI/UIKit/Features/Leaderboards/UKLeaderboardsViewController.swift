@@ -81,7 +81,7 @@ final class UKLeaderboardsViewController:
     private var pageTopScrollEdge: UKScrollEdge?
     private var gridGeneration = 0
     private var mountedGrid: Grid?
-    private var showsCardLinks = false
+    private lazy var chromeGate = UKChromeRevealGate(owner: self)
 
     /// Narrowest card the two-column grid may draw at the default text size.
     private static let minimumCardWidth = LeaderboardsScreen.minimumCardWidth
@@ -174,7 +174,7 @@ final class UKLeaderboardsViewController:
         ukRegisterScrollReflow(scroll, source: self)
         pageTopScrollEdge = UKScrollEdge(scrollView: scroll)
         quickLinks.onToolChange = { [weak self] in
-            guard let self, showsCardLinks, viewIfLoaded?.window != nil else { return }
+            guard let self, chromeGate.isRevealed, viewIfLoaded?.window != nil else { return }
             ukPageToolsDidChange()
         }
         settingsObserver = NotificationCenter.default.addObserver(forName: UKSettings.didChange, object: nil, queue: .main) { [weak self] _ in
@@ -189,17 +189,14 @@ final class UKLeaderboardsViewController:
             if !first { keyMayHaveChanged() }
         }
         gate.onReveal = { [weak self] in
-            guard let self else { return }
-            showsCardLinks = true
-            if viewIfLoaded?.window != nil { quickLinks.didAppear() }
-            ukPageToolsDidChange()
+            self?.revealChromeIfReady()
         }
         keyMayHaveChanged()
     }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        if showsCardLinks { quickLinks.didAppear() }
+        if chromeGate.isRevealed { quickLinks.didAppear() }
         UKRefreshCommands.shared.register(self) { [weak self] in await self?.loadAll() }
     }
 
@@ -257,9 +254,10 @@ final class UKLeaderboardsViewController:
             }
             tools.append(UKPageTool(order: PageToolOrder.primary, item: item))
         }
-        if showsCardLinks, let quick = quickLinks.tool { tools.append(quick) }
+        if chromeGate.isRevealed, let quick = quickLinks.tool { tools.append(quick) }
         return tools
     }
+    var ukChromeRevealGate: UKChromeRevealGate? { chromeGate }
 
     // MARK: Loading
 
@@ -274,17 +272,13 @@ final class UKLeaderboardsViewController:
         let key = reloadKey
         guard key != lastGateKey else { return }
         lastGateKey = key
-        if showsCardLinks {
-            showsCardLinks = false
-            quickLinks.willDisappear()
-            ukPageToolsDidChange()
-        }
         gate.update(key: key, isLoading: settledKey != key)
         if loadedKey == key {
             settledKey = key
             renderCards()
             prepareCardLinks()
             gate.update(key: key, isLoading: false)
+            revealChromeIfReady()
             return
         }
         loadTask?.cancel()
@@ -296,12 +290,27 @@ final class UKLeaderboardsViewController:
             if allCardsLoaded { loadedKey = key }
             prepareCardLinks()
             gate.update(key: key, isLoading: false)
+            revealChromeIfReady()
         }
+    }
+
+    private func revealChromeIfReady() {
+        guard anyCardLoaded, gate.showsContent else { return }
+        chromeGate.revealIfReady(true)
+        if viewIfLoaded?.window != nil { quickLinks.didAppear() }
     }
 
     private func prepareCardLinks() {
         quickLinks.controller.configure(title: "Leaderboards Quick Links", explicit: quickLinkSections)
         quickLinks.scrollViewDidScroll()
+    }
+
+    private var anyCardLoaded: Bool {
+        func loaded<P>(_ state: RankLoadState<P>?) -> Bool {
+            if case .loaded? = state { return true }
+            return false
+        }
+        return visibleInstruments.contains { loaded(instrumentStates[$0]) } || BandType.allCases.contains { loaded(bandStates[$0]) }
     }
 
     private var allCardsLoaded: Bool {

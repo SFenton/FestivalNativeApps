@@ -165,6 +165,8 @@ class UKRivalsPageViewController:
 
     /// Whether the page's tools stay in the navigation bar instead of floating (``UKPageToolsProviding``).
     var ukToolsStayInBar: Bool { false }
+    /// The first-content gate, overridden by data-backed Rivals pages.
+    var ukChromeRevealGate: UKChromeRevealGate? { nil }
 
     /// Extra tools besides Quick Links, in any order.
     var pageTools: [UKPageTool] { [] }
@@ -175,7 +177,8 @@ class UKRivalsPageViewController:
     /// them in its navigation bar, where no tool floats), so they go in the bar's trailing items.
     func refreshSheetTools() {
         guard context.surface == .sheet else { return }
-        navigationItem.rightBarButtonItems = ukPageTools.sorted { $0.order < $1.order }.map(\.item).reversed()
+        let tools = ukChromeRevealGate?.isRevealed == false ? [] : ukPageTools
+        navigationItem.rightBarButtonItems = tools.sorted { $0.order < $1.order }.map(\.item).reversed()
     }
 
     var ukPageTools: [UKPageTool] { pageTools + (quickLinks?.tool.map { [$0] } ?? []) }

@@ -171,8 +171,12 @@ final class UKReloadGate: UIView {
 
     /// Called just before the content is revealed (``FestivalReloadGate`` `onReveal`).
     var onReveal: (() -> Void)?
+    /// Called after ``onReveal`` while ``showsContent`` is already true.
+    var onChromeReveal: (() -> Void)?
     /// Retaining mode: called whenever the content's reveal state changes.
     var onRevealChange: ((UKReloadReveal) -> Void)?
+    /// Whether the gate is currently displaying its revealed content.
+    var showsContent: Bool { transition.showsContent && !keyPending }
 
     /// The active fold in window coordinates, when the gate can span more than one pane.
     var spinnerHingeProvider: (() -> CGRect?)? {
@@ -254,9 +258,12 @@ final class UKReloadGate: UIView {
         let reveals = next.phase == .content && transition.phase != .content
         let phaseChanged = next.phase != transition.phase
         let waitChanged = next.pendingWait != transition.pendingWait
-        if reveals { onReveal?() }
         let previous = transition.phase
         transition = next
+        if reveals {
+            onReveal?()
+            onChromeReveal?()
+        }
         render(animation: phaseChanged ? animation(from: previous, to: next.phase) : nil)
         if waitChanged { scheduleWait() }
     }
@@ -332,6 +339,158 @@ final class UKReloadGate: UIView {
             guard !Task.isCancelled, let self else { return }
             self.apply { $0.timerFired(wait) }
         }
+    }
+}
+
+// MARK: - Chrome reveal gate
+
+/// Latches page chrome and managed overlays open with the first ready content reveal.
+///
+/// A page that keeps controls outside ``UKReloadGate`` registers those overlays here so
+/// their interaction, accessibility and first-load fade stay synchronized with the
+/// content. Once revealed, later reloads keep the chrome available.
+@MainActor
+final class UKChromeRevealGate {
+    /// Whether the page's gated chrome has revealed.
+    private(set) var isRevealed = false
+    /// Called after the reveal state changes.
+    var onChange: ((Bool) -> Void)?
+    /// The active first-reveal fade, if any.
+    private(set) var animator: UIViewPropertyAnimator?
+    /// Whether the first-reveal fade is currently running.
+    var hasRunningRevealAnimator: Bool { animator?.isRunning == true }
+
+    private final class ManagedOverlay {
+        weak var view: UIView?
+        weak var textField: UITextField?
+
+        init(view: UIView, textField: UITextField?) {
+            self.view = view
+            self.textField = textField
+        }
+    }
+
+    private weak var owner: UIViewController?
+    private var overlays: [ManagedOverlay] = []
+
+    /// Creates a gate that updates the owning page's shell chrome when its state changes.
+    ///
+    /// - Parameter owner: The page whose shell and menu state this gate controls.
+    init(owner: UIViewController) {
+        self.owner = owner
+    }
+
+    /// Registers an overlay to follow the gate's visibility and accessibility state.
+    ///
+    /// - Parameters:
+    ///   - view: The overlay to manage.
+    ///   - textField: The overlay's text field, if it has one.
+    func manage(_ view: UIView, textField: UITextField? = nil) {
+        pruneOverlays()
+        if let existing = overlays.first(where: { $0.view === view }) {
+            existing.textField = textField
+        } else {
+            overlays.append(ManagedOverlay(view: view, textField: textField))
+            if isRevealed && hasRunningRevealAnimator { view.alpha = 1 }
+        }
+        applyVisibility(to: view, textField: textField)
+    }
+
+    /// Stops managing an overlay.
+    ///
+    /// - Parameter view: The overlay to release.
+    func unmanage(_ view: UIView) {
+        overlays.removeAll { $0.view == nil || $0.view === view }
+        stopAnimatorIfNoOverlays()
+    }
+
+    /// Reapplies the current visibility, interaction and accessibility state.
+    func applyOverlayVisibility() {
+        pruneOverlays()
+        for overlay in overlays {
+            guard let view = overlay.view else { continue }
+            applyVisibility(to: view, textField: overlay.textField)
+        }
+    }
+
+    /// Reveals chrome once the page's first content is ready.
+    ///
+    /// - Parameters:
+    ///   - ready: Whether the current content may reveal page chrome.
+    ///   - animated: Whether managed overlays should fade into place.
+    func revealIfReady(
+        _ ready: Bool,
+        animated: Bool = UKFadeIn.isEnabled && !UKAccessibility.reduceMotion
+    ) {
+        guard !isRevealed, ready else { return }
+        isRevealed = true
+        applyOverlayVisibility()
+        notifyShellAndMenus()
+        revealOverlays(animated: animated)
+    }
+
+    /// Hides page chrome again for an account or context rebuild.
+    func reset() {
+        stopAnimator()
+        let changed = isRevealed
+        isRevealed = false
+        applyOverlayVisibility()
+        if changed { notifyShellAndMenus() }
+    }
+
+    // MARK: Visibility
+
+    private func applyVisibility(to view: UIView, textField: UITextField?) {
+        let keepsRunningReveal = isRevealed && hasRunningRevealAnimator
+        if !keepsRunningReveal {
+            view.alpha = isRevealed ? 1 : 0
+        }
+        view.isUserInteractionEnabled = isRevealed
+        view.accessibilityElementsHidden = !isRevealed
+        textField?.isEnabled = isRevealed
+        if !isRevealed { textField?.resignFirstResponder() }
+    }
+
+    private func revealOverlays(animated: Bool) {
+        pruneOverlays()
+        let views = overlays.compactMap(\.view)
+        guard animated, !views.isEmpty else {
+            views.forEach { $0.alpha = 1 }
+            return
+        }
+        views.forEach { $0.alpha = 0 }
+        let animator = UKFadeIn.animator(duration: FestivalFadeIn.duration)
+        animator.addAnimations {
+            views.forEach { $0.alpha = 1 }
+        }
+        animator.addCompletion { [weak self] _ in
+            guard let self, self.animator === animator else { return }
+            self.animator = nil
+        }
+        self.animator = animator
+        animator.startAnimation()
+    }
+
+    // MARK: Shell
+
+    private func notifyShellAndMenus() {
+        UIMenuSystem.main.setNeedsRebuild()
+        owner?.ukPageToolsDidChange()
+        onChange?(isRevealed)
+    }
+
+    private func pruneOverlays() {
+        overlays.removeAll { $0.view == nil }
+    }
+
+    private func stopAnimator() {
+        if animator?.state == .active { animator?.stopAnimation(true) }
+        animator = nil
+    }
+
+    private func stopAnimatorIfNoOverlays() {
+        pruneOverlays()
+        if overlays.isEmpty { stopAnimator() }
     }
 }
 

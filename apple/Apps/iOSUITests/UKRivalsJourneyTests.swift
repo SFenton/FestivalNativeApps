@@ -573,6 +573,37 @@ final class UKRivalsJourneyTests: XCTestCase {
 
     // MARK: - Suggestions
 
+    #if FST_UIKIT_PORT
+    /// Suggestions tools become accessible only after the first result is ready.
+    @MainActor
+    func testSuggestionsFilterWaitsForFirstReveal() async throws {
+        @Sendable func hold(_ phase: String) async throws {
+            let result = try await Self.fixtureResponse(
+                [String: String].self, path: "/__fixture__/hold-suggestions",
+                query: [URLQueryItem(name: "phase", value: phase)]
+            )
+            XCTAssertEqual(result["phase"], phase)
+        }
+        try await hold("hold")
+        addTeardownBlock { try await hold("release") }
+        let app = launch(["FST_DEBUG_TAB": "suggestions"])
+        defer { app.terminate() }
+        let spinner = app.activityIndicators["fst.suggestions.loading"]
+        XCTAssertTrue(spinner.waitForExistence(timeout: FestivalApp.budget(15)))
+        let filter = app.buttons["fst.suggestions.filter-button"]
+        XCTAssertFalse(filter.exists)
+        XCTAssertFalse(filter.isHittable)
+        try await hold("release")
+        XCTAssertTrue(filter.waitForExistence(timeout: FestivalApp.budget(20)))
+        XCTAssertTrue(filter.isHittable)
+        XCTAssertFalse(filter.label.isEmpty)
+        // UIKit's system bar reports its visual frame, not its full hit region.
+        try app.performAccessibilityAudit(for: [.hitRegion, .sufficientElementDescription]) { issue in
+            issue.element?.identifier != "fst.suggestions.filter-button"
+        }
+    }
+    #endif
+
     /// The filter sheet's switches carry their identifiers and are switches.
     @MainActor
     func testSuggestionsFilterSwitchesAreSwitches() throws {

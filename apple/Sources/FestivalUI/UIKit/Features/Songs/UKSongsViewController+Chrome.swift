@@ -99,8 +99,22 @@ extension UKSongsViewController: UISearchResultsUpdating, UISearchBarDelegate {
         let slabTopRow = placement == .system && (context.shell?.isSlabPhone ?? false)
         if placement == lastPlacement {
             topFilterRow?.isHidden = !slabTopRow
+            if placement == .system, !slabTopRow {
+                navigationItem.searchController = chromeGate.isRevealed ? searchController : nil
+            }
+            let column = ukContentColumn
+            bottomField?.contentColumn = column
             bottomField?.refreshPlacement()
+            if let bottomField, let bottomFilterActions {
+                bottomFilterActions.install(
+                    beside: bottomField,
+                    in: view,
+                    split: bottomField.bookActionWidth != nil,
+                    column: column
+                )
+            }
             updateGateContentTop()
+            chromeGate.applyOverlayVisibility()
             return
         }
         lastPlacement = placement
@@ -117,8 +131,28 @@ extension UKSongsViewController: UISearchResultsUpdating, UISearchBarDelegate {
                 let actions = UKSongsFilterActions()
                 actions.onSort = { [weak self] in self?.presentSort() }
                 actions.onFilter = { [weak self] in self?.presentFilter() }
+                let column = ukContentColumn
+                let minimumActionWidth = UKSongsFilterActions.minimumBookWidth(
+                    controlHeight: field.controlHeight
+                )
+                field.contentColumn = column
+                field.bookActionMinimumWidth = minimumActionWidth
+                field.trailingActionWidth = minimumActionWidth
                 bottomFilterActions = actions
                 bottomField = field
+                field.install(
+                    in: self,
+                    layout: { [weak self] in self?.ukWindowLayout ?? .standardPhone }
+                )
+                actions.setControlHeight(field.controlHeight)
+                actions.install(
+                    beside: field,
+                    in: view,
+                    split: field.bookActionWidth != nil,
+                    column: column
+                )
+                chromeGate.manage(field, textField: field.field)
+                chromeGate.manage(actions)
                 let updateActions: (CGFloat?) -> Void = { [weak self] _ in
                     guard let self else { return }
                     self.updateTools(pipeline: self.makePipeline())
@@ -131,11 +165,7 @@ extension UKSongsViewController: UISearchResultsUpdating, UISearchBarDelegate {
                     field.bookActionMinimumWidth = UKSongsFilterActions.minimumBookWidth(controlHeight: height)
                     self.updateTools(pipeline: self.makePipeline())
                 }
-                field.install(in: self, layout: { [weak self] in self?.ukWindowLayout ?? .standardPhone })
-                field.trailingActionWidth = UKSongsFilterActions.minimumBookWidth(
-                    controlHeight: field.controlHeight
-                )
-                actions.install(beside: field, in: view, split: false)
+                updateTools(pipeline: makePipeline())
             }
             if bottomEdge == nil, let bottomField, let bottomFilterActions {
                 bottomEdge = UKScrollEdge(scrollView: collectionView, bottomOverlays: bottomField, bottomFilterActions)
@@ -143,6 +173,7 @@ extension UKSongsViewController: UISearchResultsUpdating, UISearchBarDelegate {
             bottomField?.isHidden = false
             bottomFilterActions?.isHidden = false
             bottomField?.refreshPlacement()
+            chromeGate.applyOverlayVisibility()
         } else {
             bottomField?.isHidden = true
             bottomFilterActions?.isHidden = true
@@ -162,14 +193,14 @@ extension UKSongsViewController: UISearchResultsUpdating, UISearchBarDelegate {
                         row.trailingAnchor.constraint(equalTo: view.trailingAnchor),
                     ])
                     topFilterRow = row
+                    chromeGate.manage(row, textField: topSearchBar.searchTextField)
                 }
                 topFilterRow?.attachSearchBar()
                 topFilterRow?.isHidden = false
+                chromeGate.applyOverlayVisibility()
             } else {
                 topFilterRow?.isHidden = true
-                if navigationItem.searchController == nil {
-                    navigationItem.searchController = searchController
-                }
+                navigationItem.searchController = chromeGate.isRevealed ? searchController : nil
             }
         }
         toolsToken = []

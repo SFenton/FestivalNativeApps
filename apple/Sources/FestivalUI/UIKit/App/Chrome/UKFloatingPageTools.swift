@@ -10,8 +10,9 @@ import UIKit
 ///
 /// List-local tools that opt into ``UKPageToolRailPlacement/bottomRail`` reuse this row
 /// beside a Duo vertical bar; other rail and iPad tools remain system navigation items.
-/// The row hides while Search or a root sheet covers the page, and fades its tools with
-/// ``FloatingPageToolsMotion``.
+/// The row hides while Search or an unhosted shell overlay covers the page, and fades its
+/// tools with ``FloatingPageToolsMotion``. UIKit modal sheets and the drawer instead cover
+/// an in-tab row natively, blocking interaction and VoiceOver without a redundant fade.
 ///
 /// A tool with a ``UKPageToolSheet`` (Quick Links) opens that compact sheet, as the SwiftUI
 /// floating tool does; any other tool's menu opens inline from its circle.
@@ -173,7 +174,7 @@ final class UKFloatingPageToolsView: UIView {
     /// - Parameters:
     ///   - tools: The tools in row order.
     ///   - scope: The front page (a revisited page cross-fades instead of staggering).
-    ///   - covered: A root sheet or Search covers the page.
+    ///   - covered: Search or an unhosted shell overlay covers the row.
     func update(tools: [UKPageTool], scope: AnyObject?, covered: Bool) {
         shownTools = tools
         shownScope = scope
@@ -230,10 +231,18 @@ final class UKFloatingPageToolsView: UIView {
         }
         isHidden = tools.isEmpty
         let target: CGFloat = covered ? 0 : 1
-        if motion == .none {
-            alpha = target
-        } else {
-            UIView.animate(withDuration: FloatingPageToolsMotion.quickFade) { self.alpha = target }
+        if alpha != target {
+            if motion == .none {
+                alpha = target
+            } else {
+                UIView.animate(
+                    withDuration: FloatingPageToolsMotion.quickFade,
+                    delay: 0,
+                    options: [.beginFromCurrentState, .curveEaseOut]
+                ) {
+                    self.alpha = target
+                }
+            }
         }
         isUserInteractionEnabled = !covered
         accessibilityElementsHidden = covered || tools.isEmpty

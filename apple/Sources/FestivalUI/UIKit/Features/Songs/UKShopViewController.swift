@@ -311,6 +311,7 @@ final class UKShopViewController:
     private let rowHeightMeasurer = UKSongRowHeightMeasurer()
     private var dataSource: UICollectionViewDiffableDataSource<ShopSection, ShopItem>!
     private var gate: UKReloadGate!
+    private lazy var chromeGate = UKChromeRevealGate(owner: self)
 
     init(context: UKContext, pushed: Bool) {
         self.context = context
@@ -693,6 +694,7 @@ final class UKShopViewController:
 
     /// Start the shared stagger only when the gate reveals a ready list or grid.
     private func revealOffers() {
+        chromeGate.revealIfReady(snapshotValue != nil)
         stopOfferEntrances()
         guard !offers.isEmpty, UKFadeIn.isEnabled, !UKAccessibility.reduceMotion else { return }
         enteredOffers.removeAll()
@@ -903,6 +905,9 @@ final class UKShopViewController:
             dataSource.apply(current, animatingDifferences: false)
         }
         gate.update(key: "offers", isLoading: state.isLoading)
+        if gate.showsContent {
+            chromeGate.revealIfReady(snapshotValue != nil)
+        }
         updateTools()
     }
 
@@ -938,6 +943,7 @@ final class UKShopViewController:
 
     // MARK: Tools
 
+    var ukChromeRevealGate: UKChromeRevealGate? { chromeGate }
     var ukPageTools: [UKPageTool] { tools }
 
     func populatePageMenu(_ state: inout PageToolMenuState) {

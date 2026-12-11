@@ -19,6 +19,17 @@ public struct SongSection: Identifiable, Equatable, Sendable {
 /// Shop and score-based sorts use Quick Links instead, so callers should
 /// animate the scrubber away when `sections` returns at most one bucket.
 public enum SongSectionIndex {
+    /// Whether a catalogue sort supports the Contacts-style section index.
+    ///
+    /// - Parameter mode: The sort whose grouping behavior is being checked.
+    /// - Returns: `true` for Title and Artist; `false` for all other modes.
+    public static func supports(_ mode: SongSortMode) -> Bool {
+        switch mode {
+        case .title, .artist: true
+        default: false
+        }
+    }
+
     /// Group an already-sorted, already-filtered song list into jump sections.
     ///
     /// Chunks by **consecutive** key changes rather than by unique key. Native
@@ -32,18 +43,14 @@ public enum SongSectionIndex {
     ///
     /// - Parameters:
     ///   - songs: Songs in their final on-screen order (after search/filter/sort).
-    ///   - mode: The active catalogue sort; only Title, Artist and Year group.
+    ///   - mode: The active catalogue sort; only Title and Artist group.
     /// - Returns: Nonempty, order-preserving sections; empty for other modes
     ///   or fewer than two songs.
     public static func sections(_ songs: [Song], mode: SongSortMode) -> [SongSection] {
-        guard songs.count > 1 else { return [] }
-        let key: (Song) -> String
-        switch mode {
-        case .title: key = { firstLetter($0.title) }
-        case .artist: key = { firstLetter($0.artist) }
-        // Year uses decade sections and Quick Links instead (operator, 2026-09-28).
-        default: return []
-        }
+        guard songs.count > 1, supports(mode) else { return [] }
+        let key: (Song) -> String = mode == .title
+            ? { firstLetter($0.title) }
+            : { firstLetter($0.artist) }
         var result: [SongSection] = []
         var currentLabel: String?
         var currentSongs: [Song] = []

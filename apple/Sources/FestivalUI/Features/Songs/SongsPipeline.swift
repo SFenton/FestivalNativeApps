@@ -348,6 +348,24 @@ struct SongsPipeline {
         return settings.sortMode
     }
 
+    /// The saved sort after deterministic configuration fallbacks, without waiting
+    /// for catalogue, Shop or score payloads that are transiently absent during loading.
+    var projectedSortMode: SongSortMode {
+        let mode = settings.sortMode
+        if mode == .shop && settings.hideShop { return .title }
+        if mode.needsScores && session.selectedPlayer == nil { return .title }
+        if mode.needsChart && instrument == nil { return .title }
+        if (mode == .hasFC || mode == .lastPlayed) && orderedVisibleInstruments.isEmpty {
+            return .title
+        }
+        return mode
+    }
+
+    /// Whether loading chrome should reserve the trailing section-index column.
+    var reservesIndexColumn: Bool {
+        SongSectionIndex.supports(projectedSortMode)
+    }
+
     /// Songs' service-order instruments that remain visible in Settings.
     private var orderedVisibleInstruments: [Instrument] {
         Instrument.allCases.filter(visibleInstruments.contains)

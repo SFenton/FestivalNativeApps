@@ -49,6 +49,14 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
         case sortFailed(String)
         case empty(search: String, filtersApplied: Bool, restricting: Bool, disclosures: [SongsDisclosure])
         case list
+
+        /// Whether this presentation exposes the Duo bottom filter/sort/filter row.
+        var allowsBottomFilterRow: Bool {
+            switch self {
+            case .list, .empty, .sortFailed: true
+            case .loading, .failed, .savedFiltersInvalid: false
+            }
+        }
     }
 
     var state: LoadState = .loading
@@ -139,6 +147,7 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
     var bottomFilterActions: UKSongsFilterActions?
     var topFilterRow: UKSongsTopFilterRow?
     var topFilterRowTop: NSLayoutConstraint?
+    lazy var chromeGate = UKChromeRevealGate(owner: self)
     let searchController = UISearchController(searchResultsController: nil)
     let topSearchBar = UISearchBar()
     let rowHeightMeasurer = UKSongRowHeightMeasurer()
@@ -194,6 +203,11 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
         view.backgroundColor = .clear
         view.accessibilityIdentifier = "fst.songs.page"
         ukSetPageTitle("Songs", role: .root)
+        chromeGate.onChange = { [weak self] _ in
+            guard let self, self.lastPlacement == .system,
+                  !(self.context.shell?.isSlabPhone ?? false) else { return }
+            self.navigationItem.searchController = self.chromeGate.isRevealed ? self.searchController : nil
+        }
         buildViews()
         configureDataSource()
         configureSearch()
@@ -476,6 +490,7 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
 
     private func revealList() {
         sectionBarNeedsUpdate()
+        chromeGate.revealIfReady(presented.allowsBottomFilterRow)
     }
 
     // MARK: Loading
@@ -630,6 +645,7 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
 
     // MARK: UKPageToolsProviding
 
+    var ukChromeRevealGate: UKChromeRevealGate? { chromeGate }
     var ukPageTools: [UKPageTool] { pageTools() }
 }
 #endif

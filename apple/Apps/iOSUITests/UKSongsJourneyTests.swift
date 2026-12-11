@@ -3439,15 +3439,17 @@ final class UKSongsJourneyTests: XCTestCase {
         let frame = try spinner.snapshot().frame
         XCTAssertEqual(loading.count, 1)
         XCTAssertEqual(frame.width, 48, accuracy: 1)
+        for id in ["fst.shop.sort", "fst.shop.filter", "fst.shop.view-toggle"] {
+            let tool = app.buttons[id]
+            XCTAssertFalse(tool.exists)
+            XCTAssertFalse(tool.isHittable)
+        }
         let window = app.windows.firstMatch.frame
         switch window.size {
         case CGSize(width: 402, height: 874):
             XCTAssertEqual(frame.midX, window.midX, accuracy: 1)
-            XCTAssertEqual(frame.midY, window.minY + 424, accuracy: 4)
+            XCTAssertEqual(frame.midY, window.minY + 454, accuracy: 4)
         case CGSize(width: 466, height: 678):
-            let filter = app.buttons["fst.shop.filter"]
-            XCTAssertTrue(filter.isHittable)
-            XCTAssertLessThan(frame.maxX, filter.frame.minX)
             XCTAssertEqual(frame.midX, window.minX + 191, accuracy: 2)
             XCTAssertEqual(frame.midY, window.minY + 363, accuracy: 4)
         default:
@@ -3461,8 +3463,18 @@ final class UKSongsJourneyTests: XCTestCase {
         XCTAssertTrue(link.waitForExistence(timeout: FestivalApp.budget(20)))
         XCTAssertFalse(spinner.exists)
         XCTAssertTrue(first.isHittable && second.isHittable && link.isHittable)
+        for id in ["fst.shop.sort", "fst.shop.filter"] {
+            let tool = app.buttons[id]
+            XCTAssertTrue(tool.waitForExistence(timeout: FestivalApp.budget(10)))
+            XCTAssertTrue(tool.isHittable)
+            XCTAssertFalse(tool.label.isEmpty)
+        }
         XCTAssertLessThan(first.frame.midY, second.frame.midY)
         XCTAssertEqual(link.label, "Fixture Pulse, Open Official Item Shop")
+        // Native bar item frames can be smaller than UIKit's hit region.
+        try app.performAccessibilityAudit(for: [.hitRegion, .sufficientElementDescription]) { issue in
+            !(issue.element?.identifier.hasPrefix("fst.shop.") ?? false)
+        }
     }
 
     /// The filtered empty state uses the usable page width and draws readable text at AX5.

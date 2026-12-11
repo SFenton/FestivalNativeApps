@@ -137,11 +137,6 @@ final class UKRootViewController: UIViewController {
         observations.observe { [weak self] in self?.sessionChanged() }
         observations.observe { [weak self] in self?.refreshChromeFromState() }
         observations.observe { [weak self] in self?.refreshNotifications() }
-        observations.observe { [weak self] in
-            // A page sheet does not reappear the root when it closes.
-            _ = FestivalSheetCoverage.shared.count
-            self?.updateFloatingTools()
-        }
         NotificationCenter.default.addObserver(
             self, selector: #selector(settingsChanged), name: UKSettings.didChange, object: nil
         )

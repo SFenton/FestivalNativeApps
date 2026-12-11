@@ -83,6 +83,8 @@ class UKSongBoardViewController: UIViewController, UKPageToolsProviding, UKBackg
     func layoutKeyChanged() {}
     /// Tools of the page.
     var ukPageTools: [UKPageTool] { [] }
+    /// First-content gate, overridden by song boards that own page tools.
+    var ukChromeRevealGate: UKChromeRevealGate? { nil }
 
     // MARK: Lifecycle
 

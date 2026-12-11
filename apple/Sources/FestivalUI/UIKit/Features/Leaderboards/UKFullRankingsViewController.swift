@@ -33,6 +33,7 @@ final class UKFullRankingsViewController: UIViewController, UKPageToolsProviding
     private var page: Int
     private var state: RankLoadState<RankingsPayload> = .loading
     private var board: BoardSummary?
+    private lazy var chromeGate = UKChromeRevealGate(owner: self)
     private var spotlightState: RankLoadState<PlayerInstrumentRankingPayload> = .loading
     private var shownEntries: [AccountRankingEntry]?
     private var titleHidden = false
@@ -184,6 +185,7 @@ final class UKFullRankingsViewController: UIViewController, UKPageToolsProviding
         settingsObserver = NotificationCenter.default.addObserver(forName: UKSettings.didChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.settingsChanged() }
         }
+        boardView.gate.onChromeReveal = { [weak self] in self?.revealChromeIfReady() }
         observations.observe { [weak self] in
             guard let self else { return }
             let id = session.selectedPlayer?.accountId
@@ -263,6 +265,7 @@ final class UKFullRankingsViewController: UIViewController, UKPageToolsProviding
         }
         return tools
     }
+    var ukChromeRevealGate: UKChromeRevealGate? { chromeGate }
 
     // MARK: Selection
 
@@ -356,6 +359,7 @@ final class UKFullRankingsViewController: UIViewController, UKPageToolsProviding
                 shownEntries = payload.rankings.entries
                 state = .loaded(payload)
                 boardView.gate.update(key: requested, isLoading: false)
+                revealChromeIfReady()
                 render()
                 revealFocusIfNeeded(payload)
             } catch is CancellationError {
@@ -390,6 +394,12 @@ final class UKFullRankingsViewController: UIViewController, UKPageToolsProviding
                 spotlightState = .failed(ServiceIssue(error))
             }
             render()
+        }
+    }
+
+    private func revealChromeIfReady() {
+        if case .loaded = state {
+            chromeGate.revealIfReady(boardView.gate.showsContent)
         }
     }
 

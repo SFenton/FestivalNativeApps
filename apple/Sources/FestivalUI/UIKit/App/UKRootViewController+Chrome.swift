@@ -89,7 +89,9 @@ extension UKRootViewController {
 
     /// The tools a page offers, in row order.
     func tools(of page: UIViewController?) -> [UKPageTool] {
-        ((page as? UKPageToolsProviding)?.ukPageTools ?? []).sorted { $0.order < $1.order }
+        guard let provider = page as? UKPageToolsProviding,
+              provider.ukChromeRevealGate?.isRevealed != false else { return [] }
+        return provider.ukPageTools.sorted { $0.order < $1.order }
     }
 
     private func barToolItems(of page: UIViewController) -> [UIBarButtonItem] {
@@ -209,7 +211,8 @@ extension UKRootViewController {
                 && !traitCollection.preferredContentSizeCategory.isAccessibilityCategory
         )
         placeFloatingToolsInSelectedStack()
-        let covered = searchActive || presentedViewController != nil || drawer != nil
+        let hostedOutsideTabs = floatingTools.superview === view
+        let covered = searchActive || (drawer != nil && hostedOutsideTabs)
         floatingTools.update(tools: tools, scope: page, covered: covered)
         floatingTools.isHidden = tools.isEmpty
         // Each page with tools reserves the row, so its last row scrolls clear (issue #678).
@@ -233,7 +236,11 @@ extension UKRootViewController {
             return
         }
         NSLayoutConstraint.deactivate(floatingConstraints)
-        host.addSubview(floatingTools)
+        if let drawerView = drawer?.view, host === root, drawerView.superview === root {
+            host.insertSubview(floatingTools, belowSubview: drawerView)
+        } else {
+            host.addSubview(floatingTools)
+        }
         let bottom = floatingTools.bottomAnchor.constraint(equalTo: host.bottomAnchor)
         floatingBottom = bottom
         let leading = floatingTools.leadingAnchor.constraint(

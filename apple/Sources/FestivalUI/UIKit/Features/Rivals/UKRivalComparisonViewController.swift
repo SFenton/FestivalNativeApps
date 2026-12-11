@@ -16,6 +16,7 @@ class UKRivalComparisonViewController: UKRivalsPageViewController, UKPageMenuPro
     private let routeScope: RivalScope?
     /// The loaded detail, once read.
     private(set) var detail: RivalDetailResponse?
+    lazy var chromeGate = UKChromeRevealGate(owner: self)
     private var songsById: [String: Song] = [:]
     private let profileIdentifier: String
 
@@ -33,6 +34,7 @@ class UKRivalComparisonViewController: UKRivalsPageViewController, UKPageMenuPro
         self.routeScope = scope
         self.profileIdentifier = profileIdentifier
         super.init(context: context)
+        chromeGate.onChange = { [weak self] _ in self?.refreshSheetTools() }
     }
 
     @available(*, unavailable)
@@ -40,6 +42,7 @@ class UKRivalComparisonViewController: UKRivalsPageViewController, UKPageMenuPro
 
     private var experimentalRanks: Bool { UKSettings.bool(ExperimentalRanks.storageKey, default: ExperimentalRanks.defaultValue) }
     override var settingsSignature: AnyHashable { experimentalRanks }
+    override var ukChromeRevealGate: UKChromeRevealGate? { chromeGate }
 
     /// The scope in effect.
     var scope: RivalScope? { routeScope?.coerced(experimentalRanks: experimentalRanks) }
@@ -61,11 +64,17 @@ class UKRivalComparisonViewController: UKRivalsPageViewController, UKPageMenuPro
         context.navigator?.push(.player(accountId: rivalId, displayName: displayName))
     }
 
+    override func reloadPage() {
+        chromeGate.reset()
+        super.reloadPage()
+    }
+
     /// Reads the rival detail and the catalogue lookup, then calls ``didLoad(_:)``.
     ///
     /// - Parameters:
     ///   - loadingLabel: Spoken label of the spinner.
     func loadDetail(loadingLabel: String) {
+        chromeGate.reset()
         showLoading(loadingLabel)
         let scope = scope
         let visible = UKRivalsInstruments.visible()
@@ -81,6 +90,7 @@ class UKRivalComparisonViewController: UKRivalsPageViewController, UKPageMenuPro
                 guard !Task.isCancelled else { return }
                 self.detail = response
                 self.didLoad(response)
+                self.chromeGate.revealIfReady(self.detail != nil)
             } catch is CancellationError {
             } catch {
                 guard !Task.isCancelled else { return }
@@ -155,6 +165,7 @@ final class UKRivalDetailViewController: UKRivalComparisonViewController {
         let categories = RivalCategorization.categorize(detail.songs)
         guard !categories.isEmpty else {
             showEmpty("No Shared Songs", systemImage: "music.note.list", subtitle: "You and this rival don't share any scored songs yet.")
+            chromeGate.revealIfReady(self.detail != nil)
             return
         }
         showScroll()
@@ -188,6 +199,7 @@ final class UKRivalDetailViewController: UKRivalComparisonViewController {
             registerQuickLink(category.quickLinkSection, view: padded)
             UKFadeIn.fadeIn(padded, staggerIndex: index)
         }
+        chromeGate.revealIfReady(self.detail != nil)
     }
 }
 
@@ -232,6 +244,7 @@ final class UKRivalryViewController: UKRivalComparisonViewController {
     override func didLoad(_ detail: RivalDetailResponse) {
         guard let category = RivalCategorization.categorize(detail.songs).first(where: { $0.key == mode }), !category.songs.isEmpty else {
             showEmpty("No Songs", systemImage: "music.note.list", subtitle: "There are no songs in this category.")
+            chromeGate.revealIfReady(self.detail != nil)
             return
         }
         showScroll()
@@ -248,6 +261,7 @@ final class UKRivalryViewController: UKRivalComparisonViewController {
         let padded = group.ukPadded()
         add(padded)
         UKFadeIn.fadeIn(padded)
+        chromeGate.revealIfReady(self.detail != nil)
     }
 }
 #endif

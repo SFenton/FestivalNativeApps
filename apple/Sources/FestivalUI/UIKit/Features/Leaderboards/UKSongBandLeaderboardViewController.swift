@@ -25,6 +25,7 @@ final class UKSongBandLeaderboardViewController: UKSongBoardViewController, UKPa
     private var page: Int
     private var state: RankLoadState<SongBandLeaderboardPayload> = .loading
     private var shown: Shown?
+    private lazy var chromeGate = UKChromeRevealGate(owner: self)
     private var focus: SongBandRowFocus?
     private var focusPending: Bool
     private var loadTask: Task<Void, Never>?
@@ -97,6 +98,7 @@ final class UKSongBandLeaderboardViewController: UKSongBoardViewController, UKPa
         if vertical { item.tintColor = UKBoardMenus.bandTypeRailTint }
         return [UKPageTool(order: PageToolOrder.primary, item: item)]
     }
+    override var ukChromeRevealGate: UKChromeRevealGate? { chromeGate }
 
     func populatePageMenu(_ state: inout PageToolMenuState) {
         state.bandSize = BandSizeMenuCommands(selected: bandType) { [weak self] size in
@@ -137,6 +139,7 @@ final class UKSongBandLeaderboardViewController: UKSongBoardViewController, UKPa
 
     override func boardDidLoad() {
         updatePinnedTitle()
+        boardView.gate.onChromeReveal = { [weak self] in self?.revealChromeIfReady() }
         observations.observe { [weak self] in
             guard let self else { return }
             let id = session.selectedPlayer?.accountId
@@ -148,7 +151,10 @@ final class UKSongBandLeaderboardViewController: UKSongBoardViewController, UKPa
         startLoad()
     }
 
-    override func revealChanged() { render() }
+    override func revealChanged() {
+        render()
+        revealChromeIfReady()
+    }
     override func layoutKeyChanged() { render() }
 
     // MARK: Loading
@@ -179,6 +185,7 @@ final class UKSongBandLeaderboardViewController: UKSongBoardViewController, UKPa
                 shown = Shown(key: requested, payload: payload)
                 state = .loaded(payload)
                 boardView.gate.update(key: requested, isLoading: false)
+                revealChromeIfReady()
                 render()
             } catch is CancellationError {
                 return
@@ -198,6 +205,10 @@ final class UKSongBandLeaderboardViewController: UKSongBoardViewController, UKPa
         focusPending = true
         page = max(1, destination)
         startLoad()
+    }
+
+    private func revealChromeIfReady() {
+        chromeGate.revealIfReady(chromePayload != nil && showsResult && boardView.gate.showsContent)
     }
 
     // MARK: Render

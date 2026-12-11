@@ -1037,6 +1037,12 @@ class FixtureServer(ThreadingHTTPServer):
         self._account_search_waiting = 0
         self._shop_ready = threading.Event()
         self._shop_ready.set()
+        self._songs_ready = threading.Event()
+        self._songs_ready.set()
+        self.suggestions_ready = threading.Event()
+        self.suggestions_ready.set()
+        self.band_rankings_ready = threading.Event()
+        self.band_rankings_ready.set()
         self._empty_band_ready = threading.Event()
         self._empty_band_ready.set()
         self.full_rankings_ready = {
@@ -1128,6 +1134,17 @@ class FixtureServer(ThreadingHTTPServer):
     def wait_for_shop(self) -> bool:
         """Return false on an unreleased hold instead of leaving a request hanging."""
         return self._shop_ready.wait(timeout=25)
+
+    def set_songs_held(self, held: bool) -> None:
+        """Hold fixture Songs reads until the test has observed the spinner."""
+        if held:
+            self._songs_ready.clear()
+        else:
+            self._songs_ready.set()
+
+    def wait_for_songs(self) -> bool:
+        """Return false on an unreleased hold instead of leaving a request hanging."""
+        return self._songs_ready.wait(timeout=25)
 
     def set_empty_band_held(self, held: bool) -> None:
         """Hold only the synthetic empty band's index until the journey releases it."""
@@ -1725,6 +1742,22 @@ class FixtureHandler(BaseHTTPRequestHandler):
             else:
                 self.fixture.set_shop_held(phases == ["hold"])
                 self._json(200, {"phase": phases[0]})
+        elif path == "/__fixture__/hold-songs":
+            phases = query.get("phase", [])
+            if set(query) != {"phase"} or phases not in (["hold"], ["release"]):
+                self._json(400, {"status": "invalid_fixture_query"})
+            else:
+                self.fixture.set_songs_held(phases == ["hold"])
+                self._json(200, {"phase": phases[0]})
+        elif path in ("/__fixture__/hold-suggestions", "/__fixture__/hold-band-rankings"):
+            phases = query.get("phase", [])
+            if set(query) != {"phase"} or phases not in (["hold"], ["release"]):
+                self._json(400, {"status": "invalid_fixture_query"})
+            else:
+                ready = (self.fixture.suggestions_ready if path.endswith("suggestions")
+                         else self.fixture.band_rankings_ready)
+                ready.clear() if phases == ["hold"] else ready.set()
+                self._json(200, {"phase": phases[0]})
         elif path == "/__fixture__/hold-band-index":
             phases = query.get("phase", [])
             if set(query) != {"phase"} or phases not in (["hold"], ["release"]):
@@ -2168,6 +2201,9 @@ class FixtureHandler(BaseHTTPRequestHandler):
                 self._json(400, {"status": "invalid_pagination"})
                 return
             team_keys = query.get("teamKey", [])
+            if not team_keys and page_size == 25 and not self.fixture.band_rankings_ready.wait(timeout=25):
+                self._json(504, {"status": "fixture_band_rankings_hold_expired"})
+                return
             if team_keys:
                 team_key = team_keys[0]
                 if team_key == "fixture-team-503":
@@ -2747,6 +2783,9 @@ class FixtureHandler(BaseHTTPRequestHandler):
             if self.fixture.mismatched_shop_rollover and scenarios[0] != "demo":
                 self._json(400, {"status": "unsupported_publication_join_scenario"})
                 return
+            if not self.fixture.wait_for_songs():
+                self._json(504, {"status": "fixture_songs_hold_expired"})
+                return
             if self.fixture.mismatched_shop_rollover and self.fixture.publication_id == 8:
                 pin = self.headers.get("X-FST-Publication-Id")
                 if pin is not None and pin != "8":
@@ -3094,6 +3133,9 @@ class FixtureHandler(BaseHTTPRequestHandler):
             account_id, token = match.groups()
             if query:
                 self._json(400, {"status": "invalid_rivals_query"})
+                return
+            if token == "all" and not self.fixture.suggestions_ready.wait(timeout=25):
+                self._json(504, {"status": "fixture_suggestions_hold_expired"})
                 return
             if account_id == "fixture-riv-503":
                 self.fixture.record_rivals_retry_read(f"song:{token}")

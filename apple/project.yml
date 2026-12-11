@@ -108,6 +108,7 @@ targets:
     deploymentTarget: "17.0"
     sources:
       - path: Tests/FestivalUITests/UIKitReloadGateTests.swift
+      - path: Tests/FestivalUITests/UKChromeRevealGateTests.swift
       - path: Tests/FestivalUITests/UIKitNativeScrollEdgeTests.swift
       - path: Tests/FestivalUITests/UKObservedPageDragTests.swift
       - path: Tests/FestivalUITests/UKCardViewTests.swift
