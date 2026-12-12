@@ -111,7 +111,8 @@ final class FirstRunDemoMetricsTable {
             preferredDemoHeight: 300,
             stackedFooterHeight: FirstRunModalLayout.footerHeight,
             inlineFooterHeight: FirstRunModalLayout.footerHeight,
-            singleSlide: slides.count == 1
+            singleSlide: slides.count == 1,
+            preferBodyScrollOnOverflow: traits.preferredContentSizeCategory.isAccessibilityCategory
         ))
         let result = Result(
             plan: plan,

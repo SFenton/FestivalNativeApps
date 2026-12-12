@@ -233,7 +233,15 @@ final class UKFirstRunNavigationDemo:
     }
 
     var firstRunDemoMetrics: FirstRunDemoMetrics {
-        type(of: self).firstRunDemoMetrics(for: traitCollection)
+        let minimumWidth: CGFloat = switch variant(for: layout()) {
+        case .bottom: 356
+        case .flyout: 240
+        case .rail: 80
+        }
+        return FirstRunDemoMetrics(
+            minimumHeight: 120, minimumWidth: minimumWidth,
+            preferredHeight: 260, fit: .reflow, interactive: true
+        )
     }
 
     func firstRunDemoAvailableSizeDidChange(_ stage: FirstRunStage) {

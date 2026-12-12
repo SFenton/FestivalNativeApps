@@ -2515,6 +2515,7 @@ final class FirstRunJourneyTests: XCTestCase {
             "FST_API_BASE_URL": ProcessInfo.processInfo.environment["FST_FIRST_RUN_FIXTURE_URL"]
                 ?? "http://127.0.0.1:8765",
             "FST_UI_TEST_CLEAR_PROFILE": "1",
+            "FST_UI_TEST_RESET_VISUALS": "1",
             "FST_DEBUG_FIRST_RUN": "force",
             "FST_DEBUG_STILL_BACKGROUND": "0",
         ])
@@ -2531,11 +2532,19 @@ final class FirstRunJourneyTests: XCTestCase {
         _ = songRow.waitForExistence(timeout: FestivalApp.budget(5))
         Thread.sleep(forTimeInterval: FestivalApp.budget(1))
         XCTAssertEqual(slide.label, "\(title). \(description)", "The slide reads its title and description only")
-        let before = slide.screenshot().pngRepresentation
+        let before = app.screenshot().pngRepresentation
 
-        // Past at least one 5 s swap and its 400 ms fade out and in (longer in a VM).
-        Thread.sleep(forTimeInterval: FestivalApp.budget(6.5))
-        XCTAssertNotEqual(slide.screenshot().pngRepresentation, before, "The demo swapped its songs (rotation live)")
+        // Poll across one 5 s swap interval so a 2-song fixture cannot alias back to song 0.
+        let deadline = Date().addingTimeInterval(FestivalApp.budget(8.0))
+        var swapped = false
+        while Date() < deadline {
+            Thread.sleep(forTimeInterval: FestivalApp.budget(1.0))
+            if app.screenshot().pngRepresentation != before {
+                swapped = true
+                break
+            }
+        }
+        XCTAssertTrue(swapped, "The demo swapped its songs (rotation live)")
         XCTAssertEqual(slide.label, "\(title). \(description)", "A swap leaves the slide's name unchanged")
         let busy = app.activityIndicators.allElementsBoundByIndex.filter { $0.exists && slide.frame.intersects($0.frame) }
         XCTAssertEqual(busy.map(\.label), [], "No loading indicator from the swapped-in artwork is reachable")

@@ -116,6 +116,28 @@ struct FirstRunModalTests {
     #expect(scrolling.stage.width > 250)
 }
 
+@Test func accessibilityOverflowPrefersFullWidthBodyScroll() {
+    let ipadAX5 = FirstRunModalLayout.solve(.init(
+        width: 520, height: 616, leadingMargin: 24, trailingMargin: 24,
+        stackedNarrationHeight: 520, splitNarrationHeight: 960,
+        minimumNarrationLineHeight: 62, minimumDemoHeight: 180,
+        preferredDemoHeight: 300, stackedFooterHeight: 66,
+        preferBodyScrollOnOverflow: true
+    ))
+    #expect(ipadAX5.arrangement == .stacked)
+    #expect(ipadAX5.scrollMode == .body)
+
+    let phoneAX5 = FirstRunModalLayout.solve(.init(
+        width: 375, height: 550, leadingMargin: 24, trailingMargin: 24,
+        stackedNarrationHeight: 680, splitNarrationHeight: 900,
+        minimumNarrationLineHeight: 62, minimumDemoHeight: 180,
+        preferredDemoHeight: 300, stackedFooterHeight: 66,
+        preferBodyScrollOnOverflow: true
+    ))
+    #expect(phoneAX5.arrangement == .stacked)
+    #expect(phoneAX5.scrollMode == .body)
+}
+
 @Test func decorativeDemoFitUsesUniformScaleWithoutCropping() {
     let scale = FirstRunDemoFit.scale(
         availableWidth: 240, availableHeight: 180, designWidth: 480, designHeight: 240

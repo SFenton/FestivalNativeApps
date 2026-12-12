@@ -63,6 +63,8 @@ public struct FirstRunModalLayout: Equatable, Sendable {
         public let stackedFooterHeight: Double
         public let inlineFooterHeight: Double
         public let singleSlide: Bool
+        /// Prefer full-width single-pane body scrolling when content overflows (e.g. AX Dynamic Type).
+        public let preferBodyScrollOnOverflow: Bool
 
         /// Creates a layout input.
         public init(
@@ -72,7 +74,8 @@ public struct FirstRunModalLayout: Equatable, Sendable {
             minimumNarrationLineHeight: Double, minimumDemoHeight: Double = 180,
             minimumDemoWidth: Double = 0,
             preferredDemoHeight: Double = 300, stackedFooterHeight: Double,
-            inlineFooterHeight: Double = 66, singleSlide: Bool = false
+            inlineFooterHeight: Double = 66, singleSlide: Bool = false,
+            preferBodyScrollOnOverflow: Bool = false
         ) {
             self.width = max(0, width)
             self.height = max(0, height)
@@ -88,6 +91,7 @@ public struct FirstRunModalLayout: Equatable, Sendable {
             self.stackedFooterHeight = max(0, stackedFooterHeight)
             self.inlineFooterHeight = max(0, inlineFooterHeight)
             self.singleSlide = singleSlide
+            self.preferBodyScrollOnOverflow = preferBodyScrollOnOverflow
         }
     }
 
@@ -129,6 +133,10 @@ public struct FirstRunModalLayout: Equatable, Sendable {
             return tightStacked
         }
 
+        if input.preferBodyScrollOnOverflow {
+            return fallback(input, forceBodyScroll: true)
+        }
+
         // Step 5 keeps the wide body side by side: only the narration column scrolls beside Dmin.
         if let scrollingSplit = split(
             input, margins: (input.leadingMargin, input.trailingMargin), gap: (12, 12),
@@ -137,7 +145,7 @@ public struct FirstRunModalLayout: Equatable, Sendable {
             return scrollingSplit
         }
 
-        return fallback(input)
+        return fallback(input, forceBodyScroll: false)
     }
 
     private static func content(
@@ -237,7 +245,7 @@ public struct FirstRunModalLayout: Equatable, Sendable {
         max(240, minimumDemoWidth)
     }
 
-    private static func fallback(_ input: Input) -> FirstRunModalLayout {
+    private static func fallback(_ input: Input, forceBodyScroll: Bool = false) -> FirstRunModalLayout {
         let margins = (leading: 16.0, trailing: 16.0)
         let body = content(input, margins: margins)
         let footerHeight = Self.footerHeight
@@ -250,7 +258,7 @@ public struct FirstRunModalLayout: Equatable, Sendable {
             hasOneNarrationLine ? available - input.minimumNarrationLineHeight : available
         ))
         let narrationHeight = max(0, available - stageHeight)
-        let combined = !hasOneNarrationLine
+        let combined = forceBodyScroll || !hasOneNarrationLine
         return FirstRunModalLayout(
             arrangement: .stacked,
             footerArrangement: input.singleSlide ? .single : .inline,

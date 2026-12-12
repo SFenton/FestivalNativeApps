@@ -20,6 +20,10 @@ final class UKFirstRunCarouselViewController: UIViewController, UIGestureRecogni
     private let dots: UKFirstRunDots
     private let backButton: UKPagerArrowButton
     private let nextButton: UKPagerArrowButton
+    private var backLeadingConstraint: NSLayoutConstraint?
+    private var backTopConstraint: NSLayoutConstraint?
+    private var nextLeadingConstraint: NSLayoutConstraint?
+    private var nextTopConstraint: NSLayoutConstraint?
     private let metricsTable: FirstRunDemoMetricsTable
     private var state: FirstRunCarouselState
     private var activeSlide: UKFirstRunSlideView?
@@ -73,13 +77,20 @@ final class UKFirstRunCarouselViewController: UIViewController, UIGestureRecogni
         super.viewDidLoad()
         view.backgroundColor = .clear
         navigationItem.largeTitleDisplayMode = .never
-        backButton.translatesAutoresizingMaskIntoConstraints = true
-        nextButton.translatesAutoresizingMaskIntoConstraints = true
         dots.translatesAutoresizingMaskIntoConstraints = true
         body.accessibilityIdentifier = "fst.first-run.body"
         body.addSubview(backButton)
         body.addSubview(dots)
         body.addSubview(nextButton)
+        let backLeading = backButton.leadingAnchor.constraint(equalTo: body.leadingAnchor)
+        let backTop = backButton.topAnchor.constraint(equalTo: body.topAnchor)
+        let nextLeading = nextButton.leadingAnchor.constraint(equalTo: body.leadingAnchor)
+        let nextTop = nextButton.topAnchor.constraint(equalTo: body.topAnchor)
+        NSLayoutConstraint.activate([backLeading, backTop, nextLeading, nextTop])
+        backLeadingConstraint = backLeading
+        backTopConstraint = backTop
+        nextLeadingConstraint = nextLeading
+        nextTopConstraint = nextTop
         view.addSubview(body)
         dots.isHidden = slides.count <= 1
         dots.onSelect = { [weak self] position in self?.go(to: position) }
@@ -224,18 +235,19 @@ final class UKFirstRunCarouselViewController: UIViewController, UIGestureRecogni
             )
         } else {
             let y = footer.minY + (footer.height - 44) / 2
-            backButton.frame = CGRect(
-                x: footer.minX, y: y, width: 44, height: 44
-            )
-            nextButton.frame = CGRect(
-                x: footer.maxX - 44, y: y, width: 44, height: 44
-            )
-            let dotsX = backButton.frame.maxX + 8
+            let backX = footer.minX
+            let nextX = footer.maxX - 44
+            backLeadingConstraint?.constant = backX
+            backTopConstraint?.constant = y
+            nextLeadingConstraint?.constant = nextX
+            nextTopConstraint?.constant = y
+            let dotsX = backX + 44 + 8
             dots.frame = CGRect(
                 x: dotsX, y: y,
-                width: max(0, nextButton.frame.minX - 8 - dotsX),
+                width: max(0, nextX - 8 - dotsX),
                 height: 44
             )
+            body.layoutIfNeeded()
         }
         dots.setNeedsLayout()
         refreshAccessibilityOrder()
@@ -430,7 +442,12 @@ final class UKFirstRunCarouselViewController: UIViewController, UIGestureRecogni
     }
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-        true
+        guard let pan = gestureRecognizer as? UIPanGestureRecognizer else { return true }
+        let velocity = pan.velocity(in: body)
+        guard abs(velocity.x) > abs(velocity.y) else { return false }
+        let point = pan.location(in: activeSlide)
+        if activeSlide?.interactiveDemoContains(point) == true { return false }
+        return true
     }
 
     override var keyCommands: [UIKeyCommand]? {
@@ -803,17 +820,22 @@ final class UKFirstRunSlideView: UIView {
         contentScroll.isScrollEnabled = bodyMode
         if bodyMode {
             let width = bounds.width - 32
+            let naturalDemoHeight = demoBodyHeight(width: width)
             let stageHeight = max(
-                CGFloat(180), demoMetrics.minimumHeight, demoMetrics.preferredHeight,
-                demoBodyHeight(width: width) ?? 0
+                demoMetrics.minimumHeight,
+                naturalDemoHeight ?? max(CGFloat(180), demoMetrics.preferredHeight)
             )
-            demoSlot.frame = CGRect(x: 16, y: 8, width: width, height: stageHeight)
+            let narrationHeight = measuredNarrationHeight(width: max(0, width - 48))
+            let totalHeight = 8 + stageHeight + 16 + narrationHeight + 8
+            let topY = max(8, floor((bounds.height - totalHeight) / 2))
+            demoSlot.frame = CGRect(x: 16, y: topY, width: width, height: stageHeight)
             narrationScroll.frame = CGRect(
-                x: 16, y: stageHeight + 16, width: width,
-                height: measuredNarrationHeight(width: max(0, width - 48))
+                x: 16, y: demoSlot.frame.maxY + 16, width: width,
+                height: narrationHeight
             )
             contentScroll.contentSize = CGSize(
-                width: bounds.width, height: narrationScroll.frame.maxY + 8
+                width: bounds.width,
+                height: max(bounds.height, narrationScroll.frame.maxY + 8)
             )
         } else {
             demoSlot.frame = CGRect(plan.stage)

@@ -709,7 +709,7 @@ struct FirstRunUIKitDemoTests {
         #expect(demo.debugSelectedID == "settings")
         #expect(demo.debugPlaybackStoppedByUser)
         #expect(demo.accessibilityValue == "bottom")
-        #expect(demo.firstRunDemoMetrics.minimumWidth == 80)
+        #expect(demo.firstRunDemoMetrics.minimumWidth == 356)
         #expect(starts.value == 0)
     }
 

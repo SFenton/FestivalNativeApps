@@ -102,8 +102,11 @@ final class UKPagerArrowButton: UIButton {
 
     private func refreshConfiguration() {
         let image = UIImage(systemName: symbol)
+        let bodyPointSize = UKFont.font(.body, weight: .semibold).pointSize
+        let maxSymbolPointSize = max(17, floor(style.height * 0.45))
         let symbolConfiguration = UIImage.SymbolConfiguration(
-            font: UKFont.font(.body, weight: .semibold)
+            pointSize: min(bodyPointSize, maxSymbolPointSize),
+            weight: .semibold
         )
         if framed {
             configuration = UKPageToolAppearance.configuration(
