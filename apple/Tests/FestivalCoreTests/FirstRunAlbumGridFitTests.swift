@@ -10,6 +10,9 @@ struct FirstRunAlbumGridFitTests {
         #expect(FirstRunAlbumGridFit.solve(width: 360, height: 285, scale: 3).capacity == 15)
         #expect(FirstRunAlbumGridFit.solve(width: 472, height: 402, scale: 3).capacity == 20)
         #expect(FirstRunAlbumGridFit.solve(width: 294, height: 312, scale: 3).capacity == 25)
+        let se3 = FirstRunAlbumGridFit.solve(width: 375, height: 300, scale: 3)
+        #expect(se3.rows >= 1 && se3.columns >= 1)
+        #expect(se3.capacity > 0)
     }
 
     @Test("Row thresholds and column selection are pixel-floor deterministic")

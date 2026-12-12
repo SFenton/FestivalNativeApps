@@ -21,6 +21,7 @@ final class UKFirstRunRankByPreview: UIView, UKFirstRunDemoHosting {
 
     private let content = UIView()
     private let header: UKSectionHeaderView
+    private let card = UKFirstRunModalCard()
     private var rows: [RankingMetric: UKRadioRow] = [:]
     private var rotation = FirstRunRankByRotation()
     private var stage = FirstRunStage(size: .zero, isSplit: false, reduceMotion: false)
@@ -28,6 +29,7 @@ final class UKFirstRunRankByPreview: UIView, UKFirstRunDemoHosting {
         showsHint: true, rowCount: 4, requiredHeight: 228, travel: 12
     )
     private var active = false
+    private var playbackPaused = false
     private var pressed = false
     private var playbackTask: Task<Void, Never>?
     private var playbackAllowed = false
@@ -49,7 +51,13 @@ final class UKFirstRunRankByPreview: UIView, UKFirstRunDemoHosting {
         content.translatesAutoresizingMaskIntoConstraints = true
         addSubview(content)
         content.addSubview(header)
+        content.addSubview(card)
         header.accessibilityTraits = .header
+        card.layoutMargins = UIEdgeInsets(
+            top: 0, left: UKGroupSectionView.formInset, bottom: 0,
+            right: UKGroupSectionView.formInset
+        )
+        card.translatesAutoresizingMaskIntoConstraints = true
 
         for metric in FirstRunRankByRotation.metrics {
             let row = UKRadioRow(
@@ -79,7 +87,7 @@ final class UKFirstRunRankByPreview: UIView, UKFirstRunDemoHosting {
                 }, for: event)
             }
             rows[metric] = row
-            content.addSubview(row)
+            card.contentView.addSubview(row)
         }
         accessibilityObserver = UKAccessibilityObserver { [weak self] in self?.refreshPlayback() }
         let center = NotificationCenter.default
@@ -175,6 +183,11 @@ final class UKFirstRunRankByPreview: UIView, UKFirstRunDemoHosting {
         refreshPlayback()
     }
 
+    func firstRunDemoPausePlayback(_ paused: Bool) {
+        playbackPaused = paused
+        refreshPlayback()
+    }
+
     func firstRunDemoClaimsHorizontalPan(at point: CGPoint) -> Bool { false }
 
     override func layoutSubviews() {
@@ -215,27 +228,38 @@ final class UKFirstRunRankByPreview: UIView, UKFirstRunDemoHosting {
     }
 
     private func layoutFit() {
-        let width = bounds.width - 2 * Self.cornerClearance
-        guard width > 0, fit.rowCount > 0 else { return }
-        let measured = measuredComposition(width: width)
+        let outerWidth = bounds.width - 2 * Self.cornerClearance
+        guard outerWidth > 0, fit.rowCount > 0 else { return }
+        let measured = measuredComposition(width: outerWidth)
         let headerHeight = fit.showsHint
             ? measured.heading + 2 + measured.hint
             : measured.heading
-        header.frame = CGRect(x: 0, y: 0, width: width, height: headerHeight)
-        var y = headerHeight + 8
+        header.frame = CGRect(x: 0, y: 0, width: outerWidth, height: headerHeight)
+        let rowWidth = max(
+            1,
+            outerWidth - card.layoutMargins.left - card.layoutMargins.right
+        )
+        var rowY: CGFloat = 0
         for (index, metric) in FirstRunRankByRotation.metrics.enumerated() where index < fit.rowCount {
             let row = rows[metric]
             let height = measured.rows[index]
-            row?.frame = CGRect(x: 0, y: y, width: width, height: height)
+            row?.frame = CGRect(x: 0, y: rowY, width: rowWidth, height: height)
             row?.layoutIfNeeded()
-            y += height
+            rowY += height
         }
         let required = max(0, min(bounds.height, CGFloat(fit.requiredHeight)))
-        let height = max(y, required)
+        let cardHeight = rowY
+        let contentHeight = headerHeight + 8 + cardHeight
+        let height = max(contentHeight, required)
         content.frame = CGRect(
             x: Self.cornerClearance, y: max(0, (bounds.height - height) / 2),
-            width: width, height: height
+            width: outerWidth, height: height
         )
+        card.frame = CGRect(
+            x: 0, y: headerHeight + 8,
+            width: outerWidth, height: cardHeight
+        )
+        card.layoutIfNeeded()
     }
 
     private struct Composition {
@@ -249,11 +273,15 @@ final class UKFirstRunRankByPreview: UIView, UKFirstRunDemoHosting {
     }
 
     private func measuredComposition(width stageWidth: CGFloat) -> Composition {
-        let width = max(1, stageWidth - 2 * Self.cornerClearance)
+        let outerWidth = max(1, stageWidth - 2 * Self.cornerClearance)
+        let width = max(
+            1,
+            outerWidth - card.layoutMargins.left - card.layoutMargins.right
+        )
         header.setSubtitleVisible(false)
-        let heading = UKSelfSizing.fittingHeight(of: header, width: width)
+        let heading = UKSelfSizing.fittingHeight(of: header, width: outerWidth)
         header.setSubtitleVisible(true)
-        let withHint = UKSelfSizing.fittingHeight(of: header, width: width)
+        let withHint = UKSelfSizing.fittingHeight(of: header, width: outerWidth)
         let hint = max(0, withHint - heading - 2)
         let rowHeights = FirstRunRankByRotation.metrics.map {
             ceilToPixel(UKSelfSizing.fittingHeight(
@@ -288,7 +316,7 @@ final class UKFirstRunRankByPreview: UIView, UKFirstRunDemoHosting {
         let foreground = sceneActive ?? (window?.windowScene?.activationState == .foregroundActive)
         let assistiveFocus = rows.values.contains { $0.isFocused }
         let allowed = FirstRunDemoTickerPolicy.runs(
-            active: active && foreground && !assistiveFocus,
+            active: active && foreground && !assistiveFocus && !playbackPaused,
             enabled: fit.rowCount > 1 && !pressed,
             constrained: false,
             reduceMotion: UKAccessibility.reduceMotion

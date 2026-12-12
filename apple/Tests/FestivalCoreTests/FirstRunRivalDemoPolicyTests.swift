@@ -154,6 +154,11 @@ struct FirstRunRivalDemoPolicyTests {
         #expect(FirstRunDemoTiming.swapInterval == .milliseconds(5_000))
         #expect(FirstRunDemoTiming.fade == .milliseconds(400))
     }
+
+    @Test("Rival rows retain the verbatim head-to-head identity")
+    func keyDrifterIdentity() {
+        #expect(FirstRunRivalDemoCopy.headToHeadRival == "KeyDrifter")
+    }
 }
 
 private struct Identified: Identifiable {

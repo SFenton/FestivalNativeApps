@@ -15,6 +15,7 @@ class UKFirstRunRivalPlaybackView: UIView {
     private var nextDeadline: ContinuousClock.Instant?
     private var heldForStillPresentation = false
     private var firstRunSwapInFlight = false
+    private var playbackPaused = false
     nonisolated(unsafe) private var sceneObservers: [NSObjectProtocol] = []
 
     /// - Parameter frame: Initial frame.
@@ -62,6 +63,14 @@ class UKFirstRunRivalPlaybackView: UIView {
     func firstRunSetActive(_ active: Bool, animated: Bool) {
         isFirstRunActive = active
         if !active { settleFirstRunMotion() }
+        firstRunPlaybackPolicyDidChange()
+    }
+
+    /// Pauses first-run rotation without deactivating artwork or accessibility.
+    ///
+    /// - Parameter paused: Whether the shell currently owns a transition.
+    func firstRunDemoPausePlayback(_ paused: Bool) {
+        playbackPaused = paused
         firstRunPlaybackPolicyDidChange()
     }
 
@@ -117,7 +126,8 @@ class UKFirstRunRivalPlaybackView: UIView {
         heldForStillPresentation = still
         let sceneActive = window?.windowScene?.activationState == .foregroundActive
         let runs = FirstRunDemoTickerPolicy.runs(
-            active: isFirstRunActive && sceneActive && !UKAccessibility.cardIsOpaque,
+            active: isFirstRunActive && sceneActive
+                && !UKAccessibility.cardIsOpaque && !playbackPaused,
             enabled: firstRunHasAutomaticWork, constrained: false,
             reduceMotion: UKAccessibility.reduceMotion,
             stillBackground: DebugAnimationOverride.stillBackground
@@ -208,7 +218,8 @@ final class UKFirstRunRivalRowSlot: UIView {
         let row = UKRivalSongRowView(
             song: comparison,
             albumArt: allowsArtwork ? song?.albumArt : nil,
-            session: session, playerName: "You", rivalName: "KeyDrifter",
+            session: session, playerName: "You",
+            rivalName: FirstRunRivalDemoCopy.headToHeadRival,
             opensSong: false, redactsSongText: song == nil || song?.title.isEmpty == true
         )
         row.isUserInteractionEnabled = false
@@ -958,6 +969,11 @@ final class UKFirstRunRivalsDetailPreview: UKFirstRunRivalPlaybackView, UKFirstR
     private let session: FestivalSession
     private let sessionObservation = UKObservationBag()
     private let networkObservation = UKObservationBag()
+    private let gate = UKReloadGate(
+        key: "rivals-detail",
+        isLoading: true,
+        spinnerLabel: "Loading Rivals"
+    )
     private var rotation: FirstRunRowRotation<Song>?
     private var group: UKFirstRunRivalRowGroup?
     private var sourceSignature = ""
@@ -966,6 +982,8 @@ final class UKFirstRunRivalsDetailPreview: UKFirstRunRivalPlaybackView, UKFirstR
     private var measuredRowHeight: CGFloat = 84
     private var measuredHeaderHeight: CGFloat = 22
     private var mayLoadArtwork = false
+    private var hasRevealed = false
+    var firstRunDemoAllowsArtwork: Bool { mayLoadArtwork }
 
     /// - Parameter session: Session-published song pool and ephemeral artwork cache.
     init(session: FestivalSession) {
@@ -975,6 +993,9 @@ final class UKFirstRunRivalsDetailPreview: UKFirstRunRivalPlaybackView, UKFirstR
         isUserInteractionEnabled = false
         accessibilityElementsHidden = true
         accessibilityIdentifier = "fst.first-run.demo.rivals-detail"
+        gate.translatesAutoresizingMaskIntoConstraints = true
+        gate.onReveal = { [weak self] in self?.revealContent() }
+        addSubview(gate)
         sessionObservation.observe { [weak self] in
             _ = session.firstRunSongPool
             _ = session.firstRunSongPoolObservation
@@ -1013,6 +1034,9 @@ final class UKFirstRunRivalsDetailPreview: UKFirstRunRivalPlaybackView, UKFirstR
 
     func firstRunDemoSetActive(_ active: Bool, animated: Bool) {
         firstRunSetActive(active, animated: animated)
+        if active, gate.showsContent {
+            revealContent()
+        }
         refreshArtwork()
     }
 
@@ -1081,6 +1105,7 @@ final class UKFirstRunRivalsDetailPreview: UKFirstRunRivalPlaybackView, UKFirstR
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        gate.frame = bounds
         guard let group, bounds.width > 0 else { return }
         Self.settle(group.section, width: bounds.width)
         let height = group.section.fittedHeight(at: bounds.width)
@@ -1097,6 +1122,10 @@ final class UKFirstRunRivalsDetailPreview: UKFirstRunRivalPlaybackView, UKFirstR
             count: FirstRunDemoSongs.rotationPoolSize, prefersShop: false
         )
         let signature = songs.map(\.songId).joined(separator: "|")
+        gate.update(
+            key: "\(session.firstRunSongPoolObservation ?? -1):\(signature)",
+            isLoading: songs.isEmpty
+        )
         if signature != sourceSignature || rotation == nil && !songs.isEmpty {
             sourceSignature = signature
             rotation = songs.isEmpty ? nil : FirstRunRowRotation(pool: songs, visible: fittedCount)
@@ -1139,7 +1168,8 @@ final class UKFirstRunRivalsDetailPreview: UKFirstRunRivalPlaybackView, UKFirstR
                 )
                 let row = UKRivalSongRowView(
                     song: comparison, albumArt: nil, session: session,
-                    playerName: "You", rivalName: "KeyDrifter",
+                    playerName: "You",
+                    rivalName: FirstRunRivalDemoCopy.headToHeadRival,
                     opensSong: false, redactsSongText: isPlaceholder
                 )
                 return Self.settledHeight(
@@ -1217,7 +1247,7 @@ final class UKFirstRunRivalsDetailPreview: UKFirstRunRivalPlaybackView, UKFirstR
             identifierPrefix: "fst.first-run.demo.rivals-detail"
         )
         group = next
-        addSubview(next.section)
+        gate.contentView.addSubview(next.section)
         next.section.accessibilityIdentifier = "fst.first-run.demo.rivals-detail"
         next.section.headerView?.accessibilityIdentifier =
             "fst.first-run.demo.rivals-detail.category"
@@ -1282,13 +1312,18 @@ final class UKFirstRunRivalsDetailPreview: UKFirstRunRivalPlaybackView, UKFirstR
     }
 
     private func refreshArtwork() {
-        let allowed = isFirstRunActive
-            && window?.windowScene?.activationState == .foregroundActive
+        let allowed = window?.windowScene?.activationState == .foregroundActive
             && !ArtworkNetworkStatus.shared.isConstrained
             && !UKAccessibility.cardIsOpaque
         guard allowed != mayLoadArtwork else { return }
         mayLoadArtwork = allowed
         rebuildGroup()
+    }
+
+    private func revealContent() {
+        guard !hasRevealed else { return }
+        hasRevealed = true
+        group?.section.alpha = 1
     }
 
     private func updateSnapshot() {

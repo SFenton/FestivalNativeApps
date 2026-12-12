@@ -315,12 +315,19 @@ final class UKFirstRunTopSongsPreview: UIView, UKFirstRunDemoHosting {
     private let session: FestivalSession
     private let sessionObservation = UKObservationBag()
     private let networkObservation = UKObservationBag()
+    private let gate = UKReloadGate(
+        key: "statistics-top-songs",
+        isLoading: true,
+        spinnerLabel: "Loading Top Songs"
+    )
     private let slots: [Slot]
     private var stage = FirstRunStage(size: .zero, isSplit: false, reduceMotion: false)
     private var rotation: FirstRunRowRotation<Song>?
     private var visibleCount = 0
     private var currentLayout: UKPercentileSongRowContent.Layout = .inline
     private var active = false
+    private var playbackPaused = false
+    private var hasRevealed = false
     private var artworkEnabled = false
     private var usesCompactSample = false
     private var tickerTask: Task<Void, Never>?
@@ -328,6 +335,7 @@ final class UKFirstRunTopSongsPreview: UIView, UKFirstRunDemoHosting {
     private var lastFitSignature: String?
     private var entranceRise: CGFloat = 0
     private var accessibilityObserver: UKAccessibilityObserver?
+    var firstRunDemoAllowsArtwork: Bool { artworkEnabled }
     nonisolated(unsafe) private var sceneObservers: [NSObjectProtocol] = []
 
     /// Creates the local-only catalogue rotation preview.
@@ -344,7 +352,10 @@ final class UKFirstRunTopSongsPreview: UIView, UKFirstRunDemoHosting {
         isUserInteractionEnabled = false
         accessibilityElementsHidden = true
         accessibilityIdentifier = "fst.first-run.demo.statistics-top-songs.canvas"
-        for slot in slots { addSubview(slot.card) }
+        gate.translatesAutoresizingMaskIntoConstraints = true
+        gate.onReveal = { [weak self] in self?.revealContent() }
+        addSubview(gate)
+        for slot in slots { gate.contentView.addSubview(slot.card) }
         sessionObservation.observe { [weak self] in
             _ = session.firstRunSongPool
             _ = session.publicationRevision
@@ -375,6 +386,7 @@ final class UKFirstRunTopSongsPreview: UIView, UKFirstRunDemoHosting {
             self.lastFitSignature = nil
             self.fitContent()
         }
+        bindPool()
     }
 
     @available(*, unavailable)
@@ -420,7 +432,16 @@ final class UKFirstRunTopSongsPreview: UIView, UKFirstRunDemoHosting {
     }
 
     func firstRunDemoSetActive(_ active: Bool, animated: Bool) {
-        if active { self.active = true }
+        let becameActive = active && !self.active
+        self.active = active
+        if becameActive, gate.showsContent {
+            revealContent()
+        }
+        refreshPlayback()
+    }
+
+    func firstRunDemoPausePlayback(_ paused: Bool) {
+        playbackPaused = paused
         refreshPlayback()
     }
 
@@ -431,6 +452,7 @@ final class UKFirstRunTopSongsPreview: UIView, UKFirstRunDemoHosting {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        gate.frame = bounds
         fitContent()
         for slot in slots.prefix(visibleCount) {
             slot.card.layoutIfNeeded()
@@ -567,6 +589,10 @@ final class UKFirstRunTopSongsPreview: UIView, UKFirstRunDemoHosting {
         let pool = FirstRunDemoSongs.shuffled(epics, seed: 0x5354_4154)
             + FirstRunDemoSongs.shuffled(fallback, seed: 0x5354_4154)
         let signature = pool.map(\.songId)
+        gate.update(
+            key: "\(session.firstRunSongPoolObservation ?? -1):\(signature.joined(separator: "|"))",
+            isLoading: signature.isEmpty
+        )
         guard !signature.isEmpty else {
             if rotation != nil {
                 rotation = nil
@@ -587,14 +613,14 @@ final class UKFirstRunTopSongsPreview: UIView, UKFirstRunDemoHosting {
 
     private func refreshPlayback(sceneActive: Bool? = nil) {
         let foreground = sceneActive ?? (window?.windowScene?.activationState == .foregroundActive)
-        let artwork = active && foreground && !ArtworkNetworkStatus.shared.isConstrained
+        let artwork = foreground && !ArtworkNetworkStatus.shared.isConstrained
             && !UKAccessibility.cardIsOpaque
         if artwork != artworkEnabled {
             artworkEnabled = artwork
             lastFitSignature = nil
             configureSlots()
         }
-        let runs = active && foreground
+        let runs = active && foreground && !playbackPaused
             && !UKAccessibility.reduceMotion
             && !DebugAnimationOverride.stillBackground
             && !UKAccessibility.cardIsOpaque
@@ -616,6 +642,15 @@ final class UKFirstRunTopSongsPreview: UIView, UKFirstRunDemoHosting {
                 if active { slot.card.alpha = 1 }
                 slot.card.transform = .identity
             }
+        }
+
+    }
+
+    private func revealContent() {
+        guard !hasRevealed else { return }
+        hasRevealed = true
+        for slot in slots.prefix(max(1, visibleCount)) {
+            slot.card.alpha = 1
         }
     }
 

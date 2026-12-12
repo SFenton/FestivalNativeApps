@@ -469,7 +469,9 @@ final class UKSongPathsViewController: UIViewController, UKModalScrollProviding 
                 let empty = UKLabel("Path data not available for this chart.", alignment: .center)
                 stack.addArrangedSubview(empty)
             }
-            for row in payload.rows { stack.addArrangedSubview(activationCard(row)) }
+            for row in payload.rows {
+                stack.addArrangedSubview(UKPathActivationCardView(row: row))
+            }
             installPullDown(scroll)
             return container(freshness: payload.publicationId, content: scroll)
         }
@@ -491,76 +493,6 @@ final class UKSongPathsViewController: UIViewController, UKModalScrollProviding 
         guard coverage == .fullScreen else { return }
         pullDowns.append(UKPullDownToDismiss(scrollView: scroll) { [weak self] in self?.dismiss(animated: true) })
         scroll.ukScrollsOnlyWhenOverflowing(keepsPullGesture: true)
-    }
-
-    private func caption(_ text: String) -> UILabel {
-        let label = UKLabel(text.uppercased(), style: .caption1, weight: .semibold)
-        return label
-    }
-
-    private func activationCard(_ row: PathActivationRow) -> UIView {
-        let card = UKCardView(cornerRadius: 12)
-        let frets = UIStackView(arrangedSubviews: SongPathsActivation.frets.map { name in
-            let square = UIView()
-            let active = row.frets.contains(name)
-            square.layer.cornerRadius = 4
-            if active, let rgb = SongPathsActivation.fretRGB(name) {
-                square.backgroundColor = UIColor(red: rgb.red, green: rgb.green, blue: rgb.blue, alpha: 1)
-            } else {
-                square.backgroundColor = BrandUIColors.surfaceMuted
-                square.layer.borderWidth = 2
-                square.layer.borderColor = BrandUIColors.borderSubtle.cgColor
-            }
-            square.translatesAutoresizingMaskIntoConstraints = false
-            NSLayoutConstraint.activate([square.widthAnchor.constraint(equalToConstant: 22), square.heightAnchor.constraint(equalToConstant: 22)])
-            return square
-        })
-        frets.spacing = 4
-        let note = UIStackView(arrangedSubviews: [caption("Note"), frets])
-        note.axis = .vertical
-        note.spacing = 8
-        note.alignment = .leading
-
-        func value(_ label: String, _ text: String?) -> UIView {
-            let value = UKLabel(text ?? "\u{2014}", style: .body, weight: .semibold, monospacedDigit: true, lines: 1)
-            value.adjustsFontSizeToFitWidth = true
-            value.minimumScaleFactor = 0.8
-            let column = UIStackView(arrangedSubviews: [caption(label), value])
-            column.axis = .vertical
-            column.spacing = 4
-            return column
-        }
-        let values = UKPathValuesView(columns: [
-            value("Beat", row.beat.formatted(.number.precision(.fractionLength(2)))),
-            value("Time", SongPathsActivation.time(row.seconds)),
-            value("Score", row.scoreBeforeActivation?.formatted()),
-        ])
-
-        let overdrive: UIView
-        if let amount = row.odPercent {
-            overdrive = UKOverdriveBarView(percent: amount)
-        } else {
-            overdrive = UKLabel("\u{2014}", style: .body, weight: .semibold)
-        }
-        let od = UIStackView(arrangedSubviews: [caption("Overdrive"), overdrive])
-        od.axis = .vertical
-        od.spacing = 8
-        od.alignment = .fill
-
-        let column = UIStackView(arrangedSubviews: [note, values, od])
-        column.axis = .vertical
-        column.spacing = 16
-        column.isUserInteractionEnabled = false
-        // The card is the element and speaks every value; its drawn labels are decoration
-        // (`.accessibilityElement(children: .ignore)`), as in Song and Notifications rows. Left
-        // exposed, the audit reports each one as element-less "partially unsupported" (#711).
-        column.accessibilityElementsHidden = true
-        card.embed(column, insets: UIEdgeInsets(top: 12, left: 16, bottom: 12, right: 16))
-        card.isAccessibilityElement = true
-        card.accessibilityLabel = "Activation \(row.number)"
-        card.accessibilityValue = SongPathsActivation.spokenValue(row)
-        card.accessibilityIdentifier = "fst.paths.activation.\(row.number)"
-        return card
     }
 
     // MARK: Zoom
@@ -683,6 +615,7 @@ enum UKSongPathsSelectorRow {
     ///   - traits: The row's current text-size traits.
     ///   - layout: The window layout, including live hinge positions.
     ///   - includeView: Optional guide override for the production View menu.
+    ///   - allowedModes: Optional guide-specific View-menu modes, in display order.
     ///   - identifierPrefix: Identifier family; guides use a slide-scoped prefix.
     ///   - onChange: A selection handler, or nil for an inert illustration with no menus.
     /// - Returns: The horizontal, stacked or hinge-aligned row for the current layout.
@@ -690,7 +623,8 @@ enum UKSongPathsSelectorRow {
         instrument: Instrument, difficulty: PathDifficulty, mode: PathViewMode,
         instruments: [Instrument], songUsesKeyboardIcon: Bool, traits: UITraitCollection,
         layout layoutProvider: @escaping () -> DeviceLayout,
-        includeView: Bool? = nil, identifierPrefix: String = "fst.paths",
+        includeView: Bool? = nil, allowedModes: [PathViewMode]? = nil,
+        identifierPrefix: String = "fst.paths",
         onChange: ((Choice) -> Void)? = nil
     ) -> UIView {
         let layout = layoutProvider()
@@ -766,7 +700,7 @@ enum UKSongPathsSelectorRow {
             menus.append(menuButton(
                 title: "View", value: mode.label, identifier: "\(identifierPrefix).display", current: current,
                 options: onChange.map { select in
-                    SongPathsPolicy.modes(for: layout).map { choice in
+                    (allowedModes ?? SongPathsPolicy.modes(for: layout)).map { choice in
                         UIAction(title: choice.label, image: UIImage(systemName: choice.systemImage),
                                  state: choice == mode ? .on : .off) { _ in select(.mode(choice)) }
                     }
@@ -851,83 +785,4 @@ enum UKSongPathsSelectorRow {
     }
 }
 
-// MARK: - Activation values
-
-/// Beat, Time and Score side by side when the widest fits three equal columns, else
-/// stacked (``PathActivationValuesLayout``); always stacked at accessibility sizes.
-private final class UKPathValuesView: UIView {
-    private let stack = UIStackView()
-    private let columns: [UIView]
-
-    init(columns: [UIView]) {
-        self.columns = columns
-        super.init(frame: .zero)
-        translatesAutoresizingMaskIntoConstraints = false
-        columns.forEach(stack.addArrangedSubview)
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(stack)
-        NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor), stack.trailingAnchor.constraint(equalTo: trailingAnchor),
-            stack.topAnchor.constraint(equalTo: topAnchor), stack.bottomAnchor.constraint(equalTo: bottomAnchor),
-        ])
-        apply(sideBySide: true)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
-
-    private func apply(sideBySide: Bool) {
-        let axis: NSLayoutConstraint.Axis = sideBySide ? .horizontal : .vertical
-        guard stack.axis != axis else { return }
-        stack.axis = axis
-        stack.distribution = sideBySide ? .fillEqually : .fill
-        stack.spacing = sideBySide ? PathActivationValuesLayout.columnSpacing : PathActivationValuesLayout.stackSpacing
-        stack.alignment = sideBySide ? .top : .fill
-    }
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        let widths = columns.map { $0.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize).width }
-        let fits = !UKFont.isAccessibilitySize(traitCollection)
-            && PathActivationValuesLayout.fitsSideBySide(widths: widths, available: bounds.width)
-        if (stack.axis == .horizontal) != fits {
-            apply(sideBySide: fits)
-            setNeedsLayout()
-        }
-    }
-}
-
-// MARK: - Overdrive bar
-
-/// The activation's overdrive amount (``OverdriveBar``): a system progress bar tinted amber
-/// and the percentage; hidden from accessibility (the card speaks it).
-private final class UKOverdriveBarView: UIView {
-    init(percent: Double) {
-        super.init(frame: .zero)
-        let clamped = Int(min(max(percent, 0), 100).rounded())
-        let bar = UIProgressView(progressViewStyle: .default)
-        bar.progress = Float(clamped) / 100
-        bar.progressTintColor = BrandUIColors.statusAmber
-        bar.trackTintColor = UIColor.white.withAlphaComponent(0.2)
-        bar.transform = CGAffineTransform(scaleX: 1, y: 2)
-        bar.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        bar.widthAnchor.constraint(greaterThanOrEqualToConstant: 80).isActive = true
-        let text = UKLabel("\(clamped)%", style: .body, weight: .semibold, monospacedDigit: true, lines: 1, alignment: .right)
-        text.widthAnchor.constraint(greaterThanOrEqualToConstant: 40).isActive = true
-        let row = UIStackView(arrangedSubviews: [bar, text])
-        row.spacing = 12
-        row.alignment = .center
-        row.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(row)
-        NSLayoutConstraint.activate([
-            row.leadingAnchor.constraint(equalTo: leadingAnchor), row.trailingAnchor.constraint(equalTo: trailingAnchor),
-            row.topAnchor.constraint(equalTo: topAnchor), row.bottomAnchor.constraint(equalTo: bottomAnchor),
-        ])
-        isAccessibilityElement = false
-        accessibilityElementsHidden = true
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
-}
 #endif

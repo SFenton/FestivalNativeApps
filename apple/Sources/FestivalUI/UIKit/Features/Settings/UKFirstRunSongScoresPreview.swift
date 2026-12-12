@@ -23,13 +23,21 @@ final class UKFirstRunSongScoresPreview: UIView, UKFirstRunDemoHosting {
     private let topScoreEntries: [LeaderboardEntry]
     private let card: UKGroupSectionView
     private var rows: [UIView]
-    private let heading: UIView?
+    private var heading: UIView?
     private let action: UKPurpleActionButton
     private let pulseGroup: UKFirstRunPulseGroup
     private var stage = FirstRunStage(size: .zero, isSplit: false, reduceMotion: false)
     private var visibleRows = 0
     private var active = false
+    private var playbackPaused = false
+    private var rotation = FirstRunInstrumentRotation(
+        visibleInstruments: Instrument.allCases.filter(UKSettings.visibleInstruments().contains)
+    )
+    private var rotationTask: Task<Void, Never>?
+    private var rotationRunStarted: ContinuousClock.Instant?
     private var observer: UKAccessibilityObserver?
+    nonisolated(unsafe) private var settingsObserver: NSObjectProtocol?
+    nonisolated(unsafe) private var sceneObservers: [NSObjectProtocol] = []
     private var measuredBodyHeight: CGFloat?
     private var renderedRowLayout: RowLayout?
 
@@ -51,7 +59,7 @@ final class UKFirstRunSongScoresPreview: UIView, UKFirstRunDemoHosting {
             heading = nil
             scoreHistoryEntries = FirstRunDemoPool.scoreHistoryDemo(now: Date())
             topScoreEntries = []
-            actionTitle = "View All Scores"
+            actionTitle = ViewAllCta.viewAllScores
             separatorInset = 14
             staggerInterval = FirstRunMotion.staggerSeconds
         case "songinfo-top-scores":
@@ -60,7 +68,7 @@ final class UKFirstRunSongScoresPreview: UIView, UKFirstRunDemoHosting {
             heading?.accessibilityIdentifier = "fst.first-run.demo.songinfo-top-scores.heading"
             scoreHistoryEntries = []
             topScoreEntries = Self.topScores()
-            actionTitle = "View Full Leaderboard"
+            actionTitle = ViewAllCta.viewFullLeaderboard
             separatorInset = 12
             staggerInterval = FirstRunMotion.staggerSeconds
         default:
@@ -102,12 +110,40 @@ final class UKFirstRunSongScoresPreview: UIView, UKFirstRunDemoHosting {
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) {
             (self: UKFirstRunSongScoresPreview, _) in self.fitContent()
         }
-        observer = UKAccessibilityObserver { [weak self] in self?.fitContent() }
+        observer = UKAccessibilityObserver { [weak self] in
+            self?.fitContent()
+            self?.refreshRotation()
+        }
+        settingsObserver = NotificationCenter.default.addObserver(
+            forName: UKSettings.didChange, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refreshVisibleInstruments() }
+        }
+        let center = NotificationCenter.default
+        sceneObservers = [UIScene.didActivateNotification, UIScene.willDeactivateNotification].map { name in
+            center.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                guard let scene = note.object as? UIScene else { return }
+                MainActor.assumeIsolated {
+                    guard let self, self.window?.windowScene === scene else { return }
+                    self.refreshRotation(
+                        sceneActive: name == UIScene.didActivateNotification
+                    )
+                }
+            }
+        }
         setNeedsLayout()
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    deinit {
+        rotationTask?.cancel()
+        if let settingsObserver {
+            NotificationCenter.default.removeObserver(settingsObserver)
+        }
+        sceneObservers.forEach(NotificationCenter.default.removeObserver)
+    }
 
     var entranceItems: [UIView] {
         [heading].compactMap { $0 } + Array(rows.prefix(visibleRows)) + [action]
@@ -173,14 +209,24 @@ final class UKFirstRunSongScoresPreview: UIView, UKFirstRunDemoHosting {
 
     func firstRunDemoSetActive(_ active: Bool, animated: Bool) {
         self.active = active
-        pulseGroup.setActive(active)
+        pulseGroup.setActive(active && !playbackPaused)
         if !active { fitContent() }
+        refreshRotation()
     }
+
+    func firstRunDemoPausePlayback(_ paused: Bool) {
+        playbackPaused = paused
+        pulseGroup.setActive(active && !paused)
+        refreshRotation()
+    }
+
+    func firstRunDemoClaimsHorizontalPan(at point: CGPoint) -> Bool { false }
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
         pulseGroup.setActive(active)
         pulseGroup.updatePulse()
+        refreshRotation()
     }
 
     override func layoutSubviews() {
@@ -203,7 +249,6 @@ final class UKFirstRunSongScoresPreview: UIView, UKFirstRunDemoHosting {
         var selected = 0
         var cardHeight: CGFloat = 0
         for count in 1...rows.count {
-            card.surfaceTopFade = nil
             let height = ceil(card.fittedHeight(
                 at: width, visibleRowCount: count
             ))
@@ -222,11 +267,6 @@ final class UKFirstRunSongScoresPreview: UIView, UKFirstRunDemoHosting {
             at: width, visibleRowCount: selected
         ))
         visibleRows = selected
-        if case .scoreHistory = mode, let first = rows.first, !UKAccessibility.hardEdge(traitCollection) {
-            card.surfaceTopFade = UKSelfSizing.fittingHeight(of: first, width: width)
-        } else {
-            card.surfaceTopFade = nil
-        }
         let total = headingHeight + headingGap + cardHeight
         let groupTop = max(0, (stage.size.height - total) / 2)
         if let heading {
@@ -370,7 +410,9 @@ final class UKFirstRunSongScoresPreview: UIView, UKFirstRunDemoHosting {
             card.translatesAutoresizingMaskIntoConstraints = true
             if let first = samples.first { card.setRows([first]) }
             let action = UKPurpleActionButton(
-                title: mode == .scoreHistory ? "View All Scores" : "View Full Leaderboard",
+                title: mode == .scoreHistory
+                    ? ViewAllCta.viewAllScores
+                    : ViewAllCta.viewFullLeaderboard,
                 card: nil,
                 identifier: songScoresActionIdentifier(
                     for: mode == .scoreHistory
@@ -399,6 +441,75 @@ final class UKFirstRunSongScoresPreview: UIView, UKFirstRunDemoHosting {
                 season: nil, difficulty: nil
             )
         }
+    }
+
+    private func refreshVisibleInstruments() {
+        let visible = Instrument.allCases.filter(UKSettings.visibleInstruments().contains)
+        guard rotation.setVisibleInstruments(visible) else { return }
+        pauseRotation()
+        applyRotatedInstrument()
+    }
+
+    private func refreshRotation(sceneActive: Bool? = nil) {
+        guard mode == .topScores else { return }
+        let foreground = sceneActive ?? (
+            window?.windowScene?.activationState == .foregroundActive
+        )
+        if rotation.canRotate(
+            isActive: active,
+            isPaused: playbackPaused,
+            reduceMotion: stage.reduceMotion || UKAccessibility.reduceMotion,
+            voiceOver: UIAccessibility.isVoiceOverRunning,
+            switchControl: UIAccessibility.isSwitchControlRunning,
+            stillBackground: DebugAnimationOverride.stillBackground,
+            opaqueCard: UKAccessibility.cardIsOpaque,
+            sceneActive: foreground
+        ) {
+            startRotationIfNeeded()
+        } else {
+            pauseRotation()
+        }
+    }
+
+    private func startRotationIfNeeded() {
+        guard rotationTask == nil else { return }
+        let started = ContinuousClock.now
+        rotationRunStarted = started
+        let remaining = rotation.deadline.remaining
+        rotationTask = Task { @MainActor [weak self] in
+            var deadline = started.advanced(by: remaining)
+            while !Task.isCancelled {
+                do { try await Task.sleep(until: deadline, tolerance: .milliseconds(8), clock: .continuous) }
+                catch { return }
+                guard let self, !Task.isCancelled else { return }
+                self.rotationRunStarted = deadline
+                if self.rotation.advance() {
+                    self.applyRotatedInstrument()
+                }
+                deadline = deadline.advanced(by: FirstRunDemoTiming.swapInterval)
+            }
+        }
+    }
+
+    private func pauseRotation() {
+        if let started = rotationRunStarted {
+            rotation.pause(after: ContinuousClock.now - started)
+        }
+        rotationTask?.cancel()
+        rotationTask = nil
+        rotationRunStarted = nil
+    }
+
+    private func applyRotatedInstrument() {
+        guard mode == .topScores, let instrument = rotation.currentInstrument else { return }
+        heading?.removeFromSuperview()
+        let next = UKSongInstrumentHeaderView(instrument: instrument)
+        next.accessibilityIdentifier = "fst.first-run.demo.songinfo-top-scores.heading"
+        next.translatesAutoresizingMaskIntoConstraints = true
+        heading = next
+        addSubview(next)
+        fitContent()
+        refreshRotation()
     }
 }
 

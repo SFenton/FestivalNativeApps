@@ -174,6 +174,14 @@ struct FirstRunRankByRotationTests {
         #expect(FirstRunRankByRotation().logicalSelection == .adjusted)
     }
 
+    @Test("First-run Leaderboards use the canonical View All copy")
+    func viewAllCopy() {
+        #expect(ViewAllCta.viewAllRankings == "View All Rankings")
+        #expect(ViewAllCta.viewFullLeaderboard == "View Full Leaderboard")
+        #expect(RankingsCountText.viewAllRankings(totalAccounts: 0)
+            == ViewAllCta.viewAllRankings)
+    }
+
     @Test("A hold has no catch-up and a single visible row never schedules")
     func holdsAndSingleRow() {
         var rotation = FirstRunRankByRotation()

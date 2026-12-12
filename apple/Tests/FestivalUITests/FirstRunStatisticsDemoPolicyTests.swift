@@ -496,6 +496,58 @@ struct FirstRunStatisticsDemoPolicyTests {
         #expect(abs(production - shared) <= 0.5)
     }
 
+    @Test("Top Songs uses the shared production row height at the displayed width")
+    func topSongsRowHeightParity() throws {
+        let preview = UKFirstRunTopSongsPreview(
+            session: FestivalSession(factory: { throw FestivalAPIError.invalidResource })
+        )
+        preview.frame = CGRect(x: 0, y: 0, width: 375, height: 360)
+        host(preview, size: preview.bounds.size)
+        let card = try #require(descendants(of: preview).first {
+            $0.accessibilityIdentifier
+                == "fst.first-run.demo.statistics-top-songs.row.0"
+        })
+        let display = ScoreFormatting.percentileBucket(
+            percentile: FirstRunStatisticsSamples.topSongPercentiles[0]
+        ) ?? "Top 100%"
+        let model = UKPercentileSongRowContent.Model(
+            title: nil, subtitle: nil, albumArt: nil, percentile: display
+        )
+        let layout: UKPercentileSongRowContent.Layout =
+            UKPercentileSongRowContent.inlineFits(
+                width: preview.bounds.width, traits: preview.traitCollection
+            ) ? .inline : .stacked
+        let expected = UKPercentileSongRowContent.height(
+            forWidth: preview.bounds.width, model: model,
+            layout: layout, traits: preview.traitCollection
+        )
+        #expect(abs(card.bounds.height - expected) <= 0.5)
+    }
+
+    @Test("Top Songs artwork policy survives a horizontal pager swipe")
+    func topSongsArtworkSurvivesSwipe() {
+        let preview = UKFirstRunTopSongsPreview(
+            session: FestivalSession(factory: { throw FestivalAPIError.invalidResource })
+        )
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 375, height: 667))
+        let controller = UIViewController()
+        window.rootViewController = controller
+        controller.view.addSubview(preview)
+        window.makeKeyAndVisible()
+        preview.frame = controller.view.bounds
+        preview.firstRunDemoAvailableSizeDidChange(.init(
+            size: CGSize(width: 375, height: 360),
+            isSplit: false, reduceMotion: true
+        ))
+        preview.firstRunDemoSetActive(true, animated: false)
+        controller.view.layoutIfNeeded()
+        let before = preview.firstRunDemoAllowsArtwork
+        preview.firstRunDemoPausePlayback(true)
+        preview.firstRunDemoSetActive(false, animated: false)
+        #expect(preview.firstRunDemoAllowsArtwork == before)
+        window.isHidden = true
+    }
+
     private func host(_ view: UIView, size: CGSize) {
         view.frame = CGRect(origin: .zero, size: size)
         if let view = view as? any UKFirstRunDemoHosting {
