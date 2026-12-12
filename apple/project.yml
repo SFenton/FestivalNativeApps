@@ -107,6 +107,7 @@ targets:
     platform: iOS
     deploymentTarget: "17.0"
     sources:
+      - path: Tests/FestivalUITests/FirstRunModalPolicyTests.swift
       - path: Tests/FestivalUITests/UIKitReloadGateTests.swift
       - path: Tests/FestivalUITests/UKChromeRevealGateTests.swift
       - path: Tests/FestivalUITests/UIKitNativeScrollEdgeTests.swift
