@@ -16,12 +16,15 @@ import Testing
 // jump leaves that heading fully visible below the top edge, with or without Reduce
 // Motion and when larger text makes a section taller than the screen; and the Quick
 // Links control speaks the section it landed on, also after quick successive jumps
-// (a held ⌥⌘↓ Next Section, #393). The iPhone counterpart on the real
-// navigation bar is `SettingsJourneyTests.testQuickLinksLandingIsAccessibleAtLargestText`.
+// (a held ⌥⌘↓ Next Section, #393). Settings no longer offers Quick Links chrome,
+// so the Settings tests below pin that headings remain in page order with no Quick Links
+// entry point or rotor.
 
-/// Settings' Quick Links in page order: id, menu title and the element that starts the
-/// section (`AXHeading` with that name, or the row's `AXButton`).
-private let settingsQuickLinks: [(id: String, title: String, role: String, name: String)] = [
+// MARK: - Settings: headings in page order, no Quick Links
+
+/// Settings' sections in page order: title and the element that starts the section
+/// (`AXHeading` with that name, or the row's `AXButton`).
+private let settingsSections: [(id: String, title: String, role: String, name: String)] = [
     ("app-settings", "App Settings", "AXHeading", "App Settings"),
     ("accessibility", "Accessibility", "AXHeading", "Accessibility"),
     ("item-shop", "Item Shop", "AXHeading", "Item Shop"),
@@ -108,59 +111,45 @@ private func headingFrame(_ title: String, in host: NSView) -> CGRect? {
     )
 }
 
-// MARK: - Settings: what a Quick Link lands on
+// MARK: - Settings: sections and absence of Quick Links
 
 @Suite("Quick Links landing accessibility (#12)")
 @MainActor
 struct QuickLinksLandingAccessibilityTests {
-    /// Every Settings Quick Link starts its section with a named heading (or the row's
-    /// named button), and they read in the menu's order, so after a jump VoiceOver's
-    /// next swipe or headings rotor lands on the section the reader picked (HIG
-    /// VoiceOver: "Use accurate section headings").
-    @Test func settingsQuickLinkTargetsAreNamedHeadingsInMenuOrder() async throws {
+    /// Every Settings section starts with a named heading (or the row's named button) in
+    /// page order (HIG VoiceOver: "Use accurate section headings").
+    @Test func settingsSectionsKeepNamedHeadingsInPageOrder() async throws {
         let (host, window) = try await hostSettings()
         defer { window.orderOut(nil) }
         let elements = accessibilityObjects(host).filter {
             (axRead($0, "isAccessibilityElement") as? Bool) == true
         }
         var previous = -1
-        for link in settingsQuickLinks {
+        for section in settingsSections {
             let index = try #require(
                 elements.firstIndex {
-                    axString($0, "accessibilityRole") == link.role
-                        && axString($0, "accessibilityLabel") == link.name
+                    axString($0, "accessibilityRole") == section.role
+                        && axString($0, "accessibilityLabel") == section.name
                 },
-                "\(link.title) does not start with a \(link.role) named '\(link.name)'"
+                "\(section.title) does not start with a \(section.role) named '\(section.name)'"
             )
-            #expect(index > previous, "\(link.title) reads before the section above it")
+            #expect(index > previous, "\(section.title) reads before the section above it")
             previous = index
         }
     }
 
-    /// The page's VoiceOver "Quick Links" rotor offers the same sections, named as in
-    /// the menu, in page order (HIG VoiceOver: "Support the VoiceOver rotor").
-    @Test func settingsQuickLinksRotorListsSectionsInPageOrder() async throws {
+    /// Settings offers no Quick Links control and no "Quick Links" rotor.
+    @Test func settingsOffersNoQuickLinksOrRotor() async throws {
         let (host, window) = try await hostSettings()
         defer { window.orderOut(nil) }
-        let rotor = try #require(
-            accessibilityObjects(host).lazy
-                .compactMap { axRead($0, "accessibilityCustomRotors") as? [NSAccessibilityCustomRotor] }
-                .joined()
-                .first { $0.label == "Quick Links" },
-            "Settings has no Quick Links rotor"
-        )
-        let delegate = try #require(rotor.itemSearchDelegate)
-        var labels: [String] = []
-        var current: NSAccessibilityCustomRotor.ItemResult?
-        for _ in 0..<(settingsQuickLinks.count + 2) {
-            let parameters = NSAccessibilityCustomRotor.SearchParameters()
-            parameters.currentItem = current
-            parameters.searchDirection = .next
-            guard let next = delegate.rotor(rotor, resultFor: parameters) else { break }
-            labels.append(next.customLabel ?? "")
-            current = next
-        }
-        #expect(labels == settingsQuickLinks.map(\.title))
+        let objects = accessibilityObjects(host)
+        let quickLinksEntry = objects.first { axString($0, "accessibilityIdentifier") == "fst.quick-links.open" }
+        #expect(quickLinksEntry == nil, "Settings must not expose a Quick Links entry point")
+        let rotor = objects.lazy
+            .compactMap { axRead($0, "accessibilityCustomRotors") as? [NSAccessibilityCustomRotor] }
+            .joined()
+            .first { $0.label == "Quick Links" }
+        #expect(rotor == nil, "Settings must not expose a Quick Links rotor")
     }
 }
 

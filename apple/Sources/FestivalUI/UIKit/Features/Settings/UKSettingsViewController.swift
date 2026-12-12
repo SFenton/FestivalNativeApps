@@ -13,15 +13,13 @@ import UIKit
 /// (``UKSettingsStore``), so the SwiftUI app's pages and the port's pages read the change alike.
 /// The page builds once and follows `UserDefaults` and the selected player.
 @MainActor
-final class UKSettingsViewController: UKSettingsScrollPage, UKPageToolsProviding, UIScrollViewDelegate {
+final class UKSettingsViewController: UKSettingsScrollPage {
     private let topic: SettingsTopic?
     private var didBuild = false
     private var didFade = false
     private var cardsByID: [String: UIView] = [:]
     private var linkRows: [AppRoute: UKSettingsLinkRow] = [:]
     private var pageTopScrollEdge: UKScrollEdge?
-    private var quickLinks: UKQuickLinks?
-    private let quickLinksController = QuickLinksController()
     private var toggles: [() -> Void] = []
     private var refreshers: [() -> Void] = []
     private var serviceInfo: UKSettingsServiceInfoSection?
@@ -55,13 +53,7 @@ final class UKSettingsViewController: UKSettingsScrollPage, UKPageToolsProviding
         if let defaultsObserver { NotificationCenter.default.removeObserver(defaultsObserver) }
     }
 
-    /// Whether this is the root list, with Quick Links.
-    private var isRootPage: Bool { topic == nil }
     private var hasPlayer: Bool { context.session.selectedPlayer != nil }
-
-    // MARK: Page tools
-
-    var ukPageTools: [UKPageTool] { quickLinks?.tool.map { [$0] } ?? [] }
 
     // MARK: Lifecycle
 
@@ -71,17 +63,7 @@ final class UKSettingsViewController: UKSettingsScrollPage, UKPageToolsProviding
             topic?.pageTitle ?? "Settings",
             role: topic == nil ? .root : .page
         )
-        scrollView.delegate = self
         pageTopScrollEdge = UKScrollEdge(scrollView: scrollView)
-        if isRootPage {
-            let quick = UKQuickLinks(controller: quickLinksController, title: "Quick Links", sections: quickLinkSections())
-            quick.attach(
-                to: scrollView, rect: { [weak self] id in self?.frame(ofCard: id) },
-                element: { [weak self] id in self?.element(ofCard: id) }
-            )
-            quick.onToolChange = { [weak self] in self?.ukPageToolsDidChange() }
-            quickLinks = quick
-        }
         defaultsObserver = NotificationCenter.default.addObserver(
             forName: UKSettings.didChange, object: nil, queue: .main
         ) { [weak self] _ in MainActor.assumeIsolated { self?.settingsChanged() } }
@@ -114,26 +96,13 @@ final class UKSettingsViewController: UKSettingsScrollPage, UKPageToolsProviding
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        quickLinks?.didAppear()
         updateOpenDetail()
-    }
-
-    override func viewWillDisappear(_ animated: Bool) {
-        super.viewWillDisappear(animated)
-        quickLinks?.willDisappear()
     }
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         serviceInfo?.stopPolling()
     }
-
-    override func viewDidLayoutSubviews() {
-        super.viewDidLayoutSubviews()
-        quickLinks?.scrollViewDidScroll()
-    }
-
-    func scrollViewDidScroll(_ scrollView: UIScrollView) { quickLinks?.scrollViewDidScroll() }
 
     // MARK: Building
 
@@ -167,41 +136,6 @@ final class UKSettingsViewController: UKSettingsScrollPage, UKPageToolsProviding
         lastHasPlayer = hasPlayer
         syncAll()
         updateOpenDetail()
-    }
-
-    private func quickLinkSections() -> [QuickLinkSection] {
-        let items: [(String, String, String)] = [
-            ("app-settings", SettingsTopic.appSettings.rowTitle, "gearshape.fill"),
-            ("score-and-path", SettingsTopic.scoreAndPath.rowTitle, "point.topleft.down.to.point.bottomright.curvepath"),
-            ("leaderboard", SettingsTopic.leaderboard.rowTitle, "trophy.fill"),
-            ("accessibility", "Accessibility", "accessibility"),
-            ("item-shop", "Item Shop", "bag.fill"),
-            ("show-instruments", "Show Instruments", "music.note"),
-            ("show-metadata", "Show Instrument Metadata", "list.bullet"),
-            ("version", "Festival Score Tracker Version", "info.circle"),
-            ("service-info", ServiceInfoText.title, "server.rack"),
-            ("first-run", "First Run Guides", "sparkles"),
-            ("licenses", "Licenses", "doc.text"),
-            ("privacy-policy", "Privacy Policy", "hand.raised"),
-            ("reset", "Reset Settings", "trash"),
-        ]
-        return items.map { QuickLinkSection(id: $0.0, title: $0.1, icon: .system($0.2)) }
-    }
-
-    private func frame(ofCard id: String) -> CGRect? {
-        guard let card = cardsByID[id], card.superview != nil, card.window != nil else { return nil }
-        return card.convert(card.bounds, to: scrollView)
-    }
-
-    private func element(ofCard id: String) -> NSObject? {
-        guard let card = cardsByID[id] else { return nil }
-        var queue: [UIView] = [card]
-        while !queue.isEmpty {
-            let view = queue.removeFirst()
-            if view.isAccessibilityElement { return view }
-            queue.append(contentsOf: view.subviews)
-        }
-        return nil
     }
 
     // MARK: Following settings

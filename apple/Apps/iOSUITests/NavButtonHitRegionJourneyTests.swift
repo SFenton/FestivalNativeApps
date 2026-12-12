@@ -189,7 +189,7 @@ final class NavButtonHitRegionJourneyTests: XCTestCase {
         let pages: [(name: String, tab: String?, route: String?, extra: [String: String], tools: [String])] = [
             ("Suggestions", nil, "suggestions", [:], ["fst.suggestions.filter-button"]),
             ("Compete", nil, "compete", [:], ["fst.quick-links.open"]),
-            ("Settings", "settings", nil, [:], ["fst.quick-links.open"]),
+            ("Settings", "settings", nil, [:], []),
             ("Leaderboards", nil, "leaderboards", [:], ["fst.quick-links.open"]),
             ("Rivals", nil, "rivals", [:], ["fst.rivals.findRival", "fst.quick-links.open"]),
             ("Full Rankings", nil, "fullRankings:Solo_Guitar", [:], ["fst.full-rankings.instrument-menu"]),
@@ -208,6 +208,12 @@ final class NavButtonHitRegionJourneyTests: XCTestCase {
             let bar = app.navigationBars.firstMatch
             let profile = bar.buttons["fst.shell.profile"]
             XCTAssertTrue(profile.waitForExistence(timeout: FestivalApp.budget(20)), "\(page.name) Profile missing")
+            if page.tools.isEmpty {
+                XCTAssertFalse(
+                    app.buttons["fst.quick-links.open"].exists,
+                    "\(page.name) unexpectedly exposes Quick Links"
+                )
+            }
             for id in page.tools {
                 let tool = bar.descendants(matching: .any)[id]
                 XCTAssertTrue(

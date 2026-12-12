@@ -58,25 +58,20 @@ final class UKSettingsJourneyTests: XCTestCase {
         edgeMinX: CGFloat,
         selectedAccount: Bool
     ) -> [String: CGRect] {
-        let quickLinks = app.buttons.matching(identifier: "fst.quick-links.open")
         let profile = app.buttons.matching(identifier: "fst.shell.profile")
-        XCTAssertTrue(quickLinks.firstMatch.waitForExistence(timeout: 10))
         XCTAssertTrue(profile.firstMatch.waitForExistence(timeout: 10))
-        XCTAssertEqual(quickLinks.count, 1, "Quick Links must not be duplicated")
-        XCTAssertEqual(profile.count, 1, "the split keeps one window account group")
-        XCTAssertTrue(quickLinks.firstMatch.isHittable)
-        XCTAssertTrue(profile.firstMatch.isHittable)
-        XCTAssertGreaterThanOrEqual(
-            quickLinks.firstMatch.frame.minX, edgeMinX - 1,
-            "Quick Links belongs to display-edge chrome"
+        XCTAssertEqual(
+            app.buttons.matching(identifier: "fst.quick-links.open").count, 0,
+            "Settings must not expose Quick Links"
         )
+        XCTAssertEqual(profile.count, 1, "the split keeps one window account group")
+        XCTAssertTrue(profile.firstMatch.isHittable)
         XCTAssertGreaterThanOrEqual(
             profile.firstMatch.frame.minX, edgeMinX - 1,
             "Profile belongs to display-edge chrome"
         )
 
         var controls = [
-            "quick-links": quickLinks.firstMatch.frame,
             "profile": profile.firstMatch.frame,
         ]
         if selectedAccount {
@@ -309,7 +304,11 @@ final class UKSettingsJourneyTests: XCTestCase {
     @MainActor
     func testIPadQuickLinksHitRegion() throws {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "Requires iPad")
-        let app = launch(["FST_DEBUG_FIRST_RUN": "off", "FST_DEBUG_WHATS_NEW": "off"])
+        let app = launch([
+            "FST_DEBUG_TAB": "leaderboards",
+            "FST_DEBUG_FIRST_RUN": "off",
+            "FST_DEBUG_WHATS_NEW": "off",
+        ])
         defer { app.terminate() }
         let open = app.buttons["fst.quick-links.open"]
         XCTAssertTrue(open.waitForExistence(timeout: 15) && open.isHittable)
@@ -320,7 +319,7 @@ final class UKSettingsJourneyTests: XCTestCase {
             let frame = open.frame
             app.coordinate(withNormalizedOffset: .zero)
                 .withOffset(CGVector(dx: frame.midX + offset.dx, dy: frame.midY + offset.dy)).tap()
-            let row = FestivalApp.quickLinkRow("app-settings", label: "App Settings", in: app)
+            let row = FestivalApp.quickLinkRow("instrument:Solo_Guitar", label: "Lead", in: app)
             XCTAssertTrue(row.waitForExistence(timeout: 10), "Quick Links ignored offset \(offset) from \(frame)")
             app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.5)).tap()
             XCTAssertTrue(row.waitForNonExistence(timeout: 10))
@@ -428,28 +427,25 @@ final class UKSettingsJourneyTests: XCTestCase {
         SongsUITestSupport.record(app, name: "settings-overflow-ax5")
     }
 
-    /// Quick Links land on described topic rows without opening them. Compact Back and
-    /// split Back both return to the same list position, preserving the setting.
+    /// Settings offers no Quick Links; described topic rows drill down natively, and compact
+    /// Back and split Back both return to the same list position, preserving the setting.
     @MainActor
-    func testSettingsTopicQuickLinkLandsBeforeNativeDrillDown() throws {
+    func testSettingsTopicDrillDownAndBackPreservesScrollPosition() throws {
         let app = launch(["FST_DEBUG_FIRST_RUN": "off", "FST_DEBUG_WHATS_NEW": "off"], largeText: true)
         defer { app.terminate() }
-        let links = app.buttons["fst.quick-links.open"]
-        XCTAssertTrue(links.waitForExistence(timeout: FestivalApp.budget(15)))
+        let firstTopic = app.buttons["fst.settings.topic.appSettings"]
+        XCTAssertTrue(firstTopic.waitForExistence(timeout: FestivalApp.budget(15)))
+        XCTAssertFalse(app.buttons["fst.quick-links.open"].exists, "Settings must not offer Quick Links")
         let split = element(app, "fst.settings.placeholder").exists
-        links.tap()
-        let link = FestivalApp.revealQuickLinkRow("leaderboard", label: "Leaderboard", in: app)
-        XCTAssertTrue(link.isHittable)
-        link.tap()
         let row = app.buttons["fst.settings.topic.leaderboard"]
-        XCTAssertTrue(row.waitForExistence(timeout: FestivalApp.budget(5)))
+        SongsUITestSupport.reveal(row, in: app, scrollingUp: true)
         XCTAssertTrue(row.isHittable)
         XCTAssertEqual(row.label, "Leaderboard")
         XCTAssertGreaterThanOrEqual(row.frame.height, 44)
         let painted = RecognizedText.lines(in: row.screenshot()).map(\.text).joined(separator: " ")
         XCTAssertTrue(RecognizedText.showsWhole("Ranking options", in: painted), "Topic description: \(painted)")
         let toggle = app.switches["fst.settings.experimental-ranks"]
-        XCTAssertFalse(toggle.exists, "Jumping to a topic must not open it")
+        XCTAssertFalse(toggle.exists, "Topic controls live in their sub-page")
         XCTAssertFalse(row.isSelected)
         let frame = row.frame
         row.tap()
@@ -1908,7 +1904,8 @@ final class UKSettingsJourneyTests: XCTestCase {
     }
 
     #if FST_UIKIT_PORT
-    /// The end-of-page jump exposes named links with readable descriptions and full row targets.
+    /// Scrolling to the end of Settings exposes named links with readable descriptions and
+    /// full row targets.
     @MainActor
     func testStandaloneLinksKeepCompactRowsAndFullSizeTargets() throws {
         let title = "Privacy Policy"
@@ -1917,18 +1914,15 @@ final class UKSettingsJourneyTests: XCTestCase {
         func read(largeText: Bool) throws -> CGFloat {
             let app = launch(largeText: largeText)
             defer { app.terminate() }
-            let entry = app.buttons["fst.quick-links.open"]
-            XCTAssertTrue(entry.waitForExistence(timeout: 15))
-            entry.tap()
-            let destination = FestivalApp.quickLinkRow("privacy-policy", label: title, in: app)
-            for _ in 0..<5 where !destination.isHittable { app.swipeUp() }
-            XCTAssertTrue(destination.isHittable)
-            destination.tap()
+            XCTAssertTrue(app.buttons["fst.settings.topic.appSettings"].waitForExistence(timeout: 15))
+            XCTAssertFalse(app.buttons["fst.quick-links.open"].exists, "Settings must not offer Quick Links")
 
             let row = app.buttons["fst.settings.privacy-policy"]
-            let landed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: row)
-            XCTAssertEqual(XCTWaiter.wait(for: [landed], timeout: 10), .completed)
-            XCTAssertFalse(destination.exists)
+            SongsUITestSupport.reveal(row, in: app, scrollingUp: true)
+            if !largeText {
+                SongsUITestSupport.reveal(app.buttons["fst.settings.reset"], in: app, scrollingUp: true)
+            }
+            XCTAssertTrue(row.isHittable)
             XCTAssertEqual(row.label, title)
             XCTAssertGreaterThanOrEqual(row.frame.height, 44)
             if !largeText {
@@ -2005,13 +1999,8 @@ final class UKSettingsJourneyTests: XCTestCase {
         let fixture = ProcessInfo.processInfo.environment["FST_FIXTURE_URL"] ?? "http://127.0.0.1:8765"
         let app = launch(["FST_API_BASE_URL": fixture], largeText: true)
         defer { app.terminate() }
-        let links = app.buttons["fst.quick-links.open"]
-        XCTAssertTrue(links.waitForExistence(timeout: 15))
-        links.tap()
-        let guides = FestivalApp.quickLinkRow("first-run", label: "First Run Guides", in: app)
-        for _ in 0..<5 where !guides.isHittable { app.swipeUp() }
-        XCTAssertTrue(guides.isHittable)
-        guides.tap()
+        XCTAssertTrue(app.buttons["fst.settings.topic.appSettings"].waitForExistence(timeout: 15))
+        XCTAssertFalse(app.buttons["fst.quick-links.open"].exists, "Settings must not offer Quick Links")
         let show = app.buttons["fst.settings.first-run.songs"]
         ShellUITestSupport.openSettingsTopic("firstRun", showing: show, in: app)
         let landed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: show)

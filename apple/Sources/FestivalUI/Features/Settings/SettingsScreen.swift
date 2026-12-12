@@ -61,7 +61,6 @@ struct SettingsScreen: View {
     /// The service accepts in-app feedback (`GET /api/features` → `feedback`). The rows stay
     /// hidden until it says so; a failed read is retried on the next Settings visit.
     @State private var feedbackEnabled = false
-    @State private var quickLinks = QuickLinksController()
     /// A reorder row is lifted, so the page must not scroll under the drag.
     @State private var reorderDragging = false
     /// The Song Row Visual Order block under its switch (pattern `accordion`).
@@ -112,7 +111,7 @@ struct SettingsScreen: View {
         pane == nil && topic == nil && listDetailSelect?.accepts(.settingsTopic(.accessibility)) == true
     }
 
-    /// The whole page or the list, with its Quick Links and root toolbar items.
+    /// The whole page or the list, with its root toolbar items.
     private var isRootPage: Bool { pane == nil && topic == nil }
 
     var body: some View {
@@ -146,13 +145,11 @@ struct SettingsScreen: View {
         .scrollDisabled(reorderDragging)
         .onPreferenceChange(SettingsReorderDragActiveKey.self) { reorderDragging = $0 }
         .onChange(of: enableVisualOrder) { _, enabled in closeUnlistedTopic(independentVisualOrder: enabled) }
-        .modifier(SettingsQuickLinks(controller: quickLinks, isEnabled: isRootPage))
         .scrollDismissesKeyboard(.interactively)
         .festivalBackground(.carousel, session: session, visible: isVisible)
         .modifier(SettingsPageTitle(title: pane?.title ?? topic?.pageTitle ?? "Settings", isRoute: topic != nil))
         .toolbar {
             if isRootPage {
-                QuickLinksToolbarItem(quickLinks)
                 FestivalRootTrailingItems(session: session)
             }
         }
@@ -218,29 +215,12 @@ struct SettingsScreen: View {
     /// The whole page in the web's order (iPhone, iPad).
     @ViewBuilder private var fullPage: some View {
                 appSettings.festivalFadeIn(isLoaded: true, index: 0)
-                accessibility
-                    .quickLinkSection(
-                        id: "accessibility", title: "Accessibility", symbol: "accessibility"
-                    )
-                    .festivalFadeIn(isLoaded: true, index: 2)
-                itemShop.quickLinkSection(id: "item-shop", title: "Item Shop", symbol: "bag.fill")
-                    .festivalFadeIn(isLoaded: true, index: 3)
-                instruments.quickLinkSection(
-                    id: "show-instruments", title: "Show Instruments", symbol: "music.note"
-                )
-                .festivalFadeIn(isLoaded: true, index: 4)
-                metadata.quickLinkSection(
-                    id: "show-metadata", title: "Show Instrument Metadata", symbol: "list.bullet"
-                )
-                .festivalFadeIn(isLoaded: true, index: 5)
-                version.quickLinkSection(
-                    id: "version", title: "Festival Score Tracker Version", symbol: "info.circle"
-                )
-                    .festivalFadeIn(isLoaded: true, index: 6)
+                accessibility.festivalFadeIn(isLoaded: true, index: 2)
+                itemShop.festivalFadeIn(isLoaded: true, index: 3)
+                instruments.festivalFadeIn(isLoaded: true, index: 4)
+                metadata.festivalFadeIn(isLoaded: true, index: 5)
+                version.festivalFadeIn(isLoaded: true, index: 6)
                 SettingsServiceInfoSection(session: session, isVisible: isVisible)
-                    .quickLinkSection(
-                        id: "service-info", title: ServiceInfoText.title, symbol: "server.rack"
-                    )
                     .festivalFadeIn(isLoaded: true, index: 7)
                 if SettingsFixtureTools.isEnabled() {
                     SettingsFixtureToolsSection(session: session)
@@ -248,17 +228,10 @@ struct SettingsScreen: View {
                 // Past the first screenful: these fade in with the last staggered card,
                 // or together with the rest when the page is scrolled (#323).
                 FirstRunSettingsSection(session: session)
-                    .quickLinkSection(id: "first-run", title: "First Run Guides", symbol: "sparkles")
                     .festivalFadeIn(isLoaded: true, index: 8)
-                licensesRow.quickLinkSection(id: "licenses", title: "Licenses", symbol: "doc.text")
-                    .festivalFadeIn(isLoaded: true, index: 9)
-                privacyPolicyRow
-                    .quickLinkSection(
-                        id: "privacy-policy", title: "Privacy Policy", symbol: "hand.raised"
-                    )
-                    .festivalFadeIn(isLoaded: true, index: 10)
-                reset.quickLinkSection(id: "reset", title: "Reset Settings", symbol: "trash")
-                    .festivalFadeIn(isLoaded: true, index: 11)
+                licensesRow.festivalFadeIn(isLoaded: true, index: 9)
+                privacyPolicyRow.festivalFadeIn(isLoaded: true, index: 10)
+                reset.festivalFadeIn(isLoaded: true, index: 11)
     }
 
     /// The list/detail list (iPad, unfolded iPhone Duo in landscape; issue #371, owner-
@@ -266,36 +239,19 @@ struct SettingsScreen: View {
     /// in place and every group with more options a chevron row opening on the right.
     @ViewBuilder private var listPage: some View {
         appSettings.festivalFadeIn(isLoaded: true, index: 0)
-        topicRow(.accessibility)
-            .quickLinkSection(id: "accessibility", title: "Accessibility", symbol: "accessibility")
-            .festivalFadeIn(isLoaded: true, index: 2)
-        topicRow(.itemShop).quickLinkSection(id: "item-shop", title: "Item Shop", symbol: "bag.fill")
-            .festivalFadeIn(isLoaded: true, index: 3)
-        topicRow(.instruments)
-            .quickLinkSection(id: "show-instruments", title: "Show Instruments", symbol: "music.note")
-            .festivalFadeIn(isLoaded: true, index: 4)
-        topicRow(.metadata)
-            .quickLinkSection(id: "show-metadata", title: "Show Instrument Metadata", symbol: "list.bullet")
-            .festivalFadeIn(isLoaded: true, index: 5)
-        topicRow(.version)
-            .quickLinkSection(id: "version", title: "Festival Score Tracker Version", symbol: "info.circle")
-            .festivalFadeIn(isLoaded: true, index: 6)
-        topicRow(.serviceInfo)
-            .quickLinkSection(id: "service-info", title: ServiceInfoText.title, symbol: "server.rack")
-            .festivalFadeIn(isLoaded: true, index: 7)
+        topicRow(.accessibility).festivalFadeIn(isLoaded: true, index: 2)
+        topicRow(.itemShop).festivalFadeIn(isLoaded: true, index: 3)
+        topicRow(.instruments).festivalFadeIn(isLoaded: true, index: 4)
+        topicRow(.metadata).festivalFadeIn(isLoaded: true, index: 5)
+        topicRow(.version).festivalFadeIn(isLoaded: true, index: 6)
+        topicRow(.serviceInfo).festivalFadeIn(isLoaded: true, index: 7)
         if SettingsFixtureTools.isEnabled() {
             SettingsFixtureToolsSection(session: session)
         }
-        topicRow(.firstRun)
-            .quickLinkSection(id: "first-run", title: "First Run Guides", symbol: "sparkles")
-            .festivalFadeIn(isLoaded: true, index: 8)
-        licensesRow.quickLinkSection(id: "licenses", title: "Licenses", symbol: "doc.text")
-            .festivalFadeIn(isLoaded: true, index: 9)
-        topicRow(.privacyPolicy)
-            .quickLinkSection(id: "privacy-policy", title: "Privacy Policy", symbol: "hand.raised")
-            .festivalFadeIn(isLoaded: true, index: 10)
-        reset.quickLinkSection(id: "reset", title: "Reset Settings", symbol: "trash")
-            .festivalFadeIn(isLoaded: true, index: 11)
+        topicRow(.firstRun).festivalFadeIn(isLoaded: true, index: 8)
+        licensesRow.festivalFadeIn(isLoaded: true, index: 9)
+        topicRow(.privacyPolicy).festivalFadeIn(isLoaded: true, index: 10)
+        reset.festivalFadeIn(isLoaded: true, index: 11)
     }
 
     /// One topic's page on the right of the list/detail Settings: the same rows, storage
@@ -426,7 +382,6 @@ struct SettingsScreen: View {
                 feedbackRows
             }
         }
-        .quickLinkSection(id: "app-settings", title: "App Settings", symbol: "gearshape.fill")
     }
 
     private var instrumentIconsRow: some View {
@@ -1055,23 +1010,6 @@ private struct SettingsProvidesRootTrailingItems: ViewModifier {
     func body(content: Content) -> some View {
         if isEnabled {
             content.festivalProvidesRootTrailingItems()
-        } else {
-            content
-        }
-    }
-}
-
-// MARK: - Quick links
-
-/// The page's Quick Links container, only for the whole page: a Mac Settings pane is
-/// short and titled by its toolbar button, so it has no Quick Links menu.
-private struct SettingsQuickLinks: ViewModifier {
-    let controller: QuickLinksController
-    let isEnabled: Bool
-
-    func body(content: Content) -> some View {
-        if isEnabled {
-            content.quickLinks(controller, title: "Quick Links")
         } else {
             content
         }

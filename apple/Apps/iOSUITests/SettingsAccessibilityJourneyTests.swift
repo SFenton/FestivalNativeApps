@@ -2,9 +2,10 @@ import UIKit
 import XCTest
 
 /// Accessibility and Item Shop remain adjacent after the removal of Debug Diagnostics (#374).
-/// UIKit Quick Links lands on the disclosure row without opening it, and each topic's switches
-/// read in order, expose their state and have a 44×44 pt target. The inline fallback checks
-/// the same switches and their section headings. Both check growth and scoped audits at AX5.
+/// Settings offers no Quick Links chrome; the topic list stays in page order, and each
+/// topic's switches read in order, expose their state and have a 44×44 pt target. The inline
+/// fallback checks the same switches and their section headings. Both check growth and scoped
+/// audits at AX5.
 ///
 /// Needs `tools/mock_service.py` (plain or `--large-catalogue`) at `SongsUITestSupport.fixtureURL`
 /// (port 8765, or `FST_FIXTURE_URL`); listed in `apple-ci` `JOURNEYS`.
@@ -47,26 +48,8 @@ final class SettingsAccessibilityJourneyTests: XCTestCase {
         "Control how Item Shop availability is displayed.",
     ]
 
-    /// Words the removed section used; nothing on the page or in Quick Links may read them.
+    /// Words the removed section used; nothing on the page may read them.
     private static let removedWords = ["diagnostic", "tap telemetry", "tap-telemetry"]
-
-    /// Settings' Quick Links sections, plus the removed ones that must not come back, so an
-    /// iOS 27 menu row without an identifier is still found by its spoken title (R6, #665).
-    static let quickLinkSections: [FestivalApp.QuickLinkSection] = {
-        var sections: [FestivalApp.QuickLinkSection] = [
-            ("app-settings", "App Settings"), ("accessibility", "Accessibility"), ("item-shop", "Item Shop"),
-            ("show-instruments", "Show Instruments"), ("show-metadata", "Show Instrument Metadata"),
-            ("version", "Festival Score Tracker Version"), ("service-info", "Service Info"),
-            ("first-run", "First Run Guides"), ("licenses", "Licenses"), ("privacy-policy", "Privacy Policy"),
-            ("reset", "Reset Settings"), ("diagnostics", "Diagnostics"), ("tap-telemetry", "Tap Telemetry"),
-        ]
-        #if FST_UIKIT_PORT
-        sections.insert(contentsOf: [
-            (id: "score-and-path", label: "Score and Path"), (id: "leaderboard", label: "Leaderboard"),
-        ], at: 1)
-        #endif
-        return sections
-    }()
 
     /// One region element as read from a snapshot.
     private struct Node {
@@ -81,14 +64,14 @@ final class SettingsAccessibilityJourneyTests: XCTestCase {
 
     // MARK: - Tests
 
-    /// Default text size: Quick Links lists Accessibility then Item Shop with no Diagnostics
-    /// row, and the page region reads in order with named, stateful, 44 pt switches and
-    /// heading titles, and passes the scoped audit.
+    /// Default text size: Settings offers no Quick Links, Accessibility is directly followed
+    /// by Item Shop with no Diagnostics row, and the page region reads in order with named,
+    /// stateful, 44 pt switches and heading titles, and passes the scoped audit.
     @MainActor
     func testAccessibilityThenItemShopReadInOrder() throws {
         continueAfterFailure = false
         let app = launchSettings(largeText: false)
-        try assertQuickLinksJoin(app, size: "default")
+        try assertSettingsJoin(app, size: "default")
         #if FST_UIKIT_PORT
         _ = try collectTopics(app, size: "default")
         #else
@@ -106,7 +89,7 @@ final class SettingsAccessibilityJourneyTests: XCTestCase {
     func testAccessibilityThenItemShopReadableAtAX5() throws {
         continueAfterFailure = false
         let regular = launchSettings(largeText: false)
-        try assertQuickLinksJoin(regular, size: "default")
+        try assertSettingsJoin(regular, size: "default")
         let smallHeading = headingReading(regular, size: "default")
         #if FST_UIKIT_PORT
         let small = try collectTopics(regular, size: "default")
@@ -116,7 +99,7 @@ final class SettingsAccessibilityJourneyTests: XCTestCase {
         regular.terminate()
 
         let app = launchSettings(largeText: true)
-        try assertQuickLinksJoin(app, size: "AX5")
+        try assertSettingsJoin(app, size: "AX5")
         let largeHeading = headingReading(app, size: "AX5")
         #if FST_UIKIT_PORT
         let large = try collectTopics(app, size: "AX5")
@@ -177,7 +160,7 @@ final class SettingsAccessibilityJourneyTests: XCTestCase {
         SongsUITestSupport.record(app, name: "settings-topic-note-ax5")
     }
 
-    // MARK: - Launch and Quick Links
+    // MARK: - Launch and section join
 
     /// Launch Settings against the fixture with no selected profile.
     ///
@@ -196,70 +179,70 @@ final class SettingsAccessibilityJourneyTests: XCTestCase {
             ]
         }
         app.launch()
+        #if FST_UIKIT_PORT
         XCTAssertTrue(
-            app.buttons["fst.quick-links.open"].waitForExistence(timeout: FestivalApp.budget(20)), "Settings did not load"
+            app.buttons["fst.settings.topic.appSettings"].waitForExistence(timeout: FestivalApp.budget(20)),
+            "Settings did not load"
         )
+        #else
+        XCTAssertTrue(
+            app.staticTexts["App Settings"].waitForExistence(timeout: FestivalApp.budget(20)),
+            "Settings did not load"
+        )
+        #endif
+        XCTAssertFalse(app.buttons["fst.quick-links.open"].exists, "Settings must not offer Quick Links")
         return app
     }
 
-    /// Open Quick Links, check Accessibility is directly followed by Item Shop with no
-    /// Diagnostics row, both named and at least 44 pt tall, then jump to Accessibility.
+    /// Check Settings offers no Quick Links, no Diagnostics words appear, and Accessibility
+    /// is directly followed by Item Shop, then reveal Accessibility on screen.
     ///
     /// - Parameters:
     ///   - app: Settings, loaded.
     ///   - size: Label for failure messages.
     @MainActor
-    private func assertQuickLinksJoin(
+    private func assertSettingsJoin(
         _ app: XCUIApplication, size: String, file: StaticString = #filePath, line: UInt = #line
     ) throws {
-        let open = app.buttons["fst.quick-links.open"]
-        XCTAssertEqual(open.label, "Quick Links", file: file, line: line)
-        // Native toolbar accessibility frames can be smaller than their actual hit regions.
-        XCTAssertTrue(open.isHittable, "Quick Links at \(size)", file: file, line: line)
-        open.tap()
-        // One snapshot, retried if the runner times it out, rather than a query per row (#686).
-        let root = try FestivalApp.snapshot(of: app, within: FestivalApp.budget(10)) {
-            !FestivalApp.quickLinkRowNodes(Self.quickLinkSections, in: $0).isEmpty
-        }
-        let rows = FestivalApp.quickLinkRowNodes(Self.quickLinkSections, in: root)
-        XCTAssertFalse(rows.isEmpty, "Quick Links did not open", file: file, line: line)
-        let all = rows.map { row in
-            (id: FestivalApp.quickLinkSectionID(identifier: row.identifier, label: row.label, in: Self.quickLinkSections),
-             label: row.label, frame: row.frame)
+        XCTAssertFalse(
+            app.buttons["fst.quick-links.open"].exists,
+            "Settings unexpectedly offers Quick Links at \(size)", file: file, line: line
+        )
+        #if FST_UIKIT_PORT
+        let accessibility = app.buttons["fst.settings.topic.accessibility"]
+        SongsUITestSupport.reveal(accessibility, in: app, scrollingUp: true)
+        XCTAssertTrue(accessibility.isHittable, "Accessibility row unreachable at \(size)", file: file, line: line)
+        let topicNodes = try FestivalApp.snapshotNodes(in: app) {
+            $0.elementType == .button && $0.identifier.hasPrefix("fst.settings.topic.")
         }
         XCTAssertFalse(
-            all.contains { row in Self.removedWords.contains { row.id.lowercased().contains($0) || row.label.lowercased().contains($0) } },
-            "Quick Links offers the removed Diagnostics section at \(size): \(all.map(\.id))", file: file, line: line
+            topicNodes.contains { node in
+                Self.removedWords.contains {
+                    node.identifier.lowercased().contains($0) || node.label.lowercased().contains($0)
+                }
+            },
+            "Settings topic list offers the removed Diagnostics section at \(size): \(topicNodes.map(\.identifier))",
+            file: file, line: line
         )
-        let screen = FestivalApp.nodes(in: root) { $0.elementType == .window }.first?.frame ?? root.frame
-        let visible = all.filter { screen.contains($0.frame) }.sorted { $0.frame.minY < $1.frame.minY }
-        #if !FST_UIKIT_PORT
-        XCTAssertEqual(
-            Array(visible.prefix(3).map(\.id)), ["app-settings", "accessibility", "item-shop"],
-            "Accessibility is not directly followed by Item Shop at \(size): \(visible.map(\.id))", file: file, line: line
+        let index = try XCTUnwrap(
+            topicNodes.firstIndex { $0.identifier == "fst.settings.topic.accessibility" },
+            "Accessibility topic row missing at \(size)", file: file, line: line
         )
-        for row in visible.prefix(3) {
-            XCTAssertGreaterThanOrEqual(row.frame.height, 44, "\(row.id) row height at \(size)", file: file, line: line)
-        }
-        XCTAssertEqual(visible.dropFirst().first?.label, "Accessibility", file: file, line: line)
-        XCTAssertEqual(visible.dropFirst(2).first?.label, "Item Shop", file: file, line: line)
-        #endif
-
-        let accessibility = FestivalApp.revealQuickLinkRow("accessibility", label: "Accessibility", in: app)
-        XCTAssertTrue(accessibility.isHittable, file: file, line: line)
-        accessibility.tap()
-        let landed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "Accessibility"), object: open)
-        XCTAssertEqual(XCTWaiter.wait(for: [landed], timeout: FestivalApp.budget(10)), .completed,
-                       "Quick Links did not land on Accessibility at \(size)", file: file, line: line)
-        // Let the jump settle before measuring.
-        RunLoop.current.run(until: Date().addingTimeInterval(FestivalApp.budget(1)))
-        #if FST_UIKIT_PORT
-        let topics = try FestivalApp.snapshotNodes(in: app) {
-            $0.elementType == .button && $0.identifier.hasPrefix("fst.settings.topic.")
-        }.map(\.identifier)
-        let index = try XCTUnwrap(topics.firstIndex(of: "fst.settings.topic.accessibility"))
-        XCTAssertEqual(topics.dropFirst(index + 1).first, "fst.settings.topic.itemShop")
-        XCTAssertFalse(app.switches["fst.settings.reduce-motion"].exists, "Quick Links only scrolls the list")
+        let itemShop = try XCTUnwrap(
+            topicNodes.dropFirst(index + 1).first,
+            "No topic follows Accessibility at \(size)", file: file, line: line
+        )
+        XCTAssertEqual(itemShop.identifier, "fst.settings.topic.itemShop",
+                       "Accessibility is not directly followed by Item Shop at \(size)", file: file, line: line)
+        XCTAssertEqual(topicNodes[index].label, "Accessibility", file: file, line: line)
+        XCTAssertEqual(itemShop.label, "Item Shop", file: file, line: line)
+        XCTAssertGreaterThanOrEqual(topicNodes[index].frame.height, Self.minimumTarget, file: file, line: line)
+        XCTAssertGreaterThanOrEqual(itemShop.frame.height, Self.minimumTarget, file: file, line: line)
+        XCTAssertFalse(app.switches["fst.settings.reduce-motion"].exists, "Topic list keeps controls in sub-pages",
+                       file: file, line: line)
+        #else
+        let heading = app.staticTexts.matching(NSPredicate(format: "label == %@", "Accessibility")).firstMatch
+        SongsUITestSupport.reveal(heading, in: app, scrollingUp: true)
         #endif
     }
 

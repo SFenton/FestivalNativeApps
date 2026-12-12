@@ -6,7 +6,6 @@ import XCTest
 /// list its sections top to bottom in the order the page draws them. Each test opens
 /// the real system menu and compares the rows' on-screen order (by frame) with the
 /// page's section order, which also catches missing or extra rows.
-/// Settings is covered by `SettingsJourneyTests.testQuickLinksMenuListsSectionsInPageOrder`.
 /// `testQuickLinksSheetIsAccessible*` check the sheet's names, selected state, reading
 /// order, hit size and AX5 text (#392); hosted macOS twins: `QuickLinksAccessibilityTests`.
 ///
@@ -401,5 +400,18 @@ final class QuickLinksOrderJourneyTests: XCTestCase {
         XCTAssertEqual(profile.label, "View Profile")
         XCTAssertGreaterThanOrEqual(profile.frame.width, 44)
         XCTAssertGreaterThanOrEqual(profile.frame.height, 44)
+    }
+
+    /// Settings is a compact list of topic links that drill down into sub-pages: it offers
+    /// no Quick Links chrome or pop-up options (`quick-links` R3).
+    @MainActor
+    func testSettingsOffersNoQuickLinks() throws {
+        continueAfterFailure = false
+        let app = fixtureApp(["FST_DEBUG_TAB": "settings"])
+        app.launch()
+        let firstTopic = app.buttons["fst.settings.topic.appSettings"]
+        XCTAssertTrue(firstTopic.waitForExistence(timeout: 15), "Settings did not load")
+        SongsUITestSupport.record(app, name: "settings-no-quick-links")
+        XCTAssertFalse(app.buttons["fst.quick-links.open"].exists, "Settings offers Quick Links")
     }
 }
