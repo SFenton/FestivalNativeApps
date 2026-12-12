@@ -174,7 +174,7 @@ struct UKFirstRunShellTests {
         #expect(previous.isEnabled)
         #expect(next.accessibilityIdentifier == "fst.first-run.done")
         #expect(
-            identified("fst.first-run.back", in: carousel.view).isHidden
+            try identified("fst.first-run.back", in: carousel.view).isHidden
         )
     }
 
@@ -196,7 +196,10 @@ struct UKFirstRunShellTests {
         let horizontal = try #require(toolbar.items?[1])
         #expect(horizontal.accessibilityIdentifier == "fst.player.select")
         #expect(horizontal.accessibilityTraits.contains(.button))
-        #expect(toolbar.standardAppearance.shadowColor == .clear)
+        #expect(
+            toolbar.standardAppearance.shadowColor == nil
+                || toolbar.standardAppearance.shadowColor == .clear
+        )
 
         layout = DeviceLayout(
             pose: .folded,
@@ -249,7 +252,7 @@ struct UKFirstRunShellTests {
             identified("fst.first-run.stage", in: slide) as? UKFirstRunDemoSlot
         )
         let scroll = try #require(stage.subviews.first as? UKScrollView)
-        #expect(stage.demoMetrics.fit == .reflow)
+        #expect(stage.metrics.fit == .reflow)
         #expect((stage.bodyHeight(width: stage.bounds.width) ?? 0) > 180)
         #expect(scroll.isScrollEnabled)
         #expect(scroll.contentSize.height > stage.bounds.height)

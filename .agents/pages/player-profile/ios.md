@@ -87,7 +87,7 @@ Shared (not Profile): during the push the iPhone floating Quick Links dock brief
 
 ## Simplified vs. web this pass
 
-No family/global statistics cards (`OverallSummarySection`'s `pad`/`pro_strings`/`pro_drums` scopes — needs per-instrument ranks on a *scope*, not one instrument), no Top Songs section (so no `top-songs` quick link either), no first-run carousel, no experimental-ranks metric picker (Total Score only, matching the web's un-experimental default). Star-count and percentile tiles stay plain until native Songs has a stars filter, a percentile filter and Score/Stars/Percentile sorts (Songs lane); Song Detail opens without the web's `?instrument=` focus/auto-scroll (`AppRoute.songDetail` has no instrument); Full Rankings opens on page 1, not the page containing the rank.
+No family/global statistics cards (`OverallSummarySection`'s `pad`/`pro_strings`/`pro_drums` scopes — needs per-instrument ranks on a *scope*, not one instrument). The web and Apple First Run teach a Statistics Highest/Lowest Songs section, but the iPhone Player Profile still lacks that production section (and therefore its `top-songs` Quick Link); the native guide remains a truthful product-direction sample, not evidence that this page renders it. There is no iOS production Statistics Top Songs, and the experimental-ranks metric picker remains absent (Total Score only, matching the web's un-experimental default). Star-count and percentile tiles stay plain until native Songs has a stars filter, a percentile filter and Score/Stars/Percentile sorts (Songs lane); Song Detail opens without the web's `?instrument=` focus/auto-scroll (`AppRoute.songDetail` has no instrument); Full Rankings opens on page 1, not the page containing the rank.
 
 ## IDs
 

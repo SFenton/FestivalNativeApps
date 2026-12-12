@@ -22,6 +22,11 @@ The web gives New no accessible text at all; the natives add it (R3).
 
 1. **R1. New is the gold outline alone.** A New song shows the gold outline/pulse and nothing else: no chip, pill, sparkles or other glyph, on Songs rows, Item Shop list rows, Item Shop grid cards and first-run demo rows. Owner decisions: Songs rows (operator, 2026-09-28) and the Item Shop ("Stars icon is unexpected and not needed … No stars icon, compare to web", #562).
 2. **R2. Only Leaving Tomorrow gets a visible indicator.** Leaving Tomorrow keeps its red outline plus a visible indicator: the red clock circle on rows (web `leavingCircleMobile`; Android and Windows list rows use the red "Leaving Tomorrow" pill, web `leavingPillDesktop`) and the red "Leaving Tomorrow" pill on grid cards (web `leavingTomorrowPill`). On rows it sits before the official Item Shop bag and the chevron (web `externalIndicator` order). Songs rows keep the in-Shop bag for every Shop song.
+   **DD-03:** live Apple First Run song rows use the same real `GuideExample`
+   `bag.fill` as the production row, plus the Leaving `clock`; redacted rows never
+   show either. The native specimen may add an existing production badge that web
+   omits because the guide is demonstrating the real native row, not replacing
+   its status rule.
 3. **R3. The state stays spoken.** Removing the glyph never removes the state from assistive technology: a New row or card says "New" (Songs rows "Item Shop: New") in its accessible name or state, and Leaving rows say "Leaving Tomorrow". HIG Color: "**Avoid relying solely on color** to differentiate objects, indicate interactivity or communicate essential information; be sure to also convey it another way, like text labels or glyph shapes" (should). On the Shop page the outline's presence (not only its colour) separates New from plain offers, Leaving adds its glyph, and the spoken state covers VoiceOver, TalkBack and Narrator.
 4. **R4. One component per platform.** Each platform draws the status through its canonical pieces below; a feature folder never adds its own New badge, Leaving pill or status marker.
 5. **R5. Highlighting off or Shop hidden shows no state.** When Item Shop highlighting is off or the Shop is hidden, no outline, indicator or spoken state appears (Apple `ShopPresentationPolicy.highlight(for:hidden:highlightingDisabled:)`); the official link stays.
@@ -48,13 +53,17 @@ stops artwork only. The shared family is consumed by the three Songs Shop slides
 three Item Shop row slides. Other production and SwiftUI row controls keep R2's bag/clock
 behavior and the production shared-clock style.
 
+**DD-01 (First Run truthfulness):** Gate 1 permits no named row or Shop tone
+without a publication-matched, non-empty Shop observation. Gate 2 mirrors the
+web fallback only after that valid Shop load: a zero New/Leaving tier may draw
+simulated regular/other rows, tagged `"Some demo data may be simulated."` exactly
+when `dataState == .live && isSimulated`. The simulation never crosses the
+publication/provenance boundary.
+
 Song Info's three Item Shop lessons do not draw a row or make a Shop claim. They
-share `UKFirstRunPillSpecimen` beside the production action: an intrinsic
-`capsuleFill`, a guide-local origin, the 3 s CSS ease curve, a 0.8 peak over
-`ShopStatusTone.ukBase`, and one white/black per-sample contrast rule. The
-Statistics Select Player Profile lesson reuses that specimen with the guide-local
-`.selectProfile` tone. It is not a `ShopStatusTone` and creates no Shop claim.
-The production action and its shared-clock `origin == nil` path are unchanged.
+use the production bar item through `UKFirstRunBarSpecimen`, so there is no
+guide-local Shop capsule, contrast resolver or extra status model. The production
+action and its shared-clock `origin == nil` path are unchanged.
 
 In UIKit Songs, reserve the configured SF Symbol's fitted width for the noninteractive bag, not a square text line height. This lets the adjacent status wrap only when needed ([Apple HIG SF Symbols](https://developer.apple.com/design/human-interface-guidelines/sf-symbols) and [Typography](https://developer.apple.com/design/human-interface-guidelines/typography)). The official Shop link keeps its independent target.
 Measure the bag and status as one Shop group with `SongRowLayoutPolicy.shopIconGap` between them. The gap between unrelated trailing items belongs outside the group; counting it inside shifts the bag and shrinks the adjacent chip column.

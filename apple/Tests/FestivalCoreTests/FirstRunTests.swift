@@ -314,6 +314,118 @@ struct FirstRunCatalogTests {
         #expect(FirstRunCatalog.songs.count == 9)
     }
 
+    @Test("Track A V2 versions re-show every changed slide once")
+    func changedSlideVersions() {
+        let expected = [
+            "songs-sort": 6,
+            "songs-navigation": 6,
+            "songs-new-in-shop": 2,
+            "songinfo-chart": 3,
+            "songinfo-view-all": 3,
+            "songinfo-top-scores": 3,
+            "songinfo-paths": 3,
+            "songinfo-shop-button": 2,
+            "songinfo-new-in-shop": 3,
+            "songinfo-leaving-tomorrow": 1,
+            "statistics-select-profile": 2,
+            "statistics-switch-profile": 1,
+            "statistics-overview": 3,
+            "suggestions-global-filter": 2,
+            "leaderboards-overview": 3,
+            "leaderboards-experimental-metrics": 2,
+            "leaderboards-your-rank": 3,
+            "compete-leaderboards": 3,
+            "rivals-instruments": 4,
+            "shop-new-items": 2,
+            "shop-leaving-tomorrow": 1,
+        ]
+        let all = FirstRunPageKey.allCases.flatMap { FirstRunCatalog.slides(for: $0) }
+        for (id, version) in expected {
+            #expect(all.first { $0.id == id }?.version == version, "\(id)")
+        }
+    }
+
+    @Test("P16 is Statistics slide two and the full guide has seven slides")
+    func statisticsSwitchProfileOrder() {
+        #expect(FirstRunCatalog.statistics.map(\.id) == [
+            "statistics-select-profile",
+            "statistics-switch-profile",
+            "statistics-drill-down",
+            "statistics-overview",
+            "statistics-instrument-breakdown",
+            "statistics-percentiles",
+            "statistics-top-songs",
+        ])
+        let slide = FirstRunCatalog.statistics[1]
+        #expect(slide.title == "Switch Player Profile")
+        #expect(slide.contentKey == "statistics-switch-profile")
+    }
+
+    @Test("Track A V2 canonical descriptions use shared control and CTA copy")
+    func canonicalDescriptions() {
+        let all = FirstRunPageKey.allCases.flatMap { FirstRunCatalog.slides(for: $0) }
+        let expected = [
+            "songs-sort":
+                "Tap the \(FestivalControlNames.sort) button to reorder the song list in an order you choose. Select a player or band to enable even more sorting options.",
+            "songs-navigation":
+                "Use the bottom tabs to navigate the app. Select a player or band to enable even more options.",
+            "songinfo-view-all":
+                "Below the chart, the player's top scores are listed for quick reference. If there's more than five, tapping \(ViewAllCta.viewAllScores) will take you to the history page, where you can see all tracked score history.",
+            "statistics-select-profile":
+                "Open a player's profile and tap \(FestivalControlNames.select) in the toolbar to make it your selected profile and see all of their tracked data.",
+            "statistics-switch-profile":
+                "If you've already selected a player, tap \(FestivalControlNames.switchProfile) in the toolbar on another profile to switch to them.",
+            "leaderboards-experimental-metrics":
+                "Sort by experimental ranking metrics. These metrics estimate performance from rank percentiles, score counts, and population weighting. Choose one from the \(FestivalControlNames.rankBy) menu in the toolbar.",
+            "leaderboards-your-rank":
+                "Your position appears in purple. Tap \(ViewAllCta.viewAllRankings) to see the full leaderboard for any instrument.",
+            "compete-leaderboards":
+                "The top-ranked players across all instruments. Tap \(ViewAllCta.viewFullLeaderboard) to explore the full global rankings.",
+        ]
+        for (id, description) in expected {
+            #expect(all.first { $0.id == id }?.description == description, "\(id)")
+        }
+    }
+
+    @Test("Apple source has zero raw View All or View Full CTA string literals")
+    func appleSourceUsesCanonicalCtaStrings() throws {
+        let repository = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let sources = repository.appendingPathComponent("apple/Sources")
+        let allowed = repository
+            .appendingPathComponent("apple/Sources/FestivalCore/ViewAllCta.swift")
+            .standardizedFileURL
+        let regex = try NSRegularExpression(
+            pattern: #""[^"]*\bView ([Aa]ll|[Ff]ull)\b[^"]*""#
+        )
+        let enumerator = try #require(
+            FileManager.default.enumerator(
+                at: sources,
+                includingPropertiesForKeys: nil,
+                options: [.skipsHiddenFiles]
+            )
+        )
+        var violations: [String] = []
+        while let url = enumerator.nextObject() as? URL {
+            guard url.pathExtension == "swift", url.standardizedFileURL != allowed else {
+                continue
+            }
+            let contents = try String(contentsOf: url, encoding: .utf8)
+            for (index, line) in contents.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
+                let trimmed = line.trimmingCharacters(in: .whitespaces)
+                guard !trimmed.hasPrefix("//"), !trimmed.hasPrefix("*") else { continue }
+                let range = NSRange(line.startIndex..<line.endIndex, in: line)
+                if regex.firstMatch(in: String(line), range: range) != nil {
+                    violations.append("\(url.lastPathComponent):\(index + 1)")
+                }
+            }
+        }
+        #expect(violations.isEmpty, "Raw CTA strings: \(violations)")
+    }
+
     @Test("Slide ids are unique within every page")
     func idsAreUniqueWithinEachPage() {
         for page in FirstRunPageKey.allCases {

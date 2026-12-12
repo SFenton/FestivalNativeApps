@@ -1013,12 +1013,16 @@
         {
           "id": "apple-glass-consumers",
           "glob": "apple/Sources/**/*.swift",
-          "regex": "\\.festivalGlass(?:Capsule)?\\s*\\(|FestivalGlassModifier\\s*\\(",
+          "regex": "\\.festivalGlass(?:Capsule)?\\s*\\(|FestivalGlassModifier\\s*\\(|UKGlassView\\s*\\(",
           "allow": [
             "apple/Sources/FestivalUI/Design/GlassSurface.swift",
             "apple/Sources/FestivalUI/Design/RowCardSurface.swift",
             "apple/Sources/FestivalUI/Features/Search/GlobalSearchView.swift",
-            "apple/Sources/FestivalUI/App/Shell/FloatingPageTools.swift"
+            "apple/Sources/FestivalUI/App/Shell/FloatingPageTools.swift",
+            "apple/Sources/FestivalUI/UIKit/Design/UKDesignGalleryViewController.swift",
+            "apple/Sources/FestivalUI/UIKit/Features/Settings/UKFirstRunNavigationDemo.swift",
+            "apple/Sources/FestivalUI/UIKit/App/Shell/UKDrawerViewController.swift",
+            "apple/Sources/FestivalUI/UIKit/App/Search/UKBottomSearchField.swift"
           ],
           "debt": [],
           "message": "Shipping Liquid Glass is only the drawer, the owner-approved iPhone Duo bottom search field (#358) and iPhone floating page tools (#632); other controls use festivalCardCapsule (surface-materials R1/R2)."
@@ -4312,6 +4316,16 @@
         ]
       },
       "guards": [
+        {
+          "id": "apple-view-all-literal",
+          "glob": "apple/Sources/**/*.swift",
+          "regex": "\"[^\"]*\\bView ([Aa]ll|[Ff]ull)\\b[^\"]*\"",
+          "allow": [
+            "apple/Sources/FestivalCore/ViewAllCta.swift"
+          ],
+          "debt": [],
+          "message": "Apple View All and View Full labels come from ViewAllCta, so visible copy and accessible names cannot drift (view-all-cta R4)."
+        },
         {
           "id": "windows-label-copy",
           "glob": "windows/Festival.Core/**/*.cs",

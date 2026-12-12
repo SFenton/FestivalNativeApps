@@ -49,8 +49,10 @@ struct UKFirstRunModalCardTests {
         #expect(cardSurface.layer.cornerRadius == referenceSurface.layer.cornerRadius)
         #expect(cardSurface.layer.cornerCurve == .continuous)
         #expect(cardSurface.clipsToBounds)
-        #expect(card.contentView.frame.minX - cardSurface.frame.minX
-            == UKGroupSectionView.formInset)
+        #expect(abs(
+            card.contentView.frame.minX - cardSurface.frame.minX
+                - UKGroupSectionView.formInset
+        ) <= 0.001)
         let header = try #require(
             descendants(in: card).compactMap { $0 as? UILabel }.first
         )

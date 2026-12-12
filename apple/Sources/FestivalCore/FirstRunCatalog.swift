@@ -83,14 +83,15 @@ public enum FirstRunCatalog {
                 + "leaderboards and more details."
         ),
         FirstRunSlide(
-            id: "songs-sort", version: 5, title: "Sort Songs",
-            description: "Tap the sort button to reorder by default song data. Select a player "
-                + "profile to narrow it down even more."
+            id: "songs-sort", version: 6, title: "Sort Songs",
+            description: "Tap the \(FestivalControlNames.sort) button to reorder the song list "
+                + "in an order you choose. Select a player or band to enable even more sorting "
+                + "options."
         ),
         FirstRunSlide(
-            id: "songs-navigation", version: 5, title: "Navigation",
-            description: "Use the bottom tabs to navigate the app. Select a player profile to "
-                + "see even more options.",
+            id: "songs-navigation", version: 6, title: "Navigation",
+            description: "Use the bottom tabs to navigate the app. Select a player or band to "
+                + "enable even more options.",
             contentKey: "songs-navigation"
         ),
         FirstRunSlide(
@@ -118,9 +119,9 @@ public enum FirstRunCatalog {
             gate: .shopHighlightEnabled
         ),
         FirstRunSlide(
-            id: "songs-new-in-shop", version: 1, title: "New in the Item Shop",
-            description: "New songs in Festival that are in the item shop for the first time "
-                + "pulse gold, while regular shop songs keep the green highlight.",
+            id: "songs-new-in-shop", version: 2, title: "New in the Item Shop",
+            description: "New songs in Festival that are in the Item Shop for the first time "
+                + "pulse gold.",
             gate: .shopHighlightEnabled
         ),
         FirstRunSlide(
@@ -135,10 +136,10 @@ public enum FirstRunCatalog {
 
     static let songInfo: [FirstRunSlide] = [
         FirstRunSlide(
-            id: "songinfo-chart", version: 2, title: "Score History Chart",
+            id: "songinfo-chart", version: 3, title: "Score History Chart",
             description: "When you have a player selected, their score history for this song "
-                + "appears at the top — charting accuracy and score over time. Change "
-                + "instruments to see more data!",
+                + "appears at the top of the page, showing accuracy and score over time. "
+                + "Change instruments to see more data!",
             gate: .hasPlayer
         ),
         FirstRunSlide(
@@ -148,34 +149,35 @@ public enum FirstRunCatalog {
             gate: .hasPlayer
         ),
         FirstRunSlide(
-            id: "songinfo-view-all", version: 2, title: "View Player Scores",
+            id: "songinfo-view-all", version: 3, title: "View Player Scores",
             description: "Below the chart, the player's top scores are listed for quick "
-                + "reference. If there's more than five, tapping View all scores will take you "
-                + "to the player history page, where you can see all tracked history for that "
-                + "user, score, and instrument.",
+                + "reference. If there's more than five, tapping "
+                + "\(ViewAllCta.viewAllScores) will take you to the history page, where you can "
+                + "see all tracked score history.",
             gate: .hasPlayer
         ),
         FirstRunSlide(
-            id: "songinfo-top-scores", version: 2, title: "Top Scores Per Instrument",
+            id: "songinfo-top-scores", version: 3, title: "Top Scores Per Instrument",
             description: "Each instrument shows the top leaderboard entries for this song. Tap "
-                + "any player to go to their page, or \"View full leaderboard\" to go to the "
-                + "instrument leaderboard for the selected song."
+                + "any player to go to their page, or \(ViewAllCta.viewFullLeaderboard) to go "
+                + "to the instrument leaderboard for the selected song."
         ),
         FirstRunSlide(
-            id: "songinfo-paths", version: 2, title: "Optimal Paths",
+            id: "songinfo-paths", version: 3, title: "Optimal Paths",
             description: "Tap the Paths button (the map icon) in the toolbar on a song's page "
-                + "to see the optimal score path for any instrument and difficulty.",
+                + "to see the optimal score path for any instrument and difficulty. Switch "
+                + "between image and text visualization to see the path differently.",
             contentKey: "songinfo-paths"
         ),
         FirstRunSlide(
-            id: "songinfo-shop-button", version: 1, title: "Item Shop Link",
-            description: "When a song is in the Item Shop, an Item Shop button appears in the "
+            id: "songinfo-shop-button", version: 2, title: "Item Shop Link",
+            description: "When a song is in the Item Shop, a green Item Shop button appears in the "
                 + "toolbar. Tap it to go straight to the store.",
             contentKey: "songinfo-shop-button"
         ),
         FirstRunSlide(
-            id: "songinfo-new-in-shop", version: 2, title: "New Shop Songs",
-            description: "When a shop song is newly added, the Item Shop button pulses gold "
+            id: "songinfo-new-in-shop", version: 3, title: "New Shop Songs",
+            description: "When a shop song is newly added, the Item Shop button turns gold "
                 + "instead of green.",
             contentKey: "songinfo-new-in-shop"
         ),
@@ -203,17 +205,23 @@ public enum FirstRunCatalog {
         ),
     ]
 
-    // MARK: Statistics (6 slides — ported from `pages/player/firstRun/`)
+    // MARK: Statistics (7 slides — ported from `pages/player/firstRun/`)
     // Copy is adapted to native chrome: the web's FAB menu, action menu and `?` metric
     // icons don't exist in the app. `contentKey` keeps seen state stable across wording.
 
     static let statistics: [FirstRunSlide] = [
         FirstRunSlide(
-            id: "statistics-select-profile", version: 1, title: "Select Player Profile",
-            description: "Open a player's profile and tap Select in the toolbar to make it your "
-                + "selected profile and see all of their tracked data. If you've already selected "
-                + "someone, tap Switch instead.",
+            id: "statistics-select-profile", version: 2, title: "Select Player Profile",
+            description: "Open a player's profile and tap \(FestivalControlNames.select) in the "
+                + "toolbar to make it your selected profile and see all of their tracked data.",
             contentKey: "statistics-select-profile"
+        ),
+        FirstRunSlide(
+            id: "statistics-switch-profile", version: 1, title: "Switch Player Profile",
+            description: "If you've already selected a player, tap "
+                + "\(FestivalControlNames.switchProfile) in the toolbar on another profile to "
+                + "switch to them.",
+            contentKey: "statistics-switch-profile"
         ),
         FirstRunSlide(
             id: "statistics-drill-down", version: 1, title: "Drill Into Your Data",
@@ -221,9 +229,9 @@ public enum FirstRunCatalog {
                 + "with pre-applied filters, instantly showing you all songs for that category."
         ),
         FirstRunSlide(
-            id: "statistics-overview", version: 2, title: "Global Statistics",
+            id: "statistics-overview", version: 3, title: "Global Statistics",
             description: "See a player's overall performance at a glance — songs played, full "
-                + "combos, gold stars, accuracy, and best rank. Tap any stat with an indicator "
+                + "combos, gold stars, accuracy, and best rank. Tap any stat with a chevron "
                 + "to jump to the relevant songs."
         ),
         FirstRunSlide(
@@ -254,9 +262,9 @@ public enum FirstRunCatalog {
                 + "more."
         ),
         FirstRunSlide(
-            id: "suggestions-global-filter", version: 1, title: "Filter Suggestions",
-            description: "Tap the filter button to control which suggestions are visible to "
-                + "you."
+            id: "suggestions-global-filter", version: 2, title: "Filter Suggestions",
+            description: "Tap the \(FestivalControlNames.filter) button to control which "
+                + "suggestions are visible to you."
         ),
         FirstRunSlide(
             id: "suggestions-instrument-filter", version: 1, title: "Per-Instrument Filters",
@@ -274,23 +282,21 @@ public enum FirstRunCatalog {
 
     static let leaderboards: [FirstRunSlide] = [
         FirstRunSlide(
-            id: "leaderboards-overview", version: 2, title: "Global Rankings",
-            description: "See how players rank across all songs on each instrument. Rankings "
-                + "are computed after every scrape pass."
+            id: "leaderboards-overview", version: 3, title: "Global Rankings",
+            description: "See how players rank across all songs on each instrument."
         ),
         FirstRunSlide(
-            id: "leaderboards-experimental-metrics", version: 1,
+            id: "leaderboards-experimental-metrics", version: 2,
             title: "Experimental Ranking Metrics",
-            description: "Sort by Adjusted Percentile, Popularity-Weighted Percentile, FC "
-                + "Rate, or Max Score %. These experimental metrics estimate performance from "
-                + "rank percentiles, score counts, and population weighting. Choose one from "
-                + "the Rank By menu in the toolbar.",
+            description: "Sort by experimental ranking metrics. These metrics estimate "
+                + "performance from rank percentiles, score counts, and population weighting. "
+                + "Choose one from the \(FestivalControlNames.rankBy) menu in the toolbar.",
             gate: .experimentalRanksEnabled
         ),
         FirstRunSlide(
-            id: "leaderboards-your-rank", version: 2, title: "Your Rank",
-            description: "Your position appears in purple. Tap 'View all rankings' to see the "
-                + "full leaderboard for any instrument.",
+            id: "leaderboards-your-rank", version: 3, title: "Your Rank",
+            description: "Your position appears in purple. Tap "
+                + "\(ViewAllCta.viewAllRankings) to see the full leaderboard for any instrument.",
             gate: .hasPlayer
         ),
     ]
@@ -304,9 +310,9 @@ public enum FirstRunCatalog {
                 + "closest rivals at a glance."
         ),
         FirstRunSlide(
-            id: "compete-leaderboards", version: 2, title: "Leaderboards",
-            description: "The top-ranked players across all instruments. Tap to explore the "
-                + "full global rankings."
+            id: "compete-leaderboards", version: 3, title: "Leaderboards",
+            description: "The top-ranked players across all instruments. Tap "
+                + "\(ViewAllCta.viewFullLeaderboard) to explore the full global rankings."
         ),
         FirstRunSlide(
             id: "compete-rivals", version: 2, title: "Rivals",
@@ -325,8 +331,8 @@ public enum FirstRunCatalog {
                 + "who's just above and below you."
         ),
         FirstRunSlide(
-            id: "rivals-instruments", version: 3, title: "Per-Instrument Rivals",
-            description: "Each instrument has its own rival list — plus a common rivals "
+            id: "rivals-instruments", version: 4, title: "Per-Instrument Rivals",
+            description: "Each instrument has its own rival list — plus a common Rivals "
                 + "section for players who appear across multiple instruments."
         ),
         FirstRunSlide(
@@ -354,8 +360,8 @@ public enum FirstRunCatalog {
             gate: .shopHighlightEnabled
         ),
         FirstRunSlide(
-            id: "shop-new-items", version: 1, title: "New Shop Songs",
-            description: "New songs in Festival that are in the item shop for the first time "
+            id: "shop-new-items", version: 2, title: "New Shop Songs",
+            description: "New songs in Festival that are in the Item Shop for the first time "
                 + "pulse gold in shop views and on song rows.",
             gate: .shopHighlightEnabled
         ),

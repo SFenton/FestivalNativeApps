@@ -48,6 +48,8 @@
     global and instrument tile grids shed complete rows, the percentile table keeps
     its header with a whole-band prefix, and Top Songs uses the extracted Band row.
     The iPad portrait/landscape row count is measured, not copied from the web.
+    The Apple-only Switch Player Profile slide is Statistics slide two and uses the
+    same production `ProfileIdentityItemFactory` specimen as iPhone.
 13. HIG [Layout](https://developer.apple.com/design/human-interface-guidelines/layout) and
    [Typography](https://developer.apple.com/design/human-interface-guidelines/typography)
    favor whole content and adaptable text over a cropped or shrunken miniature. HIG
@@ -63,6 +65,9 @@
     HIG [Layout](https://developer.apple.com/design/human-interface-guidelines/layout)
     and [Typography](https://developer.apple.com/design/human-interface-guidelines/typography)
     by preserving complete rows and native text size instead of clipping a preview.
+15. The footer keeps Previous and Next at fixed 44 pt positions around the dots.
+    Previous is disabled on page zero; the last page mutates Next to the checkmark
+    Done control (`fst.first-run.done`) without changing the dot region (D-F1).
 
 ## Evidence
 

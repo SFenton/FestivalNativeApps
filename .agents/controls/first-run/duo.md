@@ -63,7 +63,13 @@
 7. Statistics reuses the production tile/table/percentile-row family at the same
    rail-safe stage. Fold and rail-side changes refit whole rows or bands in place;
    the Drill Down pulse keeps one epoch, and Top Songs keeps its visible-slot
-   percentiles and swap deadline unless its measured row count changes.
+   percentiles and swap deadline unless its measured row count changes. Statistics
+   slide two is the Apple-only Switch Player Profile lesson and uses the production
+   switch item in `UKFirstRunBarSpecimen`.
+8. Folded rails install `[Previous, Next]` once. Previous keeps
+   `fst.first-run.back`, remains disabled on page zero, and Next mutates in place to
+   the checkmark Done item (`fst.first-run.done`) on the final page; neither item
+   changes identity across an advance (D-F1).
 
 ## Evidence
 

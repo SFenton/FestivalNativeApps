@@ -247,6 +247,29 @@ struct FirstRunUIKitDemoTests {
         #expect(starts.value == 0)
     }
 
+    @Test(
+        "Select and Switch P15–P16 use the production identity bar specimen",
+        arguments: [
+            ("statistics-select-profile", "Select"),
+            ("statistics-switch-profile", "Switch"),
+        ]
+    )
+    func profileIdentitySpecimen(_ pair: (String, String)) throws {
+        let hosted = try hostCarousel(page: .statistics, slideID: pair.0)
+        defer { hosted.window.isHidden = true }
+        let specimen = try #require(
+            descendants(in: hosted.stage).compactMap { $0 as? UKFirstRunBarSpecimen }.first
+        )
+        let toolbar = try #require(
+            descendants(in: specimen).compactMap { $0 as? UIToolbar }.first
+        )
+        let action = try #require(toolbar.items?[1])
+        #expect(action.title == pair.1)
+        #expect(action.accessibilityIdentifier == "fst.player.select")
+        #expect(specimen.accessibilityElementsHidden)
+        #expect(hosted.slide.demoMetrics.minimumHeight == 56)
+    }
+
     @Test("Icons placeholders show status chips inside the measured card", arguments: [
         CGFloat(323), 520,
     ])

@@ -379,51 +379,25 @@ struct FirstRunStatisticsDemoPolicyTests {
         }
     }
 
-    @Test("Select Profile uses the shared purple specimen, hidden from AX")
-    func selectProfileSpecimen() {
-        let specimen = UKFirstRunPillSpecimen(
-            tone: .selectProfile, slideID: "statistics-select-profile"
+    @Test(
+        "Profile identity lessons use the production bar actions and stay hidden",
+        arguments: [
+            ("statistics-select-profile", "Select"),
+            ("statistics-switch-profile", "Switch"),
+        ]
+    )
+    func profileIdentitySpecimen(_ pair: (String, String)) throws {
+        let specimen = try #require(
+            UKFirstRunBarSpecimen(slideID: pair.0, layout: { .standardPhone })
         )
         host(specimen, size: CGSize(width: 313, height: 241))
         #expect(specimen.accessibilityElementsHidden)
-        let pill = descendants(of: specimen).first {
-            $0.accessibilityIdentifier
-                == "fst.first-run.demo.statistics-select-profile.pill"
-        }
-        let label = descendants(of: specimen).compactMap { $0 as? UILabel }.first {
-            $0.accessibilityIdentifier
-                == "fst.first-run.demo.statistics-select-profile.pill.label"
-        }
-        #expect(pill != nil && pill!.bounds.height >= 48)
-        #expect(label?.text == "Select")
-        for frame in 0...90 {
-            #expect(PillSpecimenForeground.contrast(
-                .selectProfile,
-                overlayAlpha: PillSpecimenCurve.alpha(at: Double(frame) / 30)
-            ) >= 4.5)
-        }
-    }
-
-    @Test("Select Profile symbol geometry scales with the label text")
-    func selectProfileGlyphFitsAccessibilityText() throws {
-        let specimen = UKFirstRunPillSpecimen(
-            tone: .selectProfile, slideID: "statistics-select-profile"
+        let toolbar = try #require(
+            descendants(of: specimen).compactMap { $0 as? UIToolbar }.first
         )
-        specimen.traitOverrides.preferredContentSizeCategory = .accessibilityExtraLarge
-        host(specimen, size: CGSize(width: 313, height: 241))
-        let pill = try #require(descendants(of: specimen).first {
-            $0.accessibilityIdentifier
-                == "fst.first-run.demo.statistics-select-profile.pill"
-        })
-        let icons = descendants(of: specimen).compactMap { $0 as? UIImageView }
-        #expect(icons.count == 2)
-        for icon in icons {
-            #expect(icon.bounds.width + 0.5 >= icon.intrinsicContentSize.width)
-            #expect(icon.bounds.height + 0.5 >= icon.intrinsicContentSize.height)
-            #expect(pill.bounds.insetBy(dx: -0.5, dy: -0.5).contains(
-                icon.convert(icon.bounds, to: pill)
-            ))
-        }
+        let action = try #require(toolbar.items?[1])
+        #expect(action.title == pair.1)
+        #expect(action.accessibilityIdentifier == "fst.player.select")
     }
 
     @Test("Top Songs is redacted, fitted and makes no client read")

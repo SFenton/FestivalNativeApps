@@ -34,22 +34,22 @@ import Testing
     #expect(FirstRunDemoTiming.barSelectSwapDelay == .milliseconds(300))
 }
 
-@Test func songInfoCopyKeepsReplayKeysAndBumpsOnlyTheNewShopLesson() throws {
+@Test func songInfoCopyKeepsReplayKeysAndTrackAV2Versions() throws {
     let slides = Dictionary(
         uniqueKeysWithValues: FirstRunCatalog.slides(for: .songInfo).map { ($0.id, $0) }
     )
     let paths = try #require(slides["songinfo-paths"])
     #expect(
         paths.description
-            == "Tap the Paths button (the map icon) in the toolbar on a song's page to see the optimal score path for any instrument and difficulty."
+            == "Tap the Paths button (the map icon) in the toolbar on a song's page to see the optimal score path for any instrument and difficulty. Switch between image and text visualization to see the path differently."
     )
-    #expect(paths.version == 2 && paths.contentKey == "songinfo-paths")
+    #expect(paths.version == 3 && paths.contentKey == "songinfo-paths")
     let shop = try #require(slides["songinfo-shop-button"])
-    #expect(shop.version == 1 && shop.hashedContent == "songinfo-shop-button")
-    #expect(shop.description.contains("Item Shop button appears in the toolbar"))
+    #expect(shop.version == 2 && shop.hashedContent == "songinfo-shop-button")
+    #expect(shop.description.contains("a green Item Shop button appears"))
     let new = try #require(slides["songinfo-new-in-shop"])
-    #expect(new.version == 2 && new.hashedContent == "songinfo-new-in-shop")
-    #expect(new.description.contains("Item Shop button pulses gold"))
+    #expect(new.version == 3 && new.hashedContent == "songinfo-new-in-shop")
+    #expect(new.description.contains("Item Shop button turns gold"))
     let leaving = try #require(slides["songinfo-leaving-tomorrow"])
     #expect(leaving.version == 1 && leaving.hashedContent == "songinfo-leaving-tomorrow")
     #expect(leaving.description.contains("Item Shop button turns red"))
@@ -77,10 +77,15 @@ import Testing
     )
     #expect(
         slide.description
-            == "Open a player's profile and tap Select in the toolbar to make it your selected profile and see all of their tracked data. If you've already selected someone, tap Switch instead."
+            == "Open a player's profile and tap Select in the toolbar to make it your selected profile and see all of their tracked data."
     )
-    #expect(slide.version == 1)
+    #expect(slide.version == 2)
     #expect(slide.hashedContent == "statistics-select-profile")
+    let switchSlide = try #require(
+        FirstRunCatalog.statistics.first { $0.id == "statistics-switch-profile" }
+    )
+    #expect(switchSlide.version == 1)
+    #expect(switchSlide.hashedContent == "statistics-switch-profile")
 }
 
 /// Reduce Motion and the UI-test still override show content at rest.

@@ -27,6 +27,11 @@ Both are shared by seven web files (song rows, Suggestions, Song Detail, leaderb
 6. **R6. Not this pattern.** The accuracy / FC pill ([score accuracy](../controls/score-accuracy/spec.md)), star ratings, difficulty and intensity pills, Item Shop badges ([shop-offer-status](shop-offer-status.md)), and the Leaderboards page's rating values (accent text, not a chip) are separate controls, but R7 lines them up with these pills.
 7. **R7. One visible height in a metadata row.** Where a Songs row shows these pills beside its accuracy / FC pill, difficulty pill, stars or intensity meter, each one reads at the same **visible** pill height, at every text size: a pill without an outline pads by the outline width, so the text pills grow to one shared height. An outline that disappears against the row doesn't count: a current-season outline drawn inside the pill takes the fill colour. Star circles are the pill height (web `MiniStars` 24 px circles; Apple and Android `pill height / 1.2` stars), and the intensity meter scales from its 20-unit artwork to the pill height (Apple `badgeHeight / 20`). A full-combo accuracy is the percent alone (`100%`, or `FC` with no accuracy) in the Top 1% skewed gold outline, the web `AccuracyDisplay` `fcBadge` (`goldOutlineSkew`), at least 3.75 em wide like a graded accuracy (#644: "'100% FC' does not match web or other platforms; … chips do not match height").
 
+**D-A2 (Apple gold outline):** reuse `GoldSkewBadgeShape` rather than a
+UIKit-only skew path. UIKit's `UKScoreRowParts` uses an inset stroke, and the
+horizontal label clearance is `8 + ceil(tan(8°) * bounds.height)`, keeping one
+geometry across SwiftUI, iPhone, iPad and Duo.
+
 ## Canonical implementation
 
 | Sub-behavior | Apple | Android | Windows |

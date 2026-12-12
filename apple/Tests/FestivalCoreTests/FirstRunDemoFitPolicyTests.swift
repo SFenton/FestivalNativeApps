@@ -4,6 +4,22 @@ import Testing
 
 @Suite("First-run measured demo fit")
 struct FirstRunDemoFitPolicyTests {
+    @Test("P16 keeps a complete 56 pt identity specimen stage")
+    func switchProfileSpecimenKeepsMeasuredFloor() {
+        let slide = FirstRunCatalog.statistics.first {
+            $0.id == "statistics-switch-profile"
+        }
+        #expect(slide != nil)
+        let plan = FirstRunModalLayout.solve(.init(
+            width: 375, height: 430, stackedNarrationHeight: 100,
+            splitNarrationHeight: 100, minimumNarrationLineHeight: 20,
+            minimumDemoHeight: 56, minimumDemoWidth: 0, preferredDemoHeight: 56,
+            stackedFooterHeight: 60, inlineFooterHeight: 60
+        ))
+        #expect(plan.stage.height >= 56)
+        #expect(plan.footer.height == FirstRunModalLayout.footerHeight)
+    }
+
     @Test("Song rows fit only complete measured prefixes including caption chrome")
     func songRowsUseMeasuredPrefixes() {
         #expect(FirstRunDemoRowsFit.count(

@@ -33,64 +33,6 @@ struct FirstRunSongInfoDemoPolicyTests {
         #expect(entries.dropFirst().allSatisfy { $0.isFullCombo == false })
     }
 
-    @Test("Pill fit uses wide, small and wrapped whole variants")
-    func pillFit() {
-        #expect(PillSpecimenGeometry.variant(
-            stage: CGSize(width: 313, height: 241),
-            wideOneLine: CGSize(width: 257, height: 72),
-            smallOneLine: CGSize(width: 101, height: 48),
-            smallWrapped: CGSize(width: 180, height: 84)
-        ) == .wide)
-        #expect(PillSpecimenGeometry.variant(
-            stage: CGSize(width: 260, height: 120),
-            wideOneLine: CGSize(width: 257, height: 72),
-            smallOneLine: CGSize(width: 101, height: 48),
-            smallWrapped: CGSize(width: 252, height: 84)
-        ) == .small)
-        #expect(PillSpecimenGeometry.variant(
-            stage: CGSize(width: 200, height: 100),
-            wideOneLine: CGSize(width: 257, height: 72),
-            smallOneLine: CGSize(width: 194, height: 48),
-            smallWrapped: CGSize(width: 190, height: 82)
-        ) == .smallWrapped)
-        #expect(PillSpecimenGeometry.variant(
-            stage: CGSize(width: 200, height: 80),
-            wideOneLine: CGSize(width: 257, height: 72),
-            smallOneLine: CGSize(width: 194, height: 48),
-            smallWrapped: CGSize(width: 190, height: 82)
-        ) == .smallStacked)
-    }
-
-    @Test("Every pulse sample keeps the highest-contrast label")
-    func pillContrast() {
-        for tone in [PillSpecimenTone.inShop, .new, .leaving, .selectProfile] {
-            for frame in 0...90 {
-                let alpha = PillSpecimenCurve.alpha(at: Double(frame) / 30)
-                #expect(PillSpecimenForeground.contrast(tone, overlayAlpha: alpha) >= 4.5)
-            }
-        }
-        for tone in [PillSpecimenTone.inShop, .leaving, .selectProfile] {
-            #expect(!(0...90).contains {
-                PillSpecimenForeground.usesDark(tone, overlayAlpha: PillSpecimenCurve.alpha(at: Double($0) / 30))
-            })
-        }
-        #expect((0...90).contains {
-            PillSpecimenForeground.usesDark(.new, overlayAlpha: PillSpecimenCurve.alpha(at: Double($0) / 30))
-        })
-    }
-
-    @Test("Guide curve distinguishes CSS ease from the production raised cosine")
-    func guideCurve() {
-        #expect(abs(PillSpecimenCurve.alpha(at: 0) - 0) < 0.0001)
-        #expect(abs(PillSpecimenCurve.alpha(at: 0.75) - 0.4) < 0.02)
-        #expect(abs(PillSpecimenCurve.alpha(at: 1.5) - 0.8) < 0.0001)
-        #expect(abs(PillSpecimenCurve.alpha(at: 2.25) - 0.4) < 0.02)
-        #expect(abs(PillSpecimenCurve.alpha(at: 3) - 0) < 0.0001)
-        let css = PillSpecimenCurve.alpha(at: 0.45) / ShopStatusTone.peakOpacity
-        let cosine = ShopStatusBreathe.intensity(at: 0.45, animating: true)
-        #expect(abs(css - cosine) > 0.01)
-    }
-
     @Test("Capsule pulse fills the bounds and keeps a half-height radius")
     func capsuleShape() {
         let wide = ShopPulseShape.capsuleFill.geometry(in: CGSize(width: 255, height: 72))
@@ -100,14 +42,16 @@ struct FirstRunSongInfoDemoPolicyTests {
         #expect(tall.cornerRadius == 60)
     }
 
-    @Test("The three specimens use the same measured stage API and stay hidden")
-    func specimenHosting() {
-        for (id, tone) in [
-            ("songinfo-shop-button", PillSpecimenTone.inShop),
-            ("songinfo-new-in-shop", .new),
-            ("songinfo-leaving-tomorrow", .leaving),
+    @Test("The three Shop lessons use the production bar action and stay hidden")
+    func specimenHosting() throws {
+        for id in [
+            "songinfo-shop-button",
+            "songinfo-new-in-shop",
+            "songinfo-leaving-tomorrow",
         ] {
-            let specimen = UKFirstRunPillSpecimen(tone: tone, slideID: id)
+            let specimen = try #require(
+                UKFirstRunBarSpecimen(slideID: id, layout: { .standardPhone })
+            )
             specimen.frame = CGRect(x: 0, y: 0, width: 313, height: 241)
             specimen.firstRunDemoAvailableSizeDidChange(.init(
                 size: specimen.bounds.size, isSplit: true, reduceMotion: true
@@ -117,23 +61,12 @@ struct FirstRunSongInfoDemoPolicyTests {
             #expect(specimen.accessibilityIdentifier == "fst.first-run.demo.\(id)")
             #expect(specimen.firstRunDemoMetrics.fit == .reflow)
             #expect(specimen.firstRunDemoMetrics.minimumHeight >= 56)
-            let pill = descendants(of: specimen).first {
-                $0.accessibilityIdentifier == "fst.first-run.demo.\(id).pill"
-            }
-            #expect(pill?.bounds.width ?? 0 > 0)
-            #expect(pill?.bounds.height ?? 0 > 0)
-            #expect(abs((pill?.center.x ?? 0) - specimen.bounds.midX) <= 1)
-            #expect(abs((pill?.center.y ?? 0) - specimen.bounds.midY) <= 1)
-            let label = descendants(of: specimen).first {
-                $0.accessibilityIdentifier == "fst.first-run.demo.\(id).pill.label"
-            }
-            #expect(label?.bounds.width ?? 0 > 0 && label?.bounds.height ?? 0 > 0)
-            if let pill, let label {
-                #expect(pill.bounds.contains(label.convert(label.bounds, to: pill)))
-                if let label = label as? UILabel {
-                    #expect(label.bounds.height <= label.font.lineHeight * 1.2)
-                }
-            }
+            let toolbar = try #require(
+                descendants(of: specimen).compactMap { $0 as? UIToolbar }.first
+            )
+            let action = try #require(toolbar.items?[1])
+            #expect(action.accessibilityIdentifier == "fst.song-detail.shop")
+            #expect(action.title == "Item Shop")
         }
     }
 

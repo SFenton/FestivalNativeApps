@@ -1,4 +1,5 @@
 #if os(iOS)
+import FestivalCore
 import FestivalDesign
 import UIKit
 
@@ -225,7 +226,7 @@ final class UKViewAllButton: UIButton {
         self.onTap = onTap
         super.init(frame: .zero)
         var configuration = UIButton.Configuration.plain()
-        configuration.title = "View All"
+        configuration.title = ViewAllCta.viewAll
         configuration.baseForegroundColor = BrandUIColors.accentBlue
         configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
             var attributes = attributes
@@ -235,7 +236,7 @@ final class UKViewAllButton: UIButton {
         self.configuration = configuration
         titleLabel?.adjustsFontForContentSizeCategory = true
         translatesAutoresizingMaskIntoConstraints = false
-        accessibilityLabel = "View All \(listName)"
+        accessibilityLabel = ViewAllCta.viewAll(listName: listName)
         accessibilityIdentifier = identifier
         addAction(UIAction { [weak self] _ in self?.onTap?() }, for: .primaryActionTriggered)
         NSLayoutConstraint.activate([

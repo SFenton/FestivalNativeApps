@@ -26,6 +26,29 @@ struct FirstRunStatsSelectProfileDemo: View {
     }
 }
 
+// MARK: - statistics-switch-profile
+
+/// The macOS reference's native Switch treatment; UIKit uses the shared bar specimen.
+struct FirstRunStatsSwitchProfileDemo: View {
+    var body: some View {
+        HStack(spacing: 12) {
+            Text(FirstRunDemoPool.rankings[0].name)
+                .font(.title2.weight(.bold))
+                .foregroundStyle(FestivalText.primary)
+                .lineLimit(1)
+            Spacer(minLength: 8)
+            ProfileIdentityButton(action: .switchTo) { _ in }
+                .firstRunPulse(BrandTokens.accentBlue, shape: .capsule)
+                .firstRunInert()
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .festivalCard(cornerRadius: 16)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .firstRunDecorative()
+    }
+}
+
 // MARK: - Real stat tiles (operator batch 7)
 
 /// The Statistics page's real `PlayerStatGrid` over sample tiles; a tile with a link shows

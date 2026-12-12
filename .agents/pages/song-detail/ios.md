@@ -37,6 +37,11 @@
 
 ## Native decisions
 
+- **First Run Paths (DD-06):** the `songinfo-paths` specimen exposes the real
+  Instrument, Difficulty and View menus. `allowedModes` is scoped to `.image`
+  and `.text`; `.sideBySide` stays production-only, local `FirstRunPathSample`
+  activations supply the image/text sample, and mode changes are manual only.
+  No auto-toggle timer or guide network read is permitted.
 - The UIKit band preview and appended selected row use the [shared score-footer fit](../../patterns/leaderboard-row.md#canonical-implementation) (R8). See the [Song Band Leaderboard notes](../song-band-leaderboard/ios.md) for the Dynamic Type rationale and journey.
 
 Page loading uses [load-transition](../../patterns/load-transition.md) R13's shared filling spinner, including the split detail pane and Duo active folds; preview-card indicators stay intrinsic (SFenton/festival-report-tracker#624). HIG `references/hig/designing-for-iphone-duo.md` recommends keeping important elements clear of the centre fold, and `layout.md` recommends respecting system safe areas. No iPhone, iPad or Mac chrome changes.

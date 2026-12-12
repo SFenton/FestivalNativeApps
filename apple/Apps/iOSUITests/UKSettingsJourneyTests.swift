@@ -1989,7 +1989,14 @@ final class UKSettingsJourneyTests: XCTestCase {
         XCTAssertTrue(dots.exists)
         XCTAssertTrue((dots.value as? String ?? "").hasPrefix("1 of "), "Dots read the first page")
         XCTAssertFalse(app.buttons["fst.first-run.skip"].exists)
+        #if FST_UIKIT_PORT
+        let previous = app.buttons["fst.first-run.back"]
+        XCTAssertTrue(previous.exists)
+        XCTAssertFalse(previous.isEnabled, "Previous is disabled on page zero")
+        XCTAssertEqual(previous.label, "Previous")
+        #else
         XCTAssertFalse(app.buttons["fst.first-run.back"].exists)
+        #endif
         next.tap()
         XCTAssertTrue(app.buttons["fst.first-run.back"].waitForExistence(timeout: 10))
         SongsUITestSupport.record(app, name: "first-run-replay-second-page")

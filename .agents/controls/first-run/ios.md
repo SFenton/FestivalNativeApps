@@ -25,11 +25,13 @@
   [Onboarding](https://developer.apple.com/design/human-interface-guidelines/onboarding)
   recommends onboarding that is optional and focused on the app's actual experience.
 - The three Songs Shop slides share one truthful Shop row family on `UKSongRowView`:
-  the guide's pulse is the only tone, so the row has no bag, clock, duration, pills,
-  chevron or link. A ring surrounds a named song only when the already-loaded Shop
-  snapshot matches the catalogue publication and supports that exact tone; missing data
-  uses static redacted rings, every slot in the slide's own tone (green, gold or red;
-  cross ruling 11), and highlighting-off uses plain redacted rows (the
+  live rows use the production `GuideExample` bag and, for Leaving Tomorrow, the red
+  clock. A named row and a green/gold/red tone exist only after a publication-matched,
+  non-empty Shop snapshot is loaded. Without that proof the guide keeps wordless,
+  redacted slots (or its load gate), never a fabricated Shop claim. Once valid Shop data
+  exists, an empty New or Leaving cohort follows the web fallback from the other loaded
+  rows and marks the result simulated in `"Some demo data may be simulated."`
+  (`dataState == .live && isSimulated`). Highlighting-off uses plain redacted rows (the
   Highlights replay instead shows the preference-status card). One live bind owns the
   pulse epoch across reflow and resume. `UKRowPulseBorderView.configure(color:)` keeps
   the canonical outset geometry and a two-second CSS ease-in-out cycle; production
@@ -77,7 +79,10 @@
   The demo reserves the legend's fitted wrapped height and the tallest visible
   production detail row, not fixed estimates. The demo's tick font grows with
   Dynamic Type only while it leaves at least 45% of the chart, or 96 pt, for the
-  plot; measurement and Core Graphics drawing use the same resolved font. Tight
+  plot; measurement and Core Graphics drawing use the same resolved font. The Bar Select
+  lesson exposes a tap-to-select interaction and `.adjustable` VoiceOver element. A tap
+  permanently stops that visit's 2.5 s auto-selection clock; `.demo` disables the chart's
+  horizontal swipe recognizers so a page swipe cannot compete with bar selection. Tight
   and accessibility layouts use the heading titles instead of spending two
   columns on rotated axis titles. The demo legend pins every wrapped label inside
   its fitted width. The selection lesson declares an honest 360 pt split minimum
@@ -97,8 +102,10 @@
   before layout (PR #897).
 - Optimal Paths uses the production Instrument and Difficulty pop-up-button row
   with local `FirstRunPathSample` paper art. The menu state is local, survives
-  geometry changes and resets on remount; there is no View menu, path request,
-  spinner or route. A 300 ms CSS-ease fade out/in changes only the selection
+  geometry changes and resets on remount. The scoped View menu is enabled for
+  `.image` and `.text` only, so `.sideBySide` never appears in the guide; no mode
+  auto-toggles, and changing modes performs no path request or spinner. A 300 ms
+  CSS-ease fade out/in changes only the selection
   label and staves, while the menus and paper stay fixed. Instrument, Difficulty
   and one labelled chart image are exposed in that reading order. Note centres
   carry their glyph radius of clearance inside the staff, and a selector change
@@ -106,15 +113,12 @@
   re-selection during that fade retargets the pending commit (PR #897)
   ([HIG Menus](https://developer.apple.com/design/human-interface-guidelines/menus),
   [HIG VoiceOver](https://developer.apple.com/design/human-interface-guidelines/voiceover)).
-- Song Info's three Item Shop lessons use one `UKFirstRunPillSpecimen` beside the
-  production Shop action. The intrinsic capsule selects wide, small, wrapped or
-  stacked by measurement with 4 pt clearance; it never scales, stretches,
-  ellipsizes or reads settings/session data. All three use `ukBase`, the canonical
-  tone and 0.8 peak, a 3 s guide-local CSS-ease epoch, outline `bag`, and a
-  white/black per-sample foreground that stays at least 4.5:1. Inactive, opaque,
-  Reduce Motion and Still hold the tone; Low Data does not. The specimen is hidden
-  from VoiceOver and the narration names the native **Item Shop button in the
-  toolbar** ([HIG Motion](https://developer.apple.com/design/human-interface-guidelines/motion),
+- Song Info's three Item Shop lessons use `UKFirstRunBarSpecimen` around the real
+  `UKSongDetailShopItemFactory` item in a transparent toolbar. The canonical Shop
+  action, `.link` trait, tone and pulse are therefore identical to production and
+  cannot invent a guide-only pill. The specimen is hidden from VoiceOver and the
+  narration names the native **Item Shop button in the toolbar**
+  ([HIG Motion](https://developer.apple.com/design/human-interface-guidelines/motion),
   [HIG Toolbars](https://developer.apple.com/design/human-interface-guidelines/toolbars)).
 - Suggestions' category lesson uses the production `UKSuggestionCardView` heading above one
   flush group, and fits the largest whole one-to-five-row sample into the published stage.
@@ -145,8 +149,9 @@
   production [score rows](../../patterns/leaderboard-row.md),
   [View All button](../../patterns/view-all-cta.md) and shared group card. They
   fit the largest whole prefix plus CTA, use the production Lead heading builder,
-  and centre as one unit without scaling. View Player Scores applies a backing/rim
-  top fade only; Top Scores always keeps the Lead heading. The CTA's canonical
+  and centre as one unit without scaling. Neither score card clips itself with a
+  `surfaceTopFade`; `groupTop` remains the authoritative top edge, while Top Scores
+  always keeps the Lead heading. The CTA's canonical
   `UKRowPulseBorderView` is 2 pt outset 1, peaks at 0.70, and keeps one 2 s guide
   epoch. Both demos refit their canonical rows on the measured stage width and
   current content size: Score History selects the full date, the chart's compact
@@ -217,11 +222,12 @@
   ([HIG Onboarding](https://developer.apple.com/design/human-interface-guidelines/onboarding),
   [HIG Typography](https://developer.apple.com/design/human-interface-guidelines/typography),
   [HIG VoiceOver](https://developer.apple.com/design/human-interface-guidelines/voiceover)).
-- Select Player Profile is one inert, centered `UKFirstRunPillSpecimen` with the native
-  **Select** label and `person.crop.circle.badge.plus` glyph. Its purple 3 s guide-local
-  breathe is the same contrast/resolver component as the Song Info Shop lessons. Drill
-  Into Your Data uses actual Statistics tiles and the canonical outset 2 pt row pulse
-  only on linked tiles. Neither specimen changes selection or applies a filter
+- Select Player Profile and the immediately following Apple-only Switch Player Profile
+  slide use `UKFirstRunBarSpecimen` with the native `ProfileIdentityItemFactory`
+  **Select** / **Switch** actions and their `person.crop.circle.badge.plus` /
+  `arrow.left.arrow.right` symbols. Drill Into Your Data uses actual Statistics tiles and
+  the canonical outset 2 pt row pulse only on linked tiles. Neither specimen changes
+  selection or applies a filter
   ([HIG Motion](https://developer.apple.com/design/human-interface-guidelines/motion)).
 - Highest and Lowest Rank Breakdown reuses the extracted Band
   `UKPercentileSongRowContent`: a separate 12 pt card per row, 44 pt art, artist/year
@@ -237,6 +243,17 @@
   not after the movement settles. Only the settled slide is readable and recorded as seen.
   Reduce Motion displays slides fully drawn with no entrance
   ([HIG Motion](https://developer.apple.com/design/human-interface-guidelines/motion)).
+- Navigation's bottom/rail/flyout specimen is inert and derives its destinations from the
+  production root tab definitions. The bottom specimen uses the system `UITabBar`; Duo
+  rail and iPad flyout use the narrowly allowlisted `UKGlassView(.control)` fallback.
+  The selected tab cycles every 2.5 s under `FirstRunDemoPausableDeadline`, stops
+  permanently at the first tap, and pauses for Reduce Motion, VoiceOver, Switch Control,
+  opaque presentation, a still backdrop or an inactive scene. The specimen never
+  navigates, and its inert system tab bar is hidden from the accessibility tree (DD-02).
+- Instrument rotation uses `FirstRunInstrumentRotation`: non-interactive P12/P23 demos
+  cycle visible instruments every 5 s. Interactive P4/P21 filters stop permanently on the
+  first touch, keep `required: false` and let `UKInstrumentSelectorView(compact: nil)`
+  select its native compact form (DD-05).
 - Settings' Show buttons keep their blue fill through the guide sheet's native backdrop
   dimming, like the explicitly tinted SwiftUI buttons. The backdrop stays noninteractive
   until the guide closes ([HIG Sheets](https://developer.apple.com/design/human-interface-guidelines/sheets)).
@@ -346,9 +363,12 @@
     the page the guide explains (`FirstRunPageKey.guideTitle`, issue #24: the Settings row label,
     e.g. "Songs", "Score History"; all under 15 characters per HIG Toolbars), on launch and on a
     Settings replay alike. Controls follow Apple's onboarding layout (issue #25): a system
-    toolbar **Back** chevron at the top leading edge (`fst.first-run.back`, label "Back", HIG
-    Toolbars: "Leading: back/previous-document … controls, then the view title"; only after
-    page one, never disabled); one large **Next/Done** drawn with the app's prominent action,
+    toolbar **Back** chevron at the top leading edge (`fst.first-run.back`, label "Back");
+    UIKit instead keeps symmetric 44×44 pt footer/rail **Previous** and **Next** controls
+    around the dots. `Previous` is disabled on page zero and keeps
+    `fst.first-run.back`; the final page mutates Next in place to a prominent checkmark
+    labelled **Done** (`fst.first-run.done`). This is D-F1, superseding the earlier
+    show/hide Back rule. One large **Next/Done** is drawn with the app's prominent action,
     `festivalProminentButton()` (`.borderedProminent` on `AccentText.prominentFill` with its
     Increase Contrast pair; `.controlSize(.large)`, ≈48 pt on screen; #626). Apple has no
     **Skip** action or reserved Skip row: Close is the only early dismissal, and it records
@@ -597,7 +617,7 @@ items keep their native names and functional hit regions across poses, while the
 - **Accessibility (#380, backfilled by #498).** HIG VoiceOver: "Exclude purely decorative images
   that convey no useful or actionable information".
   - Hosted (`FirstRunNativeDemosAccessibilityTests`, the shared SwiftUI of every Apple platform):
-    - All 42 catalogue demos are checked, active with motion on and past their entrance. None
+    - All 43 catalogue demos are checked, active with motion on and past their entrance. None
       exposes an element through `accessibilityChildren`.
     - The macOS real-control slides remain decorative, including Player History Sort, and
       read as one `AXStaticText` with no custom actions.
@@ -666,7 +686,7 @@ One shared implementation serves every Apple form factor. Every slide was checke
 | Songs (9) | song-list, sort, navigation, filter, icons, metadata, shop-highlight, new-in-shop, leaving-tomorrow | Already the real Songs UI (batch 7). The text cascade was added; Item Shop rows use the real pulse |
 | Song Info (8) | chart, bar-select, view-all, top-scores, paths, shop-button, new-in-shop, leaving-tomorrow | Real score rows, `PurpleActionLabel`, the Paths sheet's real menus (`SongPathsSelectorRow`) and the real Item Shop action; web cascade |
 | Player History (2) | score-list, sort | Five relative-date canonical rows; the live local-only `UKFirstRunSortDemo` |
-| Statistics (6) | select-profile, drill-down, overview, instrument-breakdown, percentiles, top-songs | Real Select Player button, section header and percentile table; the stat grids already use the page's cards |
+| Statistics (7) | select-profile, switch-profile, drill-down, overview, instrument-breakdown, percentiles, top-songs | Real Select/Switch Profile actions, section header and percentile table; the stat grids use the page's cards |
 | Suggestions (4) | category-card, global-filter, instrument-filter, infinite-scroll | Real filter sheet; the infinite scroll is ported |
 | Leaderboards (3) | overview, experimental-metrics, your-rank | Web cascade (80 ms rows) |
 | Compete (3) | hub, leaderboards, rivals | Web cascade |
@@ -676,13 +696,13 @@ One shared implementation serves every Apple form factor. Every slide was checke
 What's New has no demos, so it's not applicable. Android and Windows follow in their own
 platform notes.
 
-## Other pages (31 slides) — live native demos (Lane D2, 2026-09-28)
+## Other pages (34 slides) — live native demos
 
-Every remaining registered slide across Song Info (8), Player History (2), Statistics (6),
+Every remaining registered slide across Song Info (8), Player History (2), Statistics (7),
 Suggestions (4), Leaderboards (3), Compete (3), Rivals (3) and Item Shop (4, `shop-views`
 intentionally omitted — this lane's Shop screen has no grid/list view toggle yet) now renders a
 live native mini-demo, ported from `pages/<page>/firstRun/demo/*.tsx` and the shared
-`firstRun/demoData.ts`. All 42 catalog slides (9 Songs + 33 registered here) now resolve to a
+`firstRun/demoData.ts`. All 43 catalog slides (9 Songs + 34 registered here) now resolve to a
 live demo; `FirstRunDemoContent.hasLiveDemo(id:)` is unit-tested
 (`FirstRunDemoCoverageTests.everyCatalogSlideHasALiveDemo`) against the full catalog so a future
 slide added without a demo fails the build instead of silently falling back to
@@ -780,7 +800,8 @@ rotation on the web either.
 | `songinfo-leaving-tomorrow` | `FirstRunSongInfoShopPillDemo(tone: .leaving)` | Same, red |
 | `playerhistory-score-list` | `FirstRunPlayerHistoryScoreListDemo` | macOS keeps its real `ScoreHistoryListRow`s; UIKit uses `UKFirstRunScoreListDemo` with the same five-entry pool |
 | `playerhistory-sort` | `FirstRunPlayerHistorySortDemo` | macOS keeps the sheet preview; UIKit uses the live, local-only `UKFirstRunSortDemo` |
-| `statistics-select-profile` | `FirstRunStatsSelectProfileDemo` | Player card with the real Profile `ProfileIdentityButton` (Select Player), pulsing |
+| `statistics-select-profile` | `FirstRunStatsSelectProfileDemo` / `UKFirstRunBarSpecimen` | Player card with the production Select Profile action |
+| `statistics-switch-profile` | `FirstRunStatsSwitchProfileDemo` / `UKFirstRunBarSpecimen` | The production Switch Profile action on the second Statistics slide |
 | `statistics-drill-down` | `FirstRunStatsDrillDownDemo` | 2-col stat grid; drillable cards pulse |
 | `statistics-overview` | `FirstRunStatsOverviewDemo` | 2-col global summary stat grid |
 | `statistics-instrument-breakdown` | `FirstRunStatsInstrumentBreakdownDemo` | Real `InstrumentSectionHeader` + 2-col stat grid |

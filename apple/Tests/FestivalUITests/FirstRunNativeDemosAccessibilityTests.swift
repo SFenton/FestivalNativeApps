@@ -50,6 +50,7 @@ struct FirstRunNativeDemosAccessibilityTests {
         (FirstRunPageKey.songs, "songs-sort"), (.songs, "songs-navigation"), (.songs, "songs-filter"),
         (.songInfo, "songinfo-view-all"), (.songInfo, "songinfo-paths"), (.songInfo, "songinfo-shop-button"),
         (.playerHistory, "playerhistory-sort"), (.statistics, "statistics-select-profile"),
+        (.statistics, "statistics-switch-profile"),
         (.suggestions, "suggestions-global-filter"), (.suggestions, "suggestions-instrument-filter"),
         (.leaderboards, "leaderboards-overview"), (.leaderboards, "leaderboards-your-rank"),
         (.compete, "compete-leaderboards"),

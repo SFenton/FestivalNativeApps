@@ -1107,10 +1107,11 @@ final class FirstRunJourneyTests: XCTestCase {
         let app = guideReplayApp()
         app.launchEnvironment["FST_DEBUG_PROFILE"] = "fixture-player-1:Fixture Player 1"
         replayGuide("statistics", in: app)
-        waitForPage(app, "1 of 6")
+        waitForPage(app, "1 of 7")
 
         let previews = [
             (title: "Select Player Profile", anchors: ["Select"]),
+            (title: "Switch Player Profile", anchors: ["Switch"]),
             (title: "Drill Into Your Data", anchors: ["142", "38 (26.8%)"]),
             (title: "Global Statistics", anchors: ["142", "96.2%"]),
             (title: "Per-Instrument Stats", anchors: ["Songs Played", "98"]),
@@ -1119,7 +1120,7 @@ final class FirstRunJourneyTests: XCTestCase {
         for (index, preview) in previews.enumerated() {
             if index > 0 {
                 app.buttons["fst.first-run.next"].tap()
-                waitForPage(app, "\(index + 1) of 6")
+                waitForPage(app, "\(index + 1) of 7")
             }
             let narration = slide(app, titled: preview.title)
             XCTAssertTrue(narration.waitForExistence(timeout: FestivalApp.budget(5)))
@@ -1185,10 +1186,10 @@ final class FirstRunJourneyTests: XCTestCase {
     @MainActor
     private func openStatisticsTopSongsGuide(in app: XCUIApplication) -> XCUIElement {
         replayGuide("statistics", in: app)
-        waitForPage(app, "1 of 6")
-        for page in 2...6 {
+        waitForPage(app, "1 of 7")
+        for page in 2...7 {
             app.buttons["fst.first-run.next"].tap()
-            waitForPage(app, "\(page) of 6")
+            waitForPage(app, "\(page) of 7")
         }
         let narration = slide(app, titled: "Highest and Lowest Rank Breakdown")
         XCTAssertTrue(narration.waitForExistence(timeout: FestivalApp.budget(5)))
@@ -1217,17 +1218,24 @@ final class FirstRunJourneyTests: XCTestCase {
             "-UIPreferredContentSizeCategoryName", UIContentSizeCategory.accessibilityExtraExtraExtraLarge.rawValue,
         ]
         replayGuide("statistics", in: app)
-        waitForPage(app, "1 of 6")
+        waitForPage(app, "1 of 7")
         #if FST_UIKIT_PORT
         let selection = slide(app, titled: "Select Player Profile")
         XCTAssertTrue(selection.waitForExistence(timeout: FestivalApp.budget(5)))
         try assertGuidePageAccessible(app, slide: selection, page: 1, last: false, form: "Select Player Profile AX5")
         #endif
-        for page in 2...5 {
+        for page in 2...6 {
             app.buttons["fst.first-run.next"].tap()
-            waitForPage(app, "\(page) of 6")
+            waitForPage(app, "\(page) of 7")
             #if FST_UIKIT_PORT
             if page == 2 {
+                let switchProfile = slide(app, titled: "Switch Player Profile")
+                XCTAssertTrue(switchProfile.waitForExistence(timeout: FestivalApp.budget(5)))
+                try assertGuidePageAccessible(
+                    app, slide: switchProfile, page: page, last: false,
+                    form: "Switch Player Profile AX5"
+                )
+            } else if page == 3 {
                 let drillDown = slide(app, titled: "Drill Into Your Data")
                 XCTAssertTrue(drillDown.waitForExistence(timeout: FestivalApp.budget(5)))
                 try assertGuidePageAccessible(app, slide: drillDown, page: page, last: false, form: "Drill Into Your Data AX5")
@@ -1236,13 +1244,13 @@ final class FirstRunJourneyTests: XCTestCase {
         }
         let narration = slide(app, titled: "Percentile Rankings")
         XCTAssertTrue(narration.waitForExistence(timeout: FestivalApp.budget(5)))
-        try assertGuidePageAccessible(app, slide: narration, page: 5, last: false, form: "Percentile Rankings AX5")
+        try assertGuidePageAccessible(app, slide: narration, page: 6, last: false, form: "Percentile Rankings AX5")
         #if FST_UIKIT_PORT
         app.buttons["fst.first-run.next"].tap()
-        waitForPage(app, "6 of 6")
+        waitForPage(app, "7 of 7")
         let rankedSongs = slide(app, titled: "Highest and Lowest Rank Breakdown")
         XCTAssertTrue(rankedSongs.waitForExistence(timeout: FestivalApp.budget(5)))
-        try assertGuidePageAccessible(app, slide: rankedSongs, page: 6, last: true, form: "Top Songs AX5")
+        try assertGuidePageAccessible(app, slide: rankedSongs, page: 7, last: true, form: "Top Songs AX5")
         #endif
     }
 
@@ -1252,24 +1260,24 @@ final class FirstRunJourneyTests: XCTestCase {
         continueAfterFailure = false
         let app = guideReplayApp()
         replayGuide("statistics", in: app)
-        waitForPage(app, "1 of 6")
-        for page in 2...4 {
+        waitForPage(app, "1 of 7")
+        for page in 2...5 {
             app.buttons["fst.first-run.next"].tap()
-            waitForPage(app, "\(page) of 6")
+            waitForPage(app, "\(page) of 7")
         }
         let instrument = slide(app, titled: "Per-Instrument Stats")
         let percentile = slide(app, titled: "Percentile Rankings")
         XCTAssertTrue(instrument.waitForExistence(timeout: FestivalApp.budget(5)))
         instrument.swipeLeft()
-        waitForPage(app, "5 of 6")
+        waitForPage(app, "6 of 7")
         XCTAssertTrue(percentile.waitForExistence(timeout: FestivalApp.budget(5)))
         XCTAssertFalse(instrument.exists)
         #if FST_UIKIT_PORT
-        try assertGuidePageAccessible(app, slide: percentile, page: 5, last: false, form: "swiped Statistics guide")
+        try assertGuidePageAccessible(app, slide: percentile, page: 6, last: false, form: "swiped Statistics guide")
         #endif
 
         app.buttons["fst.first-run.back"].tap()
-        waitForPage(app, "4 of 6")
+        waitForPage(app, "5 of 7")
         XCTAssertTrue(instrument.waitForExistence(timeout: FestivalApp.budget(5)))
         XCTAssertFalse(percentile.exists)
     }
@@ -1289,7 +1297,7 @@ final class FirstRunJourneyTests: XCTestCase {
         XCTAssertFalse(page.buttons.firstMatch.exists, file: file, line: line)
         XCTAssertFalse(page.descendants(matching: .any).matching(
             NSPredicate(format: "label CONTAINS %@ OR label CONTAINS %@ OR label == %@",
-                        score, hiddenName, "View all rankings")
+                        score, hiddenName, "View All Rankings")
         ).firstMatch.exists, "the sample is decorative", file: file, line: line)
     }
 
@@ -1730,8 +1738,8 @@ final class FirstRunJourneyTests: XCTestCase {
                        "Expected page \(value), saw \(pageValue(app))", file: file, line: line)
     }
 
-    /// Issue #25 (Apple's onboarding layout): the first page offers Next and no Back;
-    /// from page two Back sits at the leading edge before the title and Close.
+    /// Issue #25: UIKit keeps Previous present but disabled on page zero; SwiftUI exposes it
+    /// from page two. Both forms keep the controls symmetric and stable.
     @MainActor
     func testNextFirstThenBackAppears() throws {
         continueAfterFailure = false
@@ -1740,17 +1748,27 @@ final class FirstRunJourneyTests: XCTestCase {
         let next = app.buttons["fst.first-run.next"]
         XCTAssertTrue(next.waitForExistence(timeout: 15))
         XCTAssertFalse(app.buttons["fst.first-run.skip"].exists, "Close is the only early dismissal")
-        XCTAssertFalse(app.buttons["fst.first-run.back"].exists, "No Back on the first page")
+        let back = app.buttons["fst.first-run.back"]
+        #if FST_UIKIT_PORT
+        XCTAssertTrue(back.waitForExistence(timeout: 10), "Previous remains in the pager")
+        XCTAssertFalse(back.isEnabled, "Previous is disabled on page zero")
+        XCTAssertEqual(back.label, "Previous")
+        #else
+        XCTAssertFalse(back.exists, "No Previous on SwiftUI's first page")
+        #endif
         XCTAssertTrue(app.otherElements["fst.first-run.dots"].exists || app.descendants(matching: .any)
             .matching(identifier: "fst.first-run.dots").firstMatch.exists)
         SongsUITestSupport.record(app, name: "first-run-first-page")
         let nextFrame = next.frame
 
         next.tap()
-        let back = app.buttons["fst.first-run.back"]
-        XCTAssertTrue(back.waitForExistence(timeout: 10), "Back lives in the guide's navigation bar")
+        XCTAssertTrue(back.waitForExistence(timeout: 10), "Previous is enabled after page zero")
         XCTAssertTrue(back.isHittable)
+        #if FST_UIKIT_PORT
+        XCTAssertEqual(back.label, "Previous")
+        #else
         XCTAssertEqual(back.label, "Back")
+        #endif
         let close = app.buttons["fst.first-run.close"]
         let barBack = app.navigationBars.buttons["fst.first-run.back"]
         let barClose = app.navigationBars.buttons["fst.first-run.close"]
@@ -1773,10 +1791,15 @@ final class FirstRunJourneyTests: XCTestCase {
                        "Next stays in place when Back appears")
         SongsUITestSupport.record(app, name: "first-run-second-page")
         back.tap()
+        #if FST_UIKIT_PORT
+        XCTAssertTrue(back.exists)
+        XCTAssertFalse(back.isEnabled, "Previous is disabled again on page zero")
+        #else
         let backGone = XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "exists == false"), object: back
         )
         XCTAssertEqual(XCTWaiter.wait(for: [backGone], timeout: 10), .completed)
+        #endif
         app.buttons["fst.first-run.close"].tap()
         assertCarouselClosed(app)
     }
@@ -1889,13 +1912,19 @@ final class FirstRunJourneyTests: XCTestCase {
         }
         let done = app.buttons["fst.first-run.done"]
         XCTAssertTrue(done.waitForExistence(timeout: 5))
+        XCTAssertEqual(done.identifier, "fst.first-run.done")
+        XCTAssertEqual(done.label, "Done")
         XCTAssertEqual(done.frame.minY, nextFrame.minY, accuracy: 1, "Done takes Next's place")
         XCTAssertFalse(app.buttons["fst.first-run.skip"].exists)
         let back = app.buttons.matching(identifier: "fst.first-run.back")
         XCTAssertEqual(back.count, 1, "Back on the last page")
         let backButton = back.firstMatch
         XCTAssertTrue(backButton.isHittable, "Back remains reachable when the native bar moves it onto the rail")
+        #if FST_UIKIT_PORT
+        XCTAssertEqual(backButton.label, "Previous")
+        #else
         XCTAssertEqual(backButton.label, "Back")
+        #endif
         let image = try XCTUnwrap(app.screenshot().image.cgImage)
         let pixels = try XCTUnwrap(ButtonFillPixels(image: image, pointWidth: app.windows.firstMatch.frame.width))
         let glyph = backButton.frame.insetBy(dx: backButton.frame.width / 4, dy: backButton.frame.height / 4)
@@ -2798,9 +2827,19 @@ final class FirstRunJourneyTests: XCTestCase {
         }
         let back = app.buttons["fst.first-run.back"]
         if page == 1 {
+            #if FST_UIKIT_PORT
+            XCTAssertTrue(back.exists, "Previous remains in the pager (\(form))")
+            XCTAssertEqual(back.label, "Previous", "page \(page) Previous (\(form))")
+            XCTAssertFalse(back.isEnabled, "page \(page) Previous disabled (\(form))")
+            #else
             XCTAssertFalse(back.exists, "no Back on the first page (\(form))")
+            #endif
         } else {
+            #if FST_UIKIT_PORT
+            XCTAssertEqual(back.label, "Previous", "page \(page) Previous (\(form))")
+            #else
             XCTAssertEqual(back.label, "Back", "page \(page) Back (\(form))")
+            #endif
             XCTAssertTrue(back.isHittable, "page \(page) Back hittable (\(form))")
         }
     }
