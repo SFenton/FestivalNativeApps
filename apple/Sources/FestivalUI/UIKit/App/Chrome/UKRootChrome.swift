@@ -355,10 +355,17 @@ enum UKRootChrome {
         }
         sync(stable, in: installation.leadingGroup)
         let groups = stable.isEmpty ? [] : [installation.leadingGroup]
+        if !groups.isEmpty, item.leadingItemGroups.isEmpty, installation.stashedLeftBarButtonItems == nil {
+            installation.stashedLeftBarButtonItems = item.leftBarButtonItems
+        }
         if item.leftItemsSupplementBackButton != !groups.isEmpty {
             item.leftItemsSupplementBackButton = !groups.isEmpty
         }
         if !sameObjects(item.leadingItemGroups, groups) { item.leadingItemGroups = groups }
+        if groups.isEmpty, let stashed = installation.stashedLeftBarButtonItems {
+            installation.stashedLeftBarButtonItems = nil
+            item.leftBarButtonItems = stashed
+        }
     }
 
     /// Assigns the public 26+ transition identifier without changing a page's chosen
@@ -398,6 +405,7 @@ final class UKRootChromeInstallation {
     let drawer = UIBarButtonItem(title: nil, image: nil, target: nil, action: nil)
     let bell = UIBarButtonItem(title: nil, image: nil, target: nil, action: nil)
     let profile = UIBarButtonItem(title: nil, image: nil, target: nil, action: nil)
+    var stashedLeftBarButtonItems: [UIBarButtonItem]?
     let fixedSpace: UIBarButtonItem
     let pageRepresentative: UIBarButtonItem
     let pageGroup: UIBarButtonItemGroup
@@ -531,9 +539,11 @@ final class UKRootChromeInstallation {
         for state in [
             UIControl.State.normal, .highlighted, .disabled, .selected, .focused,
         ] {
-            target.setTitleTextAttributes(
-                source.titleTextAttributes(for: state), for: state
-            )
+            let sourceAttributes = source.titleTextAttributes(for: state)
+            let targetAttributes = target.titleTextAttributes(for: state)
+            if sourceAttributes != nil || targetAttributes != nil {
+                target.setTitleTextAttributes(sourceAttributes, for: state)
+            }
         }
         if #available(iOS 26.0, *) {
             if target.identifier != source.identifier { target.identifier = source.identifier }

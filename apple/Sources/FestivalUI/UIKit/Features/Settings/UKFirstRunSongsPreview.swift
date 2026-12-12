@@ -162,7 +162,7 @@ final class UKFirstRunSongsPreview: UIView, UKFirstRunDemoHosting {
         super.init(frame: .zero)
         gate = UKReloadGate(
             key: Self.gateKey(kind: kind, session: session),
-            isLoading: session.firstRunSongPool.isEmpty,
+            isLoading: session.firstRunSongPool.isEmpty && session.isCatalogLoading,
             spinnerLabel: "Loading guide preview",
             spinnerIdentifier: "fst.first-run.demo.\(kind.slideID).spinner"
         )
@@ -200,6 +200,7 @@ final class UKFirstRunSongsPreview: UIView, UKFirstRunDemoHosting {
         sessionObservation.observe { [weak self] in
             _ = session.firstRunSongPool
             _ = session.firstRunSongPoolObservation
+            _ = session.isCatalogLoading
             _ = session.currentShop
             _ = session.shopError
             _ = session.publicationRevision
@@ -353,7 +354,15 @@ final class UKFirstRunSongsPreview: UIView, UKFirstRunDemoHosting {
                 sourceSignature = signature
                 suggestionSongs = picked.isEmpty ? nil : picked
                 suggestions?.configure(
-                    songs: suggestionSongs, allowsArtwork: mayLoadArtwork
+                    songs: suggestionSongs,
+                    isLoading: isLoading,
+                    allowsArtwork: mayLoadArtwork
+                )
+            } else {
+                suggestions?.configure(
+                    songs: suggestionSongs,
+                    isLoading: isLoading,
+                    allowsArtwork: mayLoadArtwork
                 )
             }
             return
@@ -419,6 +428,7 @@ final class UKFirstRunSongsPreview: UIView, UKFirstRunDemoHosting {
             picked = FirstRunDemoSongs.shuffled(picked, seed: activationSeed)
         }
         let signature = picked.map(\.songId).joined(separator: "|")
+        dataState = picked.isEmpty ? .redacted : .live
         if signature != sourceSignature || rotation == nil {
             sourceSignature = signature
             rotation = picked.isEmpty ? nil : FirstRunRowRotation(pool: picked, visible: fittedCount)
@@ -504,7 +514,7 @@ final class UKFirstRunSongsPreview: UIView, UKFirstRunDemoHosting {
            compactHeight <= stage.size.height + 0.5 {
             count = 1
         }
-        fittedCount = max(kind.isSongShopLesson ? 1 : 0, min(count, candidates.count, 24))
+        fittedCount = candidates.isEmpty ? 0 : max(1, min(count, candidates.count, 24))
         if var rotation {
             let oldCount = rotation.rows.count
             rotation.resize(visible: fittedCount)
@@ -828,6 +838,9 @@ final class UKFirstRunSongsPreview: UIView, UKFirstRunDemoHosting {
             return self.measuredHeight(for: song, width: width)
                 <= self.slots[index].height + 0.5
         }
+        if rotation.rows.map(\.id) == before {
+            rotation.replace(indices)
+        }
         guard rotation.rows.map(\.id) != before else { return }
         let cards = indices.compactMap { slots.indices.contains($0) ? slots[$0].card : nil }
         animate(cards, alpha: 0)
@@ -839,6 +852,7 @@ final class UKFirstRunSongsPreview: UIView, UKFirstRunDemoHosting {
         self.rotation = rotation
         metadataRecordIndex += 1
         configureVisibleSlots()
+        setNeedsLayout()
         animate(cards, alpha: 1)
     }
 
@@ -862,7 +876,7 @@ final class UKFirstRunSongsPreview: UIView, UKFirstRunDemoHosting {
     }
 
     private var isLoading: Bool {
-        session.firstRunSongPool.isEmpty
+        session.firstRunSongPool.isEmpty && session.isCatalogLoading
     }
 
     private func updateGate() {

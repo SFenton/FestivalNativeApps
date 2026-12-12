@@ -181,7 +181,6 @@ final class UKFirstRunNavigationDemo:
         tabBar.delegate = self
         tabBar.tintColor = BrandUIColors.accentBlue
         tabBar.accessibilityIdentifier = "fst.first-run.demo.songs-navigation.tab-bar"
-        tabBar.accessibilityElementsHidden = true
         let tabTap = UITapGestureRecognizer(
             target: self, action: #selector(tabBarWasTapped)
         )
@@ -366,6 +365,8 @@ final class UKFirstRunNavigationDemo:
                 return barItem
             }
             figure.addSubview(tabBar)
+            isAccessibilityElement = false
+            accessibilityElements = [tabBar]
             updateSelection(animatedControl: nil)
             return
         }
@@ -425,15 +426,18 @@ final class UKFirstRunNavigationDemo:
     private func layoutFigure() {
         guard stage.size.width > 0, !items.isEmpty else { return }
         let ax = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
-        let labelled = ax || variant == .rail || variant == .flyout
+        let labelled = variant != .bottom && (ax || variant == .rail || variant == .flyout)
         let width: CGFloat
         let rowHeight: CGFloat
         let stackHeight: CGFloat
         let gap: CGFloat
         switch variant {
-        case .bottom where !labelled:
+        case .bottom:
             width = min(stage.size.width, 472)
-            rowHeight = 56
+            rowHeight = max(
+                56,
+                ceil(tabBar.sizeThatFits(CGSize(width: width, height: 0)).height)
+            )
             stackHeight = rowHeight
             gap = 0
         case .rail where !labelled:
@@ -451,7 +455,7 @@ final class UKFirstRunNavigationDemo:
             rowHeight = stage.size.height < 300 ? 44 : 48
             stackHeight = rowHeight * CGFloat(items.count) + 2 * CGFloat(max(0, items.count - 1))
             gap = 2
-        case .bottom, .rail:
+        case .rail:
             width = min(stage.size.width, 260)
             rowHeight = ax ? 114 : 48
             stackHeight = rowHeight * CGFloat(items.count) + 2 * CGFloat(max(0, items.count - 1))

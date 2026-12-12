@@ -999,6 +999,7 @@ final class UKFirstRunRivalsDetailPreview: UKFirstRunRivalPlaybackView, UKFirstR
         sessionObservation.observe { [weak self] in
             _ = session.firstRunSongPool
             _ = session.firstRunSongPoolObservation
+            _ = session.isCatalogLoading
             _ = session.publicationRevision
             self?.rebindPool()
         }
@@ -1023,6 +1024,15 @@ final class UKFirstRunRivalsDetailPreview: UKFirstRunRivalPlaybackView, UKFirstR
             minimumHeight: max(130, CGFloat(minimum)), minimumWidth: 240,
             preferredHeight: 283, fit: .reflow
         )
+    }
+
+    func firstRunDemoBodyHeight(width: CGFloat) -> CGFloat? {
+        guard width > 0 else { return nil }
+        return ceil(CGFloat(FirstRunRivalsDetailFit.height(
+            rows: 1,
+            header: Double(headerHeight(at: width)),
+            row: Double(detailRowHeight(at: width))
+        )))
     }
 
     func firstRunDemoAvailableSizeDidChange(_ stage: FirstRunStage) {
@@ -1124,7 +1134,7 @@ final class UKFirstRunRivalsDetailPreview: UKFirstRunRivalPlaybackView, UKFirstR
         let signature = songs.map(\.songId).joined(separator: "|")
         gate.update(
             key: "\(session.firstRunSongPoolObservation ?? -1):\(signature)",
-            isLoading: songs.isEmpty
+            isLoading: songs.isEmpty && session.isCatalogLoading
         )
         if signature != sourceSignature || rotation == nil && !songs.isEmpty {
             sourceSignature = signature
@@ -1140,12 +1150,12 @@ final class UKFirstRunRivalsDetailPreview: UKFirstRunRivalPlaybackView, UKFirstR
         measuredHeaderHeight = headerHeight(at: stage.size.width)
         let old = fittedCount
         let poolCount = rotation?.pool.count ?? 4
-        fittedCount = FirstRunRivalsDetailFit.count(
+        fittedCount = max(1, FirstRunRivalsDetailFit.count(
             availableHeight: Double(stage.size.height),
             header: Double(measuredHeaderHeight),
             row: Double(measuredRowHeight),
             poolCount: poolCount == 0 ? 4 : poolCount
-        )
+        ))
         while fittedCount > 1,
               measuredDetailGroupHeight(rows: fittedCount, width: stage.size.width) > stage.size.height + 0.5 {
             fittedCount -= 1

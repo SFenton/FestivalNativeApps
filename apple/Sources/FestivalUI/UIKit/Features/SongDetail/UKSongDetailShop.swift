@@ -196,14 +196,16 @@ enum UKSongDetailShopItemFactory {
         } else {
             image = baseImage
         }
-        let action = UIAction(title: "Item Shop", image: image) { _ in perform() }
+        let action = UIAction(title: "Item Shop", image: chrome.isVerticalBar ? image : nil) { _ in perform() }
         action.accessibilityIdentifier = identifier
+        let menuAction = UIAction(title: "Item Shop", image: baseImage) { _ in perform() }
+        menuAction.accessibilityIdentifier = identifier
         let item = UIBarButtonItem(
             title: chrome.isVerticalBar ? nil : "Item Shop",
-            image: image,
+            image: chrome.isVerticalBar ? image : nil,
             primaryAction: action
         )
-        item.menuRepresentation = action
+        item.menuRepresentation = menuAction
         item.accessibilityLabel = tone.map {
             "Item Shop, \($0.spokenStatus)"
         } ?? "Item Shop"
@@ -218,12 +220,14 @@ enum UKSongDetailShopItemFactory {
                 item.style = .plain
                 item.tintColor = BrandUIColors.textPrimary
             }
+            let titleAttributes: [NSAttributedString.Key: Any] = [
+                .font: UKFont.font(.body, weight: .semibold),
+                .foregroundColor: foreground,
+            ]
             for state in [
                 UIControl.State.normal, .highlighted, .disabled, .selected, .focused,
             ] {
-                item.setTitleTextAttributes(
-                    [.foregroundColor: foreground], for: state
-                )
+                item.setTitleTextAttributes(titleAttributes, for: state)
             }
         } else {
             item.style = .plain

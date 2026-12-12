@@ -139,7 +139,7 @@ final class UKFirstRunSongListPreview: UIView, UKFirstRunDemoHosting {
         }
         gate = UKReloadGate(
             key: Self.gateKey(kind: kind, session: session),
-            isLoading: session.firstRunSongPool.isEmpty,
+            isLoading: session.firstRunSongPool.isEmpty && session.isCatalogLoading,
             spinnerLabel: "Loading guide preview",
             spinnerIdentifier: "fst.first-run.demo.shop-overview.spinner"
         )
@@ -169,6 +169,7 @@ final class UKFirstRunSongListPreview: UIView, UKFirstRunDemoHosting {
         }
         sessionObservation.observe { [weak self] in
             _ = session.firstRunSongPool
+            _ = session.isCatalogLoading
             _ = session.currentShop
             _ = session.publicationRevision
             self?.bindSessionPool()
@@ -426,7 +427,7 @@ final class UKFirstRunSongListPreview: UIView, UKFirstRunDemoHosting {
     }
 
     private var isLoading: Bool {
-        session.firstRunSongPool.isEmpty
+        session.firstRunSongPool.isEmpty && session.isCatalogLoading
     }
 
     private static func gateKey(

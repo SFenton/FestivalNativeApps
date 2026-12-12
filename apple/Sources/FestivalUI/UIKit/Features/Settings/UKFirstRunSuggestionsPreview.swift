@@ -265,8 +265,8 @@ final class UKFirstRunSuggestionsPreview: UIView, UKFirstRunDemoHosting {
 
     // MARK: - Data and cards
 
-    func configure(songs: [Song]?, allowsArtwork: Bool) {
-        let loading = songs?.isEmpty != false
+    func configure(songs: [Song]?, isLoading: Bool = false, allowsArtwork: Bool) {
+        let loading = isLoading && (songs?.isEmpty != false)
         let next = songs ?? FirstRunDemoSongs.placeholders(count: mode.songCount)
         let signature = next.map(\.songId).joined(separator: "|")
         gate?.update(key: "\(mode.slideID):\(signature)", isLoading: loading)

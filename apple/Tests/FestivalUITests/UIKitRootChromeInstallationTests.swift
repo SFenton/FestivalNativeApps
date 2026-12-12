@@ -403,7 +403,8 @@ struct UIKitRootChromeInstallationTests {
         try #require(refreshed[1].barButtonItems.count == 1)
         #expect(refreshed[1].barButtonItems[0] === original)
         #expect(original.accessibilityLabel == "Quick Links, Drums")
-        #expect(original.primaryAction === replacementAction)
+        #expect(original.primaryAction?.identifier == replacementAction.identifier)
+        #expect(original.primaryAction?.title == "Open replacement")
         #expect(refreshed[0].barButtonItems.count == originalAccountItems.count)
         #expect(zip(refreshed[0].barButtonItems, originalAccountItems).allSatisfy { $0 === $1 })
     }

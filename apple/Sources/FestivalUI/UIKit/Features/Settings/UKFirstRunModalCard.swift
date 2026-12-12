@@ -78,6 +78,11 @@ final class UKFirstRunModalCard: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        card.layoutIfNeeded()
+    }
+
     private func updateBorder() {
         let increasedContrast = UIAccessibility.isDarkerSystemColorsEnabled
             || UKAccessibility.systemIncreasedContrast(traitCollection)

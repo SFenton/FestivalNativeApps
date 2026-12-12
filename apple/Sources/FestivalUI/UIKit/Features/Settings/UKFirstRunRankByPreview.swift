@@ -188,6 +188,14 @@ final class UKFirstRunRankByPreview: UIView, UKFirstRunDemoHosting {
         refreshPlayback()
     }
 
+    func firstRunDemoBodyHeight(width: CGFloat) -> CGFloat? {
+        let outerWidth = width - 2 * Self.cornerClearance
+        guard outerWidth > 0 else { return nil }
+        let measured = measuredComposition(width: outerWidth)
+        guard let firstRow = measured.rows.first else { return nil }
+        return ceil(measured.heading + 8 + firstRow)
+    }
+
     func firstRunDemoClaimsHorizontalPan(at point: CGPoint) -> Bool { false }
 
     override func layoutSubviews() {
@@ -203,13 +211,22 @@ final class UKFirstRunRankByPreview: UIView, UKFirstRunDemoHosting {
         guard width > 0, stage.size.height > 0 else { return }
         let measured = measuredComposition(width: width)
         let previousCount = fit.rowCount
-        fit = FirstRunRankByFit.solve(
+        var solved = FirstRunRankByFit.solve(
             availableHeight: Double(stage.size.height),
             headingHeight: Double(measured.heading),
             hintHeight: Double(measured.hint),
             rowHeights: measured.rows.map(Double.init),
             displayScale: Double(window?.screen.scale ?? UIScreen.main.scale)
         )
+        if solved.rowCount == 0, let firstRow = measured.rows.first {
+            solved = FirstRunRankByFit.Result(
+                showsHint: false,
+                rowCount: 1,
+                requiredHeight: Double(ceil(measured.heading + 8 + firstRow)),
+                travel: 0
+            )
+        }
+        fit = solved
         if fit.rowCount != previousCount {
             rotation.setVisibleCount(fit.rowCount, nowMilliseconds: nowMilliseconds())
             playbackTask?.cancel()

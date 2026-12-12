@@ -1451,6 +1451,7 @@ enum SongsUITestSupport {
             for _ in 0..<8 {
                 if element.isHittable {
                     if clearsBottomChrome(element, in: app) { return }
+                    let beforeY = element.frame.minY
                     // Hittable but under bottom chrome: XCUITest reports it hittable
                     // while a tap can hit the tab bar or a floating page tool instead.
                     window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6))
@@ -1460,9 +1461,22 @@ enum SongsUITestSupport {
                                 withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4)
                             )
                         )
+                    if element.isHittable, abs(element.frame.minY - beforeY) < 1 {
+                        return
+                    }
                     continue
                 }
-                if direction {
+                if window.frame.height < 500 {
+                    let fromY: CGFloat = direction ? 0.72 : 0.28
+                    let toY: CGFloat = direction ? 0.28 : 0.72
+                    window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: fromY))
+                        .press(
+                            forDuration: 0.05,
+                            thenDragTo: window.coordinate(
+                                withNormalizedOffset: CGVector(dx: 0.5, dy: toY)
+                            )
+                        )
+                } else if direction {
                     app.swipeUp()
                 } else {
                     app.swipeDown()

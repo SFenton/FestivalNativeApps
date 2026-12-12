@@ -358,6 +358,7 @@ final class UKFirstRunTopSongsPreview: UIView, UKFirstRunDemoHosting {
         for slot in slots { gate.contentView.addSubview(slot.card) }
         sessionObservation.observe { [weak self] in
             _ = session.firstRunSongPool
+            _ = session.isCatalogLoading
             _ = session.publicationRevision
             self?.bindPool()
         }
@@ -415,6 +416,20 @@ final class UKFirstRunTopSongsPreview: UIView, UKFirstRunDemoHosting {
 
     var firstRunDemoMetrics: FirstRunDemoMetrics {
         Self.firstRunDemoMetrics(for: traitCollection)
+    }
+
+    func firstRunDemoBodyHeight(width: CGFloat) -> CGFloat? {
+        guard width > 0 else { return nil }
+        let layout: UKPercentileSongRowContent.Layout =
+            UKPercentileSongRowContent.inlineFits(width: width, traits: traitCollection)
+            ? .inline : .stacked
+        let display = ScoreFormatting.percentileBucket(
+            percentile: FirstRunStatisticsSamples.topSongPercentiles[0]
+        ) ?? "Top 100%"
+        let model = model(for: 0, percentile: display, rows: rotation?.rows)
+        return ceil(UKPercentileSongRowContent.height(
+            forWidth: width, model: model, layout: layout, traits: traitCollection
+        ))
     }
 
     var firstRunDemoEntranceItems: [(view: UIView, delay: TimeInterval)] {
@@ -491,7 +506,7 @@ final class UKFirstRunTopSongsPreview: UIView, UKFirstRunDemoHosting {
         )
         usesCompactSample = count == 0 && compactSampleFits()
         if usesCompactSample { count = 1 }
-        count = min(count, slots.count)
+        count = slots.isEmpty ? 0 : max(1, min(count, slots.count))
         if var resized = mutable {
             resized.resize(visible: count)
             mutable = resized
@@ -591,7 +606,7 @@ final class UKFirstRunTopSongsPreview: UIView, UKFirstRunDemoHosting {
         let signature = pool.map(\.songId)
         gate.update(
             key: "\(session.firstRunSongPoolObservation ?? -1):\(signature.joined(separator: "|"))",
-            isLoading: signature.isEmpty
+            isLoading: signature.isEmpty && session.isCatalogLoading
         )
         guard !signature.isEmpty else {
             if rotation != nil {

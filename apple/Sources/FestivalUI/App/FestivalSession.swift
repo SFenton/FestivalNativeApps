@@ -76,6 +76,8 @@ final class FestivalSession {
     private(set) var firstRunSongPool: [Song] = []
     /// Publication observed with ``firstRunSongPool``.
     private(set) var firstRunSongPoolObservation: Int?
+    /// Whether a catalogue read is currently in flight.
+    private(set) var isCatalogLoading = false
     private(set) var currentShop: ShopPayload?
     private(set) var shopOffersById: [String: ShopSong] = [:]
     private(set) var shopError: String?
@@ -196,6 +198,7 @@ final class FestivalSession {
         } else {
             load = CatalogLoad(revision: publicationRevision, client: try client())
             catalogLoad = load
+            isCatalogLoading = true
         }
         let waiter = UUID()
         load.waiters.insert(waiter)
@@ -224,7 +227,10 @@ final class FestivalSession {
     /// A departing page cannot cancel the transfer another page still needs.
     private func releaseCatalogWaiter(_ waiter: UUID, from load: CatalogLoad) {
         guard load.waiters.remove(waiter) != nil, load.waiters.isEmpty else { return }
-        if catalogLoad === load { catalogLoad = nil }
+        if catalogLoad === load {
+            catalogLoad = nil
+            isCatalogLoading = false
+        }
         load.task.cancel()
     }
 

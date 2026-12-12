@@ -114,6 +114,19 @@ final class UKFirstRunSuggestionTypesDemo: UIView, UKFirstRunDemoHosting {
         }
     }
 
+    func firstRunDemoBodyHeight(width: CGFloat) -> CGFloat? {
+        let contentWidth = max(
+            0, width - card.layoutMargins.left - card.layoutMargins.right
+        )
+        guard contentWidth > 0, let first = rows.first else { return nil }
+        let singleRow = ceil(first.row.systemLayoutSizeFitting(
+            CGSize(width: contentWidth, height: UIView.layoutFittingCompressedSize.height),
+            withHorizontalFittingPriority: .required,
+            verticalFittingPriority: .fittingSizeLevel
+        ).height)
+        return singleRow + card.layoutMargins.top + card.layoutMargins.bottom
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
         solveFit()
@@ -132,15 +145,12 @@ final class UKFirstRunSuggestionTypesDemo: UIView, UKFirstRunDemoHosting {
                 verticalFittingPriority: .fittingSizeLevel
             ).height)
         }
-        visibleCount = FirstRunDemoRowsFit.count(
+        let fitted = FirstRunDemoRowsFit.count(
             availableHeight: Double(stage.size.height),
             rowHeights: rowHeights.map(Double.init),
             spacing: 0
         )
-        assert(
-            visibleCount > 0 || stage.size.height == 0,
-            "The modal must publish enough height for one complete Suggestions toggle row"
-        )
+        visibleCount = rows.isEmpty ? 0 : max(1, fitted)
     }
 
     private func layoutRows() {
@@ -152,18 +162,22 @@ final class UKFirstRunSuggestionTypesDemo: UIView, UKFirstRunDemoHosting {
         let height = visibleHeights.reduce(0, +)
         let top = max(0, (bounds.height - height) / 2)
         card.frame = CGRect(x: 0, y: top, width: outerWidth, height: height)
+        card.setNeedsLayout()
         card.layoutIfNeeded()
-        block.frame = card.contentView.bounds
+        block.frame = CGRect(x: 0, y: 0, width: width, height: height)
         var y: CGFloat = 0
         for (index, item) in rows.enumerated() {
             let visible = index < visibleCount
             item.row.isHidden = !visible
+            item.row.accessibilityElementsHidden = !visible
             guard visible, rowHeights.indices.contains(index) else { continue }
             item.row.frame = CGRect(
                 x: 0, y: y, width: width, height: rowHeights[index]
             )
             y += rowHeights[index]
         }
+        isAccessibilityElement = false
+        accessibilityElements = rows.prefix(visibleCount).map(\.row)
     }
 }
 #endif

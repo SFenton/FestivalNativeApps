@@ -401,8 +401,15 @@ final class UKFirstRunCarouselViewController: UIViewController, UIGestureRecogni
 
     private func refreshAccessibilityOrder() {
         guard let slide = activeSlide else { return }
-        body.accessibilityElements = currentLayout.sectionChrome.isVerticalBar
-            ? [slide, dots] : [slide, backButton, dots, nextButton]
+        var elements: [Any] = [slide]
+        if currentLayout.sectionChrome.isVerticalBar {
+            if !dots.isHidden { elements.append(dots) }
+        } else {
+            elements.append(backButton)
+            if !dots.isHidden { elements.append(dots) }
+            elements.append(nextButton)
+        }
+        body.accessibilityElements = elements
     }
 
     private var currentLayout: DeviceLayout {

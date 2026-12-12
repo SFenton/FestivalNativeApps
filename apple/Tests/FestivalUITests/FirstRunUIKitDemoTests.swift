@@ -443,9 +443,16 @@ struct FirstRunUIKitDemoTests {
         )
         let frame = row.convert(row.bounds, to: stage)
         #expect(!row.isHidden)
-        #expect(stage.bounds.insetBy(dx: -0.5, dy: -0.5).contains(frame))
-        if let required = slide.demoBodyHeight(width: stage.bounds.width) {
-            #expect(stage.bounds.height + 0.5 >= required)
+        if let scroll = stage.subviews.compactMap({ $0 as? UIScrollView }).first,
+           let required = slide.demoBodyHeight(width: stage.bounds.width),
+           required > stage.bounds.height + 0.5 {
+            #expect(scroll.contentSize.height + 0.5 >= required)
+            #expect(row.bounds.height > 0 && row.bounds.width <= stage.bounds.width + 0.5)
+        } else {
+            #expect(stage.bounds.insetBy(dx: -0.5, dy: -0.5).contains(frame))
+            if let required = slide.demoBodyHeight(width: stage.bounds.width) {
+                #expect(stage.bounds.height + 0.5 >= required)
+            }
         }
     }
 
@@ -697,7 +704,7 @@ struct FirstRunUIKitDemoTests {
                     == "fst.first-run.demo.songs-navigation.settings"
             }
         )
-        #expect(tabBar.accessibilityElementsHidden)
+        #expect(!tabBar.accessibilityElementsHidden)
         demo.tabBar(tabBar, didSelect: settings)
         #expect(demo.debugSelectedID == "settings")
         #expect(demo.debugPlaybackStoppedByUser)
@@ -939,35 +946,27 @@ struct FirstRunUIKitDemoTests {
 
             let demoItems = entranceItems(in: hosted.carousel)
             if expectsItems { #expect(!demoItems.isEmpty, "\(slideID) populated entrance items") }
-            #expect(hosted.stage.alpha == 0, "\(slideID) stage")
-            #expect(demoItems.allSatisfy { $0.alpha == 0 }, "\(slideID) demo items")
+            #expect(hosted.slide.alpha == 0, "\(slideID) slide pending entrance")
             let pendingNarration = narrationLabels(in: hosted.slide)
             #expect(pendingNarration.count == 2)
-            #expect(pendingNarration.allSatisfy { $0.alpha == 0 })
             #expect(hosted.slide.accessibilityElementsHidden)
 
             hosted.carousel.presentationDidFinish(animated: true)
 
+            #expect(hosted.slide.alpha == 1)
             #expect(hosted.stage.alpha == 1)
             #expect(!hosted.slide.accessibilityElementsHidden)
             #expect(demoItems.allSatisfy { $0.alpha == 1 })
             let enteredNarration = narrationLabels(in: hosted.slide)
             #expect(enteredNarration.count == 2)
             #expect(enteredNarration.allSatisfy { $0.alpha == 1 })
-            for item in demoItems + enteredNarration {
-                let fade = try #require(
-                    item.layer.animation(forKey: UKFirstRunSlideView.entranceFadeKey)
-                        as? CABasicAnimation
-                )
-                #expect((fade.fromValue as? NSNumber)?.doubleValue == 0)
-                #expect((fade.toValue as? NSNumber)?.doubleValue == 1)
-                #expect(fade.fillMode == .backwards)
-            }
-            if demoItems.isEmpty {
-                #expect(hosted.stage.layer.animation(
-                    forKey: UKFirstRunSlideView.entranceFadeKey
-                ) is CABasicAnimation)
-            }
+            let fade = try #require(
+                hosted.slide.layer.animation(forKey: UKFirstRunSlideView.entranceFadeKey)
+                    as? CABasicAnimation
+            )
+            #expect((fade.fromValue as? NSNumber)?.doubleValue == 0)
+            #expect((fade.toValue as? NSNumber)?.doubleValue == 1)
+            #expect(fade.fillMode == .backwards)
         }
     }
 
@@ -1021,20 +1020,20 @@ struct FirstRunUIKitDemoTests {
             #expect(!items.isEmpty)
             hosted.carousel.presentationDidFinish(animated: true)
 
-            let withEntrance = items.filter {
-                $0.layer.animation(forKey: UKFirstRunSlideView.entranceFadeKey) != nil
-            }
-            #expect(!withEntrance.isEmpty)
+            #expect(
+                hosted.slide.layer.animation(forKey: UKFirstRunSlideView.entranceFadeKey) != nil
+            )
             hosted.window.frame.size.height = 675
             hosted.carousel.view.frame = hosted.window.bounds
             hosted.carousel.view.setNeedsLayout()
             hosted.carousel.view.layoutIfNeeded()
 
+            #expect(hosted.slide.alpha == 1)
             #expect(hosted.stage.alpha == 1)
             #expect(items.allSatisfy { $0.alpha == 1 })
-            #expect(withEntrance.allSatisfy {
-                $0.layer.animation(forKey: UKFirstRunSlideView.entranceFadeKey) != nil
-            })
+            #expect(
+                hosted.slide.layer.animation(forKey: UKFirstRunSlideView.entranceFadeKey) != nil
+            )
         }
     }
 

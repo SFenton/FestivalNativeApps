@@ -346,8 +346,9 @@ final class UKFirstRunInstrumentFilterDemo:
             x: 0, y: top + selectorHeight + (selected == nil ? 0 : 8),
             width: width, height: groupHeight
         )
+        card.setNeedsLayout()
         card.layoutIfNeeded()
-        contentGroup.frame = card.contentView.bounds
+        contentGroup.frame = CGRect(x: 0, y: 0, width: contentWidth, height: groupHeight)
         var y: CGFloat = 0
         if fit.showsHeading {
             headingLabel.frame = CGRect(
