@@ -100,6 +100,7 @@ final class UKFirstRunSongListPreview: UIView, UKFirstRunDemoHosting {
     private let session: FestivalSession
     private let kind: Kind
     private let grid: UKFirstRunAlbumGrid?
+    private let gate: UKReloadGate
     private let networkObservation = UKObservationBag()
     private let sessionObservation = UKObservationBag()
     private var settingsObserver: UKAccessibilityObserver?
@@ -108,10 +109,13 @@ final class UKFirstRunSongListPreview: UIView, UKFirstRunDemoHosting {
     private var rotation: FirstRunRowRotation<Song>?
     private var rotationTask: Task<Void, Never>?
     private var isActive = false
+    private var playbackPaused = false
     private var mayLoadArtwork = false
     private var configuredWidth: CGFloat = 0
     private var overviewRows: [Song]?
+    private var stage = FirstRunStage(size: .zero, isSplit: false, reduceMotion: false)
     private let overviewSeed: UInt64
+    private var hasRevealed = false
 
     /// Tiles or cards that play a staggered guide entrance, in visual order.
     var entrances: [(view: UIView, delay: TimeInterval)] {
@@ -133,17 +137,27 @@ final class UKFirstRunSongListPreview: UIView, UKFirstRunDemoHosting {
         } else {
             grid = nil
         }
+        gate = UKReloadGate(
+            key: Self.gateKey(kind: kind, session: session),
+            isLoading: session.firstRunSongPool.isEmpty,
+            spinnerLabel: "Loading guide preview",
+            spinnerIdentifier: "fst.first-run.demo.shop-overview.spinner"
+        )
         super.init(frame: .zero)
+        gate.onReveal = { [weak self] in self?.revealContent() }
+        gate.translatesAutoresizingMaskIntoConstraints = true
+        gate.accessibilityIdentifier = "fst.first-run.demo.shop-overview.gate"
+        addSubview(gate)
         clipsToBounds = true
         isUserInteractionEnabled = false
         accessibilityElementsHidden = true
         if case .itemShopOverview = kind {
             accessibilityIdentifier = "fst.first-run.demo.shop-overview.canvas"
         }
-        if let grid { addSubview(grid) }
+        if let grid { gate.contentView.addSubview(grid) }
         for index in 0..<(grid == nil ? kind.visibleCount : 0) {
             let slot = Slot(kind: kind, index: index)
-            addSubview(slot.card)
+            gate.contentView.addSubview(slot.card)
             slots.append(slot)
         }
         settingsObserver = UKAccessibilityObserver { [weak self] in
@@ -207,6 +221,7 @@ final class UKFirstRunSongListPreview: UIView, UKFirstRunDemoHosting {
     }
 
     func firstRunDemoAvailableSizeDidChange(_ stage: FirstRunStage) {
+        self.stage = stage
         grid?.frame = bounds
         grid?.apply(stage)
         grid?.layoutIfNeeded()
@@ -223,6 +238,12 @@ final class UKFirstRunSongListPreview: UIView, UKFirstRunDemoHosting {
 
     func firstRunDemoSetActive(_ active: Bool, animated: Bool) {
         setActive(active)
+        if active, !isLoading { revealContent() }
+    }
+
+    func firstRunDemoPausePlayback(_ paused: Bool) {
+        playbackPaused = paused
+        refreshPlayback()
     }
 
     /// - Parameter active: Whether the guide is stopped on this slide.
@@ -233,6 +254,7 @@ final class UKFirstRunSongListPreview: UIView, UKFirstRunDemoHosting {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        gate.frame = bounds
         if let grid { grid.frame = bounds }
         if configuredWidth != bounds.width { configureContent() }
         let visible = slots.filter { !$0.card.isHidden }
@@ -255,9 +277,14 @@ final class UKFirstRunSongListPreview: UIView, UKFirstRunDemoHosting {
     // MARK: - Data and motion
 
     private func refreshPlayback(sceneActive: Bool? = nil) {
-        let visible = isActive && (sceneActive ?? (window?.windowScene?.activationState == .foregroundActive))
+        let sceneIsActive = sceneActive ?? (
+            window?.windowScene?.activationState == .foregroundActive
+                || (window != nil && window?.windowScene == nil)
+        )
+        let visible = isActive && !playbackPaused && sceneIsActive
         let constrained = ArtworkNetworkStatus.shared.isConstrained
-        let artEnabled = visible && !constrained && !UKAccessibility.cardIsOpaque
+        let artEnabled = window != nil && sceneIsActive
+            && !constrained && !UKAccessibility.cardIsOpaque
         if artEnabled != mayLoadArtwork {
             mayLoadArtwork = artEnabled
             configureContent()
@@ -265,7 +292,7 @@ final class UKFirstRunSongListPreview: UIView, UKFirstRunDemoHosting {
         configurePulses()
         if visible { bindSessionPool() }
         let runs = FirstRunDemoTickerPolicy.runs(
-            active: artEnabled, enabled: kind.rotates && rotation?.canRotate == true, constrained: constrained,
+            active: visible, enabled: kind.rotates && rotation?.canRotate == true, constrained: constrained,
             reduceMotion: UKAccessibility.reduceMotion, stillBackground: DebugAnimationOverride.stillBackground
         )
         if runs, rotationTask == nil {
@@ -287,6 +314,10 @@ final class UKFirstRunSongListPreview: UIView, UKFirstRunDemoHosting {
     }
 
     private func bindSessionPool() {
+        gate.update(
+        key: Self.gateKey(kind: kind, session: session),
+            isLoading: isLoading
+        )
         if case .itemShopOverview = kind {
             var shopIDs: [String] = []
             if let shop = session.currentShop,
@@ -393,6 +424,42 @@ final class UKFirstRunSongListPreview: UIView, UKFirstRunDemoHosting {
         skeleton.isHidden = true
         slots[index].height = row.height(forWidth: configuredWidth)
     }
+
+    private var isLoading: Bool {
+        session.firstRunSongPool.isEmpty
+    }
+
+    private static func gateKey(
+        kind: Kind, session: FestivalSession
+    ) -> String {
+        "\(kind):\(session.publicationRevision):\(session.firstRunSongPool.count)"
+    }
+
+    private func revealContent() {
+        guard !hasRevealed else { return }
+        hasRevealed = true
+        guard case .itemShopOverview = kind else { return }
+        layoutIfNeeded()
+        let tiles = grid?.visibleTiles ?? []
+        let animate = FirstRunMotion.entranceAnimates(
+            reduceMotion: stage.reduceMotion || UKAccessibility.reduceMotion,
+            stillBackground: DebugAnimationOverride.stillBackground
+        ) && !UKAccessibility.cardIsOpaque
+        for (index, tile) in tiles.enumerated() {
+            UKFirstRunSlideView.enter(
+                tile,
+                delay: animate ? Double(index) * FirstRunMotion.tileStaggerSeconds : 0,
+                visible: !animate,
+                animated: animate
+            )
+        }
+    }
+
+    #if DEBUG
+    var debugRevealCount: Int { hasRevealed ? 1 : 0 }
+    var debugAllowsArtwork: Bool { mayLoadArtwork }
+    var debugGate: UKReloadGate { gate }
+    #endif
 }
 
 // MARK: - Item Shop overview

@@ -96,18 +96,22 @@ struct FirstRunDemoSongsTests {
         #expect(FirstRunDemoSongs.shopHighlightSamples(from: catalog, offers: [:]) == nil)
     }
 
-    @Test("New samples keep exhausted gold slots plain and never borrow a regular tone")
+    @Test("New samples simulate exhausted gold slots only after a valid Shop is loaded")
     func newSamples() throws {
         let catalog = try ["new", "regular", "plain"].map { try song($0) }
         let offers = try [
             offer("new", new: true),
             offer("regular"),
         ].reduce(into: [String: ShopSong]()) { $0[$1.songId] = $1 }
-        let samples = try #require(FirstRunDemoSongs.newInShopSamples(from: catalog, offers: offers, capacity: 4))
-        #expect(samples.map(\.song.songId) == ["new", "regular", "plain"])
-        #expect(samples.map(\.phase) == [.highlighted(.new), .inShop, .plain])
+        let set = try #require(FirstRunDemoSongs.newInShopSamples(from: catalog, offers: offers, capacity: 4))
+        #expect(set.samples.map(\.song.songId) == ["new", "regular", "plain"])
+        #expect(set.samples.map(\.phase) == [.highlighted(.new), .inShop, .plain])
+        #expect(!set.isSimulated)
         #expect(FirstRunDemoSongs.newInShopSamples(
             from: catalog, offers: ["regular": offers["regular"]!], capacity: 4
+        )?.isSimulated == true)
+        #expect(FirstRunDemoSongs.newInShopSamples(
+            from: catalog, offers: [:], capacity: 4
         ) == nil)
     }
 
@@ -146,9 +150,11 @@ struct FirstRunDemoSongsTests {
         let offers = [
             "both": try offer("both", new: true, leaving: true),
         ]
-        #expect(FirstRunDemoSongs.newInShopSamples(
+        let simulated = try #require(FirstRunDemoSongs.newInShopSamples(
             from: catalog, offers: offers, capacity: 3
-        ) == nil)
+        ))
+        #expect(simulated.isSimulated)
+        #expect(simulated.samples.first?.phase == .highlighted(.new))
     }
 
     @Test("Leaving samples reserve red for genuinely leaving rows and plain backfill")
@@ -158,13 +164,19 @@ struct FirstRunDemoSongsTests {
             offer("leaving", leaving: true),
             offer("regular"),
         ].reduce(into: [String: ShopSong]()) { $0[$1.songId] = $1 }
-        let samples = try #require(
+        let set = try #require(
             FirstRunDemoSongs.leavingTomorrowSamples(from: catalog, offers: offers, capacity: 4)
         )
-        #expect(samples.map(\.song.songId) == ["leaving", "regular", "plain"])
-        #expect(samples.map(\.phase) == [.highlighted(.leavingTomorrow), .plain, .plain])
+        #expect(set.samples.map(\.song.songId) == ["leaving", "plain", "regular"])
+        #expect(set.samples.map(\.phase) == [
+            .highlighted(.leavingTomorrow), .highlighted(.leavingTomorrow), .plain,
+        ])
+        #expect(set.isSimulated)
         #expect(FirstRunDemoSongs.leavingTomorrowSamples(
             from: catalog, offers: ["regular": offers["regular"]!], capacity: 4
+        )?.isSimulated == true)
+        #expect(FirstRunDemoSongs.leavingTomorrowSamples(
+            from: catalog, offers: [:], capacity: 4
         ) == nil)
     }
 
@@ -175,13 +187,42 @@ struct FirstRunDemoSongsTests {
             offer("leaving", leaving: true),
             offer("regular"),
         ].reduce(into: [String: ShopSong]()) { $0[$1.songId] = $1 }
-        let samples = try #require(FirstRunDemoSongs.leavingTomorrowSamples(
+        let set = try #require(FirstRunDemoSongs.leavingTomorrowSamples(
             from: catalog, offers: offers, capacity: 3, usesWebCycle: true
         ))
-        #expect(samples.map(\.song.songId) == ["leaving", "regular", "plain"])
-        #expect(samples.map(\.phase) == [
+        #expect(set.samples.map(\.song.songId) == ["leaving", "regular", "plain"])
+        #expect(set.samples.map(\.phase) == [
             .highlighted(.leavingTomorrow), .inShop, .plain,
         ])
+        #expect(!set.isSimulated)
+    }
+
+    @Test("Songs Leaving fills simulated red slots from non-Shop songs before Shop members")
+    func leavingNonShopRedPreference() throws {
+        let catalog = try ["regular", "plain"].map { try song($0) }
+        let offers = ["regular": try offer("regular")]
+        let set = try #require(FirstRunDemoSongs.leavingTomorrowSamples(
+            from: catalog, offers: offers, capacity: 2, usesWebCycle: false
+        ))
+        #expect(set.samples.map(\.song.songId) == ["plain", "regular"])
+        #expect(set.samples.map(\.phase) == [
+            .highlighted(.leavingTomorrow), .plain,
+        ])
+        #expect(set.isSimulated)
+    }
+
+    @Test("Shop Leaving preserves the red, green and plain web cycle for simulated slots")
+    func leavingSimulatedWebCycle() throws {
+        let catalog = try ["regular", "plain"].map { try song($0) }
+        let offers = ["regular": try offer("regular")]
+        let set = try #require(FirstRunDemoSongs.leavingTomorrowSamples(
+            from: catalog, offers: offers, capacity: 3, usesWebCycle: true
+        ))
+        #expect(set.samples.map(\.song.songId) == ["plain", "regular"])
+        #expect(set.samples.map(\.phase) == [
+            .highlighted(.leavingTomorrow), .inShop,
+        ])
+        #expect(set.isSimulated)
     }
 
     // MARK: Placeholders

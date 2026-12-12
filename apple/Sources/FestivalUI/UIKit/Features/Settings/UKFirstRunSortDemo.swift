@@ -138,6 +138,7 @@ final class UKFirstRunSortDemo: UIView, UKFirstRunDemoHosting {
     private var configuration: FirstRunSortDemoConfiguration
     private var selectedModeID: String
     private var ascending: Bool
+    private let card = UKFirstRunModalCard()
     private var composition: UKFirstRunSortComposition?
     private var stage = FirstRunStage(size: .zero, isSplit: false, reduceMotion: false)
     private var active = false
@@ -175,6 +176,12 @@ final class UKFirstRunSortDemo: UIView, UKFirstRunDemoHosting {
     private func configure() {
         isAccessibilityElement = false
         accessibilityIdentifier = "\(configuration.idPrefix).root"
+        card.translatesAutoresizingMaskIntoConstraints = true
+        card.layoutMargins = UIEdgeInsets(
+            top: 0, left: UKGroupSectionView.formInset,
+            bottom: 0, right: UKGroupSectionView.formInset
+        )
+        addSubview(card)
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) {
             (self: UKFirstRunSortDemo, _) in
             self.rebuildComposition()
@@ -277,7 +284,13 @@ final class UKFirstRunSortDemo: UIView, UKFirstRunDemoHosting {
         settle()
         let focused = (UIAccessibility.focusedElement(using: .notificationVoiceOver) as? UIView)?
             .accessibilityIdentifier
-        let width = min(472, max(0, stage.size.width))
+        let cardWidth = min(
+            472 + card.layoutMargins.left + card.layoutMargins.right,
+            max(0, stage.size.width)
+        )
+        let width = max(
+            0, cardWidth - card.layoutMargins.left - card.layoutMargins.right
+        )
         let chosen = configuration.rungs.first { rung in
             let candidate = makeComposition(rung: rung)
             let height = candidate.measuredHeight(width: width, traits: traitCollection)
@@ -291,15 +304,16 @@ final class UKFirstRunSortDemo: UIView, UKFirstRunDemoHosting {
         )
         composition?.removeFromSuperview()
         composition = next
-        addSubview(next)
+        card.contentView.addSubview(next)
         next.translatesAutoresizingMaskIntoConstraints = true
-        next.frame = CGRect(
-            x: (bounds.width - width) / 2,
+        card.frame = CGRect(
+            x: (bounds.width - cardWidth) / 2,
             y: max(0, (stage.size.height - height) / 2),
-            width: width,
+            width: cardWidth,
             height: height
         )
-        next.layoutIfNeeded()
+        card.layoutIfNeeded()
+        next.frame = card.contentView.bounds
         currentRung = chosen.id
         accessibilityValue = chosen.id
         accessibilityElements = next.accessibilityElements

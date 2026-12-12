@@ -5,7 +5,8 @@ import UIKit
 
 /// Shared live instrument-filter lesson for Songs and Suggestions first-run demos.
 @MainActor
-final class UKFirstRunInstrumentFilterDemo: UIView, UKFirstRunDemoHosting {
+final class UKFirstRunInstrumentFilterDemo:
+    UIView, UKFirstRunDemoHosting, UIGestureRecognizerDelegate {
     enum Lesson {
         case songs
         case suggestions
@@ -57,6 +58,7 @@ final class UKFirstRunInstrumentFilterDemo: UIView, UKFirstRunDemoHosting {
     private let toggles: [Toggle]
     private let instruments: [Instrument]
     private let selector: UKInstrumentSelectorView
+    private let card = UKFirstRunModalCard()
     private let contentGroup = UIView()
     private let headingLabel = UKLabel("", style: .callout, weight: .bold)
     private var rows: [String: UKToggleRow] = [:]
@@ -64,6 +66,13 @@ final class UKFirstRunInstrumentFilterDemo: UIView, UKFirstRunDemoHosting {
     private var selected: Instrument?
     private var stage = FirstRunStage(size: .zero, isSplit: false, reduceMotion: false)
     private var fit = FirstRunFilterDemoFit.Result(showsHeading: false, rowCount: 0)
+    private var rotation: FirstRunInstrumentRotation
+    private var rotationTask: Task<Void, Never>?
+    private var rotationRunStarted: ContinuousClock.Instant?
+    private var isActive = false
+    private var playbackPaused = false
+    private var accessibilityObserver: UKAccessibilityObserver?
+    nonisolated(unsafe) private var sceneObservers: [NSObjectProtocol] = []
 
     /// Creates the shared Songs/Suggestions lesson.
     convenience init(
@@ -93,6 +102,7 @@ final class UKFirstRunInstrumentFilterDemo: UIView, UKFirstRunDemoHosting {
         }
         self.instruments = instruments
         selected = instruments.first
+        rotation = FirstRunInstrumentRotation(visibleInstruments: instruments)
         let identifierPrefix = Self.identifierPrefix(for: lesson)
         selector = UKInstrumentSelectorView(
             instruments: instruments, selected: instruments.first,
@@ -109,8 +119,14 @@ final class UKFirstRunInstrumentFilterDemo: UIView, UKFirstRunDemoHosting {
         headingLabel.accessibilityIdentifier = "\(identifierPrefix).heading"
         headingLabel.accessibilityTraits = .header
         headingLabel.adjustsFontForContentSizeCategory = true
+        card.translatesAutoresizingMaskIntoConstraints = true
+        card.layoutMargins = UIEdgeInsets(
+            top: 0, left: UKGroupSectionView.formInset,
+            bottom: 0, right: UKGroupSectionView.formInset
+        )
         addSubview(selector)
-        addSubview(contentGroup)
+        addSubview(card)
+        card.contentView.addSubview(contentGroup)
         contentGroup.addSubview(headingLabel)
         for definition in toggles {
             let row = UKToggleRow(
@@ -121,6 +137,7 @@ final class UKFirstRunInstrumentFilterDemo: UIView, UKFirstRunDemoHosting {
             )
             row.toggle.addAction(UIAction { [weak self, weak row] _ in
                 guard let self, let row, let selected = self.selected else { return }
+                self.stopRotationAfterUserInteraction()
                 var chart = self.values[selected] ?? self.defaults
                 chart[definition.key] = row.toggle.isOn
                 self.values[selected] = chart
@@ -132,13 +149,41 @@ final class UKFirstRunInstrumentFilterDemo: UIView, UKFirstRunDemoHosting {
             row.translatesAutoresizingMaskIntoConstraints = true
         }
         selector.onSelect = { [weak self] instrument in
-            self?.select(instrument)
+            guard let self else { return }
+            self.stopRotationAfterUserInteraction()
+            self.select(instrument)
+        }
+        let selectorTap = UITapGestureRecognizer(
+            target: self, action: #selector(selectorWasTapped)
+        )
+        selectorTap.cancelsTouchesInView = false
+        selectorTap.delegate = self
+        selector.addGestureRecognizer(selectorTap)
+        accessibilityObserver = UKAccessibilityObserver { [weak self] in
+            self?.refreshRotation()
+        }
+        let center = NotificationCenter.default
+        sceneObservers = [UIScene.didActivateNotification, UIScene.willDeactivateNotification].map { name in
+            center.addObserver(forName: name, object: nil, queue: .main) { [weak self] notification in
+                guard let scene = notification.object as? UIScene else { return }
+                MainActor.assumeIsolated {
+                    guard self?.window?.windowScene === scene else { return }
+                    self?.refreshRotation(
+                        sceneActive: name == UIScene.didActivateNotification
+                    )
+                }
+            }
         }
         applySelection(animated: false)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    deinit {
+        rotationTask?.cancel()
+        sceneObservers.forEach { NotificationCenter.default.removeObserver($0) }
+    }
 
     static func firstRunDemoMetrics(for traits: UITraitCollection) -> FirstRunDemoMetrics {
         FirstRunDemoMetrics(
@@ -159,15 +204,24 @@ final class UKFirstRunInstrumentFilterDemo: UIView, UKFirstRunDemoHosting {
     }
 
     var firstRunDemoEntranceItems: [(view: UIView, delay: TimeInterval)] {
-        [(selector, 0), (contentGroup, FirstRunMotion.demoGroupDelaySeconds)]
+        [(selector, 0), (card, FirstRunMotion.demoGroupDelaySeconds)]
     }
 
     func firstRunDemoSetActive(_ active: Bool, animated: Bool) {
+        isActive = active
+        refreshRotation()
         if !active {
-            contentGroup.layer.removeAllAnimations()
-            contentGroup.alpha = 1
-            contentGroup.transform = .identity
+            for view in [selector, card] {
+                view.layer.removeAllAnimations()
+                view.alpha = 1
+                view.transform = .identity
+            }
         }
+    }
+
+    func firstRunDemoPausePlayback(_ paused: Bool) {
+        playbackPaused = paused
+        refreshRotation()
     }
 
     func firstRunDemoClaimsHorizontalPan(at point: CGPoint) -> Bool {
@@ -230,7 +284,9 @@ final class UKFirstRunInstrumentFilterDemo: UIView, UKFirstRunDemoHosting {
     }
 
     private func solveFit() {
-        let width = max(0, stage.size.width)
+        let width = max(
+            0, stage.size.width - card.layoutMargins.left - card.layoutMargins.right
+        )
         guard width > 0 else { return }
         let headingHeight = headingLabel.sizeThatFits(
             CGSize(width: width, height: .greatestFiniteMagnitude)
@@ -253,15 +309,18 @@ final class UKFirstRunInstrumentFilterDemo: UIView, UKFirstRunDemoHosting {
 
     private func layoutFit() {
         let width = bounds.width
+        let contentWidth = max(
+            0, width - card.layoutMargins.left - card.layoutMargins.right
+        )
         let focusedRow = rows.first { $0.value.toggle.isFocused }
         let selectorHeight: CGFloat = 64
         let headingHeight = fit.showsHeading ? ceil(headingLabel.sizeThatFits(
-            CGSize(width: width, height: .greatestFiniteMagnitude)
+            CGSize(width: contentWidth, height: .greatestFiniteMagnitude)
         ).height) : 0
         var rowsHeight: CGFloat = 0
         let rowHeights = toggles.map {
             max(44, rows[$0.key]?.systemLayoutSizeFitting(
-                CGSize(width: width, height: UIView.layoutFittingCompressedSize.height),
+                CGSize(width: contentWidth, height: UIView.layoutFittingCompressedSize.height),
                 withHorizontalFittingPriority: .required,
                 verticalFittingPriority: .fittingSizeLevel
             ).height ?? 44)
@@ -282,18 +341,25 @@ final class UKFirstRunInstrumentFilterDemo: UIView, UKFirstRunDemoHosting {
         selector.frame = CGRect(x: 0, y: top, width: width, height: selectorHeight)
         selector.setNeedsLayout()
         selector.layoutIfNeeded()
-        contentGroup.frame = CGRect(
+        card.isHidden = selected == nil
+        card.frame = CGRect(
             x: 0, y: top + selectorHeight + (selected == nil ? 0 : 8),
             width: width, height: groupHeight
         )
+        card.layoutIfNeeded()
+        contentGroup.frame = card.contentView.bounds
         var y: CGFloat = 0
         if fit.showsHeading {
-            headingLabel.frame = CGRect(x: 0, y: 0, width: width, height: headingHeight)
+            headingLabel.frame = CGRect(
+                x: 0, y: 0, width: contentWidth, height: headingHeight
+            )
             y = headingHeight + 4
         }
         for (index, definition) in toggles.enumerated() where index < fit.rowCount {
             let height = rowHeights[index]
-            rows[definition.key]?.frame = CGRect(x: 0, y: y, width: width, height: height)
+            rows[definition.key]?.frame = CGRect(
+                x: 0, y: y, width: contentWidth, height: height
+            )
             y += height
         }
         contentGroup.isHidden = selected == nil
@@ -323,5 +389,98 @@ final class UKFirstRunInstrumentFilterDemo: UIView, UKFirstRunDemoHosting {
         case .suggestions: "fst.first-run.demo.suggestions-instrument-filter"
         }
     }
+
+    // MARK: - Rotation
+
+    private func refreshRotation(sceneActive: Bool? = nil) {
+        let foreground = sceneActive ?? sceneIsForegroundActive
+        let canRotate = rotation.canRotate(
+            isActive: isActive,
+            isPaused: playbackPaused,
+            reduceMotion: stage.reduceMotion || UKAccessibility.reduceMotion,
+            voiceOver: UIAccessibility.isVoiceOverRunning,
+            switchControl: UIAccessibility.isSwitchControlRunning,
+            stillBackground: DebugAnimationOverride.stillBackground,
+            opaqueCard: UKAccessibility.cardIsOpaque,
+            sceneActive: foreground
+        )
+        if canRotate {
+            startRotationIfNeeded()
+        } else {
+            pauseRotation()
+        }
+    }
+
+    private func startRotationIfNeeded() {
+        guard rotationTask == nil else { return }
+        let started = ContinuousClock.now
+        rotationRunStarted = started
+        let remaining = rotation.deadline.remaining
+        rotationTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            var target = started.advanced(by: remaining)
+            while !Task.isCancelled {
+                do {
+                    try await Task.sleep(
+                        until: target, tolerance: .milliseconds(8), clock: .continuous
+                    )
+                } catch {
+                    return
+                }
+                guard !Task.isCancelled,
+                      self.rotation.canRotate(
+                          isActive: self.isActive,
+                          isPaused: self.playbackPaused,
+                          reduceMotion: self.stage.reduceMotion
+                              || UKAccessibility.reduceMotion,
+                          voiceOver: UIAccessibility.isVoiceOverRunning,
+                          switchControl: UIAccessibility.isSwitchControlRunning,
+                          stillBackground: DebugAnimationOverride.stillBackground,
+                          opaqueCard: UKAccessibility.cardIsOpaque,
+                          sceneActive: self.sceneIsForegroundActive
+                      ) else { return }
+                self.rotationRunStarted = target
+                target = target.advanced(by: FirstRunDemoTiming.swapInterval)
+                if self.rotation.advance() {
+                    self.select(self.rotation.currentInstrument)
+                }
+            }
+        }
+    }
+
+    private func pauseRotation() {
+        if let started = rotationRunStarted {
+            rotation.pause(after: ContinuousClock.now - started)
+        }
+        rotationTask?.cancel()
+        rotationTask = nil
+        rotationRunStarted = nil
+    }
+
+    private func stopRotationAfterUserInteraction() {
+        rotation.markUserInteracted()
+        pauseRotation()
+    }
+
+    @objc private func selectorWasTapped() {
+        stopRotationAfterUserInteraction()
+    }
+
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+    ) -> Bool {
+        true
+    }
+
+    private var sceneIsForegroundActive: Bool {
+        window?.windowScene?.activationState == .foregroundActive
+            || (window != nil && window?.windowScene == nil)
+    }
+
+    #if DEBUG
+    var debugCurrentInstrument: Instrument? { rotation.currentInstrument }
+    var debugRotationStoppedByUser: Bool { rotation.userInteracted }
+    #endif
 }
 #endif

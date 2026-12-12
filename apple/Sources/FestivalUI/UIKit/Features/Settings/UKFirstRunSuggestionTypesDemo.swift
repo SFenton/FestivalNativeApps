@@ -8,6 +8,7 @@ import UIKit
 final class UKFirstRunSuggestionTypesDemo: UIView, UKFirstRunDemoHosting {
     private static let identifierPrefix = "fst.first-run.demo.suggestions-global-filter"
     private let block = UIView()
+    private let card = UKFirstRunModalCard()
     private let rows: [(type: SuggestionCategoryType, row: UKToggleRow)]
     private var stage = FirstRunStage(size: .zero, isSplit: false, reduceMotion: false)
     private var rowHeights: [CGFloat] = []
@@ -31,8 +32,14 @@ final class UKFirstRunSuggestionTypesDemo: UIView, UKFirstRunDemoHosting {
         }
         super.init(frame: .zero)
         accessibilityIdentifier = Self.identifierPrefix
+        card.translatesAutoresizingMaskIntoConstraints = true
+        card.layoutMargins = UIEdgeInsets(
+            top: 0, left: UKGroupSectionView.formInset,
+            bottom: 0, right: UKGroupSectionView.formInset
+        )
+        addSubview(card)
         block.translatesAutoresizingMaskIntoConstraints = true
-        addSubview(block)
+        card.contentView.addSubview(block)
         rows.forEach { block.addSubview($0.row) }
     }
 
@@ -114,7 +121,9 @@ final class UKFirstRunSuggestionTypesDemo: UIView, UKFirstRunDemoHosting {
     }
 
     private func solveFit() {
-        let width = max(0, stage.size.width)
+        let width = max(
+            0, stage.size.width - card.layoutMargins.left - card.layoutMargins.right
+        )
         guard width > 0 else { return }
         rowHeights = rows.map {
             ceil($0.row.systemLayoutSizeFitting(
@@ -135,11 +144,16 @@ final class UKFirstRunSuggestionTypesDemo: UIView, UKFirstRunDemoHosting {
     }
 
     private func layoutRows() {
-        let width = max(0, bounds.width)
+        let outerWidth = max(0, bounds.width)
+        let width = max(
+            0, outerWidth - card.layoutMargins.left - card.layoutMargins.right
+        )
         let visibleHeights = rowHeights.prefix(visibleCount)
         let height = visibleHeights.reduce(0, +)
         let top = max(0, (bounds.height - height) / 2)
-        block.frame = CGRect(x: 0, y: top, width: width, height: height)
+        card.frame = CGRect(x: 0, y: top, width: outerWidth, height: height)
+        card.layoutIfNeeded()
+        block.frame = card.contentView.bounds
         var y: CGFloat = 0
         for (index, item) in rows.enumerated() {
             let visible = index < visibleCount

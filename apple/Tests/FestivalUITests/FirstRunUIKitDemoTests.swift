@@ -6,6 +6,78 @@ import Testing
 import UIKit
 @testable import FestivalUI
 
+private actor FirstRunLane3Transport: HTTPTransport {
+    private let catalogue: Data
+    private let shop: Data
+
+    init(catalogue: Data, shop: Data) {
+        self.catalogue = catalogue
+        self.shop = shop
+    }
+
+    func send(_ request: URLRequest) async throws -> HTTPResult {
+        guard let url = request.url,
+              request.httpMethod == "GET",
+              request.value(forHTTPHeaderField: "X-API-Key") == nil else {
+            throw FestivalAPIError.invalidResponse
+        }
+        switch url.path {
+        case "/api/publication":
+            return HTTPResult(status: 200, data: Data("""
+            {"contractVersion":1,"publicationId":73,"publishedScrapeId":42,
+             "readyForPinning":true,"pinningEnabled":true,"unreadySurfaces":[]}
+            """.utf8))
+        case "/api/songs":
+            guard request.value(forHTTPHeaderField: "X-FST-Publication-Id") == "73" else {
+                throw FestivalAPIError.invalidPublication
+            }
+            return HTTPResult(
+                status: 200, data: catalogue,
+                headers: ["X-FST-Publication-Id": "73"]
+            )
+        case "/api/shop":
+            guard request.value(forHTTPHeaderField: "X-FST-Publication-Id") == "73" else {
+                throw FestivalAPIError.invalidPublication
+            }
+            return HTTPResult(
+                status: 200, data: shop,
+                headers: ["X-FST-Publication-Id": "73"]
+            )
+        default:
+            throw FestivalAPIError.invalidResource
+        }
+    }
+}
+
+private func firstRunLane3FixtureBytes() throws -> (catalogue: Data, shop: Data) {
+    let root = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+    let catalogue = try Data(
+        contentsOf: root.appendingPathComponent("contracts/fixtures/songs-demo.json")
+    )
+    let shop = Data("""
+    {
+      "count": 1,
+      "lastUpdated": "2026-12-11T00:00:00Z",
+      "newSongs": [],
+      "songs": [{
+        "songId": "fixture-pulse",
+        "title": "Fixture Pulse",
+        "artist": "Synthetic Quartet",
+        "year": 2026,
+        "albumArt": "/__fixture__/art/pulse.png",
+        "shopUrl": "https://www.fortnite.com/item-shop/jam-tracks/fixture-pulse",
+        "leavingTomorrow": false,
+        "isNew": false
+      }]
+    }
+    """.utf8)
+    return (catalogue, shop)
+}
+
 @MainActor
 @Suite("UIKit first-run demos", .serialized)
 struct FirstRunUIKitDemoTests {
@@ -35,6 +107,16 @@ struct FirstRunUIKitDemoTests {
             starts.increment()
             throw FestivalAPIError.invalidResource
         })
+    }
+
+    private func fixtureSession() throws -> FestivalSession {
+        let bytes = try firstRunLane3FixtureBytes()
+        let client = try FestivalAPI(
+            transport: FirstRunLane3Transport(
+                catalogue: bytes.catalogue, shop: bytes.shop
+            )
+        )
+        return FestivalSession(factory: { client })
     }
 
     private func accessibilitySettings(
@@ -481,6 +563,98 @@ struct FirstRunUIKitDemoTests {
         #expect(demo.firstRunDemoMetrics.interactive)
     }
 
+    @Test("Lane 3 form demos host their controls inside modal cards")
+    func lane3FormsUseModalCards() throws {
+        let demos: [UIView] = [
+            UKFirstRunSortDemo(session: sessionWithoutReads(Starts())),
+            UKFirstRunSuggestionTypesDemo(),
+            UKFirstRunInstrumentFilterDemo(
+                lesson: .songs, instruments: [.lead, .bass]
+            ),
+        ]
+        for demo in demos {
+            demo.frame = CGRect(x: 0, y: 0, width: 360, height: 420)
+            (demo as? any UKFirstRunDemoHosting)?
+                .firstRunDemoAvailableSizeDidChange(
+                    .init(size: demo.bounds.size, isSplit: false, reduceMotion: true)
+                )
+            demo.layoutIfNeeded()
+            let card = try #require(
+                descendants(in: demo).compactMap { $0 as? UKFirstRunModalCard }.first
+            )
+            let content = card.contentView
+            #expect(content.bounds.width <= card.bounds.width - 39.5)
+            #expect(!content.subviews.isEmpty)
+        }
+    }
+
+    @Test("Seven instruments use the compact picker at SE 3 width and stop on first interaction")
+    func instrumentRotationUsesSECompactPickerAndStops() throws {
+        let demo = UKFirstRunInstrumentFilterDemo(
+            lesson: .songs, instruments: Instrument.allCases
+        )
+        demo.frame = CGRect(x: 0, y: 0, width: 375, height: 320)
+        demo.firstRunDemoAvailableSizeDidChange(
+            .init(size: demo.bounds.size, isSplit: false, reduceMotion: false)
+        )
+        demo.layoutIfNeeded()
+        let next = try #require(
+            try identified(
+                "fst.first-run.demo.songs-filter.instrument.next", in: demo
+            ) as? UIControl
+        )
+        #expect(descendants(in: demo).contains {
+            $0.accessibilityIdentifier
+                == "fst.first-run.demo.songs-filter.instrument.previous"
+        })
+        demo.firstRunDemoSetActive(true, animated: false)
+        next.sendActions(for: .touchUpInside)
+        #expect(demo.debugRotationStoppedByUser)
+    }
+
+    @Test("Live Shop data distinguishes redacted Gate 1 from simulated Gate 2 and bag truth")
+    func shopGateTruthAndBadge() async throws {
+        let restore = accessibilitySettings(reduceMotion: true)
+        defer { restore() }
+        let session = try fixtureSession()
+        _ = try await session.catalog()
+
+        let redacted = UKFirstRunSongsPreview(
+            session: session, kind: .shop(.new)
+        )
+        redacted.frame = CGRect(x: 0, y: 0, width: 360, height: 240)
+        redacted.firstRunDemoAvailableSizeDidChange(
+            .init(size: redacted.bounds.size, isSplit: false, reduceMotion: true)
+        )
+        redacted.firstRunDemoSetActive(true, animated: false)
+        redacted.layoutIfNeeded()
+        let caption = try identified(
+            "fst.first-run.demo.songs-new-in-shop.caption", in: redacted
+        )
+        #expect(caption.isHidden)
+        #expect(descendants(in: redacted).compactMap { $0 as? UKSongRowView }
+            .allSatisfy { $0.isHidden && !$0.debugShowsShopBadge })
+
+        _ = try await session.shop()
+        let live = UKFirstRunSongsPreview(
+            session: session, kind: .shop(.new)
+        )
+        live.frame = redacted.frame
+        live.firstRunDemoAvailableSizeDidChange(
+            .init(size: live.bounds.size, isSplit: false, reduceMotion: true)
+        )
+        live.firstRunDemoSetActive(true, animated: false)
+        live.layoutIfNeeded()
+        let liveCaption = try identified(
+            "fst.first-run.demo.songs-new-in-shop.caption", in: live
+        )
+        #expect(!liveCaption.isHidden)
+        let rows = descendants(in: live).compactMap { $0 as? UKSongRowView }
+            .filter { !$0.isHidden }
+        #expect(rows.contains { $0.debugShowsShopBadge })
+        #expect(rows.allSatisfy { !$0.debugShowsLeavingClock })
+    }
+
     @Test("Navigation lesson selects locally without opening a route")
     func navigationLessonIsInteractive() throws {
         let starts = Starts()
@@ -493,13 +667,17 @@ struct FirstRunUIKitDemoTests {
             .init(size: demo.bounds.size, isSplit: false, reduceMotion: true)
         )
         demo.layoutIfNeeded()
+        let tabBar = demo.debugTabBar
         let settings = try #require(
-            try identified(
-                "fst.first-run.demo.songs-navigation.settings", in: demo
-            ) as? UIControl
+            tabBar.items?.first {
+                $0.accessibilityIdentifier
+                    == "fst.first-run.demo.songs-navigation.settings"
+            }
         )
-        settings.sendActions(for: .touchUpInside)
-        #expect(settings.accessibilityTraits.contains(.selected))
+        #expect(tabBar.accessibilityElementsHidden)
+        demo.tabBar(tabBar, didSelect: settings)
+        #expect(demo.debugSelectedID == "settings")
+        #expect(demo.debugPlaybackStoppedByUser)
         #expect(demo.accessibilityValue == "bottom")
         #expect(demo.firstRunDemoMetrics.minimumWidth == 80)
         #expect(starts.value == 0)
@@ -522,8 +700,20 @@ struct FirstRunUIKitDemoTests {
     func navigationLessonRowsFitAccessibilityTitles() throws {
         let demo = UKFirstRunNavigationDemo(
             session: sessionWithoutReads(Starts()),
-            layout: { .standardPhone }
+            layout: {
+                DeviceLayout(
+                    pose: .folded,
+                    orientation: .portrait,
+                    widthClass: .compact,
+                    sectionChrome: .verticalBar(.trailing),
+                    contentArrangement: .stack,
+                    overlayInsets: .init(),
+                    foldFrame: nil
+                )
+            }
         )
+        demo.traitOverrides.preferredContentSizeCategory =
+            .accessibilityExtraExtraExtraLarge
         let host = UIViewController()
         host.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 956, height: 440))
@@ -837,7 +1027,7 @@ struct FirstRunUIKitDemoTests {
         navigation.layoutIfNeeded()
         let navigationEntrance = navigation.firstRunDemoEntranceItems.map(\.view)
         #expect(navigationEntrance.count == 1)
-        #expect(navigationEntrance.first is UKCardView)
+        #expect(navigationEntrance.first is UITabBar)
 
         let scores = try #require(UKFirstRunSongScoresPreview(slideID: "songinfo-top-scores"))
         scores.frame = CGRect(x: 0, y: 0, width: 360, height: 300)
@@ -922,6 +1112,30 @@ struct FirstRunShopUIKitDemoTests {
         })
     }
 
+    private func fixtureSession() throws -> FestivalSession {
+        let bytes = try firstRunLane3FixtureBytes()
+        let client = try FestivalAPI(
+            transport: FirstRunLane3Transport(
+                catalogue: bytes.catalogue, shop: bytes.shop
+            )
+        )
+        return FestivalSession(factory: { client })
+    }
+
+    private func accessibilitySettings(reduceMotion: Bool) -> () -> Void {
+        let defaults = UserDefaults.standard
+        let key = "fst.accessibility.reduceMotion"
+        let saved = defaults.object(forKey: key)
+        defaults.set(reduceMotion, forKey: key)
+        return {
+            if let saved {
+                defaults.set(saved, forKey: key)
+            } else {
+                defaults.removeObject(forKey: key)
+            }
+        }
+    }
+
     @Test("Shop row family mounts without reads and uses slide-specific metrics and cadence")
     func rowFamilyUsesShopContract() throws {
         let starts = Starts()
@@ -934,7 +1148,7 @@ struct FirstRunShopUIKitDemoTests {
         )
         newDemo.firstRunDemoSetActive(true, animated: false)
         newDemo.layoutIfNeeded()
-        #expect(newDemo.firstRunDemoMetrics.minimumHeight == 66)
+        #expect(newDemo.firstRunDemoMetrics.minimumHeight == 84)
         #expect(newDemo.firstRunDemoEntranceItems.first?.delay == 0)
         #expect(newDemo.firstRunDemoEntranceItems.dropFirst().first?.delay == 0.08)
         _ = try identified("fst.first-run.demo.shop-new-items.ring.0", in: newDemo)
@@ -985,6 +1199,106 @@ struct FirstRunShopUIKitDemoTests {
         }
         #expect(demo.accessibilityElementsHidden)
         #expect(starts.value == 0)
+    }
+
+    @Test("P30 warm reveal fires once and omits tile stagger under Reduce Motion")
+    func overviewWarmRevealFiresOnceWithoutMotion() async throws {
+        let restore = accessibilitySettings(reduceMotion: true)
+        defer { restore() }
+        let session = try fixtureSession()
+        _ = try await session.catalog()
+        let demo = UKFirstRunSongListPreview(
+            session: session, kind: .itemShopOverview
+        )
+        demo.frame = CGRect(x: 0, y: 0, width: 360, height: 285)
+        demo.firstRunDemoAvailableSizeDidChange(
+            .init(size: demo.bounds.size, isSplit: false, reduceMotion: true)
+        )
+        demo.firstRunDemoSetActive(true, animated: false)
+        demo.layoutIfNeeded()
+        demo.firstRunDemoSetActive(false, animated: false)
+        demo.firstRunDemoSetActive(true, animated: false)
+        demo.layoutIfNeeded()
+        #expect(demo.debugRevealCount == 1)
+        #expect(demo.debugGate.showsContent)
+        let tiles = descendants(in: demo).filter {
+            $0.accessibilityIdentifier?.hasPrefix(
+                "fst.first-run.demo.shop-overview.tile."
+            ) == true && !$0.isHidden
+        }
+        #expect(tiles.allSatisfy { $0.layer.animationKeys()?.isEmpty != false })
+        #expect(tiles.allSatisfy { $0.alpha == 1 && $0.transform == .identity })
+    }
+
+    @Test("P30 cold gate reveals once when the catalogue commits")
+    func overviewColdRevealFiresFromGate() async throws {
+        let restore = accessibilitySettings(reduceMotion: true)
+        defer { restore() }
+        let session = try fixtureSession()
+        let demo = UKFirstRunSongListPreview(
+            session: session, kind: .itemShopOverview
+        )
+        demo.frame = CGRect(x: 0, y: 0, width: 360, height: 285)
+        demo.firstRunDemoAvailableSizeDidChange(
+            .init(size: demo.bounds.size, isSplit: false, reduceMotion: true)
+        )
+        demo.firstRunDemoSetActive(true, animated: false)
+        #expect(demo.debugRevealCount == 0)
+        _ = try await session.catalog()
+        for _ in 0..<20 where demo.debugRevealCount == 0 {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        #expect(demo.debugRevealCount == 1)
+    }
+
+    @Test("Player History score list reveals immediately without a modal card")
+    func playerHistoryListIsNotWrappedAsAForm() throws {
+        let demo = UKFirstRunScoreListDemo(
+            entries: FirstRunDemoPool.scoreHistoryDemo(
+                now: FirstRunDemoPool.scoreHistoryDemoAnchor(), calendar: .current
+            )
+        )
+        demo.frame = CGRect(x: 0, y: 0, width: 360, height: 260)
+        demo.firstRunDemoAvailableSizeDidChange(
+            .init(size: demo.bounds.size, isSplit: false, reduceMotion: true)
+        )
+        demo.firstRunDemoSetActive(true, animated: false)
+        demo.layoutIfNeeded()
+        #expect(descendants(in: demo).compactMap {
+            $0 as? UKFirstRunModalCard
+        }.isEmpty)
+        #expect(!demo.firstRunDemoEntranceItems.isEmpty)
+        #expect(demo.usesOpacityOnlyEntrance || demo.entranceItems.allSatisfy {
+            !$0.isHidden
+        })
+    }
+
+    @Test("Songs artwork survives a paused horizontal swipe and clears only on unmount")
+    func songsArtworkSurvivesSwipe() async throws {
+        let session = try fixtureSession()
+        _ = try await session.catalog()
+        let demo = UKFirstRunSongsPreview(
+            session: session, kind: .songList
+        )
+        let host = UIViewController()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 393, height: 420))
+        window.rootViewController = host
+        host.view.addSubview(demo)
+        demo.frame = host.view.bounds
+        window.makeKeyAndVisible()
+        demo.firstRunDemoAvailableSizeDidChange(
+            .init(size: demo.bounds.size, isSplit: false, reduceMotion: true)
+        )
+        demo.firstRunDemoSetActive(true, animated: false)
+        demo.layoutIfNeeded()
+        #expect(demo.debugAllowsArtwork)
+        demo.firstRunDemoPausePlayback(true)
+        demo.firstRunDemoSetActive(false, animated: false)
+        demo.layoutIfNeeded()
+        #expect(demo.debugAllowsArtwork)
+        demo.removeFromSuperview()
+        #expect(!demo.debugAllowsArtwork)
+        window.isHidden = true
     }
 
     @Test("Artwork tile's production default remains unchanged by the guide resize seam")

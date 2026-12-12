@@ -6,7 +6,8 @@ import UIKit
 
 /// Interactive Navigation lesson following the UIKit shell's current tabs, rail or flyout.
 @MainActor
-final class UKFirstRunNavigationDemo: UIView, UKFirstRunDemoHosting {
+final class UKFirstRunNavigationDemo:
+    UIView, UKFirstRunDemoHosting, UITabBarDelegate, UIGestureRecognizerDelegate {
     enum Variant: String, CaseIterable {
         case bottom, rail, flyout
     }
@@ -103,11 +104,20 @@ final class UKFirstRunNavigationDemo: UIView, UKFirstRunDemoHosting {
         ///   - width: The row width.
         ///   - minimum: The row's resting height.
         /// - Returns: The taller of `minimum` and the wrapped title plus its vertical padding.
-        func labelledRowHeight(width: CGFloat, minimum: CGFloat) -> CGFloat {
+        func labelledRowHeight(
+            width: CGFloat, minimum: CGFloat, traits: UITraitCollection
+        ) -> CGFloat {
             let labelWidth = max(1, width - 12 - 26 - 14 - 12)
-            let height = label.sizeThatFits(
-                CGSize(width: labelWidth, height: .greatestFiniteMagnitude)
-            ).height
+            var height: CGFloat = 0
+            traits.performAsCurrent {
+                label.font = UKFont.font(
+                    .caption2,
+                    weight: accessibilityTraits.contains(.selected) ? .bold : .regular
+                )
+                height = label.sizeThatFits(
+                    CGSize(width: labelWidth, height: .greatestFiniteMagnitude)
+                ).height
+            }
             return max(minimum, ceil(height) + 16)
         }
 
@@ -136,7 +146,8 @@ final class UKFirstRunNavigationDemo: UIView, UKFirstRunDemoHosting {
     private let session: FestivalSession
     private let layout: () -> DeviceLayout
     private let sessionObservation = UKObservationBag()
-    private let card = UKCardView(cornerRadius: 12)
+    private let glass = UKGlassView(.control, capsule: false, interactive: true)
+    private let tabBar = UITabBar()
     private let figure = UIView()
     private let scroll = UKScrollView()
     private var variant = Variant.bottom
@@ -144,6 +155,16 @@ final class UKFirstRunNavigationDemo: UIView, UKFirstRunDemoHosting {
     private var selectedID = "songs"
     private var buttons: [String: UIControl] = [:]
     private var stage = FirstRunStage(size: .zero, isSplit: false, reduceMotion: false)
+    private var isActive = false
+    private var playbackPaused = false
+    private var playbackStoppedByUser = false
+    private var playbackTask: Task<Void, Never>?
+    private var playbackDeadline = FirstRunDemoPausableDeadline(
+        interval: FirstRunDemoTiming.barSelectInterval
+    )
+    private var playbackRunStarted: ContinuousClock.Instant?
+    private var accessibilityObserver: UKAccessibilityObserver?
+    nonisolated(unsafe) private var sceneObservers: [NSObjectProtocol] = []
 
     /// Creates a local-only shell navigation specimen.
     init(session: FestivalSession, layout: @escaping () -> DeviceLayout) {
@@ -153,20 +174,57 @@ final class UKFirstRunNavigationDemo: UIView, UKFirstRunDemoHosting {
         accessibilityIdentifier = "fst.first-run.demo.songs-navigation"
         scroll.alwaysBounceVertical = false
         figure.accessibilityContainerType = .semanticGroup
-        card.contentView.addSubview(figure)
-        addSubview(card)
+        glass.translatesAutoresizingMaskIntoConstraints = true
+        glass.isHidden = true
+        addSubview(glass)
         addSubview(scroll)
-        scroll.addSubview(figure)
+        tabBar.delegate = self
+        tabBar.tintColor = BrandUIColors.accentBlue
+        tabBar.accessibilityIdentifier = "fst.first-run.demo.songs-navigation.tab-bar"
+        tabBar.accessibilityElementsHidden = true
+        let tabTap = UITapGestureRecognizer(
+            target: self, action: #selector(tabBarWasTapped)
+        )
+        tabTap.cancelsTouchesInView = false
+        tabTap.delegate = self
+        tabBar.addGestureRecognizer(tabTap)
         refreshItems()
         sessionObservation.observe { [weak self] in
             _ = session.selectedPlayer
             _ = session.selectedBand
             self?.refreshItems()
         }
+        registerForTraitChanges([
+            UITraitPreferredContentSizeCategory.self,
+            UITraitLegibilityWeight.self,
+        ]) { (self: UKFirstRunNavigationDemo, _) in
+            self.rebuild()
+            self.setNeedsLayout()
+        }
+        accessibilityObserver = UKAccessibilityObserver { [weak self] in
+            self?.refreshPlayback()
+        }
+        let center = NotificationCenter.default
+        sceneObservers = [UIScene.didActivateNotification, UIScene.willDeactivateNotification].map { name in
+            center.addObserver(forName: name, object: nil, queue: .main) { [weak self] notification in
+                guard let scene = notification.object as? UIScene else { return }
+                MainActor.assumeIsolated {
+                    guard self?.window?.windowScene === scene else { return }
+                    self?.refreshPlayback(
+                        sceneActive: name == UIScene.didActivateNotification
+                    )
+                }
+            }
+        }
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    deinit {
+        playbackTask?.cancel()
+        sceneObservers.forEach { NotificationCenter.default.removeObserver($0) }
+    }
 
     static func firstRunDemoMetrics(for traits: UITraitCollection) -> FirstRunDemoMetrics {
         FirstRunDemoMetrics(
@@ -188,7 +246,17 @@ final class UKFirstRunNavigationDemo: UIView, UKFirstRunDemoHosting {
     }
 
     var firstRunDemoEntranceItems: [(view: UIView, delay: TimeInterval)] {
-        [(card.isHidden ? figure : card, 0.3)]
+        [(variant == .bottom ? tabBar : glass, 0.3)]
+    }
+
+    func firstRunDemoSetActive(_ active: Bool, animated: Bool) {
+        isActive = active
+        refreshPlayback()
+    }
+
+    func firstRunDemoPausePlayback(_ paused: Bool) {
+        playbackPaused = paused
+        refreshPlayback()
     }
 
     /// Resolves the chrome-specific Navigation narration while retaining the catalogue seam.
@@ -227,6 +295,12 @@ final class UKFirstRunNavigationDemo: UIView, UKFirstRunDemoHosting {
         variant = variant(for: layout())
         rebuildIfNeeded()
         layoutFigure()
+        refreshPlayback()
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        refreshPlayback()
     }
 
     private var profileKind: FestivalProfileKind {
@@ -274,15 +348,29 @@ final class UKFirstRunNavigationDemo: UIView, UKFirstRunDemoHosting {
 
     private func rebuildIfNeeded() {
         if items != resolvedItems() { refreshItems() }
-        if let host = figure.superview {
-            host.setNeedsLayout()
-        }
     }
 
     private func rebuild() {
         figure.subviews.forEach { $0.removeFromSuperview() }
         buttons = [:]
-        let ax = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+        glass.isCapsule = variant == .rail
+        glass.isHidden = variant == .bottom
+        tabBar.isHidden = variant != .bottom
+        if variant == .bottom {
+            tabBar.items = items.enumerated().map { index, item in
+                let barItem = UITabBarItem(
+                    title: item.title, image: UIImage(systemName: item.symbol), tag: index
+                )
+                barItem.accessibilityIdentifier =
+                    "fst.first-run.demo.songs-navigation.\(item.id)"
+                return barItem
+            }
+            figure.addSubview(tabBar)
+            updateSelection(animatedControl: nil)
+            return
+        }
+        let labelledRows = traitCollection.preferredContentSizeCategory
+            .isAccessibilityCategory || variant == .rail || variant == .flyout
         for item in items {
             let control: UIControl
             if variant == .flyout {
@@ -297,10 +385,12 @@ final class UKFirstRunNavigationDemo: UIView, UKFirstRunDemoHosting {
                 )
                 control = row
             } else {
-                control = ItemButton(item: item, labelledRow: ax)
+                control = ItemButton(item: item, labelledRow: labelledRows)
             }
             control.addAction(UIAction { [weak self, weak control] _ in
-                guard let self, let control, self.selectedID != item.id else { return }
+                guard let self, let control else { return }
+                self.stopPlaybackForUserInteraction()
+                guard self.selectedID != item.id else { return }
                 self.selectedID = item.id
                 self.updateSelection(animatedControl: control)
             }, for: .touchUpInside)
@@ -313,6 +403,12 @@ final class UKFirstRunNavigationDemo: UIView, UKFirstRunDemoHosting {
     }
 
     private func updateSelection(animatedControl: UIControl?) {
+        if variant == .bottom {
+            tabBar.selectedItem = tabBar.items?.first {
+                $0.tag == items.firstIndex(where: { $0.id == selectedID })
+            }
+            return
+        }
         for (id, control) in buttons {
             let selected = id == selectedID
             control.isSelected = selected
@@ -329,7 +425,7 @@ final class UKFirstRunNavigationDemo: UIView, UKFirstRunDemoHosting {
     private func layoutFigure() {
         guard stage.size.width > 0, !items.isEmpty else { return }
         let ax = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
-        let labelled = ax || variant == .flyout
+        let labelled = ax || variant == .rail || variant == .flyout
         let width: CGFloat
         let rowHeight: CGFloat
         let stackHeight: CGFloat
@@ -357,7 +453,7 @@ final class UKFirstRunNavigationDemo: UIView, UKFirstRunDemoHosting {
             gap = 2
         case .bottom, .rail:
             width = min(stage.size.width, 260)
-            rowHeight = 48
+            rowHeight = ax ? 114 : 48
             stackHeight = rowHeight * CGFloat(items.count) + 2 * CGFloat(max(0, items.count - 1))
             gap = 2
         }
@@ -366,7 +462,9 @@ final class UKFirstRunNavigationDemo: UIView, UKFirstRunDemoHosting {
         let rowHeights = items.map { item -> CGFloat in
             guard labelled, let control = buttons[item.id] else { return rowHeight }
             if let button = control as? ItemButton {
-                return button.labelledRowHeight(width: figureWidth, minimum: rowHeight)
+                return button.labelledRowHeight(
+                    width: figureWidth, minimum: rowHeight, traits: traitCollection
+                )
             }
             return max(rowHeight, UKSelfSizing.fittingHeight(of: control, width: figureWidth))
         }
@@ -374,44 +472,155 @@ final class UKFirstRunNavigationDemo: UIView, UKFirstRunDemoHosting {
             ? rowHeights.reduce(0, +) + gap * CGFloat(max(0, items.count - 1))
             : stackHeight
         let y = max(0, (bounds.height - min(figureHeight, bounds.height)) / 2)
-        card.isHidden = variant == .flyout
         scroll.isHidden = figureHeight <= bounds.height
         let x = (bounds.width - figureWidth) / 2
         figure.removeFromSuperview()
+        tabBar.removeFromSuperview()
+        glass.removeFromSuperview()
         if figureHeight > bounds.height {
-            scroll.addSubview(figure)
             scroll.frame = CGRect(x: x, y: 0, width: figureWidth, height: bounds.height)
             scroll.contentSize = CGSize(width: figureWidth, height: figureHeight)
-        } else {
-            addSubview(figure)
-            scroll.frame = bounds
-        }
-        figure.frame = CGRect(
-            x: figureHeight > bounds.height ? 0 : (card.isHidden ? x : 0),
-            y: figureHeight > bounds.height ? 0 : y,
-            width: figureWidth,
-            height: figureHeight
-        )
-        if !card.isHidden {
-            card.frame = CGRect(x: x, y: figure.frame.minY, width: figureWidth, height: figureHeight)
-            card.contentView.addSubview(figure)
-            figure.frame = card.contentView.bounds
-        }
-        if horizontal {
-            let itemWidth = figureWidth / CGFloat(items.count)
-            items.enumerated().forEach { index, item in
-                buttons[item.id]?.frame = CGRect(
-                    x: CGFloat(index) * itemWidth, y: 0,
-                    width: itemWidth, height: rowHeight
+            if variant == .bottom {
+                scroll.addSubview(tabBar)
+                tabBar.frame = CGRect(
+                    x: 0, y: y, width: figureWidth, height: figureHeight
                 )
+            } else {
+                scroll.addSubview(glass)
+                glass.frame = CGRect(
+                    x: 0, y: 0, width: figureWidth, height: figureHeight
+                )
+                glass.contentView.addSubview(figure)
             }
         } else {
-            var y: CGFloat = variant == .rail && !labelled ? 4 : 0
-            for (item, height) in zip(items, rowHeights) {
-                buttons[item.id]?.frame = CGRect(x: 0, y: y, width: figureWidth, height: height)
-                y += height + gap
+            scroll.frame = bounds
+            if variant == .bottom {
+                addSubview(tabBar)
+            } else {
+                addSubview(glass)
+                glass.contentView.addSubview(figure)
+            }
+        }
+        if variant == .bottom {
+            tabBar.frame = CGRect(
+                x: figureHeight > bounds.height ? 0 : x,
+                y: figureHeight > bounds.height ? 0 : y,
+                width: figureWidth,
+                height: figureHeight
+            )
+        } else {
+            if figureHeight <= bounds.height {
+                glass.frame = CGRect(
+                    x: x, y: y, width: figureWidth, height: figureHeight
+                )
+            }
+            glass.layoutIfNeeded()
+            figure.frame = glass.contentView.bounds
+        }
+        if horizontal { return }
+        var rowY: CGFloat = variant == .rail && !labelled ? 4 : 0
+        for (item, height) in zip(items, rowHeights) {
+            buttons[item.id]?.frame = CGRect(
+                x: 0, y: rowY, width: figureWidth, height: height
+            )
+            rowY += height + gap
+        }
+    }
+
+    func tabBar(_ tabBar: UITabBar, didSelect item: UITabBarItem) {
+        guard tabBar === self.tabBar, items.indices.contains(item.tag) else { return }
+        stopPlaybackForUserInteraction()
+        selectedID = items[item.tag].id
+        updateSelection(animatedControl: nil)
+    }
+
+    private func refreshPlayback(sceneActive: Bool? = nil) {
+        let foreground = sceneActive ?? (
+            window?.windowScene?.activationState == .foregroundActive
+                || (window != nil && window?.windowScene == nil)
+        )
+        let canRun = isActive
+            && !playbackPaused
+            && !playbackStoppedByUser
+            && !(stage.reduceMotion || UKAccessibility.reduceMotion)
+            && !UIAccessibility.isVoiceOverRunning
+            && !UIAccessibility.isSwitchControlRunning
+            && !DebugAnimationOverride.stillBackground
+            && !UKAccessibility.cardIsOpaque
+            && foreground
+            && items.count > 1
+        if canRun {
+            startPlaybackIfNeeded()
+        } else {
+            pausePlayback()
+        }
+    }
+
+    private func startPlaybackIfNeeded() {
+        guard playbackTask == nil else { return }
+        let started = ContinuousClock.now
+        playbackRunStarted = started
+        let remaining = playbackDeadline.remaining
+        playbackTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            var target = started.advanced(by: remaining)
+            while !Task.isCancelled {
+                do {
+                    try await Task.sleep(
+                        until: target, tolerance: .milliseconds(8), clock: .continuous
+                    )
+                } catch {
+                    return
+                }
+                guard !Task.isCancelled else { return }
+                self.playbackRunStarted = target
+                self.playbackDeadline.rearm()
+                target = target.advanced(by: FirstRunDemoTiming.barSelectInterval)
+                guard let current = self.items.firstIndex(where: {
+                    $0.id == self.selectedID
+                }) else { continue }
+                self.selectedID = self.items[(current + 1) % self.items.count].id
+                UIView.animate(
+                    withDuration: 0.3, delay: 0,
+                    usingSpringWithDamping: 0.82, initialSpringVelocity: 0.4,
+                    options: [.allowUserInteraction, .beginFromCurrentState]
+                ) {
+                    self.updateSelection(animatedControl: nil)
+                }
             }
         }
     }
+
+    private func pausePlayback() {
+        if let started = playbackRunStarted {
+            playbackDeadline.pause(after: ContinuousClock.now - started)
+        }
+        playbackTask?.cancel()
+        playbackTask = nil
+        playbackRunStarted = nil
+    }
+
+    private func stopPlaybackForUserInteraction() {
+        playbackStoppedByUser = true
+        pausePlayback()
+    }
+
+    @objc private func tabBarWasTapped() {
+        stopPlaybackForUserInteraction()
+    }
+
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+    ) -> Bool {
+        true
+    }
+
+    #if DEBUG
+    var debugSelectedID: String { selectedID }
+    var debugPlaybackStoppedByUser: Bool { playbackStoppedByUser }
+    var debugTabBar: UITabBar { tabBar }
+    var debugGlass: UKGlassView { glass }
+    #endif
 }
 #endif

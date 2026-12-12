@@ -55,7 +55,8 @@ final class UKFirstRunSongsPreview: UIView, UKFirstRunDemoHosting {
 
         var reservesCaption: Bool {
             switch self {
-            case .shop(.new), .shop(.leaving), .itemShopRows(.leavingTomorrow): true
+            case .shop(.new), .shop(.leaving),
+                .itemShopRows(.new), .itemShopRows(.leavingTomorrow): true
             default: false
             }
         }
@@ -120,6 +121,7 @@ final class UKFirstRunSongsPreview: UIView, UKFirstRunDemoHosting {
     private let sessionObservation = UKObservationBag()
     private let networkObservation = UKObservationBag()
     private let suggestions: UKFirstRunSuggestionsPreview?
+    private var gate: UKReloadGate!
     private let caption = UILabel()
     private let statusCard = UKCardView(cornerRadius: 12)
     private let statusLabel = UKLabel("", style: .headline, weight: .semibold, lines: 0)
@@ -131,15 +133,18 @@ final class UKFirstRunSongsPreview: UIView, UKFirstRunDemoHosting {
     private var rotation: FirstRunRowRotation<Song>?
     private var rotationTask: Task<Void, Never>?
     private var shopSamples: [FirstRunDemoSongs.ShopSample] = []
+    private var isSimulated = false
     private var dataState = DataState.redacted
     private var pulseEpoch: CFTimeInterval?
     private var metadataRecordIndex = 0
     private var isActive = false
+    private var playbackPaused = false
     private var mayLoadArtwork = false
     private var sourceSignature = ""
     private var suggestionSongs: [Song]?
     private var activationSeed: UInt64
     private var measuredBodyHeight: CGFloat?
+    private var hasRevealed = false
 
     /// Creates a stage-aware Songs guide demo.
     init(session: FestivalSession, kind: Kind) {
@@ -148,17 +153,29 @@ final class UKFirstRunSongsPreview: UIView, UKFirstRunDemoHosting {
         Self.activationCounter &+= 1
         activationSeed = Self.activationCounter &* 0x9E37_79B9_7F4A_7C15
         if case let .suggestions(mode) = kind {
-            suggestions = UKFirstRunSuggestionsPreview(session: session, mode: mode)
+            suggestions = UKFirstRunSuggestionsPreview(
+                session: session, mode: mode, usesOwnReloadGate: false
+            )
         } else {
             suggestions = nil
         }
         super.init(frame: .zero)
+        gate = UKReloadGate(
+            key: Self.gateKey(kind: kind, session: session),
+            isLoading: session.firstRunSongPool.isEmpty,
+            spinnerLabel: "Loading guide preview",
+            spinnerIdentifier: "fst.first-run.demo.\(kind.slideID).spinner"
+        )
+        gate.onReveal = { [weak self] in self?.revealContent() }
+        gate.translatesAutoresizingMaskIntoConstraints = true
+        gate.accessibilityIdentifier = "fst.first-run.demo.\(kind.slideID).gate"
+        addSubview(gate)
         clipsToBounds = true
         isUserInteractionEnabled = false
         accessibilityElementsHidden = true
         accessibilityIdentifier = "fst.first-run.demo.\(kind.slideID).canvas"
         if let suggestions {
-            ukPin(suggestions)
+            gate.contentView.ukPin(suggestions)
         }
         caption.text = "Some demo data may be simulated."
         caption.font = UKFont.font(.caption2, italic: true)
@@ -168,11 +185,11 @@ final class UKFirstRunSongsPreview: UIView, UKFirstRunDemoHosting {
         caption.accessibilityIdentifier = "fst.first-run.demo.\(kind.slideID).caption"
         caption.isAccessibilityElement = false
         caption.isHidden = true
-        addSubview(caption)
+        gate.contentView.addSubview(caption)
         statusCard.contentView.addSubview(statusLabel)
         statusCard.isHidden = true
         statusCard.accessibilityIdentifier = "fst.first-run.demo.\(kind.slideID).status"
-        addSubview(statusCard)
+        gate.contentView.addSubview(statusCard)
         statusLabel.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
             statusLabel.leadingAnchor.constraint(equalTo: statusCard.contentView.leadingAnchor, constant: UKSongRowView.padH),
@@ -265,10 +282,16 @@ final class UKFirstRunSongsPreview: UIView, UKFirstRunDemoHosting {
         if !active {
             rotationTask?.cancel()
             rotationTask = nil
-            pulseEpoch = nil
             settleSlots()
         }
         suggestions?.firstRunDemoSetActive(active, animated: animated)
+        refreshPlayback()
+        if active, !isLoading { revealContent() }
+    }
+
+    func firstRunDemoPausePlayback(_ paused: Bool) {
+        playbackPaused = paused
+        suggestions?.firstRunDemoPausePlayback(paused)
         refreshPlayback()
     }
 
@@ -290,7 +313,7 @@ final class UKFirstRunSongsPreview: UIView, UKFirstRunDemoHosting {
         if dataState == .preference, kind.isHighlightLesson {
             return statusLabel.text
         }
-        return dataState == .live && kind.reservesCaption
+        return dataState == .live && isSimulated && kind.reservesCaption
             ? caption.text : nil
     }
 
@@ -313,12 +336,14 @@ final class UKFirstRunSongsPreview: UIView, UKFirstRunDemoHosting {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        gate.frame = bounds
         layoutRows()
     }
 
     // MARK: Data
 
     private func rebindData() {
+        defer { updateGate() }
         if case .suggestions = kind {
             let picked = session.firstRunDemoSongs(
                 count: kind.visibleCount, prefersShop: false
@@ -347,17 +372,20 @@ final class UKFirstRunSongsPreview: UIView, UKFirstRunDemoHosting {
         }
 
         if kind.isSongShopLesson {
-            if let samples = liveShopSamples() {
+            if let set = liveShopSamples() {
                 let wasLive = dataState == .live
-                shopSamples = samples
+                shopSamples = set.samples
+                isSimulated = set.isSimulated
                 dataState = .live
-                let signature = samples.map { "\($0.song.songId):\($0.phase)" }.joined(separator: "|")
+                let signature = set.samples.map {
+                    "\($0.song.songId):\($0.phase)"
+                }.joined(separator: "|") + ":\(set.isSimulated)"
                 if signature != sourceSignature {
                     pulseEpoch = CACurrentMediaTime()
                     sourceSignature = signature
                 }
                 refit()
-                if !wasLive, isActive, kind.reservesCaption,
+                if !wasLive, isActive, isSimulated, kind.reservesCaption,
                    !UKAccessibility.reduceMotion, !DebugAnimationOverride.stillBackground {
                     caption.alpha = 0
                     UIViewPropertyAnimator(
@@ -371,6 +399,7 @@ final class UKFirstRunSongsPreview: UIView, UKFirstRunDemoHosting {
                 return
             } else {
                 shopSamples = []
+                isSimulated = false
                 dataState = .redacted
                 sourceSignature = "redacted-\(session.publicationRevision)"
                 pulseEpoch = nil
@@ -398,7 +427,7 @@ final class UKFirstRunSongsPreview: UIView, UKFirstRunDemoHosting {
         refit()
     }
 
-    private func liveShopSamples() -> [FirstRunDemoSongs.ShopSample]? {
+    private func liveShopSamples() -> FirstRunDemoSongs.ShopSampleSet? {
         guard let shop = session.currentShop,
               session.shopError == nil,
               !shop.isStale,
@@ -413,7 +442,9 @@ final class UKFirstRunSongsPreview: UIView, UKFirstRunDemoHosting {
         case .shop(.highlights), .itemShopRows(nil):
             return FirstRunDemoSongs.shopHighlightSamples(
                 from: catalog, offers: session.shopOffersById
-            )
+            ).map {
+                FirstRunDemoSongs.ShopSampleSet(samples: $0, isSimulated: false)
+            }
         case .shop(.new), .itemShopRows(.new):
             return FirstRunDemoSongs.newInShopSamples(
                 from: catalog, offers: session.shopOffersById
@@ -435,6 +466,7 @@ final class UKFirstRunSongsPreview: UIView, UKFirstRunDemoHosting {
         }
         statusCard.isHidden = !kind.isHighlightLesson
         caption.isHidden = true
+        isSimulated = false
     }
 
     // MARK: Fit
@@ -480,7 +512,9 @@ final class UKFirstRunSongsPreview: UIView, UKFirstRunDemoHosting {
             if oldCount != fittedCount { armRotation() }
         }
         ensureSlots(fittedCount)
-        caption.isHidden = dataState != .live || !kind.reservesCaption
+        caption.isHidden = dataState != .live
+            || !isSimulated
+            || !kind.reservesCaption
         if dataState == .live, pulseEpoch == nil { pulseEpoch = CACurrentMediaTime() }
         setNeedsLayout()
         configureVisibleSlots()
@@ -515,7 +549,7 @@ final class UKFirstRunSongsPreview: UIView, UKFirstRunDemoHosting {
     private func ensureSlots(_ count: Int) {
         while slots.count < count {
             let slot = Slot(index: slots.count, slideID: kind.slideID)
-            addSubview(slot.card)
+            gate.contentView.addSubview(slot.card)
             slots.append(slot)
         }
         slots.enumerated().forEach { index, slot in
@@ -638,7 +672,27 @@ final class UKFirstRunSongsPreview: UIView, UKFirstRunDemoHosting {
                 fields: meta.fields(currentSeason: session.catalogCurrentSeason)
             )
         case .songList, .suggestions, .shop, .itemShopRows:
-            return .plainSong
+            guard dataState == .live, kind.isSongShopLesson,
+                  let sample = shopSamples.first(where: {
+                      $0.song.songId == song.songId
+                  }),
+                  let offer = session.shopOffersById[song.songId] else {
+                if dataState == .live, kind.isSongShopLesson,
+                   shopSamples.contains(where: { $0.song.songId == song.songId }) {
+                    return .shopBadge(inShop: false, highlight: nil)
+                }
+                return .plainSong
+            }
+            let highlight: ShopHighlight?
+            if offer.leavingTomorrow,
+               sample.phase.highlight == .leavingTomorrow {
+                highlight = .leavingTomorrow
+            } else if offer.isNew, sample.phase.highlight == .new {
+                highlight = .new
+            } else {
+                highlight = nil
+            }
+            return .shopBadge(inShop: true, highlight: highlight)
         }
     }
 
@@ -698,11 +752,14 @@ final class UKFirstRunSongsPreview: UIView, UKFirstRunDemoHosting {
     private func refreshPlayback(sceneActive: Bool? = nil) {
         caption.textColor = UKAccessibility.cardIsOpaque
             ? BrandUIColors.textSecondary : BrandUIColors.textMuted
-        let visible = isActive
-            && (sceneActive
-                ?? (window?.windowScene?.activationState == .foregroundActive))
+        let sceneIsActive = sceneActive ?? (
+            window?.windowScene?.activationState == .foregroundActive
+                || (window != nil && window?.windowScene == nil)
+        )
+        let visible = isActive && !playbackPaused && sceneIsActive
         let constrained = ArtworkNetworkStatus.shared.isConstrained
-        let nextArtwork = visible && !constrained && !UKAccessibility.cardIsOpaque
+        let nextArtwork = window != nil && sceneIsActive
+            && !constrained && !UKAccessibility.cardIsOpaque
         if mayLoadArtwork != nextArtwork {
             mayLoadArtwork = nextArtwork
             configureVisibleSlots()
@@ -721,7 +778,7 @@ final class UKFirstRunSongsPreview: UIView, UKFirstRunDemoHosting {
                 || UKAccessibility.cardIsOpaque
         )
         let runs = FirstRunDemoTickerPolicy.runs(
-            active: nextArtwork,
+            active: visible,
             enabled: kind.rotates && rotation?.canRotate == true,
             constrained: constrained,
             reduceMotion: UKAccessibility.reduceMotion,
@@ -740,7 +797,8 @@ final class UKFirstRunSongsPreview: UIView, UKFirstRunDemoHosting {
         rotationTask?.cancel()
         rotationTask = nil
         guard kind.rotates, rotation?.canRotate == true, mayLoadArtwork,
-              isActive, window?.windowScene?.activationState == .foregroundActive,
+              isActive, !playbackPaused,
+              window?.windowScene?.activationState == .foregroundActive,
               !UKAccessibility.reduceMotion, !DebugAnimationOverride.stillBackground
         else { return }
         rotationTask = Task { [weak self] in
@@ -802,5 +860,35 @@ final class UKFirstRunSongsPreview: UIView, UKFirstRunDemoHosting {
             slot.card.transform = .identity
         }
     }
+
+    private var isLoading: Bool {
+        session.firstRunSongPool.isEmpty
+    }
+
+    private func updateGate() {
+        let key = Self.gateKey(kind: kind, session: session)
+        gate.update(key: key, isLoading: isLoading)
+    }
+
+    private static func gateKey(
+        kind: Kind, session: FestivalSession
+    ) -> String {
+        let shop = session.currentShop
+        return "\(kind.slideID):\(session.publicationRevision):"
+            + "\(session.firstRunSongPool.count):\(shop?.shop.songs.count ?? -1):"
+            + "\(session.shopError == nil)"
+    }
+
+    private func revealContent() {
+        guard !hasRevealed else { return }
+        hasRevealed = true
+        settleSlots()
+    }
+
+    #if DEBUG
+    var debugRevealCount: Int { hasRevealed ? 1 : 0 }
+    var debugAllowsArtwork: Bool { mayLoadArtwork }
+    var debugGate: UKReloadGate { gate }
+    #endif
 }
 #endif

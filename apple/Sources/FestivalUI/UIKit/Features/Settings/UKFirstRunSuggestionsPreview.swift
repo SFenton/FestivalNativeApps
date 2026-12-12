@@ -51,6 +51,8 @@ final class UKFirstRunSuggestionsPreview: UIView, UKFirstRunDemoHosting {
 
     private let session: FestivalSession
     private let mode: Mode
+    private var gate: UKReloadGate?
+    private var contentRoot: UIView?
     private let clip = UIView()
     private let track = UIStackView()
     private let displayTarget = UKFirstRunSuggestionsDisplayTarget()
@@ -61,6 +63,7 @@ final class UKFirstRunSuggestionsPreview: UIView, UKFirstRunDemoHosting {
     private var categoryRowCount = 0
     private var poolSignature = ""
     private var isActive = false
+    private var playbackPaused = false
     private var mayLoadArtwork = false
     private var rotationTask: Task<Void, Never>?
     private var swapGeneration = 0
@@ -77,17 +80,34 @@ final class UKFirstRunSuggestionsPreview: UIView, UKFirstRunDemoHosting {
     private var holdsScrollAtTop = false
     private var heldAtTop = false
     private var measuredBodyHeight: CGFloat?
+    private var hasRevealed = false
 
     /// Creates a measured Suggestions demo over the session-published song pool.
     ///
     /// - Parameters:
     ///   - session: Shared session; the demo only reads its already-published pool.
     ///   - mode: One rotating card or the six-card scrolling track.
-    init(session: FestivalSession, mode: Mode) {
+    init(session: FestivalSession, mode: Mode, usesOwnReloadGate: Bool = true) {
         self.session = session
         self.mode = mode
         pool = FirstRunDemoSongs.placeholders(count: mode.songCount)
         super.init(frame: .zero)
+        let gate = usesOwnReloadGate ? UKReloadGate(
+            key: mode.slideID,
+            isLoading: true,
+            spinnerLabel: "Loading guide preview",
+            spinnerIdentifier: "fst.first-run.demo.\(mode.slideID).spinner"
+        ) : nil
+        self.gate = gate
+        gate?.onReveal = { [weak self] in self?.revealContent() }
+        if let gate {
+            gate.accessibilityIdentifier = "fst.first-run.demo.\(mode.slideID).gate"
+            gate.translatesAutoresizingMaskIntoConstraints = true
+            addSubview(gate)
+            contentRoot = gate.contentView
+        } else {
+            contentRoot = self
+        }
         clipsToBounds = true
         isUserInteractionEnabled = false
         accessibilityElementsHidden = true
@@ -103,7 +123,7 @@ final class UKFirstRunSuggestionsPreview: UIView, UKFirstRunDemoHosting {
         track.accessibilityIdentifier = mode == .scrolling
             ? "fst.first-run.demo.\(mode.slideID).track" : nil
         clip.addSubview(track)
-        addSubview(clip)
+        contentRoot?.addSubview(clip)
         if mode == .scrolling {
             accessibilityIdentifier = "fst.first-run.demo.\(mode.slideID).viewport"
             edgeMask = UKEdgeFadeMask(view: clip)
@@ -171,6 +191,7 @@ final class UKFirstRunSuggestionsPreview: UIView, UKFirstRunDemoHosting {
         self.stage = stage
         rebuildCards()
         firstRunDemoSetActive(isActive, animated: false)
+        if !isLoading, isActive { revealContent() }
         setNeedsLayout()
     }
 
@@ -199,11 +220,18 @@ final class UKFirstRunSuggestionsPreview: UIView, UKFirstRunDemoHosting {
             || UKAccessibility.reduceMotion
             || DebugAnimationOverride.stillBackground
         setPlayback(
-            enabled: active && !still && !UKAccessibility.cardIsOpaque,
+            enabled: active && !playbackPaused
+                && !still && !UKAccessibility.cardIsOpaque,
             hardEdge: UKAccessibility.hardEdge(traitCollection),
             settleAtStart: still,
             holdsAtTop: still || UKAccessibility.cardIsOpaque
         )
+        if active, !isLoading { revealContent() }
+    }
+
+    func firstRunDemoPausePlayback(_ paused: Bool) {
+        playbackPaused = paused
+        firstRunDemoSetActive(isActive, animated: false)
     }
 
     func firstRunDemoClaimsHorizontalPan(at point: CGPoint) -> Bool { false }
@@ -220,6 +248,7 @@ final class UKFirstRunSuggestionsPreview: UIView, UKFirstRunDemoHosting {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        gate?.frame = bounds
         clip.frame = bounds
         let width = max(0, bounds.width)
         guard width > 0 else { return }
@@ -237,10 +266,15 @@ final class UKFirstRunSuggestionsPreview: UIView, UKFirstRunDemoHosting {
     // MARK: - Data and cards
 
     func configure(songs: [Song]?, allowsArtwork: Bool) {
+        let loading = songs?.isEmpty != false
         let next = songs ?? FirstRunDemoSongs.placeholders(count: mode.songCount)
         let signature = next.map(\.songId).joined(separator: "|")
+        gate?.update(key: "\(mode.slideID):\(signature)", isLoading: loading)
         guard signature != poolSignature || pool.count != next.count
-                || allowsArtwork != mayLoadArtwork else { return }
+                || allowsArtwork != mayLoadArtwork else {
+            if !loading, isActive { revealContent() }
+            return
+        }
         let poolChanged = signature != poolSignature || pool.count != next.count
         captureAnchorForLayout()
         poolSignature = signature
@@ -593,5 +627,25 @@ final class UKFirstRunSuggestionsPreview: UIView, UKFirstRunDemoHosting {
             (clip.bounds.height, edges.bottom && ramp > 0 ? 0 : 1),
         ])
     }
+
+    private var isLoading: Bool {
+        guard gate != nil else { return false }
+        return poolSignature.isEmpty
+    }
+
+    private func revealContent() {
+        guard !hasRevealed else { return }
+        hasRevealed = true
+        cards.forEach {
+            $0.alpha = 1
+            $0.transform = .identity
+        }
+    }
+
+    #if DEBUG
+    var debugRevealCount: Int { hasRevealed ? 1 : 0 }
+    var debugAllowsArtwork: Bool { mayLoadArtwork }
+    var debugGate: UKReloadGate? { gate }
+    #endif
 }
 #endif

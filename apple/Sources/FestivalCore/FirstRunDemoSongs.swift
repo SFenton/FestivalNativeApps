@@ -54,6 +54,20 @@ public enum FirstRunDemoSongs {
         }
     }
 
+    /// A bounded Shop lesson projection and whether any highlighted slot is illustrative.
+    public struct ShopSampleSet: Equatable, Sendable {
+        /// Rows in display order.
+        public let samples: [ShopSample]
+        /// Whether at least one highlighted row uses the loaded Shop only as a simulation gate.
+        public let isSimulated: Bool
+
+        /// Creates one truthful Shop lesson result.
+        public init(samples: [ShopSample], isSimulated: Bool) {
+            self.samples = samples
+            self.isSimulated = isSimulated
+        }
+    }
+
     /// Pick up to `count` distinct catalogue songs with artwork for a demo.
     ///
     /// Order: songs whose IDs appear in `preferredIds` (in that order), then songs whose
@@ -198,47 +212,49 @@ public enum FirstRunDemoSongs {
     ///   - catalog: Session-published, art-bearing catalogue projection.
     ///   - offers: The matching loaded Shop rows keyed by song ID.
     ///   - capacity: Maximum samples to produce.
-    /// - Returns: Nil when the snapshot has no eligible New song.
+    /// - Returns: Nil until a matching, non-empty Shop has an eligible catalogue
+    ///   intersection; otherwise samples that identify any illustrative highlighted slots.
     public static func newInShopSamples(
         from catalog: [Song], offers: [String: ShopSong], capacity: Int = rotationPoolSize
-    ) -> [ShopSample]? {
+    ) -> ShopSampleSet? {
+        guard !offers.isEmpty else { return nil }
         let eligible = eligibleSongs(from: catalog)
-        let newSongs = eligible.filter {
+        var newSongs = eligible.filter {
             guard let offer = offers[$0.songId] else { return false }
             return offer.isNew && !offer.leavingTomorrow
         }
-        let regular = eligible.filter {
+        var regular = eligible.filter {
             guard let offer = offers[$0.songId] else { return false }
-            return !newSongs.contains(where: { $0.songId == offer.songId })
+            return !offer.isNew || offer.leavingTomorrow
         }
-        let others = eligible.filter { offers[$0.songId] == nil }
-        guard !newSongs.isEmpty else { return nil }
-        var pools = (new: newSongs, regular: regular, other: others)
+        var others = eligible.filter { offers[$0.songId] == nil }
         var used = Set<String>()
+        var simulated = false
         var samples: [ShopSample] = []
         for index in 0..<max(0, capacity) {
             let sample: ShopSample?
             switch index % 3 {
             case 0:
-                if let song = takeUnused(from: &pools.new, used: &used) {
+                if let song = takeUnused(from: &newSongs, used: &used) {
                     sample = ShopSample(song: song, phase: .highlighted(.new))
-                } else if let song = takeUnused(from: &pools.regular, used: &used)
-                    ?? takeUnused(from: &pools.other, used: &used) {
-                    sample = ShopSample(song: song, phase: .plain)
+                } else if let song = takeUnused(from: &regular, used: &used)
+                    ?? takeUnused(from: &others, used: &used) {
+                    simulated = true
+                    sample = ShopSample(song: song, phase: .highlighted(.new))
                 } else {
                     sample = nil
                 }
             case 1:
-                if let song = takeUnused(from: &pools.regular, used: &used) {
+                if let song = takeUnused(from: &regular, used: &used) {
                     sample = ShopSample(song: song, phase: .inShop)
-                } else if let song = takeUnused(from: &pools.other, used: &used) {
+                } else if let song = takeUnused(from: &others, used: &used) {
                     sample = ShopSample(song: song, phase: .plain)
                 } else {
                     sample = nil
                 }
             default:
-                if let song = takeUnused(from: &pools.other, used: &used)
-                    ?? takeUnused(from: &pools.regular, used: &used) {
+                if let song = takeUnused(from: &others, used: &used)
+                    ?? takeUnused(from: &regular, used: &used) {
                     sample = ShopSample(song: song, phase: .plain)
                 } else {
                     sample = nil
@@ -248,7 +264,7 @@ public enum FirstRunDemoSongs {
             samples.append(sample)
             if samples.count == capacity { break }
         }
-        return samples.isEmpty ? nil : samples
+        return samples.isEmpty ? nil : ShopSampleSet(samples: samples, isSimulated: simulated)
     }
 
     /// Builds red/plain or red/green/plain rows for the Leaving Tomorrow lessons.
@@ -262,11 +278,13 @@ public enum FirstRunDemoSongs {
     ///   - offers: The matching loaded Shop rows keyed by song ID.
     ///   - capacity: Maximum samples to produce.
     ///   - usesWebCycle: Whether slots use the Item Shop guide's red/green/plain cycle.
-    /// - Returns: Nil when no genuinely leaving catalogue song is eligible.
+    /// - Returns: Nil until a matching, non-empty Shop has an eligible catalogue
+    ///   intersection; otherwise samples that identify any simulated red slots.
     public static func leavingTomorrowSamples(
         from catalog: [Song], offers: [String: ShopSong], capacity: Int = rotationPoolSize,
         usesWebCycle: Bool = false
-    ) -> [ShopSample]? {
+    ) -> ShopSampleSet? {
+        guard !offers.isEmpty else { return nil }
         let eligible = eligibleSongs(from: catalog)
         var leaving = eligible.filter { offers[$0.songId]?.leavingTomorrow == true }
         var regular = eligible.filter {
@@ -274,9 +292,9 @@ public enum FirstRunDemoSongs {
             return !offer.leavingTomorrow
         }
         var others = eligible.filter { offers[$0.songId] == nil }
-        guard !leaving.isEmpty else { return nil }
         let redCount = (max(0, capacity) + 1) / 2
         var used = Set<String>()
+        var simulated = false
         var samples: [ShopSample] = []
         for index in 0..<max(0, capacity) {
             let song: Song?
@@ -286,11 +304,28 @@ public enum FirstRunDemoSongs {
             if wantsRed, let red = takeUnused(from: &leaving, used: &used) {
                 song = red
                 phase = .highlighted(.leavingTomorrow)
+            } else if wantsRed {
+                let fallback: Song?
+                if usesWebCycle {
+                    fallback = takeUnused(from: &others, used: &used)
+                        ?? takeUnused(from: &regular, used: &used)
+                } else {
+                    fallback = takeUnused(from: &others, used: &used)
+                        ?? takeUnused(from: &regular, used: &used)
+                }
+                song = fallback
+                if song != nil { simulated = true }
+                phase = .highlighted(.leavingTomorrow)
             } else if wantsGreen, let member = takeUnused(from: &regular, used: &used) {
                 song = member
                 phase = .inShop
-            } else if let plain = takeUnused(from: &regular, used: &used)
-                ?? takeUnused(from: &others, used: &used) {
+            } else if let plain = (
+                usesWebCycle
+                    ? takeUnused(from: &others, used: &used)
+                        ?? takeUnused(from: &regular, used: &used)
+                    : takeUnused(from: &regular, used: &used)
+                        ?? takeUnused(from: &others, used: &used)
+            ) {
                 song = plain
                 phase = .plain
             } else {
@@ -301,7 +336,7 @@ public enum FirstRunDemoSongs {
             samples.append(ShopSample(song: song, phase: phase))
             if samples.count == capacity { break }
         }
-        return samples.isEmpty ? nil : samples
+        return samples.isEmpty ? nil : ShopSampleSet(samples: samples, isSimulated: simulated)
     }
 
     /// Neutral stand-ins shown while the catalogue loads or is unavailable.

@@ -195,6 +195,8 @@ final class UKSongRowView: UIView {
         case plainSong
         case instrumentIcons([SongInstrumentBadge])
         case metadata(score: Int, fields: [SongMetadataField])
+        /// A live, publication-matched Shop row; the badge only claims true offer data.
+        case shopBadge(inShop: Bool, highlight: ShopHighlight?)
     }
 
     /// Horizontal padding inside the card.
@@ -273,6 +275,12 @@ final class UKSongRowView: UIView {
     #if DEBUG
     /// The row's title and subtitle labels.
     var debugInfoLabels: [UKRowLabel] { info.debugLabels }
+    /// Whether this guide row is drawing the live Item Shop bag.
+    var debugShowsShopBadge: Bool { pieces.bag != nil && pieces.bag?.isHidden == false }
+    /// Whether this guide row is drawing the live Leaving Tomorrow clock.
+    var debugShowsLeavingClock: Bool {
+        pieces.leaving != nil && pieces.leaving?.isHidden == false
+    }
     #endif
 
     override init(frame: CGRect) {
@@ -444,6 +452,13 @@ final class UKSongRowView: UIView {
             )
             pieces.primary = primary
             pieces.flow = flow
+        case let .shopBadge(inShop, highlight):
+            pieces.kind = isAX ? .plainAX : .plain
+            var parts = [song.title, subtitle]
+            buildShopGlyphs(
+                inShop: inShop, highlight: highlight, parts: &parts
+            )
+            pieces.parts = parts
         }
     }
 
@@ -585,7 +600,15 @@ final class UKSongRowView: UIView {
                 view.addSymbolEffect(.pulse, options: .repeating)
             }
         }
-        guard input.inShop else { return }
+        buildShopGlyphs(
+            inShop: input.inShop, highlight: input.shopHighlight, parts: &parts
+        )
+    }
+
+    private func buildShopGlyphs(
+        inShop: Bool, highlight: ShopHighlight?, parts: inout [String]
+    ) {
+        guard inShop else { return }
         let bagImage = UIImage(
             systemName: "bag.fill", withConfiguration: UIImage.SymbolConfiguration(font: UKFont.font(.subheadline))
         )
@@ -596,7 +619,7 @@ final class UKSongRowView: UIView {
         bag.isHidden = false
         pieces.bag = bag
         parts.append("In the Item Shop")
-        switch input.shopHighlight {
+        switch highlight {
         case .new:
             let marker = installReusable(&reusableMarker) { UIView() }
             marker.isHidden = false
