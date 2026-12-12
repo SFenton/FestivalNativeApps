@@ -686,35 +686,14 @@ class UKPlayerProfileViewController: UKProfileScrollViewController, UKPageMenuPr
         } else {
             return nil
         }
-        if layout.sectionChrome.isVerticalBar {
-            guard enabled else { return nil }
-            let item = UIBarButtonItem(image: UIImage(systemName: action.systemImage), primaryAction: UIAction(title: action.title) { [weak self] _ in
-                self?.perform(action)
-            })
-            item.accessibilityLabel = action.title
-            item.accessibilityIdentifier = action.railAccessibilityIdentifier
-            item.tintColor = action.isDestructive ? BrandUIColors.statusRed : UKAccentText.prominentFill
-            if #available(iOS 26.0, *) { item.style = .prominent }
-            UKRootChrome.applyRailPriority(.primaryPageAction, to: item, chrome: layout.sectionChrome)
-            return item
-        }
-        let item = UIBarButtonItem(title: action.shortTitle, image: nil, primaryAction: UIAction(title: action.shortTitle) { [weak self] _ in
+        if layout.sectionChrome.isVerticalBar { guard enabled else { return nil } }
+        return ProfileIdentityItemFactory.make(
+            action: action,
+            enabled: enabled,
+            chrome: layout.sectionChrome
+        ) { [weak self] in
             self?.perform(action)
-        })
-        if #available(iOS 26.0, *) {
-            item.style = .prominent
-            item.tintColor = action.isDestructive ? BrandUIColors.statusRed : UKAccentText.prominentFill
-        } else {
-            item.style = .done
-            item.tintColor = action.isDestructive ? BrandUIColors.statusRed : UKAccentText.prominentFill
         }
-        item.setTitleTextAttributes([.font: UKFont.font(.body, weight: .semibold), .foregroundColor: enabled ? UIColor.white : BrandUIColors.textDisabled], for: .normal)
-        item.setTitleTextAttributes([.font: UKFont.font(.body, weight: .semibold), .foregroundColor: BrandUIColors.textDisabled], for: .disabled)
-        item.accessibilityLabel = action.title
-        // A distinct identifier while disabled, so journeys waiting for the action never tap the placeholder.
-        item.accessibilityIdentifier = enabled ? action.accessibilityIdentifier : action.accessibilityIdentifier + ".pending"
-        item.isEnabled = enabled
-        return item
     }
 }
 

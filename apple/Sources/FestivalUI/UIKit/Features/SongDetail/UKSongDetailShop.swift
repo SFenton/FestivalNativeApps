@@ -170,4 +170,30 @@ enum UKSongDetailShopAction {
         return UKPageTool(order: PageToolOrder.primary, item: item, floatingGlyph: floatingGlyph)
     }
 }
+
+// MARK: - Shop item
+
+/// Adapts Song Detail's Shop action for a native horizontal or vertical bar.
+@MainActor
+enum UKSongDetailShopItemFactory {
+    /// Builds the installed Shop bar item while retaining the production action's link semantics.
+    ///
+    /// - Parameters:
+    ///   - tone: Shop status tone, nil when highlighting is off.
+    ///   - chrome: Current section chrome and native bar axis.
+    ///   - perform: Opens the current Shop offer.
+    /// - Returns: The non-floating `UIBarButtonItem` for a native root-chrome group.
+    static func make(
+        tone: ShopStatusTone?,
+        chrome: DeviceLayout.SectionChrome,
+        perform: @escaping () -> Void
+    ) -> UIBarButtonItem {
+        UKSongDetailShopAction.tool(
+            tone: tone,
+            chrome: chrome,
+            floating: false,
+            openShop: perform
+        ).item
+    }
+}
 #endif

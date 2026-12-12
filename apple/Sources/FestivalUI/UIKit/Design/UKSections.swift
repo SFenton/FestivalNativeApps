@@ -294,6 +294,12 @@ final class UKGroupSectionView: UIView {
 
     /// Corner radius of the card (the Rivals and Settings group card).
     static let cornerRadius = FestivalGroupCardMetrics.cornerRadius
+    /// Corner radius of the opaque grouped-list form surface.
+    static var formCornerRadius: CGFloat {
+        if #available(iOS 26.0, *) { 26 } else { 10 }
+    }
+    /// Default opaque fill of the grouped-list form surface.
+    static var formFill: UIColor { .secondarySystemGroupedBackground }
     /// Minimum height of a padded row.
     static let minimumRowHeight: CGFloat = 44
     /// Default horizontal inset on each side of a padded content row.
@@ -315,7 +321,8 @@ final class UKGroupSectionView: UIView {
     private var arrangedRowViews: [UIView] = []
     private var separators: [UKHairlineView] = []
 
-    private static let formInset: CGFloat = 20
+    /// Horizontal inset shared by form cards and their visible headers.
+    static let formInset: CGFloat = 20
     private static let formDisclosureHeaderInset: CGFloat = 15
     /// The part of the native 15 pt text inset inside a form's 4 pt padded row.
     static let formTextPadding: CGFloat = 11
@@ -371,13 +378,9 @@ final class UKGroupSectionView: UIView {
             card = material
         case .form:
             let group = Self.inset(cardContent, horizontal: 0)
-            group.backgroundColor = formFill ?? .secondarySystemGroupedBackground
+            group.backgroundColor = formFill ?? Self.formFill
             group.layer.cornerCurve = .continuous
-            if #available(iOS 26.0, *) {
-                group.layer.cornerRadius = 26
-            } else {
-                group.layer.cornerRadius = 10
-            }
+            group.layer.cornerRadius = Self.formCornerRadius
             group.clipsToBounds = true
             card = group
         }
