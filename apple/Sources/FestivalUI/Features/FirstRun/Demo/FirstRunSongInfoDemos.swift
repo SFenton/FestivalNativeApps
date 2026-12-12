@@ -151,7 +151,7 @@ struct FirstRunSongInfoViewAllDemo: View {
                     .firstRunStagger(index)
             }
         } action: {
-            FirstRunViewAllRow(title: "View All Scores")
+            FirstRunViewAllRow(title: ViewAllCta.viewAllScores)
                 .firstRunStagger(FirstRunDemoPool.ownHistory.count)
         }
         .leaderboardSectionColumns(.scoreHistory(FirstRunDemoPool.ownHistory.map(\.newScore)))
@@ -162,7 +162,7 @@ struct FirstRunSongInfoViewAllDemo: View {
 // MARK: - songinfo-top-scores
 
 /// Ported from `pages/songinfo/firstRun/demo/TopScoresDemo.tsx`: the instrument's top leaderboard
-/// entries with a pulsing "View full leaderboard" row.
+/// entries with a pulsing "View Full Leaderboard" row.
 struct FirstRunSongInfoTopScoresDemo: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -184,7 +184,7 @@ struct FirstRunSongInfoTopScoresDemo: View {
                     .firstRunStagger(index + 1)
                 }
             } action: {
-                FirstRunViewAllRow(title: "View Full Leaderboard")
+                FirstRunViewAllRow(title: ViewAllCta.viewFullLeaderboard)
                     .firstRunStagger(FirstRunDemoPool.topScores.count + 1)
             }
         }
@@ -292,12 +292,12 @@ struct FirstRunSongInfoShopPillDemo: View {
     @ViewBuilder
     private var action: some View {
         let resolved = SongDetailShopActionStyle.resolve(
-            tone: highlightingDisabled ? nil : statusTone, chrome: deviceLayout.sectionChrome
+            floating: true, vertical: deviceLayout.sectionChrome.isVerticalBar
         )
         switch resolved {
-        case let .breathing(tone):
-            SongDetailShopGlyph(tone: tone, allowsMotion: allowsDecoration)
-        case .titled:
+        case .breathing where !highlightingDisabled:
+            SongDetailShopGlyph(tone: statusTone, allowsMotion: allowsDecoration)
+        case .breathing, .titledBar, .railIcon:
             Label("Item Shop", systemImage: "bag")
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(FestivalText.primary)

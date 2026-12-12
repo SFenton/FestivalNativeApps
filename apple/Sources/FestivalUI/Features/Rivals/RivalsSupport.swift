@@ -250,7 +250,9 @@ struct RivalsViewAllButton: View {
     var card: String? = nil
 
     var body: some View {
-        PurpleActionLink(title: "View All Rivals", route: route, identifier: identifier, card: card)
+        PurpleActionLink(
+            title: ViewAllCta.viewAllRivals, route: route, identifier: identifier, card: card
+        )
     }
 }
 

@@ -209,7 +209,7 @@ struct GroupedCardAccessibilityTests {
     static let rankingRows = (1...3).map { "fst.rankings.row.fixture-rank-\($0)" }
 
     /// The Lead card of the Leaderboards overview reads "Lead", its three rows (the
-    /// selected player's second, spoken "Your rank, 2nd"), then View all rankings: one
+    /// selected player's second, spoken "Your rank, 2nd"), then View All Rankings: one
     /// named button per row, no hairline or extra stop between, every row a full-width
     /// 44 pt target in one card, at the default and the largest text size.
     @Test(arguments: [DynamicTypeSize.large, .accessibility5])
@@ -225,7 +225,7 @@ struct GroupedCardAccessibilityTests {
         macAccessibilityDump(nodes, name: "grouped-leaderboards-\(typeSize)")
 
         let heading = try Self.index(nodes, "Lead heading") { $0.role == "AXHeading" && $0.spokenName == "Lead" }
-        let viewAll = try Self.index(nodes, "View all rankings") { $0.identifier == Self.leadViewAll }
+        let viewAll = try Self.index(nodes, "View All Rankings") { $0.identifier == Self.leadViewAll }
         let stops = Self.stops(nodes, after: heading, before: viewAll)
         #expect(stops.map(\.identifier) == Self.rankingRows,
                 "\(context): heading, the rows in rank order, then View All:\n\(Self.dump(stops))")
@@ -243,7 +243,7 @@ struct GroupedCardAccessibilityTests {
                     "\(context): rows are named by their player: \(Self.dump(stops))")
         }
         let button = nodes[viewAll]
-        #expect(button.role == "AXButton" && button.spokenName == "View all rankings (3), Lead",
+        #expect(button.role == "AXButton" && button.spokenName == "View All Rankings (3), Lead",
                 "\(context): \(button)")
 
         let rows = try Self.rankingRows.map { try hosted.frame($0) }

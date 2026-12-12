@@ -157,6 +157,12 @@ private let songDetailToolIDs = ["fst.song-detail.shop", "fst.song-detail.paths"
 /// control size"), and stay while the cards reload.
 @MainActor
 @Suite(.serialized) struct SongDetailPageToolsGateTests {
+    @Test("The Shop action uses floating, horizontal-bar and rail presentations")
+    func shopStyleResolvesPerChrome() {
+        #expect(SongDetailShopActionStyle.resolve(floating: true, vertical: false) == .breathing)
+        #expect(SongDetailShopActionStyle.resolve(floating: false, vertical: false) == .titledBar)
+        #expect(SongDetailShopActionStyle.resolve(floating: false, vertical: true) == .railIcon)
+    }
     /// Score History's loading row fills the visible List space below its real header;
     /// it never falls back to GeometryReader's intrinsic ten-point row height.
     @Test(arguments: [DynamicTypeSize.large, .accessibility5])

@@ -75,21 +75,21 @@ public enum RankingsCountText {
         value.formatted(.number.grouping(.automatic))
     }
 
-    /// Instrument card footer: "View all rankings (868,901)", or the bare label when
+    /// Instrument card footer: "View All Rankings (868,901)", or the bare label when
     /// the board reports no ranked accounts (web `RankingCard.tsx` `viewAllLabel`).
     ///
     /// - Parameter totalAccounts: `totalAccounts` from the top-ten response.
     /// - Returns: The footer button title.
     public static func viewAllRankings(totalAccounts: Int) -> String {
-        totalAccounts > 0 ? "View all rankings (\(grouped(totalAccounts)))" : "View all rankings"
+        ViewAllCta.rankings(count: totalAccounts)
     }
 
-    /// Band card footer: "View all band rankings (72,450)", or the bare label.
+    /// Band card footer: "View All Band Rankings (72,450)", or the bare label.
     ///
     /// - Parameter totalTeams: `totalTeams` from the top-ten response.
     /// - Returns: The footer button title.
     public static func viewAllBandRankings(totalTeams: Int) -> String {
-        totalTeams > 0 ? "View all band rankings (\(grouped(totalTeams)))" : "View all band rankings"
+        ViewAllCta.bandRankings(count: totalTeams)
     }
 
     /// Full-board subtitle, e.g. "868,901 ranked players" (singular for one).

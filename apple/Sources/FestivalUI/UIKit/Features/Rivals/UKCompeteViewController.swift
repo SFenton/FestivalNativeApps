@@ -342,7 +342,8 @@ final class UKCompeteViewController: UKRivalsPageViewController {
             contents.forEach { $0.applyColumns(fitted) }
         }
         group.setAction(UKPurpleActionButton(
-            title: "View Full Leaderboard", card: scope.label, identifier: "fst.compete.leaderboard-card.\(scope.id).view-all"
+            title: ViewAllCta.viewFullLeaderboard, card: scope.label,
+            identifier: "fst.compete.leaderboard-card.\(scope.id).view-all"
         ) { [weak navigator = context.navigator, route = fullBoardRoute(scope)] in navigator?.selectDetail(route) })
         return group
     }

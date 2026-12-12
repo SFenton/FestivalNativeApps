@@ -131,43 +131,40 @@ enum UKSongDetailShopAction {
         let image = UIImage(systemName: "bag")
         let open = UIAction(title: "Item Shop", image: image) { _ in openShop() }
         open.accessibilityIdentifier = identifier
-        let style = SongDetailShopActionStyle.resolve(tone: tone, chrome: chrome)
+        let style = SongDetailShopActionStyle.resolve(
+            floating: floating, vertical: chrome.isVerticalBar
+        )
         let item: UIBarButtonItem
         let floatingGlyph: UIView?
         switch style {
-        case let .breathing(tone):
-            let glyph = UKShopBreathingGlyphView(tone: tone, limitsSymbolSize: floating)
-            if floating {
+        case .breathing:
+            if let tone {
                 item = UIBarButtonItem(title: "Item Shop", image: image, primaryAction: open)
-                floatingGlyph = glyph
+                floatingGlyph = UKShopBreathingGlyphView(
+                    tone: tone, limitsSymbolSize: floating
+                )
+                item.accessibilityLabel = "Item Shop, \(tone.spokenStatus)"
             } else {
-                let button = UIButton(type: .custom)
-                button.addAction(open, for: .primaryActionTriggered)
-                button.addSubview(glyph)
-                button.translatesAutoresizingMaskIntoConstraints = false
-                NSLayoutConstraint.activate([
-                    glyph.centerXAnchor.constraint(equalTo: button.centerXAnchor), glyph.centerYAnchor.constraint(equalTo: button.centerYAnchor),
-                    button.widthAnchor.constraint(equalToConstant: 44), button.heightAnchor.constraint(equalToConstant: 44),
-                ])
-                button.accessibilityLabel = "Item Shop, \(tone.spokenStatus)"
-                button.accessibilityTraits = .link
-                button.accessibilityIdentifier = "fst.song-detail.shop"
-                item = UIBarButtonItem(customView: button)
+                item = UKSongDetailShopItemFactory.make(
+                    tone: nil, chrome: chrome, perform: openShop
+                )
                 floatingGlyph = nil
             }
-            item.accessibilityLabel = "Item Shop, \(tone.spokenStatus)"
-        case let .titled(spoken):
-            item = UIBarButtonItem(title: "Item Shop", image: image, primaryAction: open)
-            item.menuRepresentation = open
-            item.accessibilityLabel = spoken
+        case .titledBar, .railIcon:
+            item = UKSongDetailShopItemFactory.make(
+                tone: tone, chrome: chrome, perform: openShop
+            )
             floatingGlyph = nil
         }
+        item.menuRepresentation = open
         item.accessibilityTraits = .link
         item.accessibilityIdentifier = identifier
-        item.tintColor = chrome.isVerticalBar ? .systemBlue : BrandUIColors.textPrimary
-        if #available(iOS 26.0, *), !floating { item.sharesBackground = true }
-        UKRootChrome.applyRailPriority(.songDetailAction, to: item, chrome: chrome)
-        return UKPageTool(order: PageToolOrder.primary, item: item, floatingGlyph: floatingGlyph)
+        if floating {
+            item.tintColor = BrandUIColors.textPrimary
+        }
+        return UKPageTool(
+            order: PageToolOrder.primary, item: item, floatingGlyph: floatingGlyph
+        )
     }
 }
 
@@ -188,12 +185,77 @@ enum UKSongDetailShopItemFactory {
         chrome: DeviceLayout.SectionChrome,
         perform: @escaping () -> Void
     ) -> UIBarButtonItem {
-        UKSongDetailShopAction.tool(
-            tone: tone,
-            chrome: chrome,
-            floating: false,
-            openShop: perform
-        ).item
+        let identifier = "fst.song-detail.shop"
+        let foreground = tone.map(Self.foreground) ?? BrandUIColors.textPrimary
+        let baseImage = UIImage(systemName: "bag")
+        let image: UIImage?
+        if #available(iOS 26.0, *) {
+            image = baseImage?.withTintColor(
+                foreground, renderingMode: .alwaysOriginal
+            )
+        } else {
+            image = baseImage
+        }
+        let action = UIAction(title: "Item Shop", image: image) { _ in perform() }
+        action.accessibilityIdentifier = identifier
+        let item = UIBarButtonItem(
+            title: chrome.isVerticalBar ? nil : "Item Shop",
+            image: image,
+            primaryAction: action
+        )
+        item.menuRepresentation = action
+        item.accessibilityLabel = tone.map {
+            "Item Shop, \($0.spokenStatus)"
+        } ?? "Item Shop"
+        item.accessibilityTraits = .link
+        item.accessibilityIdentifier = identifier
+        if #available(iOS 26.0, *) {
+            item.sharesBackground = chrome.isVerticalBar
+            if let tone {
+                item.style = .prominent
+                item.tintColor = Self.fill(for: tone)
+            } else {
+                item.style = .plain
+                item.tintColor = BrandUIColors.textPrimary
+            }
+            for state in [
+                UIControl.State.normal, .highlighted, .disabled, .selected, .focused,
+            ] {
+                item.setTitleTextAttributes(
+                    [.foregroundColor: foreground], for: state
+                )
+            }
+        } else {
+            item.style = .plain
+            item.tintColor = tone?.ukBarTint ?? BrandUIColors.textPrimary
+        }
+        UKRootChrome.applyRailPriority(.songDetailAction, to: item, chrome: chrome)
+        return item
+    }
+
+    private static func fill(for tone: ShopStatusTone) -> UIColor {
+        switch tone {
+        case .inShop: BrandUIColors.statusGreenStroke
+        case .new: BrandUIColors.goldStroke
+        case .leaving: BrandUIColors.statusRed
+        }
+    }
+
+    private static func foreground(for tone: ShopStatusTone) -> UIColor {
+        switch tone {
+        case .inShop, .leaving: .white
+        case .new: ShopStatusTone.ukBase
+        }
+    }
+}
+
+private extension ShopStatusTone {
+    var ukBarTint: UIColor {
+        switch self {
+        case .inShop: BrandUIColors.statusGreen
+        case .new: BrandUIColors.gold
+        case .leaving: UIColor(red: 239 / 255, green: 68 / 255, blue: 68 / 255, alpha: 1)
+        }
     }
 }
 #endif

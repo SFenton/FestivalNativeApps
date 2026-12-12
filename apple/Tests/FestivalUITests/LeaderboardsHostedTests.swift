@@ -262,10 +262,10 @@ private extension View {
     let window = nativeHostedWindow(host, size: size)
     defer { window.orderOut(nil) }
     let image = try await nativeHostedSettle(
-        host, untilText: ["Fixture Rank 1", "Fixture Rank 3", "View all rankings (3)"], timeout: .seconds(60)
+        host, untilText: ["Fixture Rank 1", "Fixture Rank 3", "View All Rankings (3)"], timeout: .seconds(60)
     )
     _ = try nativeHostedPNG(image, filename: "leaderboards-overview.png", environment: "FST_LEADERBOARDS_RENDER_OUT")
-    assertRendersContent(host, image: image, containing: ["Fixture Rank 1", "Fixture Rank 3", "View all rankings (3)"])
+    assertRendersContent(host, image: image, containing: ["Fixture Rank 1", "Fixture Rank 3", "View All Rankings (3)"])
 }
 
 /// The "no ranked players yet" / "no ranked … yet" empty-card text for every card.

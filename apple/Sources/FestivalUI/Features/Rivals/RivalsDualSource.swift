@@ -158,7 +158,7 @@ struct RivalDualCategoryCard: View {
             }
         } action: {
             PurpleActionLink(
-                title: "View All",
+                title: ViewAllCta.viewAll,
                 route: .rivalry(rivalId: rivalId, mode: category.key, name: rivalName, scope: scope),
                 identifier: "fst.dual.rivals.category.\(category.key).view-all",
                 card: category.title

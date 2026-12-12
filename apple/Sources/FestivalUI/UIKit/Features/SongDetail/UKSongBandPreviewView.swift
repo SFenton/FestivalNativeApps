@@ -154,7 +154,7 @@ final class UKSongBandPreviewView: UIView, UKSongPreviewCard {
             views.forEach { $0.applyFooterLayout(layout, traits: traits) }
         }
         section.setAction(UKPurpleActionButton(
-            title: "View Full Leaderboard", card: bandType.label,
+            title: ViewAllCta.viewFullLeaderboard, card: bandType.label,
             identifier: "fst.song-detail.band-leaderboard.\(bandType.rawValue)",
             detail: .songBandLeaderboard(song, bandType: bandType.rawValue), context: context
         ))

@@ -294,7 +294,7 @@ final class UKSongScorePreviewView: UIView, UKSongPreviewCard {
 
     private func viewFullButton() -> UIView {
         UKPurpleActionButton(
-            title: "View Full Leaderboard", card: instrument.label,
+            title: ViewAllCta.viewFullLeaderboard, card: instrument.label,
             identifier: "fst.song-detail.leaderboard.\(instrument.rawValue)",
             detail: .songLeaderboard(song, instrument, 1), context: context
         )

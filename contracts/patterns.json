@@ -6509,6 +6509,12 @@
       },
       "guards": [
         {
+          "id": "apple-gold-outline-path",
+          "glob": "apple/Sources/FestivalUI/UIKit/**/*.swift",
+          "regex": "UIBezierPath\\(roundedRect: [^,]+, cornerRadius: min\\(8",
+          "message": "UIKit gold percentile and accuracy outlines use GoldSkewBadgeShape instead of cusp-prone rounded-rectangle paths (metadata-pills R4)."
+        },
+        {
           "id": "android-private-pill",
           "glob": "android/app/src/main/**/*.kt",
           "regex": "fun\\s+\\w*(SeasonPill|PercentilePill)\\s*\\(",

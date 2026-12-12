@@ -1,6 +1,9 @@
 #if os(macOS)
 import AppKit
 #endif
+#if os(iOS)
+import UIKit
+#endif
 import Foundation
 import SwiftUI
 import Testing
@@ -199,5 +202,83 @@ private func rowElement(in host: NSView) -> (label: String, frame: CGRect)? {
     let large = try #require(rowElement(in: largeHost))
     #expect(large.label == regular.label)
     #expect(large.frame.height > regular.frame.height + 8)
+}
+#endif
+
+#if os(iOS)
+@MainActor
+@Suite("UIKit rival song row")
+struct UIKitRivalSongRowTests {
+    @Test("Me and KeyDrifter receive equal standing-pill widths")
+    func pillWidthsAreEqual() throws {
+        let row = makeRow(delta: 1, width: 390)
+        let pills = try #require(row.pillsStack)
+        let player = try #require(row.playerPill)
+        let rival = try #require(row.rivalPill)
+        #expect(pills.axis == .horizontal)
+        #expect(pills.distribution == .fillEqually)
+        #expect(abs(player.bounds.width - rival.bounds.width) < 0.5)
+    }
+
+    @Test("Every row's delta column shares the same trailing edge")
+    func deltaColumnsAlign() throws {
+        let first = makeRow(delta: 1, width: 390)
+        let second = makeRow(delta: 9_999, width: 390)
+        let firstDelta = try #require(first.deltaColumn)
+        let secondDelta = try #require(second.deltaColumn)
+        let firstFrame = first.convert(firstDelta.bounds, from: firstDelta)
+        let secondFrame = second.convert(secondDelta.bounds, from: secondDelta)
+        #expect(abs(firstFrame.maxX - secondFrame.maxX) < 0.5)
+        #expect(abs(firstDelta.bounds.width - secondDelta.bounds.width) < 0.5)
+    }
+
+    @Test("AX5 stacks equal-width pills and preserves one spoken row")
+    func accessibilityTextStacksWithoutSplittingVoiceOver() throws {
+        let row = makeRow(
+            delta: -2,
+            width: 390,
+            contentSize: .accessibilityExtraExtraExtraLarge
+        )
+        let pills = try #require(row.pillsStack)
+        #expect(pills.axis == .vertical)
+        #expect(pills.distribution == .fill)
+        #expect(abs(
+            (try #require(row.playerPill)).bounds.width
+                - (try #require(row.rivalPill)).bounds.width
+        ) < 0.5)
+        #expect(row.isAccessibilityElement)
+        #expect(row.accessibilityLabel ==
+            "Pulse, Lead, you rank 12, KeyDrifter ranks 10, KeyDrifter leads"
+        )
+    }
+
+    private func makeRow(
+        delta: Int,
+        width: CGFloat,
+        contentSize: UIContentSizeCategory = .large
+    ) -> UKRivalSongRowView {
+        let session = FestivalSession(
+            factory: { throw FestivalAPIError.invalidResource }
+        )
+        let row = UKRivalSongRowView(
+            song: songComparison(delta: delta),
+            albumArt: nil,
+            session: session,
+            playerName: "Me",
+            rivalName: "KeyDrifter",
+            opensSong: true
+        )
+        row.translatesAutoresizingMaskIntoConstraints = true
+        row.traitOverrides.preferredContentSizeCategory = contentSize
+        row.frame = CGRect(
+            x: 0, y: 0, width: width,
+            height: contentSize.isAccessibilityCategory ? 260 : 140
+        )
+        row.updateTraitsIfNeeded()
+        row.pillsStack?.updateTraitsIfNeeded()
+        row.setNeedsLayout()
+        row.layoutIfNeeded()
+        return row
+    }
 }
 #endif

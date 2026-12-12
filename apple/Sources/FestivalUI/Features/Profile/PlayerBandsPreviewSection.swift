@@ -127,7 +127,7 @@ struct PlayerBandsPreviewSection: View {
     /// - Parameter group: The previewed band group.
     /// - Returns: The visible label with the group's total.
     static func viewAllTitle(_ group: PlayerBandsPreview.Group) -> String {
-        "View All Bands (\(group.totalCount.formatted()))"
+        ViewAllCta.bands(count: group.totalCount)
     }
 
     /// Duos, Trios and Quads: stacked, or in the profile's two instrument-tile columns

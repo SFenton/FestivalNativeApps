@@ -2,7 +2,10 @@ import CoreGraphics
 import Foundation
 import SwiftUI
 import Testing
-import FestivalAppSupport
+#if os(iOS)
+import UIKit
+#endif
+@testable import FestivalAppSupport
 @testable import FestivalCore
 @testable import FestivalUI
 
@@ -360,23 +363,56 @@ private func playerScore(rank: Int?, score: Int = 500) throws -> PlayerScore {
 /// both the rail and its overflow; the rail gets a titled symbol instead.
 @Suite("Song Detail Shop action style")
 struct SongDetailShopActionStyleTests {
-    @Test("Horizontal bars keep the breathing status fill")
-    func horizontalBarsBreathe() {
-        for chrome in [DeviceLayout.SectionChrome.tabBar, .sidebar] {
-            #expect(SongDetailShopActionStyle.resolve(tone: .new, chrome: chrome) == .breathing(.new))
-            #expect(SongDetailShopActionStyle.resolve(tone: nil, chrome: chrome)
-                == .titled(spokenLabel: "Item Shop"))
+    @Test("Floating actions breathe while horizontal bars use a titled item")
+    func floatingAndHorizontalResolveIndependently() {
+        #expect(SongDetailShopActionStyle.resolve(floating: true, vertical: false) == .breathing)
+        #expect(SongDetailShopActionStyle.resolve(floating: false, vertical: false) == .titledBar)
+    }
+
+    @Test("The vertical rail always uses an image-only item")
+    func verticalBarIsAnIcon() {
+        #expect(SongDetailShopActionStyle.resolve(floating: false, vertical: true) == .railIcon)
+        #expect(SongDetailShopActionStyle.resolve(floating: true, vertical: true) == .railIcon)
+    }
+}
+
+#if os(iOS)
+@MainActor
+@Suite("UIKit Song Detail Shop item")
+struct UIKitSongDetailShopItemTests {
+    @Test("Horizontal bars get a separate colored platter and every bar item keeps link semantics")
+    func horizontalItemKeepsItsOwnColoredPlatter() {
+        let item = UKSongDetailShopItemFactory.make(
+            tone: .new, chrome: .tabBar, perform: {}
+        )
+        #expect(item.title == "Item Shop")
+        #expect(item.accessibilityIdentifier == "fst.song-detail.shop")
+        #expect(item.accessibilityTraits.contains(.link))
+        #expect(item.accessibilityLabel == "Item Shop, New in the Item Shop")
+        if #available(iOS 26.0, *) {
+            #expect(item.style == .prominent)
+            #expect(!item.sharesBackground)
         }
     }
 
-    @Test("The vertical bar always uses a titled symbol and keeps the spoken status")
-    func verticalBarIsTitled() {
-        for edge in [HorizontalEdge.leading, .trailing] {
-            let chrome = DeviceLayout.SectionChrome.verticalBar(edge)
-            #expect(SongDetailShopActionStyle.resolve(tone: .leaving, chrome: chrome)
-                == .titled(spokenLabel: "Item Shop, Leaving the Item Shop tomorrow"))
-            #expect(SongDetailShopActionStyle.resolve(tone: nil, chrome: chrome)
-                == .titled(spokenLabel: "Item Shop"))
-        }
+    @Test("The vertical rail gets one image-only native item")
+    func verticalItemIsImageOnly() {
+        let item = UKSongDetailShopItemFactory.make(
+            tone: .leaving, chrome: .verticalBar(.leading), perform: {}
+        )
+        #expect(item.title == nil)
+        #expect(item.image != nil)
+        #expect(item.accessibilityTraits.contains(.link))
+        #expect(item.accessibilityLabel == "Item Shop, Leaving the Item Shop tomorrow")
+    }
+
+    @Test("A floating Shop action keeps the production breathing glyph")
+    func floatingActionKeepsBreathingGlyph() {
+        let tool = UKSongDetailShopAction.tool(
+            tone: .new, chrome: .tabBar, floating: true, openShop: {}
+        )
+        #expect(tool.floatingGlyph is UKShopBreathingGlyphView)
+        #expect(tool.item.accessibilityTraits.contains(.link))
     }
 }
+#endif

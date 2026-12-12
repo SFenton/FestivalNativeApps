@@ -483,8 +483,12 @@ extension SongDetailScreen {
     /// - Returns: Toolbar link with a spoken status.
     @ViewBuilder
     private func shopAction(_ offer: ShopSong, fillsSlot: Bool = false) -> some View {
-        switch SongDetailShopActionStyle.resolve(tone: shopTone, chrome: deviceLayout.sectionChrome) {
-        case let .breathing(tone):
+        let style = SongDetailShopActionStyle.resolve(
+            floating: fillsSlot, vertical: deviceLayout.sectionChrome.isVerticalBar
+        )
+        switch style {
+        case .breathing where shopTone != nil:
+            let tone = shopTone!
             Link(destination: offer.shopUrl) {
                 SongDetailShopGlyph(tone: tone)
                     // As a floating page tool the whole circle is the hit target (44 pt+).
@@ -494,7 +498,10 @@ extension SongDetailScreen {
             }
             .accessibilityLabel("Item Shop, \(tone.spokenStatus)")
             .accessibilityIdentifier("fst.song-detail.shop")
-        case let .titled(spokenLabel):
+        case .breathing, .titledBar, .railIcon:
+            let spokenLabel = shopTone.map {
+                "Item Shop, \($0.spokenStatus)"
+            } ?? "Item Shop"
             Link(destination: offer.shopUrl) {
                 Label("Item Shop", systemImage: "bag")
             }
@@ -522,27 +529,25 @@ private extension ToolbarContent {
 
 /// How Song Detail draws its official Item Shop toolbar action.
 ///
-/// The breathing status fill is a custom image view. The iPhone Duo vertical bar keeps
-/// custom-view items horizontal and dropped this one from both the rail and its
-/// overflow menu, so the action was unreachable folded (HIG Designing for iPhone Duo:
-/// "Give every non-text-only item a title and symbol so the system can choose its
-/// representation"). In a vertical bar it is a titled `bag` symbol; the status stays in
-/// the spoken label.
+/// Floating chrome retains the breathing status fill. Horizontal native bars use a
+/// titled item; the iPhone Duo vertical rail uses the production `bag` image only.
 enum SongDetailShopActionStyle: Equatable, Sendable {
-    /// Image-only action whose fill breathes in the status colour (horizontal bars).
-    case breathing(ShopStatusTone)
-    /// Standard `Label` item with this VoiceOver label.
-    case titled(spokenLabel: String)
+    /// Floating image-only action whose fill breathes in the status colour.
+    case breathing
+    /// Titled native bar item on a horizontal bar.
+    case titledBar
+    /// Image-only native item on the vertical rail.
+    case railIcon
 
-    /// Choose the style for the current chrome.
+    /// Chooses the native presentation for floating and bar chrome.
     ///
     /// - Parameters:
-    ///   - tone: Shop status tone, or nil when highlighting is off.
-    ///   - chrome: Current section chrome.
-    /// - Returns: Breathing only with a tone outside the vertical bar; titled otherwise.
-    static func resolve(tone: ShopStatusTone?, chrome: DeviceLayout.SectionChrome) -> Self {
-        if let tone, !chrome.isVerticalBar { return .breathing(tone) }
-        return .titled(spokenLabel: tone.map { "Item Shop, \($0.spokenStatus)" } ?? "Item Shop")
+    ///   - floating: The action lives in a floating page-tools row.
+    ///   - vertical: The action lives in the Duo vertical rail.
+    /// - Returns: The presentation used by the native shell.
+    static func resolve(floating: Bool, vertical: Bool) -> Self {
+        if vertical { return .railIcon }
+        return floating ? .breathing : .titledBar
     }
 }
 

@@ -154,10 +154,12 @@ struct SongBandPreviewSection: View {
                 // The full band board opens in the trailing pane where Song Detail can
                 // split, like the instrument boards (issue #367).
                 ListDetailLink(value: AppRoute.songBandLeaderboard(song, bandType: bandType.rawValue)) {
-                    PurpleActionLabel(title: "View Full Leaderboard")
+                    PurpleActionLabel(title: ViewAllCta.viewFullLeaderboard)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(PurpleActionName.spoken("View Full Leaderboard", card: bandType.label))
+                .accessibilityLabel(PurpleActionName.spoken(
+                    ViewAllCta.viewFullLeaderboard, card: bandType.label
+                ))
                 .accessibilityIdentifier("fst.song-detail.band-leaderboard.\(bandType.rawValue)")
             }
             .festivalFadeInOnAppear()

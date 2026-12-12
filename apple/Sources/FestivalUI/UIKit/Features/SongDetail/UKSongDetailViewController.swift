@@ -318,19 +318,17 @@ final class UKSongDetailViewController:
 
     // MARK: Tools
 
+    var ukPinnedBarItems: [UIBarButtonItem] {
+        guard !ukPageToolsFloat, let tool = shopTool(floating: false) else { return [] }
+        return [tool.item]
+    }
+
     var ukPageTools: [UKPageTool] {
         var result: [UKPageTool] = []
         let floating = ukPageToolsFloat
         let chrome = ukWindowLayout.sectionChrome
-        if tools.shop, let offer = shopOffer {
-            let key = "\(offer.shopUrl.absoluteString)|\(shopTone.map { "\($0)" } ?? "")|\(floating)|\(chrome.isVerticalBar)"
-            if cachedShop?.key != key {
-                let tool = UKSongDetailShopAction.tool(tone: shopTone, chrome: chrome, floating: floating) { [weak self] in
-                    self?.presentShop()
-                }
-                cachedShop = (key, tool)
-            }
-            if let tool = cachedShop?.tool { result.append(tool) }
+        if floating, let tool = shopTool(floating: true) {
+            result.append(tool)
         }
         if tools.paths {
             let vertical = chrome.isVerticalBar
@@ -351,6 +349,26 @@ final class UKSongDetailViewController:
         }
         if tools.quickLinks, let tool = quickLinks.tool { result.append(tool) }
         return result
+    }
+
+    private func shopTool(floating: Bool) -> UKPageTool? {
+        guard tools.shop, let offer = shopOffer else { return nil }
+        let chrome = ukWindowLayout.sectionChrome
+        let key = "\(offer.shopUrl.absoluteString)|\(shopTone.map { "\($0)" } ?? "")|\(floating)|\(chrome.isVerticalBar)"
+        if cachedShop?.key != key {
+            let tool = floating
+                ? UKSongDetailShopAction.tool(
+                    tone: shopTone, chrome: chrome, floating: true
+                ) { [weak self] in self?.presentShop() }
+                : UKPageTool(
+                    order: PageToolOrder.primary,
+                    item: UKSongDetailShopItemFactory.make(
+                        tone: shopTone, chrome: chrome
+                    ) { [weak self] in self?.presentShop() }
+                )
+            cachedShop = (key, tool)
+        }
+        return cachedShop?.tool
     }
 
     func populatePageMenu(_ state: inout PageToolMenuState) {

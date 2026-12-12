@@ -5,7 +5,7 @@ import XCTest
 // MARK: - In-card View All at AX5 (issue #382, backfilled by #500)
 
 /// The purple "View All" buttons #382 moved inside their group cards, on a real iPhone or
-/// iPad navigation stack with real Dynamic Type: Leaderboards' "View all rankings (N)",
+/// iPad navigation stack with real Dynamic Type: Leaderboards' "View All Rankings (N)",
 /// Rival Detail's category "View All", and Song Detail's "View Full Leaderboard" and
 /// "View All Scores". macOS has no Dynamic Type, so
 /// `FestivalUITests/InCardViewAllAccessibilityTests` covers their name, role, reading order,
@@ -60,7 +60,7 @@ final class InCardViewAllAccessibilityJourneyTests: XCTestCase {
     private static let leaderboards = Card(
         name: "leaderboards", env: ["FST_DEBUG_ROUTE": "leaderboards"], openRow: nil, ready: "Leaderboards",
         id: "fst.leaderboards.card.", idSuffix: ".view-all",
-        nameFormat: #"^View all rankings \([0-9,]+\), .+$"#, words: ["view", "all", "rankings"],
+        nameFormat: #"^View All Rankings \([0-9,]+\), .+$"#, words: ["view", "all", "rankings"],
         destination: ["fst.full-rankings.ranked-count"]
     )
     private static let rivalDetail = Card(
@@ -98,7 +98,7 @@ final class InCardViewAllAccessibilityJourneyTests: XCTestCase {
 
     // MARK: - Journeys
 
-    /// Leaderboards' first "View all rankings (N)" at AX5.
+    /// Leaderboards' first "View All Rankings (N)" at AX5.
     @MainActor
     func testLeaderboardsViewAllRankingsIsReadableAtAX5() throws {
         try check(Self.leaderboards)

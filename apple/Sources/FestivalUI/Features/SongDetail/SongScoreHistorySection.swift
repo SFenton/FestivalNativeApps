@@ -112,11 +112,13 @@ struct SongScoreHistorySection: View {
                     // Pushes the Score History page; opens it in the trailing pane
                     // where Song Detail can split (view-all-cta R4 label first).
                     ListDetailLink(value: AppRoute.playerHistory(song, current)) {
-                        PurpleActionLabel(title: "View All Scores")
+                        PurpleActionLabel(title: ViewAllCta.viewAllScores)
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(
-                        PurpleActionName.spoken("View All Scores", card: "\(current.label) Score History")
+                        PurpleActionName.spoken(
+                            ViewAllCta.viewAllScores, card: "\(current.label) Score History"
+                        )
                     )
                     .accessibilityIdentifier("fst.song-detail.history.view-all")
                     .opacity(contentOpacity)

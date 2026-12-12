@@ -317,10 +317,12 @@ struct CompeteInstrumentLeaderboardSection: View {
                 } action: {
                     // Ends the card inside it, after the player's own row (#382).
                     NavigationLink(value: fullBoardRoute) {
-                        PurpleActionLabel(title: "View Full Leaderboard")
+                        PurpleActionLabel(title: ViewAllCta.viewFullLeaderboard)
                     }
                     .festivalRowButtonStyle()
-                    .accessibilityLabel(PurpleActionName.spoken("View Full Leaderboard", card: scope.label))
+                    .accessibilityLabel(PurpleActionName.spoken(
+                        ViewAllCta.viewFullLeaderboard, card: scope.label
+                    ))
                     .accessibilityIdentifier("fst.compete.leaderboard-card.\(scope.id).view-all")
                 }
                 // One rank, songs and score width for the card and the player's own row

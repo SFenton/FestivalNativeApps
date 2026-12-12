@@ -505,7 +505,7 @@ struct UIKitRootChromeInstallationTests {
         #expect(UKSectionSelection(previous: .songs, next: .songs).resetAfterSelection == nil)
     }
 
-    @Test("Pinned page actions occupy their own leading group at standard priority")
+    @Test("Pinned page actions occupy their own high-priority leading group")
     func pinnedActionsUseLeadingGroup() {
         let controller = UIViewController()
         let pinned = pageItem(identifier: "fst.player.select", label: "Select Player")
@@ -515,7 +515,7 @@ struct UIKitRootChromeInstallationTests {
         #expect(group?.representativeItem == nil)
         #expect(group?.barButtonItems.first === pinned)
         if #available(iOS 27.0, *) {
-            #expect(pinned.visibilityPriority == .standard)
+            #expect(pinned.visibilityPriority == .high)
         }
         #expect(controller.navigationItem.leftItemsSupplementBackButton)
 
@@ -546,6 +546,73 @@ struct UIKitRootChromeInstallationTests {
             if let match = button(identifiedBy: identifier, in: subview) { return match }
         }
         return nil
+    }
+}
+
+@MainActor
+@Suite("UIKit root chrome reconciliation")
+struct UKRootChromeReconcileTests {
+    private static let states: [UIControl.State] = [
+        .normal, .highlighted, .disabled, .selected, .focused,
+    ]
+
+    @Test("Split anchors retain every title-state attribute")
+    func splitScopeCopiesTitleAttributes() throws {
+        let source = styledItem(scope: "split")
+        let retained = UKRootChromeInstallation().reconcile([source], scope: "split")
+        let item = try #require(retained.first)
+        #expect(item !== source)
+        for state in Self.states {
+            let color = item.titleTextAttributes(for: state)?[.foregroundColor] as? UIColor
+            let sourceColor =
+                source.titleTextAttributes(for: state)?[.foregroundColor] as? UIColor
+            #expect(color == sourceColor)
+        }
+    }
+
+    @Test("Leading anchors retain style, priority, axis and platter separation")
+    func leadingScopeRetainsNativeBarState() throws {
+        let installation = UKRootChromeInstallation()
+        let original = styledItem(scope: "leading")
+        let retained = try #require(
+            installation.reconcile([original], scope: "leading").first
+        )
+        let replacement = styledItem(scope: "replacement")
+        replacement.accessibilityIdentifier = original.accessibilityIdentifier
+        let refreshed = try #require(
+            installation.reconcile([replacement], scope: "leading").first
+        )
+        #expect(refreshed === retained)
+        #expect(refreshed.style == replacement.style)
+        #expect(refreshed.accessibilityLabel == replacement.accessibilityLabel)
+        if #available(iOS 26.0, *) {
+            #expect(refreshed.sharesBackground == replacement.sharesBackground)
+        }
+        if #available(iOS 27.0, *) {
+            #expect(refreshed.visibilityPriority == replacement.visibilityPriority)
+        }
+        if #available(iOS 27.1, *) {
+            #expect(refreshed.axisBehavior == replacement.axisBehavior)
+        }
+    }
+
+    private func styledItem(scope: String) -> UIBarButtonItem {
+        let item = UIBarButtonItem(title: "Item Shop")
+        item.accessibilityIdentifier = "fst.song-detail.shop"
+        item.accessibilityLabel = "Item Shop \(scope)"
+        item.style = .done
+        for (index, state) in Self.states.enumerated() {
+            item.setTitleTextAttributes(
+                [.foregroundColor: UIColor(
+                    white: CGFloat(index + 1) / 10, alpha: 1
+                )],
+                for: state
+            )
+        }
+        if #available(iOS 26.0, *) { item.sharesBackground = false }
+        if #available(iOS 27.0, *) { item.visibilityPriority = .high }
+        if #available(iOS 27.1, *) { item.axisBehavior = .verticalPreferred }
+        return item
     }
 }
 

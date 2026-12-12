@@ -21,6 +21,8 @@ final class UKPercentileSongRowContent: UIView {
 
     private let inset: CGFloat = 10
     private var content: UIStackView?
+    private var songInfo: UKSongInfoView?
+    private var infoHeight: NSLayoutConstraint?
     private(set) var percentileField: UKSongMetadataFieldView?
     private var model = Model(title: nil, subtitle: nil, albumArt: nil, percentile: nil)
     private var layout: Layout = .inline
@@ -64,30 +66,36 @@ final class UKPercentileSongRowContent: UIView {
         self.layout = layout
         traits.performAsCurrent {
             content?.removeFromSuperview()
+            songInfo = nil
+            infoHeight = nil
             let art = UKArtworkTileView(size: 44)
             if let session {
                 art.configure(raw: model.albumArt, session: session)
             }
             art.isAccessibilityElement = false
-            let text: UIView
+            let identityText: UIView
             if let titleText = model.title {
-                let title = UKRowLabel(
-                    titleText, font: UKFont.font(.subheadline, weight: .semibold)
+                let info = UKSongInfoView()
+                let wraps = traits.preferredContentSizeCategory.isAccessibilityCategory
+                info.configure(
+                    title: titleText,
+                    subtitle: model.subtitle ?? "",
+                    wraps: wraps,
+                    displayScale: traits.displayScale
                 )
-                var rows: [UIView] = [title]
-                if let subtitleText = model.subtitle {
-                    rows.append(UKRowLabel(subtitleText, font: UKFont.font(.caption1)))
-                }
-                let stack = UIStackView(arrangedSubviews: rows)
-                stack.axis = .vertical
-                stack.spacing = 2
-                text = stack
+                let height = UKSongInfoView.fittingHeight(
+                    width: 160, wraps: wraps, traits: traits
+                )
+                infoHeight = info.heightAnchor.constraint(equalToConstant: height)
+                infoHeight?.isActive = true
+                songInfo = info
+                identityText = info
             } else {
-                text = redactionLines()
+                identityText = redactionLines()
             }
-            let info = UIStackView(arrangedSubviews: [art, text])
-            info.spacing = 12
-            info.alignment = .center
+            let identity = UIStackView(arrangedSubviews: [art, identityText])
+            identity.spacing = 12
+            identity.alignment = .center
             let field = model.percentile.map {
                 UKSongMetadataFieldView(
                     field: .percentile(
@@ -100,7 +108,7 @@ final class UKPercentileSongRowContent: UIView {
             field?.setContentHuggingPriority(.required, for: .horizontal)
             let stack: UIStackView
             if layout == .stacked {
-                var rows: [UIView] = [info]
+                var rows: [UIView] = [identity]
                 if let field {
                     rows.append(UIStackView(arrangedSubviews: [UIView(), field]))
                 }
@@ -109,7 +117,7 @@ final class UKPercentileSongRowContent: UIView {
                 stack.spacing = 6
                 stack.alignment = .fill
             } else {
-                stack = UIStackView(arrangedSubviews: [info] + (field.map { [$0] } ?? []))
+                stack = UIStackView(arrangedSubviews: [identity] + (field.map { [$0] } ?? []))
                 stack.axis = .horizontal
                 stack.spacing = 12
                 stack.alignment = .center
@@ -125,6 +133,23 @@ final class UKPercentileSongRowContent: UIView {
             ])
             content = stack
             accessibilityElementsHidden = true
+        }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard let songInfo, let infoHeight else { return }
+        let wraps = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+        let width = songInfo.bounds.width > 0
+            ? songInfo.bounds.width
+            : max(1, bounds.width - 76)
+        let height = UKSongInfoView.fittingHeight(
+            width: width, wraps: wraps, traits: traitCollection
+        )
+        if abs(infoHeight.constant - height) > 0.5 {
+            infoHeight.constant = height
+            content?.setNeedsLayout()
+            invalidateIntrinsicContentSize()
         }
     }
 
@@ -164,20 +189,36 @@ final class UKPercentileSongRowContent: UIView {
     static func height(
         forWidth width: CGFloat, model: Model, layout: Layout, traits: UITraitCollection
     ) -> CGFloat {
-        var measured: CGFloat = 0
+        var measured: CGFloat = 20
         traits.performAsCurrent {
-            let view = UKPercentileSongRowContent(
-                model: model, layout: layout, traits: traits, session: nil
+            let field = model.percentile.map {
+                UKSongMetadataFieldView(
+                    field: .percentile(
+                        $0, tier: SuggestionSongRowView.tier($0)
+                    ),
+                    traits: traits
+                )
+            }
+            let fieldSize = field?.intrinsicContentSize ?? .zero
+            let textWidth: CGFloat
+            if layout == .inline {
+                textWidth = max(
+                    1, width - 20 - 44 - 12 - 12 - max(0, fieldSize.width)
+                )
+            } else {
+                textWidth = max(1, width - 20 - 44 - 12)
+            }
+            let wraps = traits.preferredContentSizeCategory.isAccessibilityCategory
+            let infoHeight = UKSongInfoView.fittingHeight(
+                width: textWidth, wraps: wraps, traits: traits
             )
-            let scale = max(1, traits.displayScale)
-            let fitted = view.systemLayoutSizeFitting(
-                CGSize(width: width, height: UIView.layoutFittingCompressedSize.height),
-                withHorizontalFittingPriority: .required,
-                verticalFittingPriority: .fittingSizeLevel
-            ).height
-            measured = ceil(fitted * scale) / scale
+            let identityHeight = max(44, infoHeight)
+            measured += layout == .inline
+                ? max(identityHeight, fieldSize.height)
+                : identityHeight + 6 + fieldSize.height
         }
-        return measured
+        let scale = max(1, traits.displayScale)
+        return ceil(measured * scale) / scale
     }
 
     private func redactionLines() -> UIView {

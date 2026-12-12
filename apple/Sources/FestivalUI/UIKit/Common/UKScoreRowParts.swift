@@ -82,7 +82,7 @@ final class UKAccuracyBadgeView: UIView {
         let shape = GoldSkewBadgeShape(skewed: fullCombo && (compact || skewsAlways))
         let path = shape.path(in: bounds).cgPath
         fill.path = path
-        outline.path = path
+        outline.path = shape.inset(by: 1).path(in: bounds).cgPath
         fill.frame = bounds
         outline.frame = bounds
     }

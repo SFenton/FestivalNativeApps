@@ -51,10 +51,10 @@ import Testing
 
 @Test func viewAllLabelsIncludeCountOnlyWhenPositive() {
     let count = 868_901.formatted(.number.grouping(.automatic))
-    #expect(RankingsCountText.viewAllRankings(totalAccounts: 868_901) == "View all rankings (\(count))")
-    #expect(RankingsCountText.viewAllRankings(totalAccounts: 0) == "View all rankings")
-    #expect(RankingsCountText.viewAllBandRankings(totalTeams: 3) == "View all band rankings (3)")
-    #expect(RankingsCountText.viewAllBandRankings(totalTeams: 0) == "View all band rankings")
+    #expect(RankingsCountText.viewAllRankings(totalAccounts: 868_901) == "View All Rankings (\(count))")
+    #expect(RankingsCountText.viewAllRankings(totalAccounts: 0) == "View All Rankings")
+    #expect(RankingsCountText.viewAllBandRankings(totalTeams: 3) == "View All Band Rankings (3)")
+    #expect(RankingsCountText.viewAllBandRankings(totalTeams: 0) == "View All Band Rankings")
 }
 
 @Test func rankedCountSubtitlesPluralize() {

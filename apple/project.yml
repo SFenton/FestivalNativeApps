@@ -138,6 +138,10 @@ targets:
       - path: Tests/FestivalUITests/UKGlobalSearchReuseTests.swift
       - path: Tests/FestivalUITests/UKLoadMoreFooterTests.swift
       - path: Tests/FestivalUITests/UIKitRootChromeInstallationTests.swift
+      - path: Tests/FestivalUITests/RootChromeRailPriorityTests.swift
+      - path: Tests/FestivalUITests/SongDetailShopParityTests.swift
+      - path: Tests/FestivalUITests/PercentilePillShapeTests.swift
+      - path: Tests/FestivalUITests/RivalSongRowTests.swift
       - path: Tests/FestivalUITests/UIKitSettingsLayoutTests.swift
       - path: Tests/FestivalUITests/UKScrollOverflowTests.swift
       - path: Tests/FestivalUITests/UKScrollSurfacesTests.swift

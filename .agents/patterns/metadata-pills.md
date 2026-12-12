@@ -108,5 +108,6 @@ Agent decision (#644, 2026-10-13, owner may override with `/choose`). The web dr
 
 ## Guards (`tools/pattern_guard.py`)
 
+- `metadata-pills/apple-gold-outline-path`: UIKit gold percentile and accuracy outlines use `GoldSkewBadgeShape`, not the rounded-rectangle path that cusps at small heights.
 - `metadata-pills/android-private-pill`: no `fun …SeasonPill(` or `fun …PercentilePill(` outside `ui/design/MetadataPills.kt`.
 - `metadata-pills/windows-private-pill`: no pill brush key (`FST(SeasonPill|CurrentSeason|PercentileNeutral|PercentilePill|GoldPillFill)…Brush`) in `windows/Festival.App` outside `Themes/Styles.xaml`; pages build pills through `MetadataPills`.

@@ -34,8 +34,11 @@ final class UKProfileInstrumentHeader: UIView {
 /// outline for the top 5%, a sheared gold outline for the top 1%, else a subtle fill.
 final class UKPercentilePillView: UIView {
     private let topPercent: Int
-    private let shape = CAShapeLayer()
+    private let fill = CAShapeLayer()
+    private let outline = CAShapeLayer()
     private let label: UKLabel
+    private var labelLeading: NSLayoutConstraint!
+    private var labelTrailing: NSLayoutConstraint!
 
     /// Creates the pill.
     ///
@@ -52,11 +55,21 @@ final class UKPercentilePillView: UIView {
         label.setContentCompressionResistancePriority(.defaultHigh + 10, for: .horizontal)
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
-        layer.addSublayer(shape)
-        shape.fillColor = isGold ? UIColor.clear.cgColor : UIColor.white.withAlphaComponent(0.1).cgColor
-        shape.strokeColor = isGold ? BrandUIColors.goldStroke.cgColor : nil
-        shape.lineWidth = isGold ? 2 : 0
-        ukPin(label, insets: UIEdgeInsets(top: 3, left: 8, bottom: 3, right: 8))
+        layer.addSublayer(fill)
+        layer.addSublayer(outline)
+        fill.fillColor = isGold ? UIColor.clear.cgColor : UIColor.white.withAlphaComponent(0.1).cgColor
+        outline.fillColor = UIColor.clear.cgColor
+        outline.strokeColor = isGold ? BrandUIColors.goldStroke.cgColor : nil
+        outline.lineWidth = isGold ? 2 : 0
+        label.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(label)
+        labelLeading = label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8)
+        labelTrailing = label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8)
+        NSLayoutConstraint.activate([
+            labelLeading, labelTrailing,
+            label.topAnchor.constraint(equalTo: topAnchor, constant: 3),
+            label.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -3),
+        ])
         widthAnchor.constraint(greaterThanOrEqualToConstant: 76).isActive = true
         isUserInteractionEnabled = false
     }
@@ -66,8 +79,19 @@ final class UKPercentilePillView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        shape.frame = bounds
-        shape.path = Self.path(in: bounds, skewed: topPercent <= 1).cgPath
+        let horizontalInset = Self.horizontalInset(
+            height: bounds.height, skewed: topPercent <= 1
+        )
+        labelLeading.constant = horizontalInset
+        labelTrailing.constant = -horizontalInset
+        let path = Self.path(in: bounds, skewed: topPercent <= 1)
+        fill.frame = bounds
+        fill.path = path.cgPath
+        outline.frame = bounds
+        outline.path = GoldSkewBadgeShape(skewed: topPercent <= 1)
+            .inset(by: outline.lineWidth / 2)
+            .path(in: bounds)
+            .cgPath
     }
 
     /// The badge outline (``GoldSkewBadgeShape``): 8 pt corners, optionally sheared -8 degrees,
@@ -78,14 +102,36 @@ final class UKPercentilePillView: UIView {
     ///   - skewed: Apply the shear.
     /// - Returns: The outline.
     static func path(in rect: CGRect, skewed: Bool) -> UIBezierPath {
-        guard skewed, rect.width > 0, rect.height > 0 else {
-            return UIBezierPath(roundedRect: rect, cornerRadius: min(8, rect.height / 2))
-        }
-        let shift = tan(8 * CGFloat.pi / 180) * rect.height / 2
-        let local = CGRect(x: shift, y: 0, width: max(0, rect.width - 2 * shift), height: rect.height)
-        let path = UIBezierPath(roundedRect: local, cornerRadius: min(8, rect.height / 2))
-        path.apply(SongLeaderboardEntryRow.goldSkew(height: rect.height).concatenating(CGAffineTransform(translationX: rect.minX, y: rect.minY)))
-        return path
+        UIBezierPath(
+            cgPath: GoldSkewBadgeShape(skewed: skewed).path(in: rect).cgPath
+        )
+    }
+
+    /// Horizontal room reserved beside the one-line label.
+    ///
+    /// - Parameters:
+    ///   - height: Rendered or intrinsic pill height.
+    ///   - skewed: Whether the top-1% shear is active.
+    /// - Returns: Symmetric inset that clears the slanted outline.
+    static func horizontalInset(height: CGFloat, skewed: Bool) -> CGFloat {
+        let extra = skewed
+            ? ceil(tan(8 * CGFloat.pi / 180) * max(0, height))
+            : 0
+        return 8 + extra
+    }
+
+    override var intrinsicContentSize: CGSize {
+        let labelSize = label.intrinsicContentSize
+        let height = bounds.height > 0 ? bounds.height : labelSize.height + 6
+        return CGSize(
+            width: max(
+                76,
+                labelSize.width + 2 * Self.horizontalInset(
+                    height: height, skewed: topPercent <= 1
+                )
+            ),
+            height: labelSize.height + 6
+        )
     }
 }
 

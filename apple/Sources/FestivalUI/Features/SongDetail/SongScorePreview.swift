@@ -179,10 +179,12 @@ struct SongScorePreview: View {
     private var viewFullLink: some View {
         // The full board opens in the trailing pane where Song Detail can split.
         ListDetailLink(value: AppRoute.songLeaderboard(song, instrument, 1)) {
-            PurpleActionLabel(title: "View Full Leaderboard")
+            PurpleActionLabel(title: ViewAllCta.viewFullLeaderboard)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(PurpleActionName.spoken("View Full Leaderboard", card: instrument.label))
+        .accessibilityLabel(PurpleActionName.spoken(
+            ViewAllCta.viewFullLeaderboard, card: instrument.label
+        ))
         .accessibilityIdentifier(
             "fst.song-detail.leaderboard.\(instrument.rawValue)"
         )

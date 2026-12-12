@@ -347,7 +347,11 @@ enum UKRootChrome {
         let installation = installation(for: item)
         let stable = installation.reconcile(items, scope: "leading")
         for pinned in stable {
-            applyRailPlacement(highPriority: false, to: pinned, chrome: .verticalBar(.leading))
+            applyRailPlacement(
+                highPriority: RootChromeRailItem.primaryPageAction.staysVisibleAheadOfOthers,
+                to: pinned,
+                chrome: .verticalBar(.leading)
+            )
         }
         sync(stable, in: installation.leadingGroup)
         let groups = stable.isEmpty ? [] : [installation.leadingGroup]
@@ -390,7 +394,7 @@ nonisolated(unsafe) private var chromeInstallationKey: UInt8 = 0
 /// refreshing state; matching transition/accessibility identifiers update the retained
 /// object instead of removing the menu's anchor from the rail.
 @MainActor
-fileprivate final class UKRootChromeInstallation {
+final class UKRootChromeInstallation {
     let drawer = UIBarButtonItem(title: nil, image: nil, target: nil, action: nil)
     let bell = UIBarButtonItem(title: nil, image: nil, target: nil, action: nil)
     let profile = UIBarButtonItem(title: nil, image: nil, target: nil, action: nil)
@@ -524,6 +528,13 @@ fileprivate final class UKRootChromeInstallation {
         if target.largeContentSizeImage != source.largeContentSizeImage {
             target.largeContentSizeImage = source.largeContentSizeImage
         }
+        for state in [
+            UIControl.State.normal, .highlighted, .disabled, .selected, .focused,
+        ] {
+            target.setTitleTextAttributes(
+                source.titleTextAttributes(for: state), for: state
+            )
+        }
         if #available(iOS 26.0, *) {
             if target.identifier != source.identifier { target.identifier = source.identifier }
             target.badge = source.badge
@@ -531,6 +542,16 @@ fileprivate final class UKRootChromeInstallation {
                 target.hidesSharedBackground = source.hidesSharedBackground
             }
             if target.sharesBackground != source.sharesBackground { target.sharesBackground = source.sharesBackground }
+        }
+        if #available(iOS 27.0, *) {
+            if target.visibilityPriority != source.visibilityPriority {
+                target.visibilityPriority = source.visibilityPriority
+            }
+        }
+        if #available(iOS 27.1, *) {
+            if target.axisBehavior != source.axisBehavior {
+                target.axisBehavior = source.axisBehavior
+            }
         }
     }
 }

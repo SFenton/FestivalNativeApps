@@ -33,6 +33,7 @@ struct RootChromeRailPriorityTests {
     func primaryPageActionStaysVisible() {
         #expect(RootChromeRailItem.primaryPageAction.staysVisibleAheadOfOthers)
         #expect(!RootChromeRailItem.pageAction.staysVisibleAheadOfOthers)
+        #expect(RootChromeRailItem.songDetailAction.staysVisibleAheadOfOthers)
     }
 
     @Test("Player Select and Switch rank as the prominent primary rail action (issue #351)")
