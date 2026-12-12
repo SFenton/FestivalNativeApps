@@ -163,7 +163,8 @@ enum FirstRunDemoPool {
                 songId: "first-run-demo", instrument: Instrument.lead.rawValue,
                 newScore: sample.score, newRank: sample.fullCombo ? 1 : 2,
                 accuracy: sample.accuracy * 10_000, isFullCombo: sample.fullCombo,
-                stars: sample.fullCombo ? 6 : 5, changedAt: formatter.string(from: noon)
+                stars: sample.fullCombo ? 6 : 5, season: 12,
+                changedAt: formatter.string(from: noon)
             )
         }
     }

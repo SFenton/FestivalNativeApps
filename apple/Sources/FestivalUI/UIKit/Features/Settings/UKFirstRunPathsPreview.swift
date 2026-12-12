@@ -13,6 +13,7 @@ final class UKFirstRunPathsPreview: UIView, UKFirstRunDemoHosting {
     private var stage = FirstRunStage(size: .zero, isSplit: false, reduceMotion: false)
     private var instrument: Instrument = .lead
     private var difficulty: PathDifficulty = .expert
+    private var mode: PathViewMode = .image
     private var committedInstrument: Instrument = .lead
     private var committedDifficulty: PathDifficulty = .expert
     private var selectorRow: UIView?
@@ -153,16 +154,17 @@ final class UKFirstRunPathsPreview: UIView, UKFirstRunDemoHosting {
     private func rebuildSelectors() {
         selectorRow?.removeFromSuperview()
         let row = UKSongPathsSelectorRow.make(
-            instrument: instrument, difficulty: difficulty, mode: .image,
+            instrument: instrument, difficulty: difficulty, mode: mode,
             instruments: [.lead, .bass, .drums, .vocals], songUsesKeyboardIcon: false,
-            traits: traitCollection, layout: layout, includeView: false,
+            traits: traitCollection, layout: layout, includeView: true,
+            allowedModes: [.image, .text],
             identifierPrefix: "fst.first-run.demo.songinfo-paths"
         ) { [weak self] choice in
             guard let self else { return }
             switch choice {
             case let .instrument(value): self.choose(instrument: value, difficulty: self.difficulty)
             case let .difficulty(value): self.choose(instrument: self.instrument, difficulty: value)
-            case .mode: break
+            case let .mode(value): self.choose(mode: value)
             }
         }
         row.translatesAutoresizingMaskIntoConstraints = false
@@ -202,7 +204,22 @@ final class UKFirstRunPathsPreview: UIView, UKFirstRunDemoHosting {
             selectorHeight + 8 + chart.minimumSampleHeight(at: stage.size.width)
         )
         chart.layoutIfNeeded()
+        chart.setMode(mode)
         chart.setSample(instrument: committedInstrument, difficulty: committedDifficulty)
+    }
+
+    private func choose(mode: PathViewMode) {
+        guard self.mode != mode else { return }
+        self.mode = mode
+        rebuildSelectors()
+        chart.setMode(mode)
+        measuredBodyHeight = nil
+        layoutContent()
+        if let focus = selectorControls.first(where: {
+            $0.accessibilityIdentifier == "fst.first-run.demo.songinfo-paths.display"
+        }) {
+            UIAccessibility.post(notification: .layoutChanged, argument: focus)
+        }
     }
 
     func choose(instrument: Instrument, difficulty: PathDifficulty) {
@@ -248,9 +265,12 @@ final class UKFirstRunPathChartView: UIView {
     private let paperTitle = UKLabel("Example path", style: .caption1, weight: .semibold, lines: 0)
     private let selectionLabel = UKLabel("Lead · Expert", style: .caption1, lines: 0)
     private let staffView = UKFirstRunPathStaffView()
+    private let textStack = UIStackView()
     private lazy var bottomFade = UKEdgeFadeMask(view: staffView)
     private var instrument: Instrument = .lead
     private var difficulty: PathDifficulty = .expert
+    private var mode: PathViewMode = .image
+    private var activationCards: [UKPathActivationCardView] = []
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -270,7 +290,15 @@ final class UKFirstRunPathChartView: UIView {
             label.isAccessibilityElement = false
         }
         selectionLabel.textAlignment = .left
-        for view in [paperTitle, selectionLabel, staffView] { addSubview(view) }
+        textStack.axis = .vertical
+        textStack.spacing = 8
+        textStack.alignment = .fill
+        textStack.accessibilityIdentifier =
+            "fst.first-run.demo.songinfo-paths.activations"
+        for view in [paperTitle, selectionLabel, staffView, textStack] {
+            addSubview(view)
+        }
+        rebuildActivationCards()
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self, UITraitAccessibilityContrast.self]) {
             (self: UKFirstRunPathChartView, _) in self.setNeedsLayout()
         }
@@ -294,9 +322,16 @@ final class UKFirstRunPathChartView: UIView {
             x: inset, y: paperTitle.frame.maxY + 2, width: width, height: selectionHeight
         )
         let top = selectionLabel.frame.maxY + 8
-        staffView.frame = CGRect(
-            x: inset, y: top, width: width, height: max(0, bounds.height - top)
-        )
+        let available = max(0, bounds.height - top)
+        if mode == .text {
+            staffView.isHidden = true
+            textStack.isHidden = false
+            layoutActivationCards(width: width, availableHeight: available, top: top)
+        } else {
+            staffView.isHidden = false
+            textStack.isHidden = true
+            staffView.frame = CGRect(x: inset, y: top, width: width, height: available)
+        }
         applyAccessibilityAppearance()
     }
 
@@ -306,6 +341,21 @@ final class UKFirstRunPathChartView: UIView {
         selectionLabel.text = "\(instrument.label) · \(difficulty.label)"
         accessibilityValue = "\(instrument.label), \(difficulty.label)"
         staffView.apply(instrument: instrument, difficulty: difficulty)
+        rebuildActivationCards()
+        setNeedsLayout()
+    }
+
+    func setMode(_ mode: PathViewMode) {
+        guard self.mode != mode else { return }
+        self.mode = mode
+        isAccessibilityElement = mode != .text
+        accessibilityTraits = mode == .text ? [] : .image
+        accessibilityLabel = mode == .text ? nil : "Example path"
+        accessibilityValue = mode == .text
+            ? nil
+            : "\(instrument.label), \(difficulty.label)"
+        textStack.accessibilityElementsHidden = mode != .text
+        rebuildActivationCards()
         setNeedsLayout()
     }
 
@@ -320,6 +370,12 @@ final class UKFirstRunPathChartView: UIView {
             CGSize(width: contentWidth, height: .greatestFiniteMagnitude)
         ).height)
         let staffTop = 10 + title + 2 + selection + 8
+        if mode == .text {
+            let cardHeight = activationCards.map {
+                ceil(UKSelfSizing.fittingHeight(of: $0, width: contentWidth))
+            }.max() ?? 120
+            return max(104, ceil(staffTop + cardHeight + 8))
+        }
         return max(104, ceil(staffTop + 36 + 8))
     }
 
@@ -331,6 +387,7 @@ final class UKFirstRunPathChartView: UIView {
         let animator = UIViewPropertyAnimator(duration: duration, timingParameters: curve)
         animator.addAnimations {
             self.staffView.alpha = alpha
+            self.textStack.alpha = alpha
             self.selectionLabel.alpha = alpha
         }
         animator.addCompletion { if $0 == .end { completion?() } }
@@ -339,14 +396,16 @@ final class UKFirstRunPathChartView: UIView {
 
     func setSwappingContentAlpha(_ alpha: CGFloat) {
         staffView.layer.removeAllAnimations()
+        textStack.layer.removeAllAnimations()
         selectionLabel.layer.removeAllAnimations()
         staffView.alpha = alpha
+        textStack.alpha = alpha
         selectionLabel.alpha = alpha
     }
 
     func applyAccessibilityAppearance() {
         staffView.highContrast = UKAccessibility.hardEdge(traitCollection)
-        if UKAccessibility.hardEdge(traitCollection) {
+        if mode == .text || UKAccessibility.hardEdge(traitCollection) {
             bottomFade.remove()
             return
         }
@@ -359,6 +418,47 @@ final class UKFirstRunPathChartView: UIView {
         bottomFade.apply(stops: [(start, 1), (staffView.bounds.height, 0)])
         bottomFade.layout()
         staffView.setNeedsDisplay()
+    }
+
+    private func rebuildActivationCards() {
+        activationCards.forEach { $0.removeFromSuperview() }
+        activationCards = FirstRunPathSample.activations(
+            instrument: instrument, difficulty: difficulty
+        ).map {
+            UKPathActivationCardView(
+                row: $0,
+                identifierPrefix: "fst.first-run.demo.songinfo-paths.activation"
+            )
+        }
+        activationCards.forEach {
+            $0.isHidden = mode != .text
+            textStack.addArrangedSubview($0)
+        }
+    }
+
+    private func layoutActivationCards(
+        width: CGFloat, availableHeight: CGFloat, top: CGFloat
+    ) {
+        var required: CGFloat = 0
+        var visibleCount = 0
+        for card in activationCards {
+            let height = ceil(UKSelfSizing.fittingHeight(of: card, width: width))
+            let withSpacing = height + (visibleCount > 0 ? 8 : 0)
+            if visibleCount > 0, required + withSpacing > availableHeight {
+                break
+            }
+            required += withSpacing
+            visibleCount += 1
+        }
+        visibleCount = max(1, min(visibleCount, activationCards.count))
+        for (index, card) in activationCards.enumerated() {
+            card.isHidden = index >= visibleCount
+        }
+        textStack.frame = CGRect(
+            x: 14, y: top, width: width,
+            height: min(availableHeight, required)
+        )
+        textStack.layoutIfNeeded()
     }
 }
 

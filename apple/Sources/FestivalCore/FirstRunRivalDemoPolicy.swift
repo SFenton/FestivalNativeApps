@@ -1,5 +1,13 @@
 import Foundation
 
+// MARK: - Copy
+
+/// Stable local identity used by the Head-to-Head first-run sample.
+public enum FirstRunRivalDemoCopy {
+    /// The verbatim rival name shown in the web and native sample.
+    public static let headToHeadRival = "KeyDrifter"
+}
+
 // MARK: - Compete hub fit
 
 /// Measured whole-row layouts for the Compete hub's ranking and rivals phases.

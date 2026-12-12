@@ -38,6 +38,7 @@ final class UKFirstRunCompetitionPreview:
     private var showsRivals = false
     private var measurementCache: [MeasurementKey: Measurements] = [:]
     private var metricsCache: [MeasurementKey: FirstRunDemoMetrics] = [:]
+    private var hasRevealed = false
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -115,6 +116,7 @@ final class UKFirstRunCompetitionPreview:
     func firstRunDemoSetActive(_ active: Bool, animated: Bool) {
         if active, !isFirstRunActive { commitPhase(showsRivals: false) }
         firstRunSetActive(active, animated: animated)
+        if active { revealContent() }
     }
 
     var firstRunDemoEntranceItems: [(view: UIView, delay: TimeInterval)] { [] }
@@ -377,6 +379,13 @@ final class UKFirstRunCompetitionPreview:
 
     private func updateSnapshot() {
         accessibilityValue = showsRivals ? "rivals" : "leaderboard"
+    }
+
+    private func revealContent() {
+        guard !hasRevealed else { return }
+        hasRevealed = true
+        rankingPhase.alpha = 1
+        rivals.alpha = 1
     }
 }
 #endif

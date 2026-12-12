@@ -63,6 +63,44 @@ struct FirstRunPathSampleTests {
                 #expect(point.y >= radius && point.y + radius <= height)
             }
         }
+
+    }
+
+    @Test("Text-mode activation rows are deterministic and local for every sample")
+    func textActivations() {
+        var signatures: Set<String> = []
+        let instruments: [Instrument] = [.lead, .bass, .drums, .vocals]
+        for instrument in instruments {
+            for difficulty in PathDifficulty.allCases {
+                let rows = FirstRunPathSample.activations(
+                    instrument: instrument, difficulty: difficulty
+                )
+                #expect(rows.count == 4)
+                #expect(rows.map(\.number) == [1, 2, 3, 4])
+                #expect(rows.allSatisfy { $0.beat >= 0 && $0.seconds >= 0 })
+                #expect(rows.allSatisfy {
+                    $0.odPercent.map { (0...100).contains($0) } ?? true
+                })
+                #expect(rows.allSatisfy { !$0.frets.isEmpty })
+                signatures.insert(rows.map {
+                    "\($0.beat)-\($0.seconds)-\($0.frets.joined(separator: "."))"
+                }.joined(separator: "|"))
+                let repeated = FirstRunPathSample.activations(
+                    instrument: instrument, difficulty: difficulty
+                )
+                #expect(
+                    rows.map {
+                        "\($0.number)-\($0.beat)-\($0.seconds)-\($0.odPercent ?? -1)"
+                            + "-\($0.scoreBeforeActivation ?? -1)-\($0.frets)"
+                    }
+                        == repeated.map {
+                            "\($0.number)-\($0.beat)-\($0.seconds)-\($0.odPercent ?? -1)"
+                                + "-\($0.scoreBeforeActivation ?? -1)-\($0.frets)"
+                        }
+                )
+            }
+        }
+        #expect(signatures.count >= 4)
     }
 }
 private typealias NotePointFixture = FirstRunPathSample.Note

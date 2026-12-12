@@ -11,12 +11,15 @@ final class UKFirstRunSongChartPreview: UIView, UKFirstRunDemoHosting {
     private let showsSelection: Bool
     private let presentationDate = Date()
     private let card = UKGroupSectionView(rows: .flush(separatorInset: 14))
+    private let adjustableElement = UKFirstRunBarSelectAccessibilityView()
     private var chart: UKScoreHistoryChartView?
     private var stage = FirstRunStage(size: .zero, isSplit: false, reduceMotion: false)
     private var visibleEntries: [ScoreHistoryEntry] = []
     private var selectedID: String?
     private var visibleCount = 0
     private var active = false
+    private var playbackPaused = false
+    private var playbackStoppedByUser = false
     private var playbackTask: Task<Void, Never>?
     private var playbackDeadline = FirstRunDemoPausableDeadline(
         interval: FirstRunDemoTiming.barSelectInterval
@@ -40,8 +43,18 @@ final class UKFirstRunSongChartPreview: UIView, UKFirstRunDemoHosting {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = true
         clipsToBounds = true
-        isUserInteractionEnabled = false
-        accessibilityElementsHidden = true
+        isUserInteractionEnabled = showsSelection
+        isAccessibilityElement = false
+        accessibilityElementsHidden = !showsSelection
+        if showsSelection {
+            adjustableElement.accessibilityLabel = "Score history"
+            adjustableElement.accessibilityTraits = .adjustable
+            adjustableElement.accessibilityIdentifier =
+                "fst.first-run.demo.songinfo-bar-select.adjustable"
+            adjustableElement.onIncrement = { [weak self] in self?.selectAdjusted(by: 1) }
+            adjustableElement.onDecrement = { [weak self] in self?.selectAdjusted(by: -1) }
+            addSubview(adjustableElement)
+        }
         accessibilityIdentifier = "fst.first-run.demo.\(slideID)"
         card.accessibilityIdentifier = "fst.first-run.demo.\(slideID).card"
         card.translatesAutoresizingMaskIntoConstraints = true
@@ -88,7 +101,8 @@ final class UKFirstRunSongChartPreview: UIView, UKFirstRunDemoHosting {
         )
         return FirstRunDemoMetrics(
             minimumHeight: ceil(layout.minimumHeight),
-            minimumWidth: width, preferredHeight: 300, fit: .reflow
+            minimumWidth: width, preferredHeight: 300, fit: .reflow,
+            interactive: showsSelection
         )
     }
 
@@ -133,13 +147,25 @@ final class UKFirstRunSongChartPreview: UIView, UKFirstRunDemoHosting {
     }
 
     func firstRunDemoSetActive(_ active: Bool, animated: Bool) {
+        if active && !self.active {
+            playbackStoppedByUser = false
+            playbackDeadline.rearm()
+        }
         self.active = active
         refreshPlayback()
     }
 
+    func firstRunDemoPausePlayback(_ paused: Bool) {
+        playbackPaused = paused
+        refreshPlayback()
+    }
+
+    func firstRunDemoClaimsHorizontalPan(at point: CGPoint) -> Bool { false }
+
     override func layoutSubviews() {
         super.layoutSubviews()
         card.frame = bounds
+        adjustableElement.frame = bounds
     }
 
     override func didMoveToWindow() {
@@ -163,6 +189,8 @@ final class UKFirstRunSongChartPreview: UIView, UKFirstRunDemoHosting {
                 selectionStyle: showsSelection ? .stroke : .dim,
                 axisFont: layout.axisFont
             )),
+            interactive: showsSelection,
+            onDemoSelect: { [weak self] in self?.selectManually($0) },
             traits: traitCollection
         )
         chart.translatesAutoresizingMaskIntoConstraints = false
@@ -184,6 +212,7 @@ final class UKFirstRunSongChartPreview: UIView, UKFirstRunDemoHosting {
         } else if showsSelection, let last = visibleEntries.indices.last {
             chart.applyDemoSelection(last)
         }
+        updateAccessibilityValue()
         setNeedsLayout()
         layoutIfNeeded()
     }
@@ -192,7 +221,8 @@ final class UKFirstRunSongChartPreview: UIView, UKFirstRunDemoHosting {
         guard showsSelection else { return }
         let foreground = sceneActive ?? (window?.windowScene?.activationState == .foregroundActive)
         let running = FirstRunDemoTickerPolicy.runs(
-            active: active && foreground, enabled: visibleEntries.count >= 2, constrained: false,
+            active: active && foreground && !playbackPaused && !playbackStoppedByUser,
+            enabled: visibleEntries.count >= 2, constrained: false,
             reduceMotion: stage.reduceMotion || UKAccessibility.reduceMotion,
             stillBackground: DebugAnimationOverride.stillBackground,
             opaque: UKAccessibility.cardIsOpaque
@@ -281,5 +311,60 @@ final class UKFirstRunSongChartPreview: UIView, UKFirstRunDemoHosting {
         swapAnimator = inAnimator
         inAnimator.startAnimation()
     }
+
+    private func selectAdjusted(by offset: Int) {
+        guard showsSelection, !visibleEntries.isEmpty else { return }
+        let current = visibleEntries.firstIndex(where: { $0.changedAt == selectedID }) ?? 0
+        selectManually(min(max(0, current + offset), visibleEntries.count - 1), announce: true)
+    }
+
+    func selectManually(_ index: Int, announce: Bool = false) {
+        guard visibleEntries.indices.contains(index) else { return }
+        playbackStoppedByUser = true
+        pausePlayback()
+        swapAnimator?.stopAnimation(true)
+        swapAnimator = nil
+        selectedID = visibleEntries[index].changedAt
+        chart?.demoDetail.alpha = 1
+        chart?.applyDemoSelection(index)
+        updateAccessibilityValue()
+        if announce || UIAccessibility.isVoiceOverRunning,
+           let value = adjustableElement.accessibilityValue {
+            UIAccessibility.post(notification: .announcement, argument: value)
+        }
+    }
+
+    var firstRunDemoPlaybackStoppedByUser: Bool { playbackStoppedByUser }
+
+    private func updateAccessibilityValue() {
+        guard showsSelection else {
+            adjustableElement.accessibilityValue = nil
+            return
+        }
+        guard let index = visibleEntries.firstIndex(where: {
+            $0.changedAt == selectedID
+        }), visibleEntries.indices.contains(index) else {
+            adjustableElement.accessibilityValue = "No score selected"
+            return
+        }
+        let entry = visibleEntries[index]
+        let date = SongScoreHistoryChartMath.dateLabel(entry)
+        let season = entry.season.map {
+            ScoreSeasonPill.spokenLabel(season: $0, current: false)
+        } ?? "season not shown"
+        let accuracy = entry.accuracy.map {
+            "accuracy \(ScoreFormatting.accuracy($0)) percent"
+        } ?? "accuracy not available"
+        adjustableElement.accessibilityValue =
+            "\(date), \(season), score \(entry.newScore.formatted()), \(accuracy)"
+    }
+}
+
+private final class UKFirstRunBarSelectAccessibilityView: UIView {
+    var onIncrement: (() -> Void)?
+    var onDecrement: (() -> Void)?
+
+    override func accessibilityIncrement() { onIncrement?() }
+    override func accessibilityDecrement() { onDecrement?() }
 }
 #endif

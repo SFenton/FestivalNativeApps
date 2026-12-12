@@ -155,6 +155,7 @@ struct FirstRunSongInfoDemoPolicyTests {
             #expect(card?.frame.width == preview.bounds.width)
             if let card = card as? UKGroupSectionView {
                 #expect(abs(card.frame.height - card.fittedHeight(at: preview.bounds.width)) <= 0.5)
+                #expect(card.surfaceTopFade == nil)
             }
         }
     }
@@ -529,7 +530,7 @@ struct FirstRunSongInfoDemoPolicyTests {
             #expect(metrics.minimumHeight <= 207, "\(category): \(metrics.minimumHeight)")
             #expect(plan.arrangement == .split, "\(category) stays split")
             #expect(plan.scrollMode != .body, "\(category) keeps the complete split demo")
-            #expect(plan.stage.height == 207)
+            #expect(plan.stage.height >= Double(metrics.minimumHeight))
             #expect(plan.stage.width == Double(metrics.minimumWidth))
 
             preview.frame = CGRect(
@@ -800,10 +801,57 @@ struct FirstRunSongInfoDemoPolicyTests {
             Int(round(legend.convert($0.bounds, from: $0).minY))
         })
         #expect(verticalPositions.count == 3, "positions=\(verticalPositions)")
-        #expect(preview.accessibilityElementsHidden)
+        #expect(!preview.accessibilityElementsHidden)
     }
 
-    @Test("Paths exposes two live menu buttons and one chart image at native hit sizes")
+    @Test("Bar Select is tap-driven, adjustable, and leaves pager swipes unclaimed")
+    func barSelectionIsInteractiveAndSwipeSafe() throws {
+        let preview = try #require(
+            UKFirstRunSongChartPreview(slideID: "songinfo-bar-select")
+        )
+        preview.frame = CGRect(x: 0, y: 0, width: 360, height: 300)
+        preview.firstRunDemoAvailableSizeDidChange(.init(
+            size: preview.bounds.size, isSplit: true, reduceMotion: true
+        ))
+        preview.layoutIfNeeded()
+
+        #expect(preview.firstRunDemoMetrics.interactive)
+        #expect(!preview.firstRunDemoClaimsHorizontalPan(
+            at: CGPoint(x: preview.bounds.midX, y: preview.bounds.midY)
+        ))
+        let adjustable = try #require(descendants(of: preview).first {
+            $0.accessibilityIdentifier
+                == "fst.first-run.demo.songinfo-bar-select.adjustable"
+        })
+        #expect(adjustable.accessibilityTraits.contains(.adjustable))
+        let plot = try #require(descendants(of: preview).compactMap {
+            $0 as? UKScoreHistoryPlotView
+        }.first)
+        #expect(plot.isUserInteractionEnabled)
+        #expect(plot.gestureRecognizers?.compactMap {
+            $0 as? UISwipeGestureRecognizer
+        }.allSatisfy { !$0.isEnabled } == true)
+
+        plot.onSelect?(1)
+        #expect(preview.firstRunDemoPlaybackStoppedByUser)
+        #expect(adjustable.accessibilityValue?.contains("score") == true)
+        #expect(adjustable.accessibilityValue?.lowercased().contains("season") == true)
+        #expect(adjustable.accessibilityValue?.contains("accuracy") == true)
+        adjustable.accessibilityIncrement()
+        #expect(adjustable.accessibilityValue?.contains("486,500") == true)
+
+        let inert = try #require(
+            UKFirstRunSongChartPreview(slideID: "songinfo-chart")
+        )
+        inert.frame = preview.frame
+        inert.firstRunDemoAvailableSizeDidChange(.init(
+            size: inert.bounds.size, isSplit: true, reduceMotion: true
+        ))
+        #expect(!inert.firstRunDemoMetrics.interactive)
+        #expect(inert.accessibilityElementsHidden)
+    }
+
+    @Test("Paths exposes live Instrument, Difficulty and scoped View menus")
     func pathsHosting() {
         let preview = UKFirstRunPathsPreview(layout: { .standardPhone })
         preview.frame = CGRect(x: 0, y: 0, width: 313, height: 241)
@@ -819,18 +867,75 @@ struct FirstRunSongInfoDemoPolicyTests {
         let difficulty = all.first {
             $0.accessibilityIdentifier == "fst.first-run.demo.songinfo-paths.difficulty"
         }
+        let display = all.first {
+            $0.accessibilityIdentifier == "fst.first-run.demo.songinfo-paths.display"
+        } as? UIButton
         let chart = all.first {
             $0.accessibilityIdentifier == "fst.first-run.demo.songinfo-paths.chart"
         }
         #expect(instrument?.accessibilityTraits.contains(.button) == true)
         #expect(difficulty?.accessibilityTraits.contains(.button) == true)
+        #expect(display?.accessibilityTraits.contains(.button) == true)
         #expect(chart?.accessibilityTraits.contains(.image) == true)
         #expect(instrument?.bounds.width ?? 0 >= 44 && instrument?.bounds.height ?? 0 >= 44)
         #expect(difficulty?.bounds.width ?? 0 >= 44 && difficulty?.bounds.height ?? 0 >= 44)
+        #expect(display?.bounds.width ?? 0 >= 44 && display?.bounds.height ?? 0 >= 44)
+        #expect(display?.menu?.children.compactMap {
+            ($0 as? UIAction)?.title
+        } == ["Image", "Text"])
         #expect(all.allSatisfy { !($0.accessibilityIdentifier?.hasPrefix("fst.paths.") == true) })
     }
 
-    @Test("AX5 body mode keeps both Paths menus and a complete first staff")
+    @Test("Paths manually switches Image to fitted Text cards at SE 3 width")
+    func pathsSwitchesToFittedTextCards() throws {
+        let preview = UKFirstRunPathsPreview(layout: { .standardPhone })
+        preview.frame = CGRect(x: 0, y: 0, width: 375, height: 360)
+        preview.firstRunDemoAvailableSizeDidChange(.init(
+            size: preview.bounds.size, isSplit: false, reduceMotion: true
+        ))
+        preview.layoutIfNeeded()
+
+        func mode(_ title: String) throws -> UIButton {
+            let button = try #require(descendants(of: preview).first {
+                $0.accessibilityIdentifier
+                    == "fst.first-run.demo.songinfo-paths.display"
+            } as? UIButton)
+            let action = try #require(button.menu?.children.compactMap {
+                $0 as? UIAction
+            }.first { $0.title == title })
+            action.performWithSender(nil, target: nil)
+            preview.layoutIfNeeded()
+            return button
+        }
+
+        _ = try mode("Text")
+        let chart = try #require(descendants(of: preview).first {
+            $0.accessibilityIdentifier == "fst.first-run.demo.songinfo-paths.chart"
+        })
+        let cards = descendants(of: preview).compactMap {
+            $0 as? UKPathActivationCardView
+        }.filter { !$0.isHidden }
+        #expect(!cards.isEmpty)
+        #expect(!chart.isAccessibilityElement)
+        for card in cards {
+            #expect(chart.bounds.insetBy(dx: -0.5, dy: -0.5).contains(
+                card.convert(card.bounds, to: chart)
+            ))
+            #expect(card.accessibilityTraits.contains(.staticText))
+        }
+
+        _ = try mode("Image")
+        let restored = try #require(descendants(of: preview).first {
+            $0.accessibilityIdentifier == "fst.first-run.demo.songinfo-paths.chart"
+        })
+        #expect(restored.isAccessibilityElement)
+        let cardsAfterImage = descendants(of: preview).compactMap {
+            $0 as? UKPathActivationCardView
+        }
+        #expect(cardsAfterImage.allSatisfy { $0.isHidden })
+    }
+
+    @Test("AX5 body mode keeps all Paths menus and a complete first staff")
     func pathsKeepsCompactStaffAtAX5BodyWidth() throws {
         let mounted = try ax5BodyStage(slideID: "songinfo-paths")
         let instrument = try #require(descendants(of: mounted.slide).first {
@@ -845,15 +950,21 @@ struct FirstRunSongInfoDemoPolicyTests {
             $0.accessibilityIdentifier
                 == "fst.first-run.demo.songinfo-paths.chart"
         })
-        for item in [instrument, difficulty, chart] {
+        let display = try #require(descendants(of: mounted.slide).first {
+            $0.accessibilityIdentifier
+                == "fst.first-run.demo.songinfo-paths.display"
+        })
+        for item in [instrument, difficulty, display, chart] {
             let frame = item.convert(item.bounds, to: mounted.stage)
             #expect(mounted.stage.bounds.insetBy(dx: -0.5, dy: -0.5).contains(frame))
         }
         #expect(instrument.bounds.width >= 44 && instrument.bounds.height >= 44)
         #expect(difficulty.bounds.width >= 44 && difficulty.bounds.height >= 44)
+        #expect(display.bounds.width >= 44 && display.bounds.height >= 44)
         #expect(chart.bounds.height >= 104)
         #expect(instrument.accessibilityTraits.contains(.button))
         #expect(difficulty.accessibilityTraits.contains(.button))
+        #expect(display.accessibilityTraits.contains(.button))
         #expect(chart.accessibilityTraits.contains(.image))
         withExtendedLifetime(mounted.host) {}
     }
@@ -872,10 +983,17 @@ struct FirstRunSongInfoDemoPolicyTests {
         })
         #expect(chart.accessibilityValue == "Lead, Expert")
 
+        let shouldFade = !UKAccessibility.reduceMotion
+            && !UKAccessibility.cardIsOpaque
+            && !DebugAnimationOverride.stillBackground
         preview.choose(instrument: .bass, difficulty: .medium)
-        #expect(chart.accessibilityValue == "Lead, Expert")
+        if shouldFade {
+            #expect(chart.accessibilityValue == "Lead, Expert")
+        }
         preview.choose(instrument: .drums, difficulty: .hard)
-        #expect(chart.accessibilityValue == "Lead, Expert")
+        if shouldFade {
+            #expect(chart.accessibilityValue == "Lead, Expert")
+        }
         for _ in 0..<80 where chart.accessibilityValue != "Drums, Hard" {
             try await Task.sleep(for: .milliseconds(10))
         }

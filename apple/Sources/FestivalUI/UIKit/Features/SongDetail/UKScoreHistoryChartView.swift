@@ -48,6 +48,7 @@ final class UKScoreHistoryPlotView: UKHistoryChartViewport {
     private var heightConstraint: NSLayoutConstraint?
     private let accuracyCeiling = UILabel()
     private var demoAxisFont: UIFont?
+    private var swipeRecognizers: [UISwipeGestureRecognizer] = []
 
     override var axisFont: UIFont { demoAxisFont ?? super.axisFont }
 
@@ -75,6 +76,7 @@ final class UKScoreHistoryPlotView: UKHistoryChartViewport {
             let swipe = UISwipeGestureRecognizer(target: self, action: #selector(swiped(_:)))
             swipe.direction = direction
             addGestureRecognizer(swipe)
+            swipeRecognizers.append(swipe)
         }
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (self: UKScoreHistoryPlotView, _) in
             self.accuracyCeiling.font = self.axisFont
@@ -250,7 +252,10 @@ final class UKScoreHistoryPlotView: UKHistoryChartViewport {
     // MARK: Gestures
 
     /// Applies a measured demo plot shape while preserving the live defaults.
-    func applyDemo(_ layout: UKScoreHistoryChartView.DemoLayout) {
+    func applyDemo(
+        _ layout: UKScoreHistoryChartView.DemoLayout,
+        interactive: Bool
+    ) {
         demoAxisFont = layout.axisFont
         accuracyCeiling.font = axisFont
         heightConstraint?.constant = layout.plotHeight
@@ -258,6 +263,8 @@ final class UKScoreHistoryPlotView: UKHistoryChartViewport {
         selectionStyle = layout.selectionStyle
         tickLevel = layout.tickLevel
         usesMeasuredDemoWidth = true
+        isUserInteractionEnabled = interactive
+        swipeRecognizers.forEach { $0.isEnabled = false }
         setNeedsLayout()
         setNeedsDisplay()
     }
@@ -351,11 +358,15 @@ final class UKScoreHistoryChartView: UIView {
     ///   - reservesPager: Keep the pager row's space even when one page holds everything.
     ///   - currentSeason: The catalogue's current season, for the detail row.
     ///   - configuration: The live production chart or the opt-in guide presentation.
+    ///   - interactive: Whether a demo accepts direct bar selection.
+    ///   - onDemoSelect: Guide callback for a tapped bar index.
     ///   - traits: Optional guide traits when the chart is created before joining its host.
     init(
         rows: [ScoreHistoryEntry], instrument: Instrument, chartWidth: CGFloat,
         reservesPager: Bool, currentSeason: Int?,
         configuration: Configuration = .live,
+        interactive: Bool = false,
+        onDemoSelect: ((Int) -> Void)? = nil,
         traits: UITraitCollection? = nil
     ) {
         self.rows = rows
@@ -383,7 +394,11 @@ final class UKScoreHistoryChartView: UIView {
         plot.points = points
         plot.top = top
         plot.onSelect = { [weak self] in
-            if case .live = configuration { self?.select($0) }
+            if case .live = configuration {
+                self?.select($0)
+            } else if interactive {
+                onDemoSelect?($0)
+            }
         }
         plot.onPage = { [weak self] direction in
             guard case .live = configuration else { return }
@@ -396,8 +411,7 @@ final class UKScoreHistoryChartView: UIView {
         stack.spacing = 10
         stack.translatesAutoresizingMaskIntoConstraints = false
         if case let .demo(layout) = configuration {
-            plot.applyDemo(layout)
-            plot.isUserInteractionEnabled = false
+            plot.applyDemo(layout, interactive: interactive)
             if layout.titles == .rotated {
                 let row = UIStackView(arrangedSubviews: [
                     UKRotatedAxisTitle(text: "Score", degrees: -90),

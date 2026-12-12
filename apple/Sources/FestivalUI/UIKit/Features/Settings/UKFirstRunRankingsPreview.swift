@@ -9,7 +9,9 @@ import UIKit
 @MainActor
 final class UKFirstRunRankingsPreview: UIView, UKFirstRunDemoHosting {
     private enum Kind {
-        case overview, yourRank
+        case overview, competeOverview, yourRank
+
+        var showsHeader: Bool { self != .yourRank }
     }
 
     private let kind: Kind
@@ -23,8 +25,15 @@ final class UKFirstRunRankingsPreview: UIView, UKFirstRunDemoHosting {
     private var fittedHeaderHeight: CGFloat = 0
     private var fittedCardHeight: CGFloat = 0
     private var active = false
+    private var playbackPaused = false
+    private var rotation = FirstRunInstrumentRotation(
+        visibleInstruments: Instrument.allCases.filter(UKSettings.visibleInstruments().contains)
+    )
+    private var rotationTask: Task<Void, Never>?
+    private var rotationRunStarted: ContinuousClock.Instant?
     private var pulseEpoch: CFTimeInterval?
     private var accessibilityObserver: UKAccessibilityObserver?
+    nonisolated(unsafe) private var settingsObserver: NSObjectProtocol?
     private nonisolated(unsafe) var sceneObservers: [NSObjectProtocol] = []
 
     /// Creates a Leaderboards illustration.
@@ -32,7 +41,8 @@ final class UKFirstRunRankingsPreview: UIView, UKFirstRunDemoHosting {
     /// - Parameter slideID: The slide's registered catalogue identifier.
     init?(slideID: String) {
         switch slideID {
-        case "leaderboards-overview", "compete-leaderboards": kind = .overview
+        case "leaderboards-overview": kind = .overview
+        case "compete-leaderboards": kind = .competeOverview
         case "leaderboards-your-rank": kind = .yourRank
         default: return nil
         }
@@ -44,7 +54,7 @@ final class UKFirstRunRankingsPreview: UIView, UKFirstRunDemoHosting {
         card.translatesAutoresizingMaskIntoConstraints = true
 
         switch kind {
-        case .overview:
+        case .overview, .competeOverview:
             header = UKInstrumentSectionHeaderView(
                 title: Instrument.lead.label, instrument: .lead, variant: .leaderboard
             )
@@ -56,11 +66,17 @@ final class UKFirstRunRankingsPreview: UIView, UKFirstRunDemoHosting {
             rows.enumerated().forEach { index, row in
                 row.accessibilityIdentifier = "\(prefix).row.\(index + 1)"
             }
+            if kind == .competeOverview {
+                action = UKPurpleActionButton(
+                    title: ViewAllCta.viewFullLeaderboard,
+                    card: nil,
+                    identifier: "fst.first-run.demo.compete-leaderboards.view-all"
+                )
+            }
         case .yourRank:
             rows = Self.rankingRows(FirstRunDemoPool.rankingNeighborhood, showsSongsColumn: false)
-            let title = RankingsCountText.viewAllRankings(totalAccounts: 0)
             action = UKPurpleActionButton(
-                title: title, card: nil,
+                title: ViewAllCta.viewAllRankings, card: nil,
                 identifier: "fst.first-run.demo.leaderboards-your-rank.view-all"
             )
             card.accessibilityIdentifier = "fst.first-run.demo.leaderboards-your-rank.card"
@@ -75,24 +91,33 @@ final class UKFirstRunRankingsPreview: UIView, UKFirstRunDemoHosting {
         if let header { addSubview(header) }
         addSubview(card)
 
-        if kind == .yourRank, let action {
-            pulse.accessibilityIdentifier = "fst.first-run.demo.leaderboards-your-rank.pulse"
+        if let action {
+            pulse.accessibilityIdentifier =
+                "fst.first-run.demo.\(slideID).pulse"
             action.ukPin(pulse)
-            accessibilityObserver = UKAccessibilityObserver { [weak self] in self?.refreshPulse() }
-            let center = NotificationCenter.default
-            sceneObservers = [UIScene.didActivateNotification, UIScene.willDeactivateNotification].map { name in
-                center.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
-                    guard let scene = note.object as? UIScene else { return }
-                    let sceneID = ObjectIdentifier(scene)
-                    MainActor.assumeIsolated {
-                        guard let self, let ownScene = self.window?.windowScene,
-                              ObjectIdentifier(ownScene) == sceneID else { return }
-                        self.refreshPulse(
-                            sceneActive: name == UIScene.didActivateNotification
-                        )
-                    }
+        }
+        accessibilityObserver = UKAccessibilityObserver { [weak self] in
+            self?.refreshPulse()
+            self?.refreshRotation()
+        }
+        let center = NotificationCenter.default
+        sceneObservers = [UIScene.didActivateNotification, UIScene.willDeactivateNotification].map { name in
+            center.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                guard let scene = note.object as? UIScene else { return }
+                let sceneID = ObjectIdentifier(scene)
+                MainActor.assumeIsolated {
+                    guard let self, let ownScene = self.window?.windowScene,
+                          ObjectIdentifier(ownScene) == sceneID else { return }
+                    let foreground = name == UIScene.didActivateNotification
+                    self.refreshPulse(sceneActive: foreground)
+                    self.refreshRotation(sceneActive: foreground)
                 }
             }
+        }
+        settingsObserver = NotificationCenter.default.addObserver(
+            forName: UKSettings.didChange, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refreshVisibleInstruments() }
         }
     }
 
@@ -100,12 +125,17 @@ final class UKFirstRunRankingsPreview: UIView, UKFirstRunDemoHosting {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
     deinit {
+        rotationTask?.cancel()
         sceneObservers.forEach(NotificationCenter.default.removeObserver)
+        if let settingsObserver {
+            NotificationCenter.default.removeObserver(settingsObserver)
+        }
     }
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
         refreshPulse()
+        refreshRotation()
     }
 
     // MARK: UKFirstRunDemoHosting
@@ -124,9 +154,12 @@ final class UKFirstRunRankingsPreview: UIView, UKFirstRunDemoHosting {
         let rowHeight = measuredRowHeights(width: width).first ?? 48
         if kind == .yourRank {
             minimumHeight = rowHeight + measuredActionBlock(width: width)
-        } else {
+        } else if kind.showsHeader {
             minimumHeight = measuredHeaderHeight(width: width)
                 + UKInstrumentSectionHeaderView.spacingToCard + rowHeight
+                + (kind == .competeOverview ? measuredActionBlock(width: width) : 0)
+        } else {
+            minimumHeight = rowHeight
         }
         return FirstRunDemoMetrics(
             minimumHeight: ceilToPixel(minimumHeight),
@@ -146,12 +179,12 @@ final class UKFirstRunRankingsPreview: UIView, UKFirstRunDemoHosting {
             items.append((header, 0))
         }
         if let materials = card.cardSurface?.materialEntranceViews {
-            let delay = kind == .overview ? FirstRunMotion.rowStaggerSeconds : 0
+            let delay = kind.showsHeader ? FirstRunMotion.rowStaggerSeconds : 0
             items += materials.map { ($0, delay) }
         }
         let visible = Array(rows[visibleRowRange])
         for (index, row) in visible.enumerated() {
-            let step = kind == .overview ? index + 1 : index
+            let step = kind.showsHeader ? index + 1 : index
             let delay = Double(step) * FirstRunMotion.rowStaggerSeconds
             items.append((row, delay))
             // Each divider enters with the row below it.
@@ -184,6 +217,13 @@ final class UKFirstRunRankingsPreview: UIView, UKFirstRunDemoHosting {
         self.active = active
         if active, pulseEpoch == nil { pulseEpoch = CACurrentMediaTime() }
         refreshPulse()
+        refreshRotation()
+    }
+
+    func firstRunDemoPausePlayback(_ paused: Bool) {
+        playbackPaused = paused
+        refreshPulse()
+        refreshRotation()
     }
 
     override func layoutSubviews() {
@@ -202,9 +242,12 @@ final class UKFirstRunRankingsPreview: UIView, UKFirstRunDemoHosting {
         let headerHeight = measuredHeaderHeight(width: width)
 
         switch kind {
-        case .overview:
+        case .overview, .competeOverview:
+            let actionBlock = kind == .competeOverview
+                ? measuredActionBlock(width: width)
+                : 0
             let result = FirstRunRankingsFit.solve(
-                availableHeight: Double(stage.size.height),
+                availableHeight: Double(max(0, stage.size.height - actionBlock)),
                 headerHeight: Double(headerHeight),
                 headerGap: Double(UKInstrumentSectionHeaderView.spacingToCard),
                 rowHeights: heights.map(Double.init),
@@ -217,6 +260,7 @@ final class UKFirstRunRankingsPreview: UIView, UKFirstRunDemoHosting {
             fittedCardHeight = CGFloat(result.requiredHeight)
                 - fittedHeaderHeight
                 - (result.showsHeader ? UKInstrumentSectionHeaderView.spacingToCard : 0)
+                + actionBlock
         case .yourRank:
             let actionBlock = measuredActionBlock(width: width)
             let result = FirstRunRankWindow.fit(
@@ -275,10 +319,10 @@ final class UKFirstRunRankingsPreview: UIView, UKFirstRunDemoHosting {
     // MARK: Pulse
 
     private func refreshPulse(sceneActive: Bool? = nil) {
-        guard kind == .yourRank else { return }
+        guard action != nil else { return }
         let foreground = window?.windowScene?.activationState == .foregroundActive
         let running = FirstRunPulsePolicy.runs(
-            slideActive: active && (sceneActive ?? foreground),
+            slideActive: active && !playbackPaused && (sceneActive ?? foreground),
             reduceMotion: UKAccessibility.reduceMotion,
             stillBackground: DebugAnimationOverride.stillBackground
         ) && !UKAccessibility.cardIsOpaque
@@ -336,6 +380,79 @@ final class UKFirstRunRankingsPreview: UIView, UKFirstRunDemoHosting {
     private func ceilToPixel(_ value: CGFloat) -> CGFloat {
         let scale = window?.screen.scale ?? UIScreen.main.scale
         return ceil(max(0, value) * scale) / scale
+    }
+
+    private func refreshVisibleInstruments() {
+        let visible = Instrument.allCases.filter(UKSettings.visibleInstruments().contains)
+        guard rotation.setVisibleInstruments(visible) else { return }
+        pauseRotation()
+        applyRotatedInstrument()
+    }
+
+    private func refreshRotation(sceneActive: Bool? = nil) {
+        guard kind == .overview else { return }
+        let foreground = sceneActive ?? (
+            window?.windowScene?.activationState == .foregroundActive
+        )
+        if rotation.canRotate(
+            isActive: active,
+            isPaused: playbackPaused,
+            reduceMotion: stage.reduceMotion || UKAccessibility.reduceMotion,
+            voiceOver: UIAccessibility.isVoiceOverRunning,
+            switchControl: UIAccessibility.isSwitchControlRunning,
+            stillBackground: DebugAnimationOverride.stillBackground,
+            opaqueCard: UKAccessibility.cardIsOpaque,
+            sceneActive: foreground
+        ) {
+            startRotationIfNeeded()
+        } else {
+            pauseRotation()
+        }
+    }
+
+    private func startRotationIfNeeded() {
+        guard rotationTask == nil else { return }
+        let started = ContinuousClock.now
+        rotationRunStarted = started
+        let remaining = rotation.deadline.remaining
+        rotationTask = Task { @MainActor [weak self] in
+            var deadline = started.advanced(by: remaining)
+            while !Task.isCancelled {
+                do { try await Task.sleep(until: deadline, tolerance: .milliseconds(8), clock: .continuous) }
+                catch { return }
+                guard let self, !Task.isCancelled else { return }
+                self.rotationRunStarted = deadline
+                if self.rotation.advance() {
+                    self.applyRotatedInstrument()
+                }
+                deadline = deadline.advanced(by: FirstRunDemoTiming.swapInterval)
+            }
+        }
+    }
+
+    private func pauseRotation() {
+        if let started = rotationRunStarted {
+            rotation.pause(after: ContinuousClock.now - started)
+        }
+        rotationTask?.cancel()
+        rotationTask = nil
+        rotationRunStarted = nil
+    }
+
+    private func applyRotatedInstrument() {
+        guard kind == .overview, let instrument = rotation.currentInstrument else { return }
+        header?.removeFromSuperview()
+        let next = UKInstrumentSectionHeaderView(
+            title: instrument.label, instrument: instrument, variant: .leaderboard
+        )
+        next.translatesAutoresizingMaskIntoConstraints = true
+        next.accessibilityIdentifier =
+            "fst.first-run.demo.leaderboards-overview.header"
+        header = next
+        addSubview(next)
+        solveFit()
+        layoutFittedDemo()
+        refreshRotation()
     }
 }
 

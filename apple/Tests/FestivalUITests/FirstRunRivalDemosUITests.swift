@@ -107,12 +107,38 @@ struct FirstRunRivalDemosUITests {
         #expect(descendants(in: row).contains { $0 is UKRivalSongRowView })
         let labels = descendants(in: row).compactMap { $0 as? UILabel }.map(\.text).compactMap { $0 }
         #expect(!labels.contains { $0.contains("fst-first-run-placeholder") })
+        #expect(labels.contains {
+            $0.contains(FirstRunRivalDemoCopy.headToHeadRival)
+        })
         let rows = descendants(in: demo).filter {
             $0.accessibilityIdentifier?.hasPrefix("fst.first-run.demo.rivals-detail.row.") == true
         }
         #expect(!rows.isEmpty)
         try assertInsideStage([card] + rows, demo: demo)
         #expect(starts.value == 0)
+    }
+
+    @Test("Head-to-head artwork stays loaded across a pager pause and swipe")
+    func detailArtworkSurvivesSwipe() {
+        let demo = UKFirstRunRivalsDetailPreview(
+            session: sessionWithoutReads(Starts())
+        )
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 375, height: 667))
+        let controller = UIViewController()
+        window.rootViewController = controller
+        controller.view.addSubview(demo)
+        window.makeKeyAndVisible()
+        demo.frame = CGRect(x: 0, y: 0, width: 375, height: 300)
+        demo.firstRunDemoAvailableSizeDidChange(
+            .init(size: demo.bounds.size, isSplit: false, reduceMotion: true)
+        )
+        demo.firstRunDemoSetActive(true, animated: false)
+        controller.view.layoutIfNeeded()
+        let before = demo.firstRunDemoAllowsArtwork
+        demo.firstRunDemoPausePlayback(true)
+        demo.firstRunDemoSetActive(false, animated: false)
+        #expect(demo.firstRunDemoAllowsArtwork == before)
+        window.isHidden = true
     }
 
     @Test("Head-to-head rows grow when narrow rank pills stack")
@@ -181,13 +207,68 @@ struct FirstRunCompeteDemosUITests {
             "fst.first-run.demo.compete-leaderboards.card", in: demo
         )
         _ = try identified("fst.first-run.demo.compete-leaderboards.row.1", in: demo)
+        let action = try identified(
+            "fst.first-run.demo.compete-leaderboards.view-all", in: demo
+        )
         #expect(abs(header.convert(header.bounds, to: demo).width - demo.bounds.width) <= 0.5)
         #expect(abs(card.convert(card.bounds, to: demo).width - demo.bounds.width) <= 0.5)
         #expect(demo.accessibilityElementsHidden)
         #expect(!demo.isUserInteractionEnabled)
+        let actionTitles = descendants(in: action).compactMap {
+            ($0 as? UILabel)?.text
+        }
+        #expect(actionTitles.contains(ViewAllCta.viewFullLeaderboard))
         #expect(descendants(in: demo).allSatisfy {
             $0.accessibilityIdentifier != "fst.first-run.demo.leaderboards-overview.header"
         })
+    }
+
+    @Test("Compete leaderboard CTA and rows fit the SE 3 portrait stage")
+    func competeLeaderboardFitsSE3() throws {
+        let demo = try #require(
+            UKFirstRunRankingsPreview(slideID: "compete-leaderboards")
+        )
+        demo.frame = CGRect(x: 0, y: 0, width: 375, height: 360)
+        demo.firstRunDemoAvailableSizeDidChange(
+            .init(size: demo.bounds.size, isSplit: false, reduceMotion: true)
+        )
+        demo.layoutIfNeeded()
+        let action = try identified(
+            "fst.first-run.demo.compete-leaderboards.view-all", in: demo
+        )
+        let row = try identified(
+            "fst.first-run.demo.compete-leaderboards.row.1", in: demo
+        )
+        for item in [action, row] {
+            let frame = item.convert(item.bounds, to: demo)
+            #expect(demo.bounds.insetBy(dx: -0.5, dy: -0.5).contains(frame))
+        }
+        #expect(!action.isHidden && !row.isHidden)
+    }
+
+    @Test("Rank By uses an external section header over the shared modal card")
+    func rankByUsesModalCard() throws {
+        let demo = UKFirstRunRankByPreview()
+        demo.frame = CGRect(x: 0, y: 0, width: 375, height: 360)
+        demo.firstRunDemoAvailableSizeDidChange(
+            .init(size: demo.bounds.size, isSplit: false, reduceMotion: true)
+        )
+        demo.layoutIfNeeded()
+        let card = try #require(descendants(in: demo).compactMap {
+            $0 as? UKFirstRunModalCard
+        }.first)
+        let header = try identified(
+            "fst.first-run.demo.leaderboards-experimental-metrics.heading",
+            in: demo
+        )
+        let rows = descendants(in: card).filter { $0 is UKRadioRow }
+        #expect(!rows.isEmpty)
+        #expect(!descendants(in: card).contains(where: { $0 === header }))
+        for row in rows where !row.isHidden {
+            let frame = row.convert(row.bounds, to: card)
+            #expect(card.bounds.insetBy(dx: -0.5, dy: -0.5).contains(frame))
+        }
+        demo.firstRunDemoPausePlayback(true)
     }
 
     @Test("Compete hub fits canonical ranking and rival phases inside the stage")

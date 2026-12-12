@@ -100,6 +100,39 @@ public enum FirstRunPathSample {
         )
     }
 
+    /// Builds deterministic text-mode activations for the local Path lesson.
+    ///
+    /// - Parameters:
+    ///   - instrument: Displayed chart instrument.
+    ///   - difficulty: Displayed path difficulty.
+    /// - Returns: A bounded local sequence requiring no service request.
+    public static func activations(
+        instrument: Instrument, difficulty: PathDifficulty
+    ) -> [PathActivationRow] {
+        let instruments: [Instrument] = [.lead, .bass, .drums, .vocals]
+        let instrumentIndex = instruments.firstIndex(of: instrument) ?? 0
+        let difficultyIndex = PathDifficulty.allCases.firstIndex(of: difficulty) ?? 0
+        let fretSets: [[String]] = [
+            ["green", "yellow"],
+            ["red", "blue"],
+            ["green", "orange"],
+            ["yellow", "blue", "orange"],
+        ]
+        return (0..<4).map { index in
+            let fretIndex = (index + instrumentIndex + difficultyIndex) % fretSets.count
+            return PathActivationRow(
+                number: index + 1,
+                instruction: index == 1 ? "Squeeze" : nil,
+                beat: 8 + Double(index * 24 + difficultyIndex * 2),
+                seconds: 4.25 + Double(index * 7 + instrumentIndex),
+                odPercent: Double(min(100, 20 + ((index + difficultyIndex) * 20))),
+                scoreBeforeActivation: 24_000 + (index * 18_500)
+                    + (instrumentIndex * 1_250),
+                frets: fretSets[fretIndex]
+            )
+        }
+    }
+
     /// Counts whole 36 pt staves on a 58 pt pitch in a measured chart.
     ///
     /// - Parameters:
