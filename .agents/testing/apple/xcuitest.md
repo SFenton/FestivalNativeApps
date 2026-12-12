@@ -26,7 +26,10 @@ before writing a real journey.
 `testDuoFeedbackAttachmentSurvivesFullyOpenReturn` require Xcode and iOS 27.3, a
 dedicated Duo simulator seeded with a synthetic photo in Photos, the loopback
 Feedback fixture, and `TEST_RUNNER_FST_FEEDBACK_HINGE_TEST=1`. The tests use
-`XCUIHinge` and restore the initial angle. Verify both the live window and the
+`XCUIHinge` and restore the initial angle. `XCUIDevice.hinge` exists only in the
+iOS 27.3 SDK, and CI pins Xcode 27.1, so wrap every use (journeys and the
+`DriverTests` `hinge:` step) in `#if compiler(>=6.4.4) && targetEnvironment(simulator)`;
+an unguarded use stops the whole UI-test bundle from compiling (#714). Verify both the live window and the
 lit active-panel screenshot at each stop; an angle read alone doesn't prove
 that the displayed panel changed. Use the pre-scroll accessibility snapshot to
 distinguish an offscreen strip from missing media. No host desktop control is
