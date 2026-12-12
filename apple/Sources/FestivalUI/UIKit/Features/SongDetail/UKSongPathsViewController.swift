@@ -99,6 +99,8 @@ private final class UKPathImageScrollView: UKScrollView {
         imageView.isUserInteractionEnabled = true
         addSubview(imageView)
         ukScrollsOnlyWhenOverflowing()
+        // Nested under the sheet header: keep its top inset when the chart fits.
+        contentInsetAdjustmentBehavior = .always
         accessibilityIdentifier = "fst.paths.image-viewport"
         addGestureRecognizer(UIPinchGestureRecognizer(target: self, action: #selector(pinched(_:))))
     }
@@ -450,11 +452,13 @@ final class UKSongPathsViewController: UIViewController, UKModalScrollProviding 
         case let .text(payload):
             let scroll = UKControlScrollView()
             scroll.ukScrollsOnlyWhenOverflowing()
+            scroll.contentInsetAdjustmentBehavior = .always
             let stack = UIStackView()
             stack.axis = .vertical
             stack.spacing = 8
             // Names the chart and difficulty shown; the scroll view runs under the header
-            // (its inset keeps the first card clear), like the SwiftUI ScrollView.
+            // (its inset keeps the first card clear), like the SwiftUI ScrollView. `.always`
+            // keeps that inset when the cards fit and the vertical axis does not scroll.
             scroll.accessibilityIdentifier = "fst.paths.text.\(instrument.rawValue).\(difficulty.rawValue)"
             stack.translatesAutoresizingMaskIntoConstraints = false
             scroll.addSubview(stack)
