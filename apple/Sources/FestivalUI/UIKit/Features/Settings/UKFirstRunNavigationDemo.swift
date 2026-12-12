@@ -7,7 +7,7 @@ import UIKit
 /// Interactive Navigation lesson following the UIKit shell's current tabs, rail or flyout.
 @MainActor
 final class UKFirstRunNavigationDemo: UIView, UKFirstRunDemoHosting {
-    enum Variant: String {
+    enum Variant: String, CaseIterable {
         case bottom, rail, flyout
     }
 
@@ -191,15 +191,35 @@ final class UKFirstRunNavigationDemo: UIView, UKFirstRunDemoHosting {
         [(card.isHidden ? figure : card, 0.3)]
     }
 
-    var firstRunDemoNarrationDescription: String? {
+    /// Resolves the chrome-specific Navigation narration while retaining the catalogue seam.
+    ///
+    /// - Parameters:
+    ///   - variant: The native navigation chrome represented by the demo.
+    ///   - catalogue: The platform-shared catalogue description.
+    /// - Returns: Narration for the selected navigation variant.
+    static func narration(for variant: Variant, catalogue: String) -> String {
         switch variant {
         case .bottom:
-            "Use the bottom tabs to navigate the app. Select a player profile to see even more options."
+            "Use the bottom tabs to navigate the app. Select a player or band to enable even more options."
         case .rail:
-            "Use the tabs along the side of the screen to navigate the app. Select a player profile to see even more options."
+            "Use the rail on the edge of the screen to navigate the app. Select a player or band to enable even more options."
         case .flyout:
-            "Open the navigation menu to switch between sections. Select a player profile to see even more options."
+            "Use the sidebar to navigate the app. Select a player or band to enable even more options."
         }
+    }
+
+    /// Resolves narration from a catalogue slide definition.
+    ///
+    /// - Parameters:
+    ///   - variant: The native navigation chrome represented by the demo.
+    ///   - catalogue: The catalogue slide supplying the shared description.
+    /// - Returns: Narration for the selected navigation variant.
+    static func narration(for variant: Variant, catalogue: FirstRunSlide) -> String {
+        narration(for: variant, catalogue: catalogue.description)
+    }
+
+    var firstRunDemoNarrationDescription: String? {
+        Self.narration(for: variant, catalogue: "")
     }
 
     override func layoutSubviews() {
