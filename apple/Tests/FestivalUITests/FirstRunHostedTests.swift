@@ -121,6 +121,16 @@ private func firstRunSettleAfterEntrance<Content: View>(
     #expect(unseen.map(\.id) == ["a"])
 }
 
+/// The UIKit pager additions do not alter macOS's existing control values.
+@Test func macCarouselControlsRemainBackwardCompatible() {
+    let first = FirstRunControls.forPage(0, of: 3)
+    let last = FirstRunControls.forPage(2, of: 3)
+    #expect(first.primaryTitle == "Next" && !first.primaryFinishes && !first.showsBack)
+    #expect(last.primaryTitle == "Done" && last.primaryFinishes && last.showsBack)
+    #expect(!first.canGoBack && first.canGoForward && !first.isLast)
+    #expect(last.canGoBack && !last.canGoForward && last.isLast)
+}
+
 /// Replaying via Settings ignores both seen-state and gates (`allSlides`), the
 /// `replay-all` control state.
 @Test func replayShowsEveryDeclaredSlideRegardlessOfGateOrSeenState() {

@@ -46,6 +46,26 @@ public struct FirstRunControls: Equatable, Sendable {
     public let primaryFinishes: Bool
     /// Whether a Back button is shown.
     public let showsBack: Bool
+    /// Whether the carousel can move to an earlier page.
+    public let canGoBack: Bool
+    /// Whether the carousel can move to a later page.
+    public let canGoForward: Bool
+    /// Whether this is the last (or only) page.
+    public let isLast: Bool
+
+    /// Creates carousel controls, preserving the original macOS initializer.
+    public init(
+        primaryTitle: String, primaryFinishes: Bool, showsBack: Bool,
+        canGoBack: Bool? = nil, canGoForward: Bool? = nil, isLast: Bool? = nil
+    ) {
+        self.primaryTitle = primaryTitle
+        self.primaryFinishes = primaryFinishes
+        self.showsBack = showsBack
+        self.canGoBack = canGoBack ?? showsBack
+        self.canGoForward = canGoForward ?? !primaryFinishes
+        self.isLast = isLast ?? primaryFinishes
+    }
+
     /// Controls for one page.
     ///
     /// - Parameters:
@@ -54,10 +74,14 @@ public struct FirstRunControls: Equatable, Sendable {
     /// - Returns: The page's controls.
     public static func forPage(_ index: Int, of count: Int) -> FirstRunControls {
         let last = index >= count - 1
+        let hasBack = index > 0 && count > 1
         return FirstRunControls(
             primaryTitle: last ? "Done" : "Next",
             primaryFinishes: last,
-            showsBack: index > 0 && count > 1
+            showsBack: hasBack,
+            canGoBack: hasBack,
+            canGoForward: index < count - 1,
+            isLast: last
         )
     }
 }

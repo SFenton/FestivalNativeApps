@@ -61,6 +61,10 @@ import Testing
     #expect(topScores.title == 0.75 && topScores.description == 0.875)
     let selectProfile = FirstRunMotion.textDelays(slideId: "statistics-select-profile")
     #expect(selectProfile.title == 0.125 && selectProfile.description == 0.25)
+    let switchProfile = FirstRunMotion.textDelays(
+        slideId: "statistics-switch-profile"
+    )
+    #expect(switchProfile.title == 0.125 && switchProfile.description == 0.25)
     let unknown = FirstRunMotion.textDelays(slideId: "not-a-slide")
     #expect(unknown.title == 0 && unknown.description == 0.125)
 }

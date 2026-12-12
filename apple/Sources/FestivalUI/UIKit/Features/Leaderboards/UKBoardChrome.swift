@@ -34,7 +34,8 @@ final class UKRankingsCountHeader: UIView {
 
 /// A page-tool-styled pager arrow (web `arrowBtnBase`).
 final class UKPagerArrowButton: UIButton {
-    private let symbol: String
+    private var symbol: String
+    private var prominent: Bool
     private let framed: Bool
     private lazy var width = widthAnchor.constraint(equalToConstant: 44)
     private lazy var minimumHeight = heightAnchor.constraint(equalToConstant: 44)
@@ -56,8 +57,13 @@ final class UKPagerArrowButton: UIButton {
     ///   - label: Spoken action.
     ///   - identifier: Accessibility identifier.
     ///   - framed: Draw the arrow on its own frosted circle (the text pager); the floating bar's arrows sit on the bar's capsule.
-    init(symbol: String, label: String, identifier: String, framed: Bool) {
+    ///   - prominent: Use the shared active page-tool appearance.
+    init(
+        symbol: String, label: String, identifier: String, framed: Bool,
+        prominent: Bool = false
+    ) {
         self.symbol = symbol
+        self.prominent = prominent
         self.framed = framed
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
@@ -85,6 +91,15 @@ final class UKPagerArrowButton: UIButton {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
+    /// Mutates a pager action in place so its host keeps a stable accessibility target.
+    func update(symbol: String, label: String, identifier: String, prominent: Bool) {
+        self.symbol = symbol
+        self.prominent = prominent
+        accessibilityLabel = label
+        accessibilityIdentifier = identifier
+        setNeedsUpdateConfiguration()
+    }
+
     private func refreshConfiguration() {
         let image = UIImage(systemName: symbol)
         let symbolConfiguration = UIImage.SymbolConfiguration(
@@ -92,7 +107,7 @@ final class UKPagerArrowButton: UIButton {
         )
         if framed {
             configuration = UKPageToolAppearance.configuration(
-                active: false,
+                active: prominent,
                 surface: style.surface,
                 title: nil,
                 image: image,

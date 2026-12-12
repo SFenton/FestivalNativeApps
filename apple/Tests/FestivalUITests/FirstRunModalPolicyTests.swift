@@ -12,13 +12,13 @@ struct FirstRunModalPolicyTests {
     @Test func targetMatrixChoosesMeasuredLayouts() {
         let targets: [(width: Double, height: Double, leading: Double, trailing: Double, text: Double,
                        footer: Double, arrangement: FirstRunModalLayout.Arrangement, stage: Double)] = [
-            (667, 331, 24, 24, 120, 110, .split, 241),
-            (834, 375, 24, 24, 120, 110, .split, 285),
-            (520, 664, 24, 24, 120, 110, .stacked, 402),
-            (396, 588, 24, 0, 144, 106, .stacked, 306),
-            (606, 402, 24, 0, 112, 110, .split, 312),
-            (520, 584, 24, 24, 120, 110, .stacked, 322),
-            (520, 545, 24, 24, 112, 110, .stacked, 291),
+            (667, 331, 24, 24, 120, 60, .split, 247),
+            (834, 375, 24, 24, 120, 60, .split, 291),
+            (520, 664, 24, 24, 120, 60, .stacked, 440),
+            (396, 588, 24, 0, 144, 60, .stacked, 352),
+            (606, 402, 24, 0, 112, 60, .split, 318),
+            (520, 584, 24, 24, 120, 60, .stacked, 372),
+            (520, 545, 24, 24, 112, 60, .stacked, 341),
         ]
         for target in targets {
             let plan = FirstRunModalLayout.solve(.init(
@@ -31,6 +31,7 @@ struct FirstRunModalPolicyTests {
             #expect(plan.arrangement == target.arrangement)
             #expect(abs(plan.stage.height - target.stage) < 1)
             #expect(plan.stage.x >= 0 && plan.stage.y >= 0)
+            #expect(plan.footer.height == 60)
             #expect(plan.footer.y + plan.footer.height <= target.height + 0.001)
         }
     }

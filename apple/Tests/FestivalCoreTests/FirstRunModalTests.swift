@@ -13,13 +13,13 @@ struct FirstRunModalTests {
         stackedText: Double, footer: Double, arrangement: FirstRunModalLayout.Arrangement,
         stageHeight: Double
     )] = [
-        ("SE landscape", 619, 331, 24, 24, 120, 110, .split, 241),
-        ("Pro Max landscape", 720, 375, 24, 24, 120, 110, .split, 285),
-        ("iPad portrait", 520 - 48, 720 - 56, 0, 0, 120, 110, .stacked, 402),
-        ("Duo folded portrait", 348, 588, 0, 0, 144, 106, .stacked, 306),
-        ("Duo folded landscape", 582, 402, 0, 0, 112, 110, .split, 312),
-        ("Duo inner portrait", 520 - 48, 640 - 56, 0, 0, 120, 110, .stacked, 322),
-        ("Duo inner landscape", 520 - 48, 601 - 56, 0, 0, 112, 110, .stacked, 291),
+        ("SE landscape", 619, 331, 24, 24, 120, 60, .split, 247),
+        ("Pro Max landscape", 720, 375, 24, 24, 120, 60, .split, 291),
+        ("iPad portrait", 520 - 48, 720 - 56, 0, 0, 120, 60, .stacked, 440),
+        ("Duo folded portrait", 348, 588, 0, 0, 144, 60, .stacked, 352),
+        ("Duo folded landscape", 582, 402, 0, 0, 112, 60, .split, 318),
+        ("Duo inner portrait", 520 - 48, 640 - 56, 0, 0, 120, 60, .stacked, 372),
+        ("Duo inner landscape", 520 - 48, 601 - 56, 0, 0, 112, 60, .stacked, 341),
     ]
 
     for item in cases {
@@ -36,6 +36,12 @@ struct FirstRunModalTests {
         #expect(abs(plan.stage.height - item.stageHeight) < 1, "\(item.name): \(plan.stage.height)")
         #expect(plan.stage.x >= 0 && plan.stage.y >= 0)
         #expect(plan.stage.width > 0 && plan.narration.height > 0)
+        #expect(plan.footer.height == 60)
+        #expect(
+            plan.footer.width == min(
+                720, max(0, item.width - item.leading - item.trailing)
+            )
+        )
         #expect(plan.footer.y + plan.footer.height <= item.height + 0.001)
     }
 }
