@@ -163,5 +163,11 @@ struct FirstRunViewingTests {
             primaryTitle: "Next", primaryFinishes: false, showsBack: true))
         #expect(FirstRunControls.forPage(2, of: 3) == FirstRunControls(
             primaryTitle: "Done", primaryFinishes: true, showsBack: true))
+        let first = FirstRunControls.forPage(0, of: 3)
+        let middle = FirstRunControls.forPage(1, of: 3)
+        let last = FirstRunControls.forPage(2, of: 3)
+        #expect(!first.canGoBack && first.canGoForward && !first.isLast)
+        #expect(middle.canGoBack && middle.canGoForward && !middle.isLast)
+        #expect(last.canGoBack && !last.canGoForward && last.isLast)
     }
 }

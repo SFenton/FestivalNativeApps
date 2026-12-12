@@ -73,6 +73,8 @@ public protocol UKFirstRunDemoHosting: AnyObject {
     func firstRunDemoEntranceRise(for view: UIView) -> CGFloat
     /// Tells a demo that the slide is current and may start or pause local work.
     func firstRunDemoSetActive(_ active: Bool, animated: Bool)
+    /// Pauses local playback while the shell blocks interaction for a slide transition.
+    func firstRunDemoPausePlayback(_ paused: Bool)
     /// An active description override, for demos whose narration follows the layout variant.
     var firstRunDemoNarrationDescription: String? { get }
     /// An optional extra sentence carried by the single narration stop.
@@ -96,6 +98,8 @@ public extension UKFirstRunDemoHosting {
     }
     /// Legacy demos have no activation seam.
     func firstRunDemoSetActive(_ active: Bool, animated: Bool) {}
+    /// Legacy demos have no local playback to pause.
+    func firstRunDemoPausePlayback(_ paused: Bool) {}
     /// Legacy demos use the catalogue narration unchanged.
     var firstRunDemoNarrationDescription: String? { nil }
     /// Legacy demos add no narration value.
@@ -111,8 +115,11 @@ public extension UKFirstRunDemoHosting {
 @MainActor
 final class UKFirstRunDemoSlot: UIView {
     private let demo: UIView
+    private let scroll = UKScrollView()
     private var lastPublication: FirstRunStage?
     private var lastTraits = ""
+    private var lastScrollsVertically = false
+    private var lastBodyHeight: CGFloat?
     private var interactionAllowed = true
     /// A mounted demo changed its measured body requirement.
     var geometryDidChange: (() -> Void)?
@@ -169,7 +176,10 @@ final class UKFirstRunDemoSlot: UIView {
         layer.cornerRadius = 20
         layer.cornerCurve = .continuous
         accessibilityIdentifier = "fst.first-run.stage"
-        addSubview(demo)
+        scroll.contentInsetAdjustmentBehavior = .never
+        scroll.alwaysBounceVertical = false
+        addSubview(scroll)
+        scroll.addSubview(demo)
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) {
             (self: UKFirstRunDemoSlot, _) in self.updateInteractivity()
         }
@@ -180,7 +190,7 @@ final class UKFirstRunDemoSlot: UIView {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
     /// Publishes a new stage after its pixel-rounded size changes.
-    func apply(_ stage: FirstRunStage) {
+    func apply(_ stage: FirstRunStage, scrollsVertically: Bool = false) {
         let scale = UIScreen.main.scale
         let rounded = CGSize(
             width: round(stage.size.width * scale) / scale,
@@ -190,20 +200,40 @@ final class UKFirstRunDemoSlot: UIView {
             size: rounded, isSplit: stage.isSplit, reduceMotion: stage.reduceMotion
         )
         let traits = "\(traitCollection.preferredContentSizeCategory.rawValue)|\(Locale.current.identifier)"
+        let naturalHeight = scrollsVertically ? bodyHeight(width: rounded.width) : nil
         guard publication.size.width > 0, publication.size.height > 0,
               publication != lastPublication || traits != lastTraits
+                || scrollsVertically != lastScrollsVertically
+                || naturalHeight != lastBodyHeight
         else { return }
         lastPublication = publication
         lastTraits = traits
+        lastScrollsVertically = scrollsVertically
+        lastBodyHeight = naturalHeight
         updateInteractivity()
+        scroll.frame = bounds
+        scroll.isScrollEnabled = scrollsVertically
+        scroll.contentOffset = scrollsVertically ? scroll.contentOffset : .zero
+        let publicationHeight = max(rounded.height, naturalHeight ?? rounded.height)
+        let demoPublication = FirstRunStage(
+            size: CGSize(width: rounded.width, height: publicationHeight),
+            isSplit: stage.isSplit,
+            reduceMotion: stage.reduceMotion
+        )
 
         if let hosting = demo as? any UKFirstRunDemoHosting {
             let previousBodyHeight = bodyHeight(width: rounded.width)
             let metrics = self.metrics
             demo.transform = .identity
-            demo.frame = bounds
-            hosting.firstRunDemoAvailableSizeDidChange(publication)
-            if !metrics.interactive,
+            demo.frame = CGRect(
+                x: 0, y: 0, width: rounded.width,
+                height: scrollsVertically ? publicationHeight : rounded.height
+            )
+            scroll.contentSize = demo.bounds.size
+            hosting.firstRunDemoAvailableSizeDidChange(
+                scrollsVertically ? demoPublication : publication
+            )
+            if !scrollsVertically, !metrics.interactive,
                case let .uniform(design, minScale) = metrics.fit {
                 let scale = CGFloat(FirstRunDemoFit.scale(
                     availableWidth: publication.size.width, availableHeight: publication.size.height,
@@ -234,6 +264,7 @@ final class UKFirstRunDemoSlot: UIView {
         )
         let ratio = CGFloat(fit.width / design.width)
         demo.transform = CGAffineTransform(scaleX: ratio, y: ratio)
+        scroll.contentSize = bounds.size
     }
 
     /// The 520 pt-wide legacy design, grown to the demo's measured content height so
@@ -261,6 +292,11 @@ final class UKFirstRunDemoSlot: UIView {
     /// Publishes slide activity to an opted-in demo.
     func setActive(_ active: Bool, animated: Bool) {
         (demo as? any UKFirstRunDemoHosting)?.firstRunDemoSetActive(active, animated: animated)
+    }
+
+    /// Pauses slide-owned motion without changing artwork activity or accessibility.
+    func pausePlayback(_ paused: Bool) {
+        (demo as? any UKFirstRunDemoHosting)?.firstRunDemoPausePlayback(paused)
     }
 
     /// Converts the pager's point into the mounted demo and asks whether it owns the pan.

@@ -7,6 +7,8 @@ import Foundation
 /// Inputs use the presented controller's safe-area frame, in points. The Duo
 /// scene rail is already excluded from that frame and must not be removed again.
 public struct FirstRunModalLayout: Equatable, Sendable {
+    /// Fixed pager-row height for every guide arrangement.
+    public static let footerHeight = 60.0
     /// How the demo and narration share the safe body.
     public enum Arrangement: String, Equatable, Sendable {
         case stacked
@@ -152,7 +154,7 @@ public struct FirstRunModalLayout: Equatable, Sendable {
         footerHeight overrideFooterHeight: Double? = nil
     ) -> FirstRunModalLayout {
         let body = content(input, margins: margins)
-        let footerHeight = overrideFooterHeight ?? input.stackedFooterHeight
+        let footerHeight = Self.footerHeight
         let gapTotal = gap.top + gap.between + gap.bottom
         let available = max(
             0,
@@ -194,7 +196,7 @@ public struct FirstRunModalLayout: Equatable, Sendable {
             maximumWidth
         )
         var demoWidth = min(maximumWidth, max(minimumWidth, preferredWidth))
-        let slotHeight = input.height - input.inlineFooterHeight - gap.top - gap.bottom
+        let slotHeight = input.height - Self.footerHeight - gap.top - gap.bottom
         var narrationHeight = input.splitNarrationHeight
         // Narrow the demo to its own minimum before the narration has to scroll.
         let narrowWidth = splitNarrowDemoWidth(minimumDemoWidth: input.minimumDemoWidth)
@@ -220,8 +222,8 @@ public struct FirstRunModalLayout: Equatable, Sendable {
                 width: textWidth, height: slotHeight
             ),
             footer: .init(
-                x: body.x, y: max(0, input.height - input.inlineFooterHeight),
-                width: body.width, height: input.inlineFooterHeight
+                x: body.x, y: max(0, input.height - Self.footerHeight),
+                width: body.width, height: Self.footerHeight
             ),
             leadingMargin: margins.leading, trailingMargin: margins.trailing
         )
@@ -238,7 +240,7 @@ public struct FirstRunModalLayout: Equatable, Sendable {
     private static func fallback(_ input: Input) -> FirstRunModalLayout {
         let margins = (leading: 16.0, trailing: 16.0)
         let body = content(input, margins: margins)
-        let footerHeight = input.inlineFooterHeight
+        let footerHeight = Self.footerHeight
         let contentTop: Double = 8
         let between: Double = 8
         let available = max(0, input.height - footerHeight - contentTop - between)
