@@ -188,9 +188,14 @@ final class UKFirstRunRankByPreview: UIView, UKFirstRunDemoHosting {
 
     /// Measures the complete Rank By form for accessibility-size scrolling.
     ///
+    /// At standard text sizes, returns `nil` so the demo drops rows cleanly to fit the
+    /// stage height instead of inflating a clipped scrolling viewport.
+    ///
     /// - Parameter width: Offered demo width.
-    /// - Returns: The full section height, including all rows and footer copy.
+    /// - Returns: The full section height at accessibility text sizes, or `nil`.
     func firstRunDemoBodyHeight(width: CGFloat) -> CGFloat? {
+        guard traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+        else { return nil }
         let outerWidth = width - 2 * Self.cornerClearance
         guard outerWidth > 0 else { return nil }
         let measured = measuredComposition(width: outerWidth)

@@ -118,9 +118,14 @@ final class UKFirstRunSuggestionTypesDemo: UIView, UKFirstRunDemoHosting {
 
     /// Measures the full wrapped form for accessibility-size scrolling.
     ///
+    /// At standard text sizes, returns `nil` so the demo drops rows cleanly to fit the
+    /// stage height instead of inflating a clipped scrolling viewport.
+    ///
     /// - Parameter width: Offered demo width.
-    /// - Returns: The complete form height, including external chrome and every row.
+    /// - Returns: The complete form height at accessibility text sizes, or `nil`.
     func firstRunDemoBodyHeight(width: CGFloat) -> CGFloat? {
+        guard traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+        else { return nil }
         let contentWidth = max(0, width - 2 * UKGroupSectionView.formInset)
         guard contentWidth > 0, !rows.isEmpty else { return nil }
         let rowsHeight = rows.reduce(CGFloat.zero) {

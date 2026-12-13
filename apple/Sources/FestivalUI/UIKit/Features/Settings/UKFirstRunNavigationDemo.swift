@@ -60,6 +60,12 @@ final class UKFirstRunNavigationDemo:
         tabBar.delegate = self
         tabBar.tintColor = BrandUIColors.accentBlue
         tabBar.accessibilityIdentifier = "fst.first-run.demo.songs-navigation.tab-bar"
+        // Keep the specimen tab bar in stacked icon-above-label layout even when
+        // hosted on a regular-width landscape phone (e.g. Pro Max landscape) where
+        // UIKit would otherwise switch UITabBar to inline side-by-side labels and
+        // truncate 5 tabs inside the split demo stage.
+        tabBar.traitOverrides.horizontalSizeClass = .compact
+        tabBar.traitOverrides.verticalSizeClass = .regular
         let tabTap = UITapGestureRecognizer(
             target: self, action: #selector(tabBarWasTapped)
         )
@@ -113,14 +119,9 @@ final class UKFirstRunNavigationDemo:
 
     /// Publishes the minimum that keeps every native tab title readable.
     var firstRunDemoMetrics: FirstRunDemoMetrics {
-        let currentLayout = layout()
-        let minimumWidth: CGFloat = switch variant(for: currentLayout) {
+        let minimumWidth: CGFloat = switch variant(for: layout()) {
         case .bottom, .edgeBar:
-            if resolvedItems().count >= 5 {
-                currentLayout.widthClass == .regular ? 396 : 356
-            } else {
-                320
-            }
+            resolvedItems().count >= 5 ? 356 : 320
         case .flyout: 240
         }
         return FirstRunDemoMetrics(

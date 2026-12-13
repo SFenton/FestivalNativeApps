@@ -18,8 +18,7 @@ struct UKFirstRunNavigationTabFitTests {
         }
 
         func minimumWidth(for layout: DeviceLayout) -> CGFloat {
-            guard self != .none else { return 320 }
-            return layout.widthClass == .regular ? 396 : 356
+            self == .none ? 320 : 356
         }
 
         var itemIDs: [String] {
@@ -73,6 +72,7 @@ struct UKFirstRunNavigationTabFitTests {
 
     private enum Container: String, CaseIterable {
         case seLandscape = "SE-landscape"
+        case proMaxLandscape = "ProMax-landscape"
         case duoFoldedPortrait = "Duo-folded-portrait"
         case duoFoldedLandscape = "Duo-folded-landscape"
         case duoUnfoldedLandscape = "Duo-unfolded-landscape"
@@ -80,9 +80,17 @@ struct UKFirstRunNavigationTabFitTests {
         var bodySize: CGSize {
             switch self {
             case .seLandscape: CGSize(width: 667, height: 375)
+            case .proMaxLandscape: CGSize(width: 852, height: 393)
             case .duoFoldedPortrait: CGSize(width: 396, height: 678)
             case .duoFoldedLandscape: CGSize(width: 608, height: 466)
             case .duoUnfoldedLandscape: CGSize(width: 881, height: 669)
+            }
+        }
+
+        var verticalSizeClass: UIUserInterfaceSizeClass {
+            switch self {
+            case .seLandscape, .proMaxLandscape: .compact
+            case .duoFoldedPortrait, .duoFoldedLandscape, .duoUnfoldedLandscape: .regular
             }
         }
 
@@ -93,6 +101,13 @@ struct UKFirstRunNavigationTabFitTests {
                 return DeviceLayout(
                     pose: .standard, orientation: .landscape,
                     widthClass: .compact, sectionChrome: .tabBar,
+                    contentArrangement: .stack, overlayInsets: .init(), foldFrame: nil,
+                    hingeFrame: nil, safeAreaInsets: .init(), size: bodySize
+                )
+            case .proMaxLandscape:
+                return DeviceLayout(
+                    pose: .standard, orientation: .landscape,
+                    widthClass: .regular, sectionChrome: .tabBar,
                     contentArrangement: .stack, overlayInsets: .init(), foldFrame: nil,
                     hingeFrame: nil, safeAreaInsets: .init(), size: bodySize
                 )
@@ -164,19 +179,23 @@ struct UKFirstRunNavigationTabFitTests {
     ) throws -> (barWidth: CGFloat, overflow: CGFloat) {
         let horizontalClass: UIUserInterfaceSizeClass =
             container.layout.widthClass == .regular ? .regular : .compact
+        let verticalClass = container.verticalSizeClass
         let controller = UIViewController()
         controller.traitOverrides.preferredContentSizeCategory = category
         controller.traitOverrides.horizontalSizeClass = horizontalClass
+        controller.traitOverrides.verticalSizeClass = verticalClass
         let window = UIWindow(frame: CGRect(
             x: 0, y: 0, width: max(width, 320), height: max(height, 120)
         ))
         window.traitOverrides.horizontalSizeClass = horizontalClass
+        window.traitOverrides.verticalSizeClass = verticalClass
         window.rootViewController = controller
         let demo = UKFirstRunNavigationDemo(
             session: session, layout: { container.layout }
         )
         demo.traitOverrides.preferredContentSizeCategory = category
         demo.traitOverrides.horizontalSizeClass = horizontalClass
+        demo.traitOverrides.verticalSizeClass = verticalClass
         controller.view.addSubview(demo)
         window.makeKeyAndVisible()
         defer { window.isHidden = true }

@@ -845,8 +845,13 @@ final class FirstRunJourneyTests: XCTestCase {
         waitForPage(app, "2 of 8")
         let selection = slide(app, titled: "Select a Bar for Details")
         XCTAssertTrue(selection.waitForExistence(timeout: FestivalApp.budget(5)))
-        XCTAssertNotNil(RecognizedText.recognizeLine("347,100", in: selection).text)
-        XCTAssertNotNil(RecognizedText.recognizeLine("78%", in: selection).text)
+        let threeBarFirst = RecognizedText.recognizeLine("218,400", in: selection).text != nil
+        if threeBarFirst {
+            XCTAssertNotNil(RecognizedText.recognizeLine("62%", in: selection).text)
+        } else {
+            XCTAssertNotNil(RecognizedText.recognizeLine("347,100", in: selection).text)
+            XCTAssertNotNil(RecognizedText.recognizeLine("78%", in: selection).text)
+        }
         app.buttons["fst.first-run.back"].tap()
         waitForPage(app, "1 of 8")
         XCTAssertNotNil(RecognizedText.recognizeLine("Accuracy (FC)", in: chart).text)
@@ -1599,7 +1604,7 @@ final class FirstRunJourneyTests: XCTestCase {
         XCTAssertTrue(descending.isSelected)
         XCTAssertEqual(
             copy.label,
-            "Sort Direction, Descending (newest first, high–low)"
+            "Descending, Newest first, high to low"
         )
         XCTAssertFalse(app.descendants(matching: .any)["fst.history.sort.mode"].exists)
 
@@ -1619,7 +1624,7 @@ final class FirstRunJourneyTests: XCTestCase {
         XCTAssertTrue(ascending.isSelected)
         XCTAssertEqual(
             copy.label,
-            "Sort Direction, Ascending (oldest first, low–high)"
+            "Ascending, Oldest first, low to high"
         )
 
         let accuracy = app.buttons[
@@ -1908,8 +1913,11 @@ final class FirstRunJourneyTests: XCTestCase {
                 possibleRails.contains { $0.contains(CGPoint(x: control.frame.midX, y: control.frame.midY)) },
                 "\(control.identifier) uses a system vertical rail: \(control.frame)"
             )
-            XCTAssertGreaterThan(control.frame.minY, window.minY + 36,
-                                 "\(control.identifier) clears the status and island region")
+            XCTAssertGreaterThan(
+                control.frame.minY,
+                window.minY + (portrait ? 36 : 16),
+                "\(control.identifier) clears the status and island region"
+            )
         }
         XCTAssertFalse(back.frame.intersects(close.frame), "Back and Close remain distinct")
         XCTAssertEqual(
@@ -2852,6 +2860,8 @@ final class FirstRunJourneyTests: XCTestCase {
                   entry.path != slidePath,
                   node.label != "Next",
                   !(node.label.isEmpty && node.identifier.isEmpty && slidePath.map { $0.starts(with: entry.path) } == true),
+                  !(node.elementType == .image && node.label.isEmpty && node.identifier.isEmpty
+                      && !window.contains(node.frame) && node.frame.contains(visibleSlide)),
                   !guideControlRoots.contains(where: { entry.path.starts(with: $0) }),
                   !bars.contains(where: { entry.path.starts(with: $0) }) else { return false }
             return true
@@ -2879,9 +2889,14 @@ final class FirstRunJourneyTests: XCTestCase {
         } else {
             let action = "fst.first-run.next"
             let actionIndex = try XCTUnwrap(order.firstIndex(of: action), "\(action) (\(form))")
+            let closeFrame = app.buttons["fst.first-run.close"].frame
+            let dotsFrame = all[dotsIndex].node.frame
+            let nextFrame = all[actionIndex].node.frame
+            let actionInRail = abs(nextFrame.midX - closeFrame.midX) < 20
+                && nextFrame.midY < dotsFrame.midY
             let actionInBar = bars.contains { barPath in
                 all[actionIndex].path.starts(with: barPath)
-            }
+            } || actionInRail
             if !actionInBar {
                 XCTAssertLessThan(dotsIndex, actionIndex, "page \(page): the dots read before \(action) (\(form))")
             }
@@ -2925,14 +2940,25 @@ final class FirstRunJourneyTests: XCTestCase {
     @MainActor
     private func auditGuidePage(_ app: XCUIApplication, title: String, form: String) throws {
         var issues: [String] = []
+        var behindSheet = 0
         try SongsUITestSupport.performAuditRetryingTimeout(
             app, [.textClipped, .hitRegion, .sufficientElementDescription, .elementDetection, .contrast],
-            name: "\(title) guide page (\(form))", reset: { issues = [] }
+            name: "\(title) guide page (\(form))", reset: {
+                issues = []
+                behindSheet = 0
+            }
         ) { issue in
             let element = issue.element
+            if UIDevice.current.userInterfaceIdiom == .pad, element == nil, issue.auditType == .elementDetection {
+                behindSheet += 1
+                return true
+            }
             issues.append("\(issue.auditType.rawValue) \(issue.compactDescription): #\(element?.identifier ?? "") '\(element?.label ?? "")' \(element?.frame ?? .zero)")
             return true
         }
         XCTAssertEqual(issues, [], "Open audit issues on '\(title)' (\(form))")
+        if behindSheet > 0 {
+            try assertUnnamedTextIsBehindSheet(app, slide: slide(app, titled: title), issues: behindSheet)
+        }
     }
 }

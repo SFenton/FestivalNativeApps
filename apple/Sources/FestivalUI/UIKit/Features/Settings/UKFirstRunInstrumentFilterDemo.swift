@@ -293,30 +293,48 @@ final class UKFirstRunInstrumentFilterDemo:
             0, stage.size.width - 2 * UKGroupSectionView.formInset
         )
         guard width > 0 else { return }
-        let compact = stage.size.height < 220
-        formSection.setCompactSpacing(compact)
-        formSection.setFooterVisible(!compact)
-        let chromeHeight = formSection.fittingHeight(
+        let heights = toggles.map {
+            ceil(max(44, rows[$0.key]?.systemLayoutSizeFitting(
+                CGSize(width: width, height: UIView.layoutFittingCompressedSize.height),
+                withHorizontalFittingPriority: .required,
+                verticalFittingPriority: .fittingSizeLevel
+            ).height ?? 44))
+        }
+        var compact = stage.size.height < 220
+        var chromeHeight = formSection.fittingHeight(
             width: stage.size.width,
             contentHeight: 0,
             showHeader: true,
             showFooter: !compact,
             compact: compact
         )
-        let heights = toggles.map {
-            rows[$0.key]?.systemLayoutSizeFitting(
-                CGSize(width: width, height: UIView.layoutFittingCompressedSize.height),
-                withHorizontalFittingPriority: .required,
-                verticalFittingPriority: .fittingSizeLevel
-            ).height ?? 44
-        }
-        let rowCount = selected == nil ? 0 : max(1, FirstRunDemoRowsFit.count(
+        var fitted = selected == nil ? 0 : FirstRunDemoRowsFit.count(
             availableHeight: Double(
                 max(0, stage.size.height - 64 - 8 - chromeHeight)
             ),
             rowHeights: heights.map(Double.init),
             spacing: 0
-        ))
+        )
+        if selected != nil, !compact, fitted == 0 {
+            compact = true
+            chromeHeight = formSection.fittingHeight(
+                width: stage.size.width,
+                contentHeight: 0,
+                showHeader: true,
+                showFooter: false,
+                compact: true
+            )
+            fitted = FirstRunDemoRowsFit.count(
+                availableHeight: Double(
+                    max(0, stage.size.height - 64 - 8 - chromeHeight)
+                ),
+                rowHeights: heights.map(Double.init),
+                spacing: 0
+            )
+        }
+        formSection.setCompactSpacing(compact)
+        formSection.setFooterVisible(!compact)
+        let rowCount = selected == nil ? 0 : max(1, fitted)
         fit = FirstRunFilterDemoFit.Result(
             showsHeading: selected != nil,
             rowCount: min(toggles.count, rowCount)
@@ -330,11 +348,11 @@ final class UKFirstRunInstrumentFilterDemo:
         let selectorHeight: CGFloat = 64
         var rowsHeight: CGFloat = 0
         let rowHeights = toggles.map {
-            max(44, rows[$0.key]?.systemLayoutSizeFitting(
+            ceil(max(44, rows[$0.key]?.systemLayoutSizeFitting(
                 CGSize(width: contentWidth, height: UIView.layoutFittingCompressedSize.height),
                 withHorizontalFittingPriority: .required,
                 verticalFittingPriority: .fittingSizeLevel
-            ).height ?? 44)
+            ).height ?? 44))
         }
         for (index, definition) in toggles.enumerated() {
             let visible = index < fit.rowCount
@@ -345,9 +363,7 @@ final class UKFirstRunInstrumentFilterDemo:
            let fallback = selector.focusFallbackElement {
             UIAccessibility.post(notification: .layoutChanged, argument: fallback)
         }
-        let compact = stage.size.height < 220
-        formSection.setCompactSpacing(compact)
-        formSection.setFooterVisible(!compact)
+        let compact = formSection.footerLabel.isHidden
         let sectionHeight = formSection.fittingHeight(
             width: width,
             contentHeight: rowsHeight,
@@ -391,10 +407,15 @@ final class UKFirstRunInstrumentFilterDemo:
 
     /// Measures the complete instrument-filter form for accessibility-size scrolling.
     ///
+    /// At standard text sizes, returns `nil` so the demo drops rows cleanly to fit the
+    /// stage height instead of inflating a clipped scrolling viewport.
+    ///
     /// - Parameter width: Offered demo width.
-    /// - Returns: The full section height, including all wrapped rows and footer.
+    /// - Returns: The full section height at accessibility text sizes, or `nil`.
     func firstRunDemoBodyHeight(width: CGFloat) -> CGFloat? {
-        guard width > 0, selected != nil else { return nil }
+        guard width > 0, selected != nil,
+              traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+        else { return nil }
         let contentWidth = max(0, width - 2 * UKGroupSectionView.formInset)
         let rowsHeight = toggles.reduce(CGFloat.zero) {
             let height = rows[$1.key]?.systemLayoutSizeFitting(
@@ -405,7 +426,7 @@ final class UKFirstRunInstrumentFilterDemo:
                 withHorizontalFittingPriority: .required,
                 verticalFittingPriority: .fittingSizeLevel
             ).height ?? 44
-            return $0 + ceil(height)
+            return $0 + ceil(max(44, height))
         }
         return ceil(64 + 8 + formSection.fittingHeight(
             width: width,

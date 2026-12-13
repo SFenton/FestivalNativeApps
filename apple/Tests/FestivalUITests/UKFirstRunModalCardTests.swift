@@ -225,5 +225,78 @@ struct UKFirstRunModalCardTests {
                 == UIColor.label.withAlphaComponent(0.35).cgColor
         )
     }
+
+    @Test("Filter and suggestion forms show only complete rows at standard text sizes without clipping")
+    func standardSizeFormsNeverClipRows() throws {
+        let cases: [(name: String, demo: UIView & UKFirstRunDemoHosting, size: CGSize)] = [
+            (
+                "SE landscape Filter Songs",
+                UKFirstRunInstrumentFilterDemo(lesson: .songs, instruments: [.lead, .bass]),
+                CGSize(width: 294, height: 210)
+            ),
+            (
+                "Pro Max landscape Filter Songs",
+                UKFirstRunInstrumentFilterDemo(lesson: .songs, instruments: [.lead, .bass]),
+                CGSize(width: 340, height: 250)
+            ),
+            (
+                "iPad portrait Suggestions Per-Instrument Filters",
+                UKFirstRunInstrumentFilterDemo(lesson: .suggestions, instruments: [.lead, .bass]),
+                CGSize(width: 480, height: 310)
+            ),
+            (
+                "SE landscape Suggestion Types",
+                UKFirstRunSuggestionTypesDemo(),
+                CGSize(width: 294, height: 210)
+            ),
+            (
+                "SE landscape Rank By",
+                UKFirstRunRankByPreview(),
+                CGSize(width: 294, height: 210)
+            ),
+        ]
+        for entry in cases {
+            entry.demo.traitOverrides.preferredContentSizeCategory = .large
+            let window = UIWindow(frame: CGRect(origin: .zero, size: entry.size))
+            entry.demo.frame = CGRect(origin: .zero, size: entry.size)
+            window.addSubview(entry.demo)
+            window.makeKeyAndVisible()
+            defer { window.isHidden = true }
+            entry.demo.updateTraitsIfNeeded()
+            #expect(
+                entry.demo.firstRunDemoBodyHeight(width: entry.size.width) == nil,
+                "\(entry.name) stays in stage fit at standard text size"
+            )
+            entry.demo.firstRunDemoAvailableSizeDidChange(.init(
+                size: entry.size, isSplit: entry.size.width <= 360, reduceMotion: true
+            ))
+            entry.demo.layoutIfNeeded()
+            let section = try #require(
+                descendants(in: entry.demo).compactMap { $0 as? UKFirstRunFormSectionView }.first
+            )
+            #expect(
+                section.frame.maxY <= entry.demo.bounds.maxY + 0.5,
+                "\(entry.name) fits complete section within stage height"
+            )
+            let visibleRows = descendants(in: section.card.contentView).filter {
+                ($0 is UKToggleRow || $0 is UKRadioRow) && !$0.isHidden
+            }
+            #expect(!visibleRows.isEmpty, "\(entry.name) keeps at least one complete row")
+            for row in visibleRows {
+                let rect = row.convert(row.bounds, to: section.card.contentView)
+                #expect(
+                    rect.maxY <= section.card.contentView.bounds.maxY + 0.5,
+                    "\(entry.name) clips no visible row inside card"
+                )
+            }
+            entry.demo.traitOverrides.preferredContentSizeCategory =
+                .accessibilityExtraExtraExtraLarge
+            entry.demo.updateTraitsIfNeeded()
+            #expect(
+                (entry.demo.firstRunDemoBodyHeight(width: entry.size.width) ?? 0) > 0,
+                "\(entry.name) publishes full scrollable body height at AX5"
+            )
+        }
+    }
 }
 #endif

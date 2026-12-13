@@ -316,7 +316,15 @@ final class UKFirstRunSortDemo: UIView, UKFirstRunDemoHosting {
 
     func firstRunDemoSetActive(_ active: Bool, animated: Bool) {
         self.active = active
-        if !active { settle() }
+        if !active {
+            settle()
+            if selectedModeID != configuration.initialModeID
+                || ascending != configuration.initialAscending {
+                selectedModeID = configuration.initialModeID
+                ascending = configuration.initialAscending
+                rebuildComposition()
+            }
+        }
     }
 
     /// Measures one live fit rung for hosted assertions.
