@@ -8,7 +8,13 @@ import UIKit
 final class UKFirstRunSuggestionTypesDemo: UIView, UKFirstRunDemoHosting {
     private static let identifierPrefix = "fst.first-run.demo.suggestions-global-filter"
     private let block = UIView()
-    private let card = UKFirstRunModalCard()
+    private let formSection = UKFirstRunFormSectionView(
+        title: "Filters",
+        footer: "Turn whole suggestion categories on or off.",
+        headerIdentifier: "\(identifierPrefix).heading",
+        cardIdentifier: "\(identifierPrefix).card",
+        footerIdentifier: "\(identifierPrefix).footer"
+    )
     private let rows: [(type: SuggestionCategoryType, row: UKToggleRow)]
     private var stage = FirstRunStage(size: .zero, isSplit: false, reduceMotion: false)
     private var rowHeights: [CGFloat] = []
@@ -32,14 +38,10 @@ final class UKFirstRunSuggestionTypesDemo: UIView, UKFirstRunDemoHosting {
         }
         super.init(frame: .zero)
         accessibilityIdentifier = Self.identifierPrefix
-        card.translatesAutoresizingMaskIntoConstraints = true
-        card.layoutMargins = UIEdgeInsets(
-            top: 0, left: UKGroupSectionView.formInset,
-            bottom: 0, right: UKGroupSectionView.formInset
-        )
-        addSubview(card)
+        formSection.translatesAutoresizingMaskIntoConstraints = true
+        addSubview(formSection)
         block.translatesAutoresizingMaskIntoConstraints = true
-        card.contentView.addSubview(block)
+        formSection.card.contentView.addSubview(block)
         rows.forEach { block.addSubview($0.row) }
     }
 
@@ -90,21 +92,21 @@ final class UKFirstRunSuggestionTypesDemo: UIView, UKFirstRunDemoHosting {
     }
 
     var firstRunDemoEntranceItems: [(view: UIView, delay: TimeInterval)] {
-        [(block, 0)]
+        [(formSection, 0)]
     }
 
     func firstRunDemoEntranceRise(for view: UIView) -> CGFloat {
         min(
             CGFloat(FirstRunMotion.entranceRise),
-            max(0, bounds.maxY - block.frame.maxY)
+            max(0, bounds.maxY - formSection.frame.maxY)
         )
     }
 
     func firstRunDemoSetActive(_ active: Bool, animated: Bool) {
         guard !active else { return }
-        block.layer.removeAllAnimations()
-        block.alpha = 1
-        block.transform = .identity
+        formSection.layer.removeAllAnimations()
+        formSection.alpha = 1
+        formSection.transform = .identity
     }
 
     func firstRunDemoClaimsHorizontalPan(at point: CGPoint) -> Bool {
@@ -114,17 +116,30 @@ final class UKFirstRunSuggestionTypesDemo: UIView, UKFirstRunDemoHosting {
         }
     }
 
+    /// Measures the full wrapped form for accessibility-size scrolling.
+    ///
+    /// - Parameter width: Offered demo width.
+    /// - Returns: The complete form height, including external chrome and every row.
     func firstRunDemoBodyHeight(width: CGFloat) -> CGFloat? {
-        let contentWidth = max(
-            0, width - card.layoutMargins.left - card.layoutMargins.right
+        let contentWidth = max(0, width - 2 * UKGroupSectionView.formInset)
+        guard contentWidth > 0, !rows.isEmpty else { return nil }
+        let rowsHeight = rows.reduce(CGFloat.zero) {
+            $0 + ceil($1.row.systemLayoutSizeFitting(
+                CGSize(
+                    width: contentWidth,
+                    height: UIView.layoutFittingCompressedSize.height
+                ),
+                withHorizontalFittingPriority: .required,
+                verticalFittingPriority: .fittingSizeLevel
+            ).height)
+        }
+        return formSection.fittingHeight(
+            width: width,
+            contentHeight: rowsHeight,
+            showHeader: true,
+            showFooter: true,
+            compact: false
         )
-        guard contentWidth > 0, let first = rows.first else { return nil }
-        let singleRow = ceil(first.row.systemLayoutSizeFitting(
-            CGSize(width: contentWidth, height: UIView.layoutFittingCompressedSize.height),
-            withHorizontalFittingPriority: .required,
-            verticalFittingPriority: .fittingSizeLevel
-        ).height)
-        return singleRow + card.layoutMargins.top + card.layoutMargins.bottom
     }
 
     override func layoutSubviews() {
@@ -134,9 +149,7 @@ final class UKFirstRunSuggestionTypesDemo: UIView, UKFirstRunDemoHosting {
     }
 
     private func solveFit() {
-        let width = max(
-            0, stage.size.width - card.layoutMargins.left - card.layoutMargins.right
-        )
+        let width = max(0, stage.size.width - 2 * UKGroupSectionView.formInset)
         guard width > 0 else { return }
         rowHeights = rows.map {
             ceil($0.row.systemLayoutSizeFitting(
@@ -145,8 +158,16 @@ final class UKFirstRunSuggestionTypesDemo: UIView, UKFirstRunDemoHosting {
                 verticalFittingPriority: .fittingSizeLevel
             ).height)
         }
+        let compact = stage.size.height < 220
+        let chromeHeight = formSection.fittingHeight(
+            width: stage.size.width,
+            contentHeight: 0,
+            showHeader: true,
+            showFooter: !compact,
+            compact: compact
+        )
         let fitted = FirstRunDemoRowsFit.count(
-            availableHeight: Double(stage.size.height),
+            availableHeight: Double(max(0, stage.size.height - chromeHeight)),
             rowHeights: rowHeights.map(Double.init),
             spacing: 0
         )
@@ -155,16 +176,24 @@ final class UKFirstRunSuggestionTypesDemo: UIView, UKFirstRunDemoHosting {
 
     private func layoutRows() {
         let outerWidth = max(0, bounds.width)
-        let width = max(
-            0, outerWidth - card.layoutMargins.left - card.layoutMargins.right
-        )
+        let width = max(0, outerWidth - 2 * UKGroupSectionView.formInset)
         let visibleHeights = rowHeights.prefix(visibleCount)
-        let height = visibleHeights.reduce(0, +)
+        let rowsHeight = visibleHeights.reduce(0, +)
+        let compact = stage.size.height < 220
+        formSection.setCompactSpacing(compact)
+        formSection.setFooterVisible(!compact)
+        let height = formSection.fittingHeight(
+            width: outerWidth,
+            contentHeight: rowsHeight,
+            showHeader: true,
+            showFooter: !compact,
+            compact: compact
+        )
         let top = max(0, (bounds.height - height) / 2)
-        card.frame = CGRect(x: 0, y: top, width: outerWidth, height: height)
-        card.setNeedsLayout()
-        card.layoutIfNeeded()
-        block.frame = CGRect(x: 0, y: 0, width: width, height: height)
+        formSection.frame = CGRect(x: 0, y: top, width: outerWidth, height: height)
+        formSection.setNeedsLayout()
+        formSection.layoutIfNeeded()
+        block.frame = CGRect(x: 0, y: 0, width: width, height: rowsHeight)
         var y: CGFloat = 0
         for (index, item) in rows.enumerated() {
             let visible = index < visibleCount
@@ -177,7 +206,13 @@ final class UKFirstRunSuggestionTypesDemo: UIView, UKFirstRunDemoHosting {
             y += rowHeights[index]
         }
         isAccessibilityElement = false
-        accessibilityElements = rows.prefix(visibleCount).map(\.row)
+        var sectionElements: [Any] = [formSection.headerLabel]
+            + rows.prefix(visibleCount).map(\.row)
+        if !compact {
+            sectionElements.append(formSection.footerLabel)
+        }
+        formSection.accessibilityElements = sectionElements
+        accessibilityElements = sectionElements
     }
 }
 #endif

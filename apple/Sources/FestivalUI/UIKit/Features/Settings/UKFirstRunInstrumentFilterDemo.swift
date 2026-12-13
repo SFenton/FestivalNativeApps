@@ -18,7 +18,7 @@ final class UKFirstRunInstrumentFilterDemo:
 
         func text(for instrument: Instrument?) -> String {
             switch self {
-            case .perInstrument: "\(instrument?.label ?? "Instrument") Filters"
+            case .perInstrument: "Filters"
             case let .fixed(text): text
             }
         }
@@ -58,9 +58,8 @@ final class UKFirstRunInstrumentFilterDemo:
     private let toggles: [Toggle]
     private let instruments: [Instrument]
     private let selector: UKInstrumentSelectorView
-    private let card = UKFirstRunModalCard()
+    private let formSection: UKFirstRunFormSectionView
     private let contentGroup = UIView()
-    private let headingLabel = UKLabel("", style: .callout, weight: .bold)
     private var rows: [String: UKToggleRow] = [:]
     private var values: [Instrument: [String: Bool]] = [:]
     private var selected: Instrument?
@@ -110,24 +109,30 @@ final class UKFirstRunInstrumentFilterDemo:
             keyboardIcon: false, selectionAnimationSeconds: 0.15, selectionUsesCSSEase: true,
             identifier: "\(identifierPrefix).instrument"
         )
+        let sectionTitle = switch lesson {
+        case .songs: "Filters"
+        case .suggestions: FirstRunCatalog.suggestionsInstrumentTypesHeading
+        }
+        let sectionFooter = switch lesson {
+        case .songs: "Filtering to a single instrument enables more filters."
+        case .suggestions: "Fine-tune one chart at a time."
+        }
+        formSection = UKFirstRunFormSectionView(
+            title: sectionTitle,
+            footer: sectionFooter,
+            headerIdentifier: "\(identifierPrefix).heading",
+            cardIdentifier: "\(identifierPrefix).card",
+            footerIdentifier: "\(identifierPrefix).footer"
+        )
         super.init(frame: .zero)
         accessibilityIdentifier = identifierPrefix
         selector.accessibilityIdentifier = "\(identifierPrefix).instrument"
         selector.translatesAutoresizingMaskIntoConstraints = true
         contentGroup.translatesAutoresizingMaskIntoConstraints = true
-        headingLabel.translatesAutoresizingMaskIntoConstraints = true
-        headingLabel.accessibilityIdentifier = "\(identifierPrefix).heading"
-        headingLabel.accessibilityTraits = .header
-        headingLabel.adjustsFontForContentSizeCategory = true
-        card.translatesAutoresizingMaskIntoConstraints = true
-        card.layoutMargins = UIEdgeInsets(
-            top: 0, left: UKGroupSectionView.formInset,
-            bottom: 0, right: UKGroupSectionView.formInset
-        )
+        formSection.translatesAutoresizingMaskIntoConstraints = true
         addSubview(selector)
-        addSubview(card)
-        card.contentView.addSubview(contentGroup)
-        contentGroup.addSubview(headingLabel)
+        addSubview(formSection)
+        formSection.card.contentView.addSubview(contentGroup)
         for definition in toggles {
             let row = UKToggleRow(
                 title: definition.title, hint: definition.hint,
@@ -204,14 +209,14 @@ final class UKFirstRunInstrumentFilterDemo:
     }
 
     var firstRunDemoEntranceItems: [(view: UIView, delay: TimeInterval)] {
-        [(selector, 0), (card, FirstRunMotion.demoGroupDelaySeconds)]
+        [(selector, 0), (formSection, FirstRunMotion.demoGroupDelaySeconds)]
     }
 
     func firstRunDemoSetActive(_ active: Bool, animated: Bool) {
         isActive = active
         refreshRotation()
         if !active {
-            for view in [selector, card] {
+            for view in [selector, formSection] {
                 view.layer.removeAllAnimations()
                 view.alpha = 1
                 view.transform = .identity
@@ -271,7 +276,7 @@ final class UKFirstRunInstrumentFilterDemo:
     }
 
     private func applySelection(animated: Bool) {
-        headingLabel.text = heading.text(for: selected)
+        formSection.setTitle(heading.text(for: selected))
         let chartValues = selected.flatMap { values[$0] } ?? defaults
         for definition in toggles {
             rows[definition.key]?.toggle.setOn(
@@ -285,12 +290,19 @@ final class UKFirstRunInstrumentFilterDemo:
 
     private func solveFit() {
         let width = max(
-            0, stage.size.width - card.layoutMargins.left - card.layoutMargins.right
+            0, stage.size.width - 2 * UKGroupSectionView.formInset
         )
         guard width > 0 else { return }
-        let headingHeight = headingLabel.sizeThatFits(
-            CGSize(width: width, height: .greatestFiniteMagnitude)
-        ).height
+        let compact = stage.size.height < 220
+        formSection.setCompactSpacing(compact)
+        formSection.setFooterVisible(!compact)
+        let chromeHeight = formSection.fittingHeight(
+            width: stage.size.width,
+            contentHeight: 0,
+            showHeader: true,
+            showFooter: !compact,
+            compact: compact
+        )
         let heights = toggles.map {
             rows[$0.key]?.systemLayoutSizeFitting(
                 CGSize(width: width, height: UIView.layoutFittingCompressedSize.height),
@@ -298,25 +310,24 @@ final class UKFirstRunInstrumentFilterDemo:
                 verticalFittingPriority: .fittingSizeLevel
             ).height ?? 44
         }
-        fit = FirstRunFilterDemoFit.solve(
-            availableHeight: Double(stage.size.height),
-            hasSelection: selected != nil,
-            selectorHeight: 64, headingHeight: Double(ceil(headingHeight)),
-            selectorGap: 8, headingGap: 4,
-            rowHeights: heights.map(Double.init)
+        let rowCount = selected == nil ? 0 : max(1, FirstRunDemoRowsFit.count(
+            availableHeight: Double(
+                max(0, stage.size.height - 64 - 8 - chromeHeight)
+            ),
+            rowHeights: heights.map(Double.init),
+            spacing: 0
+        ))
+        fit = FirstRunFilterDemoFit.Result(
+            showsHeading: selected != nil,
+            rowCount: min(toggles.count, rowCount)
         )
     }
 
     private func layoutFit() {
         let width = bounds.width
-        let contentWidth = max(
-            0, width - card.layoutMargins.left - card.layoutMargins.right
-        )
+        let contentWidth = max(0, width - 2 * UKGroupSectionView.formInset)
         let focusedRow = rows.first { $0.value.toggle.isFocused }
         let selectorHeight: CGFloat = 64
-        let headingHeight = fit.showsHeading ? ceil(headingLabel.sizeThatFits(
-            CGSize(width: contentWidth, height: .greatestFiniteMagnitude)
-        ).height) : 0
         var rowsHeight: CGFloat = 0
         let rowHeights = toggles.map {
             max(44, rows[$0.key]?.systemLayoutSizeFitting(
@@ -334,28 +345,30 @@ final class UKFirstRunInstrumentFilterDemo:
            let fallback = selector.focusFallbackElement {
             UIAccessibility.post(notification: .layoutChanged, argument: fallback)
         }
-        headingLabel.isHidden = !fit.showsHeading
-        let groupHeight = (fit.showsHeading ? headingHeight + 4 : 0) + rowsHeight
-        let totalHeight = selectorHeight + (selected == nil ? 0 : 8 + groupHeight)
+        let compact = stage.size.height < 220
+        formSection.setCompactSpacing(compact)
+        formSection.setFooterVisible(!compact)
+        let sectionHeight = formSection.fittingHeight(
+            width: width,
+            contentHeight: rowsHeight,
+            showHeader: fit.showsHeading,
+            showFooter: fit.showsHeading && !compact,
+            compact: compact
+        )
+        let totalHeight = selectorHeight + (selected == nil ? 0 : 8 + sectionHeight)
         let top = max(0, (bounds.height - totalHeight) / 2)
         selector.frame = CGRect(x: 0, y: top, width: width, height: selectorHeight)
         selector.setNeedsLayout()
         selector.layoutIfNeeded()
-        card.isHidden = selected == nil
-        card.frame = CGRect(
+        formSection.isHidden = selected == nil
+        formSection.frame = CGRect(
             x: 0, y: top + selectorHeight + (selected == nil ? 0 : 8),
-            width: width, height: groupHeight
+            width: width, height: sectionHeight
         )
-        card.setNeedsLayout()
-        card.layoutIfNeeded()
-        contentGroup.frame = CGRect(x: 0, y: 0, width: contentWidth, height: groupHeight)
+        formSection.setNeedsLayout()
+        formSection.layoutIfNeeded()
+        contentGroup.frame = CGRect(x: 0, y: 0, width: contentWidth, height: rowsHeight)
         var y: CGFloat = 0
-        if fit.showsHeading {
-            headingLabel.frame = CGRect(
-                x: 0, y: 0, width: contentWidth, height: headingHeight
-            )
-            y = headingHeight + 4
-        }
         for (index, definition) in toggles.enumerated() where index < fit.rowCount {
             let height = rowHeights[index]
             rows[definition.key]?.frame = CGRect(
@@ -364,6 +377,43 @@ final class UKFirstRunInstrumentFilterDemo:
             y += height
         }
         contentGroup.isHidden = selected == nil
+        let visibleRows = toggles.prefix(fit.rowCount).compactMap { rows[$0.key] }
+        var sectionElements: [Any] = visibleRows
+        if fit.showsHeading {
+            sectionElements.insert(formSection.headerLabel, at: 0)
+            if !compact {
+                sectionElements.append(formSection.footerLabel)
+            }
+        }
+        formSection.accessibilityElements = sectionElements
+        accessibilityElements = [selector] + sectionElements
+    }
+
+    /// Measures the complete instrument-filter form for accessibility-size scrolling.
+    ///
+    /// - Parameter width: Offered demo width.
+    /// - Returns: The full section height, including all wrapped rows and footer.
+    func firstRunDemoBodyHeight(width: CGFloat) -> CGFloat? {
+        guard width > 0, selected != nil else { return nil }
+        let contentWidth = max(0, width - 2 * UKGroupSectionView.formInset)
+        let rowsHeight = toggles.reduce(CGFloat.zero) {
+            let height = rows[$1.key]?.systemLayoutSizeFitting(
+                CGSize(
+                    width: contentWidth,
+                    height: UIView.layoutFittingCompressedSize.height
+                ),
+                withHorizontalFittingPriority: .required,
+                verticalFittingPriority: .fittingSizeLevel
+            ).height ?? 44
+            return $0 + ceil(height)
+        }
+        return ceil(64 + 8 + formSection.fittingHeight(
+            width: width,
+            contentHeight: rowsHeight,
+            showHeader: true,
+            showFooter: true,
+            compact: false
+        ))
     }
 
     private var heading: Heading {

@@ -20,8 +20,16 @@ final class UKFirstRunRankByPreview: UIView, UKFirstRunDemoHosting {
     private static let cornerClearance: CGFloat = 8
 
     private let content = UIView()
-    private let header: UKSectionHeaderView
-    private let card = UKFirstRunModalCard()
+    private let formSection = UKFirstRunFormSectionView(
+        title: heading,
+        footer: hint,
+        headerIdentifier:
+            "fst.first-run.demo.leaderboards-experimental-metrics.heading",
+        cardIdentifier:
+            "fst.first-run.demo.leaderboards-experimental-metrics.card",
+        footerIdentifier:
+            "fst.first-run.demo.leaderboards-experimental-metrics.footer"
+    )
     private var rows: [RankingMetric: UKRadioRow] = [:]
     private var rotation = FirstRunRankByRotation()
     private var stage = FirstRunStage(size: .zero, isSplit: false, reduceMotion: false)
@@ -39,25 +47,14 @@ final class UKFirstRunRankByPreview: UIView, UKFirstRunDemoHosting {
 
     /// Creates the local, write-free experimental-metrics lesson.
     init() {
-        header = UKSectionHeaderView(
-            Self.heading, subtitle: Self.hint,
-            identifier: "fst.first-run.demo.leaderboards-experimental-metrics.heading",
-            subtitleIdentifier: "fst.first-run.demo.leaderboards-experimental-metrics.hint"
-        )
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = true
         accessibilityIdentifier = "fst.first-run.demo.leaderboards-experimental-metrics.root"
         content.accessibilityIdentifier = "fst.first-run.demo.leaderboards-experimental-metrics"
         content.translatesAutoresizingMaskIntoConstraints = true
         addSubview(content)
-        content.addSubview(header)
-        content.addSubview(card)
-        header.accessibilityTraits = .header
-        card.layoutMargins = UIEdgeInsets(
-            top: 0, left: UKGroupSectionView.formInset, bottom: 0,
-            right: UKGroupSectionView.formInset
-        )
-        card.translatesAutoresizingMaskIntoConstraints = true
+        formSection.translatesAutoresizingMaskIntoConstraints = true
+        content.addSubview(formSection)
 
         for metric in FirstRunRankByRotation.metrics {
             let row = UKRadioRow(
@@ -87,7 +84,8 @@ final class UKFirstRunRankByPreview: UIView, UKFirstRunDemoHosting {
                 }, for: event)
             }
             rows[metric] = row
-            card.contentView.addSubview(row)
+            row.translatesAutoresizingMaskIntoConstraints = true
+            formSection.card.contentView.addSubview(row)
         }
         accessibilityObserver = UKAccessibilityObserver { [weak self] in self?.refreshPlayback() }
         let center = NotificationCenter.default
@@ -148,8 +146,8 @@ final class UKFirstRunRankByPreview: UIView, UKFirstRunDemoHosting {
     var firstRunDemoMetrics: FirstRunDemoMetrics {
         let full = measuredComposition(width: 240)
         let minimum = UKFont.isAccessibilitySize(traitCollection)
-            ? full.heading + 8 + (full.rows.first ?? 44)
-            : full.heading + 8 + full.rows.prefix(3).reduce(0, +)
+            ? full.heading + (full.rows.first ?? 44)
+            : full.heading + full.rows.prefix(3).reduce(0, +)
         let preferred = full.fullHeight + 24
         return FirstRunDemoMetrics(
             minimumHeight: ceilToPixel(minimum),
@@ -188,12 +186,16 @@ final class UKFirstRunRankByPreview: UIView, UKFirstRunDemoHosting {
         refreshPlayback()
     }
 
+    /// Measures the complete Rank By form for accessibility-size scrolling.
+    ///
+    /// - Parameter width: Offered demo width.
+    /// - Returns: The full section height, including all rows and footer copy.
     func firstRunDemoBodyHeight(width: CGFloat) -> CGFloat? {
         let outerWidth = width - 2 * Self.cornerClearance
         guard outerWidth > 0 else { return nil }
         let measured = measuredComposition(width: outerWidth)
-        guard let firstRow = measured.rows.first else { return nil }
-        return ceil(measured.heading + 8 + firstRow)
+        guard !measured.rows.isEmpty else { return nil }
+        return ceil(measured.fullHeight)
     }
 
     func firstRunDemoClaimsHorizontalPan(at point: CGPoint) -> Bool { false }
@@ -214,7 +216,7 @@ final class UKFirstRunRankByPreview: UIView, UKFirstRunDemoHosting {
         var solved = FirstRunRankByFit.solve(
             availableHeight: Double(stage.size.height),
             headingHeight: Double(measured.heading),
-            hintHeight: Double(measured.hint),
+            hintHeight: Double(measured.footer),
             rowHeights: measured.rows.map(Double.init),
             displayScale: Double(window?.screen.scale ?? UIScreen.main.scale)
         )
@@ -234,7 +236,8 @@ final class UKFirstRunRankByPreview: UIView, UKFirstRunDemoHosting {
             playbackAllowed = false
             refreshPlayback()
         }
-        header.setSubtitleVisible(fit.showsHint)
+        formSection.setCompactSpacing(stage.size.height < 220)
+        formSection.setFooterVisible(fit.showsHint)
         for (index, metric) in FirstRunRankByRotation.metrics.enumerated() {
             let visible = index < fit.rowCount
             rows[metric]?.isHidden = !visible
@@ -248,14 +251,7 @@ final class UKFirstRunRankByPreview: UIView, UKFirstRunDemoHosting {
         let outerWidth = bounds.width - 2 * Self.cornerClearance
         guard outerWidth > 0, fit.rowCount > 0 else { return }
         let measured = measuredComposition(width: outerWidth)
-        let headerHeight = fit.showsHint
-            ? measured.heading + 2 + measured.hint
-            : measured.heading
-        header.frame = CGRect(x: 0, y: 0, width: outerWidth, height: headerHeight)
-        let rowWidth = max(
-            1,
-            outerWidth - card.layoutMargins.left - card.layoutMargins.right
-        )
+        let rowWidth = max(1, outerWidth - 2 * UKGroupSectionView.formInset)
         var rowY: CGFloat = 0
         for (index, metric) in FirstRunRankByRotation.metrics.enumerated() where index < fit.rowCount {
             let row = rows[metric]
@@ -265,27 +261,44 @@ final class UKFirstRunRankByPreview: UIView, UKFirstRunDemoHosting {
             rowY += height
         }
         let required = max(0, min(bounds.height, CGFloat(fit.requiredHeight)))
-        let cardHeight = rowY
-        let contentHeight = headerHeight + 8 + cardHeight
-        let height = max(contentHeight, required)
+        let compact = stage.size.height < 220 || !fit.showsHint
+        formSection.setCompactSpacing(compact)
+        formSection.setFooterVisible(fit.showsHint)
+        let sectionHeight = formSection.fittingHeight(
+            width: outerWidth,
+            contentHeight: rowY,
+            showHeader: true,
+            showFooter: fit.showsHint,
+            compact: compact
+        )
+        let height = max(sectionHeight, required)
         content.frame = CGRect(
             x: Self.cornerClearance, y: max(0, (bounds.height - height) / 2),
             width: outerWidth, height: height
         )
-        card.frame = CGRect(
-            x: 0, y: headerHeight + 8,
-            width: outerWidth, height: cardHeight
+        formSection.frame = CGRect(
+            x: 0, y: max(0, (height - sectionHeight) / 2),
+            width: outerWidth, height: sectionHeight
         )
-        card.layoutIfNeeded()
+        formSection.layoutIfNeeded()
+        var sectionElements: [Any] = [formSection.headerLabel]
+        sectionElements += FirstRunRankByRotation.metrics
+            .prefix(fit.rowCount)
+            .compactMap { rows[$0] }
+        if fit.showsHint {
+            sectionElements.append(formSection.footerLabel)
+        }
+        formSection.accessibilityElements = sectionElements
+        content.accessibilityElements = sectionElements
     }
 
     private struct Composition {
         let heading: CGFloat
-        let hint: CGFloat
+        let footer: CGFloat
         let rows: [CGFloat]
 
         var fullHeight: CGFloat {
-            heading + 2 + hint + 8 + rows.prefix(4).reduce(0, +)
+            heading + rows.prefix(4).reduce(0, +) + footer
         }
     }
 
@@ -293,13 +306,24 @@ final class UKFirstRunRankByPreview: UIView, UKFirstRunDemoHosting {
         let outerWidth = max(1, stageWidth - 2 * Self.cornerClearance)
         let width = max(
             1,
-            outerWidth - card.layoutMargins.left - card.layoutMargins.right
+            outerWidth - 2 * UKGroupSectionView.formInset
         )
-        header.setSubtitleVisible(false)
-        let heading = UKSelfSizing.fittingHeight(of: header, width: outerWidth)
-        header.setSubtitleVisible(true)
-        let withHint = UKSelfSizing.fittingHeight(of: header, width: outerWidth)
-        let hint = max(0, withHint - heading - 2)
+        let compact = stage.size.height < 220
+        formSection.setCompactSpacing(compact)
+        let heading = formSection.fittingHeight(
+            width: outerWidth,
+            contentHeight: 0,
+            showHeader: true,
+            showFooter: false,
+            compact: compact
+        )
+        let footer = formSection.fittingHeight(
+            width: outerWidth,
+            contentHeight: 0,
+            showHeader: false,
+            showFooter: true,
+            compact: compact
+        )
         let rowHeights = FirstRunRankByRotation.metrics.map {
             ceilToPixel(UKSelfSizing.fittingHeight(
                 of: rows[$0] ?? UKRadioRow(
@@ -310,8 +334,11 @@ final class UKFirstRunRankByPreview: UIView, UKFirstRunDemoHosting {
                 width: width
             ))
         }
-        header.setSubtitleVisible(fit.showsHint)
-        return Composition(heading: ceilToPixel(heading), hint: ceilToPixel(hint), rows: rowHeights)
+        return Composition(
+            heading: ceilToPixel(heading),
+            footer: ceilToPixel(footer),
+            rows: rowHeights
+        )
     }
 
     // MARK: Selection and playback

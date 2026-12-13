@@ -10,8 +10,8 @@ struct FirstRunDemoSortTests {
         #expect(configuration.initialModeID == PlayerScoreHistorySort.defaultMode.rawValue)
         #expect(configuration.initialAscending == PlayerScoreHistorySort.defaultAscending)
         #expect(configuration.modeHint == "Choose which property to sort your score history by.")
-        #expect(configuration.ascendingDetail == "Ascending (oldest first, low–high)")
-        #expect(configuration.descendingDetail == "Descending (newest first, high–low)")
+        #expect(configuration.ascendingDetail == "Oldest first, low to high")
+        #expect(configuration.descendingDetail == "Newest first, high to low")
     }
 
     @Test func visibleModeWindowContainsTheSelectionWithoutReordering() {

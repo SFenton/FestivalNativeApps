@@ -524,13 +524,26 @@ struct FirstRunUIKitDemoTests {
                     && $0.superview != nil && !$0.isHidden
             }
         }
-        try #require(rows.count >= 2)
+        try #require(
+            rows.count >= 2
+        )
         let tops = rows.map { $0.convert($0.bounds, to: demo).minY }
         #expect(tops == tops.sorted())
-        let group = try #require(rows.first?.superview)
-        let order = (group.accessibilityElements ?? []).compactMap {
+        let section = try #require(
+            descendants(in: demo)
+                .compactMap { $0 as? UKFirstRunFormSectionView }
+                .first { section in
+                    guard let first = rows.first else { return false }
+                    return descendants(in: section).contains { $0 === first }
+                }
+        )
+        let order = (section.accessibilityElements ?? []).compactMap {
             ($0 as? UIView)?.accessibilityIdentifier
-        }.filter { $0.contains(".mode.") && !$0.hasSuffix(".heading") }
+        }.filter {
+            $0.contains(".mode.")
+                && !$0.hasSuffix(".heading")
+                && !$0.hasSuffix(".hint")
+        }
         #expect(order == rows.compactMap(\.accessibilityIdentifier))
     }
 
@@ -1094,9 +1107,11 @@ struct FirstRunUIKitDemoTests {
         let visible = rows.filter { !$0.isHidden }
         #expect(!visible.isEmpty)
         #expect(visible.count < 4)
-        #expect(visible.allSatisfy {
-            demo.bounds.contains($0.convert($0.bounds, to: demo))
-        })
+        let visibleFrames = visible.map { $0.convert($0.bounds, to: demo) }
+        #expect(
+            visibleFrames.allSatisfy(demo.bounds.contains),
+            "demo \(demo.bounds), visible rows \(visibleFrames)"
+        )
         #expect(visible.filter {
             $0.accessibilityTraits.contains(.selected)
         }.count == 1)

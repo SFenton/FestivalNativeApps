@@ -7,50 +7,63 @@ import UIKit
 @MainActor
 private final class UKFirstRunSortComposition: UIView {
     let entranceBlock: UIView
-    let directionBlock: UKSortDirectionControl?
-    private let stack = UIStackView()
-    private let heading: UKSectionHeaderView
+    let directionBlock: UIView?
+    private let modeSection: UKFirstRunFormSectionView
+    private let directionSection: UKFirstRunFormSectionView?
+    private let directionControl: UKSortDirectionControl?
+    private let modeView = UIView()
+    private let compactSpacing: Bool
+    private let showFooter: Bool
     private var rows: [UKRadioRow] = []
+    private let sectionGap: CGFloat = 10
 
     var modeRows: [UKRadioRow] { rows }
+    /// Explicit VoiceOver elements for the separate direction section.
+    var directionAccessibilityElements: [Any] {
+        directionControl?.firstRunAccessibilityElements ?? []
+    }
 
     init(
         configuration: FirstRunSortDemoConfiguration,
         rung: FirstRunSortDemoRung,
         selectedModeID: String,
         ascending: Bool,
+        compactSpacing: Bool,
         onMode: @escaping (String) -> Void,
         onDirection: @escaping (Bool) -> Void
     ) {
-        heading = UKSectionHeaderView(
-            configuration.modeHeading,
-            subtitle: configuration.modeHint,
-            identifier: "\(configuration.idPrefix).mode.heading",
-            subtitleIdentifier: "\(configuration.idPrefix).mode.hint"
+        self.compactSpacing = compactSpacing
+        showFooter = rung.showsHint && !compactSpacing
+        modeSection = UKFirstRunFormSectionView(
+            title: configuration.modeHeading,
+            footer: configuration.modeHint,
+            headerIdentifier: "\(configuration.idPrefix).mode.heading",
+            cardIdentifier: "\(configuration.idPrefix).mode.card",
+            footerIdentifier: "\(configuration.idPrefix).mode.hint"
         )
-        let modes = UIStackView()
-        modes.axis = .vertical
-        modes.spacing = 2
-        modes.translatesAutoresizingMaskIntoConstraints = false
-        let block = UIStackView()
-        block.axis = .vertical
-        block.translatesAutoresizingMaskIntoConstraints = false
-        block.accessibilityIdentifier = "\(configuration.idPrefix).mode"
-        entranceBlock = block
-        directionBlock = rung.showsDirection ? UKSortDirectionControl(
+        directionControl = rung.showsDirection ? UKSortDirectionControl(
             ascending: ascending,
             identifier: "\(configuration.idPrefix).direction",
-            heading: configuration.directionHeading,
+            heading: nil,
             ascendingDetail: configuration.ascendingDetail,
             descendingDetail: configuration.descendingDetail,
             stacksWhenNarrow: true,
             commitSlop: CGFloat(FirstRunDemoPress.commitSlop)
         ) : nil
+        directionSection = rung.showsDirection ? UKFirstRunFormSectionView(
+            title: configuration.directionHeading,
+            headerIdentifier: "\(configuration.idPrefix).direction.heading",
+            cardIdentifier: "\(configuration.idPrefix).direction.card"
+        ) : nil
+        entranceBlock = modeSection
+        directionBlock = directionSection
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
-        heading.setSubtitleVisible(rung.showsHint)
-        block.addArrangedSubview(heading)
-        block.setCustomSpacing(8, after: heading)
+        modeSection.accessibilityIdentifier = "\(configuration.idPrefix).mode"
+        modeSection.setFooterVisible(showFooter)
+        modeSection.setCompactSpacing(compactSpacing)
+        modeView.translatesAutoresizingMaskIntoConstraints = true
+        modeSection.card.contentView.addSubview(modeView)
         for mode in configuration.visibleModes(
             selectedID: selectedModeID, count: rung.modeCount
         ) {
@@ -65,29 +78,22 @@ private final class UKFirstRunSortComposition: UIView {
             )
             row.isSelected = mode.id == selectedModeID
             row.addAction(UIAction { _ in onMode(mode.id) }, for: .touchUpInside)
-            modes.addArrangedSubview(row)
+            row.translatesAutoresizingMaskIntoConstraints = true
+            modeView.addSubview(row)
             rows.append(row)
         }
-        block.addArrangedSubview(modes)
-        modes.accessibilityElements = rows
-        stack.addArrangedSubview(block)
-        stack.axis = .vertical
-        stack.spacing = 10
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        if let directionBlock {
-            directionBlock.onChange = onDirection
-            stack.addArrangedSubview(directionBlock)
+        addSubview(modeSection)
+        if let directionSection, let directionControl {
+            directionSection.accessibilityIdentifier =
+                "\(configuration.idPrefix).direction.section"
+            directionSection.setCompactSpacing(compactSpacing)
+            directionControl.onChange = onDirection
+            directionControl.translatesAutoresizingMaskIntoConstraints = true
+            directionSection.card.contentView.addSubview(directionControl)
+            addSubview(directionSection)
         }
-        addSubview(stack)
-        NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: trailingAnchor),
-            stack.topAnchor.constraint(equalTo: topAnchor),
-        ])
         isAccessibilityElement = false
-        block.accessibilityElements = [heading] + rows
-        accessibilityElements = [heading] + rows
-            + (directionBlock?.firstRunAccessibilityElements ?? [])
+        refreshAccessibilityElements()
     }
 
     @available(*, unavailable)
@@ -100,33 +106,121 @@ private final class UKFirstRunSortComposition: UIView {
     ///   - traits: Current trait collection.
     /// - Returns: The ceil-rounded fitting height.
     func measuredHeight(width: CGFloat, traits: UITraitCollection) -> CGFloat {
-        let host = UIView(frame: CGRect(x: 0, y: 0, width: width, height: 1_000))
-        host.traitOverrides.preferredContentSizeCategory =
+        traitOverrides.preferredContentSizeCategory =
             traits.preferredContentSizeCategory
-        translatesAutoresizingMaskIntoConstraints = true
-        frame = host.bounds
-        host.addSubview(self)
-        setNeedsLayout()
-        host.layoutIfNeeded()
-        let target = CGSize(
-            width: width,
-            height: UIView.layoutFittingCompressedSize.height
+        updateTraitsIfNeeded()
+        return ceil(
+            measuredModeHeight(width: width)
+                + (measuredDirectionHeight(width: width).map { $0 + sectionGap } ?? 0)
         )
-        let first = stack.systemLayoutSizeFitting(
-            target,
+    }
+
+    /// Positions the mode and direction cards at their measured heights.
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let width = max(0, bounds.width)
+        let modeHeight = measuredModeHeight(width: width)
+        modeSection.frame = CGRect(x: 0, y: 0, width: width, height: modeHeight)
+        modeSection.layoutIfNeeded()
+        modeView.frame = modeSection.card.contentView.bounds
+        var rowY: CGFloat = 0
+        for row in rows {
+            let height = measuredRowHeight(
+                row, width: modeSection.card.contentView.bounds.width
+            )
+            row.frame = CGRect(
+                x: 0, y: rowY,
+                width: modeSection.card.contentView.bounds.width,
+                height: height
+            )
+            row.layoutIfNeeded()
+            rowY += height
+        }
+        if let directionSection, let directionControl,
+           let directionHeight = measuredDirectionHeight(width: width) {
+            directionSection.frame = CGRect(
+                x: 0, y: modeHeight + sectionGap,
+                width: width, height: directionHeight
+            )
+            directionSection.layoutIfNeeded()
+            directionControl.frame = directionSection.card.contentView.bounds
+            directionControl.layoutIfNeeded()
+        }
+        refreshAccessibilityElements()
+    }
+
+    /// Measures one mode row at the card content width.
+    ///
+    /// - Parameters:
+    ///   - row: Radio row to measure.
+    ///   - width: Offered row width.
+    /// - Returns: The ceil-rounded fitting height.
+    private func measuredRowHeight(_ row: UKRadioRow, width: CGFloat) -> CGFloat {
+        ceil(row.systemLayoutSizeFitting(
+            CGSize(width: width, height: UIView.layoutFittingCompressedSize.height),
             withHorizontalFittingPriority: .required,
             verticalFittingPriority: .fittingSizeLevel
-        ).height
-        setNeedsLayout()
-        host.layoutIfNeeded()
-        let second = stack.systemLayoutSizeFitting(
-            target,
+        ).height)
+    }
+
+    /// Measures the external Mode section and its visible rows.
+    ///
+    /// - Parameter width: Offered section width.
+    /// - Returns: The complete Mode section height.
+    private func measuredModeHeight(width: CGFloat) -> CGFloat {
+        let contentWidth = max(0, width - 2 * UKGroupSectionView.formInset)
+        let contentHeight = rows.reduce(CGFloat.zero) {
+            $0 + measuredRowHeight($1, width: contentWidth)
+        }
+        return modeSection.fittingHeight(
+            width: width,
+            contentHeight: contentHeight,
+            showHeader: true,
+            showFooter: showFooter,
+            compact: compactSpacing
+        )
+    }
+
+    /// Measures the separate Sort Direction card when present.
+    ///
+    /// - Parameter width: Offered section width.
+    /// - Returns: The complete direction section height, or `nil` when omitted.
+    private func measuredDirectionHeight(width: CGFloat) -> CGFloat? {
+        guard let directionSection, let directionControl else { return nil }
+        let contentWidth = max(0, width - 2 * UKGroupSectionView.formInset)
+        directionControl.frame = CGRect(
+            x: 0, y: 0, width: contentWidth, height: 1_000
+        )
+        directionControl.layoutIfNeeded()
+        let contentHeight = ceil(directionControl.systemLayoutSizeFitting(
+            CGSize(
+                width: contentWidth,
+                height: UIView.layoutFittingCompressedSize.height
+            ),
             withHorizontalFittingPriority: .required,
             verticalFittingPriority: .fittingSizeLevel
-        ).height
-        removeFromSuperview()
-        translatesAutoresizingMaskIntoConstraints = false
-        return ceil(max(first, second))
+        ).height)
+        return directionSection.fittingHeight(
+            width: width,
+            contentHeight: contentHeight,
+            showHeader: true,
+            showFooter: false,
+            compact: compactSpacing
+        )
+    }
+
+    /// Publishes the visual order of section chrome and controls.
+    private func refreshAccessibilityElements() {
+        modeSection.accessibilityElements = [modeSection.headerLabel]
+            + rows
+            + (showFooter ? [modeSection.footerLabel] : [])
+        var elements: [Any] = modeSection.accessibilityElements ?? []
+        if let directionSection {
+            directionSection.accessibilityElements = [directionSection.headerLabel]
+                + directionAccessibilityElements
+            elements += directionSection.accessibilityElements ?? []
+        }
+        accessibilityElements = elements
     }
 }
 
@@ -138,7 +232,6 @@ final class UKFirstRunSortDemo: UIView, UKFirstRunDemoHosting {
     private var configuration: FirstRunSortDemoConfiguration
     private var selectedModeID: String
     private var ascending: Bool
-    private let card = UKFirstRunModalCard()
     private var composition: UKFirstRunSortComposition?
     private var stage = FirstRunStage(size: .zero, isSplit: false, reduceMotion: false)
     private var active = false
@@ -176,12 +269,6 @@ final class UKFirstRunSortDemo: UIView, UKFirstRunDemoHosting {
     private func configure() {
         isAccessibilityElement = false
         accessibilityIdentifier = "\(configuration.idPrefix).root"
-        card.translatesAutoresizingMaskIntoConstraints = true
-        card.layoutMargins = UIEdgeInsets(
-            top: 0, left: UKGroupSectionView.formInset,
-            bottom: 0, right: UKGroupSectionView.formInset
-        )
-        addSubview(card)
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) {
             (self: UKFirstRunSortDemo, _) in
             self.rebuildComposition()
@@ -232,17 +319,26 @@ final class UKFirstRunSortDemo: UIView, UKFirstRunDemoHosting {
         if !active { settle() }
     }
 
-    /// The live fit rung for hosted assertions.
+    /// Measures one live fit rung for hosted assertions.
+    ///
+    /// - Parameters:
+    ///   - rung: Candidate row and direction composition.
+    ///   - width: Offered composition width.
+    ///   - traits: Live text traits.
+    ///   - compactSpacing: Whether short-stage header spacing is used.
+    /// - Returns: The fitted composition height.
     static func measuredRungHeight(
         _ rung: FirstRunSortDemoRung,
         width: CGFloat,
-        traits: UITraitCollection
+        traits: UITraitCollection,
+        compactSpacing: Bool = false
     ) -> CGFloat {
         measuredHeight(
             configuration: .playerHistory,
             traits: traits,
             rung: rung,
-            width: width
+            width: width,
+            compactSpacing: compactSpacing
         )
     }
 
@@ -284,38 +380,50 @@ final class UKFirstRunSortDemo: UIView, UKFirstRunDemoHosting {
         settle()
         let focused = (UIAccessibility.focusedElement(using: .notificationVoiceOver) as? UIView)?
             .accessibilityIdentifier
-        let cardWidth = min(
-            472 + card.layoutMargins.left + card.layoutMargins.right,
-            max(0, stage.size.width)
+        let cardWidth = min(512, max(0, stage.size.width))
+        var chosen: (rung: FirstRunSortDemoRung, compactSpacing: Bool)?
+        for rung in configuration.rungs {
+            for compact in [false, true] {
+                let candidate = makeComposition(
+                    rung: rung, compactSpacing: compact
+                )
+                let height = candidate.measuredHeight(
+                    width: cardWidth, traits: traitCollection
+                )
+                if height <= stage.size.height {
+                    chosen = (rung, compact)
+                    break
+                }
+            }
+            if chosen != nil { break }
+        }
+        let fallback = (
+            rung: configuration.rungs.last,
+            compactSpacing: stage.size.height < 220
         )
-        let width = max(
-            0, cardWidth - card.layoutMargins.left - card.layoutMargins.right
+        guard let chosen = chosen ?? fallback.rung.map({
+            (rung: $0, compactSpacing: fallback.compactSpacing)
+        }) else { return }
+        let next = makeComposition(
+            rung: chosen.rung, compactSpacing: chosen.compactSpacing
         )
-        let chosen = configuration.rungs.first { rung in
-            let candidate = makeComposition(rung: rung)
-            let height = candidate.measuredHeight(width: width, traits: traitCollection)
-            return height + 24 <= stage.size.height
-        } ?? configuration.rungs.last
-        guard let chosen else { return }
-        let next = makeComposition(rung: chosen)
         let height = min(
             stage.size.height,
-            next.measuredHeight(width: width, traits: traitCollection)
+            next.measuredHeight(width: cardWidth, traits: traitCollection)
         )
         composition?.removeFromSuperview()
         composition = next
-        card.contentView.addSubview(next)
+        addSubview(next)
         next.translatesAutoresizingMaskIntoConstraints = true
-        card.frame = CGRect(
+        next.frame = CGRect(
             x: (bounds.width - cardWidth) / 2,
             y: max(0, (stage.size.height - height) / 2),
             width: cardWidth,
             height: height
         )
-        card.layoutIfNeeded()
-        next.frame = card.contentView.bounds
-        currentRung = chosen.id
-        accessibilityValue = chosen.id
+        next.layoutIfNeeded()
+        currentRung = chosen.rung.id
+        accessibilityValue = chosen.rung.id
         accessibilityElements = next.accessibilityElements
         restoreFocus(focused)
     }
@@ -323,7 +431,7 @@ final class UKFirstRunSortDemo: UIView, UKFirstRunDemoHosting {
     private func restoreFocus(_ identifier: String?) {
         guard active, let identifier else { return }
         let visibleRows = composition?.modeRows ?? []
-        let directionItems = composition?.directionBlock?.firstRunAccessibilityElements ?? []
+        let directionItems = composition?.directionAccessibilityElements ?? []
         let visible = visibleRows.contains {
             $0.accessibilityIdentifier == identifier
         } || directionItems.contains {
@@ -336,13 +444,15 @@ final class UKFirstRunSortDemo: UIView, UKFirstRunDemoHosting {
     }
 
     private func makeComposition(
-        rung: FirstRunSortDemoRung
+        rung: FirstRunSortDemoRung,
+        compactSpacing: Bool = false
     ) -> UKFirstRunSortComposition {
         UKFirstRunSortComposition(
             configuration: configuration,
             rung: rung,
             selectedModeID: selectedModeID,
             ascending: ascending,
+            compactSpacing: compactSpacing,
             onMode: { [weak self] id in
                 guard let self, selectedModeID != id else { return }
                 self.selectedModeID = id
@@ -398,7 +508,8 @@ final class UKFirstRunSortDemo: UIView, UKFirstRunDemoHosting {
         configuration: FirstRunSortDemoConfiguration,
         traits: UITraitCollection,
         rung: FirstRunSortDemoRung,
-        width: CGFloat
+        width: CGFloat,
+        compactSpacing: Bool = false
     ) -> CGFloat {
         var result: CGFloat = 0
         traits.performAsCurrent {
@@ -407,6 +518,7 @@ final class UKFirstRunSortDemo: UIView, UKFirstRunDemoHosting {
                 rung: rung,
                 selectedModeID: configuration.initialModeID,
                 ascending: configuration.initialAscending,
+                compactSpacing: compactSpacing,
                 onMode: { _ in },
                 onDirection: { _ in }
             )

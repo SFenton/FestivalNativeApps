@@ -63,8 +63,8 @@ public struct FirstRunSortDemoConfiguration: Equatable, Sendable {
         modeHeading: "Mode",
         modeHint: "Choose which property to sort your score history by.",
         directionHeading: "Sort Direction",
-        ascendingDetail: "Ascending (oldest first, low–high)",
-        descendingDetail: "Descending (newest first, high–low)"
+        ascendingDetail: "Oldest first, low to high",
+        descendingDetail: "Newest first, high to low"
     )
 
     /// Creates a local first-run sort configuration.
