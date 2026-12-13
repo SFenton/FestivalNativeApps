@@ -51,6 +51,7 @@ struct FirstRunSongInfoChartDemo: View {
                 selectedInstrument = visibleInstruments.first
             }
         }
+        .firstRunDecorative()
     }
 
     /// The Settings-visible instrument order, with the standard chart fallback.

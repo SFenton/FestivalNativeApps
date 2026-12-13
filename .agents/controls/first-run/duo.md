@@ -9,8 +9,12 @@
 1. The modal owns rail/status clearance. Songs demos receive only the published stage;
    they never subtract the physical rail again, pin themselves to an edge or overlap the
    hinge. Whole rows are centred, with the ring's 1 pt outset retained.
-2. Navigation follows the applied shell. Folded outer-display poses and unfolded landscape
-   show the narrow, labelled rail specimen; unfolded portrait shows the bottom-tab specimen.
+2. Navigation follows the applied shell (Round 4 P1). Folded outer-display poses and
+   unfolded landscape render the real `UITabBar` with `.edgeBar` narration ("Use the tabs
+   along the edge of the screen to navigate the app...") using 320 pt (4 tabs) / 356 pt
+   (5 tabs, compact) / 396 pt (5 tabs, regular) profile minima (Spikes S3 & S4 measured
+   0.00 pt label overflow across Large and AX3 while keeping compact split under the 360 pt
+   ceiling); unfolded portrait shows the bottom-tab specimen.
    Selection is local and survives fold, unfold and rotation, while the demo remount resets it.
 3. The measured card count drops whole rows before text is reduced. At AX sizes, the
    labelled-row fallback or the modal's body overflow owns scrolling; no demo scales or
@@ -66,10 +70,15 @@
    percentiles and swap deadline unless its measured row count changes. Statistics
    slide two is the Apple-only Switch Player Profile lesson and uses the production
    switch item in `UKFirstRunBarSpecimen`.
-8. Folded rails install `[Previous, Next]` once. Previous keeps
-   `fst.first-run.back`, remains disabled on page zero, and Next mutates in place to
-   the checkmark Done item (`fst.first-run.done`) on the final page; neither item
-   changes identity across an advance (D-F1).
+8. Folded Duo rails (`pose == .folded && sectionChrome.isVerticalBar`, Round 4 DDR-F2)
+   install three separate single-item `UIBarButtonItemGroup` capsules (`sharesBackground = false`)
+   top-to-bottom: Close, Previous (`fst.first-run.back`, disabled on page zero), and Next
+   (`fst.first-run.next`). On the last page, Next hides via `nextItem.isHidden = true`
+   (Spike S2 Rung A) without changing group identity; there is no Done button or checkmark
+   anywhere — Close finishes the guide. Unfolded Duo `.formSheet` uses a horizontal top bar
+   with Close alone and keeps Previous/Next in the footer beside the dots (Spike S1 recorded
+   that UIKit renders `trailingItemGroups` horizontally in unfolded formSheet nav bars).
+   Single-slide guides install only Close.
 
 ## Evidence
 

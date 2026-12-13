@@ -115,9 +115,11 @@ final class FirstRunJourneyTests: XCTestCase {
             persistEvidence(app, slide: definition.id)
             if index < slides.count - 1 { next.tap() }
         }
-        let done = app.buttons["fst.first-run.done"]
-        XCTAssertTrue(done.isHittable)
-        done.tap()
+        XCTAssertFalse(app.buttons["fst.first-run.done"].exists)
+        XCTAssertFalse(app.buttons["fst.first-run.next"].isHittable)
+        let close = app.buttons["fst.first-run.close"]
+        XCTAssertTrue(close.isHittable)
+        close.tap()
     }
 
     /// Records the three Leaderboards lessons for the current device/pose.
@@ -206,9 +208,11 @@ final class FirstRunJourneyTests: XCTestCase {
             persistEvidence(app, slide: definition.id)
             if index < slides.count - 1 { next.tap() }
         }
-        let done = app.buttons["fst.first-run.done"]
-        XCTAssertTrue(done.isHittable)
-        done.tap()
+        XCTAssertFalse(app.buttons["fst.first-run.done"].exists)
+        XCTAssertFalse(app.buttons["fst.first-run.next"].isHittable)
+        let close = app.buttons["fst.first-run.close"]
+        XCTAssertTrue(close.isHittable)
+        close.tap()
     }
 
     @MainActor
@@ -279,9 +283,11 @@ final class FirstRunJourneyTests: XCTestCase {
             }
             if index < slides.count - 1 { next.tap() }
         }
-        let done = app.buttons["fst.first-run.done"]
-        XCTAssertTrue(done.isHittable)
-        done.tap()
+        XCTAssertFalse(app.buttons["fst.first-run.done"].exists)
+        XCTAssertFalse(app.buttons["fst.first-run.next"].isHittable)
+        let close = app.buttons["fst.first-run.close"]
+        XCTAssertTrue(close.isHittable)
+        close.tap()
     }
 
     @MainActor
@@ -463,7 +469,9 @@ final class FirstRunJourneyTests: XCTestCase {
                            "The Shop examples do not include the selected player's score status")
             assertDecorativeCatalogueRows(page)
         }
-        XCTAssertTrue(app.buttons["fst.first-run.done"].isHittable)
+        XCTAssertFalse(app.buttons["fst.first-run.done"].exists)
+        XCTAssertFalse(app.buttons["fst.first-run.next"].isHittable)
+        XCTAssertTrue(app.buttons["fst.first-run.close"].isHittable)
     }
 
     /// The Item Shop teaches its three statuses with native rows while the preview stays read-only.
@@ -499,9 +507,11 @@ final class FirstRunJourneyTests: XCTestCase {
             assertDecorativeCatalogueRows(page)
             SongsUITestSupport.record(app, name: "item-shop-guide-\(index + 2)")
         }
-        let done = app.buttons["fst.first-run.done"]
-        XCTAssertTrue(done.isHittable)
-        XCTAssertGreaterThanOrEqual(done.frame.height, 44)
+        XCTAssertFalse(app.buttons["fst.first-run.done"].exists)
+        XCTAssertFalse(app.buttons["fst.first-run.next"].isHittable)
+        let close = app.buttons["fst.first-run.close"]
+        XCTAssertTrue(close.isHittable)
+        XCTAssertGreaterThanOrEqual(close.frame.height, 34)
     }
 
     /// The visible example rows add neither actions nor duplicate narration.
@@ -540,7 +550,9 @@ final class FirstRunJourneyTests: XCTestCase {
             try assertGuidePageAccessible(app, slide: narration, page: page, last: last, form: "Item Shop AX5")
             if !last { app.buttons["fst.first-run.next"].tap() }
         }
-        app.buttons["fst.first-run.done"].tap()
+        XCTAssertFalse(app.buttons["fst.first-run.done"].exists)
+        XCTAssertFalse(app.buttons["fst.first-run.next"].isHittable)
+        app.buttons["fst.first-run.close"].tap()
         XCTAssertTrue(app.buttons["fst.first-run.close"].waitForNonExistence(timeout: FestivalApp.budget(5)))
     }
 
@@ -687,7 +699,9 @@ final class FirstRunJourneyTests: XCTestCase {
                 XCTAssertFalse(app.descendants(matching: .any)["fst.first-run.dots"].exists)
                 XCTAssertFalse(app.buttons["fst.first-run.next"].exists)
             }
-            XCTAssertTrue(app.buttons["fst.first-run.done"].isHittable)
+            XCTAssertFalse(app.buttons["fst.first-run.done"].exists)
+            XCTAssertFalse(app.buttons["fst.first-run.next"].isHittable)
+            XCTAssertTrue(app.buttons["fst.first-run.close"].isHittable)
             app.terminate()
         }
     }
@@ -769,7 +783,9 @@ final class FirstRunJourneyTests: XCTestCase {
                 "Compete's decorative demo must add no accessibility stops"
             )
         }
-        app.buttons["fst.first-run.done"].tap()
+        XCTAssertFalse(app.buttons["fst.first-run.done"].exists)
+        XCTAssertFalse(app.buttons["fst.first-run.next"].isHittable)
+        app.buttons["fst.first-run.close"].tap()
         XCTAssertTrue(
             app.buttons["fst.first-run.close"]
                 .waitForNonExistence(timeout: FestivalApp.budget(5))
@@ -878,7 +894,11 @@ final class FirstRunJourneyTests: XCTestCase {
             XCTAssertTrue(narration.waitForExistence(timeout: FestivalApp.budget(5)))
             XCTAssertEqual(narration.elementType, .staticText)
             XCTAssertTrue(narration.label.hasSuffix(lesson.1), "Expected complete narration: \(narration.label)")
-            try assertGuidePageAccessible(app, slide: narration, page: index + 1, last: false, form: "Song Info chart AX5")
+            try assertGuidePageAccessible(
+                app, slide: narration, page: index + 1, last: false,
+                form: "Song Info chart AX5",
+                interactiveDemoPrefix: index == 0 ? "fst.first-run.demo.songinfo-chart." : nil
+            )
         }
     }
 
@@ -1631,7 +1651,9 @@ final class FirstRunJourneyTests: XCTestCase {
         Thread.sleep(forTimeInterval: 0.5)
         try auditGuidePage(app, title: "Sort Scores", form: "history")
 
-        app.buttons["fst.first-run.done"].tap()
+        XCTAssertFalse(app.buttons["fst.first-run.done"].exists)
+        XCTAssertFalse(app.buttons["fst.first-run.next"].isHittable)
+        app.buttons["fst.first-run.close"].tap()
         let openSort = app.buttons["fst.history.sort.open"]
         XCTAssertTrue(openSort.waitForExistence(timeout: 10))
         XCTAssertEqual(openSort.value as? String, "Score, descending")
@@ -1909,42 +1931,41 @@ final class FirstRunJourneyTests: XCTestCase {
         assertCarouselClosed(app)
     }
 
-    /// Issue #25: on the last page Done replaces Next in the same place and closes the guide.
+    /// Round 4 (F2): on the last page Forward disappears, no Done/checkmark appears, and Close closes the guide.
     @MainActor
-    func testLastPageShowsDoneInPlaceOfNext() throws {
+    func testLastPageRemovesForwardEverywhere() throws {
         continueAfterFailure = false
         let app = fixtureApp()
         app.launch()
         let next = app.buttons["fst.first-run.next"]
         XCTAssertTrue(next.waitForExistence(timeout: 15))
-        let nextFrame = next.frame
-        while app.buttons["fst.first-run.next"].exists {
-            app.buttons["fst.first-run.next"].tap()
-            _ = app.buttons["fst.first-run.done"].waitForExistence(timeout: 1)
+        var steps = 0
+        while next.isHittable && steps < 15 {
+            next.tap()
+            steps += 1
+            Thread.sleep(forTimeInterval: FestivalApp.budget(0.4))
         }
-        let done = app.buttons["fst.first-run.done"]
-        XCTAssertTrue(done.waitForExistence(timeout: 5))
-        XCTAssertEqual(done.identifier, "fst.first-run.done")
-        XCTAssertEqual(done.label, "Done")
-        XCTAssertEqual(done.frame.minY, nextFrame.minY, accuracy: 1, "Done takes Next's place")
+        XCTAssertGreaterThan(steps, 0, "Expected to advance through at least one page")
+        XCTAssertFalse(app.buttons["fst.first-run.done"].exists, "Done must never appear on the last page")
+        XCTAssertFalse(next.isHittable, "Next must disappear on the last page")
         XCTAssertFalse(app.buttons["fst.first-run.skip"].exists)
         let back = app.buttons.matching(identifier: "fst.first-run.back")
         XCTAssertEqual(back.count, 1, "Back on the last page")
         let backButton = back.firstMatch
-        XCTAssertTrue(backButton.isHittable, "Back remains reachable when the native bar moves it onto the rail")
+        XCTAssertTrue(backButton.isHittable, "Back remains reachable on the last page")
         #if FST_UIKIT_PORT
         XCTAssertEqual(backButton.label, "Previous")
         #else
         XCTAssertEqual(backButton.label, "Back")
         #endif
-        let image = try XCTUnwrap(app.screenshot().image.cgImage)
-        let pixels = try XCTUnwrap(ButtonFillPixels(image: image, pointWidth: app.windows.firstMatch.frame.width))
-        let prominentButton = app.navigationBars.buttons["fst.first-run.back"].exists ? backButton : done
-        let glyph = prominentButton.frame.insetBy(dx: prominentButton.frame.width / 4, dy: prominentButton.frame.height / 4)
-        let blue = try XCTUnwrap(pixels.fraction(in: glyph, matching: ButtonFillPixels.accentBlue))
-        XCTAssertGreaterThan(blue, 0.01, "The prominent pager action keeps its accent blue tint.")
+        let close = app.buttons["fst.first-run.close"]
+        XCTAssertTrue(close.isHittable, "Close remains reachable on the last page")
+        // Going back restores Next cleanly.
+        backButton.tap()
+        XCTAssertTrue(next.waitForExistence(timeout: FestivalApp.budget(5)))
+        XCTAssertTrue(next.isHittable, "Next returns when leaving the last page")
         SongsUITestSupport.record(app, name: "first-run-last-page")
-        done.tap()
+        close.tap()
         assertCarouselClosed(app)
     }
 
@@ -2047,7 +2068,9 @@ final class FirstRunJourneyTests: XCTestCase {
             waitForPage(app, "\(page) of 6")
         }
         XCTAssertEqual(page, 6)
-        app.buttons["fst.first-run.done"].tap()
+        XCTAssertFalse(app.buttons["fst.first-run.done"].exists)
+        XCTAssertFalse(app.buttons["fst.first-run.next"].isHittable)
+        app.buttons["fst.first-run.close"].tap()
         assertCarouselClosed(app)
     }
 
@@ -2277,11 +2300,7 @@ final class FirstRunJourneyTests: XCTestCase {
     ) throws -> CGFloat {
         let close = app.buttons["fst.first-run.close"]
         XCTAssertTrue(close.waitForExistence(timeout: FestivalApp.budget(20)), "\(title) guide opens (\(size))")
-        // Next, or Done for a one-slide guide (Leaderboards without a player).
-        let next = app.buttons.matching(
-            NSPredicate(format: "identifier IN %@", ["fst.first-run.next", "fst.first-run.done"])
-        ).firstMatch
-        XCTAssertTrue(next.waitForExistence(timeout: FestivalApp.budget(10)), "\(title) guide shows Next or Done")
+        let next = app.buttons["fst.first-run.next"]
         let bar = app.navigationBars.containing(
             NSPredicate(format: "label == %@", title)
         ).firstMatch
@@ -2320,7 +2339,9 @@ final class FirstRunJourneyTests: XCTestCase {
         }
         XCTAssertLessThanOrEqual(frame.maxY, slide.frame.minY + 0.5,
                                  "'\(title)' \(frame) above the slide \(slide.frame) (\(size))")
-        XCTAssertLessThan(frame.maxY, next.frame.minY, "'\(title)' above \(next.label) (\(size))")
+        if next.exists && next.isHittable {
+            XCTAssertLessThan(frame.maxY, next.frame.minY, "'\(title)' above \(next.label) (\(size))")
+        }
 
         // Text scaling: the drawn title reads back whole; the caller compares its ink height.
         let reading = RecognizedText.recognize(heading, label: title, frame: frame)
@@ -2629,9 +2650,9 @@ final class FirstRunJourneyTests: XCTestCase {
         let window = app.windows.firstMatch.frame
         let nodes = Self.flatten(try app.snapshot()).map(\.node)
         // The slide scrolls at AX5, so its frame can run past the sheet: Close (top) and
-        // the primary (bottom) bound it instead.
-        let primary = app.buttons.matching(
-            NSPredicate(format: "identifier IN %@", ["fst.first-run.next", "fst.first-run.done"])
+        // the footer/pager control (bottom) bound it instead.
+        let primary = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier IN %@", ["fst.first-run.next", "fst.first-run.dots", "fst.first-run.back"])
         ).firstMatch
         let parts = [app.buttons["fst.first-run.close"].frame, primary.frame]
         // The sheet: the smallest container holding Close and the primary action.
@@ -2741,7 +2762,7 @@ final class FirstRunJourneyTests: XCTestCase {
             Thread.sleep(forTimeInterval: FestivalApp.budget(1.5))
             let expectedDescription: String
             if expected.title == "Navigation", duoWindow != nil {
-                expectedDescription = "Use the rail on the edge of the screen to navigate the app. Select a player or band to enable even more options."
+                expectedDescription = "Use the tabs along the edge of the screen to navigate the app. Select a player or band to enable even more options."
             } else if expected.title == "Navigation",
                       UIDevice.current.userInterfaceIdiom == .pad {
                 expectedDescription = "Use the sidebar to navigate the app. Select a player or band to enable even more options."
@@ -2768,15 +2789,17 @@ final class FirstRunJourneyTests: XCTestCase {
                 app.buttons["fst.first-run.next"].tap()
             }
         }
-        app.buttons["fst.first-run.done"].tap()
+        XCTAssertFalse(app.buttons["fst.first-run.done"].exists, "No Done button on last page (\(form))")
+        XCTAssertFalse(app.buttons["fst.first-run.next"].isHittable, "No Next button on last page (\(form))")
+        app.buttons["fst.first-run.close"].tap()
         // Not `assertCarouselClosed`: the large catalogue's AX5 list doesn't reach `fixture-pulse`.
         let gone = XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "exists == false"), object: app.buttons["fst.first-run.close"]
         )
-        XCTAssertEqual(XCTWaiter.wait(for: [gone], timeout: FestivalApp.budget(10)), .completed, "Done closes the guide (\(form))")
+        XCTAssertEqual(XCTWaiter.wait(for: [gone], timeout: FestivalApp.budget(10)), .completed, "Close dismisses the guide (\(form))")
         let songRow = app.descendants(matching: .any)
             .matching(NSPredicate(format: "identifier BEGINSWITH 'fst.songs.row.'")).firstMatch
-        XCTAssertTrue(songRow.waitForExistence(timeout: FestivalApp.budget(15)), "Songs shows after Done (\(form))")
+        XCTAssertTrue(songRow.waitForExistence(timeout: FestivalApp.budget(15)), "Songs shows after Close (\(form))")
     }
 
     /// One guide page's AX5 checks: no demo element is reachable, reading order, named
@@ -2804,7 +2827,7 @@ final class FirstRunJourneyTests: XCTestCase {
         let slidePath = all.first { $0.node.label == slide.label }?.path
         let guideControlIDs: Set<String> = [
             "fst.first-run.back", "fst.first-run.close", "fst.first-run.dots",
-            "fst.first-run.next", "fst.first-run.done",
+            "fst.first-run.next",
         ]
         let guideControlRoots = all.filter {
             guideControlIDs.contains($0.node.identifier)
@@ -2827,7 +2850,7 @@ final class FirstRunJourneyTests: XCTestCase {
                   interactiveDemoPrefix.map({ !node.identifier.hasPrefix($0) }) ?? true,
                   !interactiveRoots.contains(where: { entry.path.starts(with: $0) }),
                   entry.path != slidePath,
-                  !["Next", "Done"].contains(node.label),
+                  node.label != "Next",
                   !(node.label.isEmpty && node.identifier.isEmpty && slidePath.map { $0.starts(with: entry.path) } == true),
                   !guideControlRoots.contains(where: { entry.path.starts(with: $0) }),
                   !bars.contains(where: { entry.path.starts(with: $0) }) else { return false }
@@ -2835,12 +2858,10 @@ final class FirstRunJourneyTests: XCTestCase {
         }.map { "\($0.node.elementType.rawValue) '\($0.node.label)' #\($0.node.identifier) \($0.node.frame)" }
         XCTAssertEqual(leaks, [], "page \(page): unexpected demo controls reach VoiceOver (\(form))")
 
-        // Reading order: slide, dots, Next or Done.
-        let action = last ? "fst.first-run.done" : "fst.first-run.next"
+        // Reading order: slide, dots, Next (on non-last pages); last page omits Forward and has no Done.
         let order = all.map { name($0.node) }
         let slideIndex = try XCTUnwrap(all.firstIndex { $0.path == slidePath }, "slide in the snapshot (\(form))")
         let dotsIndex = try XCTUnwrap(order.firstIndex(of: "fst.first-run.dots"), "dots (\(form))")
-        let actionIndex = try XCTUnwrap(order.firstIndex(of: action), "\(action) (\(form))")
         XCTAssertLessThan(slideIndex, dotsIndex, "page \(page): the slide reads before the dots (\(form))")
         if let interactiveDemoPrefix {
             let demoIndexes = all.enumerated().compactMap {
@@ -2849,24 +2870,30 @@ final class FirstRunJourneyTests: XCTestCase {
             XCTAssertFalse(demoIndexes.isEmpty, "page \(page): the live lesson is reachable (\(form))")
             XCTAssertTrue(demoIndexes.allSatisfy { $0 > slideIndex && $0 < dotsIndex })
         }
-        let actionInBar = bars.contains { barPath in
-            all[actionIndex].path.starts(with: barPath)
-        }
-        if !actionInBar {
-            XCTAssertLessThan(dotsIndex, actionIndex, "page \(page): the dots read before \(action) (\(form))")
-        }
         XCTAssertFalse(app.buttons["fst.first-run.skip"].exists, "Skip is not part of the modal (\(form))")
+        XCTAssertFalse(app.buttons["fst.first-run.done"].exists, "Done is not part of the modal (\(form))")
 
-        // Named buttons with 44 pt on-screen targets (the sheet draws about 0.96× scaled;
-        // system Liquid Glass nav-bar UIBarButtonItems draw at 36 pt visual height).
-        let minimumHeight: CGFloat = (actionInBar ? 36 : 44) * 0.96
-        let controls = [(app.buttons[action], last ? "Done" : "Next")]
-        for (control, label) in controls {
-            XCTAssertEqual(control.label, label, "page \(page) \(control.identifier) (\(form))")
-            XCTAssertEqual(control.elementType, .button, "page \(page): \(label) is a button (\(form))")
-            XCTAssertGreaterThanOrEqual(control.frame.height, minimumHeight, "page \(page) \(label) \(control.frame) (\(form))")
-            XCTAssertTrue(window.contains(control.frame), "page \(page) \(label) on screen: \(control.frame) (\(form))")
-            XCTAssertTrue(control.isHittable, "page \(page) \(label) hittable (\(form))")
+        if last {
+            XCTAssertFalse(app.buttons["fst.first-run.next"].isHittable, "page \(page): Next is hidden on the last page (\(form))")
+            XCTAssertTrue(app.buttons["fst.first-run.close"].isHittable, "page \(page): Close finishes the guide (\(form))")
+        } else {
+            let action = "fst.first-run.next"
+            let actionIndex = try XCTUnwrap(order.firstIndex(of: action), "\(action) (\(form))")
+            let actionInBar = bars.contains { barPath in
+                all[actionIndex].path.starts(with: barPath)
+            }
+            if !actionInBar {
+                XCTAssertLessThan(dotsIndex, actionIndex, "page \(page): the dots read before \(action) (\(form))")
+            }
+            // Named buttons with 44 pt on-screen targets (the sheet draws about 0.96× scaled;
+            // system Liquid Glass nav-bar UIBarButtonItems draw at 36 pt visual height).
+            let minimumHeight: CGFloat = (actionInBar ? 36 : 44) * 0.96
+            let control = app.buttons[action]
+            XCTAssertEqual(control.label, "Next", "page \(page) \(control.identifier) (\(form))")
+            XCTAssertEqual(control.elementType, .button, "page \(page): Next is a button (\(form))")
+            XCTAssertGreaterThanOrEqual(control.frame.height, minimumHeight, "page \(page) Next \(control.frame) (\(form))")
+            XCTAssertTrue(window.contains(control.frame), "page \(page) Next on screen: \(control.frame) (\(form))")
+            XCTAssertTrue(control.isHittable, "page \(page) Next hittable (\(form))")
         }
         let back = app.buttons["fst.first-run.back"]
         if page == 1 {

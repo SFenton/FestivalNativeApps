@@ -264,5 +264,36 @@ struct UKFirstRunChromeTests {
         ])
         #expect(next.accessibilityElementsHidden)
     }
+
+    @Test func unfoldedDuoLandscapeKeepsCloseAloneInHorizontalTopBar() throws {
+        let restore = setReduceMotion(true)
+        defer { restore() }
+        let unfoldedLandscape = DeviceLayout(
+            pose: .unfolded,
+            orientation: .landscape,
+            widthClass: .regular,
+            sectionChrome: .verticalBar(.leading),
+            contentArrangement: .listDetail,
+            overlayInsets: EdgeInsets(),
+            foldFrame: nil
+        )
+        let slides = Array(FirstRunCatalog.slides(for: .songs).prefix(3))
+        let (window, carousel) = host(
+            slides: slides, layout: { unfoldedLandscape }, sheet: true,
+            size: CGSize(width: 720, height: 640)
+        )
+        defer { window.isHidden = true }
+        carousel.presentationDidFinish(animated: false)
+
+        #expect(carousel.navigationItem.trailingItemGroups.isEmpty)
+        #expect(carousel.navigationItem.rightBarButtonItem?.accessibilityIdentifier == "fst.first-run.close")
+        let back = try #require(
+            identified("fst.first-run.back", in: carousel.view) as? UIButton
+        )
+        let next = try #require(
+            identified("fst.first-run.next", in: carousel.view) as? UIButton
+        )
+        #expect(!back.isHidden && !next.isHidden)
+    }
 }
 #endif

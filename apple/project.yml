@@ -112,6 +112,7 @@ targets:
       - path: Tests/FestivalCoreTests/FirstRunDemoSongsTests.swift
       - path: Tests/FestivalCoreTests/FirstRunDemoFitPolicyTests.swift
       - path: Tests/FestivalCoreTests/FirstRunDemoRotationTests.swift
+      - path: Tests/FestivalUITests/FirstRunDemoRotationUITests.swift
       - path: Tests/FestivalCoreTests/FirstRunRivalDemoPolicyTests.swift
       - path: Tests/FestivalUITests/FirstRunRivalDemosUITests.swift
       - path: Tests/FestivalCoreTests/FirstRunPathSampleTests.swift

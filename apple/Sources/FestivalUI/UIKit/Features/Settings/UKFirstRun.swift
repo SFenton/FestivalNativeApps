@@ -171,7 +171,7 @@ final class UKFirstRunCarouselViewController: UIViewController {
 
     override func viewIsAppearing(_ animated: Bool) {
         super.viewIsAppearing(animated)
-        installBarItemsIfNeeded(vertical: currentLayout.sectionChrome.isVerticalBar)
+        installBarItemsIfNeeded(vertical: usesVerticalRail)
     }
 
     // MARK: Lifecycle
@@ -212,7 +212,8 @@ final class UKFirstRunCarouselViewController: UIViewController {
         let height = Double(body.bounds.height)
         var railLeading = false
         var railTrailing = false
-        if case let .verticalBar(edge) = currentLayout.sectionChrome {
+        if currentLayout.pose == .folded,
+           case let .verticalBar(edge) = currentLayout.sectionChrome {
             railLeading = edge == .leading
             railTrailing = edge == .trailing
         }
@@ -271,7 +272,7 @@ final class UKFirstRunCarouselViewController: UIViewController {
 
     private func layoutFooter(_ plan: FirstRunModalLayout) {
         let footer = CGRect(plan.footer)
-        let vertical = currentLayout.sectionChrome.isVerticalBar
+        let vertical = usesVerticalRail
         let single = slides.count <= 1
         backButton.isHidden = vertical || single
         nextButton.isHidden = vertical || single || forwardPresentation == .hidden
@@ -482,7 +483,7 @@ final class UKFirstRunCarouselViewController: UIViewController {
         backButton.isEnabled = value.canGoBack
         backItem.isEnabled = value.canGoBack
         setForwardVisible(value.canGoForward, animated: animated)
-        installBarItemsIfNeeded(vertical: currentLayout.sectionChrome.isVerticalBar)
+        installBarItemsIfNeeded(vertical: usesVerticalRail)
         refreshAccessibilityOrder()
     }
 
@@ -493,7 +494,7 @@ final class UKFirstRunCarouselViewController: UIViewController {
         nextButton.accessibilityElementsHidden = !visible
         forwardGeneration += 1
         let generation = forwardGeneration
-        let vertical = currentLayout.sectionChrome.isVerticalBar
+        let vertical = usesVerticalRail
         let still = !animated || vertical || nextButton.window == nil
             || UKAccessibility.reduceMotion || DebugAnimationOverride.stillBackground
         let hiddenTransform = CGAffineTransform(scaleX: 0.8, y: 0.8)
@@ -516,7 +517,7 @@ final class UKFirstRunCarouselViewController: UIViewController {
         } completion: { [weak self] _ in
             guard let self, generation == self.forwardGeneration else { return }
             self.forwardPresentation = visible ? .shown : .hidden
-            self.nextButton.isHidden = self.currentLayout.sectionChrome.isVerticalBar
+            self.nextButton.isHidden = self.usesVerticalRail
                 || self.slides.count <= 1 || !visible
             self.refreshAccessibilityOrder()
         }
@@ -596,7 +597,7 @@ final class UKFirstRunCarouselViewController: UIViewController {
     private func refreshAccessibilityOrder() {
         guard let slide = activeSlide else { return }
         var elements: [Any] = [slide]
-        if currentLayout.sectionChrome.isVerticalBar {
+        if usesVerticalRail {
             if !dots.isHidden { elements.append(dots) }
         } else {
             if !backButton.isHidden { elements.append(backButton) }
@@ -606,6 +607,11 @@ final class UKFirstRunCarouselViewController: UIViewController {
             }
         }
         body.accessibilityElements = elements
+    }
+
+    /// Whether UIKit hosts this sheet's chrome on a folded Duo vertical rail rather than a horizontal bar.
+    private var usesVerticalRail: Bool {
+        currentLayout.pose == .folded && currentLayout.sectionChrome.isVerticalBar
     }
 
     private var currentLayout: DeviceLayout {

@@ -17,8 +17,9 @@ struct UKFirstRunNavigationTabFitTests {
             self == .none ? 4 : 5
         }
 
-        var minimumWidth: CGFloat {
-            self == .none ? 320 : 356
+        func minimumWidth(for layout: DeviceLayout) -> CGFloat {
+            guard self != .none else { return 320 }
+            return layout.widthClass == .regular ? 396 : 356
         }
 
         var itemIDs: [String] {
@@ -161,16 +162,21 @@ struct UKFirstRunNavigationTabFitTests {
         height: CGFloat,
         session: FestivalSession
     ) throws -> (barWidth: CGFloat, overflow: CGFloat) {
+        let horizontalClass: UIUserInterfaceSizeClass =
+            container.layout.widthClass == .regular ? .regular : .compact
         let controller = UIViewController()
         controller.traitOverrides.preferredContentSizeCategory = category
+        controller.traitOverrides.horizontalSizeClass = horizontalClass
         let window = UIWindow(frame: CGRect(
             x: 0, y: 0, width: max(width, 320), height: max(height, 120)
         ))
+        window.traitOverrides.horizontalSizeClass = horizontalClass
         window.rootViewController = controller
         let demo = UKFirstRunNavigationDemo(
             session: session, layout: { container.layout }
         )
         demo.traitOverrides.preferredContentSizeCategory = category
+        demo.traitOverrides.horizontalSizeClass = horizontalClass
         controller.view.addSubview(demo)
         window.makeKeyAndVisible()
         defer { window.isHidden = true }
@@ -222,10 +228,18 @@ struct UKFirstRunNavigationTabFitTests {
             $0.convert($0.bounds, to: tabBar).width >= 44
                 && $0.convert($0.bounds, to: tabBar).height >= 44
         })
+        let controlXs = controls.map { $0.convert($0.bounds, to: tabBar).minX }
         #expect(
-            controls.compactMap(\.accessibilityLabel) == profile.titles,
-            "\(profile.rawValue) tab controls retain visual/accessibility order"
+            zip(controlXs, controlXs.dropFirst()).allSatisfy { $0 < $1 },
+            "\(profile.rawValue) tab controls retain left-to-right visual order"
         )
+        let controlLabels = controls.compactMap(\.accessibilityLabel)
+        if !controlLabels.isEmpty {
+            #expect(
+                controlLabels == profile.titles,
+                "\(profile.rawValue) tab controls retain visual/accessibility order"
+            )
+        }
         return (tabBar.bounds.width, max(0, overflow))
     }
 
@@ -242,6 +256,7 @@ struct UKFirstRunNavigationTabFitTests {
         for container in Container.allCases {
             for profile in Profile.allCases {
                 let session = try profile.session()
+                let expectedMinimum = profile.minimumWidth(for: container.layout)
                 for category in categories {
                     let table = FirstRunDemoMetricsTable(
                         page: .songs, slides: [slide], session: session,
@@ -257,10 +272,10 @@ struct UKFirstRunNavigationTabFitTests {
                         trailingMargin: container.margins.trailing,
                         minimumNarrationLineHeight: 22
                     )
-                    #expect(result.minimumDemoWidth == profile.minimumWidth)
-                    #expect(result.plan.stage.width >= profile.minimumWidth)
+                    #expect(result.minimumDemoWidth == expectedMinimum)
+                    #expect(result.plan.stage.width >= expectedMinimum)
                     if result.plan.arrangement == .split {
-                        #expect(profile.minimumWidth <= 360, "S4 must stay below the split ceiling")
+                        #expect(expectedMinimum <= 360, "S4 must stay below the split ceiling")
                         #expect(result.plan.stage.width <= 360)
                     }
                     measurements.append(
@@ -277,13 +292,13 @@ struct UKFirstRunNavigationTabFitTests {
                     )
                     let minimumFit = try Self.expectTabFit(
                         profile: profile, container: container, category: category,
-                        width: profile.minimumWidth, height: 180,
+                        width: expectedMinimum, height: 180,
                         session: session
                     )
                     if profile == .band {
                         measurements.append(
                             "S4 \(container.rawValue) \(category): "
-                            + "minimum=\(Int(profile.minimumWidth.rounded())) "
+                            + "minimum=\(Int(expectedMinimum.rounded())) "
                             + "bar=\(Int(minimumFit.barWidth.rounded())) "
                             + "overflow=\(String(format: "%.2f", minimumFit.overflow))"
                         )

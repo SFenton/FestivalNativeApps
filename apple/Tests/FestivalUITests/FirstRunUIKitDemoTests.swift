@@ -248,10 +248,10 @@ struct FirstRunUIKitDemoTests {
     }
 
     @Test(
-        "Select and Switch P15–P16 use the production identity bar specimen",
+        "Select and Switch P15–P16 use the circular identity showcase without a UIToolbar",
         arguments: [
-            ("statistics-select-profile", "Select"),
-            ("statistics-switch-profile", "Switch"),
+            ("statistics-select-profile", ProfileIdentityAction.select.systemImage),
+            ("statistics-switch-profile", ProfileIdentityAction.switchTo.systemImage),
         ]
     )
     func profileIdentitySpecimen(_ pair: (String, String)) throws {
@@ -260,14 +260,16 @@ struct FirstRunUIKitDemoTests {
         let specimen = try #require(
             descendants(in: hosted.stage).compactMap { $0 as? UKFirstRunBarSpecimen }.first
         )
-        let toolbar = try #require(
-            descendants(in: specimen).compactMap { $0 as? UIToolbar }.first
-        )
-        let action = try #require(toolbar.items?[1])
-        #expect(action.title == pair.1)
-        #expect(action.accessibilityIdentifier == "fst.player.select")
+        #expect(descendants(in: specimen).compactMap { $0 as? UIToolbar }.isEmpty)
+        let circle = try #require(descendants(in: specimen).first {
+            $0.accessibilityIdentifier == "fst.first-run.demo.\(pair.0).circle"
+        })
+        let icon = try #require(descendants(in: circle).compactMap { $0 as? UIImageView }.first)
+        #expect(icon.accessibilityIdentifier == pair.1)
         #expect(specimen.accessibilityElementsHidden)
+        #expect(circle.accessibilityElementsHidden)
         #expect(hosted.slide.demoMetrics.minimumHeight == 56)
+        #expect(hosted.slide.demoMetrics.preferredHeight == 68)
     }
 
     @Test("Icons placeholders show status chips inside the measured card", arguments: [
@@ -705,6 +707,12 @@ struct FirstRunUIKitDemoTests {
             session: sessionWithoutReads(starts),
             layout: { .standardPhone }
         )
+        let host = UIViewController()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 393, height: 440))
+        window.rootViewController = host
+        host.view.addSubview(demo)
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
         demo.frame = CGRect(x: 0, y: 0, width: 360, height: 260)
         demo.firstRunDemoAvailableSizeDidChange(
             .init(size: demo.bounds.size, isSplit: false, reduceMotion: true)
@@ -717,12 +725,13 @@ struct FirstRunUIKitDemoTests {
                     == "fst.first-run.demo.songs-navigation.settings"
             }
         )
-        #expect(!tabBar.accessibilityElementsHidden)
+        #expect(!demo.accessibilityElementsHidden)
+        #expect(demo.accessibilityElements as? [UIView] == [tabBar])
         demo.tabBar(tabBar, didSelect: settings)
         #expect(demo.debugSelectedID == "settings")
         #expect(demo.debugPlaybackStoppedByUser)
         #expect(demo.accessibilityValue == "bottom")
-        #expect(demo.firstRunDemoMetrics.minimumWidth == 356)
+        #expect(demo.firstRunDemoMetrics.minimumWidth == 320)
         #expect(starts.value == 0)
     }
 
@@ -745,10 +754,10 @@ struct FirstRunUIKitDemoTests {
             session: sessionWithoutReads(Starts()),
             layout: {
                 DeviceLayout(
-                    pose: .folded,
-                    orientation: .portrait,
-                    widthClass: .compact,
-                    sectionChrome: .verticalBar(.trailing),
+                    pose: .standard,
+                    orientation: .landscape,
+                    widthClass: .regular,
+                    sectionChrome: .sidebar,
                     contentArrangement: .stack,
                     overlayInsets: .init(),
                     foldFrame: nil

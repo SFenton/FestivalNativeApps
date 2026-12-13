@@ -58,7 +58,7 @@ struct UKSongInfoViewSizingTests {
         )
         let prefixes: [UKFirstRunNavigationDemo.Variant: String] = [
             .bottom: "Use the bottom tabs to navigate the app.",
-            .rail: "Use the rail on the edge of the screen to navigate the app.",
+            .edgeBar: "Use the tabs along the edge of the screen to navigate the app.",
             .flyout: "Use the sidebar to navigate the app.",
         ]
 

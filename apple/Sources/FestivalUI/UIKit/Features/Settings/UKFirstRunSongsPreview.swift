@@ -905,7 +905,7 @@ final class UKFirstRunSongsPreview: UIView, UKFirstRunDemoHosting {
     private func settleSlots() {
         for slot in slots {
             UKFirstRunSlideView.removeDemoAnimations(from: slot.card)
-            if isActive { slot.card.alpha = 1 }
+            slot.card.alpha = 1
             slot.card.transform = .identity
         }
     }

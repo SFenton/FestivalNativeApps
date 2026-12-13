@@ -5,7 +5,7 @@ import UIKit
 @testable import FestivalCore
 @testable import FestivalUI
 
-@Suite("FirstRunStatisticsDemoPolicy")
+@Suite("FirstRunStatisticsDemoPolicy", .serialized)
 @MainActor
 struct FirstRunStatisticsDemoPolicyTests {
     @Test("Samples use the production Statistics builders")
@@ -443,6 +443,10 @@ struct FirstRunStatisticsDemoPolicyTests {
         } else {
             UIWindow(frame: CGRect(origin: .zero, size: CGSize(width: 472, height: 400)))
         }
+        let defaults = UserDefaults.standard
+        let reduceMotionKey = "fst.accessibility.reduceMotion"
+        let savedReduceMotion = defaults.object(forKey: reduceMotionKey)
+        defaults.set(false, forKey: reduceMotionKey)
         window.frame = CGRect(origin: .zero, size: CGSize(width: 472, height: 400))
         let controller = UIViewController()
         window.rootViewController = controller
@@ -450,6 +454,11 @@ struct FirstRunStatisticsDemoPolicyTests {
         defer {
             preview.firstRunDemoSetActive(false, animated: false)
             window.isHidden = true
+            if let savedReduceMotion {
+                defaults.set(savedReduceMotion, forKey: reduceMotionKey)
+            } else {
+                defaults.removeObject(forKey: reduceMotionKey)
+            }
         }
         controller.view.addSubview(preview)
         preview.frame = controller.view.bounds
@@ -528,9 +537,13 @@ struct FirstRunStatisticsDemoPolicyTests {
             layoutProvider: { .standardPhone }, onOpen: { _ in }
         )
         let holder = UIView(frame: CGRect(x: 0, y: 0, width: 360, height: 140))
+        holder.traitOverrides.horizontalSizeClass = .compact
+        row.traitOverrides.horizontalSizeClass = .compact
         row.frame = holder.bounds
         row.translatesAutoresizingMaskIntoConstraints = true
         holder.addSubview(row)
+        holder.updateTraitsIfNeeded()
+        row.updateTraitsIfNeeded()
         holder.layoutIfNeeded()
         let model = UKPercentileSongRowContent.Model(
             title: BandSongRow.title(nil), subtitle: nil,

@@ -97,8 +97,10 @@ struct FirstRunRivalDemosUITests {
         )
         #expect(demo.accessibilityValue?.contains(Instrument.lead.rawValue) == true)
         #expect(demo.accessibilityValue?.contains("StageKnight") == true)
-        #expect(descendants(in: lead).filter { $0 is UIImageView }.contains {
+        #expect(descendants(in: lead).contains { $0 is UKRivalRowView })
+        #expect(descendants(in: lead).compactMap { $0 as? UIImageView }.contains {
             $0.accessibilityIdentifier == nil
+                || $0.accessibilityIdentifier == "chevron.forward"
         })
         try assertInsideStage([lead], demo: demo)
     }

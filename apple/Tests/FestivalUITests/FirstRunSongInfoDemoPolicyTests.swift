@@ -82,13 +82,20 @@ struct FirstRunSongInfoDemoPolicyTests {
             #expect(specimen.accessibilityElementsHidden)
             #expect(specimen.accessibilityIdentifier == "fst.first-run.demo.\(id)")
             #expect(specimen.firstRunDemoMetrics.fit == .reflow)
-            #expect(specimen.firstRunDemoMetrics.minimumHeight >= 56)
-            let toolbar = try #require(
-                descendants(of: specimen).compactMap { $0 as? UIToolbar }.first
-            )
-            let action = try #require(toolbar.items?[1])
-            #expect(action.accessibilityIdentifier == "fst.song-detail.shop")
-            #expect(action.title == "Item Shop")
+            #expect(specimen.firstRunDemoMetrics.minimumHeight == 56)
+            #expect(specimen.firstRunDemoMetrics.preferredHeight == 68)
+            #expect(descendants(of: specimen).compactMap { $0 as? UIToolbar }.isEmpty)
+            let circle = try #require(descendants(of: specimen).first {
+                $0.accessibilityIdentifier == "fst.first-run.demo.\(id).circle"
+            })
+            #expect(circle is UKShopBreathingGlyphView)
+            #expect(circle.accessibilityElementsHidden)
+            #expect(abs(circle.bounds.width - 68) <= 0.5)
+            specimen.firstRunDemoAvailableSizeDidChange(.init(
+                size: CGSize(width: 313, height: 180), isSplit: true, reduceMotion: true
+            ))
+            specimen.layoutIfNeeded()
+            #expect(abs(circle.bounds.width - 56) <= 0.5)
         }
     }
 

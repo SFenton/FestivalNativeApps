@@ -113,8 +113,14 @@ final class UKFirstRunNavigationDemo:
 
     /// Publishes the minimum that keeps every native tab title readable.
     var firstRunDemoMetrics: FirstRunDemoMetrics {
-        let minimumWidth: CGFloat = switch variant(for: layout()) {
-        case .bottom, .edgeBar: resolvedItems().count >= 5 ? 356 : 320
+        let currentLayout = layout()
+        let minimumWidth: CGFloat = switch variant(for: currentLayout) {
+        case .bottom, .edgeBar:
+            if resolvedItems().count >= 5 {
+                currentLayout.widthClass == .regular ? 396 : 356
+            } else {
+                320
+            }
         case .flyout: 240
         }
         return FirstRunDemoMetrics(

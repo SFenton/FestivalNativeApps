@@ -182,44 +182,50 @@ struct UKFirstRunShellTests {
         )
     }
 
-    @Test("Bar specimens use the production horizontal and vertical factories")
+    @Test("Bar specimens render circular icon showcases without a toolbar")
     func barSpecimensUseProductionItems() throws {
-        var layout = DeviceLayout.standardPhone
         let specimen = try #require(
             UKFirstRunBarSpecimen(
-                slideID: "statistics-switch-profile", layout: { layout }
+                slideID: "statistics-switch-profile", layout: { .standardPhone }
             )
         )
-        let host = UIView(frame: CGRect(x: 0, y: 0, width: 360, height: 180))
+        let host = UIView(frame: CGRect(x: 0, y: 0, width: 360, height: 240))
         host.addSubview(specimen)
         specimen.frame = host.bounds
+        specimen.firstRunDemoAvailableSizeDidChange(
+            FirstRunStage(size: CGSize(width: 360, height: 240), isSplit: false, reduceMotion: false)
+        )
         specimen.layoutIfNeeded()
-        let toolbar = try #require(
-            descendants(in: specimen).compactMap { $0 as? UIToolbar }.first
-        )
-        let horizontal = try #require(toolbar.items?[1])
-        #expect(horizontal.accessibilityIdentifier == "fst.player.select")
-        #expect(horizontal.accessibilityTraits.contains(.button))
-        #expect(
-            toolbar.standardAppearance.shadowColor == nil
-                || toolbar.standardAppearance.shadowColor == .clear
-        )
+        #expect(descendants(in: specimen).compactMap { $0 as? UIToolbar }.isEmpty)
+        let circle = try identified("fst.first-run.demo.statistics-switch-profile.circle", in: specimen)
+        #expect(abs(circle.bounds.width - 68) < 0.5)
+        #expect(abs(circle.bounds.height - 68) < 0.5)
+        let icon = try #require(descendants(in: circle).compactMap { $0 as? UIImageView }.first)
+        #expect(icon.accessibilityIdentifier == "arrow.left.arrow.right")
 
-        layout = DeviceLayout(
-            pose: .folded,
-            orientation: .portrait,
-            widthClass: .compact,
-            sectionChrome: .verticalBar(.leading),
-            contentArrangement: .stack,
-            overlayInsets: EdgeInsets(),
-            foldFrame: nil
+        specimen.firstRunDemoAvailableSizeDidChange(
+            FirstRunStage(size: CGSize(width: 360, height: 180), isSplit: false, reduceMotion: false)
         )
-        specimen.setNeedsLayout()
         specimen.layoutIfNeeded()
-        let vertical = try #require(toolbar.items?[1])
-        #expect(vertical !== horizontal)
-        #expect(vertical.accessibilityIdentifier == "fst.player.select.rail")
-        #expect(vertical.image != nil && vertical.title == nil)
+        #expect(abs(circle.bounds.width - 56) < 0.5)
+        #expect(abs(circle.bounds.height - 56) < 0.5)
+
+        let shopSpecimen = try #require(
+            UKFirstRunBarSpecimen(
+                slideID: "songinfo-new-in-shop", layout: { .standardPhone }
+            )
+        )
+        host.addSubview(shopSpecimen)
+        shopSpecimen.frame = host.bounds
+        shopSpecimen.layoutIfNeeded()
+        let glyph = try #require(
+            descendants(in: shopSpecimen).compactMap { $0 as? UKShopBreathingGlyphView }.first
+        )
+        #expect(!glyph.allowsMotion)
+        shopSpecimen.firstRunDemoSetActive(true, animated: false)
+        #expect(glyph.allowsMotion)
+        shopSpecimen.firstRunDemoSetActive(false, animated: false)
+        #expect(!glyph.allowsMotion)
     }
 
     @Test("AX5 reflow stage scrolls internally without changing the fixed plan")

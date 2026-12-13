@@ -2082,6 +2082,20 @@
             "windows/Festival.App/Controls/NotificationsBell.xaml.cs"
           ],
           "message": "Only Notifications docks its dialog to the window edge (modal-shell R17, owner-approved #638); every other modal keeps the centred shell."
+        },
+        {
+          "id": "uikit-first-run-no-card-internal-header",
+          "glob": "apple/Sources/FestivalUI/UIKit/Features/Settings/UKFirstRun*.swift",
+          "regex": "\\bUKFirstRunModalCardHeader\\b",
+          "allow": [],
+          "message": "Modal-form First Run demos use UKFirstRunFormSectionView with external UKModalSectionHeader/Footer, never card-internal headers (modal-shell R24e, DDR-F3)."
+        },
+        {
+          "id": "apple-uikit-first-run-no-done",
+          "glob": "apple/Sources/FestivalUI/UIKit/Features/Settings/UKFirstRun.swift",
+          "regex": "fst\\.first-run\\.done|\"checkmark\"",
+          "allow": [],
+          "message": "UIKit First Run closes via Close and hides Forward on the last page; never add a Done button or checkmark (modal-shell R24c, DDR-F2)."
         }
       ],
       "related": {
