@@ -137,7 +137,7 @@ struct UKFirstRunChromeTests {
         #expect(dots.frame == dotsFrame)
     }
 
-    @Test func verticalRailInstallsSeparateGroupsUnderClose() throws {
+    @Test func verticalRailInstallsSeparateRightBarItemsUnderClose() throws {
         let restore = setReduceMotion(true)
         defer { restore() }
         let slides = Array(FirstRunCatalog.slides(for: .songs).prefix(3))
@@ -147,16 +147,28 @@ struct UKFirstRunChromeTests {
         defer { window.isHidden = true }
         carousel.presentationDidFinish(animated: false)
 
-        let groups = carousel.navigationItem.trailingItemGroups
-        #expect(groups.map { $0.barButtonItems.first?.accessibilityIdentifier } == [
-            "fst.first-run.close", "fst.first-run.back", "fst.first-run.next",
+        // `rightBarButtonItems` lays out bottom-to-top on the vertical rail, so
+        // `[next, close]` puts Close at the top and Next below it (Back omitted on page 0).
+        let page0 = carousel.navigationItem.rightBarButtonItems ?? []
+        #expect(carousel.navigationItem.trailingItemGroups.isEmpty)
+        #expect(page0.map(\.accessibilityIdentifier) == [
+            "fst.first-run.next", "fst.first-run.close",
         ])
-        #expect(groups.allSatisfy { $0.barButtonItems.count == 1 })
-        #expect((carousel.navigationItem.rightBarButtonItems ?? []).isEmpty)
         if #available(iOS 26.0, *) {
-            #expect(groups.flatMap(\.barButtonItems).allSatisfy {
-                !$0.sharesBackground
-            })
+            #expect(page0.allSatisfy { !$0.sharesBackground })
+        }
+
+        let forward = try #require(
+            identified("fst.first-run.next", in: carousel.view) as? UIButton
+        )
+        forward.sendActions(for: .touchUpInside)
+        carousel.view.layoutIfNeeded()
+        let page1 = carousel.navigationItem.rightBarButtonItems ?? []
+        #expect(page1.map(\.accessibilityIdentifier) == [
+            "fst.first-run.next", "fst.first-run.back", "fst.first-run.close",
+        ])
+        if #available(iOS 26.0, *) {
+            #expect(page1.allSatisfy { !$0.sharesBackground })
         }
     }
 
@@ -170,28 +182,28 @@ struct UKFirstRunChromeTests {
         defer { window.isHidden = true }
         carousel.presentationDidFinish(animated: false)
 
-        #expect(carousel.navigationItem.trailingItemGroups.map {
-            $0.barButtonItems.first?.accessibilityIdentifier
-        } == ["fst.first-run.back", "fst.first-run.next"])
+        #expect(carousel.navigationItem.trailingItemGroups.isEmpty)
+        #expect((carousel.navigationItem.rightBarButtonItems ?? []).map(\.accessibilityIdentifier) == [
+            "fst.first-run.next",
+        ])
     }
 
-    @Test func railLastPageHidesNextItemAtRungA() throws {
+    @Test func railEdgeTransitionsSwapRightBarItemsWithStableIdentity() throws {
         let restore = setReduceMotion(true)
         defer { restore() }
-        let slides = Array(FirstRunCatalog.slides(for: .songs).prefix(2))
+        let slides = Array(FirstRunCatalog.slides(for: .songs).prefix(3))
         let (window, carousel) = host(
             slides: slides, layout: { Self.rail }, sheet: true
         )
         defer { window.isHidden = true }
         carousel.presentationDidFinish(animated: false)
 
-        let original = carousel.navigationItem.trailingItemGroups
-        let backGroup = original[1]
-        let backItem = try #require(backGroup.barButtonItems.first)
-        let nextGroup = try #require(original.last)
-        let nextItem = try #require(nextGroup.barButtonItems.first)
-        #expect(backItem.isHidden && !backGroup.isHidden)
-        #expect(!nextItem.isHidden)
+        let page0 = carousel.navigationItem.rightBarButtonItems ?? []
+        #expect(page0.map(\.accessibilityIdentifier) == [
+            "fst.first-run.next", "fst.first-run.close",
+        ])
+        let nextItem = page0[0]
+        let closeItem = page0[1]
 
         let forward = try #require(
             identified("fst.first-run.next", in: carousel.view) as? UIButton
@@ -199,19 +211,32 @@ struct UKFirstRunChromeTests {
         forward.sendActions(for: .touchUpInside)
         carousel.view.layoutIfNeeded()
 
-        #expect(!backItem.isHidden)
-        #expect(nextItem.isHidden)
-        #expect(!nextGroup.isHidden)
-        #expect(carousel.navigationItem.trailingItemGroups[1] === backGroup)
-        #expect(carousel.navigationItem.trailingItemGroups[2] === nextGroup)
+        let page1 = carousel.navigationItem.rightBarButtonItems ?? []
+        #expect(page1.map(\.accessibilityIdentifier) == [
+            "fst.first-run.next", "fst.first-run.back", "fst.first-run.close",
+        ])
+        let backItem = page1[1]
+        #expect(page1[0] === nextItem && page1[2] === closeItem)
+
+        forward.sendActions(for: .touchUpInside)
+        carousel.view.layoutIfNeeded()
+
+        let page2 = carousel.navigationItem.rightBarButtonItems ?? []
+        #expect(page2.map(\.accessibilityIdentifier) == [
+            "fst.first-run.back", "fst.first-run.close",
+        ])
+        #expect(page2[0] === backItem && page2[1] === closeItem)
 
         let back = try #require(
             identified("fst.first-run.back", in: carousel.view) as? UIButton
         )
         back.sendActions(for: .touchUpInside)
         carousel.view.layoutIfNeeded()
-        #expect(backItem.isHidden)
-        #expect(!nextItem.isHidden)
+        let returned = carousel.navigationItem.rightBarButtonItems ?? []
+        #expect(returned.map(\.accessibilityIdentifier) == [
+            "fst.first-run.next", "fst.first-run.back", "fst.first-run.close",
+        ])
+        #expect(returned[0] === nextItem && returned[1] === backItem && returned[2] === closeItem)
     }
 
     @Test func singleSlideRailContainsOnlyClose() throws {
@@ -224,9 +249,10 @@ struct UKFirstRunChromeTests {
         defer { window.isHidden = true }
         carousel.presentationDidFinish(animated: false)
 
-        #expect(carousel.navigationItem.trailingItemGroups.map {
-            $0.barButtonItems.first?.accessibilityIdentifier
-        } == ["fst.first-run.close"])
+        #expect(carousel.navigationItem.trailingItemGroups.isEmpty)
+        #expect((carousel.navigationItem.rightBarButtonItems ?? []).map(\.accessibilityIdentifier) == [
+            "fst.first-run.close",
+        ])
     }
 
     @Test func axisChangeReinstallsCloseWithoutSharedItemTheft() throws {
@@ -244,16 +270,18 @@ struct UKFirstRunChromeTests {
         layout = Self.rail
         carousel.view.setNeedsLayout()
         carousel.view.layoutIfNeeded()
-        let verticalClose = try #require(
-            carousel.navigationItem.trailingItemGroups.first?.barButtonItems.first
-        )
-        #expect(verticalClose === close)
-        #expect((carousel.navigationItem.rightBarButtonItems ?? []).isEmpty)
+        let verticalItems = carousel.navigationItem.rightBarButtonItems ?? []
+        #expect(carousel.navigationItem.trailingItemGroups.isEmpty)
+        #expect(verticalItems.last === close)
+        #expect(verticalItems.map(\.accessibilityIdentifier) == [
+            "fst.first-run.next", "fst.first-run.close",
+        ])
 
         layout = .standardPhone
         carousel.view.setNeedsLayout()
         carousel.view.layoutIfNeeded()
         #expect(carousel.navigationItem.trailingItemGroups.isEmpty)
+        #expect(carousel.navigationItem.rightBarButtonItems?.count == 1)
         #expect(carousel.navigationItem.rightBarButtonItem === close)
     }
 
@@ -367,8 +395,8 @@ struct UKFirstRunChromeTests {
         #expect(next.isHidden && !next.isEnabled && !next.isUserInteractionEnabled)
     }
 
-    @Test("Folded Duo rail chevrons animate bar layout while preserving group identity")
-    func verticalRailChevronsAnimateBarLayoutWhileKeepingGroupIdentity() async throws {
+    @Test("Folded Duo rail chevrons animate via setRightBarButtonItems with stable item identity")
+    func verticalRailChevronsAnimateRightBarItemTransitions() async throws {
         let restore = setReduceMotion(false)
         defer { restore() }
         guard !UKAccessibility.reduceMotion && !DebugAnimationOverride.stillBackground else { return }
@@ -393,36 +421,41 @@ struct UKFirstRunChromeTests {
         carousel.presentationDidFinish(animated: false)
         try await Task.sleep(for: .milliseconds(100))
 
-        let groupsBefore = carousel.navigationItem.trailingItemGroups
-        #expect(groupsBefore.count == 3)
-        let backItem = groupsBefore[1].barButtonItems[0]
-        let nextItem = groupsBefore[2].barButtonItems[0]
-        #expect(backItem.isHidden && !nextItem.isHidden)
+        let page0 = carousel.navigationItem.rightBarButtonItems ?? []
+        #expect(page0.map(\.accessibilityIdentifier) == [
+            "fst.first-run.next", "fst.first-run.close",
+        ])
+        let nextItem = page0[0]
+        let closeItem = page0[1]
 
-        func hasChromeGeometryAnimation(in layer: CALayer, excluding excluded: CALayer) -> Bool {
+        func hasChromeAnimation(in layer: CALayer, excluding excluded: CALayer) -> Bool {
             if layer === excluded { return false }
-            if let keys = layer.animationKeys(),
-               keys.contains(where: { $0.contains("bounds") || $0.contains("position") }) {
-                return true
-            }
+            if let keys = layer.animationKeys(), !keys.isEmpty { return true }
             return (layer.sublayers ?? []).contains {
-                hasChromeGeometryAnimation(in: $0, excluding: excluded)
+                hasChromeAnimation(in: $0, excluding: excluded)
             }
         }
 
         let hostLayer = try #require(sheet.view.window?.layer)
-        // Page 0 -> 1: Back appears beside Next with a bar layout animation.
+        // Page 0 -> 1: Back joins rightBarButtonItems between Next and Close with bar animation.
         nextItem.primaryAction?.performWithSender(nextItem, target: nil)
-        #expect(!backItem.isHidden && !nextItem.isHidden)
-        #expect(carousel.navigationItem.trailingItemGroups.map(ObjectIdentifier.init)
-            == groupsBefore.map(ObjectIdentifier.init))
-        #expect(hasChromeGeometryAnimation(in: hostLayer, excluding: carousel.view.layer))
+        let page1 = carousel.navigationItem.rightBarButtonItems ?? []
+        #expect(page1.map(\.accessibilityIdentifier) == [
+            "fst.first-run.next", "fst.first-run.back", "fst.first-run.close",
+        ])
+        #expect(page1[0] === nextItem && page1[2] === closeItem)
+        let backItem = page1[1]
+        #expect(hasChromeAnimation(in: hostLayer, excluding: carousel.view.layer))
 
-        // Wait for settle, then page 1 -> 2: Next hides with a bar layout animation.
+        // Wait for settle, then page 1 -> 2: Next leaves rightBarButtonItems with bar animation.
         try await Task.sleep(for: .milliseconds(500))
         nextItem.primaryAction?.performWithSender(nextItem, target: nil)
-        #expect(!backItem.isHidden && nextItem.isHidden)
-        #expect(hasChromeGeometryAnimation(in: hostLayer, excluding: carousel.view.layer))
+        let page2 = carousel.navigationItem.rightBarButtonItems ?? []
+        #expect(page2.map(\.accessibilityIdentifier) == [
+            "fst.first-run.back", "fst.first-run.close",
+        ])
+        #expect(page2[0] === backItem && page2[1] === closeItem)
+        #expect(hasChromeAnimation(in: hostLayer, excluding: carousel.view.layer))
     }
 }
 #endif

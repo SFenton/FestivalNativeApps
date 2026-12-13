@@ -602,34 +602,34 @@ final class UKFirstRunCarouselViewController: UIViewController {
         }
     }
 
-    /// Shows or hides folded Duo rail chevrons with UIKit's native bar-layout animation
-    /// while preserving fixed group identity.
+    /// Shows or hides folded Duo rail chevrons via `setRightBarButtonItems(_:animated:)`,
+    /// which drives UIKit's native Liquid Glass transition on the vertical rail while keeping
+    /// Close anchored at the top and each action in its own capsule (`sharesBackground = false`).
     private func updateRailItems(canGoBack: Bool, canGoForward: Bool, animated: Bool) {
-        let hideBack = !canGoBack
-        let hideNext = !canGoForward
         backItem.isEnabled = canGoBack
         nextItem.isEnabled = canGoForward
-        guard backItem.isHidden != hideBack || nextItem.isHidden != hideNext else { return }
-        let still = !animated || !usesVerticalRail || view.window == nil
-            || UKAccessibility.reduceMotion || DebugAnimationOverride.stillBackground
-        if still {
-            backItem.isHidden = hideBack
-            nextItem.isHidden = hideNext
-            return
+        guard usesVerticalRail else { return }
+        captureCloseIfNeeded()
+        // `rightBarButtonItems` lays out bottom-to-top on the vertical rail, so
+        // `[next, back, close]` places Close at the top, Previous below it, and Next last.
+        var items: [UIBarButtonItem] = []
+        if slides.count > 1 {
+            if canGoForward { items.append(nextItem) }
+            if canGoBack { items.append(backItem) }
         }
-        UIView.animate(
-            springDuration: 0.35, bounce: 0, initialSpringVelocity: 0, delay: 0,
-            options: [.beginFromCurrentState, .allowUserInteraction]
-        ) {
-            self.backItem.isHidden = hideBack
-            self.nextItem.isHidden = hideNext
-            if let nav = self.navigationController {
-                nav.navigationBar.setNeedsLayout()
-                nav.navigationBar.layoutIfNeeded()
-                nav.view.layoutIfNeeded()
-            }
-            self.view.window?.layoutIfNeeded()
+        if let closeItem { items.append(closeItem) }
+        let current = navigationItem.rightBarButtonItems ?? []
+        guard current.count != items.count
+            || zip(current, items).contains(where: { $0 !== $1 }) else { return }
+        let shouldAnimate = animated && view.window != nil
+            && !UKAccessibility.reduceMotion && !DebugAnimationOverride.stillBackground
+        if !navigationItem.trailingItemGroups.isEmpty {
+            navigationItem.trailingItemGroups = []
         }
+        if !(navigationItem.leftBarButtonItems ?? []).isEmpty {
+            navigationItem.leftBarButtonItems = []
+        }
+        navigationItem.setRightBarButtonItems(items, animated: shouldAnimate)
     }
 
     private lazy var backItem: UIBarButtonItem = {
@@ -640,7 +640,10 @@ final class UKFirstRunCarouselViewController: UIViewController {
         item.tintColor = BrandUIColors.accentBlue
         item.accessibilityIdentifier = "fst.first-run.back"
         item.accessibilityLabel = "Previous"
-        if #available(iOS 26.0, *) { item.identifier = "fst.first-run.back" }
+        if #available(iOS 26.0, *) {
+            item.sharesBackground = false
+            item.identifier = "fst.first-run.back"
+        }
         return item
     }()
 
@@ -652,18 +655,12 @@ final class UKFirstRunCarouselViewController: UIViewController {
         item.tintColor = BrandUIColors.accentBlue
         item.accessibilityIdentifier = "fst.first-run.next"
         item.accessibilityLabel = "Next"
-        if #available(iOS 26.0, *) { item.identifier = "fst.first-run.next" }
+        if #available(iOS 26.0, *) {
+            item.sharesBackground = false
+            item.identifier = "fst.first-run.next"
+        }
         return item
     }()
-
-    private lazy var backGroup = railGroup(backItem)
-    private lazy var nextGroup = railGroup(nextItem)
-
-    /// Makes a one-item fixed group so the rail gives each action its own glass capsule.
-    private func railGroup(_ item: UIBarButtonItem) -> UIBarButtonItemGroup {
-        if #available(iOS 26.0, *) { item.sharesBackground = false }
-        return item.creatingFixedGroup()
-    }
 
     /// Captures the system Close item installed by the sheet navigation controller.
     private func captureCloseIfNeeded() {
@@ -673,7 +670,10 @@ final class UKFirstRunCarouselViewController: UIViewController {
         guard let close = candidates.first(where: {
             $0.accessibilityIdentifier == "fst.first-run.close"
         }) else { return }
-        if #available(iOS 26.0, *) { close.sharesBackground = false }
+        if #available(iOS 26.0, *) {
+            close.sharesBackground = false
+            close.identifier = "fst.first-run.close"
+        }
         closeItem = close
     }
 
@@ -685,16 +685,12 @@ final class UKFirstRunCarouselViewController: UIViewController {
         installedChrome = signature
         let item = navigationItem
         if vertical {
-            item.leftBarButtonItems = []
-            item.rightBarButtonItems = []
-            let closeGroup = closeItem?.creatingFixedGroup()
-            if #available(iOS 26.0, *), let closeGroup {
-                closeGroup.barButtonItems.forEach { $0.sharesBackground = false }
-            }
-            let groups = slides.count <= 1
-                ? [closeGroup]
-                : [closeGroup, backGroup, nextGroup]
-            item.trailingItemGroups = groups.compactMap { $0 }
+            let value = FirstRunControls.forPage(displayedIndex, of: slides.count)
+            updateRailItems(
+                canGoBack: value.canGoBack,
+                canGoForward: value.canGoForward,
+                animated: false
+            )
         } else {
             item.trailingItemGroups = []
             item.leftBarButtonItems = []
@@ -781,7 +777,8 @@ extension UKFirstRunCarouselViewController: UIScrollViewDelegate {
 
     /// Keeps dots and edge chevrons synced with the nearest logical page while dragging.
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
-        guard scrollView.isTracking || scrollView.isDecelerating else { return }
+        guard scrollView.isTracking || scrollView.isDecelerating || state.phase == .tracking
+        else { return }
         let index = logicalIndex(forOffsetX: scrollView.contentOffset.x)
         guard index != displayedIndex else { return }
         displayedIndex = index

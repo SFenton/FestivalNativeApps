@@ -156,13 +156,11 @@ struct UKFirstRunShellTests {
         defer { window.isHidden = true }
         carousel.presentationDidFinish(animated: false)
 
-        let groups = carousel.navigationItem.trailingItemGroups
-        #expect(groups.count == 2)
-        let previous = try #require(groups[0].barButtonItems.first)
-        let next = try #require(groups[1].barButtonItems.first)
-        #expect(previous.isHidden && !previous.isEnabled)
-        #expect(previous.accessibilityIdentifier == "fst.first-run.back")
-        #expect(next.accessibilityIdentifier == "fst.first-run.next")
+        #expect(carousel.navigationItem.trailingItemGroups.isEmpty)
+        let page0 = carousel.navigationItem.rightBarButtonItems ?? []
+        #expect(page0.count == 1)
+        let next = page0[0]
+        #expect(next.isEnabled && next.accessibilityIdentifier == "fst.first-run.next")
 
         let forward = try #require(
             identified("fst.first-run.next", in: carousel.view) as? UIButton
@@ -170,14 +168,20 @@ struct UKFirstRunShellTests {
         forward.sendActions(for: .touchUpInside)
         carousel.view.layoutIfNeeded()
 
-        let installed = carousel.navigationItem.trailingItemGroups
-        #expect(installed.count == 2)
-        #expect(installed[0] === groups[0] && installed[1] === groups[1])
-        #expect(installed[0].barButtonItems.first === previous)
-        #expect(installed[1].barButtonItems.first === next)
-        #expect(!previous.isHidden && previous.isEnabled)
-        #expect(next.isHidden)
-        #expect(next.accessibilityIdentifier == "fst.first-run.next")
+        let page1 = carousel.navigationItem.rightBarButtonItems ?? []
+        #expect(page1.count == 1)
+        let previous = page1[0]
+        #expect(previous.isEnabled && previous.accessibilityIdentifier == "fst.first-run.back")
+        #expect(!next.isEnabled)
+
+        let back = try #require(
+            identified("fst.first-run.back", in: carousel.view) as? UIButton
+        )
+        back.sendActions(for: .touchUpInside)
+        carousel.view.layoutIfNeeded()
+        let returned = carousel.navigationItem.rightBarButtonItems ?? []
+        #expect(returned.count == 1 && returned[0] === next)
+        #expect(!previous.isEnabled && next.isEnabled)
         #expect(
             try identified("fst.first-run.back", in: carousel.view).isHidden
         )
