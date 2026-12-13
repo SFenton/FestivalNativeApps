@@ -88,6 +88,7 @@ struct FirstRunCatalogueSongs<Content: View>: View {
         content(live?.rows ?? FirstRunDemoSongs.placeholders(count: count), live == nil ? nil : session)
             .environment(\.firstRunFadingRows, fading)
             .environment(\.firstRunSwapTick, swapTick)
+            .onAppear { load() }
             .task(id: session?.firstRunSongPool.count) { load() }
             .firstRunDemoTicker(enabled: rotates && live?.canRotate == true, usesArtwork: true) {
                 await swap()

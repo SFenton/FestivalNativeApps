@@ -140,7 +140,8 @@ func selectedBandSession(
 }
 
 /// Band fields follow the player projection: score, accuracy, percentile bucket, gold
-/// stars, season and last played; no chart Intensity or game difficulty.
+/// stars and season by default, adding last played when sorted by Last Played; no chart
+/// Intensity or game difficulty.
 @Test func bandFieldsProjectLikeAPlayerScore() throws {
     let entry = try JSONDecoder().decode(BandSongPerformanceEntry.self, from: Data("""
     {"songId":"s","rank":1,"totalEntries":26,"percentile":0.04,"score":1234567,
@@ -149,10 +150,15 @@ func selectedBandSession(
     let fields = try SongProfileCardPolicy.bandFields(
         for: entry, currentSeason: 9, visibility: SongMetadataVisibility()
     )
-    #expect(fields.map(\.id) == [.score, .accuracy, .percentile, .stars, .season, .lastPlayed])
+    #expect(fields.map(\.id) == [.score, .accuracy, .percentile, .stars, .season])
     #expect(fields.first == .score(1_234_567))
     #expect(fields.contains(.stars(count: 5, gold: true)))
     #expect(fields.contains(.season(9, current: true)))
+    let lastPlayed = try SongProfileCardPolicy.bandFields(
+        for: entry, currentSeason: 9, visibility: SongMetadataVisibility(),
+        sortMode: .lastPlayed
+    )
+    #expect(lastPlayed.map(\.id) == [.score, .accuracy, .percentile, .stars, .season, .lastPlayed])
     var hidden = SongMetadataVisibility()
     hidden.percentage = false
     hidden.lastPlayed = false

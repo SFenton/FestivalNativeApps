@@ -181,8 +181,19 @@ private func hostedSongsState(
         size: scenario.size
     )
     let window = nativeHostedWindow(host, size: scenario.size)
+    defer { window.orderOut(nil) }
     #expect(!window.isVisible)
-    let image = try nativeHostedImage(host)
+    let image: CGImage
+    if scenario.restorePlayerLoading {
+        image = try nativeHostedImage(host)
+    } else {
+        func hasSpinner(_ view: NSView) -> Bool {
+            view is NSProgressIndicator || view.subviews.contains(where: hasSpinner)
+        }
+        image = try await nativeHostedSettle(host, animationGrace: .milliseconds(50)) {
+            !hasSpinner(host)
+        }
+    }
     let scale = CGFloat(image.width) / scenario.size.width
     #expect((1...3).contains(scale))
     #expect(abs(CGFloat(image.height) / scenario.size.height - scale) < 0.02)

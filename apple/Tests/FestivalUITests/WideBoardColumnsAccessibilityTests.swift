@@ -174,6 +174,7 @@ struct WideBoardColumnsAccessibilityTests {
                 contentRect: NSRect(x: -10_000, y: -10_000, width: size.width, height: size.height),
                 styleMask: [.titled], backing: .buffered, defer: false
             )
+            window.isReleasedWhenClosed = false
             // Like the probe in `MacKeyboardNavigationTests`: an ordered-front window that
             // is not key keeps SwiftUI focus off the page, so keys never reach it.
             window.appearance = NSAppearance(named: .darkAqua)

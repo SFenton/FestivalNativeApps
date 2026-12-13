@@ -74,6 +74,32 @@ struct FirstRunDemoRotationAccessibilityTests {
         return try JSONSerialization.data(withJSONObject: ["count": songs.count, "currentSeason": 9, "songs": songs])
     }
 
+    /// Tiny valid 1×1 PNG served for `/__fixture__/art/*` so `ArtworkTile` draws from the
+    /// pre-warmed cache immediately instead of racing an async 404 transition under `--parallel`.
+    private nonisolated static let fixtureArtworkPNG = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=")!
+
+    /// Wraps ``HostedShopTransport`` to answer `/__fixture__/art/*` with ``fixtureArtworkPNG``.
+    private struct RotationArtworkTransport: HTTPTransport {
+        let base: HostedShopTransport
+
+        func send(_ request: URLRequest) async throws -> HTTPResult {
+            if request.url?.path.hasPrefix("/__fixture__/art/") == true {
+                return HTTPResult(
+                    status: 200,
+                    data: FirstRunDemoRotationAccessibilityTests.fixtureArtworkPNG,
+                    headers: ["Content-Type": "image/png"]
+                )
+            }
+            return try await base.send(request)
+        }
+    }
+
+    /// True while any `NSProgressIndicator` (an `ArtworkTile` loading spinner) is mounted.
+    private static func hasProgressIndicator(in view: NSView) -> Bool {
+        if view is NSProgressIndicator { return true }
+        return view.subviews.contains { hasProgressIndicator(in: $0) }
+    }
+
     /// A session whose catalogue is the synthetic rotation catalogue, already loaded, so demos
     /// read it from the session's cache the moment they mount.
     ///
@@ -81,11 +107,24 @@ struct FirstRunDemoRotationAccessibilityTests {
     /// - Throws: Missing fixture or a failed fixture read.
     static func rotationSession() async throws -> FestivalSession {
         let bytes = try shopFixtureBytes()
-        let transport = HostedShopTransport(scenario: .populated, offers: bytes.offers, catalogue: try rotationCatalogue())
-        let client = try FestivalAPI(transport: transport)
-        let session = FestivalSession(factory: { client })
+        let transport = RotationArtworkTransport(
+            base: HostedShopTransport(scenario: .populated, offers: bytes.offers, catalogue: try rotationCatalogue())
+        )
+        let client = try FestivalAPI(
+            baseURL: URL(string: "http://127.0.0.1")!,
+            transport: transport
+        )
+        let session = FestivalSession(
+            factory: { client },
+            artwork: ArtworkCache(transport: transport)
+        )
         let payload = try await session.catalog()
         #expect(payload.catalog.songs.count == rotationSongCount)
+        for song in payload.catalog.songs {
+            if let raw = song.albumArt, !raw.isEmpty {
+                _ = try await session.preparedArtwork(raw: raw, maxPixels: ArtworkTile.decodedEdge(for: 44))
+            }
+        }
         return session
     }
 
@@ -258,7 +297,9 @@ struct FirstRunDemoRotationAccessibilityTests {
         defer { storage.removePersistentDomain(forName: name) }
         let (host, window) = try Self.hostDemo(rotating, session: session, storage: storage, systemReduceMotion: setting.system)
         defer { window.orderOut(nil) }
-        let before = try await nativeHostedSettle(host, animationGrace: .milliseconds(600))
+        let before = try await nativeHostedSettle(host, animationGrace: .milliseconds(600)) {
+            !Self.hasProgressIndicator(in: host)
+        }
         try await Task.sleep(for: Self.pastOneSwap(rotating.interval))
         let after = try nativeHostedImage(host)
         #expect(

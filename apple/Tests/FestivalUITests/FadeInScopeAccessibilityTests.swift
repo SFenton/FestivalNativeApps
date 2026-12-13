@@ -215,11 +215,15 @@ struct FadeInScopeAccessibilityTests {
         let scroll = try #require(scrollView(in: host), "the page scrolls", sourceLocation: sourceLocation)
         let clip = scroll.contentView
         let document = try #require(scroll.documentView, sourceLocation: sourceLocation)
-        let maximum = max(0, document.frame.height - clip.bounds.height)
-        clip.scroll(to: NSPoint(x: 0, y: min(max(offset, 0), maximum) - scroll.contentInsets.top))
-        scroll.reflectScrolledClipView(clip)
-        host.layoutSubtreeIfNeeded()
-        host.displayIfNeeded()
+        for _ in 0..<4 {
+            let previousHeight = document.frame.height
+            let maximum = max(0, previousHeight - clip.bounds.height)
+            clip.scroll(to: NSPoint(x: 0, y: min(max(offset, 0), maximum) - scroll.contentInsets.top))
+            scroll.reflectScrolledClipView(clip)
+            host.layoutSubtreeIfNeeded()
+            host.displayIfNeeded()
+            if offset <= maximum || abs(document.frame.height - previousHeight) < 0.5 { break }
+        }
     }
 
     /// Wait until the first screen has been revealed (heading, section and every card
@@ -329,10 +333,11 @@ struct FadeInScopeAccessibilityTests {
         let cards = Self.cards(shown)
         #expect(cards.count >= 2 && cards == Array(0..<cards.count), "cards in page order:\n\(Self.dump(shown))")
         let frames = try cards.map { try #require(nativeHostedAccessibilityFrame(FadeScopeA11yPage.cardID($0), in: hosted.host)) }
-        // One row: a card still rising into place sits up to the fade's rise lower.
+        // One row: a card still rising into place sits up to the fade's rise lower, and
+        // `LazyVGrid` centres cards of different heights vertically within each row.
         let row = FestivalFadeIn.riseDistance + 1
         let visual = frames.indices.sorted { a, b in
-            abs(frames[a].minY - frames[b].minY) > row ? frames[a].minY < frames[b].minY : frames[a].minX < frames[b].minX
+            abs(frames[a].midY - frames[b].midY) > row ? frames[a].midY < frames[b].midY : frames[a].minX < frames[b].minX
         }
         #expect(visual == Array(frames.indices), "reading order follows the grid's visual order: \(frames)")
         for card in cards where frames[card].maxY <= hosted.host.bounds.maxY {
