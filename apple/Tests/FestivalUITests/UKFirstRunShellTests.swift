@@ -94,7 +94,7 @@ struct UKFirstRunShellTests {
         #expect(slide.alpha == 1 && slide.isActiveSlide)
     }
 
-    @Test("Footer geometry and position dots do not move from Next to Done")
+    @Test("Footer geometry and position dots do not move when Forward disappears")
     func footerIsInvariantAcrossAdvance() throws {
         let restore = setReduceMotion(true)
         defer { restore() }
@@ -123,14 +123,15 @@ struct UKFirstRunShellTests {
         next.sendActions(for: .touchUpInside)
         carousel.view.layoutIfNeeded()
 
-        let done = try #require(
-            identified("fst.first-run.done", in: carousel.view) as? UIButton
-        )
         #expect(carousel.appliedPlan == plan)
         #expect(previous.isEnabled)
-        #expect(done === next)
+        #expect(next.isHidden && next.alpha == 0)
+        #expect(descendants(in: carousel.view).allSatisfy {
+            $0.accessibilityIdentifier != "fst.first-run.done"
+        })
         #expect(previous.frame == previousFrame)
-        #expect(done.frame == nextFrame)
+        #expect(next.center == CGPoint(x: nextFrame.midX, y: nextFrame.midY))
+        #expect(next.bounds.size == nextFrame.size)
         #expect(dots.frame == dotsFrame)
     }
 
@@ -154,10 +155,10 @@ struct UKFirstRunShellTests {
         defer { window.isHidden = true }
         carousel.presentationDidFinish(animated: false)
 
-        let items = try #require(carousel.navigationItem.leftBarButtonItems)
-        #expect(items.count == 2)
-        let previous = items[0]
-        let next = items[1]
+        let groups = carousel.navigationItem.trailingItemGroups
+        #expect(groups.count == 2)
+        let previous = try #require(groups[0].barButtonItems.first)
+        let next = try #require(groups[1].barButtonItems.first)
         #expect(!previous.isEnabled)
         #expect(previous.accessibilityIdentifier == "fst.first-run.back")
         #expect(next.accessibilityIdentifier == "fst.first-run.next")
@@ -168,11 +169,14 @@ struct UKFirstRunShellTests {
         forward.sendActions(for: .touchUpInside)
         carousel.view.layoutIfNeeded()
 
-        let installed = try #require(carousel.navigationItem.leftBarButtonItems)
+        let installed = carousel.navigationItem.trailingItemGroups
         #expect(installed.count == 2)
-        #expect(installed[0] === previous && installed[1] === next)
+        #expect(installed[0] === groups[0] && installed[1] === groups[1])
+        #expect(installed[0].barButtonItems.first === previous)
+        #expect(installed[1].barButtonItems.first === next)
         #expect(previous.isEnabled)
-        #expect(next.accessibilityIdentifier == "fst.first-run.done")
+        #expect(next.isHidden)
+        #expect(next.accessibilityIdentifier == "fst.first-run.next")
         #expect(
             try identified("fst.first-run.back", in: carousel.view).isHidden
         )

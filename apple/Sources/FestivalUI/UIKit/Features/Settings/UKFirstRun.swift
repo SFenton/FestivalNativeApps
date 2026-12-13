@@ -6,10 +6,10 @@ import UIKit
 
 // MARK: - Carousel
 
-/// The single-stage UIKit first-run carousel. A request first fades the committed
-/// slide, then remounts only the incoming slide; the chrome remains fixed.
+/// The swipe-following UIKit first-run pager. A three-page mounting window keeps
+/// the active page and its neighbours drawn while the chrome remains fixed.
 @MainActor
-final class UKFirstRunCarouselViewController: UIViewController, UIGestureRecognizerDelegate {
+final class UKFirstRunCarouselViewController: UIViewController {
     private let page: FirstRunPageKey
     private let slides: [FirstRunSlide]
     private let session: FestivalSession
@@ -25,13 +25,21 @@ final class UKFirstRunCarouselViewController: UIViewController, UIGestureRecogni
     private var nextLeadingConstraint: NSLayoutConstraint?
     private var nextTopConstraint: NSLayoutConstraint?
     private let metricsTable: FirstRunDemoMetricsTable
-    private var state: FirstRunCarouselState
-    private var activeSlide: UKFirstRunSlideView?
-    private var previewController: UIViewController?
-    private var fadeAnimator: UIViewPropertyAnimator?
+    private(set) var pager = UKFirstRunPagerScrollView()
+    private var hosts: [UIView] = []
+    private(set) var mounted: [Int: UKFirstRunSlideView] = [:]
+    private var previewControllers: [Int: UIViewController] = [:]
+    private(set) var state: FirstRunPagerState
+    private var displayedIndex = 0
+    private var announcesPageScroll = false
+    private var activeSlide: UKFirstRunSlideView? { mounted[state.index] }
     private var accessibilityObserver: UKAccessibilityObserver?
     private var lastLayout = ""
-    private var installedBarAxis: Bool?
+    private var closeItem: UIBarButtonItem?
+    private var installedChrome: (vertical: Bool, close: ObjectIdentifier?)?
+    private enum ForwardPresentation { case shown, hiding, hidden, showing }
+    private var forwardPresentation: ForwardPresentation = .shown
+    private var forwardGeneration = 0
     private(set) var viewing: FirstRunViewing
     private(set) var appliedPlan: FirstRunModalLayout?
 
@@ -51,7 +59,7 @@ final class UKFirstRunCarouselViewController: UIViewController, UIGestureRecogni
         let anchor = FirstRunDemoPool.scoreHistoryDemoAnchor(calendar: calendar)
         scoreHistoryEntries = FirstRunDemoPool.scoreHistoryDemo(now: anchor, calendar: calendar)
         self.onFinish = onFinish
-        state = FirstRunCarouselState(count: slides.count)
+        state = FirstRunPagerState(count: slides.count)
         viewing = FirstRunViewing(slides: slides)
         dots = UKFirstRunDots(count: slides.count)
         backButton = UKPagerArrowButton(
@@ -79,6 +87,22 @@ final class UKFirstRunCarouselViewController: UIViewController, UIGestureRecogni
         navigationItem.largeTitleDisplayMode = .never
         dots.translatesAutoresizingMaskIntoConstraints = true
         body.accessibilityIdentifier = "fst.first-run.body"
+        body.insertSubview(pager, at: 0)
+        pager.delegate = self
+        for index in slides.indices {
+            let host = UIView()
+            host.accessibilityIdentifier = "fst.first-run.page.\(index)"
+            pager.addSubview(host)
+            hosts.append(host)
+        }
+        pager.alwaysBounceHorizontal = slides.count > 1
+        pager.claimsPan = { [weak self] point in
+            self?.activeSlideClaimsPan(at: point) ?? false
+        }
+        pager.restingOffset = { [weak self] in self?.restingOffset }
+        pager.onAccessibilityScroll = { [weak self] in
+            self?.accessibilityPage($0) ?? false
+        }
         body.addSubview(backButton)
         body.addSubview(dots)
         body.addSubview(nextButton)
@@ -98,13 +122,9 @@ final class UKFirstRunCarouselViewController: UIViewController, UIGestureRecogni
             UIAction { [weak self] _ in self?.goBack() }, for: .touchUpInside
         )
         nextButton.addAction(
-            UIAction { [weak self] _ in self?.primaryTapped() }, for: .touchUpInside
+            UIAction { [weak self] _ in self?.goForward() }, for: .touchUpInside
         )
 
-        let swipe = UIPanGestureRecognizer(target: self, action: #selector(swiped(_:)))
-        swipe.cancelsTouchesInView = false
-        swipe.delegate = self
-        body.addGestureRecognizer(swipe)
         registerForTraitChanges([
             UITraitPreferredContentSizeCategory.self,
             UITraitHorizontalSizeClass.self,
@@ -122,16 +142,15 @@ final class UKFirstRunCarouselViewController: UIViewController, UIGestureRecogni
         accessibilityObserver = UKAccessibilityObserver { [weak self] in
             guard let self else { return }
             if UKAccessibility.reduceMotion || UKAccessibility.cardIsOpaque {
-                self.cancelPendingFade()
-                self.activeSlide?.alpha = 1
-                self.activeSlide?.cancelEntrance()
+                self.cancelInFlightPaging()
+                self.mounted.values.forEach { $0.cancelEntrance() }
             }
             self.applyLayout()
         }
 
         // The first slide stays at its entrance start until the sheet finishes presenting
         // (`presentationDidFinish`), so its settled state never flashes before the entrance.
-        mount(at: 0, animated: false, activates: false)
+        mount(at: 0, resting: false)
         updateControls(animated: false)
     }
 
@@ -145,9 +164,14 @@ final class UKFirstRunCarouselViewController: UIViewController, UIGestureRecogni
     override func viewWillTransition(
         to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator
     ) {
-        cancelPendingFade()
+        cancelInFlightPaging()
         super.viewWillTransition(to: size, with: coordinator)
         coordinator.animate { _ in self.applyLayout() }
+    }
+
+    override func viewIsAppearing(_ animated: Bool) {
+        super.viewIsAppearing(animated)
+        installBarItemsIfNeeded(vertical: currentLayout.sectionChrome.isVerticalBar)
     }
 
     // MARK: Lifecycle
@@ -159,17 +183,24 @@ final class UKFirstRunCarouselViewController: UIViewController, UIGestureRecogni
             view.layoutIfNeeded()
             applyLayout()
         }
-        activeSlide?.setActive(true, animated: animated && !UKAccessibility.reduceMotion)
+        let still = UKAccessibility.reduceMotion || DebugAnimationOverride.stillBackground
+        activeSlide?.setActive(true, animated: animated && !still)
+        pager.isScrollEnabled = slides.count > 1
+        Task { @MainActor [weak self] in
+            await Task.yield()
+            guard let self, self.state.phase != .dismissing else { return }
+            self.ensureWindow(around: self.state.index)
+        }
     }
 
     /// Cancels outstanding work exactly once before the owning sheet dismisses.
     @discardableResult
     func beginDismissal() -> Bool {
         guard state.dismiss() else { return false }
-        fadeAnimator?.stopAnimation(true)
-        fadeAnimator?.finishAnimation(at: .current)
-        fadeAnimator = nil
-        activeSlide?.cancelEntrance()
+        pager.programmaticTarget = nil
+        pager.isScrollEnabled = false
+        pager.setContentOffset(pager.contentOffset, animated: false)
+        mounted.values.forEach { $0.cancelEntrance() }
         return true
     }
 
@@ -197,8 +228,25 @@ final class UKFirstRunCarouselViewController: UIViewController, UIGestureRecogni
             minimumNarrationLineHeight: minimumNarrationLineHeight
         ).plan
         appliedPlan = plan
-        activeSlide?.frame = body.bounds
-        activeSlide?.apply(plan)
+        let page = CGSize(width: body.bounds.width, height: CGFloat(plan.footer.y))
+        pager.frame = CGRect(origin: .zero, size: page)
+        pager.contentSize = CGSize(
+            width: page.width * CGFloat(slides.count), height: page.height
+        )
+        for (index, host) in hosts.enumerated() {
+            host.frame = CGRect(
+                x: physicalX(index, width: page.width), y: 0,
+                width: page.width, height: page.height
+            )
+        }
+        for slide in mounted.values {
+            slide.frame = slide.superview?.bounds ?? .zero
+            slide.apply(plan)
+        }
+        if !pager.isTracking, !pager.isDecelerating, !pager.isAnimatingOffset,
+           let rest = restingOffset, pager.contentOffset != rest {
+            pager.contentOffset = rest
+        }
         layoutFooter(plan)
         body.bringSubviewToFront(dots)
         body.bringSubviewToFront(backButton)
@@ -211,7 +259,7 @@ final class UKFirstRunCarouselViewController: UIViewController, UIGestureRecogni
     }
 
     private func layoutForTraitChange() {
-        cancelPendingFade()
+        cancelInFlightPaging()
         view.setNeedsLayout()
         Task { @MainActor [weak self] in
             await Task.yield()
@@ -224,8 +272,9 @@ final class UKFirstRunCarouselViewController: UIViewController, UIGestureRecogni
     private func layoutFooter(_ plan: FirstRunModalLayout) {
         let footer = CGRect(plan.footer)
         let vertical = currentLayout.sectionChrome.isVerticalBar
-        backButton.isHidden = vertical
-        nextButton.isHidden = vertical
+        let single = slides.count <= 1
+        backButton.isHidden = vertical || single
+        nextButton.isHidden = vertical || single || forwardPresentation == .hidden
         installBarItemsIfNeeded(vertical: vertical)
         if vertical {
             dots.frame = CGRect(
@@ -261,126 +310,216 @@ final class UKFirstRunCarouselViewController: UIViewController, UIGestureRecogni
 
     private var controls: FirstRunControls { FirstRunControls.forPage(state.index, of: slides.count) }
 
-    private func primaryTapped() {
-        guard state.phase == .idle else { return }
-        if controls.isLast { finish() } else { go(to: state.index + 1) }
+    private var isRTL: Bool {
+        view.effectiveUserInterfaceLayoutDirection == .rightToLeft
     }
 
+    /// Converts a logical page into its physical horizontal page position.
+    private func physicalX(_ index: Int, width: CGFloat) -> CGFloat {
+        CGFloat(isRTL ? slides.count - 1 - index : index) * width
+    }
+
+    /// Converts a physical offset into the nearest logical page.
+    private func logicalIndex(forOffsetX x: CGFloat) -> Int {
+        let width = pager.bounds.width
+        guard width > 0, !slides.isEmpty else { return state.index }
+        let physical = min(max(Int((x / width).rounded()), 0), slides.count - 1)
+        return isRTL ? slides.count - 1 - physical : physical
+    }
+
+    /// The committed page's pixel position, if the pager has geometry.
+    private var restingOffset: CGPoint? {
+        pager.bounds.width > 0
+            ? CGPoint(x: physicalX(state.index, width: pager.bounds.width), y: 0)
+            : nil
+    }
+
+    /// Converts a pager-space point into the active slide's demo-local claim.
+    private func activeSlideClaimsPan(at point: CGPoint) -> Bool {
+        guard let slide = activeSlide else { return false }
+        return slide.interactiveDemoClaimsPan(at: slide.convert(point, from: pager))
+    }
+
+    /// Moves the pager back by one logical page.
     private func goBack() { go(to: state.index - 1) }
 
+    /// Moves the pager forward by one logical page.
+    private func goForward() { go(to: state.index + 1) }
+
+    /// Requests a pager move from a control, key, dot or accessibility action.
     private func go(to position: Int) {
-        guard state.request(position) else { return }
-        if UKAccessibility.reduceMotion || DebugAnimationOverride.stillBackground {
-            commitFade()
+        let previous = state.index
+        guard state.requestPage(position), pager.bounds.width > 0 else { return }
+        let target = CGPoint(
+            x: physicalX(position, width: pager.bounds.width), y: 0
+        )
+        let still = UKAccessibility.reduceMotion || DebugAnimationOverride.stillBackground
+        if still || pager.contentOffset == target {
+            pager.setContentOffset(target, animated: false)
+            settle()
             return
         }
-        activeSlide?.allowsInteraction = false
-        let animator = UIViewPropertyAnimator(
-            duration: FirstRunMotion.exitSeconds,
-            controlPoint1: CGPoint(x: 0.42, y: 0),
-            controlPoint2: CGPoint(x: 1, y: 1)
-        ) {
-            self.activeSlide?.alpha = 0
+        if abs(position - previous) > 1 {
+            ensureWindow(around: position, keeping: previous)
+            UIView.transition(
+                with: pager,
+                duration: FirstRunMotion.exitSeconds,
+                options: [.transitionCrossDissolve, .beginFromCurrentState]
+            ) {
+                self.pager.setContentOffset(target, animated: false)
+            } completion: { [weak self] _ in
+                self?.settle()
+            }
+            return
         }
-        animator.addCompletion { [weak self] position in
-            guard position == .end, let self else { return }
-            self.commitFade()
-        }
-        fadeAnimator = animator
-        animator.startAnimation()
+        ensureWindow(around: previous)
+        pager.programmaticTarget = target
+        pager.setContentOffset(target, animated: true)
     }
 
-    private func commitFade() {
-        guard let index = state.commitFade() else { return }
-        fadeAnimator = nil
-        unmount()
-        mount(at: index, animated: true)
-        viewing.view(index, of: slides)
+    /// Ends a drag or programmatic move and commits the resting logical page.
+    private func settle() {
+        let previous = state.index
+        guard let committed = state.settle(
+            at: logicalIndex(forOffsetX: pager.contentOffset.x)
+        ) else { return }
+        commitSettle(from: previous, to: committed)
+    }
+
+    /// Commits a settled page, updating activity, the mounting window and VoiceOver.
+    private func commitSettle(from previous: Int, to index: Int) {
+        displayedIndex = index
         dots.setIndex(index, animated: true)
+        guard previous != index else {
+            announcesPageScroll = false
+            return
+        }
+        mounted[previous]?.setActive(false, animated: false)
+        ensureWindow(around: index)
+        let slide = mounted[index]
+        slide?.setActive(true, animated: false)
+        viewing.view(index, of: slides)
         updateControls(animated: true)
-        if let narration = activeSlide?.narrationAccessibilityElement {
+        if announcesPageScroll {
+            announcesPageScroll = false
+            UIAccessibility.post(
+                notification: .pageScrolled,
+                argument: "Page \(index + 1) of \(slides.count), \(slides[index].title)"
+            )
+        } else if let narration = slide?.narrationAccessibilityElement {
             UIAccessibility.post(notification: .layoutChanged, argument: narration)
         }
     }
 
-    private func cancelPendingFade() {
-        guard state.cancelFade() else { return }
-        fadeAnimator?.stopAnimation(true)
-        fadeAnimator?.finishAnimation(at: .start)
-        fadeAnimator = nil
-        activeSlide?.alpha = 1
-        activeSlide?.allowsInteraction = true
+    /// Lands a programmatic settle at once during reflow, trait change or cancellation.
+    private func cancelInFlightPaging() {
+        pager.programmaticTarget = nil
+        guard case let .settling(target) = state.phase, pager.bounds.width > 0 else { return }
+        pager.setContentOffset(
+            CGPoint(x: physicalX(target, width: pager.bounds.width), y: 0),
+            animated: false
+        )
+        settle()
     }
 
-    private func finish() {
-        onFinish()
+    /// Keeps the active page and its immediate neighbours mounted and fully drawn.
+    private func ensureWindow(around index: Int, keeping extra: Int? = nil) {
+        var wanted = Set(
+            (index - 1 ... index + 1).filter(slides.indices.contains)
+        )
+        if let extra { wanted.insert(extra) }
+        for key in mounted.keys where !wanted.contains(key) { unmount(at: key) }
+        for key in wanted.sorted() where mounted[key] == nil {
+            mount(at: key, resting: true)
+        }
     }
 
-    private func mount(at index: Int, animated: Bool, activates: Bool = true) {
-        guard slides.indices.contains(index) else { return }
+    /// Mounts one page either behind the initial curtain or at resting neighbour visibility.
+    private func mount(at index: Int, resting: Bool) {
+        guard slides.indices.contains(index), mounted[index] == nil else { return }
         let preview = UKFirstRunControllerPreview.make(for: slides[index].id)
         if let controller = preview?.controller {
             addChild(controller)
-            previewController = controller
+            previewControllers[index] = controller
         }
         let slide = UKFirstRunSlideView(
             page: page, slide: slides[index], session: session,
             scoreHistoryEntries: scoreHistoryEntries, preview: preview
         ) { [weak self] in self?.currentLayout ?? .standardPhone }
-        activeSlide = slide
         slide.translatesAutoresizingMaskIntoConstraints = true
-        slide.frame = body.bounds
-        slide.alpha = 1
-        slide.prepareForMount()
-        body.insertSubview(slide, at: 0)
-        refreshAccessibilityOrder()
+        slide.frame = hosts[index].bounds
+        slide.prepareForMount(resting: resting)
+        hosts[index].addSubview(slide)
+        mounted[index] = slide
         preview?.controller.didMove(toParent: self)
         slide.geometryDidChange = { [weak self, weak slide] in
-            guard let self, self.activeSlide === slide else { return }
+            guard let self, let slide,
+                  self.mounted.values.contains(where: { $0 === slide }) else { return }
             Task { @MainActor [weak self] in
                 await Task.yield()
-                guard let self else { return }
-                self.view.setNeedsLayout()
-                self.view.layoutIfNeeded()
+                self?.view.setNeedsLayout()
+                self?.view.layoutIfNeeded()
             }
         }
-        applyLayout()
-        if activates { slide.setActive(true, animated: animated) }
+        if let plan = appliedPlan { slide.apply(plan) }
+        refreshAccessibilityOrder()
     }
 
-    private func unmount() {
-        activeSlide?.setActive(false, animated: false)
-        previewController?.willMove(toParent: nil)
-        previewController?.removeFromParent()
-        previewController = nil
-        activeSlide?.removeFromSuperview()
-        activeSlide = nil
+    /// Removes one page outside the retained mounting window.
+    private func unmount(at index: Int) {
+        guard let slide = mounted.removeValue(forKey: index) else { return }
+        slide.setActive(false, animated: false)
+        if let controller = previewControllers.removeValue(forKey: index) {
+            controller.willMove(toParent: nil)
+            controller.removeFromParent()
+        }
+        slide.removeFromSuperview()
     }
 
-    private func updateControls(animated _: Bool) {
+    /// Synchronizes footer and rail controls after a committed page change.
+    private func updateControls(animated: Bool) {
         let value = controls
         backButton.isEnabled = value.canGoBack
         backItem.isEnabled = value.canGoBack
-        nextButton.isEnabled = value.canGoForward || value.isLast
-        nextButton.update(
-            symbol: value.isLast ? "checkmark" : "chevron.forward",
-            label: value.isLast ? "Done" : "Next",
-            identifier: value.isLast ? "fst.first-run.done" : "fst.first-run.next",
-            prominent: value.isLast
-        )
-        nextItem.image = UIImage(
-            systemName: value.isLast ? "checkmark" : "chevron.forward"
-        )
-        nextItem.accessibilityLabel = value.isLast ? "Done" : "Next"
-        nextItem.accessibilityIdentifier = value.isLast
-            ? "fst.first-run.done" : "fst.first-run.next"
-        if #available(iOS 26.0, *) {
-            nextItem.style = value.isLast ? .prominent : .plain
-        } else {
-            nextItem.style = value.isLast ? .done : .plain
-        }
+        setForwardVisible(value.canGoForward, animated: animated)
         installBarItemsIfNeeded(vertical: currentLayout.sectionChrome.isVerticalBar)
         refreshAccessibilityOrder()
+    }
+
+    /// Shows or hides Forward without changing its reserved footer slot or identity.
+    private func setForwardVisible(_ visible: Bool, animated: Bool) {
+        nextItem.isHidden = !visible
+        nextButton.isEnabled = visible
+        nextButton.accessibilityElementsHidden = !visible
+        forwardGeneration += 1
+        let generation = forwardGeneration
+        let vertical = currentLayout.sectionChrome.isVerticalBar
+        let still = !animated || vertical || nextButton.window == nil
+            || UKAccessibility.reduceMotion || DebugAnimationOverride.stillBackground
+        let hiddenTransform = CGAffineTransform(scaleX: 0.8, y: 0.8)
+        if still {
+            nextButton.layer.removeAllAnimations()
+            nextButton.alpha = visible ? 1 : 0
+            nextButton.transform = visible ? .identity : hiddenTransform
+            forwardPresentation = visible ? .shown : .hidden
+            nextButton.isHidden = vertical || slides.count <= 1 || !visible
+            return
+        }
+        forwardPresentation = visible ? .showing : .hiding
+        if visible { nextButton.isHidden = false }
+        UIView.animate(
+            springDuration: 0.35, bounce: 0, initialSpringVelocity: 0, delay: 0,
+            options: [.beginFromCurrentState, .allowUserInteraction]
+        ) {
+            self.nextButton.alpha = visible ? 1 : 0
+            self.nextButton.transform = visible ? .identity : hiddenTransform
+        } completion: { [weak self] _ in
+            guard let self, generation == self.forwardGeneration else { return }
+            self.forwardPresentation = visible ? .shown : .hidden
+            self.nextButton.isHidden = self.currentLayout.sectionChrome.isVerticalBar
+                || self.slides.count <= 1 || !visible
+            self.refreshAccessibilityOrder()
+        }
     }
 
     private lazy var backItem: UIBarButtonItem = {
@@ -391,35 +530,80 @@ final class UKFirstRunCarouselViewController: UIViewController, UIGestureRecogni
         item.tintColor = BrandUIColors.accentBlue
         item.accessibilityIdentifier = "fst.first-run.back"
         item.accessibilityLabel = "Previous"
+        if #available(iOS 26.0, *) { item.identifier = "fst.first-run.back" }
         return item
     }()
 
     private lazy var nextItem: UIBarButtonItem = {
         let item = UIBarButtonItem(
             title: "Next", image: UIImage(systemName: "chevron.forward"),
-            primaryAction: UIAction { [weak self] _ in self?.primaryTapped() }
+            primaryAction: UIAction { [weak self] _ in self?.goForward() }
         )
         item.tintColor = BrandUIColors.accentBlue
         item.accessibilityIdentifier = "fst.first-run.next"
         item.accessibilityLabel = "Next"
+        if #available(iOS 26.0, *) { item.identifier = "fst.first-run.next" }
         return item
     }()
 
-    private func installBarItemsIfNeeded(vertical: Bool) {
-        guard installedBarAxis != vertical else { return }
-        installedBarAxis = vertical
-        navigationItem.leftBarButtonItems = vertical ? [backItem, nextItem] : []
+    private lazy var backGroup = railGroup(backItem)
+    private lazy var nextGroup = railGroup(nextItem)
+
+    /// Makes a one-item fixed group so the rail gives each action its own glass capsule.
+    private func railGroup(_ item: UIBarButtonItem) -> UIBarButtonItemGroup {
+        if #available(iOS 26.0, *) { item.sharesBackground = false }
+        return item.creatingFixedGroup()
     }
 
+    /// Captures the system Close item installed by the sheet navigation controller.
+    private func captureCloseIfNeeded() {
+        guard closeItem == nil else { return }
+        let candidates = (navigationItem.rightBarButtonItems ?? [])
+            + navigationItem.trailingItemGroups.flatMap(\.barButtonItems)
+        guard let close = candidates.first(where: {
+            $0.accessibilityIdentifier == "fst.first-run.close"
+        }) else { return }
+        if #available(iOS 26.0, *) { close.sharesBackground = false }
+        closeItem = close
+    }
+
+    /// Re-homes the captured Close and pager actions for the current bar axis.
+    private func installBarItemsIfNeeded(vertical: Bool) {
+        captureCloseIfNeeded()
+        let signature = (vertical, closeItem.map(ObjectIdentifier.init))
+        if let installed = installedChrome, installed == signature { return }
+        installedChrome = signature
+        let item = navigationItem
+        if vertical {
+            item.leftBarButtonItems = []
+            item.rightBarButtonItems = []
+            let closeGroup = closeItem?.creatingFixedGroup()
+            if #available(iOS 26.0, *), let closeGroup {
+                closeGroup.barButtonItems.forEach { $0.sharesBackground = false }
+            }
+            let groups = slides.count <= 1
+                ? [closeGroup]
+                : [closeGroup, backGroup, nextGroup]
+            item.trailingItemGroups = groups.compactMap { $0 }
+        } else {
+            item.trailingItemGroups = []
+            item.leftBarButtonItems = []
+            item.rightBarButtonItems = closeItem.map { [$0] } ?? []
+        }
+    }
+
+    /// Publishes the native slide and content-control order for VoiceOver.
     private func refreshAccessibilityOrder() {
         guard let slide = activeSlide else { return }
         var elements: [Any] = [slide]
         if currentLayout.sectionChrome.isVerticalBar {
             if !dots.isHidden { elements.append(dots) }
         } else {
-            elements.append(backButton)
+            if !backButton.isHidden { elements.append(backButton) }
             if !dots.isHidden { elements.append(dots) }
-            elements.append(nextButton)
+            if forwardPresentation == .shown || forwardPresentation == .showing {
+                elements.append(nextButton)
+            }
         }
         body.accessibilityElements = elements
     }
@@ -428,42 +612,83 @@ final class UKFirstRunCarouselViewController: UIViewController, UIGestureRecogni
         layoutOverride?() ?? ukWindowLayout
     }
 
-    // MARK: Gestures and keys
-
-    @objc private func swiped(_ recognizer: UIPanGestureRecognizer) {
-        guard recognizer.state == .ended else { return }
-        let translation = recognizer.translation(in: body)
-        guard abs(translation.x) >= FirstRunMotion.swipeThreshold,
-              abs(translation.x) > abs(translation.y)
-        else { return }
-        let leftMovesForward = traitCollection.layoutDirection == .leftToRight
-        let next = leftMovesForward ? translation.x < 0 : translation.x > 0
-        go(to: state.index + (next ? 1 : -1))
-    }
-
-    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-        guard let pan = gestureRecognizer as? UIPanGestureRecognizer else { return true }
-        let velocity = pan.velocity(in: body)
-        guard abs(velocity.x) > abs(velocity.y) else { return false }
-        let point = pan.location(in: activeSlide)
-        if activeSlide?.interactiveDemoContains(point) == true { return false }
-        return true
-    }
+    // MARK: Keys
 
     override var keyCommands: [UIKeyCommand]? {
-        let back = UIKeyCommand(
-            title: "Previous guide page", action: #selector(previousPage), input: UIKeyCommand.inputLeftArrow
+        let left = UIKeyCommand(
+            title: isRTL ? "Next guide page" : "Previous guide page",
+            action: #selector(leftArrow), input: UIKeyCommand.inputLeftArrow
         )
-        let next = UIKeyCommand(
-            title: "Next guide page", action: #selector(nextPage), input: UIKeyCommand.inputRightArrow
+        let right = UIKeyCommand(
+            title: isRTL ? "Previous guide page" : "Next guide page",
+            action: #selector(rightArrow), input: UIKeyCommand.inputRightArrow
         )
-        back.wantsPriorityOverSystemBehavior = true
-        next.wantsPriorityOverSystemBehavior = true
-        return (super.keyCommands ?? []) + [back, next]
+        left.wantsPriorityOverSystemBehavior = true
+        right.wantsPriorityOverSystemBehavior = true
+        return (super.keyCommands ?? []) + [left, right]
     }
 
-    @objc private func previousPage() { go(to: state.index - 1) }
-    @objc private func nextPage() { go(to: state.index + 1) }
+    @objc private func leftArrow() {
+        go(to: state.index + (isRTL ? 1 : -1))
+    }
+
+    @objc private func rightArrow() {
+        go(to: state.index + (isRTL ? -1 : 1))
+    }
+
+    /// Handles VoiceOver's three-finger logical or directional page gestures.
+    func accessibilityPage(_ direction: UIAccessibilityScrollDirection) -> Bool {
+        let forward: Bool
+        switch direction {
+        case .next: forward = true
+        case .previous: forward = false
+        case .left: forward = !isRTL
+        case .right: forward = isRTL
+        default: return false
+        }
+        let target = state.index + (forward ? 1 : -1)
+        guard slides.indices.contains(target), state.phase == .idle else { return false }
+        announcesPageScroll = true
+        go(to: target)
+        return true
+    }
+}
+
+extension UKFirstRunCarouselViewController: UIScrollViewDelegate {
+    /// Interrupts an animated scroll and gives the user's drag ownership.
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        pager.programmaticTarget = nil
+        guard state.beginTracking() else { return }
+        ensureWindow(around: state.index)
+    }
+
+    /// Keeps the dots at the nearest logical page while the offset follows a finger.
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        guard scrollView.isTracking || scrollView.isDecelerating || pager.isAnimatingOffset
+        else { return }
+        let index = logicalIndex(forOffsetX: scrollView.contentOffset.x)
+        guard index != displayedIndex else { return }
+        displayedIndex = index
+        dots.setIndex(index, animated: true)
+    }
+
+    /// Commits immediately when a drag releases without deceleration.
+    func scrollViewDidEndDragging(
+        _ scrollView: UIScrollView, willDecelerate decelerate: Bool
+    ) {
+        if !decelerate { settle() }
+    }
+
+    /// Commits after native paging momentum comes to rest.
+    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+        settle()
+    }
+
+    /// Commits an ordinary programmatic pager animation after it finishes.
+    func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
+        pager.programmaticTarget = nil
+        settle()
+    }
 }
 
 private extension CGRect {
@@ -808,6 +1033,9 @@ final class UKFirstRunSlideView: UIView {
 
     /// Applies a pure body plan, then publishes the resulting stage.
     func apply(_ plan: FirstRunModalLayout) {
+        if let description = demoSlot.narrationDescription {
+            updateNarrationDescription(description)
+        }
         if let superview {
             frame = CGRect(
                 x: 0, y: 0, width: superview.bounds.width, height: CGFloat(plan.footer.y)
@@ -853,9 +1081,6 @@ final class UKFirstRunSlideView: UIView {
             isSplit: plan.arrangement == .split,
             reduceMotion: UKAccessibility.reduceMotion
         ), scrollsVertically: scrollsStage)
-        if let description = demoSlot.narrationDescription {
-            updateNarrationDescription(description)
-        }
         narrationScroll.accessibilityValue = demoSlot.narrationValue
         accessibilityValue = demoSlot.narrationValue
         updateAccessibility()
@@ -868,19 +1093,26 @@ final class UKFirstRunSlideView: UIView {
         let width = max(0, narrationScroll.bounds.width - 48)
         let titleSize = titleLabel.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
         let descriptionSize = descriptionLabel.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
+        let titleHeight = ceil(titleSize.height)
+        let descriptionHeight = ceil(descriptionSize.height)
+        let content = titleHeight + 10 + descriptionHeight
+        let band = narrationScroll.bounds.height
+        let scale = max(1, traitCollection.displayScale)
+        let top = allowsScrolling || content >= band
+            ? 0
+            : floor((band - content) / 2 * scale) / scale
         setUntransformedFrame(
             titleLabel,
-            CGRect(x: 24, y: 0, width: width, height: ceil(titleSize.height))
+            CGRect(x: 24, y: top, width: width, height: titleHeight)
         )
-        let descriptionY = titleLabel.bounds.height + 10
         setUntransformedFrame(
             descriptionLabel,
             CGRect(
-                x: 24, y: descriptionY,
-                width: width, height: ceil(descriptionSize.height)
+                x: 24, y: top + titleHeight + 10,
+                width: width, height: descriptionHeight
             )
         )
-        narrationHeight = descriptionY + descriptionLabel.bounds.height
+        narrationHeight = top + content
         narrationScroll.contentSize = CGSize(
             width: narrationScroll.bounds.width,
             height: max(narrationScroll.bounds.height, narrationHeight)
@@ -902,7 +1134,9 @@ final class UKFirstRunSlideView: UIView {
         return ceil(titleSize.height + 10 + descriptionSize.height)
     }
 
+    /// Updates the active demo's narration text without relayout churn for the same copy.
     private func updateNarrationDescription(_ description: String) {
+        guard descriptionLabel.attributedText?.string != description else { return }
         let paragraph = NSMutableParagraphStyle()
         paragraph.alignment = .center
         paragraph.lineSpacing = 2
@@ -914,14 +1148,21 @@ final class UKFirstRunSlideView: UIView {
         setNeedsLayout()
     }
 
-    /// Holds a newly mounted slide behind the entrance curtain without deactivating artwork.
-    func prepareForMount() {
+    /// Mounts a slide either behind the presentation curtain or fully drawn at rest.
+    ///
+    /// - Parameter resting: Whether a neighbour should mount with its entrance complete.
+    func prepareForMount(resting: Bool = false) {
         isActiveSlide = false
-        entrancePhase = .pending
         accessibilityElementsHidden = true
         allowsInteraction = false
         demoSlot.setInteractionAllowed(false)
-        applyPendingEntranceVisibility()
+        if resting {
+            entrancePhase = .entered
+            positionEntrance(visible: true, animated: false)
+        } else {
+            entrancePhase = .pending
+            applyPendingEntranceVisibility()
+        }
     }
 
     /// Marks the slide as the page on screen: it plays its entrance (title and description
@@ -933,25 +1174,35 @@ final class UKFirstRunSlideView: UIView {
     ///   - keepsEntrance: Whether movement has already started this slide's entrance.
     func setActive(_ active: Bool, animated: Bool, keepsEntrance: Bool = false) {
         isActiveSlide = active
-        entrancePhase = active ? .entered : .pending
         accessibilityElementsHidden = !active
         cataloguePreview?.setActive(active)
         allowsInteraction = active
         demoSlot.setInteractionAllowed(active)
-        demoSlot.setActive(active, animated: active && animated)
+        let firstActivation = active && entrancePhase == .pending
+        demoSlot.setActive(active, animated: firstActivation && animated)
+        guard active else { return }
+        entrancePhase = .entered
         guard !keepsEntrance else { return }
-        if active {
-            positionEntrance(visible: true, animated: animated)
-        } else {
-            applyPendingEntranceVisibility()
-        }
+        positionEntrance(visible: true, animated: firstActivation && animated)
     }
 
-    /// Whether a body swipe starts inside an opted-in interactive demo.
-    func interactiveDemoContains(_ point: CGPoint) -> Bool {
-        demoSlot.isInteractive && demoSlot.frame.contains(point)
-            && demoSlot.claimsHorizontalPan(at: point)
+    /// Whether a pan in slide coordinates starts inside a demo-owned horizontal control.
+    func interactiveDemoClaimsPan(at point: CGPoint) -> Bool {
+        Self.interactiveDemoClaimsPan(
+            at: point, from: self, demoSlot: demoSlot
+        )
     }
+
+    /// Converts one point from slide space into a demo slot and asks its demo.
+    static func interactiveDemoClaimsPan(
+        at point: CGPoint, from coordinateSpace: UICoordinateSpace,
+        demoSlot: UKFirstRunDemoSlot
+    ) -> Bool {
+        let local = demoSlot.convert(point, from: coordinateSpace)
+        return demoSlot.isInteractive && demoSlot.bounds.contains(local)
+            && demoSlot.claimsHorizontalPan(at: local)
+    }
+
     /// Cancels all entrance work and settles the committed page at rest.
     func cancelEntrance() {
         entrancePhase = .entered

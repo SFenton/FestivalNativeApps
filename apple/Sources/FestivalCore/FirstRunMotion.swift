@@ -34,8 +34,6 @@ public enum FirstRunMotion {
     public static let entranceSeconds: Double = 0.4
     /// Vertical rise of an incoming slide element, in points.
     public static let entranceRise: Double = 12
-    /// Horizontal travel required to recognize a body swipe, in points.
-    public static let swipeThreshold: Double = 50
     /// Position-dot colour and scale transition.
     public static let dotSeconds: Double = 0.2
     /// Scale of the active position dot.

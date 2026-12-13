@@ -335,15 +335,18 @@ public enum FirstRunDemoFit {
     }
 }
 
-// MARK: - Carousel state
+// MARK: - Pager state
 
-/// Pure presentation/page state for the UIKit first-run carousel.
-public struct FirstRunCarouselState: Equatable, Sendable {
-    /// Current presentation or transition phase.
+/// Pure presentation and paging state for the UIKit first-run pager.
+public struct FirstRunPagerState: Equatable, Sendable {
+    /// Current presentation or paging phase.
     public enum Phase: Equatable, Sendable {
         case opening
         case idle
-        case fading(target: Int)
+        /// The user's finger owns the offset.
+        case tracking
+        /// A programmatic page change is moving toward `target`.
+        case settling(target: Int)
         case dismissing
     }
 
@@ -351,7 +354,7 @@ public struct FirstRunCarouselState: Equatable, Sendable {
     public private(set) var index: Int
     public private(set) var phase: Phase
 
-    /// Creates a carousel in its opening phase.
+    /// Creates a pager in its opening phase.
     public init(count: Int) {
         self.count = max(0, count)
         index = 0
@@ -366,29 +369,39 @@ public struct FirstRunCarouselState: Equatable, Sendable {
         return true
     }
 
+    /// Begins user-owned paging, interrupting a programmatic settle.
+    @discardableResult
+    public mutating func beginTracking() -> Bool {
+        switch phase {
+        case .idle, .settling:
+            phase = .tracking
+            return true
+        default:
+            return false
+        }
+    }
+
     /// Requests an absolute page. Busy, same-page and out-of-range requests are dropped.
     @discardableResult
-    public mutating func request(_ target: Int) -> Bool {
+    public mutating func requestPage(_ target: Int) -> Bool {
         guard phase == .idle, target >= 0, target < count, target != index else { return false }
-        phase = .fading(target: target)
+        phase = .settling(target: target)
         return true
     }
 
-    /// Commits the requested page.
+    /// Commits the page under the resting offset.
+    ///
+    /// - Parameter position: Logical page beneath the resting horizontal offset.
+    /// - Returns: The committed index, or `nil` when no paging was in flight.
     @discardableResult
-    public mutating func commitFade() -> Int? {
-        guard case let .fading(target) = phase else { return nil }
-        index = target
+    public mutating func settle(at position: Int) -> Int? {
+        switch phase {
+        case .tracking, .settling: break
+        default: return nil
+        }
+        index = min(max(position, 0), max(0, count - 1))
         phase = .idle
-        return target
-    }
-
-    /// Cancels an uncommitted fade, keeping the committed index.
-    @discardableResult
-    public mutating func cancelFade() -> Bool {
-        guard case .fading = phase else { return false }
-        phase = .idle
-        return true
+        return index
     }
 
     /// Enters the terminal dismissal phase exactly once.

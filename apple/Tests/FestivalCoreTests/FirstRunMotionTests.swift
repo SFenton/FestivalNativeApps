@@ -24,7 +24,6 @@ import Testing
     #expect(FirstRunMotion.exitSeconds == 0.2)
     #expect(FirstRunMotion.entranceSeconds == 0.4)
     #expect(FirstRunMotion.entranceRise == 12)
-    #expect(FirstRunMotion.swipeThreshold == 50)
     #expect(FirstRunMotion.dotSeconds == 0.2)
     #expect(FirstRunMotion.activeDotScale == 1.25)
     #expect(FirstRunMotion.presentationSeconds == 0.3)

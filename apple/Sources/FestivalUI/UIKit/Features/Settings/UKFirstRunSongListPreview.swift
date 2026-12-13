@@ -144,7 +144,9 @@ final class UKFirstRunSongListPreview: UIView, UKFirstRunDemoHosting {
             spinnerIdentifier: "fst.first-run.demo.shop-overview.spinner"
         )
         super.init(frame: .zero)
-        gate.onReveal = { [weak self] in self?.revealContent() }
+        gate.onReveal = { [weak self] in
+            self?.revealContent(animated: self?.isActive ?? false)
+        }
         gate.translatesAutoresizingMaskIntoConstraints = true
         gate.accessibilityIdentifier = "fst.first-run.demo.shop-overview.gate"
         addSubview(gate)
@@ -239,7 +241,7 @@ final class UKFirstRunSongListPreview: UIView, UKFirstRunDemoHosting {
 
     func firstRunDemoSetActive(_ active: Bool, animated: Bool) {
         setActive(active)
-        if active, !isLoading { revealContent() }
+        if active, !isLoading { revealContent(animated: animated) }
     }
 
     func firstRunDemoPausePlayback(_ paused: Bool) {
@@ -436,7 +438,11 @@ final class UKFirstRunSongListPreview: UIView, UKFirstRunDemoHosting {
         "\(kind):\(session.publicationRevision):\(session.firstRunSongPool.count)"
     }
 
-    private func revealContent() {
+    /// Reveals overview tiles with the initial entrance choreography, or at rest
+    /// when a neighbouring pager page mounted while inactive.
+    ///
+    /// - Parameter animated: Whether the web stagger should run.
+    private func revealContent(animated: Bool) {
         guard !hasRevealed else { return }
         hasRevealed = true
         guard case .itemShopOverview = kind else { return }
@@ -445,7 +451,7 @@ final class UKFirstRunSongListPreview: UIView, UKFirstRunDemoHosting {
         let animate = FirstRunMotion.entranceAnimates(
             reduceMotion: stage.reduceMotion || UKAccessibility.reduceMotion,
             stillBackground: DebugAnimationOverride.stillBackground
-        ) && !UKAccessibility.cardIsOpaque
+        ) && !UKAccessibility.cardIsOpaque && animated
         for (index, tile) in tiles.enumerated() {
             UKFirstRunSlideView.enter(
                 tile,

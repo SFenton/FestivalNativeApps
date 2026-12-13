@@ -152,28 +152,28 @@ struct FirstRunModalTests {
     ) == 1)
 }
 
-@Test func carouselStateDropsBusyInputAndSettlesDismissalOnce() {
-    var state = FirstRunCarouselState(count: 3)
-    let openingRequest = state.request(1)
+@Test func pagerStateDropsBusyInputAndSettlesDismissalOnce() {
+    var state = FirstRunPagerState(count: 3)
+    let openingRequest = state.requestPage(1)
     let opened = state.finishOpening()
-    let accepted = state.request(1)
-    let busyRequest = state.request(2)
-    let committed = state.commitFade()
-    let outOfRange = state.request(3)
-    let samePage = state.request(1)
-    let reversal = state.request(0)
-    let cancelled = state.cancelFade()
+    let openedTwice = state.finishOpening()
+    let accepted = state.requestPage(1)
+    let busyRequest = state.requestPage(2)
+    let interrupted = state.beginTracking()
+    let committed = state.settle(at: 7)
+    let outOfRange = state.requestPage(3)
+    let samePage = state.requestPage(2)
     #expect(!openingRequest && opened && accepted && !busyRequest)
-    #expect(committed == 1 && !outOfRange && !samePage && reversal && cancelled)
-    #expect(state.index == 1)
+    #expect(!openedTwice && interrupted && committed == 2)
+    #expect(!outOfRange && !samePage && state.index == 2)
     let dismissed = state.dismiss()
     let dismissedAgain = state.dismiss()
-    let requestWhileDismissing = state.request(2)
+    let requestWhileDismissing = state.requestPage(1)
     #expect(dismissed && !dismissedAgain && !requestWhileDismissing)
 
-    var single = FirstRunCarouselState(count: 1)
+    var single = FirstRunPagerState(count: 1)
     let openedSingle = single.finishOpening()
-    let singleForward = single.request(1)
+    let singleForward = single.requestPage(1)
     #expect(openedSingle && !singleForward)
 }
 

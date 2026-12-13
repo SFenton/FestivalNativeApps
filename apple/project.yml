@@ -121,6 +121,9 @@ targets:
       - path: Tests/FestivalUITests/UKSongInfoViewSizingTests.swift
       - path: Tests/FestivalUITests/UKFirstRunNavigationTabFitTests.swift
       - path: Tests/FestivalUITests/UKFirstRunShellTests.swift
+      - path: Tests/FestivalUITests/UKFirstRunPagerTests.swift
+      - path: Tests/FestivalUITests/UKFirstRunChromeTests.swift
+      - path: Tests/FestivalUITests/UKFirstRunNarrationCentringTests.swift
       - path: Tests/FestivalUITests/UKFirstRunModalCardTests.swift
       - path: Tests/FestivalUITests/UIKitReloadGateTests.swift
       - path: Tests/FestivalUITests/UKChromeRevealGateTests.swift
