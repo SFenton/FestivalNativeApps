@@ -184,6 +184,49 @@ import UIKit
 @MainActor
 @Suite("UIKit Songs bottom filter column", .serialized)
 struct SongsBottomFilterFieldUIKitAccessibilityTests {
+    @Test("Quick Links joins the ordered bottom actions only while available")
+    func quickLinksActions() throws {
+        let actions = UKSongsFilterActions()
+        actions.setControlHeight(48)
+        let two = UKSongsFilterActions.minimumBookWidth(controlHeight: 48, buttonCount: 2)
+        let three = UKSongsFilterActions.minimumBookWidth(controlHeight: 48, buttonCount: 3)
+        #expect(three > two)
+        #expect(three == PageToolMetrics.iconRowWidth(count: 3, height: 48))
+        let labelledTwo = actions.labelledWidth(canFilter: true)
+        let labelledThree = actions.labelledWidth(canFilter: true, hasQuickLinks: true)
+        #expect(labelledThree > labelledTwo)
+        #expect(actions.labelledWidth(canFilter: false, hasQuickLinks: true) < labelledThree)
+
+        actions.update(
+            showLabels: true, canFilter: true, sortValue: "Title, ascending",
+            filterValue: "No filters", sortActive: false, filterActive: false,
+            hasQuickLinks: true, quickLinksValue: "Lead"
+        )
+        let elements = actions.orderedAccessibilityElements
+        #expect(elements.map(\.accessibilityIdentifier) == [
+            "fst.songs.sort", "fst.songs.filter", "fst.quick-links.open",
+        ])
+        let quick = try #require(elements.last as? UIButton)
+        #expect(quick.accessibilityLabel == "Quick Links")
+        #expect(quick.accessibilityValue == "Lead")
+        #expect(quick.accessibilityHint == "Jumps to a section of this page")
+        #expect(quick.accessibilityTraits.contains(.button))
+        #expect(quick.configuration?.title == "Quick Links")
+
+        actions.update(
+            showLabels: false, canFilter: true, sortValue: "Title, ascending",
+            filterValue: "No filters", sortActive: false, filterActive: false,
+            hasQuickLinks: true, quickLinksValue: "Lead"
+        )
+        #expect(quick.configuration?.title == nil)
+        #expect(quick.accessibilityLabel == "Quick Links")
+        actions.update(
+            showLabels: false, canFilter: false, sortValue: "Title, ascending",
+            filterValue: "No filters", sortActive: false, filterActive: false
+        )
+        #expect(actions.orderedAccessibilityElements.map(\.accessibilityIdentifier) == ["fst.songs.sort"])
+    }
+
     @Test("The field actions end where a scrubber-reserved song card ends")
     func actionsFollowTheContentColumn() {
         let layout = DeviceLayout.resolve(LayoutSignals(

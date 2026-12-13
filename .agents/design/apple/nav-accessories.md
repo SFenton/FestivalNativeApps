@@ -2,11 +2,11 @@
 
 > **What:** Decision record for where each page's controls go on iPhone, iPhone Duo and iPad: the iPhone floating page tools and account pill (#632), the top navigation bar, the tab bar's Search tab, an inline list filter, or the page content. **Read when:** adding a toolbar item, search field or persistent action to any Apple page.
 
-**Current placement.** **Slab iPhone (R42):** every page tool is a trailing navigation-bar item, before one fixed-space separator and the account avatar. Adjacent plain tools share the same system glass; the primary `.prominent` action retains its own tinted glass. The empty floating row reserves 0 pt. Quick Links and other menus stay native `UIMenu` pull-downs. Leading titles and the R41 combined account item are unchanged. **Other horizontal tab bars** (`FloatingPageToolsHost.floatsPageTools(in:)`: Duo inner portrait and compact iPad windows; agent decision #633) keep the R28 floating page tools. Profile remains trailing in the navigation bar. No page uses `tabViewBottomAccessory`. **iPhone Duo vertical bar (folded in every rotation, inner landscape, book pose) and regular iPad:** items remain rail or trailing navigation-bar actions with system overflow. macOS keeps its window toolbar and menu-bar mirrors. Per-window table: [pattern agent decision #633](../../patterns/page-tools-and-nav-chrome.md#agent-decision-apple-page-tool-placement-per-chrome-633). The retired tab-bar accessory (#92, #300) is described only under [History](#history-the-iphone-tab-bar-accessory-92-300-retired-by-632).
+**Current placement.** **Unified reusable page-tools row (R35, R42; owner 2026-12-12):** one component (`UKFloatingPageToolsView`) renders custom page tools across Slab iPhone, iPad, and iPhone Duo, with `PageToolsRowPolicy.rowEdge(pose:hasBottomTabBar:)` choosing **top** beneath the navigation bar (with native top scroll-edge fade via `UKScrollEdge(scrollView:topOverlays:)`) when a standard-pose device puts its tab bar on the bottom (**Slab iPhone** and **Compact iPad**), and **bottom** inverted otherwise (with native bottom scroll-edge fade: **Regular iPad** flyout and all **iPhone Duo** poses). Headers keep only Back/Menu · Title · Account controls; `BottomRowTitleFit` resolves icon + text capsules vs icon-only circles uniformly at every edge. On top-edge windows Songs uses `UKSongsTopFilterRow` with conditional Quick Links beside Sort and Filter; on Regular iPad Songs keeps `navigationItem.searchController` at the top and routes Sort · Filter · Quick Links to the bottom row; on Duo Songs keeps its paired bottom `UKBottomSearchField` + `UKSongsFilterActions`. macOS keeps its window toolbar and menu-bar mirrors. Per-window table: [pattern agent decision #633](../../patterns/page-tools-and-nav-chrome.md#agent-decision-apple-page-tool-placement-per-chrome-633). The retired tab-bar accessory (#92, #300) is described only under [History](#history-the-iphone-tab-bar-accessory-92-300-retired-by-632).
 
-### Slab iPhone (R42)
+### Slab iPhone & Compact iPad (R42 top row)
 
-`SlabPhoneChrome` is the pure predicate: a standard pose, a horizontal tab bar, and a phone idiom. `PageToolsRowPolicy.destination` sends every contextual action to `.bar`; `UKRootViewController.pageToolsUseFloatingRow` is false, and pages use `ukPageToolsFloat` for rendering. Songs is the list-local exception to the page-tool list: its R31 Sort and Filter remain beside the bottom `UKBottomSearchField`. At AX5, system items may render as 36 pt glass but retain the bar's 44 pt hit region and system overflow; never add custom folding. HIG Toolbars: “Trailing: important always-available items”; group by function/frequency and generally use no more than three groups.
+`PageToolsRowPolicy.rowEdge(pose: .standard, hasBottomTabBar: true)` returns `.top`. `UKRootViewController` pins `UKFloatingPageToolsView` at `navigationBar.frame.maxY`, applies the row height reserve to the active page's `additionalSafeAreaInsets.top` (keeping the navigation bar fixed), and attaches `UKScrollEdge(scrollView:topOverlays: floatingTools)` so content fades smoothly underneath. Songs renders `UKSongsTopFilterRow` with conditional Quick Links and returns `[]` from `pageTools()` so no second top row appears. Regular iPad (`hasBottomTabBar: false`, flyout) inverts to `.bottom`; iPhone Duo stays `.bottom` in every pose with zero regression.
 
 ## APIs (iOS 27.1 SDK; verified in the swiftinterface and on the iOS 26.5 simulator)
 
@@ -44,19 +44,20 @@ HIG sources: `apple-hig/references/hig/toolbars.md`, `search-fields.md`, `search
 
 The iPhone column lists only the floating page tools, left to right (the same row floats on iPhone Duo's inner display in portrait and in compact iPad windows, #633). On every such page the navigation bar holds the drawer or Back, the leading title and the account pill (Notifications · Profile, Profile rightmost; the bell only with a selected profile); this column never contains the bell.
 
-| Page | iPhone floating page tools (left to right) | Duo vertical bar, regular iPad |
+| Page | Compact iPad / Duo unfolded portrait bottom tools (left to right) | Duo vertical bar (R35), regular iPad |
 |---|---|---|
-| Every page | The page's tools, or none | Trailing navigation-bar items (page tools, then Notifications · Profile); rail overflow by priority |
-| Songs (root) | Sort · Filter · Quick Links (sectioned sorts); a window too narrow for three circles: Sort and Filter · Quick Links. Pinned "Filter Songs" field in the header | Sort, Filter, Quick Links; "Filter Songs" field (iPad: header; Duo: bottom of the page, trailing page in book pose only, #333, #334) |
-| Player, Statistics | Quick Links; header: Select/Switch before the account pill | Rail: `VerticalBarActionItem` |
-| Song Detail | Item Shop · Paths · Quick Links | Toolbar |
-| Item Shop | Filter · List/Grid (where the toggle shows) | Bottom page-tools row on the Duo vertical bar; iPad toolbar |
-| Suggestions | Filter | Bottom page-tools row on the Duo vertical bar; iPad toolbar |
-| Rivals / Rivalry / Rival Detail | Find Rival / View Profile · Quick Links | Toolbar |
-| Leaderboards, Band Rankings, Band Detail | Rank By · Quick Links | Toolbar; in-content pager under the board (#345) |
-| Full Rankings | Instrument · Rank By | Toolbar (Instrument, Rank By); in-content pager under the board (#345) |
-| Song band leaderboard | Band Size | Toolbar |
-| Compete, Settings (before Quick Links register) | None | Toolbar |
+| Every page | The page's tools, or none (Duo: icon + text when width permits) | Duo: reusable bottom page-tools row (icon + text when width permits, else icon-only); side rail keeps only Back/Menu + Notifications · Profile. iPad: trailing navigation-bar items |
+| Songs (root) | Filter Songs field + Sort · Filter · conditional Quick Links (Duo) | Duo: bottom Filter Songs field + Sort · Filter · conditional Quick Links (`UKSongsFilterActions`, book-pose split). iPad: header field + toolbar |
+| Player, Statistics | Quick Links; header: Select/Switch before the account pill | Duo: bottom row (`Select/Switch Profile` prominent + `Quick Links`). iPad: toolbar |
+| Song Detail | Item Shop · Paths · Quick Links | Duo: bottom row (`Item Shop` · `Paths` · `Quick Links`). iPad: toolbar |
+| Item Shop | Sort · Filter · List/Grid (where the toggle shows) | Duo: bottom row (`Sort` · `Filter` · `List/Grid`). iPad: toolbar |
+| Suggestions | Filter | Duo: bottom row (`Filter`). iPad: toolbar |
+| Rivals / Rivalry / Rival Detail | Find Rival / View Profile · Quick Links | Duo: bottom row (`Find Rival` / `View Profile` · `Quick Links`). iPad: toolbar |
+| Leaderboards, Band Rankings, Band Detail | Rank By · Band Size · Quick Links | Duo: bottom row (pager stacks cleanly above tools on Band Rankings). iPad: toolbar; in-content pager under the board (#345) |
+| Full Rankings | Instrument · Rank By | Duo: bottom row (`Instrument` · `Rank By`, pager stacks above). iPad: toolbar; in-content pager under the board (#345) |
+| Song band leaderboard | Band Size | Duo: bottom row (`Band Size`, pager stacks above). iPad: toolbar |
+| Score History | Sort | Duo: bottom row (`Sort`). iPad: toolbar |
+| Compete, Settings | None (Compete Quick Links if present) | Duo: bottom row if Quick Links present, else none. iPad: toolbar |
 | Search tab | None (row hidden; system Close beside the field) | iPad sidebar Search: bell · avatar |
 
 ## Small widths

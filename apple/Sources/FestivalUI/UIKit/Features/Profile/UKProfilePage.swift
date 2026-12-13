@@ -78,6 +78,7 @@ class UKProfileScrollViewController: UIViewController, UIScrollViewDelegate, UKP
         scrollView.contentInsetAdjustmentBehavior = .automatic
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(scrollView)
+        setContentScrollView(scrollView, for: .top)
         pageTopScrollEdge = UKScrollEdge(scrollView: scrollView)
         NSLayoutConstraint.activate([
             scrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),

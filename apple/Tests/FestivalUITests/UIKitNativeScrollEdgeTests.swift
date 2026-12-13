@@ -38,6 +38,30 @@ struct UIKitNativeScrollEdgeTests {
         }
     }
 
+    @Test("A top overlay styles and shares the navigation edge and releases its interaction")
+    func topOverlayBinding() throws {
+        guard #available(iOS 26.0, *) else { return }
+        let list = UIScrollView(), overlay = UIView()
+        let navigationEdge = try #require(UKScrollEdge(scrollView: list))
+        var topEdge = UKScrollEdge(scrollView: list, topOverlays: overlay)
+        try #require(topEdge != nil)
+        let interaction = try #require(overlay.interactions
+            .compactMap { $0 as? UIScrollEdgeElementContainerInteraction }.first)
+        #expect(interaction.edge == .top)
+        #expect(interaction.scrollView === list)
+        #expect(navigationEdge.debugPassiveDragRateOwner != nil)
+        #expect(topEdge?.debugPassiveDragRateOwner == navigationEdge.debugPassiveDragRateOwner)
+        list.traitOverrides.accessibilityContrast = .normal
+        list.updateTraitsIfNeeded()
+        #expect(list.topEdgeEffect.style == .soft)
+        list.traitOverrides.accessibilityContrast = .high
+        list.updateTraitsIfNeeded()
+        #expect(list.topEdgeEffect.style == .hard)
+        topEdge = nil
+        #expect(!overlay.interactions.contains { $0 === interaction })
+        withExtendedLifetime(navigationEdge) {}
+    }
+
     @Test("ProMotion drag preference is adaptive and targets the display maximum")
     func passivePreferenceRangeIsAdaptive() throws {
         let context = passiveContext()

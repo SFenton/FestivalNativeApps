@@ -342,10 +342,13 @@ final class UKRivalsViewController:
     }
 
     override var pageTools: [UKPageTool] {
-        [Self.tool(
+        var tool = Self.tool(
             title: "Find Rival", symbol: Self.findRivalSymbol,
             identifier: "fst.rivals.findRival"
-        ) { [weak self] in self?.presentFindRival() }]
+        ) { [weak self] in self?.presentFindRival() }
+        tool.verticalBarPlacement = .bottomRail
+        tool.showsTitleInBottomRow = true
+        return [tool]
     }
 
     private func presentFindRival() {

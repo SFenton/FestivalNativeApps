@@ -50,6 +50,7 @@ private final class TestUKChromeActions: UKChromeActions {
 private final class HostedFloatingToolsPage: UIViewController, UKPageToolsProviding {
     lazy var revealGate = UKChromeRevealGate(owner: self)
     var ukChromeRevealGate: UKChromeRevealGate? { revealGate }
+    var showsTools = true
 
     let tool = {
         let item = UIBarButtonItem(
@@ -62,7 +63,7 @@ private final class HostedFloatingToolsPage: UIViewController, UKPageToolsProvid
     }()
 
     var ukPageTools: [UKPageTool] {
-        [UKPageTool(order: 1, item: tool, verticalBarPlacement: .bottomRail)]
+        showsTools ? [UKPageTool(order: 1, item: tool, verticalBarPlacement: .bottomRail)] : []
     }
 }
 
@@ -178,6 +179,207 @@ struct UIKitRootChromeInstallationTests {
         safeAreaInsets: EdgeInsets(top: 0, leading: 0, bottom: 34, trailing: 84),
         verticalBarEdge: .trailing, hinge: .closed
     ))
+
+    @Test("Duo bottom-rail tools publish their presence and leave the native bar")
+    func duoBottomToolsPublishPresence() throws {
+        let host = HostedFloatingToolsShell.make()
+        defer { host.close() }
+        host.page.revealGate.revealIfReady(true, animated: false)
+        host.root.layout = Self.folded
+        host.root.updateFloatingTools()
+        #expect(host.root.shellState.hasVerticalBottomTools)
+        #expect(host.root.pageToolsRowEdge == .bottom)
+        #expect(host.root.shellState.pageToolsRowEdge == .bottom)
+        #expect(host.root.topReservedPage == nil)
+        #expect(!host.root.floatingTools.isHidden)
+        #expect(button(identifiedBy: "fst.test.floating-tools.filter", in: host.root.floatingTools) != nil)
+        #expect(host.stack.additionalSafeAreaInsets.bottom > 0)
+
+        host.root.searchActive = true
+        host.root.updateFloatingTools()
+        #expect(!host.root.shellState.hasVerticalBottomTools)
+    }
+
+    @Test("Standard phone and compact iPad row stays below navigation and reserves only its page",
+          arguments: [true, false])
+    func standardTopRow(phone: Bool) throws {
+        guard #available(iOS 26.0, *) else { return }
+        let host = HostedFloatingToolsShell.make()
+        defer { host.close() }
+        let root = host.root
+        let scroll = UIScrollView(frame: host.page.view.bounds)
+        scroll.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        host.page.view.addSubview(scroll)
+        host.page.setContentScrollView(scroll, for: .top)
+        host.window.layoutIfNeeded()
+        root.deviceIsPhoneOverride = phone
+        root.layout = .standardPhone
+        root.tabsHidden = false
+        scroll.contentOffset.y = -scroll.adjustedContentInset.top
+        host.page.revealGate.revealIfReady(true, animated: false)
+        root.updateFloatingTools()
+        root.positionFloatingTools()
+        host.stack.view.layoutIfNeeded()
+
+        #expect(root.pageToolsRowEdge == .top)
+        #expect(root.shellState.pageToolsRowEdge == .top)
+        #expect(root.pageToolsUseFloatingRow)
+        #expect(root.topReservedPage === host.page)
+        #expect(host.page.additionalSafeAreaInsets.top > 0)
+        #expect(host.stack.additionalSafeAreaInsets.top == 0)
+        #expect(host.stack.additionalSafeAreaInsets.bottom == 0)
+        #expect(abs(scroll.contentOffset.y + scroll.adjustedContentInset.top) <= 1.5)
+        let overlayHost = try #require(root.floatingTools.superview)
+        let navBottom = host.stack.leading.navigationBar.convert(
+            host.stack.leading.navigationBar.bounds, to: overlayHost
+        ).maxY
+        #expect(abs(root.floatingTools.frame.minY - navBottom) <= 1)
+        let edge = try #require(root.floatingTools.interactions
+            .compactMap { $0 as? UIScrollEdgeElementContainerInteraction }.first)
+        #expect(edge.edge == .top)
+        #expect(edge.scrollView === scroll)
+        let button = try #require(button(
+            identifiedBy: "fst.test.floating-tools.filter", in: root.floatingTools
+        ))
+        #expect(button.accessibilityLabel == "Filter")
+        #expect(button.accessibilityTraits.contains(.button))
+        #expect(button.bounds.width >= 44 && button.bounds.height >= 44)
+
+        host.page.showsTools = false
+        root.updateFloatingTools()
+        #expect(host.page.additionalSafeAreaInsets.top == 0)
+        #expect(root.topReservedPage == nil)
+        #expect(root.floatingTools.interactions
+            .compactMap { $0 as? UIScrollEdgeElementContainerInteraction }.isEmpty)
+
+        host.page.showsTools = true
+        root.updateFloatingTools()
+        let next = HostedFloatingToolsPage()
+        next.revealGate.revealIfReady(true, animated: false)
+        host.stack.leading.pushViewController(next, animated: false)
+        root.updateFloatingTools()
+        #expect(host.page.additionalSafeAreaInsets.top == 0)
+        #expect(root.topReservedPage === next)
+        host.stack.leading.popViewController(animated: false)
+        root.updateFloatingTools()
+        #expect(next.additionalSafeAreaInsets.top == 0)
+        #expect(root.topReservedPage === host.page)
+    }
+
+    @Test("A regular iPad flyout uses a bottom overlay and releases any top reserve")
+    func regularIPadBottomRow() throws {
+        guard #available(iOS 26.0, *) else { return }
+        let host = HostedFloatingToolsShell.make()
+        defer { host.close() }
+        let root = host.root
+        let scroll = UIScrollView()
+        host.page.view.addSubview(scroll)
+        host.page.setContentScrollView(scroll, for: .top)
+        host.page.revealGate.revealIfReady(true, animated: false)
+        root.layout = .standardPhone
+        root.tabsHidden = false
+        root.updateFloatingTools()
+        #expect(root.topReservedPage === host.page)
+
+        let layout = DeviceLayout.resolve(LayoutSignals(
+            size: CGSize(width: 1180, height: 820), widthClass: .regular, usesSidebarShell: true
+        ))
+        root.layout = layout
+        root.presentation = ShellPresentation.resolve(
+            layout: layout, usesSidebarShell: true, persistentSidebar: false
+        )
+        root.tabsHidden = true
+        root.updateFloatingTools()
+        root.positionFloatingTools()
+        host.stack.view.layoutIfNeeded()
+        #expect(root.presentation.navigation == .flyout)
+        #expect(root.pageToolsRowEdge == .bottom)
+        #expect(root.shellState.pageToolsRowEdge == .bottom)
+        #expect(root.topReservedPage == nil)
+        #expect(host.page.additionalSafeAreaInsets.top == 0)
+        #expect(host.stack.additionalSafeAreaInsets.bottom > 0)
+        #expect(root.floatingBottom?.isActive == true)
+        #expect(root.floatingTop?.isActive == false)
+        let edge = try #require(root.floatingTools.interactions
+            .compactMap { $0 as? UIScrollEdgeElementContainerInteraction }.first)
+        #expect(edge.edge == .bottom)
+        #expect(edge.scrollView === scroll)
+        #expect(!root.shellState.hasVerticalBottomTools)
+    }
+
+    @Test("Duo unfolded portrait keeps its bottom row above the tab bar")
+    func duoUnfoldedPortraitBottomRow() {
+        let host = HostedFloatingToolsShell.make()
+        defer { host.close() }
+        host.root.layout = DeviceLayout.resolve(LayoutSignals(
+            size: CGSize(width: 669, height: 951), widthClass: .regular, hinge: .fullyOpen
+        ))
+        host.root.tabsHidden = false
+        host.page.revealGate.revealIfReady(true, animated: false)
+        host.root.updateFloatingTools()
+        #expect(host.root.layout.pose == .unfolded)
+        #expect(host.root.pageToolsRowEdge == .bottom)
+        #expect(host.root.shellState.pageToolsRowEdge == .bottom)
+        #expect(!host.root.shellState.hasVerticalBottomTools)
+        #expect(host.root.topReservedPage == nil)
+        #expect(host.stack.additionalSafeAreaInsets.bottom > 0)
+    }
+
+    @Test("The reusable bottom page-tools row binds and releases the native bottom scroll edge")
+    func duoBottomToolsBindNativeBottomScrollEdge() throws {
+        guard #available(iOS 26.0, *) else { return }
+        let host = HostedFloatingToolsShell.make()
+        defer { host.close() }
+        let scroll = UIScrollView()
+        host.page.view.addSubview(scroll)
+        host.page.setContentScrollView(scroll, for: .top)
+        host.page.revealGate.revealIfReady(true, animated: false)
+        host.root.layout = Self.folded
+        host.root.updateFloatingTools()
+        host.window.layoutIfNeeded()
+
+        let interactions = host.root.floatingTools.interactions.compactMap {
+            $0 as? UIScrollEdgeElementContainerInteraction
+        }
+        let edge = try #require(interactions.first)
+        #expect(interactions.count == 1)
+        #expect(edge.edge == .bottom)
+        #expect(edge.scrollView === scroll)
+        #expect(host.root.floatingTools.bounds.width > 200)
+        #expect(!host.root.floatingTools.point(inside: CGPoint(x: 4, y: host.root.floatingTools.bounds.midY), with: nil))
+
+        let replacement = UIScrollView()
+        host.page.view.addSubview(replacement)
+        host.page.setContentScrollView(replacement, for: .top)
+        host.page.ukPageScrollViewDidChange()
+        let rebound = host.root.floatingTools.interactions.compactMap {
+            $0 as? UIScrollEdgeElementContainerInteraction
+        }
+        #expect(rebound.count == 1)
+        #expect(rebound.first?.scrollView === replacement)
+
+        host.root.searchActive = true
+        host.root.updateFloatingTools()
+        let cleared = host.root.floatingTools.interactions.compactMap {
+            $0 as? UIScrollEdgeElementContainerInteraction
+        }
+        #expect(cleared.isEmpty)
+    }
+
+    @Test("Quick Links opts into the titled Duo bottom row")
+    func quickLinksOptsIntoBottomRow() throws {
+        let controller = QuickLinksController()
+        let links = UKQuickLinks(controller: controller, title: "Sections", sections: [
+            QuickLinkSection(id: "first", title: "First"),
+            QuickLinkSection(id: "second", title: "Second"),
+        ])
+        let scroll = UIScrollView()
+        links.attach(to: scroll, rect: { _ in .zero })
+        let tool = try #require(links.tool)
+        #expect(tool.verticalBarPlacement == .bottomRail)
+        #expect(tool.showsTitleInBottomRow)
+        #expect(tool.item.accessibilityIdentifier == "fst.quick-links.open")
+    }
 
     @Test("A first content reveal installs floating tools once in the selected stack")
     func firstContentRevealInstallsFloatingTools() throws {
@@ -391,7 +593,8 @@ struct UIKitRootChromeInstallationTests {
         let originalPage = originalGroups[1]
         let originalAccountItems = originalAccount.barButtonItems
         let replacement = pageItem(identifier: identifier, label: "Quick Links, Drums")
-        let replacementAction = UIAction(title: "Open replacement") { _ in }
+        var invoked = false
+        let replacementAction = UIAction(title: "Open replacement") { _ in invoked = true }
         replacement.primaryAction = replacementAction
 
         UKRootChrome.install(on: controller, actions: actions, drawer: false, pageItems: [replacement])
@@ -403,7 +606,9 @@ struct UIKitRootChromeInstallationTests {
         try #require(refreshed[1].barButtonItems.count == 1)
         #expect(refreshed[1].barButtonItems[0] === original)
         #expect(original.accessibilityLabel == "Quick Links, Drums")
-        #expect(original.primaryAction === replacementAction)
+        let installedAction = try #require(original.primaryAction)
+        installedAction.performWithSender(original, target: nil)
+        #expect(invoked)
         #expect(refreshed[0].barButtonItems.count == originalAccountItems.count)
         #expect(zip(refreshed[0].barButtonItems, originalAccountItems).allSatisfy { $0 === $1 })
     }

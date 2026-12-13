@@ -252,7 +252,12 @@ final class UKLeaderboardsViewController:
             let item = UKBoardMenus.rankByItem(selection: rankBy, experimental: experimental) { metric in
                 Self.selectRankBy(metric)
             }
-            tools.append(UKPageTool(order: PageToolOrder.primary, item: item))
+            tools.append(UKPageTool(
+                order: PageToolOrder.primary,
+                item: item,
+                verticalBarPlacement: .bottomRail,
+                showsTitleInBottomRow: true
+            ))
         }
         if chromeGate.isRevealed, let quick = quickLinks.tool { tools.append(quick) }
         return tools

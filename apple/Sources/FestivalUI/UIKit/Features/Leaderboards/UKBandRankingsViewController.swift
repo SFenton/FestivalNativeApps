@@ -132,21 +132,31 @@ final class UKBandRankingsViewController: UIViewController, UKPageToolsProviding
             boardView.setNeedsLayout()
         }
         if verticalBar {
-            // One rail item for the page's life (as Song Band Leaderboard's): a fresh item on
-            // every chrome refresh dropped taps and closed its open menu. A trailing pane needs
-            // fresh items when UIKit attaches its rail.
+            // One bottom-row item for the page's life (as Song Band Leaderboard's): a fresh
+            // item on every chrome refresh dropped taps and closed its open menu. A trailing
+            // pane needs fresh items when UIKit attaches its rail.
             let item = ukIsSplitSubPage ? makeBandTypeRailItem() : bandTypeRailItem
             if item.title != bandType.label {
                 item.title = bandType.label
                 item.accessibilityValue = bandType.label
             }
-            tools.append(UKPageTool(order: PageToolOrder.primary, item: item))
+            tools.append(UKPageTool(
+                order: PageToolOrder.primary,
+                item: item,
+                verticalBarPlacement: .bottomRail,
+                showsTitleInBottomRow: true
+            ))
         }
         if experimental {
             let item = UKBoardMenus.bandRankByItem(selection: selectedRankBy, experimental: experimental) { [weak self] metric in
                 self?.select(rankBy: metric)
             }
-            tools.append(UKPageTool(order: verticalBar ? PageToolOrder.secondary : PageToolOrder.primary, item: item))
+            tools.append(UKPageTool(
+                order: verticalBar ? PageToolOrder.secondary : PageToolOrder.primary,
+                item: item,
+                verticalBarPlacement: .bottomRail,
+                showsTitleInBottomRow: true
+            ))
         }
         return tools
     }
@@ -161,7 +171,7 @@ final class UKBandRankingsViewController: UIViewController, UKPageToolsProviding
         item.accessibilityIdentifier = "fst.band-rankings.band-type-menu"
         item.accessibilityLabel = "Band size"
         item.accessibilityValue = bandType.label
-        item.tintColor = UKBoardMenus.bandTypeRailTint
+        item.tintColor = BrandUIColors.textPrimary
         return item
     }
 
@@ -178,11 +188,11 @@ final class UKBandRankingsViewController: UIViewController, UKPageToolsProviding
         bandType = size
         page = 1
         board = nil
-        // The rail's single-selection menu already shows a choice made in it; one made
+        // The bottom row's single-selection menu already shows a choice made in it; one made
         // elsewhere (the pill, the page menu) needs a new menu.
-        if (bandTypeRailItem.menu?.selectedElements.first as? UIAction)?.title != size.label {
-            bandTypeRailItem.menu = bandTypeMenu()
-        }
+        bandTypeRailItem.title = size.label
+        bandTypeRailItem.accessibilityValue = size.label
+        bandTypeRailItem.menu = bandTypeMenu()
         ukSetPageTitle("\(bandType.label) Rankings")
         ukPageToolsDidChange()
         startLoad()

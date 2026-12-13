@@ -69,26 +69,66 @@ struct FloatingPageToolsFitTests {
     }
 }
 
+@Suite("Bottom row title fit")
+struct BottomRowTitleFitTests {
+    @Test("The complete mixed row must fit, including spacing and icon-only tools")
+    func mixedRowWidth() {
+        let items: [(wantsTitle: Bool, titledWidth: CGFloat)] = [
+            (true, 100), (false, 200), (true, 30),
+        ]
+        func fits(_ width: CGFloat) -> Bool {
+            BottomRowTitleFit.shouldRenderTitles(
+                allowsTitles: true, isAccessibilityCategory: false, availableWidth: width,
+                controlHeight: 48, spacing: 8, items: items
+            )
+        }
+        #expect(fits(212))
+        #expect(fits(211.5))
+        #expect(!fits(211.4))
+        #expect(!fits(0))
+    }
+
+    @Test("Titles require permission, non-accessibility text, and an opted-in item")
+    func prerequisites() {
+        let titled: [(wantsTitle: Bool, titledWidth: CGFloat)] = [(true, 90)]
+        func fits(_ allowed: Bool, _ accessibility: Bool,
+                  _ items: [(wantsTitle: Bool, titledWidth: CGFloat)]) -> Bool {
+            BottomRowTitleFit.shouldRenderTitles(
+                allowsTitles: allowed, isAccessibilityCategory: accessibility,
+                availableWidth: 300, controlHeight: 48, spacing: 8, items: items
+            )
+        }
+        #expect(fits(true, false, titled))
+        #expect(!fits(false, false, titled))
+        #expect(!fits(true, true, titled))
+        #expect(!fits(true, false, []))
+        #expect(!fits(true, false, [(false, 90)]))
+    }
+}
+
 // MARK: - Placement policy (R35)
 
 @Suite("Page tools row placement")
 struct PageToolsRowPolicyTests {
-    @Test("The policy covers every horizontal/vertical/stay/prefers combination")
+    @Test("The policy covers every horizontal, vertical, flyout and bar-only combination")
     func allCombinations() {
         for floats in [false, true] {
             for vertical in [false, true] {
                 for stays in [false, true] {
                     for bottom in [false, true] {
                         for slab in [false, true] {
-                            let destination = PageToolsRowPolicy.destination(
-                                floatsAboveTabBar: floats, verticalBar: vertical,
-                                staysInBar: stays, prefersBottomRail: bottom, slabPhone: slab
-                            )
-                            let floating = !stays && ((floats && !slab) || (vertical && bottom && !floats))
-                            #expect(
-                                destination == (floating ? .floatingRow : .bar),
-                                "floats=\(floats) vertical=\(vertical) stays=\(stays) bottom=\(bottom) slab=\(slab)"
-                            )
+                            for flyout in [false, true] {
+                                let destination = PageToolsRowPolicy.destination(
+                                    floatsAboveTabBar: floats, verticalBar: vertical,
+                                    staysInBar: stays, prefersBottomRail: bottom,
+                                    slabPhone: slab, flyout: flyout
+                                )
+                                let floating = !stays && (floats || (bottom && (vertical || flyout)))
+                                #expect(
+                                    destination == (floating ? .floatingRow : .bar),
+                                    "floats=\(floats) vertical=\(vertical) stays=\(stays) bottom=\(bottom) slab=\(slab) flyout=\(flyout)"
+                                )
+                            }
                         }
                     }
                 }
@@ -113,7 +153,35 @@ struct PageToolsRowPolicyTests {
         #expect(PageToolsRowPolicy.destination(
             floatsAboveTabBar: true, verticalBar: false, staysInBar: false,
             prefersBottomRail: false, slabPhone: true
+        ) == .floatingRow)
+        #expect(PageToolsRowPolicy.destination(
+            floatsAboveTabBar: false, verticalBar: false, staysInBar: false,
+            prefersBottomRail: true, flyout: true
+        ) == .floatingRow)
+        #expect(PageToolsRowPolicy.destination(
+            floatsAboveTabBar: false, verticalBar: false, staysInBar: false,
+            prefersBottomRail: false, flyout: true
         ) == .bar)
+    }
+}
+
+@Suite("Page tools row edge")
+struct PageToolsRowEdgeTests {
+    @Test("Standard tab bars use the top; flyout and all Duo poses use the bottom")
+    func deviceMatrix() {
+        let cases: [(DeviceLayout.Pose, Bool, PageToolsRowEdge)] = [
+            (.standard, true, .top), // Slab iPhone and compact iPad.
+            (.standard, false, .bottom), // Regular iPad flyout.
+            (.folded, false, .bottom),
+            (.partiallyFolded, false, .bottom),
+            (.unfolded, false, .bottom),
+            (.unfolded, true, .bottom), // Duo portrait tab bar.
+        ]
+        for (pose, hasBottomTabBar, expected) in cases {
+            #expect(PageToolsRowPolicy.rowEdge(
+                pose: pose, hasBottomTabBar: hasBottomTabBar
+            ) == expected)
+        }
     }
 }
 

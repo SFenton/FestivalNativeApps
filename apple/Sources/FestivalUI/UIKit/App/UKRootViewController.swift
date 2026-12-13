@@ -69,9 +69,14 @@ final class UKRootViewController: UIViewController {
     /// asserts in `-[UITab viewController]` (selecting a player rebuilt the set and crashed).
     var sectionTabs: [FestivalSection: AnyObject] = [:]
     let floatingTools = UKFloatingPageToolsView()
+    var floatingToolsBottomEdge: UKScrollEdge?
+    weak var floatingToolsScrollView: UIScrollView?
     let scrollReflow = UKScrollReflowCoordinator()
     var floatingConstraints: [NSLayoutConstraint] = []
+    var floatingTop: NSLayoutConstraint?
     var floatingBottom: NSLayoutConstraint?
+    var floatingToolsScrollEdge: PageToolsRowEdge?
+    weak var topReservedPage: UIViewController?
     var floatingLeading: NSLayoutConstraint?
     var floatingTrailing: NSLayoutConstraint?
     var expandedBarInset: CGFloat = 0

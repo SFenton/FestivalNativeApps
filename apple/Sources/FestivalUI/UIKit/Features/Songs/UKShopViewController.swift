@@ -939,6 +939,7 @@ final class UKShopViewController:
         if let scrollView {
             pageTopScrollEdge = UKScrollEdge(scrollView: scrollView)
         }
+        ukPageScrollViewDidChange()
     }
 
     // MARK: Tools
@@ -986,11 +987,13 @@ final class UKShopViewController:
         var built = [
             UKPageTool(
                 order: PageToolOrder.primary, item: sortItem,
-                verticalBarPlacement: .bottomRail
+                verticalBarPlacement: .bottomRail,
+                showsTitleInBottomRow: true
             ),
             UKPageTool(
                 order: PageToolOrder.secondary, item: filterItem,
-                verticalBarPlacement: .bottomRail
+                verticalBarPlacement: .bottomRail,
+                showsTitleInBottomRow: true
             ),
         ]
         if showsViewToggle {
@@ -1006,7 +1009,8 @@ final class UKShopViewController:
             toggle.accessibilityIdentifier = "fst.shop.view-toggle"
             built.append(UKPageTool(
                 order: PageToolOrder.tertiary, item: toggle,
-                verticalBarPlacement: .bottomRail
+                verticalBarPlacement: .bottomRail,
+                showsTitleInBottomRow: true
             ))
         }
         tools = built

@@ -194,7 +194,7 @@ public enum FirstRunCatalog {
         ),
         FirstRunSlide(
             id: "playerhistory-sort", version: 1, title: "Sort Scores",
-            description: "Tap the sort button in the toolbar to reorder by date, score, "
+            description: "Tap the sort button to reorder by date, score, "
                 + "accuracy, or season — ascending or descending.",
             contentKey: "playerhistory-sort"
         ),
@@ -280,7 +280,8 @@ public enum FirstRunCatalog {
             description: "Sort by Adjusted Percentile, Popularity-Weighted Percentile, FC "
                 + "Rate, or Max Score %. These experimental metrics estimate performance from "
                 + "rank percentiles, score counts, and population weighting. Choose one from "
-                + "the Rank By menu in the toolbar.",
+                + "the Rank By menu.",
+            contentKey: "leaderboards-experimental-metrics",
             gate: .experimentalRanksEnabled
         ),
         FirstRunSlide(

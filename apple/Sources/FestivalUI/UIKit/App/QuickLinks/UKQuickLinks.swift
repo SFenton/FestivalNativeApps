@@ -183,7 +183,13 @@ final class UKQuickLinks {
     /// The page tool while the page offers Quick Links (two or more sections), else nil.
     var tool: UKPageTool? {
         guard controller.isAvailable, let item else { return nil }
-        return UKPageTool(order: PageToolOrder.quickLinks, item: item, sheet: sheet)
+        return UKPageTool(
+            order: PageToolOrder.quickLinks,
+            item: item,
+            sheet: sheet,
+            verticalBarPlacement: .bottomRail,
+            showsTitleInBottomRow: true
+        )
     }
 
     private func rebuildItem() {

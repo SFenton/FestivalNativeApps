@@ -205,7 +205,7 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
         ukSetPageTitle("Songs", role: .root)
         chromeGate.onChange = { [weak self] _ in
             guard let self, self.lastPlacement == .system,
-                  !(self.context.shell?.isSlabPhone ?? false) else { return }
+                  self.context.shell?.pageToolsRowEdge != .top else { return }
             self.navigationItem.searchController = self.chromeGate.isRevealed ? self.searchController : nil
         }
         buildViews()

@@ -453,6 +453,7 @@ class UKRivalsPageViewController:
         if let active {
             pageTopScrollEdge = UKScrollEdge(scrollView: active)
         }
+        ukPageScrollViewDidChange()
     }
 
     /// The view's place in the column as a path of indexes, so nested stacks sort in page order.

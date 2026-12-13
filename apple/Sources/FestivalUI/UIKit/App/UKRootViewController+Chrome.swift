@@ -1,6 +1,7 @@
 #if os(iOS)
 import FestivalCore
 import FestivalDesign
+import SwiftUI
 import UIKit
 
 #if DEBUG
@@ -77,8 +78,16 @@ extension UKRootViewController {
         )
     }
 
-    /// Whether page tools still belong in the floating row in this window.
-    var pageToolsUseFloatingRow: Bool { floatsPageTools && !isSlabPhone }
+    /// Which edge hosts the unified reusable page-tools row in this window.
+    var pageToolsRowEdge: PageToolsRowEdge {
+        PageToolsRowPolicy.rowEdge(
+            pose: layout.pose,
+            hasBottomTabBar: !tabsHidden && !layout.sectionChrome.isVerticalBar
+        )
+    }
+
+    /// Whether this window presents custom page tools in the reusable page-tools row.
+    var pageToolsUseFloatingRow: Bool { true }
 
     /// The page on top of the selected section's frontmost pane.
     var frontPage: UIViewController? {
@@ -102,7 +111,8 @@ extension UKRootViewController {
                 verticalBar: layout.sectionChrome.isVerticalBar,
                 staysInBar: provider?.ukToolsStayInBar ?? false,
                 prefersBottomRail: $0.verticalBarPlacement == .bottomRail,
-                slabPhone: isSlabPhone
+                slabPhone: isSlabPhone,
+                flyout: presentation.navigation == .flyout
             ) == .bar
         }.map(\.item)
     }
@@ -116,7 +126,8 @@ extension UKRootViewController {
                 verticalBar: layout.sectionChrome.isVerticalBar,
                 staysInBar: provider?.ukToolsStayInBar ?? false,
                 prefersBottomRail: $0.verticalBarPlacement == .bottomRail,
-                slabPhone: isSlabPhone
+                slabPhone: isSlabPhone,
+                flyout: presentation.navigation == .flyout
             ) == .floatingRow
         }
     }
@@ -190,7 +201,7 @@ extension UKRootViewController {
         return stacks.values.first { $0.owns(controller) }
     }
 
-    /// Floats the front page's tools above the tab bar, or clears the row.
+    /// Publishes and positions the front page's reusable tools, or clears the row.
     func updateFloatingTools() {
         guard isViewLoaded else { return }
         #if DEBUG
@@ -199,33 +210,89 @@ extension UKRootViewController {
             mirror.update(self)
         }
         #endif
+        let edge = pageToolsRowEdge
+        shellState.pageToolsRowEdge = edge
         let page = frontPage
         let tools = rowTools(of: page)
-        let style = UKPageToolAppearance.rowStyle(for: layout.sectionChrome)
+        let style = UKPageToolAppearance.rowStyle(
+            for: layout.sectionChrome,
+            edge: edge,
+            pose: layout.pose
+        )
         let controlHeight = style.metrics.controlHeight
         floatingTools.configure(
             controlHeight: controlHeight,
             surface: style.surface,
             spacing: style.metrics.spacing,
-            allowsTitles: style.metrics.sharesSearchRow
-                && !traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+            allowsTitles: !traitCollection.preferredContentSizeCategory.isAccessibilityCategory
         )
+        shellState.hasVerticalBottomTools = layout.sectionChrome.isVerticalBar
+            && !tools.isEmpty
+            && !searchActive
         placeFloatingToolsInSelectedStack()
         let hostedOutsideTabs = floatingTools.superview === view
         let covered = searchActive || (drawer != nil && hostedOutsideTabs)
         floatingTools.update(tools: tools, scope: page, covered: covered)
         floatingTools.isHidden = tools.isEmpty
-        // Each page with tools reserves the row, so its last row scrolls clear (issue #678).
-        for (section, stack) in stacks {
-            let reserve = section == selected && !tools.isEmpty
-                ? controlHeight + FloatingPageToolsFit.verticalPadding * 2 : 0
-            if stack.additionalSafeAreaInsets.bottom != reserve { stack.additionalSafeAreaInsets.bottom = reserve }
+        let reserve = !tools.isEmpty
+            ? controlHeight + FloatingPageToolsFit.verticalPadding * 2 : 0
+        if edge == .top {
+            for stack in stacks.values {
+                setBottomReserve(0, on: stack)
+                setBottomReserve(0, on: stack.trailing)
+            }
+            applyTopReserve(reserve, to: page)
+        } else {
+            applyTopReserve(0, to: nil)
+            // A side-by-side detail owns the reserve; lifting its stack would also lift the
+            // leading list's independent Search row.
+            for (section, stack) in stacks {
+                let stackReserve = section == selected ? reserve : 0
+                let sideBySide = stack.showsSideBySidePages
+                setBottomReserve(sideBySide ? 0 : stackReserve, on: stack)
+                setBottomReserve(sideBySide ? stackReserve : 0, on: stack.trailing)
+            }
         }
+        refreshFloatingToolsScrollEdge()
     }
 
-    /// Keeps the floating tools in the active tab's content, before the system tab bar
-    /// in accessibility order. UIKit can temporarily detach the tab during an identity
-    /// change, so the constraints must live with the tool's host, not span to the shell.
+    /// Keeps the canonical native scroll-edge fade bound to the front page's active
+    /// scroller whenever the reusable page-tools row is visible (scroll-edge R1/R6).
+    func refreshFloatingToolsScrollEdge() {
+        let edge = pageToolsRowEdge
+        let page = frontPage
+        let tools = rowTools(of: page)
+        let activeScrollView: UIScrollView? = if !tools.isEmpty, !searchActive, let page {
+            page.contentScrollView(for: .top) ?? page.contentScrollView(for: .bottom)
+        } else {
+            nil
+        }
+        guard activeScrollView !== floatingToolsScrollView
+            || (activeScrollView != nil
+                && (floatingToolsBottomEdge == nil || floatingToolsScrollEdge != edge)) else {
+            return
+        }
+        floatingToolsBottomEdge = nil
+        floatingToolsScrollView = activeScrollView
+        if let activeScrollView {
+            if edge == .top {
+                floatingToolsBottomEdge = UKScrollEdge(
+                    scrollView: activeScrollView,
+                    topOverlays: floatingTools
+                )
+            } else {
+                floatingToolsBottomEdge = UKScrollEdge(
+                    scrollView: activeScrollView,
+                    bottomOverlays: floatingTools
+                )
+            }
+        }
+        floatingToolsScrollEdge = activeScrollView == nil ? nil : edge
+    }
+
+    /// Keeps the reusable tools in the active tab's content at its resolved accessibility
+    /// edge. UIKit can temporarily detach the tab during an identity change, so constraints
+    /// must live with the tool's host, not span to the shell.
     func placeFloatingToolsInSelectedStack() {
         let root: UIView = view
         let stack = !rowTools(of: frontPage).isEmpty && !searchActive
@@ -241,38 +308,108 @@ extension UKRootViewController {
         } else {
             host.addSubview(floatingTools)
         }
+        let top = floatingTools.topAnchor.constraint(equalTo: host.topAnchor)
         let bottom = floatingTools.bottomAnchor.constraint(equalTo: host.bottomAnchor)
+        floatingTop = top
         floatingBottom = bottom
+        // Span the active column so the native scroll-edge interaction covers the
+        // full scrolling width, while `UKFloatingPageToolsView.point(inside:with:)` keeps
+        // empty space to the left of the buttons pass-through for scrolling (scroll-edge R11).
         let leading = floatingTools.leadingAnchor.constraint(
-            greaterThanOrEqualTo: host.safeAreaLayoutGuide.leadingAnchor,
+            equalTo: host.safeAreaLayoutGuide.leadingAnchor,
             constant: FloatingPageToolsFit.margin
         )
+        leading.priority = UILayoutPriority(999)
         let trailing = floatingTools.trailingAnchor.constraint(
             equalTo: host.safeAreaLayoutGuide.trailingAnchor,
             constant: -FloatingPageToolsFit.margin
         )
         floatingLeading = leading
         floatingTrailing = trailing
-        floatingConstraints = [trailing, leading, bottom]
+        floatingConstraints = [trailing, leading, top, bottom]
+        NSLayoutConstraint.activate([trailing, leading])
         positionFloatingTools()
-        NSLayoutConstraint.activate(floatingConstraints)
     }
 
-    /// Keeps the row above the expanded tab-bar measurement. The bar never minimizes, and
-    /// retaining that measurement also guards transient tab-switch animations. A vertical
-    /// system bar (the folded Duo's rail, kept while a Debug Duo window simulates an unfolded
-    /// pose) is beside the row, not under it, so only a bar wider than tall counts (#710).
+    /// Positions the row beneath navigation chrome or above the active bottom controls. The
+    /// Duo vertical rail keeps its Search-button alignment, while a horizontal tab bar never
+    /// minimizes and retains its expanded measurement through tab-switch transitions (#710).
     func positionFloatingTools() {
         guard let host = floatingTools.superview else { return }
-        let column = layout.sectionChrome.isVerticalBar
-            ? frontPage?.ukResolvedContentColumn ?? .standard
-            : .standard
-        if floatingLeading?.constant != column.leading {
-            floatingLeading?.constant = column.leading
+        let edge = pageToolsRowEdge
+        floatingTop?.isActive = edge == .top
+        floatingBottom?.isActive = edge == .bottom
+        let column = frontPage?.ukResolvedContentColumn ?? .standard
+        let hostSafeFrame = host.safeAreaLayoutGuide.layoutFrame
+        let direction: LayoutDirection =
+            host.effectiveUserInterfaceLayoutDirection == .rightToLeft
+            ? .rightToLeft : .leftToRight
+        var padding = (leading: column.leading, trailing: column.trailing)
+        var availableWidth = max(
+            0,
+            hostSafeFrame.width - padding.leading - padding.trailing
+        )
+
+        if let stack = stacks[selected],
+           stack.showsSideBySidePages,
+           let trailing = stack.trailing?.viewIfLoaded {
+            let paneFrame = trailing.convert(trailing.bounds, to: host)
+                .intersection(hostSafeFrame)
+            if direction == .leftToRight {
+                padding.leading = paneFrame.minX - hostSafeFrame.minX + column.leading
+                padding.trailing = hostSafeFrame.maxX - paneFrame.maxX + column.trailing
+            } else {
+                padding.leading = hostSafeFrame.maxX - paneFrame.maxX + column.leading
+                padding.trailing = paneFrame.minX - hostSafeFrame.minX + column.trailing
+            }
+            availableWidth = max(
+                0,
+                paneFrame.width - column.leading - column.trailing
+            )
+        } else if let hinge = BottomSearchFieldPlacement.pageHinge(for: layout),
+                  let window = host.window {
+            let safeWindowFrame = host.convert(hostSafeFrame, to: window)
+            let container = column.container(
+                safeWindowFrame,
+                layoutDirection: direction
+            )
+            padding = column.safeAreaPadding(
+                from: BottomSearchFieldPlacement.horizontalPadding(
+                    container: container,
+                    hinge: hinge,
+                    layoutDirection: direction
+                )
+            )
+            availableWidth = max(
+                0,
+                hostSafeFrame.width - padding.leading - padding.trailing
+            )
         }
-        if floatingTrailing?.constant != -column.trailing {
-            floatingTrailing?.constant = -column.trailing
+
+        floatingTools.availableRowWidth = availableWidth
+        if floatingLeading?.constant != padding.leading {
+            floatingLeading?.constant = padding.leading
         }
+        if floatingTrailing?.constant != -padding.trailing {
+            floatingTrailing?.constant = -padding.trailing
+        }
+
+        if edge == .top {
+            let stack = stacks[selected]
+            let nav = frontPage?.navigationController
+                ?? (stack?.isDetailOpen == true ? stack?.trailing : stack?.leading)
+            let navBarMaxY: CGFloat
+            if let nav, nav.isViewLoaded, nav.navigationBar.superview != nil {
+                navBarMaxY = nav.navigationBar.convert(nav.navigationBar.bounds, to: host).maxY
+            } else {
+                navBarMaxY = host.safeAreaInsets.top
+            }
+            if floatingTop?.constant != navBarMaxY {
+                floatingTop?.constant = navBarMaxY
+            }
+            return
+        }
+
         if layout.sectionChrome.isVerticalBar {
             let centre = BottomSearchFieldPlacement.railSearchButtonCenter(
                 windowBottom: view.bounds.maxY
@@ -288,14 +425,57 @@ extension UKRootViewController {
             if floatingBottom?.constant != constant { floatingBottom?.constant = constant }
             return
         }
-        let barFrame = tabs.tabBar.frame
-        let bar = barFrame.width > barFrame.height ? max(barFrame.height, 0) : 0
-        let inset = tabs.selectedViewController?.view.safeAreaInsets.bottom ?? 0
-        expandedBarInset = max(expandedBarInset, inset - (stacks[selected]?.additionalSafeAreaInsets.bottom ?? 0))
-        let height = max(bar, expandedBarInset)
-        let y = view.bounds.maxY - max(height, view.safeAreaInsets.bottom)
+        let y: CGFloat
+        if !tabsHidden {
+            let barFrame = tabs.tabBar.frame
+            let bar = barFrame.width > barFrame.height ? max(barFrame.height, 0) : 0
+            let inset = tabs.selectedViewController?.view.safeAreaInsets.bottom ?? 0
+            expandedBarInset = max(
+                expandedBarInset,
+                inset - (stacks[selected]?.additionalSafeAreaInsets.bottom ?? 0)
+            )
+            let height = max(bar, expandedBarInset)
+            y = view.bounds.maxY - max(height, view.safeAreaInsets.bottom)
+        } else {
+            y = view.bounds.maxY - view.safeAreaInsets.bottom
+        }
         let constant = view.convert(CGPoint(x: view.bounds.midX, y: y), to: host).y - host.bounds.maxY
         if floatingBottom?.constant != constant { floatingBottom?.constant = constant }
+    }
+
+    /// Applies the reusable top-row reserve without moving the navigation bar.
+    ///
+    /// - Parameters:
+    ///   - reserve: Extra safe-area space required by the row.
+    ///   - page: The front page that should reserve the space.
+    private func applyTopReserve(_ reserve: CGFloat, to page: UIViewController?) {
+        if topReservedPage !== page {
+            topReservedPage?.additionalSafeAreaInsets.top = 0
+            topReservedPage = nil
+        }
+        guard let page else { return }
+        if abs(page.additionalSafeAreaInsets.top - reserve) > 0.5 {
+            let scroller = page.contentScrollView(for: .top)
+                ?? page.contentScrollView(for: .bottom)
+            let wasAtTop = scroller.map {
+                abs($0.contentOffset.y + $0.adjustedContentInset.top) <= 1.5
+            } ?? false
+            page.additionalSafeAreaInsets.top = reserve
+            if wasAtTop, let scroller {
+                if page.isViewLoaded, page.view.window != nil {
+                    page.view.layoutIfNeeded()
+                }
+                scroller.contentOffset.y = -scroller.adjustedContentInset.top
+            }
+        }
+        topReservedPage = reserve > 0 ? page : nil
+    }
+
+    /// Updates only the vertical reserve on a shell stack or pane.
+    private func setBottomReserve(_ reserve: CGFloat, on controller: UIViewController?) {
+        guard let controller else { return }
+        guard controller.additionalSafeAreaInsets.bottom != reserve else { return }
+        controller.additionalSafeAreaInsets.bottom = reserve
     }
 
     /// The drawer button, page tools and account group on a section root.

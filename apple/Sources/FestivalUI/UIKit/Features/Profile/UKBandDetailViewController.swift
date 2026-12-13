@@ -140,7 +140,14 @@ final class UKBandDetailViewController: UKProfileScrollViewController, UKPageMen
 
     override var ukPageTools: [UKPageTool] {
         var tools = super.ukPageTools
-        if showsRankBy, let rankByItem { tools.append(UKPageTool(order: PageToolOrder.primary, item: rankByItem)) }
+        if showsRankBy, let rankByItem {
+            tools.append(UKPageTool(
+                order: PageToolOrder.primary,
+                item: rankByItem,
+                verticalBarPlacement: .bottomRail,
+                showsTitleInBottomRow: true
+            ))
+        }
         return tools
     }
 

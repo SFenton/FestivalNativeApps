@@ -195,7 +195,22 @@ class UKPlayerProfileViewController: UKProfileScrollViewController, UKPageMenuPr
 
     override var usesShellBarItems: Bool { statistics || (ukRoute != nil && ukShell != nil) }
 
-    override var ukPinnedBarItems: [UIBarButtonItem] { identityBarItem.map { [$0] } ?? [] }
+    override var ukPageTools: [UKPageTool] {
+        var tools = super.ukPageTools
+        if usesShellBarItems, let identityBarItem {
+            tools.append(UKPageTool(
+                order: PageToolOrder.primary,
+                item: identityBarItem,
+                verticalBarPlacement: .bottomRail,
+                showsTitleInBottomRow: true
+            ))
+        }
+        return tools
+    }
+
+    override var ukPinnedBarItems: [UIBarButtonItem] {
+        usesShellBarItems ? [] : identityBarItem.map { [$0] } ?? []
+    }
 
     func populatePageMenu(_ state: inout PageToolMenuState) {
         guard !statistics, !isSelected else { return }
@@ -649,8 +664,14 @@ class UKPlayerProfileViewController: UKProfileScrollViewController, UKPageMenuPr
         alert.addAction(UIAlertAction(title: confirm, style: .destructive) { _ in onConfirm() })
         alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
         if let popover = alert.popoverPresentationController {
-            let edge: UKSheet.ConfirmationEdge = layout.sectionChrome.isVerticalBar ? .top : .bottom
-            if !anchorsToPhonePage || !UKSheet.anchorPhoneConfirmation(popover, to: view, layout: layout, edge: edge) {
+            let edge: UKSheet.ConfirmationEdge = .bottom
+            if usesShellBarItems || layout.sectionChrome.isVerticalBar {
+                if !UKSheet.anchorPhoneConfirmation(popover, to: view, layout: layout, edge: edge) {
+                    popover.sourceView = view
+                    popover.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.midY, width: 0, height: 0)
+                    popover.permittedArrowDirections = []
+                }
+            } else if !anchorsToPhonePage || !UKSheet.anchorPhoneConfirmation(popover, to: view, layout: layout, edge: edge) {
                 if let item = identityBarItem {
                     popover.sourceItem = item
                 } else {
@@ -665,9 +686,9 @@ class UKPlayerProfileViewController: UKProfileScrollViewController, UKPageMenuPr
 
     // MARK: Bar
 
-    /// Select / Switch as a prominent header button (Deselect lives in the drawer), disabled
-    /// while the read is in flight or paused so the bar never re-lays out; in the iPhone Duo
-    /// vertical bar it is a rail item with its symbol.
+    /// Select / Switch as a prominent page tool (Deselect lives in the drawer), disabled
+    /// while the read is in flight or paused; shell-hosted pages use the reusable row with
+    /// its symbol and short title.
     private func updateBar() {
         identityBarItem = makeIdentityItem()
         pageToolsChanged()
@@ -686,16 +707,20 @@ class UKPlayerProfileViewController: UKProfileScrollViewController, UKPageMenuPr
         } else {
             return nil
         }
-        if layout.sectionChrome.isVerticalBar {
-            guard enabled else { return nil }
-            let item = UIBarButtonItem(image: UIImage(systemName: action.systemImage), primaryAction: UIAction(title: action.title) { [weak self] _ in
+        if usesShellBarItems {
+            if layout.sectionChrome.isVerticalBar {
+                guard enabled else { return nil }
+            }
+            let item = UIBarButtonItem(title: action.shortTitle, image: UIImage(systemName: action.systemImage), primaryAction: UIAction(title: action.shortTitle) { [weak self] _ in
                 self?.perform(action)
             })
             item.accessibilityLabel = action.title
-            item.accessibilityIdentifier = action.railAccessibilityIdentifier
+            item.accessibilityIdentifier = layout.sectionChrome.isVerticalBar
+                ? action.railAccessibilityIdentifier
+                : enabled ? action.accessibilityIdentifier : action.accessibilityIdentifier + ".pending"
+            item.isEnabled = enabled
             item.tintColor = action.isDestructive ? BrandUIColors.statusRed : UKAccentText.prominentFill
             if #available(iOS 26.0, *) { item.style = .prominent }
-            UKRootChrome.applyRailPriority(.primaryPageAction, to: item, chrome: layout.sectionChrome)
             return item
         }
         let item = UIBarButtonItem(title: action.shortTitle, image: nil, primaryAction: UIAction(title: action.shortTitle) { [weak self] _ in

@@ -140,27 +140,34 @@ final class UKSongsSectionHeaderView: UICollectionReusableView {
 
 // MARK: - Filter row actions
 
-/// Sort and Filter beside the Songs Filter field; Duo book pose can move them to
-/// the trailing pane.
+/// Sort, Filter and optional Quick Links beside the Songs Filter field; Duo book pose can
+/// move them to the trailing pane.
 final class UKSongsFilterActions: UIView {
     /// Minimum width left for the editable part of a labelled field.
     static let minimumFieldWidth: CGFloat = 160
     private static let spacing = BottomSearchFieldPlacement.actionGap
     private static let horizontalGlyphOpticalScale: CGFloat = 1.6
     private(set) var controlHeight: CGFloat = PageToolMetrics.minimumTarget
-    /// Minimum pane budget for two icon buttons and their gap.
-    static func minimumBookWidth(controlHeight: CGFloat) -> CGFloat {
-        PageToolMetrics.iconRowWidth(count: 2, height: controlHeight)
+    /// Minimum pane budget for icon buttons and their gaps.
+    ///
+    /// - Parameters:
+    ///   - controlHeight: The shared height of every action.
+    ///   - buttonCount: The number of available actions.
+    static func minimumBookWidth(controlHeight: CGFloat, buttonCount: Int = 2) -> CGFloat {
+        PageToolMetrics.iconRowWidth(count: max(1, buttonCount), height: controlHeight)
     }
 
     var onSort: (() -> Void)?
     var onFilter: (() -> Void)?
+    var onQuickLinks: (() -> Void)?
 
     private let stack = UIStackView()
     private let sort = UIButton(type: .system)
     private let filter = UIButton(type: .system)
+    private let quickLinks = UIButton(type: .system)
     private let sortGlyph = UIImageView(image: UIImage(systemName: PageToolSymbols.sort))
     private let filterGlyph = UIImageView(image: UIImage(systemName: PageToolSymbols.filter))
+    private let quickLinksGlyph = UIImageView(image: UIImage(systemName: "list.bullet.indent"))
     private weak var field: UITextField?
     private weak var overlayHost: UIView?
     private var splitPresentation = false
@@ -168,11 +175,12 @@ final class UKSongsFilterActions: UIView {
     private var filterActive = false
     private var labelledSortWidth: CGFloat?
     private var labelledFilterWidth: CGFloat?
+    private var labelledQuickLinksWidth: CGFloat?
     private var appearanceObserver: UKAccessibilityObserver?
     private var overlayConstraints: [NSLayoutConstraint] = []
     private var overlayEdge: NSLayoutConstraint?
     private var contentColumn: ContentColumnInsets = .standard
-    private lazy var iconWidths = [sort, filter].map { button in
+    private lazy var iconWidths = [sort, filter, quickLinks].map { button in
         let exact = button.widthAnchor.constraint(equalTo: button.heightAnchor)
         let minimum = button.widthAnchor.constraint(greaterThanOrEqualTo: button.heightAnchor)
         minimum.priority = UILayoutPriority(999)
@@ -192,7 +200,11 @@ final class UKSongsFilterActions: UIView {
         setContentCompressionResistancePriority(.required, for: .horizontal)
         sort.addAction(UIAction { [weak self] _ in self?.onSort?() }, for: .touchUpInside)
         filter.addAction(UIAction { [weak self] _ in self?.onFilter?() }, for: .touchUpInside)
-        for button in [sort, filter] {
+        quickLinks.addAction(
+            UIAction { [weak self] _ in self?.onQuickLinks?() },
+            for: .touchUpInside
+        )
+        for button in [sort, filter, quickLinks] {
             var configuration = UIButton.Configuration.plain()
             button.configuration = configuration
             let glyph = glyph(for: button)
@@ -215,6 +227,10 @@ final class UKSongsFilterActions: UIView {
         sort.accessibilityLabel = "Sort"
         filter.accessibilityIdentifier = "fst.songs.filter"
         filter.accessibilityLabel = "Filter Songs"
+        quickLinks.accessibilityIdentifier = "fst.quick-links.open"
+        quickLinks.accessibilityLabel = "Quick Links"
+        quickLinks.accessibilityHint = "Jumps to a section of this page"
+        quickLinks.isHidden = true
         refreshSymbolSizes()
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) {
             (actions: UKSongsFilterActions, _) in actions.refreshSymbolSizes()
@@ -299,6 +315,7 @@ final class UKSongsFilterActions: UIView {
         controlHeight = value
         labelledSortWidth = nil
         labelledFilterWidth = nil
+        labelledQuickLinksWidth = nil
         invalidateIntrinsicContentSize()
         setNeedsLayout()
     }
@@ -306,23 +323,38 @@ final class UKSongsFilterActions: UIView {
     /// Updates names, values, active tint and whether visible text accompanies each icon.
     func update(
         showLabels: Bool, canFilter: Bool, sortValue: String, filterValue: String,
-        sortActive: Bool, filterActive: Bool
+        sortActive: Bool, filterActive: Bool, hasQuickLinks: Bool = false,
+        quickLinksValue: String = "", quickLinksMenu: UIMenu? = nil
     ) {
         let sortTitle = showLabels ? "Sort" : nil
         let filterTitle = showLabels ? "Filter" : nil
+        let quickLinksTitle = showLabels ? "Quick Links" : nil
         let sortChanged = self.sortActive != sortActive || sort.configuration?.title != sortTitle
         let filterChanged = self.filterActive != filterActive || filter.configuration?.title != filterTitle
-        let visibilityChanged = filter.isHidden == canFilter
+        let quickLinksChanged = quickLinks.configuration?.title != quickLinksTitle
+        let visibilityChanged = filter.isHidden == canFilter || quickLinks.isHidden == hasQuickLinks
+        let menuChanged = quickLinks.menu !== quickLinksMenu
+            || quickLinks.showsMenuAsPrimaryAction != (quickLinksMenu != nil)
         if self.sortActive != sortActive { labelledSortWidth = nil }
         if self.filterActive != filterActive { labelledFilterWidth = nil }
         self.sortActive = sortActive
         self.filterActive = filterActive
         if sortChanged { apply(sort, title: sortTitle, active: sortActive) }
         if filterChanged { apply(filter, title: filterTitle, active: filterActive) }
+        if quickLinksChanged { apply(quickLinks, title: quickLinksTitle, active: false) }
         if sort.accessibilityValue != sortValue { sort.accessibilityValue = sortValue }
         if filter.accessibilityValue != filterValue { filter.accessibilityValue = filterValue }
+        if quickLinks.accessibilityValue != quickLinksValue {
+            quickLinks.accessibilityValue = quickLinksValue
+        }
+        quickLinks.menu = quickLinksMenu
+        quickLinks.showsMenuAsPrimaryAction = quickLinksMenu != nil
+        quickLinks.preferredMenuElementOrder = .fixed
         if visibilityChanged { filter.isHidden = !canFilter }
-        guard sortChanged || filterChanged || visibilityChanged else { return }
+        quickLinks.isHidden = !hasQuickLinks
+        guard sortChanged || filterChanged || quickLinksChanged || visibilityChanged || menuChanged else {
+            return
+        }
         invalidateIntrinsicContentSize()
         stack.setNeedsLayout()
         setNeedsLayout()
@@ -331,13 +363,22 @@ final class UKSongsFilterActions: UIView {
     }
 
     /// Measures labelled actions without installing them or changing the active layout.
-    func labelledWidth(canFilter: Bool) -> CGFloat {
+    func labelledWidth(canFilter: Bool, hasQuickLinks: Bool = false) -> CGFloat {
         let sortWidth = labelledSortWidth ?? measureLabel("Sort", for: sort)
         labelledSortWidth = sortWidth
-        guard canFilter else { return sortWidth }
-        let filterWidth = labelledFilterWidth ?? measureLabel("Filter", for: filter)
-        labelledFilterWidth = filterWidth
-        return sortWidth + Self.spacing + filterWidth
+        var width = sortWidth
+        if canFilter {
+            let filterWidth = labelledFilterWidth ?? measureLabel("Filter", for: filter)
+            labelledFilterWidth = filterWidth
+            width += Self.spacing + filterWidth
+        }
+        if hasQuickLinks {
+            let quickLinksWidth = labelledQuickLinksWidth
+                ?? measureLabel("Quick Links", for: quickLinks)
+            labelledQuickLinksWidth = quickLinksWidth
+            width += Self.spacing + quickLinksWidth
+        }
+        return width
     }
 
     private func measureLabel(_ title: String, for button: UIButton) -> CGFloat {
@@ -360,16 +401,21 @@ final class UKSongsFilterActions: UIView {
         maintainPresentation()
     }
 
-    /// The controls in the drawn and spoken order, with unavailable Filter omitted.
+    /// The controls in the drawn and spoken order, with unavailable actions omitted.
     var orderedAccessibilityElements: [UIView] {
-        filter.isHidden ? [sort] : [sort, filter]
+        var elements = [sort]
+        if !filter.isHidden { elements.append(filter) }
+        if !quickLinks.isHidden { elements.append(quickLinks) }
+        return elements
     }
 
     private func refreshAppearance() {
         labelledSortWidth = nil
         labelledFilterWidth = nil
+        labelledQuickLinksWidth = nil
         apply(sort, title: sort.configuration?.title, active: sortActive)
         apply(filter, title: filter.configuration?.title, active: filterActive)
+        apply(quickLinks, title: quickLinks.configuration?.title, active: false)
         invalidateIntrinsicContentSize()
     }
 
@@ -390,7 +436,7 @@ final class UKSongsFilterActions: UIView {
     }
 
     private func setIconOnly(_ iconOnly: Bool, for button: UIButton) {
-        let index = button === sort ? 0 : 1
+        let index = button === sort ? 0 : (button === filter ? 1 : 2)
         iconWidths[index].exact.isActive = iconOnly
     }
 
@@ -402,12 +448,14 @@ final class UKSongsFilterActions: UIView {
     private func refreshSymbolSizes() {
         labelledSortWidth = nil
         labelledFilterWidth = nil
+        labelledQuickLinksWidth = nil
         let symbolConfiguration = UKPageToolAppearance.searchGlyphConfiguration(
             for: traitCollection
         )
         for (button, symbol) in [
             (sort, PageToolSymbols.sort),
             (filter, PageToolSymbols.filter),
+            (quickLinks, "list.bullet.indent"),
         ] {
             guard var configuration = button.configuration else { continue }
             let image = UIImage(systemName: symbol)
@@ -441,7 +489,9 @@ final class UKSongsFilterActions: UIView {
     }
 
     private func glyph(for button: UIButton) -> UIImageView {
-        button === sort ? sortGlyph : filterGlyph
+        if button === sort { return sortGlyph }
+        if button === filter { return filterGlyph }
+        return quickLinksGlyph
     }
 
     private func symbolImage(for button: UIButton) -> UIImage? {
