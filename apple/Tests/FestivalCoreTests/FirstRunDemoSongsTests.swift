@@ -167,7 +167,7 @@ struct FirstRunDemoSongsTests {
         let set = try #require(
             FirstRunDemoSongs.leavingTomorrowSamples(from: catalog, offers: offers, capacity: 4)
         )
-        #expect(set.samples.map(\.song.songId) == ["leaving", "plain", "regular"])
+        #expect(set.samples.map(\.song.songId) == ["leaving", "regular", "plain"])
         #expect(set.samples.map(\.phase) == [
             .highlighted(.leavingTomorrow), .highlighted(.leavingTomorrow), .plain,
         ])
@@ -197,14 +197,14 @@ struct FirstRunDemoSongsTests {
         #expect(!set.isSimulated)
     }
 
-    @Test("Songs Leaving fills simulated red slots from non-Shop songs before Shop members")
+    @Test("Songs Leaving fills simulated red slots from real Shop members before non-members")
     func leavingNonShopRedPreference() throws {
         let catalog = try ["regular", "plain"].map { try song($0) }
         let offers = ["regular": try offer("regular")]
         let set = try #require(FirstRunDemoSongs.leavingTomorrowSamples(
             from: catalog, offers: offers, capacity: 2, usesWebCycle: false
         ))
-        #expect(set.samples.map(\.song.songId) == ["plain", "regular"])
+        #expect(set.samples.map(\.song.songId) == ["regular", "plain"])
         #expect(set.samples.map(\.phase) == [
             .highlighted(.leavingTomorrow), .plain,
         ])
@@ -218,11 +218,87 @@ struct FirstRunDemoSongsTests {
         let set = try #require(FirstRunDemoSongs.leavingTomorrowSamples(
             from: catalog, offers: offers, capacity: 3, usesWebCycle: true
         ))
-        #expect(set.samples.map(\.song.songId) == ["plain", "regular"])
+        #expect(set.samples.map(\.song.songId) == ["regular", "plain"])
         #expect(set.samples.map(\.phase) == [
-            .highlighted(.leavingTomorrow), .inShop,
+            .highlighted(.leavingTomorrow), .plain,
         ])
         #expect(set.isSimulated)
+    }
+
+    @Test("Songs Leaving resolves phases once for the measured truthful prefix")
+    func songsLeavingPhases() throws {
+        let regular = try (0..<10).map { try song("regular-\($0)") }
+        let plain = try (0..<10).map { try song("plain-\($0)") }
+        let offers = try regular.reduce(into: [String: ShopSong]()) {
+            $0[$1.songId] = try offer($1.songId)
+        }
+        let songs = FirstRunDemoSongs.songsLeavingPool(
+            from: regular + plain, offers: offers
+        )
+        let resolved = FirstRunDemoSongs.songsLeavingPhases(
+            for: songs, offers: offers, fittedCount: 4
+        )
+        #expect(resolved.phases == [
+            .highlighted(.leavingTomorrow),
+            .highlighted(.leavingTomorrow),
+            .plain,
+            .plain,
+        ])
+        #expect(resolved.isSimulated)
+        #expect(songs.prefix(4).allSatisfy {
+            offers[$0.songId] != nil
+        })
+    }
+
+    @Test("Songs Leaving degrades exhausted Shop slots without tinting non-members")
+    func songsLeavingShopExhaustion() throws {
+        let catalog = try [song("regular")]
+            + (0..<5).map { try song("plain-\($0)") }
+        let offers = ["regular": try offer("regular")]
+        let songs = FirstRunDemoSongs.songsLeavingPool(
+            from: catalog, offers: offers
+        )
+        let resolved = FirstRunDemoSongs.songsLeavingPhases(
+            for: songs, offers: offers, fittedCount: 4
+        )
+        #expect(resolved.phases == [
+            .highlighted(.leavingTomorrow), .plain, .plain, .plain,
+        ])
+        #expect(resolved.phases.dropFirst().allSatisfy { $0 == .plain })
+    }
+
+    @Test("Surplus leaving songs follow regular members in contrast slots")
+    func songsLeavingSurplusContrastSlots() throws {
+        let leaving = try (0..<4).map { try song("leaving-\($0)") }
+        let regular = try (0..<4).map { try song("regular-\($0)") }
+        var offers = [String: ShopSong]()
+        for song in leaving {
+            offers[song.songId] = try offer(song.songId, leaving: true)
+        }
+        for song in regular {
+            offers[song.songId] = try offer(song.songId)
+        }
+        let pool = FirstRunDemoSongs.songsLeavingPool(
+            from: leaving + regular, offers: offers
+        )
+        #expect(pool[0].songId == "leaving-0")
+        #expect(Set(pool[2...3].map(\.songId)).isSubset(of: Set(regular.map(\.songId))))
+        let resolved = FirstRunDemoSongs.songsLeavingPhases(
+            for: pool, offers: offers, fittedCount: 4
+        )
+        #expect(resolved.phases.suffix(2) == [.plain, .plain])
+    }
+
+    @Test("New case-zero Shop exhaustion never gold-tints a non-member")
+    func newNonMemberFallbackIsPlain() throws {
+        let catalog = try [song("plain")]
+        let offers = ["elsewhere": try offer("elsewhere")]
+        let set = try #require(FirstRunDemoSongs.newInShopSamples(
+            from: catalog, offers: offers, capacity: 3
+        ))
+        #expect(set.samples.first?.song.songId == "plain")
+        #expect(set.samples.first?.phase == .plain)
+        #expect(!set.isSimulated)
     }
 
     // MARK: Placeholders

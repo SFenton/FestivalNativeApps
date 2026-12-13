@@ -205,8 +205,8 @@ public enum FirstRunDemoSongs {
 
     /// Builds gold/green/plain rows for the New in Item Shop lesson.
     ///
-    /// A gold slot becomes a plain named row when no eligible new song remains; it never
-    /// borrows a regular Shop member's green tone.
+    /// A gold slot may use a regular Shop member as an explicitly simulated example; only
+    /// a non-Shop fallback becomes a plain named row.
     ///
     /// - Parameters:
     ///   - catalog: Session-published, art-bearing catalogue projection.
@@ -237,10 +237,11 @@ public enum FirstRunDemoSongs {
             case 0:
                 if let song = takeUnused(from: &newSongs, used: &used) {
                     sample = ShopSample(song: song, phase: .highlighted(.new))
-                } else if let song = takeUnused(from: &regular, used: &used)
-                    ?? takeUnused(from: &others, used: &used) {
+                } else if let song = takeUnused(from: &regular, used: &used) {
                     simulated = true
                     sample = ShopSample(song: song, phase: .highlighted(.new))
+                } else if let song = takeUnused(from: &others, used: &used) {
+                    sample = ShopSample(song: song, phase: .plain)
                 } else {
                     sample = nil
                 }
@@ -297,46 +298,101 @@ public enum FirstRunDemoSongs {
         var simulated = false
         var samples: [ShopSample] = []
         for index in 0..<max(0, capacity) {
-            let song: Song?
-            let phase: FirstRunShopRowPhase
             let wantsRed = usesWebCycle ? index.isMultiple(of: 3) : index < redCount
             let wantsGreen = usesWebCycle && index % 3 == 1
-            if wantsRed, let red = takeUnused(from: &leaving, used: &used) {
-                song = red
-                phase = .highlighted(.leavingTomorrow)
-            } else if wantsRed {
-                let fallback: Song?
-                if usesWebCycle {
-                    fallback = takeUnused(from: &others, used: &used)
-                        ?? takeUnused(from: &regular, used: &used)
+            let sample: ShopSample?
+            if wantsRed {
+                if let song = takeUnused(from: &leaving, used: &used) {
+                    sample = ShopSample(song: song, phase: .highlighted(.leavingTomorrow))
+                } else if let song = takeUnused(from: &regular, used: &used) {
+                    simulated = true
+                    sample = ShopSample(song: song, phase: .highlighted(.leavingTomorrow))
+                } else if let song = takeUnused(from: &others, used: &used) {
+                    sample = ShopSample(song: song, phase: .plain)
                 } else {
-                    fallback = takeUnused(from: &others, used: &used)
-                        ?? takeUnused(from: &regular, used: &used)
+                    sample = nil
                 }
-                song = fallback
-                if song != nil { simulated = true }
-                phase = .highlighted(.leavingTomorrow)
-            } else if wantsGreen, let member = takeUnused(from: &regular, used: &used) {
-                song = member
-                phase = .inShop
-            } else if let plain = (
-                usesWebCycle
-                    ? takeUnused(from: &others, used: &used)
-                        ?? takeUnused(from: &regular, used: &used)
-                    : takeUnused(from: &regular, used: &used)
-                        ?? takeUnused(from: &others, used: &used)
+            } else if wantsGreen {
+                if let song = takeUnused(from: &regular, used: &used) {
+                    sample = ShopSample(song: song, phase: .inShop)
+                } else if let song = takeUnused(from: &others, used: &used) {
+                    sample = ShopSample(song: song, phase: .plain)
+                } else if let song = takeUnused(from: &leaving, used: &used) {
+                    sample = ShopSample(song: song, phase: .plain)
+                } else {
+                    sample = nil
+                }
+            } else if let song = (
+                takeUnused(from: &regular, used: &used)
+                    ?? takeUnused(from: &others, used: &used)
+                    ?? takeUnused(from: &leaving, used: &used)
             ) {
-                song = plain
-                phase = .plain
+                sample = ShopSample(song: song, phase: .plain)
             } else {
-                song = nil
-                phase = .plain
+                sample = nil
             }
-            guard let song else { continue }
-            samples.append(ShopSample(song: song, phase: phase))
+            guard let sample else { continue }
+            samples.append(sample)
             if samples.count == capacity { break }
         }
         return samples.isEmpty ? nil : ShopSampleSet(samples: samples, isSimulated: simulated)
+    }
+
+    /// Publishes the Songs guide's fixed Leaving Tomorrow row order.
+    ///
+    /// One genuine leaving song starts the pool, regular Shop members fill the following
+    /// contrast slots, and surplus leaving songs follow them. The result is independent of
+    /// the fitted row count, so row identities cannot oscillate as the guide measures.
+    ///
+    /// - Parameters:
+    ///   - catalog: Session-published, art-bearing catalogue projection.
+    ///   - offers: The matching loaded Shop rows keyed by song ID.
+    ///   - capacity: Maximum number of songs to retain.
+    /// - Returns: Distinct eligible songs in the guide's stable order.
+    public static func songsLeavingPool(
+        from catalog: [Song], offers: [String: ShopSong], capacity: Int = rotationPoolSize
+    ) -> [Song] {
+        guard capacity > 0, !offers.isEmpty else { return [] }
+        let eligible = eligibleSongs(from: catalog)
+        var leaving = eligible.filter { offers[$0.songId]?.leavingTomorrow == true }
+        let regular = eligible.filter {
+            guard let offer = offers[$0.songId] else { return false }
+            return !offer.leavingTomorrow
+        }
+        let others = eligible.filter { offers[$0.songId] == nil }
+        var ordered: [Song] = []
+        if !leaving.isEmpty { ordered.append(leaving.removeFirst()) }
+        ordered.append(contentsOf: regular)
+        ordered.append(contentsOf: others)
+        ordered.append(contentsOf: leaving)
+        return Array(ordered.prefix(capacity))
+    }
+
+    /// Resolves truthful Songs guide phases after the fixed pool's row fit is measured.
+    ///
+    /// Real Shop members occupy every highlighted slot. A regular member may illustrate
+    /// Leaving Tomorrow, while an exhausted Shop pool remains plain. Contrast rows never
+    /// acquire a pulse or synthetic Shop membership.
+    ///
+    /// - Parameters:
+    ///   - songs: Stable songs from ``songsLeavingPool(from:offers:capacity:)``.
+    ///   - offers: The matching loaded Shop rows keyed by song ID.
+    ///   - fittedCount: Number of rows that fit in the measured stage.
+    /// - Returns: One phase per fitted row and whether a Shop member illustrates the tone.
+    public static func songsLeavingPhases(
+        for songs: [Song], offers: [String: ShopSong], fittedCount: Int
+    ) -> (phases: [FirstRunShopRowPhase], isSimulated: Bool) {
+        let count = min(max(0, fittedCount), songs.count)
+        let redCount = count == 0 ? 0 : max(1, (count + 1) / 2)
+        var isSimulated = false
+        let phases = (0..<count).map { index -> FirstRunShopRowPhase in
+            guard index < redCount, let offer = offers[songs[index].songId] else {
+                return .plain
+            }
+            if !offer.leavingTomorrow { isSimulated = true }
+            return .highlighted(.leavingTomorrow)
+        }
+        return (phases, isSimulated)
     }
 
     /// Neutral stand-ins shown while the catalogue loads or is unavailable.

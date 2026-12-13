@@ -13,8 +13,10 @@ final class UKFirstRunSongChartPreview: UIView, UKFirstRunDemoHosting {
     private let card = UKGroupSectionView(rows: .flush(separatorInset: 14))
     private let adjustableElement = UKFirstRunBarSelectAccessibilityView()
     private var chart: UKScoreHistoryChartView?
+    private var selector: UKInstrumentSelectorView?
     private var stage = FirstRunStage(size: .zero, isSplit: false, reduceMotion: false)
     private var visibleEntries: [ScoreHistoryEntry] = []
+    private var selectedInstrument: Instrument = .lead
     private var selectedID: String?
     private var visibleCount = 0
     private var active = false
@@ -27,6 +29,7 @@ final class UKFirstRunSongChartPreview: UIView, UKFirstRunDemoHosting {
     private var playbackRunStarted: ContinuousClock.Instant?
     private var swapAnimator: UIViewPropertyAnimator?
     private var observer: UKAccessibilityObserver?
+    nonisolated(unsafe) private var settingsObserver: NSObjectProtocol?
     nonisolated(unsafe) private var sceneObservers: [NSObjectProtocol] = []
 
     /// Creates the chart or bar-selection lesson.
@@ -43,9 +46,9 @@ final class UKFirstRunSongChartPreview: UIView, UKFirstRunDemoHosting {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = true
         clipsToBounds = true
-        isUserInteractionEnabled = showsSelection
+        isUserInteractionEnabled = true
         isAccessibilityElement = false
-        accessibilityElementsHidden = !showsSelection
+        accessibilityElementsHidden = false
         if showsSelection {
             adjustableElement.accessibilityLabel = "Score history"
             adjustableElement.accessibilityTraits = .adjustable
@@ -60,6 +63,13 @@ final class UKFirstRunSongChartPreview: UIView, UKFirstRunDemoHosting {
         card.translatesAutoresizingMaskIntoConstraints = true
         addSubview(card)
         observer = UKAccessibilityObserver { [weak self] in self?.refreshPlayback() }
+        settingsObserver = NotificationCenter.default.addObserver(
+            forName: UKSettings.didChange, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.refreshVisibleInstruments()
+            }
+        }
         let center = NotificationCenter.default
         sceneObservers = [UIScene.didActivateNotification, UIScene.willDeactivateNotification].map { name in
             center.addObserver(forName: name, object: nil, queue: .main) { [weak self] notification in
@@ -78,9 +88,14 @@ final class UKFirstRunSongChartPreview: UIView, UKFirstRunDemoHosting {
 
     deinit {
         playbackTask?.cancel()
+        settingsObserver.map(NotificationCenter.default.removeObserver)
         sceneObservers.forEach(NotificationCenter.default.removeObserver)
     }
 
+    /// Publishes shared chart metrics plus interactive accessibility for the guide host.
+    ///
+    /// - Parameter traits: Typography traits used to measure the chart.
+    /// - Returns: Minimum dimensions and the guide's interactive policy.
     static func firstRunDemoMetrics(for traits: UITraitCollection) -> FirstRunDemoMetrics {
         let layout = UKScoreHistoryChartView.demoLayout(
             rows: FirstRunDemoPool.chartHistory(now: Date()),
@@ -88,32 +103,45 @@ final class UKFirstRunSongChartPreview: UIView, UKFirstRunDemoHosting {
         )
         return FirstRunDemoMetrics(
             minimumHeight: ceil(layout.minimumHeight),
-            minimumWidth: 220, preferredHeight: 300, fit: .reflow
+            minimumWidth: 220, preferredHeight: 300, fit: .reflow, interactive: true
         )
     }
 
     var firstRunDemoMetrics: FirstRunDemoMetrics {
         let width: CGFloat = showsSelection ? 360 : 220
         let layout = UKScoreHistoryChartView.demoLayout(
-            rows: FirstRunDemoPool.chartHistory(now: presentationDate),
+            rows: FirstRunDemoPool.chartHistory(
+                for: selectedInstrument, now: presentationDate
+            ),
             size: CGSize(width: width, height: 0), traits: traitCollection,
             includesDetail: showsSelection
         )
+        let selectorChrome: CGFloat = showsSelection ? 0 : 44 + 8
         return FirstRunDemoMetrics(
-            minimumHeight: ceil(layout.minimumHeight),
+            minimumHeight: ceil(layout.minimumHeight + selectorChrome),
             minimumWidth: width, preferredHeight: 300, fit: .reflow,
-            interactive: showsSelection
+            interactive: true
         )
     }
 
+    /// Measures the complete chart and, for the instrument lesson, its selector row.
+    ///
+    /// - Parameter width: Available guide-body width.
+    /// - Returns: Complete body height, or nil for an invalid width.
     func firstRunDemoBodyHeight(width: CGFloat) -> CGFloat? {
         guard width > 0 else { return nil }
         let layout = UKScoreHistoryChartView.demoLayout(
-            rows: FirstRunDemoPool.chartHistory(now: presentationDate),
+            rows: FirstRunDemoPool.chartHistory(
+                for: selectedInstrument, now: presentationDate
+            ),
             size: CGSize(width: width, height: 0), traits: traitCollection,
             includesDetail: showsSelection
         )
-        return ceil(layout.minimumHeight)
+        guard !showsSelection else { return ceil(layout.minimumHeight) }
+        let selectorChrome: CGFloat = traitCollection.preferredContentSizeCategory
+            .isAccessibilityCategory ? 44 + 10
+            : (stage.size.height >= 200 ? 64 + 12 : 44 + 8)
+        return ceil(layout.minimumHeight + selectorChrome)
     }
 
     var firstRunDemoEntranceItems: [(view: UIView, delay: TimeInterval)] {
@@ -128,10 +156,20 @@ final class UKFirstRunSongChartPreview: UIView, UKFirstRunDemoHosting {
 
     func firstRunDemoAvailableSizeDidChange(_ stage: FirstRunStage) {
         self.stage = stage
+        if !showsSelection,
+           !visibleInstruments.contains(selectedInstrument),
+           let first = visibleInstruments.first {
+            selectedInstrument = first
+        }
         card.frame = bounds
-        let all = FirstRunDemoPool.chartHistory(now: presentationDate)
+        let all = FirstRunDemoPool.chartHistory(
+            for: selectedInstrument, now: presentationDate
+        )
+        let chartBudget = max(0, stage.size.height - selectorChrome)
         let layout = UKScoreHistoryChartView.demoLayout(
-            rows: all, size: stage.size, traits: traitCollection,
+            rows: all,
+            size: CGSize(width: stage.size.width, height: chartBudget),
+            traits: traitCollection,
             includesDetail: showsSelection
         )
         let countChanged = layout.visibleCount != visibleCount
@@ -181,7 +219,8 @@ final class UKFirstRunSongChartPreview: UIView, UKFirstRunDemoHosting {
         let graph = UIView()
         graph.clipsToBounds = false
         let chart = UKScoreHistoryChartView(
-            rows: visibleEntries, instrument: .lead, chartWidth: max(0, stage.size.width - 28),
+            rows: visibleEntries, instrument: selectedInstrument,
+            chartWidth: max(0, stage.size.width - 28),
             reservesPager: false, currentSeason: nil,
             configuration: .demo(.init(
                 plotHeight: layout.plotHeight, visibleCount: visibleEntries.count,
@@ -198,12 +237,53 @@ final class UKFirstRunSongChartPreview: UIView, UKFirstRunDemoHosting {
         chart.accessibilityElementsHidden = true
         chart.applyDemoIdentifiers(prefix: "fst.first-run.demo.\(slideID)")
         graph.addSubview(chart)
-        NSLayoutConstraint.activate([
+        var chartConstraints = [
             chart.leadingAnchor.constraint(equalTo: graph.leadingAnchor, constant: 14),
             chart.trailingAnchor.constraint(equalTo: graph.trailingAnchor, constant: -14),
-            chart.topAnchor.constraint(equalTo: graph.topAnchor, constant: 14),
             chart.bottomAnchor.constraint(equalTo: graph.bottomAnchor, constant: -14),
-        ])
+        ]
+        if showsSelection {
+            chartConstraints.append(
+                chart.topAnchor.constraint(equalTo: graph.topAnchor, constant: 14)
+            )
+            selector = nil
+        } else {
+            let sizing = selectorSizing
+            let selector = UKInstrumentSelectorView(
+                instruments: visibleInstruments,
+                selected: selectedInstrument,
+                required: true,
+                look: .graph,
+                buttonSize: sizing.button,
+                iconSize: sizing.icon,
+                identifier: "fst.first-run.demo.songinfo-chart"
+            )
+            selector.onSelect = { [weak self] instrument in
+                guard let instrument else { return }
+                self?.selectInstrument(instrument)
+            }
+            selector.translatesAutoresizingMaskIntoConstraints = false
+            graph.addSubview(selector)
+            NSLayoutConstraint.activate([
+                selector.leadingAnchor.constraint(
+                    equalTo: graph.leadingAnchor, constant: 14
+                ),
+                selector.trailingAnchor.constraint(
+                    equalTo: graph.trailingAnchor, constant: -14
+                ),
+                selector.topAnchor.constraint(
+                    equalTo: graph.topAnchor, constant: 14
+                ),
+                selector.heightAnchor.constraint(equalToConstant: sizing.button),
+            ])
+            chartConstraints.append(
+                chart.topAnchor.constraint(
+                    equalTo: selector.bottomAnchor, constant: sizing.gap
+                )
+            )
+            self.selector = selector
+        }
+        NSLayoutConstraint.activate(chartConstraints)
         card.setRows([graph])
         self.chart = chart
         if let previousSelection,
@@ -216,6 +296,80 @@ final class UKFirstRunSongChartPreview: UIView, UKFirstRunDemoHosting {
         setNeedsLayout()
         layoutIfNeeded()
     }
+
+    /// Current Settings-visible instruments, with the standard four-chart fallback.
+    private var visibleInstruments: [Instrument] {
+        let visible = Instrument.allCases.filter(UKSettings.visibleInstruments().contains)
+        return visible.isEmpty ? [.lead, .bass, .drums, .vocals] : visible
+    }
+
+    /// Selector geometry for the current stage's fit-ladder rung.
+    private var selectorSizing: (button: CGFloat, icon: CGFloat, gap: CGFloat) {
+        if traitCollection.preferredContentSizeCategory.isAccessibilityCategory {
+            return (44, 32, 10)
+        }
+        return stage.size.height < 200 ? (44, 32, 8) : (64, 48, 12)
+    }
+
+    /// Selector chrome reserved outside the chart's own measured height.
+    private var selectorChrome: CGFloat {
+        guard !showsSelection else { return 0 }
+        let sizing = selectorSizing
+        return sizing.button + sizing.gap
+    }
+
+    /// Reseeds the selector when Settings changes the visible chart set.
+    private func refreshVisibleInstruments() {
+        guard !showsSelection else { return }
+        let instruments = visibleInstruments
+        if !instruments.contains(selectedInstrument),
+           let first = instruments.first {
+            selectedInstrument = first
+        }
+        rebuildForInstrument(animated: false)
+    }
+
+    /// Updates the plotted instrument and announces the completed chart when VoiceOver runs.
+    ///
+    /// - Parameter instrument: Newly selected chart.
+    private func selectInstrument(_ instrument: Instrument) {
+        guard instrument != selectedInstrument else { return }
+        selectedInstrument = instrument
+        if UIAccessibility.isVoiceOverRunning {
+            UIAccessibility.post(
+                notification: .announcement,
+                argument: "\(instrument.label) score history"
+            )
+        }
+        rebuildForInstrument(animated: true)
+    }
+
+    /// Rebuilds the chart on the selected instrument with a guide-appropriate cross-fade.
+    ///
+    /// - Parameter animated: Whether to cross-fade the instrument change.
+    private func rebuildForInstrument(animated: Bool) {
+        let duration = 0.18
+        guard animated,
+              let chart,
+              !stage.reduceMotion,
+              !UKAccessibility.reduceMotion,
+              !DebugAnimationOverride.stillBackground else {
+            firstRunDemoAvailableSizeDidChange(stage)
+            return
+        }
+        UIView.animate(withDuration: duration / 2, animations: { chart.alpha = 0 }) {
+            [weak self] _ in
+            guard let self else { return }
+            self.firstRunDemoAvailableSizeDidChange(self.stage)
+            self.chart?.alpha = 0
+            UIView.animate(withDuration: duration / 2) {
+                self.chart?.alpha = 1
+            }
+        }
+    }
+
+    /// The instrument currently plotted by the interactive guide.
+    var firstRunDemoSelectedInstrument: Instrument { selectedInstrument }
 
     private func refreshPlayback(sceneActive: Bool? = nil) {
         guard showsSelection else { return }

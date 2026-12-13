@@ -12,6 +12,8 @@ import UIKit
 final class UKInstrumentCircleButton: UIControl {
     private let fill = UIView()
     private let icon = UIImageView()
+    private let buttonSize: CGFloat
+    private let iconSize: CGFloat
     private var baseAlpha: CGFloat = 1
     private static var greyCache: [String: UIImage] = [:]
     private var touchOrigin: CGPoint?
@@ -24,12 +26,20 @@ final class UKInstrumentCircleButton: UIControl {
     /// - Parameters:
     ///   - instrument: The instrument.
     ///   - keyboard: The keys variant of Lead and Pro Lead.
-    init(instrument: Instrument, keyboard: Bool) {
+    ///   - buttonSize: Diameter of the circular touch target.
+    ///   - iconSize: Width and height of the instrument glyph.
+    init(
+        instrument: Instrument, keyboard: Bool,
+        buttonSize: CGFloat = InstrumentSelectorMetrics.buttonSize,
+        iconSize: CGFloat = InstrumentSelectorMetrics.iconSize
+    ) {
         self.instrument = instrument
         self.keyboard = keyboard
+        self.buttonSize = buttonSize
+        self.iconSize = iconSize
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
-        let side = InstrumentSelectorMetrics.buttonSize
+        let side = buttonSize
         fill.backgroundColor = BrandUIColors.statusGreen
         fill.isUserInteractionEnabled = false
         fill.layer.cornerRadius = side / 2
@@ -44,8 +54,8 @@ final class UKInstrumentCircleButton: UIControl {
             fill.leadingAnchor.constraint(equalTo: leadingAnchor), fill.trailingAnchor.constraint(equalTo: trailingAnchor),
             fill.topAnchor.constraint(equalTo: topAnchor), fill.bottomAnchor.constraint(equalTo: bottomAnchor),
             icon.centerXAnchor.constraint(equalTo: centerXAnchor), icon.centerYAnchor.constraint(equalTo: centerYAnchor),
-            icon.widthAnchor.constraint(equalToConstant: InstrumentSelectorMetrics.iconSize),
-            icon.heightAnchor.constraint(equalToConstant: InstrumentSelectorMetrics.iconSize),
+            icon.widthAnchor.constraint(equalToConstant: iconSize),
+            icon.heightAnchor.constraint(equalToConstant: iconSize),
         ])
         isAccessibilityElement = true
         accessibilityLabel = instrument.label
@@ -164,6 +174,8 @@ final class UKInstrumentSelectorView: UIView {
     private let identifier: String
     private let look: Look
     private let keyboardIcon: Bool
+    private let buttonSize: CGFloat
+    private let iconSize: CGFloat
     private let labels: (previous: String, next: String)
     private let compactOverride: Bool?
     private let selectionAnimationSeconds: TimeInterval
@@ -204,6 +216,8 @@ final class UKInstrumentSelectorView: UIView {
     ///   - look: Filter or graph appearance.
     ///   - keyboardIcon: Draw the keys variant of Lead and Pro Lead.
     ///   - labels: Spoken names of the arrows.
+    ///   - buttonSize: Diameter of each instrument touch target.
+    ///   - iconSize: Width and height of each instrument glyph.
     ///   - identifier: Accessibility identifier prefix.
     ///   - panel: Builds the accordion panel for the chosen instrument, if any.
     init(
@@ -211,6 +225,8 @@ final class UKInstrumentSelectorView: UIView {
         muted: Set<Instrument> = [], required: Bool = false, compact: Bool? = nil, deferSelection: Bool = false,
         look: Look = .filter, keyboardIcon: Bool = false,
         labels: (previous: String, next: String) = ("Previous Instrument", "Next Instrument"),
+        buttonSize: CGFloat = InstrumentSelectorMetrics.buttonSize,
+        iconSize: CGFloat = InstrumentSelectorMetrics.iconSize,
         selectionAnimationSeconds: TimeInterval = 0.2, selectionUsesCSSEase: Bool = false,
         identifier: String, panel: ((Instrument) -> UIView)? = nil
     ) {
@@ -221,6 +237,8 @@ final class UKInstrumentSelectorView: UIView {
         self.selected = selected
         self.look = look
         self.keyboardIcon = keyboardIcon
+        self.buttonSize = buttonSize
+        self.iconSize = iconSize
         self.labels = labels
         self.identifier = identifier
         self.selectionAnimationSeconds = max(0, selectionAnimationSeconds)
@@ -235,7 +253,7 @@ final class UKInstrumentSelectorView: UIView {
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
         NSLayoutConstraint.activate([
-            rowHolder.heightAnchor.constraint(equalToConstant: InstrumentSelectorMetrics.buttonSize),
+            rowHolder.heightAnchor.constraint(equalToConstant: buttonSize),
             stack.leadingAnchor.constraint(equalTo: leadingAnchor), stack.trailingAnchor.constraint(equalTo: trailingAnchor),
             stack.topAnchor.constraint(equalTo: topAnchor), stack.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
@@ -255,7 +273,7 @@ final class UKInstrumentSelectorView: UIView {
     private var isCompact: Bool {
         guard !selection.available.isEmpty else { return false }
         return compactOverride ?? selection.needsCompact(
-            width: Double(lastWidth), buttonWidth: Double(InstrumentSelectorMetrics.buttonSize),
+            width: Double(lastWidth), buttonWidth: Double(buttonSize),
             gap: Double(InstrumentSelectorMetrics.gap)
         )
     }
@@ -333,7 +351,10 @@ final class UKInstrumentSelectorView: UIView {
 
     private func circle(_ instrument: Instrument, action: @escaping () -> Void) -> UKInstrumentCircleButton {
         let keyboard = keyboardIcon && (instrument == .lead || instrument == .proLead)
-        let button = UKInstrumentCircleButton(instrument: instrument, keyboard: keyboard)
+        let button = UKInstrumentCircleButton(
+            instrument: instrument, keyboard: keyboard,
+            buttonSize: buttonSize, iconSize: iconSize
+        )
         button.setDecorativeIdentifier("\(identifier).\(instrument.rawValue).icon")
         button.addAction(UIAction { _ in action() }, for: .touchUpInside)
         buttons.append(button)

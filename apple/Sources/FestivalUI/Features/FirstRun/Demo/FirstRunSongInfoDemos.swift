@@ -8,26 +8,96 @@ import FestivalDesign
 /// Ported from `pages/songinfo/firstRun/demo/ChartDemo.tsx`: accuracy bars (gold when full
 /// combo, an accuracy-ramp tint otherwise) with each bar's score annotated above it.
 struct FirstRunSongInfoChartDemo: View {
+    @State private var selectedInstrument: Instrument? = .lead
+    @State private var presentationDate = Date()
+    @FirstRunReduceMotion private var reduceMotion
+    @AppStorage("fst.settings.showLead") private var showLead = true
+    @AppStorage("fst.settings.showBass") private var showBass = true
+    @AppStorage("fst.settings.showDrums") private var showDrums = true
+    @AppStorage("fst.settings.showVocals") private var showVocals = true
+    @AppStorage("fst.settings.showProLead") private var showProLead = true
+    @AppStorage("fst.settings.showProBass") private var showProBass = true
+    @AppStorage("fst.settings.showKaraoke") private var showKaraoke = true
+    @AppStorage("fst.settings.showProCymbals") private var showProCymbals = true
+    @AppStorage("fst.settings.showProDrums") private var showProDrums = true
+
     var body: some View {
         VStack(spacing: 10) {
-            Chart(FirstRunDemoPool.scoreHistory) { point in
-                BarMark(x: .value("Date", point.label), y: .value("Accuracy", point.accuracy))
-                    .foregroundStyle(firstRunAccuracyTint(point.accuracy, isFullCombo: point.isFullCombo))
-                    .cornerRadius(4)
-                    .annotation(position: .top) {
-                        Text(point.score.formatted())
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(FestivalText.primary)
-                    }
+            InstrumentSelector(
+                instruments: visibleInstruments,
+                selected: $selectedInstrument,
+                required: true,
+                look: .graph,
+                identifier: "fst.first-run.demo.songinfo-chart"
+            ) {
+                EmptyView()
             }
-            .chartYScale(domain: 0...100)
-            .chartYAxis { AxisMarks(position: .leading) }
-            .frame(height: 150)
+            chart
             legend
         }
         .padding(14)
         .festivalCard(cornerRadius: 16)
-        .firstRunDecorative()
+        .animation(
+            reduceMotion ? nil : .easeInOut(duration: 0.18),
+            value: currentInstrument
+        )
+        .onChange(of: visibleInstruments) { _, instruments in
+            if !instruments.contains(currentInstrument) {
+                selectedInstrument = instruments.first
+            }
+        }
+        .onAppear {
+            if !visibleInstruments.contains(currentInstrument) {
+                selectedInstrument = visibleInstruments.first
+            }
+        }
+    }
+
+    /// The Settings-visible instrument order, with the standard chart fallback.
+    private var visibleInstruments: [Instrument] {
+        let toggles: [(Instrument, Bool)] = [
+            (.lead, showLead), (.bass, showBass), (.drums, showDrums),
+            (.vocals, showVocals), (.proLead, showProLead),
+            (.proBass, showProBass), (.karaoke, showKaraoke),
+            (.proCymbals, showProCymbals), (.proDrums, showProDrums),
+        ]
+        let visible = toggles.filter(\.1).map(\.0)
+        return visible.isEmpty ? [.lead, .bass, .drums, .vocals] : visible
+    }
+
+    /// Effective instrument after Settings hides the stored selection.
+    private var currentInstrument: Instrument {
+        selectedInstrument.flatMap { visibleInstruments.contains($0) ? $0 : nil }
+            ?? visibleInstruments[0]
+    }
+
+    /// The instrument-specific plot, decorative because its controls carry the lesson.
+    private var chart: some View {
+        let entries = FirstRunDemoPool.chartHistory(
+            for: currentInstrument, now: presentationDate
+        )
+        return Chart(Array(entries.enumerated()), id: \.offset) { item in
+            let entry = item.element
+            let accuracy = SongScoreHistoryModel.accuracyPercent(entry)
+            let fullCombo = SongScoreHistoryModel.isGold(entry)
+            BarMark(
+                x: .value("Date", SongScoreHistoryChartMath.dateLabel(entry)),
+                y: .value("Accuracy", accuracy)
+            )
+            .foregroundStyle(firstRunAccuracyTint(
+                accuracy, isFullCombo: fullCombo
+            ))
+            .cornerRadius(4)
+            .annotation(position: .top) {
+                Text(entry.newScore.formatted())
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(FestivalText.primary)
+            }
+        }
+        .chartYScale(domain: 0...100)
+        .chartYAxis { AxisMarks(position: .leading) }
+        .frame(height: 150)
+        .accessibilityHidden(true)
     }
 
     private var legend: some View {
@@ -251,12 +321,12 @@ struct FirstRunSongInfoShopPillDemo: View {
     @AppStorage("fst.accessibility.lessTransparency") private var lessTransparency = false
     @AppStorage("fst.accessibility.moreContrast") private var moreContrast = false
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.deviceLayout) private var deviceLayout
     @Environment(\.firstRunDemoActive) private var active
     @Environment(\.festivalWindowVisible) private var windowVisible
 
     private var allowsDecoration: Bool {
         active && windowVisible && !ArtworkNetworkStatus.shared.isConstrained
+            && !highlightingDisabled
             && !(reduceTransparency || lessTransparency || moreContrast)
     }
 
@@ -289,23 +359,26 @@ struct FirstRunSongInfoShopPillDemo: View {
         .firstRunDecorative()
     }
 
-    @ViewBuilder
     private var action: some View {
-        let resolved = SongDetailShopActionStyle.resolve(
-            floating: true, vertical: deviceLayout.sectionChrome.isVerticalBar
+        FirstRunSongInfoShopCircle(
+            tone: statusTone, allowsMotion: allowsDecoration
         )
-        switch resolved {
-        case .breathing where !highlightingDisabled:
-            SongDetailShopGlyph(tone: statusTone, allowsMotion: allowsDecoration)
-        case .breathing, .titledBar, .railIcon:
-            Label("Item Shop", systemImage: "bag")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(FestivalText.primary)
-                .padding(.horizontal, 12)
-                .frame(minHeight: 34)
-                // A demo replica is a custom control, so it wears the material capsule, not
-                // the system bar's glass (surface-materials R1, guard apple-glass-consumers).
-                .festivalCardCapsule()
-        }
+    }
+}
+
+/// A large showcase-only Shop disc that keeps the canonical breathing fill.
+private struct FirstRunSongInfoShopCircle: View {
+    let tone: ShopStatusTone
+    let allowsMotion: Bool
+
+    var body: some View {
+        Image(systemName: "bag")
+            .font(.system(size: 30, weight: .semibold))
+            .foregroundStyle(.white)
+            .frame(width: 68, height: 68)
+            .modifier(ShopStatusBreathe(
+                tone: tone, allowsMotion: allowsMotion
+            ))
+            .accessibilityHidden(true)
     }
 }

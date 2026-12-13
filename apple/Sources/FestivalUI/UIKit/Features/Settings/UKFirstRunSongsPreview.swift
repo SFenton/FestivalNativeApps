@@ -133,6 +133,7 @@ final class UKFirstRunSongsPreview: UIView, UKFirstRunDemoHosting {
     private var rotation: FirstRunRowRotation<Song>?
     private var rotationTask: Task<Void, Never>?
     private var shopSamples: [FirstRunDemoSongs.ShopSample] = []
+    private var songsLeavingPhases: [FirstRunShopRowPhase] = []
     private var isSimulated = false
     private var dataState = DataState.redacted
     private var pulseEpoch: CFTimeInterval?
@@ -459,10 +460,21 @@ final class UKFirstRunSongsPreview: UIView, UKFirstRunDemoHosting {
             return FirstRunDemoSongs.newInShopSamples(
                 from: catalog, offers: session.shopOffersById
             )
-        case .shop(.leaving), .itemShopRows(.leavingTomorrow):
+        case .shop(.leaving):
+            let songs = FirstRunDemoSongs.songsLeavingPool(
+                from: catalog, offers: session.shopOffersById
+            )
+            guard !songs.isEmpty else { return nil }
+            return FirstRunDemoSongs.ShopSampleSet(
+                samples: songs.map {
+                    FirstRunDemoSongs.ShopSample(song: $0, phase: .plain)
+                },
+                isSimulated: false
+            )
+        case .itemShopRows(.leavingTomorrow):
             return FirstRunDemoSongs.leavingTomorrowSamples(
                 from: catalog, offers: session.shopOffersById,
-                usesWebCycle: kind == .itemShopRows(.leavingTomorrow)
+                usesWebCycle: true
             )
         default:
             return nil
@@ -515,6 +527,17 @@ final class UKFirstRunSongsPreview: UIView, UKFirstRunDemoHosting {
             count = 1
         }
         fittedCount = candidates.isEmpty ? 0 : max(1, min(count, candidates.count, 24))
+        if dataState == .live, kind == .shop(.leaving) {
+            let resolved = FirstRunDemoSongs.songsLeavingPhases(
+                for: shopSamples.map(\.song),
+                offers: session.shopOffersById,
+                fittedCount: fittedCount
+            )
+            songsLeavingPhases = resolved.phases
+            isSimulated = resolved.isSimulated
+        } else {
+            songsLeavingPhases = []
+        }
         if var rotation {
             let oldCount = rotation.rows.count
             rotation.resize(visible: fittedCount)
@@ -543,9 +566,19 @@ final class UKFirstRunSongsPreview: UIView, UKFirstRunDemoHosting {
         var input = UKSongRowInput(song: song, session: session)
         input.allowsArtwork = false
         input.showsProfile = false
+        let guideExample: UKSongRowView.GuideExample
+        if dataState == .live, kind == .shop(.leaving) {
+            let member = session.shopOffersById[song.songId] != nil
+            guideExample = .shopBadge(
+                inShop: member,
+                highlight: member ? .leavingTomorrow : nil
+            )
+        } else {
+            guideExample = example(for: song)
+        }
         row.configure(
             input, width: width, traits: traitCollection,
-            guideExample: example(for: song)
+            guideExample: guideExample
         )
         return ceil(row.height(forWidth: width))
     }
@@ -683,30 +716,32 @@ final class UKFirstRunSongsPreview: UIView, UKFirstRunDemoHosting {
             )
         case .songList, .suggestions, .shop, .itemShopRows:
             guard dataState == .live, kind.isSongShopLesson,
-                  let sample = shopSamples.first(where: {
+                  let index = shopSamples.firstIndex(where: {
                       $0.song.songId == song.songId
                   }),
-                  let offer = session.shopOffersById[song.songId] else {
+                  session.shopOffersById[song.songId] != nil else {
                 if dataState == .live, kind.isSongShopLesson,
                    shopSamples.contains(where: { $0.song.songId == song.songId }) {
                     return .shopBadge(inShop: false, highlight: nil)
                 }
                 return .plainSong
             }
-            let highlight: ShopHighlight?
-            if offer.leavingTomorrow,
-               sample.phase.highlight == .leavingTomorrow {
-                highlight = .leavingTomorrow
-            } else if offer.isNew, sample.phase.highlight == .new {
-                highlight = .new
-            } else {
-                highlight = nil
+            let phase = phase(at: index)
+            switch phase {
+            case .plain, .inShop:
+                return .shopBadge(inShop: true, highlight: nil)
+            case let .highlighted(highlight):
+                return .shopBadge(inShop: true, highlight: highlight)
             }
-            return .shopBadge(inShop: true, highlight: highlight)
         }
     }
 
     private func phase(at index: Int) -> FirstRunShopRowPhase {
+        if dataState == .live, kind.isSongShopLesson,
+           kind == .shop(.leaving),
+           songsLeavingPhases.indices.contains(index) {
+            return songsLeavingPhases[index]
+        }
         if dataState == .live, kind.isSongShopLesson,
            shopSamples.indices.contains(index) {
             return shopSamples[index].phase

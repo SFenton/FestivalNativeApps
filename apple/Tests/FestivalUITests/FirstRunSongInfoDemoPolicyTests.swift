@@ -25,6 +25,28 @@ struct FirstRunSongInfoDemoPolicyTests {
         #expect(entries.map { calendar.component(.day, from: $0.displayDate!) } == [29, 30, 1])
     }
 
+    @Test("Every instrument has a distinct chart fixture and Lead stays byte-identical")
+    func allInstrumentChartFixtures() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let lead = FirstRunDemoPool.chartHistory(now: now, calendar: calendar)
+        #expect(
+            FirstRunDemoPool.chartHistory(
+                for: .lead, now: now, calendar: calendar
+            ) == lead
+        )
+        let fixtures = Instrument.allCases.map {
+            FirstRunDemoPool.chartHistory(for: $0, now: now, calendar: calendar)
+        }
+        #expect(fixtures.count == 9)
+        #expect(fixtures.allSatisfy { $0.count == 3 })
+        #expect(Set(fixtures.map { $0.map(\.newScore) }).count == 9)
+        #expect(zip(Instrument.allCases, fixtures).allSatisfy { instrument, entries in
+            entries.allSatisfy { $0.instrument == instrument.rawValue }
+        })
+    }
+
     @Test("Score-list fixture freezes five production rows in newest-first order")
     func scoreListFixture() {
         let entries = FirstRunDemoPool.scoreHistoryDemo(now: Date())
@@ -780,8 +802,100 @@ struct FirstRunSongInfoDemoPolicyTests {
         inert.firstRunDemoAvailableSizeDidChange(.init(
             size: inert.bounds.size, isSplit: true, reduceMotion: true
         ))
-        #expect(!inert.firstRunDemoMetrics.interactive)
-        #expect(inert.accessibilityElementsHidden)
+        #expect(inert.isUserInteractionEnabled)
+        #expect(inert.firstRunDemoMetrics.interactive)
+        #expect(!inert.accessibilityElementsHidden)
+        #expect(!inert.firstRunDemoClaimsHorizontalPan(
+            at: CGPoint(x: inert.bounds.midX, y: inert.bounds.midY)
+        ))
+    }
+
+    @Test("Song Info selector exposes all instruments, updates the plot and keeps VoiceOver state")
+    func chartSelectorInteractionAndAccessibility() throws {
+        let preview = try #require(
+            UKFirstRunSongChartPreview(slideID: "songinfo-chart")
+        )
+        preview.frame = CGRect(x: 0, y: 0, width: 760, height: 300)
+        preview.firstRunDemoAvailableSizeDidChange(.init(
+            size: preview.bounds.size, isSplit: false, reduceMotion: true
+        ))
+        preview.layoutIfNeeded()
+
+        let buttons = descendants(of: preview).compactMap {
+            $0 as? UKInstrumentCircleButton
+        }
+        #expect(Set(buttons.map(\.instrument)) == Set(Instrument.allCases))
+        for button in buttons {
+            #expect(button.accessibilityLabel == button.instrument.label)
+            #expect(button.accessibilityTraits.contains(.button))
+            #expect(button.bounds.width >= 44 && button.bounds.height >= 44)
+            #expect(
+                button.accessibilityIdentifier
+                    == "fst.first-run.demo.songinfo-chart.\(button.instrument.rawValue)"
+            )
+        }
+        let drums = try #require(buttons.first { $0.instrument == .drums })
+        drums.sendActions(for: .touchUpInside)
+        #expect(preview.firstRunDemoSelectedInstrument == .drums)
+        #expect(drums.accessibilityTraits.contains(.selected))
+        #expect(buttons.filter {
+            $0 !== drums && $0.accessibilityTraits.contains(.selected)
+        }.isEmpty)
+        let chart = try #require(descendants(of: preview).compactMap {
+            $0 as? UKScoreHistoryChartView
+        }.first)
+        #expect(chart.accessibilityElementsHidden)
+    }
+
+    @Test("Song Info selector follows the compact, full and AX5 fit ladder")
+    func chartSelectorFitLadder() throws {
+        for (size, expected) in [
+            (CGSize(width: 332, height: 180), CGFloat(44)),
+            (CGSize(width: 390, height: 300), CGFloat(64)),
+        ] {
+            let preview = try #require(
+                UKFirstRunSongChartPreview(slideID: "songinfo-chart")
+            )
+            preview.frame = CGRect(origin: .zero, size: size)
+            preview.firstRunDemoAvailableSizeDidChange(.init(
+                size: size, isSplit: true, reduceMotion: true
+            ))
+            preview.layoutIfNeeded()
+            let button = try #require(descendants(of: preview).compactMap {
+                $0 as? UKInstrumentCircleButton
+            }.first)
+            #expect(abs(button.bounds.width - expected) <= 0.5)
+            #expect(button.bounds.height >= 44)
+            #expect(preview.bounds.insetBy(dx: -0.5, dy: -0.5).contains(
+                preview.convert(button.bounds, from: button)
+            ))
+        }
+
+        let ax5 = try #require(
+            UKFirstRunSongChartPreview(slideID: "songinfo-chart")
+        )
+        ax5.traitOverrides.preferredContentSizeCategory =
+            .accessibilityExtraExtraExtraLarge
+        ax5.updateTraitsIfNeeded()
+        let bodyHeight = try #require(ax5.firstRunDemoBodyHeight(width: 332))
+        let chartHeight = UKScoreHistoryChartView.demoLayout(
+            rows: FirstRunDemoPool.chartHistory(for: .lead, now: Date()),
+            size: CGSize(width: 332, height: 0),
+            traits: ax5.traitCollection
+        ).minimumHeight
+        #expect(bodyHeight + 0.5 >= chartHeight + 54)
+        ax5.frame = CGRect(x: 0, y: 0, width: 332, height: bodyHeight)
+        ax5.firstRunDemoAvailableSizeDidChange(.init(
+            size: ax5.bounds.size, isSplit: false, reduceMotion: true
+        ))
+        ax5.layoutIfNeeded()
+        let axButton = try #require(descendants(of: ax5).compactMap {
+            $0 as? UKInstrumentCircleButton
+        }.first)
+        #expect(abs(axButton.bounds.width - 44) <= 0.5)
+        #expect(ax5.bounds.insetBy(dx: -0.5, dy: -0.5).contains(
+            ax5.convert(axButton.bounds, from: axButton)
+        ))
     }
 
     @Test("Paths exposes live Instrument, Difficulty and scoped View menus")
