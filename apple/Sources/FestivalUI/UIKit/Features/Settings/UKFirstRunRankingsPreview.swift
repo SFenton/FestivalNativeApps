@@ -12,6 +12,14 @@ final class UKFirstRunRankingsPreview: UIView, UKFirstRunDemoHosting {
         case overview, competeOverview, yourRank
 
         var showsHeader: Bool { self != .yourRank }
+        var rotatesInstruments: Bool { self != .yourRank }
+        var identifierPrefix: String {
+            switch self {
+            case .overview: "fst.first-run.demo.leaderboards-overview"
+            case .competeOverview: "fst.first-run.demo.compete-leaderboards"
+            case .yourRank: "fst.first-run.demo.leaderboards-your-rank"
+            }
+        }
     }
 
     private let kind: Kind
@@ -30,6 +38,7 @@ final class UKFirstRunRankingsPreview: UIView, UKFirstRunDemoHosting {
         visibleInstruments: Instrument.allCases.filter(UKSettings.visibleInstruments().contains)
     )
     private var rotationTask: Task<Void, Never>?
+    private var rotationTransition: Task<Void, Never>?
     private var rotationRunStarted: ContinuousClock.Instant?
     private var pulseEpoch: CFTimeInterval?
     private var accessibilityObserver: UKAccessibilityObserver?
@@ -55,13 +64,16 @@ final class UKFirstRunRankingsPreview: UIView, UKFirstRunDemoHosting {
 
         switch kind {
         case .overview, .competeOverview:
+            let instrument = rotation.currentInstrument ?? .lead
             header = UKInstrumentSectionHeaderView(
-                title: Instrument.lead.label, instrument: .lead, variant: .leaderboard
+                title: instrument.label, instrument: instrument, variant: .leaderboard
             )
-            rows = Self.rankingRows(Array(FirstRunDemoPool.rankings.prefix(8)), showsSongsColumn: false)
-            let prefix = "fst.first-run.demo.\(slideID)"
+            rows = Self.rankingRows(FirstRunDemoPool.rankings(for: instrument), showsSongsColumn: false)
+            let prefix = kind.identifierPrefix
             accessibilityIdentifier = prefix
             header?.accessibilityIdentifier = "\(prefix).header"
+            header?.accessibilityValue = instrument.label
+            accessibilityValue = instrument.label
             card.accessibilityIdentifier = "\(prefix).card"
             rows.enumerated().forEach { index, row in
                 row.accessibilityIdentifier = "\(prefix).row.\(index + 1)"
@@ -126,6 +138,7 @@ final class UKFirstRunRankingsPreview: UIView, UKFirstRunDemoHosting {
 
     deinit {
         rotationTask?.cancel()
+        rotationTransition?.cancel()
         sceneObservers.forEach(NotificationCenter.default.removeObserver)
         if let settingsObserver {
             NotificationCenter.default.removeObserver(settingsObserver)
@@ -386,11 +399,11 @@ final class UKFirstRunRankingsPreview: UIView, UKFirstRunDemoHosting {
         let visible = Instrument.allCases.filter(UKSettings.visibleInstruments().contains)
         guard rotation.setVisibleInstruments(visible) else { return }
         pauseRotation()
-        applyRotatedInstrument()
+        applyRotatedInstrument(animated: false)
     }
 
     private func refreshRotation(sceneActive: Bool? = nil) {
-        guard kind == .overview else { return }
+        guard kind.rotatesInstruments else { return }
         let foreground = sceneActive ?? (
             window?.windowScene?.activationState == .foregroundActive
         )
@@ -423,7 +436,7 @@ final class UKFirstRunRankingsPreview: UIView, UKFirstRunDemoHosting {
                 guard let self, !Task.isCancelled else { return }
                 self.rotationRunStarted = deadline
                 if self.rotation.advance() {
-                    self.applyRotatedInstrument()
+                    self.applyRotatedInstrument(animated: true)
                 }
                 deadline = deadline.advanced(by: FirstRunDemoTiming.swapInterval)
             }
@@ -439,16 +452,66 @@ final class UKFirstRunRankingsPreview: UIView, UKFirstRunDemoHosting {
         rotationRunStarted = nil
     }
 
-    private func applyRotatedInstrument() {
-        guard kind == .overview, let instrument = rotation.currentInstrument else { return }
+    /// Rebinds the rotating header and rows while leaving the in-card CTA mounted.
+    ///
+    /// - Parameter animated: Whether to use the web's two-sided CSS ease fade.
+    private func applyRotatedInstrument(animated: Bool) {
+        guard kind.rotatesInstruments, let instrument = rotation.currentInstrument else { return }
+        rotationTransition?.cancel()
+        let apply = { [weak self] in
+            guard let self else { return }
+            self.bindInstrument(instrument)
+        }
+        guard animated, !stage.reduceMotion, !UKAccessibility.reduceMotion else {
+            apply()
+            return
+        }
+        let oldContent = ([header].compactMap { $0 } as [UIView]) + rows
+        let fadeOut = UIViewPropertyAnimator(
+            duration: FirstRunDemoTiming.fadeSeconds,
+            controlPoint1: CGPoint(x: 0.25, y: 0.1),
+            controlPoint2: CGPoint(x: 0.25, y: 1)
+        ) {
+            oldContent.forEach { $0.alpha = 0 }
+        }
+        fadeOut.startAnimation()
+        rotationTransition = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: FirstRunDemoTiming.fade)
+            apply()
+            guard let self else { return }
+            let newContent = ([self.header].compactMap { $0 } as [UIView]) + self.rows
+            newContent.forEach { $0.alpha = 0 }
+            let fadeIn = UIViewPropertyAnimator(
+                duration: FirstRunDemoTiming.fadeSeconds,
+                controlPoint1: CGPoint(x: 0.25, y: 0.1),
+                controlPoint2: CGPoint(x: 0.25, y: 1)
+            ) {
+                newContent.forEach { $0.alpha = 1 }
+            }
+            fadeIn.startAnimation()
+        }
+    }
+
+    /// Installs one complete instrument sample using stable slide-prefixed identifiers.
+    ///
+    /// - Parameter instrument: Instrument whose header and eight ranking rows should be shown.
+    private func bindInstrument(_ instrument: Instrument) {
         header?.removeFromSuperview()
         let next = UKInstrumentSectionHeaderView(
             title: instrument.label, instrument: instrument, variant: .leaderboard
         )
         next.translatesAutoresizingMaskIntoConstraints = true
-        next.accessibilityIdentifier =
-            "fst.first-run.demo.leaderboards-overview.header"
+        next.accessibilityIdentifier = "\(kind.identifierPrefix).header"
+        next.accessibilityValue = instrument.label
         header = next
+        rows = Self.rankingRows(
+            FirstRunDemoPool.rankings(for: instrument), showsSongsColumn: false
+        )
+        rows.enumerated().forEach { index, row in
+            row.accessibilityIdentifier = "\(kind.identifierPrefix).row.\(index + 1)"
+        }
+        card.setRows(rows)
+        accessibilityValue = instrument.label
         addSubview(next)
         solveFit()
         layoutFittedDemo()

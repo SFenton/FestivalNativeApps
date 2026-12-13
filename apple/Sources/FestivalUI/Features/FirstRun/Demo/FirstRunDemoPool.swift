@@ -32,6 +32,105 @@ enum FirstRunDemoPool {
         .init(rank: 8, name: "RhythmEdge", rating: "1,922,400"),
     ]
 
+    /// Rankings for one Settings-visible instrument.
+    ///
+    /// - Parameter instrument: Chart whose rotating leaderboard sample is requested.
+    /// - Returns: Eight realistic rows; Lead is the original static ``rankings`` sample.
+    static func rankings(for instrument: Instrument) -> [RankingEntry] {
+        switch instrument {
+        case .lead:
+            return rankings
+        case .bass:
+            return [
+                .init(rank: 1, name: "LowTide", rating: "2,365,000"),
+                .init(rank: 2, name: "BassRuler", rating: "2,244,800"),
+                .init(rank: 3, name: "GrooveAnchor", rating: "2,198,500"),
+                .init(rank: 4, name: "SubSignal", rating: "2,142,100"),
+                .init(rank: 5, name: "DeepGroove", rating: "2,086,900"),
+                .init(rank: 6, name: "RootNote", rating: "2,011,300"),
+                .init(rank: 7, name: "FretPhantom", rating: "1,968,700"),
+                .init(rank: 8, name: "PulseDriver", rating: "1,914,600"),
+            ]
+        case .drums:
+            return [
+                .init(rank: 1, name: "DoubleSnare", rating: "2,442,000"),
+                .init(rank: 2, name: "DrumSurge", rating: "2,288,400"),
+                .init(rank: 3, name: "BeatForge", rating: "2,221,700"),
+                .init(rank: 4, name: "StickShift", rating: "2,176,300"),
+                .init(rank: 5, name: "RimRunner", rating: "2,098,200"),
+                .init(rank: 6, name: "CrashCourse", rating: "2,034,900"),
+                .init(rank: 7, name: "BeatLegend", rating: "1,987,500"),
+                .init(rank: 8, name: "OffBeat", rating: "1,933,100"),
+            ]
+        case .vocals:
+            return [
+                .init(rank: 1, name: "VocalStorm", rating: "2,410,000"),
+                .init(rank: 2, name: "NoteHunter", rating: "2,275,900"),
+                .init(rank: 3, name: "SonicRush", rating: "2,204,600"),
+                .init(rank: 4, name: "StageVoice", rating: "2,151,200"),
+                .init(rank: 5, name: "MicDropper", rating: "2,079,800"),
+                .init(rank: 6, name: "HarmonyEdge", rating: "2,018,500"),
+                .init(rank: 7, name: "LyricPilot", rating: "1,962,300"),
+                .init(rank: 8, name: "KeyDrifter", rating: "1,909,700"),
+            ]
+        case .proLead:
+            return [
+                .init(rank: 1, name: "FretCommand", rating: "2,396,000"),
+                .init(rank: 2, name: "NeonPick", rating: "2,262,700"),
+                .init(rank: 3, name: "HammerWire", rating: "2,188,400"),
+                .init(rank: 4, name: "TapVantage", rating: "2,129,900"),
+                .init(rank: 5, name: "FretBlaze", rating: "2,066,100"),
+                .init(rank: 6, name: "SlideShift", rating: "2,002,500"),
+                .init(rank: 7, name: "AxelStrike", rating: "1,948,800"),
+                .init(rank: 8, name: "StringPilot", rating: "1,895,400"),
+            ]
+        case .proBass:
+            return [
+                .init(rank: 1, name: "BassCircuit", rating: "2,374,500"),
+                .init(rank: 2, name: "LowVoltage", rating: "2,239,100"),
+                .init(rank: 3, name: "ThumbDrive", rating: "2,175,800"),
+                .init(rank: 4, name: "RootCommand", rating: "2,111,600"),
+                .init(rank: 5, name: "StringSignal", rating: "2,054,200"),
+                .init(rank: 6, name: "DeepCurrent", rating: "1,994,700"),
+                .init(rank: 7, name: "BassVector", rating: "1,936,900"),
+                .init(rank: 8, name: "LowOrbit", rating: "1,883,500"),
+            ]
+        case .karaoke:
+            return [
+                .init(rank: 1, name: "EncoreEcho", rating: "2,421,000"),
+                .init(rank: 2, name: "MicLegend", rating: "2,286,300"),
+                .init(rank: 3, name: "VersePilot", rating: "2,212,900"),
+                .init(rank: 4, name: "ChorusKing", rating: "2,158,600"),
+                .init(rank: 5, name: "PitchPerfect", rating: "2,091,400"),
+                .init(rank: 6, name: "HookRunner", rating: "2,027,800"),
+                .init(rank: 7, name: "StageSignal", rating: "1,971,200"),
+                .init(rank: 8, name: "Refrain", rating: "1,916,500"),
+            ]
+        case .proCymbals:
+            return [
+                .init(rank: 1, name: "CymbalStorm", rating: "2,387,000"),
+                .init(rank: 2, name: "CrashPilot", rating: "2,252,600"),
+                .init(rank: 3, name: "RideRuler", rating: "2,181,300"),
+                .init(rank: 4, name: "HatHawk", rating: "2,122,700"),
+                .init(rank: 5, name: "ChinaSignal", rating: "2,061,900"),
+                .init(rank: 6, name: "SplashShift", rating: "2,005,400"),
+                .init(rank: 7, name: "BellLine", rating: "1,950,600"),
+                .init(rank: 8, name: "CrashCurrent", rating: "1,897,100"),
+            ]
+        case .proDrums:
+            return [
+                .init(rank: 1, name: "ProPulse", rating: "2,454,000"),
+                .init(rank: 2, name: "KitCommand", rating: "2,301,800"),
+                .init(rank: 3, name: "DoubleStroke", rating: "2,236,500"),
+                .init(rank: 4, name: "PedalPilot", rating: "2,169,900"),
+                .init(rank: 5, name: "RollMaster", rating: "2,108,700"),
+                .init(rank: 6, name: "GhostNote", rating: "2,046,200"),
+                .init(rank: 7, name: "TomSurge", rating: "1,989,500"),
+                .init(rank: 8, name: "KickSignal", rating: "1,935,400"),
+            ]
+        }
+    }
+
     /// Rows surrounding the player (ranks 39-45), matching the web's `DEMO_NEIGHBORHOOD`.
     static let rankingNeighborhood: [RankingEntry] = [
         .init(rank: 39, name: "SonicRush", rating: "1,278,400"),
@@ -120,6 +219,78 @@ enum FirstRunDemoPool {
                 .init(name: "TopClutch", shared: 110, ahead: 42, behind: 68),
                 .init(name: "NoteCrush", shared: 104, ahead: 38, behind: 66),
                 .init(name: "KeyDrifter", shared: 98, ahead: 34, behind: 64),
+            ]
+        ),
+        .bass: (
+            [
+                .init(name: "LowTide", shared: 136, ahead: 79, behind: 57),
+                .init(name: "BassRuler", shared: 128, ahead: 73, behind: 55),
+                .init(name: "DeepGroove", shared: 119, ahead: 68, behind: 51),
+            ],
+            [
+                .init(name: "RootNote", shared: 121, ahead: 47, behind: 74),
+                .init(name: "SubSignal", shared: 113, ahead: 41, behind: 72),
+                .init(name: "PulseDriver", shared: 105, ahead: 36, behind: 69),
+            ]
+        ),
+        .proLead: (
+            [
+                .init(name: "FretCommand", shared: 142, ahead: 84, behind: 58),
+                .init(name: "HammerWire", shared: 134, ahead: 77, behind: 57),
+                .init(name: "TapVantage", shared: 126, ahead: 72, behind: 54),
+            ],
+            [
+                .init(name: "SlideShift", shared: 122, ahead: 49, behind: 73),
+                .init(name: "StringPilot", shared: 114, ahead: 43, behind: 71),
+                .init(name: "AxelStrike", shared: 106, ahead: 38, behind: 68),
+            ]
+        ),
+        .proBass: (
+            [
+                .init(name: "BassCircuit", shared: 137, ahead: 81, behind: 56),
+                .init(name: "LowVoltage", shared: 129, ahead: 75, behind: 54),
+                .init(name: "ThumbDrive", shared: 120, ahead: 69, behind: 51),
+            ],
+            [
+                .init(name: "RootCommand", shared: 124, ahead: 48, behind: 76),
+                .init(name: "DeepCurrent", shared: 116, ahead: 42, behind: 74),
+                .init(name: "LowOrbit", shared: 107, ahead: 37, behind: 70),
+            ]
+        ),
+        .karaoke: (
+            [
+                .init(name: "EncoreEcho", shared: 130, ahead: 76, behind: 54),
+                .init(name: "VersePilot", shared: 123, ahead: 71, behind: 52),
+                .init(name: "ChorusKing", shared: 116, ahead: 66, behind: 50),
+            ],
+            [
+                .init(name: "HookRunner", shared: 118, ahead: 45, behind: 73),
+                .init(name: "PitchPerfect", shared: 109, ahead: 39, behind: 70),
+                .init(name: "Refrain", shared: 101, ahead: 35, behind: 66),
+            ]
+        ),
+        .proCymbals: (
+            [
+                .init(name: "CymbalStorm", shared: 138, ahead: 82, behind: 56),
+                .init(name: "CrashPilot", shared: 131, ahead: 76, behind: 55),
+                .init(name: "RideRuler", shared: 122, ahead: 71, behind: 51),
+            ],
+            [
+                .init(name: "HatHawk", shared: 123, ahead: 47, behind: 76),
+                .init(name: "SplashShift", shared: 115, ahead: 41, behind: 74),
+                .init(name: "BellLine", shared: 106, ahead: 36, behind: 70),
+            ]
+        ),
+        .proDrums: (
+            [
+                .init(name: "ProPulse", shared: 143, ahead: 85, behind: 58),
+                .init(name: "KitCommand", shared: 135, ahead: 79, behind: 56),
+                .init(name: "DoubleStroke", shared: 127, ahead: 74, behind: 53),
+            ],
+            [
+                .init(name: "PedalPilot", shared: 126, ahead: 50, behind: 76),
+                .init(name: "GhostNote", shared: 117, ahead: 43, behind: 74),
+                .init(name: "KickSignal", shared: 108, ahead: 38, behind: 70),
             ]
         ),
     ]
@@ -281,6 +452,7 @@ enum FirstRunDemoPool {
     /// One head-to-head rank pair, matching the web's `RivalsDetailDemo` `CATEGORY_RANK_DATA`.
     /// Song titles come from the live catalogue, never this pool.
     struct RivalComparison: Identifiable {
+        let instrument: Instrument
         let userRank: Int
         let rivalRank: Int
         let userScore: Int
@@ -290,42 +462,42 @@ enum FirstRunDemoPool {
 
     /// The Rivals detail demo's categories in display order, each with its four rank rows
     /// (web `CATEGORIES` / `CATEGORY_RANK_DATA`).
-    static let rivalDetailCategories: [(title: String, ranks: [RivalComparison])] = [
-        ("Closest Battles", [
-            .init(userRank: 14, rivalRank: 15, userScore: 988_000, rivalScore: 987_500),
-            .init(userRank: 23, rivalRank: 22, userScore: 965_000, rivalScore: 965_800),
-            .init(userRank: 8, rivalRank: 9, userScore: 995_200, rivalScore: 994_900),
-            .init(userRank: 31, rivalRank: 30, userScore: 942_000, rivalScore: 942_600),
+    static let rivalDetailCategories: [(title: String, subtitle: String, ranks: [RivalComparison])] = [
+        ("Closest Battles", "Your tightest races with this rival.", [
+            .init(instrument: .lead, userRank: 14, rivalRank: 15, userScore: 988_000, rivalScore: 987_500),
+            .init(instrument: .bass, userRank: 23, rivalRank: 22, userScore: 965_000, rivalScore: 965_800),
+            .init(instrument: .drums, userRank: 8, rivalRank: 9, userScore: 995_200, rivalScore: 994_900),
+            .init(instrument: .vocals, userRank: 31, rivalRank: 30, userScore: 942_000, rivalScore: 942_600),
         ]),
-        ("Almost Passed", [
-            .init(userRank: 18, rivalRank: 15, userScore: 971_000, rivalScore: 978_000),
-            .init(userRank: 12, rivalRank: 9, userScore: 986_000, rivalScore: 992_000),
-            .init(userRank: 26, rivalRank: 22, userScore: 950_000, rivalScore: 958_000),
-            .init(userRank: 35, rivalRank: 31, userScore: 930_000, rivalScore: 938_000),
+        ("Almost Passed", "Rankings where you're closing in fast.", [
+            .init(instrument: .lead, userRank: 18, rivalRank: 15, userScore: 971_000, rivalScore: 978_000),
+            .init(instrument: .bass, userRank: 12, rivalRank: 9, userScore: 986_000, rivalScore: 992_000),
+            .init(instrument: .drums, userRank: 26, rivalRank: 22, userScore: 950_000, rivalScore: 958_000),
+            .init(instrument: .vocals, userRank: 35, rivalRank: 31, userScore: 930_000, rivalScore: 938_000),
         ]),
-        ("Slipping Away", [
-            .init(userRank: 28, rivalRank: 12, userScore: 945_000, rivalScore: 985_000),
-            .init(userRank: 40, rivalRank: 18, userScore: 910_000, rivalScore: 970_000),
-            .init(userRank: 35, rivalRank: 15, userScore: 930_000, rivalScore: 978_000),
-            .init(userRank: 48, rivalRank: 22, userScore: 890_000, rivalScore: 960_000),
+        ("Slipping Away", "Rankings where the gap keeps growing.", [
+            .init(instrument: .lead, userRank: 28, rivalRank: 12, userScore: 945_000, rivalScore: 985_000),
+            .init(instrument: .bass, userRank: 40, rivalRank: 18, userScore: 910_000, rivalScore: 970_000),
+            .init(instrument: .drums, userRank: 35, rivalRank: 15, userScore: 930_000, rivalScore: 978_000),
+            .init(instrument: .vocals, userRank: 48, rivalRank: 22, userScore: 890_000, rivalScore: 960_000),
         ]),
-        ("Barely Winning", [
-            .init(userRank: 15, rivalRank: 18, userScore: 978_000, rivalScore: 971_000),
-            .init(userRank: 9, rivalRank: 12, userScore: 992_000, rivalScore: 986_000),
-            .init(userRank: 22, rivalRank: 26, userScore: 958_000, rivalScore: 950_000),
-            .init(userRank: 31, rivalRank: 35, userScore: 938_000, rivalScore: 930_000),
+        ("Barely Winning", "Your closest leads over this rival.", [
+            .init(instrument: .lead, userRank: 15, rivalRank: 18, userScore: 978_000, rivalScore: 971_000),
+            .init(instrument: .bass, userRank: 9, rivalRank: 12, userScore: 992_000, rivalScore: 986_000),
+            .init(instrument: .drums, userRank: 22, rivalRank: 26, userScore: 958_000, rivalScore: 950_000),
+            .init(instrument: .vocals, userRank: 31, rivalRank: 35, userScore: 938_000, rivalScore: 930_000),
         ]),
-        ("Pulling Forward", [
-            .init(userRank: 8, rivalRank: 22, userScore: 994_000, rivalScore: 960_000),
-            .init(userRank: 5, rivalRank: 18, userScore: 998_000, rivalScore: 970_000),
-            .init(userRank: 12, rivalRank: 30, userScore: 986_000, rivalScore: 940_000),
-            .init(userRank: 10, rivalRank: 26, userScore: 990_000, rivalScore: 952_000),
+        ("Pulling Forward", "Leads you're extending.", [
+            .init(instrument: .lead, userRank: 8, rivalRank: 22, userScore: 994_000, rivalScore: 960_000),
+            .init(instrument: .bass, userRank: 5, rivalRank: 18, userScore: 998_000, rivalScore: 970_000),
+            .init(instrument: .drums, userRank: 12, rivalRank: 30, userScore: 986_000, rivalScore: 940_000),
+            .init(instrument: .vocals, userRank: 10, rivalRank: 26, userScore: 990_000, rivalScore: 952_000),
         ]),
-        ("Dominating Them", [
-            .init(userRank: 3, rivalRank: 45, userScore: 999_000, rivalScore: 895_000),
-            .init(userRank: 2, rivalRank: 38, userScore: 999_500, rivalScore: 915_000),
-            .init(userRank: 5, rivalRank: 52, userScore: 998_000, rivalScore: 880_000),
-            .init(userRank: 4, rivalRank: 60, userScore: 998_500, rivalScore: 860_000),
+        ("Dominating Them", "Commanding leads over this rival.", [
+            .init(instrument: .lead, userRank: 3, rivalRank: 45, userScore: 999_000, rivalScore: 895_000),
+            .init(instrument: .bass, userRank: 2, rivalRank: 38, userScore: 999_500, rivalScore: 915_000),
+            .init(instrument: .drums, userRank: 5, rivalRank: 52, userScore: 998_000, rivalScore: 880_000),
+            .init(instrument: .vocals, userRank: 4, rivalRank: 60, userScore: 998_500, rivalScore: 860_000),
         ]),
     ]
 }

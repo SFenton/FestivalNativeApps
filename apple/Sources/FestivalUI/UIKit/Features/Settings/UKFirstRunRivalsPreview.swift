@@ -15,7 +15,8 @@ class UKFirstRunRivalPlaybackView: UIView {
     private var nextDeadline: ContinuousClock.Instant?
     private var heldForStillPresentation = false
     private var firstRunSwapInFlight = false
-    private var playbackPaused = false
+    /// Whether the pager currently owns a transient playback pause.
+    private(set) var isFirstRunPlaybackPaused = false
     nonisolated(unsafe) private var sceneObservers: [NSObjectProtocol] = []
 
     /// - Parameter frame: Initial frame.
@@ -70,7 +71,7 @@ class UKFirstRunRivalPlaybackView: UIView {
     ///
     /// - Parameter paused: Whether the shell currently owns a transition.
     func firstRunDemoPausePlayback(_ paused: Bool) {
-        playbackPaused = paused
+        isFirstRunPlaybackPaused = paused
         firstRunPlaybackPolicyDidChange()
     }
 
@@ -127,7 +128,7 @@ class UKFirstRunRivalPlaybackView: UIView {
         let sceneActive = window?.windowScene?.activationState == .foregroundActive
         let runs = FirstRunDemoTickerPolicy.runs(
             active: isFirstRunActive && sceneActive
-                && !UKAccessibility.cardIsOpaque && !playbackPaused,
+                && !UKAccessibility.cardIsOpaque && !isFirstRunPlaybackPaused,
             enabled: firstRunHasAutomaticWork, constrained: false,
             reduceMotion: UKAccessibility.reduceMotion,
             stillBackground: DebugAnimationOverride.stillBackground
@@ -250,6 +251,40 @@ struct UKFirstRunRivalRowGroup {
         section.cardView.accessibilityIdentifier = "\(prefix).card"
         for (index, slot) in slots.enumerated() {
             slot.accessibilityIdentifier = "\(prefix).row.\(index)"
+        }
+        return .init(section: section, slots: slots)
+    }
+
+    /// Builds a production-shaped Head-to-Head category card.
+    ///
+    /// - Parameters:
+    ///   - title: Exact rival-category title.
+    ///   - subtitle: Exact production category explanation, or nil on the tight fit rung.
+    ///   - count: Complete canonical song rows.
+    ///   - showsAction: Whether the inert production View All action fits.
+    ///   - identifierPrefix: Stable identifier stem for the section and its action.
+    /// - Returns: A padded group with unpadded comparison-row slots.
+    static func makeDetail(
+        title: String, subtitle: String?, count: Int, showsAction: Bool,
+        identifierPrefix: String
+    ) -> UKFirstRunRivalRowGroup {
+        let section = UKGroupSectionView(title, subtitle: subtitle)
+        section.translatesAutoresizingMaskIntoConstraints = true
+        let slots = (0..<count).map { _ in UKFirstRunRivalRowSlot() }
+        section.setRows(slots)
+        if showsAction {
+            let action = UKPurpleActionButton(
+                title: ViewAllCta.viewAll, card: title,
+                identifier: "\(identifierPrefix).view-all"
+            )
+            action.isUserInteractionEnabled = false
+            section.setAction(action)
+        }
+        section.accessibilityIdentifier = identifierPrefix
+        section.headerView?.accessibilityIdentifier = "\(identifierPrefix).category"
+        section.cardView.accessibilityIdentifier = "\(identifierPrefix).group"
+        for (index, slot) in slots.enumerated() {
+            slot.accessibilityIdentifier = "\(identifierPrefix).row.\(index)"
         }
         return .init(section: section, slots: slots)
     }
@@ -613,10 +648,9 @@ final class UKFirstRunRivalInstrumentsPreview: UKFirstRunRivalPlaybackView, UKFi
         let slots: [UKFirstRunRivalRowSlot]
     }
 
-    private let instruments: [Instrument] = [.lead, .drums, .vocals]
-    private var positions = Array(repeating: 0, count: 6)
-    private var tick = 0
-    private var singleSide = 0
+    private var rotation = FirstRunInstrumentRotation(
+        visibleInstruments: Instrument.allCases.filter(UKSettings.visibleInstruments().contains)
+    )
     private var sections: [Section] = []
     private var solution = FirstRunRivalsInstrumentsLayout.Solution(
         mode: .single, sections: 1, height: 102, fits: true
@@ -624,6 +658,7 @@ final class UKFirstRunRivalInstrumentsPreview: UKFirstRunRivalPlaybackView, UKFi
     private var measuredRowHeight: CGFloat = 58
     private var measuredHeaderHeight: CGFloat = 36
     private var lastWidth: CGFloat = 0
+    nonisolated(unsafe) private var settingsObserver: NSObjectProtocol?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -631,7 +666,18 @@ final class UKFirstRunRivalInstrumentsPreview: UKFirstRunRivalPlaybackView, UKFi
         isUserInteractionEnabled = false
         accessibilityElementsHidden = true
         accessibilityIdentifier = "fst.first-run.demo.rivals-instruments"
+        settingsObserver = NotificationCenter.default.addObserver(
+            forName: UKSettings.didChange, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refreshVisibleInstruments() }
+        }
         rebuildSections()
+    }
+
+    deinit {
+        if let settingsObserver {
+            NotificationCenter.default.removeObserver(settingsObserver)
+        }
     }
 
     static func firstRunDemoMetrics(for traits: UITraitCollection) -> FirstRunDemoMetrics {
@@ -688,19 +734,47 @@ final class UKFirstRunRivalInstrumentsPreview: UKFirstRunRivalPlaybackView, UKFi
     }
 
     override func firstRunResetStillState() {
-        positions = Array(repeating: 0, count: 6)
-        tick = 0
-        singleSide = 0
-        rebindSections()
+        rotation.reset()
+        rebuildSections()
+    }
+
+    override var firstRunHasAutomaticWork: Bool {
+        let foreground = window?.windowScene?.activationState == .foregroundActive
+        return rotation.visibleInstruments.count > solution.sections
+            && rotation.canRotate(
+                isActive: isFirstRunActive,
+                isPaused: isFirstRunPlaybackPaused,
+                reduceMotion: stage.reduceMotion || UKAccessibility.reduceMotion,
+                voiceOver: UIAccessibility.isVoiceOverRunning,
+                switchControl: UIAccessibility.isSwitchControlRunning,
+                stillBackground: DebugAnimationOverride.stillBackground,
+                opaqueCard: UKAccessibility.cardIsOpaque,
+                sceneActive: foreground
+            )
     }
 
     override func firstRunPerformSwap() async {
-        switch solution.mode {
-        case .single:
-            await swapSingle()
-        case .double:
-            await swapRows()
+        guard firstRunHasAutomaticWork else { return }
+        let containers = sections.map(\.container)
+        let travel = containers.map(firstRunSwapTravel).min() ?? 4
+        firstRunFade(containers, alpha: 0, drop: min(4, travel))
+        do { try await Task.sleep(for: FirstRunDemoTiming.fade) } catch {
+            settleFirstRunMotion()
+            return
         }
+        guard rotation.advance() else {
+            settleFirstRunMotion()
+            return
+        }
+        rebuildSections()
+        let replacements = sections.map(\.container)
+        for container in replacements {
+            container.alpha = 0
+            container.transform = CGAffineTransform(
+                translationX: 0, y: firstRunSwapTravel(for: container)
+            )
+        }
+        firstRunFade(replacements, alpha: 1)
     }
 
     override func layoutSubviews() {
@@ -736,7 +810,8 @@ final class UKFirstRunRivalInstrumentsPreview: UKFirstRunRivalPlaybackView, UKFi
         var next = FirstRunRivalsInstrumentsLayout.solve(
             stageHeight: Double(stage.size.height),
             header: Double(measuredHeaderHeight),
-            row: Double(measuredRowHeight)
+            row: Double(measuredRowHeight),
+            instruments: rotation.visibleInstruments.count
         )
         var fittedDouble = false
         if next.mode == .double {
@@ -744,7 +819,7 @@ final class UKFirstRunRivalInstrumentsPreview: UKFirstRunRivalPlaybackView, UKFi
             while count > 0 {
                 let height = (0..<count).reduce(CGFloat(0)) {
                     $0 + measuredInstrumentSectionHeight(
-                        instrument: instruments[$1], rows: 2, width: stage.size.width
+                        instrument: visibleInstrument(at: $1), rows: 2, width: stage.size.width
                     ) + ($1 > 0 ? 10 : 0)
                 }
                 if height <= stage.size.height + 0.5 {
@@ -757,7 +832,7 @@ final class UKFirstRunRivalInstrumentsPreview: UKFirstRunRivalPlaybackView, UKFi
         }
         if !fittedDouble {
             let height = measuredInstrumentSectionHeight(
-                instrument: .lead, rows: 1, width: stage.size.width
+                instrument: visibleInstrument(at: 0), rows: 1, width: stage.size.width
             )
             next = .init(
                 mode: .single, sections: 1, height: Double(height),
@@ -778,7 +853,7 @@ final class UKFirstRunRivalInstrumentsPreview: UKFirstRunRivalPlaybackView, UKFi
     private func rivalRowHeight(at width: CGFloat) -> CGFloat {
         var measured: CGFloat = 58
         traitCollection.performAsCurrent {
-            measured = instruments.compactMap { instrument -> CGFloat? in
+            measured = instrumentsForMeasurement.compactMap { instrument -> CGFloat? in
                 let pools = FirstRunDemoPool.instrumentRivals[instrument]
                 return (pools.flatMap { $0.above + $0.below } ?? []).map { entry in
                     let row = UKRivalRowView(
@@ -797,7 +872,7 @@ final class UKFirstRunRivalInstrumentsPreview: UKFirstRunRivalPlaybackView, UKFi
     private func headerHeight(at width: CGFloat) -> CGFloat {
         var measured: CGFloat = 36
         traitCollection.performAsCurrent {
-            measured = instruments.map {
+            measured = instrumentsForMeasurement.map {
                 UKSelfSizing.fittingHeight(
                     of: UKInstrumentSectionHeaderView(scope: .instrument($0)), width: width
                 )
@@ -828,25 +903,19 @@ final class UKFirstRunRivalInstrumentsPreview: UKFirstRunRivalPlaybackView, UKFi
     private func rebuildSections() {
         sections.forEach { $0.container.removeFromSuperview() }
         let rowCount = solution.mode == .double ? 2 : 1
-        sections = (0..<solution.sections).map { index in
-            let instrument = instruments[index]
+        let visible = visibleInstrumentSlice()
+        sections = visible.enumerated().map { index, instrument in
+            let prefix = "fst.first-run.demo.rivals-instruments.section.\(index)"
             let group = UKFirstRunRivalRowGroup.make(
                 title: nil, count: rowCount,
-                identifierPrefix: "fst.first-run.demo.rivals-instruments.section.\(instrument.rawValue)"
+                identifierPrefix: prefix
             )
             group.section.accessibilityIdentifier = nil
-            group.section.cardView.accessibilityIdentifier =
-                "fst.first-run.demo.rivals-instruments.card.\(instrument.rawValue)"
-            for (slot, view) in group.slots.enumerated() {
-                view.accessibilityIdentifier =
-                    "fst.first-run.demo.rivals-instruments.row.\(instrument.rawValue).\(slot)"
-            }
             let header = UKInstrumentSectionHeaderView(scope: .instrument(instrument))
-            header.accessibilityIdentifier =
-                "fst.first-run.demo.rivals-instruments.section.\(instrument.rawValue).heading"
+            header.accessibilityIdentifier = "\(prefix).heading"
+            header.accessibilityValue = instrument.rawValue
             let container = UIView()
-            container.accessibilityIdentifier =
-                "fst.first-run.demo.rivals-instruments.section.\(instrument.rawValue)"
+            container.accessibilityIdentifier = prefix
             container.addSubview(header)
             container.addSubview(group.section)
             addSubview(container)
@@ -862,99 +931,79 @@ final class UKFirstRunRivalInstrumentsPreview: UKFirstRunRivalPlaybackView, UKFi
     private func rebindSections() {
         for (sectionIndex, section) in sections.enumerated() {
             for (slotIndex, slot) in section.slots.enumerated() {
-                let shownSlot: Int
-                let direction: RivalDirection
-                if solution.mode == .single {
-                    shownSlot = singleSide
-                    direction = singleSide == 0 ? .above : .below
-                } else {
-                    shownSlot = slotIndex
-                    direction = slotIndex == 0 ? .above : .below
-                }
-                let absolute = sectionIndex * 2 + shownSlot
-                guard let rival = rival(instrument: section.instrument, side: shownSlot, position: positions[absolute])
+                let side = slotIndex
+                let direction: RivalDirection = side == 0 ? .above : .below
+                guard let rival = rival(instrument: section.instrument, side: side)
                 else { continue }
+                let prefix =
+                    "fst.first-run.demo.rivals-instruments.section.\(sectionIndex)"
                 slot.setRival(
                     rival, direction: direction,
-                    identifier: "fst.first-run.demo.rivals-instruments.row.\(section.instrument.rawValue).\(slotIndex)"
+                    identifier: "\(prefix).row.\(slotIndex)"
                 )
             }
         }
         updateSnapshot()
     }
 
-    private func rival(instrument: Instrument, side: Int, position: Int) -> FirstRunDemoPool.RivalEntry? {
+    /// The primary rival for a category and direction.
+    ///
+    /// - Parameters:
+    ///   - instrument: Visible chart category.
+    ///   - side: Zero for Above, one for Below.
+    /// - Returns: The category's first rival in that direction.
+    private func rival(instrument: Instrument, side: Int) -> FirstRunDemoPool.RivalEntry? {
         guard let pools = FirstRunDemoPool.instrumentRivals[instrument] else { return nil }
         let pool = side == 0 ? pools.above : pools.below
-        return pool.isEmpty ? nil : pool[position % pool.count]
+        return pool.first
     }
 
-    private func swapSingle() async {
-        guard let section = sections.first else { return }
-        firstRunFade(
-            [section.group.section.cardView], alpha: 0,
-            drop: firstRunSwapTravel(for: section.group.section.cardView)
-        )
-        do { try await Task.sleep(for: FirstRunDemoTiming.fade) } catch {
-            settleFirstRunMotion()
-            return
-        }
-        positions[singleSide] += 1
-        singleSide = 1 - singleSide
-        rebindSections()
-        let slot = section.slots[0]
-        slot.alpha = 0
-        slot.transform = CGAffineTransform(
-            translationX: 0, y: firstRunSwapTravel(for: slot)
-        )
-        section.group.section.cardView.alpha = 0
-        section.group.section.cardView.transform = CGAffineTransform(
-            translationX: 0, y: firstRunSwapTravel(for: section.group.section.cardView)
-        )
-        UKFirstRunRivalGroupsPreview.animateEntrance(slot, delay: 0, rise: 0)
-        UKFirstRunRivalGroupsPreview.animateEntrance(section.group.section.cardView, delay: 0, rise: 0)
-        tick += 1
+    /// The rotation's safely clamped zero-based selection index.
+    private var currentIndex: Int {
+        let visible = rotation.visibleInstruments
+        guard let selected = rotation.currentInstrument,
+              let index = visible.firstIndex(of: selected) else { return 0 }
+        return index
     }
 
-    private func swapRows() async {
-        let visibleCount = sections.reduce(0) { $0 + $1.slots.count }
-        let indices = Array(
-            FirstRunDemoRotation.swapIndices(rowCount: visibleCount, tick: tick).prefix(1)
-        )
-        let slots = sections.flatMap(\.slots)
-        let selected = indices.compactMap { slots.indices.contains($0) ? slots[$0] : nil }
-        firstRunFade(selected, alpha: 0, drop: min(
-            4, selected.map { firstRunSwapTravel(for: $0) }.min() ?? 4
-        ))
-        do { try await Task.sleep(for: FirstRunDemoTiming.fade) } catch {
-            settleFirstRunMotion()
-            return
-        }
-        for index in indices where slots.indices.contains(index) {
-            positions[index] += 1
-        }
-        tick += 1
-        rebindSections()
-        for (delay, slot) in selected.enumerated() {
-            slot.alpha = 0
-            slot.transform = CGAffineTransform(
-                translationX: 0, y: firstRunSwapTravel(for: slot)
-            )
-            UKFirstRunRivalGroupsPreview.animateEntrance(
-                slot, delay: Double(delay) * FirstRunMotion.rowStaggerSeconds, rise: 0
-            )
-        }
+    /// Visible instruments used for measurement, with Lead as the no-settings fallback.
+    private var instrumentsForMeasurement: [Instrument] {
+        rotation.visibleInstruments.isEmpty ? [.lead] : rotation.visibleInstruments
+    }
+
+    /// Safely selects an instrument from the current visible source order.
+    ///
+    /// - Parameter index: Requested visible-instrument slot.
+    /// - Returns: The chart at `index`, or Lead for an empty Settings set.
+    private func visibleInstrument(at index: Int) -> Instrument {
+        let visible = instrumentsForMeasurement
+        return visible.indices.contains(index) ? visible[index] : visible[0]
+    }
+
+    /// The current category slice, clamped by the fitted section count.
+    ///
+    /// - Returns: Stable-position instruments to draw, beginning at the rotation index.
+    private func visibleInstrumentSlice() -> [Instrument] {
+        let visible = rotation.visibleInstruments
+        guard !visible.isEmpty, solution.sections > 0 else { return [] }
+        let count = min(solution.sections, visible.count)
+        return (0..<count).map { visible[(currentIndex + $0) % visible.count] }
+    }
+
+    /// Reseeds the category rotation after a live Settings change.
+    private func refreshVisibleInstruments() {
+        let visible = Instrument.allCases.filter(UKSettings.visibleInstruments().contains)
+        guard rotation.setVisibleInstruments(visible) else { return }
+        lastWidth = 0
+        refit(geometryChanged: false)
+        firstRunRestartClock()
     }
 
     private func updateSnapshot() {
         let rows = sections.flatMap { section in
-            section.slots.enumerated().map { index, _ in
-                let side = solution.mode == .single ? singleSide : index
-                let name = rival(
-                    instrument: section.instrument, side: side,
-                    position: positions[section.instrument == .lead ? 0 + side : (instruments.firstIndex(of: section.instrument) ?? 0) * 2 + side]
-                )?.name ?? ""
-                return "\(section.instrument.rawValue).\(index).\(side).\(name)"
+            section.slots.enumerated().compactMap { index, slot in
+                let rival = rival(instrument: section.instrument, side: index)
+                return rival.map { "\(section.instrument.rawValue).\(index).\($0.name)" }
             }
         }
         accessibilityValue = "\(solution.mode).\(solution.sections):\(rows.joined(separator: ","))"
@@ -979,6 +1028,8 @@ final class UKFirstRunRivalsDetailPreview: UKFirstRunRivalPlaybackView, UKFirstR
     private var sourceSignature = ""
     private var phase = 0
     private var fittedCount = 0
+    private var showsSubtitle = true
+    private var showsAction = true
     private var measuredRowHeight: CGFloat = 84
     private var measuredHeaderHeight: CGFloat = 22
     private var mayLoadArtwork = false
@@ -1150,15 +1201,25 @@ final class UKFirstRunRivalsDetailPreview: UKFirstRunRivalPlaybackView, UKFirstR
         measuredHeaderHeight = headerHeight(at: stage.size.width)
         let old = fittedCount
         let poolCount = rotation?.pool.count ?? 4
-        fittedCount = max(1, FirstRunRivalsDetailFit.count(
+        fittedCount = min(3, max(1, FirstRunRivalsDetailFit.count(
             availableHeight: Double(stage.size.height),
             header: Double(measuredHeaderHeight),
             row: Double(measuredRowHeight),
             poolCount: poolCount == 0 ? 4 : poolCount
-        ))
-        while fittedCount > 1,
-              measuredDetailGroupHeight(rows: fittedCount, width: stage.size.width) > stage.size.height + 0.5 {
-            fittedCount -= 1
+        )))
+        showsSubtitle = true
+        showsAction = true
+        while measuredDetailGroupHeight(rows: fittedCount, width: stage.size.width)
+                > stage.size.height + 0.5 {
+            if showsSubtitle {
+                showsSubtitle = false
+            } else if showsAction {
+                showsAction = false
+            } else if fittedCount > 1 {
+                fittedCount -= 1
+            } else {
+                break
+            }
         }
         rotation?.resize(visible: fittedCount)
         rebuildGroup()
@@ -1219,7 +1280,10 @@ final class UKFirstRunRivalsDetailPreview: UKFirstRunRivalPlaybackView, UKFirstR
         var measured: CGFloat = 22
         traitCollection.performAsCurrent {
             measured = FirstRunDemoPool.rivalDetailCategories.map {
-                UKSelfSizing.fittingHeight(of: UKSectionHeaderView($0.title), width: max(1, width - 8))
+                UKSelfSizing.fittingHeight(
+                    of: UKSectionHeaderView($0.title, subtitle: $0.subtitle),
+                    width: max(1, width - 8)
+                )
             }.max() ?? 22
         }
         return measured
@@ -1227,8 +1291,11 @@ final class UKFirstRunRivalsDetailPreview: UKFirstRunRivalPlaybackView, UKFirstR
 
     private func measuredDetailGroupHeight(rows: Int, width: CGFloat) -> CGFloat {
         let category = FirstRunDemoPool.rivalDetailCategories[phase % FirstRunDemoPool.rivalDetailCategories.count]
-        let group = UKFirstRunRivalRowGroup.make(
-            title: category.title, count: rows,
+        let group = UKFirstRunRivalRowGroup.makeDetail(
+            title: category.title,
+            subtitle: showsSubtitle ? category.subtitle : nil,
+            count: rows,
+            showsAction: showsAction,
             identifierPrefix: "fst.first-run.demo.measure-detail"
         )
         for (index, slot) in group.slots.enumerated() {
@@ -1252,8 +1319,11 @@ final class UKFirstRunRivalsDetailPreview: UKFirstRunRivalPlaybackView, UKFirstR
         guard fittedCount > 0 else { return }
         group?.section.removeFromSuperview()
         let category = FirstRunDemoPool.rivalDetailCategories[phase % FirstRunDemoPool.rivalDetailCategories.count]
-        let next = UKFirstRunRivalRowGroup.make(
-            title: category.title, count: fittedCount,
+        let next = UKFirstRunRivalRowGroup.makeDetail(
+            title: category.title,
+            subtitle: showsSubtitle ? category.subtitle : nil,
+            count: fittedCount,
+            showsAction: showsAction,
             identifierPrefix: "fst.first-run.demo.rivals-detail"
         )
         group = next
@@ -1286,7 +1356,7 @@ final class UKFirstRunRivalsDetailPreview: UKFirstRunRivalPlaybackView, UKFirstR
             songId: song.songId,
             title: redacted ? nil : song.title,
             artist: redacted ? nil : song.artist,
-            instrument: Instrument.lead.rawValue,
+            instrument: rank.instrument.rawValue,
             userRank: rank.userRank,
             rivalRank: rank.rivalRank,
             rankDelta: rank.rivalRank - rank.userRank,
@@ -1337,8 +1407,14 @@ final class UKFirstRunRivalsDetailPreview: UKFirstRunRivalPlaybackView, UKFirstR
     }
 
     private func updateSnapshot() {
-        let title = FirstRunDemoPool.rivalDetailCategories[phase % FirstRunDemoPool.rivalDetailCategories.count].title
-        accessibilityValue = "\(phase % FirstRunDemoPool.rivalDetailCategories.count):\(title):\(fittedCount):\(rotation == nil ? "redacted" : "live")"
+        let category = FirstRunDemoPool.rivalDetailCategories[
+            phase % FirstRunDemoPool.rivalDetailCategories.count
+        ]
+        let instruments = category.ranks.prefix(fittedCount).map(\.instrument.rawValue).joined(separator: ",")
+        accessibilityValue =
+            "\(phase % FirstRunDemoPool.rivalDetailCategories.count):\(category.title):"
+            + "\(category.subtitle):\(fittedCount):\(instruments):"
+            + "\(showsAction ? "action" : "compact"):\(rotation == nil ? "redacted" : "live")"
     }
 }
 #endif

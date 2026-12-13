@@ -142,13 +142,24 @@ struct FirstRunRotatingDemoDataTests {
         ).isEmpty)
     }
 
-    @Test("Instrument rival slots walk their own above/below pools and wrap")
+    @Test("Instrument rival categories keep canonical above and below pools")
     func instrumentRivalSlots() {
-        let names = (0..<4).map { FirstRunRivalsInstrumentsDemo.rival(slot: 0, position: $0)?.name }
-        #expect(names == ["StageKnight", "FretPhenom", "NeonPick", "StageKnight"])
-        #expect(FirstRunRivalsInstrumentsDemo.rival(slot: 3, position: 1)?.name == "OffBeat")
-        #expect(FirstRunRivalsInstrumentsDemo.rival(slot: 5, position: 2)?.name == "KeyDrifter")
-        #expect(FirstRunRivalsInstrumentsDemo.rival(slot: 6, position: 0) == nil)
+        #expect(
+            FirstRunRivalsInstrumentsDemo.rival(instrument: .lead, side: 0)?.name
+                == "StageKnight"
+        )
+        #expect(
+            FirstRunRivalsInstrumentsDemo.rival(instrument: .drums, side: 1)?.name
+                == "RhythmEdge"
+        )
+        #expect(
+            FirstRunRivalsInstrumentsDemo.rival(instrument: .bass, side: 0)?.name
+                == "LowTide"
+        )
+        #expect(
+            FirstRunRivalsInstrumentsDemo.rival(instrument: .proDrums, side: 1)?.name
+                == "PedalPilot"
+        )
     }
 
     @Test("Rival overview pools match the web's six above and six below")
@@ -165,6 +176,22 @@ struct FirstRunRotatingDemoDataTests {
         #expect(FirstRunDemoPool.rivalsBelow[0].aheadCount == 58)
         #expect(FirstRunDemoPool.instrumentRivals[.lead]?.above[0].behindCount == 62)
         #expect(FirstRunDemoPool.instrumentRivals[.lead]?.above[0].aheadCount == 78)
+        #expect(Set(FirstRunDemoPool.instrumentRivals.keys) == Set(Instrument.allCases))
+        #expect(Instrument.allCases.allSatisfy {
+            FirstRunDemoPool.instrumentRivals[$0]?.above.count == 3
+                && FirstRunDemoPool.instrumentRivals[$0]?.below.count == 3
+        })
+    }
+
+    @Test("All instruments have eight distinct rankings while Lead stays byte-identical")
+    func instrumentRankings() {
+        #expect(FirstRunDemoPool.rankings(for: .lead) == FirstRunDemoPool.rankings)
+        #expect(Instrument.allCases.allSatisfy {
+            FirstRunDemoPool.rankings(for: $0).count == 8
+        })
+        #expect(Set(Instrument.allCases.map {
+            FirstRunDemoPool.rankings(for: $0).map(\.name)
+        }).count == Instrument.allCases.count)
     }
 
     @Test("Rivals detail cycles the web's six categories, four rank rows each")
@@ -175,6 +202,17 @@ struct FirstRunRotatingDemoDataTests {
             "Dominating Them",
         ])
         #expect(categories.allSatisfy { $0.ranks.count == 4 })
+        #expect(categories.map(\.subtitle) == [
+            "Your tightest races with this rival.",
+            "Rankings where you're closing in fast.",
+            "Rankings where the gap keeps growing.",
+            "Your closest leads over this rival.",
+            "Leads you're extending.",
+            "Commanding leads over this rival.",
+        ])
+        #expect(categories.allSatisfy {
+            Set($0.ranks.map(\.instrument)) == [.lead, .bass, .drums, .vocals]
+        })
     }
 
     @Test("Metadata demo picks a web META_DATA record from the song's title")

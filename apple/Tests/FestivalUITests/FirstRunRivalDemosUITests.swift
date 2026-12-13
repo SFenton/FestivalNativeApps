@@ -83,20 +83,68 @@ struct FirstRunRivalDemosUITests {
             .init(size: demo.bounds.size, isSplit: false, reduceMotion: true)
         )
         demo.layoutIfNeeded()
-        let lead = try identified("fst.first-run.demo.rivals-instruments.card.Solo_Guitar", in: demo)
-        _ = try identified("fst.first-run.demo.rivals-instruments.row.Solo_Guitar.0", in: demo)
-        _ = try identified("fst.first-run.demo.rivals-instruments.row.Solo_Guitar.1", in: demo)
+        let lead = try identified(
+            "fst.first-run.demo.rivals-instruments.section.0.card", in: demo
+        )
+        _ = try identified(
+            "fst.first-run.demo.rivals-instruments.section.0.heading", in: demo
+        )
+        _ = try identified(
+            "fst.first-run.demo.rivals-instruments.section.0.row.0", in: demo
+        )
+        _ = try identified(
+            "fst.first-run.demo.rivals-instruments.section.0.row.1", in: demo
+        )
+        #expect(demo.accessibilityValue?.contains(Instrument.lead.rawValue) == true)
+        #expect(demo.accessibilityValue?.contains("StageKnight") == true)
         #expect(descendants(in: lead).filter { $0 is UIImageView }.contains {
             $0.accessibilityIdentifier == nil
         })
         try assertInsideStage([lead], demo: demo)
     }
 
+    @Test("All instrument category samples include Bass and the Pro and Karaoke charts")
+    func instrumentCategoryPoolsCoverSettings() throws {
+        #expect(Set(FirstRunDemoPool.instrumentRivals.keys) == Set(Instrument.allCases))
+        for instrument in Instrument.allCases {
+            let pools = try #require(FirstRunDemoPool.instrumentRivals[instrument])
+            #expect(pools.above.count == 3)
+            #expect(pools.below.count == 3)
+        }
+        #expect(FirstRunDemoPool.instrumentRivals[.bass]?.above[0].name == "LowTide")
+    }
+
+    @Test("P11 makeDetail matches the padded production category contract")
+    func detailFactoryUsesProductionStructure() throws {
+        let group = UKFirstRunRivalRowGroup.makeDetail(
+            title: "Closest Battles",
+            subtitle: "Your tightest races with this rival.",
+            count: 1,
+            showsAction: true,
+            identifierPrefix: "fst.test.rival-detail"
+        )
+        group.section.frame = CGRect(x: 0, y: 0, width: 360, height: 260)
+        let action = try identified("fst.test.rival-detail.view-all", in: group.section)
+        #expect(action is UKPurpleActionButton)
+        #expect(!action.isUserInteractionEnabled)
+        let labels = descendants(in: group.section).compactMap {
+            ($0 as? UILabel)?.text
+        }
+        #expect(labels.contains("Closest Battles"))
+        #expect(labels.contains("Your tightest races with this rival."))
+        #expect(labels.contains(ViewAllCta.viewAll))
+        group.section.layoutIfNeeded()
+        let slot = try #require(group.slots.first)
+        let holder = try #require(slot.superview)
+        #expect(holder !== group.section.cardView)
+        #expect(slot.convert(slot.bounds, to: group.section.cardView).minX >= 15.5)
+    }
+
     @Test("Head-to-head redacts unavailable catalogue words without fallback IDs")
     func detailUsesCanonicalRowsAndWordlessRedaction() throws {
         let starts = Starts()
         let demo = UKFirstRunRivalsDetailPreview(session: sessionWithoutReads(starts))
-        demo.frame = CGRect(x: 0, y: 0, width: 360, height: 285)
+        demo.frame = CGRect(x: 0, y: 0, width: 360, height: 402)
         demo.firstRunDemoAvailableSizeDidChange(
             .init(size: demo.bounds.size, isSplit: true, reduceMotion: true)
         )
@@ -113,9 +161,46 @@ struct FirstRunRivalDemosUITests {
         let rows = descendants(in: demo).filter {
             $0.accessibilityIdentifier?.hasPrefix("fst.first-run.demo.rivals-detail.row.") == true
         }
+        let allLabels = descendants(in: demo).compactMap { $0 as? UILabel }.map(\.text).compactMap { $0 }
+        let action = try identified(
+            "fst.first-run.demo.rivals-detail.view-all", in: demo
+        )
         #expect(!rows.isEmpty)
+        #expect(allLabels.contains("Closest Battles"))
+        #expect(allLabels.contains("Your tightest races with this rival."))
+        #expect(action is UKPurpleActionButton)
+        #expect(!action.isUserInteractionEnabled)
+        let spokenRows = rows.compactMap {
+            ($0 as? UKFirstRunRivalRowSlot)?.subviews.first?.accessibilityLabel
+        }
+        #expect(spokenRows.contains { $0.contains(Instrument.lead.label) })
+        #expect(spokenRows.contains { $0.contains(Instrument.bass.label) })
         try assertInsideStage([card] + rows, demo: demo)
         #expect(starts.value == 0)
+    }
+
+    @Test("Head-to-head drops subtitle and View All cleanly on a tight 180pt stage")
+    func detailTightStageFit() throws {
+        let demo = UKFirstRunRivalsDetailPreview(
+            session: sessionWithoutReads(Starts())
+        )
+        demo.frame = CGRect(x: 0, y: 0, width: 332, height: 180)
+        demo.firstRunDemoAvailableSizeDidChange(
+            .init(size: demo.bounds.size, isSplit: true, reduceMotion: true)
+        )
+        demo.firstRunDemoSetActive(true, animated: false)
+        demo.layoutIfNeeded()
+        let labels = descendants(in: demo).compactMap {
+            ($0 as? UILabel)?.text
+        }
+        #expect(!labels.contains("Your tightest races with this rival."))
+        #expect(!labels.contains(ViewAllCta.viewAll))
+        let card = try identified(
+            "fst.first-run.demo.rivals-detail.group", in: demo
+        )
+        try assertInsideStage([card], demo: demo)
+        #expect(demo.accessibilityValue?.contains("compact") == true)
+        #expect(demo.accessibilityElementsHidden)
     }
 
     @Test("Head-to-head artwork stays loaded across a pager pause and swipe")
@@ -398,6 +483,163 @@ struct FirstRunCompeteDemosUITests {
         #expect(descendants(in: below).contains { $0 is UKRivalRowView })
         #expect(demo.accessibilityElementsHidden)
         #expect(demo.firstRunDemoMetrics.fit == .reflow)
+    }
+}
+
+/// Hosted UIKit checks of the real five-second clocks, rather than XCUITest reads of hidden demos.
+@Suite("UIKit first-run instrument rotation", .serialized)
+@MainActor
+struct FirstRunDemoRotationUITests {
+    private static let instrumentKeys = [
+        "fst.settings.showLead", "fst.settings.showBass", "fst.settings.showDrums",
+        "fst.settings.showVocals", "fst.settings.showProLead", "fst.settings.showProBass",
+        "fst.settings.showKaraoke", "fst.settings.showProCymbals",
+        "fst.settings.showProDrums",
+    ]
+
+    /// Runs a block with only Lead and Bass visible, restoring the shared Settings store.
+    ///
+    /// - Parameter body: Asynchronous hosted observation to execute.
+    private func withLeadAndBass(_ body: @MainActor () async throws -> Void) async throws {
+        let defaults = UserDefaults.standard
+        let keys = Self.instrumentKeys + ["fst.accessibility.reduceMotion"]
+        let originals = keys.map { ($0, defaults.object(forKey: $0)) }
+        for key in Self.instrumentKeys {
+            defaults.set(
+                key == "fst.settings.showLead" || key == "fst.settings.showBass",
+                forKey: key
+            )
+        }
+        defaults.set(false, forKey: "fst.accessibility.reduceMotion")
+        NotificationCenter.default.post(name: UKSettings.didChange, object: nil)
+        defer {
+            for (key, value) in originals {
+                if let value { defaults.set(value, forKey: key) }
+                else { defaults.removeObject(forKey: key) }
+            }
+            NotificationCenter.default.post(name: UKSettings.didChange, object: nil)
+        }
+        try await body()
+    }
+
+    /// All descendants in preorder for hosted identifier and state assertions.
+    ///
+    /// - Parameter view: Root view to enumerate.
+    /// - Returns: The root followed by every descendant.
+    private func descendants(in view: UIView) -> [UIView] {
+        [view] + view.subviews.flatMap { descendants(in: $0) }
+    }
+
+    /// Resolves one exact identifier in a hosted demo tree.
+    ///
+    /// - Parameters:
+    ///   - identifier: Expected accessibility identifier.
+    ///   - view: Root view to search.
+    /// - Returns: Matching subview.
+    private func identified(_ identifier: String, in view: UIView) throws -> UIView {
+        try #require(
+            descendants(in: view).first { $0.accessibilityIdentifier == identifier }
+        )
+    }
+
+    @Test(
+        "P9 hosted Leaderboards clocks rotate complete rows at five seconds",
+        arguments: [
+            ("leaderboards-overview", CGSize(width: 375, height: 360)),
+            ("compete-leaderboards", CGSize(width: 472, height: 402)),
+        ]
+    )
+    func leaderboardsRotation(slide: (String, CGSize)) async throws {
+        try await withLeadAndBass {
+            let scene = try #require(
+                UIApplication.shared.connectedScenes
+                    .compactMap { $0 as? UIWindowScene }
+                    .first { $0.activationState == .foregroundActive }
+            )
+            let window = UIWindow(windowScene: scene)
+            let controller = UIViewController()
+            let demo = try #require(UKFirstRunRankingsPreview(slideID: slide.0))
+            window.rootViewController = controller
+            controller.view.addSubview(demo)
+            window.makeKeyAndVisible()
+            defer { window.isHidden = true }
+            demo.frame = CGRect(origin: .zero, size: slide.1)
+            demo.firstRunDemoAvailableSizeDidChange(
+                .init(size: slide.1, isSplit: false, reduceMotion: false)
+            )
+            demo.firstRunDemoSetActive(true, animated: false)
+            demo.layoutIfNeeded()
+
+            let prefix = "fst.first-run.demo.\(slide.0)"
+            let header = try identified("\(prefix).header", in: demo)
+            let originalInstrument = header.accessibilityValue
+            let action = slide.0 == "compete-leaderboards"
+                ? try identified("\(prefix).view-all", in: demo)
+                : nil
+            let originalNames = descendants(in: demo).compactMap {
+                ($0 as? UKRankingRowView)?.debugNameLabel.text
+            }
+            try await Task.sleep(for: FirstRunDemoTiming.swapInterval + .milliseconds(700))
+            demo.layoutIfNeeded()
+
+            let replacement = try identified("\(prefix).header", in: demo)
+            #expect(replacement.accessibilityValue != originalInstrument)
+            #expect(demo.accessibilityValue == replacement.accessibilityValue)
+            #expect((1...8).allSatisfy { rowIndex in
+                descendants(in: demo).contains { view in
+                    view.accessibilityIdentifier == "\(prefix).row.\(rowIndex)"
+                }
+            })
+            let replacementNames = descendants(in: demo).compactMap {
+                ($0 as? UKRankingRowView)?.debugNameLabel.text
+            }
+            #expect(replacementNames != originalNames)
+            if let action {
+                let replacementAction = try identified("\(prefix).view-all", in: demo)
+                #expect(replacementAction === action)
+            }
+            #expect(demo.accessibilityElementsHidden)
+        }
+    }
+
+    @Test("P10 hosted Rivals clock rotates category slots at five seconds")
+    func rivalsCategoryRotation() async throws {
+        try await withLeadAndBass {
+            let scene = try #require(
+                UIApplication.shared.connectedScenes
+                    .compactMap { $0 as? UIWindowScene }
+                    .first { $0.activationState == .foregroundActive }
+            )
+            let window = UIWindow(windowScene: scene)
+            let controller = UIViewController()
+            let demo = UKFirstRunRivalInstrumentsPreview()
+            window.rootViewController = controller
+            controller.view.addSubview(demo)
+            window.makeKeyAndVisible()
+            defer { window.isHidden = true }
+            demo.frame = CGRect(x: 0, y: 0, width: 375, height: 180)
+            demo.firstRunDemoAvailableSizeDidChange(
+                .init(size: demo.bounds.size, isSplit: true, reduceMotion: false)
+            )
+            demo.firstRunDemoSetActive(true, animated: false)
+            demo.layoutIfNeeded()
+
+            _ = try identified(
+                "fst.first-run.demo.rivals-instruments.section.0.heading", in: demo
+            )
+            _ = try identified(
+                "fst.first-run.demo.rivals-instruments.section.0.row.0", in: demo
+            )
+            let original = demo.accessibilityValue
+            try await Task.sleep(for: FirstRunDemoTiming.swapInterval + .milliseconds(700))
+            demo.layoutIfNeeded()
+            #expect(demo.accessibilityValue != original)
+            #expect(demo.accessibilityValue?.contains(Instrument.bass.rawValue) == true)
+            _ = try identified(
+                "fst.first-run.demo.rivals-instruments.section.0.heading", in: demo
+            )
+            #expect(demo.accessibilityElementsHidden)
+        }
     }
 }
 #endif
