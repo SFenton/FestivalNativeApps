@@ -10,6 +10,12 @@ import Foundation
 /// stagger steps and the description one step later. The counts are the web catalogue's
 /// per-slide `contentStaggerCount`; a slide without one has no text delay.
 public enum FirstRunMotion {
+    /// Web shell presentation and dismissal duration.
+    public static let presentationSeconds: Double = 0.3
+    /// Web shell's opening scale.
+    public static let presentationScale: Double = 0.95
+    /// Web shell's opening vertical offset, in points.
+    public static let presentationRise: Double = 10
     /// The web's `STAGGER_INTERVAL` between cascade steps, in seconds.
     public static let staggerSeconds: Double = 0.125
     /// Row cascade of leaderboard, rival and Item Shop row demos (web `delay={i * 80}`).
@@ -20,6 +26,24 @@ public enum FirstRunMotion {
     public static let detailStaggerSeconds: Double = 0.1
     /// Fade-out of a slide's content as it leaves (web `FAST_FADE_MS` 200 ms ease-in).
     public static let exitSeconds: Double = 0.2
+    /// Incoming slide entrance (web `FadeIn`).
+    public static let entranceSeconds: Double = 0.4
+    /// Vertical rise of an incoming slide element, in points.
+    public static let entranceRise: Double = 12
+    /// Horizontal travel required to recognize a body swipe, in points.
+    public static let swipeThreshold: Double = 50
+    /// Position-dot colour and scale transition.
+    public static let dotSeconds: Double = 0.2
+    /// Scale of the active position dot.
+    public static let activeDotScale: Double = 1.25
+
+    /// Delay of one demo-group entrance step after a slide commits.
+    ///
+    /// - Parameter step: Zero-based entrance step.
+    /// - Returns: Delay in seconds.
+    public static func entranceDelay(for step: Int) -> Double {
+        Double(max(0, step)) * staggerSeconds
+    }
 
     /// Whether entrances animate.
     ///
@@ -61,8 +85,8 @@ public enum FirstRunMotion {
     /// - Returns: Title and description delays in seconds; 0 and one step for a slide
     ///   without a count, as the web's `0 * STAGGER_INTERVAL`.
     public static func textDelays(slideId: String) -> (title: Double, description: Double) {
-        let count = Double(contentStaggerCounts[slideId] ?? 0)
-        return (count * staggerSeconds, (count + 1) * staggerSeconds)
+        let count = contentStaggerCounts[slideId] ?? 0
+        return (entranceDelay(for: count), entranceDelay(for: count + 1))
     }
 }
 

@@ -18,7 +18,7 @@ import FestivalDesign
 ///   after a swap (HIG VoiceOver: "Exclude purely decorative images that convey no useful or
 ///   actionable information");
 /// - in the carousel, a swap leaves the slide's name, role and frame, the reading order and
-///   the Next and Skip targets unchanged at Large and AX5, so nothing moves under the
+///   the Next target unchanged at Large and AX5, so nothing moves under the
 ///   VoiceOver cursor;
 /// - system or in-app Reduce Motion holds every rotating demo on its first state past its swap
 ///   interval (HIG Accessibility: "When Reduce Motion is on, reduce automatic and repetitive
@@ -276,7 +276,7 @@ struct FirstRunDemoRotationAccessibilityTests {
         let order: [String]
         /// The slide element's name and role.
         let slide: String
-        /// Frames of the slide and the guide's own controls (page dots, Next, Skip), whole points.
+        /// Frames of the slide and the guide's own controls (page dots and Next), whole points.
         let frames: [String: CGRect]
 
         var description: String { "\(order) | \(slide) | \(frames)" }
@@ -302,8 +302,8 @@ struct FirstRunDemoRotationAccessibilityTests {
     /// The carousel on a rotating song demo (Statistics Top Songs, two rows per swap), with
     /// motion allowed, at Large and AX5: across at least one swap the slide stays one static
     /// text element named by its title and description only, the reading order (slide, page
-    /// dots, Next, Skip) and every frame stay put, no demo text reaches VoiceOver, and Next and
-    /// Skip keep full-size on-screen targets (``FirstRunDemoSongsAccessibilityTests/assertTargets(in:)``).
+    /// dots and Next) and every frame stay put, no demo text reaches VoiceOver, and Next keeps a
+    /// full-size on-screen target (``FirstRunDemoSongsAccessibilityTests/assertTargets(in:)``).
     @Test(arguments: [DynamicTypeSize.large, .accessibility5])
     func carouselSlideReadsTheSameAcrossASwap(_ typeSize: DynamicTypeSize) async throws {
         let session = try await Self.rotationSession()
@@ -330,7 +330,7 @@ struct FirstRunDemoRotationAccessibilityTests {
         )
         let window = nativeHostedWindow(host, size: size)
         defer { window.orderOut(nil) }
-        try await nativeHostedSettle(host, untilText: [slides[0].title, "Page", "Next", "Skip"])
+        try await nativeHostedSettle(host, untilText: [slides[0].title, "Page", "Next"])
         let entrance = FirstRunMotion.textDelays(slideId: slides[0].id).description + FirstRunDemoTiming.fadeSeconds + 0.3
         try await Task.sleep(for: .seconds(entrance))
         let first = try await nativeHostedSettle(host, animationGrace: .milliseconds(600))
@@ -339,13 +339,13 @@ struct FirstRunDemoRotationAccessibilityTests {
             baseline.slide == "AXStaticText '\(slides[0].title). \(FirstRunCopy.mac(slides[0].description))'",
             "\(baseline)"
         )
-        let ordered = ["fst.first-run.dots", "fst.first-run.next", "fst.first-run.skip"].compactMap {
+        let ordered = ["fst.first-run.dots", "fst.first-run.next"].compactMap {
             baseline.order.firstIndex(of: "#\($0)")
         }
         let slideIndex = baseline.order.firstIndex { $0.hasPrefix("\(slides[0].title). ") }
-        #expect(ordered.count == 3 && ordered == ordered.sorted(), "dots, Next, Skip in order: \(baseline.order)")
+        #expect(ordered.count == 2 && ordered == ordered.sorted(), "dots and Next in order: \(baseline.order)")
         #expect(slideIndex.map { $0 < (ordered.first ?? 0) } == true, "the slide reads first: \(baseline.order)")
-        let framed = ["slide", "fst.first-run.dots", "fst.first-run.next", "fst.first-run.skip"]
+        let framed = ["slide", "fst.first-run.dots", "fst.first-run.next"]
         #expect(framed.allSatisfy { baseline.frames[$0].map { !$0.isEmpty } == true }, "\(baseline.frames)")
 
         let clock = ContinuousClock()

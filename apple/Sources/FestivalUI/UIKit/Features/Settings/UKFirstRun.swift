@@ -6,58 +6,55 @@ import UIKit
 
 // MARK: - Carousel
 
-/// The native first-run carousel (``FirstRunCarouselView``): paged slides, white page dots,
-/// Back at the leading edge of the bar from the second page on, a large prominent Next/Done
-/// with Skip beneath it while pages remain. Only the pages actually shown are recorded in
-/// ``viewing``. Close, swiping down and tapping outside the sheet all dismiss.
-///
-/// A slide displays its live UIKit preview where ported and the page's illustration otherwise.
+/// The single-stage UIKit first-run carousel. A request first fades the committed
+/// slide, then remounts only the incoming slide; the chrome remains fixed.
 @MainActor
-final class UKFirstRunCarouselViewController: UIViewController, UIScrollViewDelegate {
-    /// Fraction of the screen height the carousel covers (``FirstRunSheetStyle``).
-    static let heightFraction: CGFloat = 0.86
-
+final class UKFirstRunCarouselViewController: UIViewController, UIGestureRecognizerDelegate {
     private let page: FirstRunPageKey
     private let slides: [FirstRunSlide]
     private let session: FestivalSession
     private let onFinish: () -> Void
-    private let scroll = UKScrollView()
-    private let slideStack = UIStackView()
-    private var slideViews: [UKFirstRunSlideView] = []
+    private let body = UIView()
     private let dots: UKFirstRunDots
     private let primary: UIButton
-    private let skipRow = UIView()
-    private let skip = UIButton(type: .system)
-    private var index = 0
-    private var enteringIndex: Int?
-    private var pageWidth: CGFloat = 0
+    private var state: FirstRunCarouselState
+    private var activeSlide: UKFirstRunSlideView?
+    private var previewController: UIViewController?
+    private var fadeAnimator: UIViewPropertyAnimator?
+    private var accessibilityObserver: UKAccessibilityObserver?
+    private var lastLayout = ""
     private(set) var viewing: FirstRunViewing
-    private lazy var backItem: UIBarButtonItem = {
-        let item = UIBarButtonItem(
-            title: "Back", image: UIImage(systemName: "chevron.backward"),
-            primaryAction: UIAction { [weak self] _ in self?.goBack() }
-        )
-        item.tintColor = BrandUIColors.accentBlue
-        item.accessibilityIdentifier = "fst.first-run.back"
-        item.accessibilityLabel = "Back"
-        return item
-    }()
 
-    /// Pages shown so far (the presenter marks only these seen when the sheet closes).
+    /// Called after a measured layout change so the presentation can update detents.
+    var geometryDidChange: (() -> Void)?
+
+    /// Maximum narration height at a given width for all offered slides.
+    func measuredNarrationHeight(width: CGFloat) -> CGFloat {
+        slides.map { measuredNarrationHeight(for: $0, width: width) }.max() ?? 0
+    }
+
+    /// Footer needed by the current text scale.
+    func stackedFooterHeight(regularWidth: Bool) -> CGFloat {
+        guard slides.count > 1 else { return primaryTargetHeight + 20 }
+        return primaryTargetHeight + 44 + (regularWidth ? 16 : 12)
+    }
+
+    /// Inline-footer height needed by the current primary label.
+    func inlineFooterHeight() -> CGFloat { primaryTargetHeight + 16 }
+
+    /// Pages shown so far.
     var viewedSlides: [FirstRunSlide] { viewing.seenSlides(slides) }
 
     /// Creates the carousel.
-    ///
-    /// - Parameters:
-    ///   - page: The page the guide explains.
-    ///   - slides: The slides to show.
-    ///   - session: The shared session used by live previews.
-    ///   - onFinish: Called when the user closes via Done, Skip or Close; the caller dismisses.
-    init(page: FirstRunPageKey, slides: [FirstRunSlide], session: FestivalSession, onFinish: @escaping () -> Void) {
+    init(
+        page: FirstRunPageKey, slides: [FirstRunSlide], session: FestivalSession,
+        onFinish: @escaping () -> Void
+    ) {
         self.page = page
         self.slides = slides
         self.session = session
         self.onFinish = onFinish
+        state = FirstRunCarouselState(count: slides.count)
         viewing = FirstRunViewing(slides: slides)
         dots = UKFirstRunDots(count: slides.count)
         primary = UKSettingsButtons.prominent(
@@ -74,189 +71,457 @@ final class UKFirstRunCarouselViewController: UIViewController, UIScrollViewDele
         super.viewDidLoad()
         view.backgroundColor = .clear
         navigationItem.largeTitleDisplayMode = .never
-        scroll.isPagingEnabled = true
-        scroll.contentInsetAdjustmentBehavior = .never
-        scroll.bounces = false
-        scroll.delegate = self
-        scroll.translatesAutoresizingMaskIntoConstraints = false
-        slideStack.axis = .horizontal
-        slideStack.distribution = .fillEqually
-        slideStack.translatesAutoresizingMaskIntoConstraints = false
-        scroll.addSubview(slideStack)
-        for (position, slide) in slides.enumerated() {
-            let preview = UKFirstRunControllerPreview.make(for: slide.id)
-            if let preview { addChild(preview.controller) }
-            let slideView = UKFirstRunSlideView(page: page, slide: slide, session: session, preview: preview) { [weak self] in
-                self?.ukWindowLayout ?? .standardPhone
-            }
-            slideViews.append(slideView)
-            slideStack.addArrangedSubview(slideView)
-            preview?.controller.didMove(toParent: self)
-            slideView.setActive(position == 0, animated: false)
-        }
+        primary.translatesAutoresizingMaskIntoConstraints = true
+        dots.translatesAutoresizingMaskIntoConstraints = true
+        // The frame-laid split footer stretches the wrapping title label, so pin it centered.
+        primary.configuration?.titleAlignment = .center
+        primary.contentHorizontalAlignment = .center
+        primary.titleLabel?.textAlignment = .center
+        body.accessibilityIdentifier = "fst.first-run.body"
+        body.addSubview(dots)
+        body.addSubview(primary)
+        view.addSubview(body)
         dots.isHidden = slides.count <= 1
         dots.onSelect = { [weak self] position in self?.go(to: position) }
         primary.addAction(UIAction { [weak self] _ in self?.primaryTapped() }, for: .touchUpInside)
-        primary.heightAnchor.constraint(greaterThanOrEqualToConstant: 50).isActive = true
-        var skipConfig = UIButton.Configuration.plain()
-        skipConfig.title = "Skip"
-        skipConfig.baseForegroundColor = UKAccentText.blue
-        skipConfig.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
-            var attributes = attributes
-            attributes.font = UKFont.font(.body)
-            return attributes
+
+        let swipe = UIPanGestureRecognizer(target: self, action: #selector(swiped(_:)))
+        swipe.cancelsTouchesInView = false
+        swipe.delegate = self
+        body.addGestureRecognizer(swipe)
+        registerForTraitChanges([
+            UITraitPreferredContentSizeCategory.self,
+            UITraitHorizontalSizeClass.self,
+            UITraitVerticalSizeClass.self,
+        ]) { (self: UKFirstRunCarouselViewController, _) in
+            self.cancelPendingFade()
+            self.configureRailChrome()
+            self.view.setNeedsLayout()
+            self.geometryDidChange?()
         }
-        skip.configuration = skipConfig
-        skip.accessibilityIdentifier = "fst.first-run.skip"
-        skip.translatesAutoresizingMaskIntoConstraints = false
-        skip.addAction(UIAction { [weak self] _ in self?.onFinish() }, for: .touchUpInside)
-        skipRow.translatesAutoresizingMaskIntoConstraints = false
-        skipRow.addSubview(skip)
-        NSLayoutConstraint.activate([
-            skip.leadingAnchor.constraint(equalTo: skipRow.leadingAnchor), skip.trailingAnchor.constraint(equalTo: skipRow.trailingAnchor),
-            skip.topAnchor.constraint(equalTo: skipRow.topAnchor), skip.bottomAnchor.constraint(equalTo: skipRow.bottomAnchor),
-            skipRow.heightAnchor.constraint(greaterThanOrEqualToConstant: CGFloat(FirstRunControls.minimumHeight)),
-        ])
-        let controls = UIStackView(arrangedSubviews: [primary, skipRow])
-        controls.axis = .vertical
-        controls.spacing = 4
-        controls.translatesAutoresizingMaskIntoConstraints = false
-        dots.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(scroll)
-        view.addSubview(dots)
-        view.addSubview(controls)
-        let guide = view.safeAreaLayoutGuide
-        NSLayoutConstraint.activate([
-            scroll.leadingAnchor.constraint(equalTo: guide.leadingAnchor),
-            scroll.trailingAnchor.constraint(equalTo: guide.trailingAnchor),
-            scroll.topAnchor.constraint(equalTo: guide.topAnchor),
-            slideStack.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor),
-            slideStack.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor),
-            slideStack.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor),
-            slideStack.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor),
-            slideStack.heightAnchor.constraint(equalTo: scroll.frameLayoutGuide.heightAnchor),
-            slideStack.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, multiplier: CGFloat(max(1, slides.count))),
-            dots.topAnchor.constraint(equalTo: scroll.bottomAnchor, constant: 8),
-            dots.centerXAnchor.constraint(equalTo: guide.centerXAnchor),
-            controls.topAnchor.constraint(equalTo: dots.bottomAnchor, constant: 12),
-            controls.leadingAnchor.constraint(equalTo: guide.leadingAnchor, constant: 24),
-            controls.trailingAnchor.constraint(equalTo: guide.trailingAnchor, constant: -24),
-            controls.bottomAnchor.constraint(equalTo: guide.bottomAnchor, constant: -16),
-        ])
-        if slides.count <= 1 {
-            // No dots: the controls follow the slides directly.
-            dots.heightAnchor.constraint(equalToConstant: 0).isActive = true
+        accessibilityObserver = UKAccessibilityObserver { [weak self] in
+            guard let self else { return }
+            if UKAccessibility.reduceMotion {
+                self.cancelPendingFade()
+                self.activeSlide?.alpha = 1
+                self.activeSlide?.cancelEntrance()
+            }
+            self.applyLayout()
+            self.geometryDidChange?()
         }
-        updateControls()
+
+        mount(at: 0, animated: false)
+        updateControls(animated: false)
     }
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        let width = scroll.bounds.width
-        guard width > 0, width != pageWidth else { return }
-        pageWidth = width
-        cancelEntrance()
-        scroll.setContentOffset(CGPoint(x: CGFloat(index) * width, y: 0), animated: false)
+        let safe = view.safeAreaLayoutGuide.layoutFrame
+        body.frame = safe
+        applyLayout()
+    }
+
+    override func viewWillTransition(
+        to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator
+    ) {
+        cancelPendingFade()
+        super.viewWillTransition(to: size, with: coordinator)
+        coordinator.animate { _ in self.applyLayout() } completion: { _ in
+            self.geometryDidChange?()
+        }
+    }
+
+    // MARK: Lifecycle
+
+    /// Starts the initial entrance in the presentation transition's completion.
+    func presentationDidFinish(animated: Bool) {
+        configureRailChrome()
+        guard state.finishOpening() else { return }
+        activeSlide?.setActive(true, animated: animated && !UKAccessibility.reduceMotion)
+    }
+
+    /// Cancels outstanding work exactly once before the owning sheet dismisses.
+    @discardableResult
+    func beginDismissal() -> Bool {
+        guard state.dismiss() else { return false }
+        fadeAnimator?.stopAnimation(true)
+        fadeAnimator?.finishAnimation(at: .current)
+        fadeAnimator = nil
+        activeSlide?.cancelEntrance()
+        return true
+    }
+
+    // MARK: Layout
+
+    private func applyLayout() {
+        guard body.bounds.width > 0, body.bounds.height > 0 else { return }
+        let width = Double(body.bounds.width)
+        let height = Double(body.bounds.height)
+        var railLeading = false
+        var railTrailing = false
+        if #available(iOS 27.1, *) {
+            switch traitCollection.verticalBarEdge {
+            case .leading: railLeading = true
+            case .trailing: railTrailing = true
+            default: break
+            }
+        }
+        let leading = railLeading ? 0.0 : 24.0
+        let trailing = railTrailing ? 0.0 : 24.0
+        let regular = traitCollection.horizontalSizeClass == .regular
+        let stackedFooter = Double(stackedFooterHeight(regularWidth: regular))
+        let stackedWidth = max(0, min(720, width - leading - trailing))
+        let demoWidth = min(360, 0.52 * max(0, stackedWidth - 16), max(0, stackedWidth - 16 - 220))
+        let splitWidth = max(220, stackedWidth - 16 - demoWidth)
+        let plan = FirstRunModalLayout.solve(.init(
+            width: width, height: height, leadingMargin: leading, trailingMargin: trailing,
+            stackedNarrationHeight: measuredNarrationHeight(width: CGFloat(max(0, stackedWidth - 48))),
+            splitNarrationHeight: measuredNarrationHeight(width: CGFloat(max(0, splitWidth - 48))),
+            minimumNarrationLineHeight: minimumNarrationLineHeight,
+            minimumDemoHeight: 180, preferredDemoHeight: 300,
+            stackedFooterHeight: stackedFooter,
+            inlineFooterHeight: Double(inlineFooterHeight()),
+            singleSlide: slides.count == 1
+        ))
+        activeSlide?.frame = body.bounds
+        activeSlide?.apply(plan)
+        layoutFooter(plan)
+        body.bringSubviewToFront(dots)
+        body.bringSubviewToFront(primary)
+
+        let signature = "\(Int(width.rounded()))|\(Int(height.rounded()))|\(traitCollection.preferredContentSizeCategory.rawValue)|\(plan)"
+        if signature != lastLayout {
+            lastLayout = signature
+            geometryDidChange?()
+        }
+    }
+
+    private func layoutFooter(_ plan: FirstRunModalLayout) {
+        let footer = CGRect(plan.footer)
+        switch plan.footerArrangement {
+        case .single:
+            dots.isHidden = true
+            primary.frame = CGRect(
+                x: footer.minX, y: footer.minY + 8,
+                width: footer.width, height: primaryTargetHeight
+            )
+        case .stacked:
+            dots.frame = CGRect(
+                x: footer.minX, y: footer.minY + 0,
+                width: footer.width, height: 44
+            )
+            primary.frame = CGRect(
+                x: footer.minX, y: footer.minY + 44,
+                width: footer.width, height: primaryTargetHeight
+            )
+        case .inline:
+            if plan.arrangement == .split {
+                let planDemoWidth = CGFloat(plan.stage.width)
+                let demoCenter = footer.minX + planDemoWidth / 2
+                let positionWidth = min(footer.width, planDemoWidth)
+                dots.frame = CGRect(
+                    x: demoCenter - positionWidth / 2,
+                    y: footer.minY + (footer.height - 44) / 2,
+                    width: positionWidth, height: 44
+                )
+                primary.frame = CGRect(
+                    x: CGFloat(plan.narration.x), y: footer.minY + 8,
+                    width: CGFloat(plan.narration.width), height: primaryTargetHeight
+                )
+            } else {
+                let actionWidth = max(160, footer.width * 0.52)
+                let positionWidth = max(0, footer.width - actionWidth - 8)
+                dots.frame = CGRect(
+                    x: footer.minX,
+                    y: footer.minY + (footer.height - 44) / 2,
+                    width: positionWidth, height: 44
+                )
+                primary.frame = CGRect(
+                    x: footer.maxX - actionWidth, y: footer.minY + 8,
+                    width: actionWidth, height: primaryTargetHeight
+                )
+            }
+        }
+        dots.setNeedsLayout()
+    }
+
+    private var minimumNarrationLineHeight: Double {
+        Double(ceil(UKFont.font(.subheadline).lineHeight))
+    }
+
+    private var primaryTargetHeight: CGFloat {
+        let width = max(44, body.bounds.width - 32)
+        let measured = primary.sizeThatFits(
+            CGSize(width: width, height: .greatestFiniteMagnitude)
+        ).height
+        return max(50, ceil(measured))
+    }
+
+    private func measuredNarrationHeight(for slide: FirstRunSlide, width: CGFloat) -> CGFloat {
+        guard width > 0 else { return 0 }
+        let title = UKLabel(slide.title, style: .title2, weight: .bold, alignment: .center)
+        let description = UKLabel(slide.description, style: .subheadline, alignment: .center)
+        title.adjustsFontForContentSizeCategory = true
+        description.adjustsFontForContentSizeCategory = true
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = .center
+        paragraph.lineSpacing = 2
+        description.attributedText = NSAttributedString(
+            string: slide.description, attributes: [.paragraphStyle: paragraph]
+        )
+        let size = CGSize(width: width, height: .greatestFiniteMagnitude)
+        return ceil(title.sizeThatFits(size).height + 10 + description.sizeThatFits(size).height)
     }
 
     // MARK: Paging
 
-    private var controls: FirstRunControls { FirstRunControls.forPage(index, of: slides.count) }
+    private var controls: FirstRunControls { FirstRunControls.forPage(state.index, of: slides.count) }
 
     private func primaryTapped() {
-        if controls.primaryFinishes { onFinish() } else { go(to: index + 1) }
+        guard state.phase == .idle else { return }
+        if controls.primaryFinishes { finish() } else { go(to: state.index + 1) }
     }
 
-    private func goBack() { go(to: max(0, index - 1)) }
+    private func goBack() { go(to: state.index - 1) }
 
     private func go(to position: Int) {
-        guard slides.indices.contains(position) else { return }
-        let animated = !UKAccessibility.reduceMotion
-        if animated { startEntrance(on: position) }
-        scroll.setContentOffset(CGPoint(x: CGFloat(position) * scroll.bounds.width, y: 0), animated: animated)
-        if !animated { settle(on: position) }
-    }
-
-    func scrollViewWillEndDragging(
-        _ scrollView: UIScrollView, withVelocity velocity: CGPoint, targetContentOffset: UnsafeMutablePointer<CGPoint>
-    ) {
-        guard scrollView.bounds.width > 0 else { return }
-        startEntrance(on: Int((targetContentOffset.pointee.x / scrollView.bounds.width).rounded()))
-    }
-
-    func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
-        if !decelerate { settleFromOffset() }
-    }
-
-    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { settleFromOffset() }
-    func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) { settleFromOffset() }
-
-    /// Starts the visual entrance while keeping focus and viewed-slide accounting on the settled page.
-    private func startEntrance(on position: Int) {
-        guard slides.indices.contains(position), position != index, position != enteringIndex else { return }
-        cancelEntrance()
-        enteringIndex = position
-        slideViews[position].beginEntrance()
-    }
-
-    private func cancelEntrance() {
-        guard let position = enteringIndex else { return }
-        enteringIndex = nil
-        slideViews[position].setActive(false, animated: false)
-    }
-
-    private func settleFromOffset() {
-        guard scroll.bounds.width > 0 else { return }
-        settle(on: Int((scroll.contentOffset.x / scroll.bounds.width).rounded()))
-    }
-
-    private func settle(on position: Int) {
-        guard slides.indices.contains(position) else { return }
-        guard position != index || !slideViews[position].isActiveSlide else {
-            cancelEntrance()
+        guard state.request(position) else { return }
+        if UKAccessibility.reduceMotion || DebugAnimationOverride.stillBackground {
+            commitFade()
             return
         }
-        let entranceStarted = enteringIndex == position
-        enteringIndex = nil
-        index = position
-        viewing.view(position, of: slides)
-        for (slidePosition, slideView) in slideViews.enumerated() {
-            let active = slidePosition == position
-            slideView.setActive(active, animated: true, keepsEntrance: active && entranceStarted)
+        activeSlide?.allowsInteraction = false
+        let animator = UIViewPropertyAnimator(
+            duration: FirstRunMotion.exitSeconds,
+            controlPoint1: CGPoint(x: 0.42, y: 0),
+            controlPoint2: CGPoint(x: 1, y: 1)
+        ) {
+            self.activeSlide?.alpha = 0
         }
-        dots.index = position
-        updateControls()
-        UIAccessibility.post(notification: .pageScrolled, argument: slideViews[position])
+        animator.addCompletion { [weak self] position in
+            guard position == .end, let self else { return }
+            self.commitFade()
+        }
+        fadeAnimator = animator
+        animator.startAnimation()
     }
 
-    private func updateControls() {
-        let state = controls
-        primary.configuration?.title = state.primaryTitle
-        primary.accessibilityIdentifier = state.primaryFinishes ? "fst.first-run.done" : "fst.first-run.next"
-        skipRow.isHidden = !state.reservesSkipRow
-        skip.isHidden = !state.showsSkip
-        navigationItem.leftBarButtonItem = state.showsBack ? backItem : nil
-        dots.index = index
+    private func commitFade() {
+        guard let index = state.commitFade() else { return }
+        fadeAnimator = nil
+        unmount()
+        mount(at: index, animated: true)
+        viewing.view(index, of: slides)
+        dots.setIndex(index, animated: true)
+        updateControls(animated: true)
+        if let narration = activeSlide?.narrationAccessibilityElement {
+            UIAccessibility.post(notification: .layoutChanged, argument: narration)
+        }
+    }
+
+    private func cancelPendingFade() {
+        guard state.cancelFade() else { return }
+        fadeAnimator?.stopAnimation(true)
+        fadeAnimator?.finishAnimation(at: .start)
+        fadeAnimator = nil
+        activeSlide?.alpha = 1
+        activeSlide?.allowsInteraction = true
+    }
+
+    private func finish() {
+        onFinish()
+    }
+
+    private func mount(at index: Int, animated: Bool) {
+        guard slides.indices.contains(index) else { return }
+        let preview = UKFirstRunControllerPreview.make(for: slides[index].id)
+        if let controller = preview?.controller {
+            addChild(controller)
+            previewController = controller
+        }
+        let slide = UKFirstRunSlideView(
+            page: page, slide: slides[index], session: session, preview: preview
+        ) { [weak self] in
+            self?.ukWindowLayout ?? .standardPhone
+        }
+        activeSlide = slide
+        slide.translatesAutoresizingMaskIntoConstraints = true
+        slide.frame = body.bounds
+        slide.alpha = 1
+        slide.setActive(false, animated: false)
+        body.insertSubview(slide, at: 0)
+        body.accessibilityElements = [slide, dots, primary]
+        preview?.controller.didMove(toParent: self)
+        applyLayout()
+        slide.setActive(true, animated: animated)
+    }
+
+    private func unmount() {
+        previewController?.willMove(toParent: nil)
+        previewController?.removeFromParent()
+        previewController = nil
+        activeSlide?.removeFromSuperview()
+        activeSlide = nil
+    }
+
+    private func updateControls(animated: Bool) {
+        let value = controls
+        primary.configuration?.title = value.primaryTitle
+        primary.accessibilityIdentifier = value.primaryFinishes
+            ? "fst.first-run.done" : "fst.first-run.next"
+        navigationItem.setLeftBarButton(value.showsBack ? makeBackItem() : nil, animated: animated)
+    }
+
+    private var hasVerticalBar: Bool {
+        guard #available(iOS 27.1, *) else { return false }
+        switch traitCollection.verticalBarEdge {
+        case .leading, .trailing: return true
+        default: return false
+        }
+    }
+
+    /// Uses the gate-failure custom-view ladder only when the Duo bar is vertical.
+    private func configureRailChrome() {
+        navigationController?.navigationBar.clipsToBounds = !hasVerticalBar
+        let close = if hasVerticalBar {
+            UIBarButtonItem(customView: UKFirstRunRailTarget(
+                visual: UKSystemClose.button(identifier: "") {},
+                identifier: "fst.first-run.close", label: "Close"
+            ) { [weak self] in self?.finish() })
+        } else {
+            UKSystemClose.barButton(identifier: "fst.first-run.close") { [weak self] in self?.finish() }
+        }
+        if #available(iOS 27.1, *) { close.axisBehavior = .horizontalOnly }
+        navigationItem.rightBarButtonItem = close
+        navigationItem.setLeftBarButton(controls.showsBack ? makeBackItem() : nil, animated: false)
+    }
+
+    private func makeBackItem() -> UIBarButtonItem {
+        let item: UIBarButtonItem
+        if hasVerticalBar {
+            var configuration = UIButton.Configuration.plain()
+            configuration.image = UIImage(systemName: "chevron.backward")
+            configuration.baseForegroundColor = BrandUIColors.accentBlue
+            configuration.contentInsets = .zero
+            item = UIBarButtonItem(customView: UKFirstRunRailTarget(
+                visual: UIButton(configuration: configuration),
+                identifier: "fst.first-run.back", label: "Back"
+            ) { [weak self] in self?.goBack() })
+        } else {
+            item = UIBarButtonItem(
+                title: "Back", image: UIImage(systemName: "chevron.backward"),
+                primaryAction: UIAction { [weak self] _ in self?.goBack() }
+            )
+            item.tintColor = BrandUIColors.accentBlue
+            item.accessibilityIdentifier = "fst.first-run.back"
+            item.accessibilityLabel = "Back"
+        }
+        if #available(iOS 27.1, *) { item.axisBehavior = .horizontalOnly }
+        return item
+    }
+
+    // MARK: Gestures and keys
+
+    @objc private func swiped(_ recognizer: UIPanGestureRecognizer) {
+        guard recognizer.state == .ended else { return }
+        let translation = recognizer.translation(in: body)
+        guard abs(translation.x) >= FirstRunMotion.swipeThreshold,
+              abs(translation.x) > abs(translation.y)
+        else { return }
+        let leftMovesForward = traitCollection.layoutDirection == .leftToRight
+        let next = leftMovesForward ? translation.x < 0 : translation.x > 0
+        go(to: state.index + (next ? 1 : -1))
+    }
+
+    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        let point = gestureRecognizer.location(in: activeSlide)
+        return !(activeSlide?.interactiveDemoContains(point) ?? false)
+    }
+
+    override var keyCommands: [UIKeyCommand]? {
+        let back = UIKeyCommand(
+            title: "Previous guide page", action: #selector(previousPage), input: UIKeyCommand.inputLeftArrow
+        )
+        let next = UIKeyCommand(
+            title: "Next guide page", action: #selector(nextPage), input: UIKeyCommand.inputRightArrow
+        )
+        back.wantsPriorityOverSystemBehavior = true
+        next.wantsPriorityOverSystemBehavior = true
+        return (super.keyCommands ?? []) + [back, next]
+    }
+
+    @objc private func previousPage() { go(to: state.index - 1) }
+    @objc private func nextPage() { go(to: state.index + 1) }
+}
+
+/// A 44 pt horizontal-bar target around a standard visual control.
+@MainActor
+private final class UKFirstRunRailTarget: UIControl {
+    override var intrinsicContentSize: CGSize { CGSize(width: 44, height: 44) }
+    override var accessibilityFrame: CGRect {
+        get {
+            let frame = super.accessibilityFrame
+            return frame.height < 44
+                ? frame.insetBy(dx: 0, dy: -((44 - frame.height) / 2)) : frame
+        }
+        set { super.accessibilityFrame = newValue }
+    }
+
+    init(
+        visual: UIButton, identifier: String, label: String,
+        action: @escaping () -> Void
+    ) {
+        super.init(frame: CGRect(x: 0, y: 0, width: 44, height: 44))
+        isAccessibilityElement = true
+        accessibilityTraits = .button
+        accessibilityIdentifier = identifier
+        accessibilityLabel = label
+        visual.isAccessibilityElement = false
+        visual.isUserInteractionEnabled = false
+        visual.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(visual)
+        NSLayoutConstraint.activate([
+            visual.centerXAnchor.constraint(equalTo: centerXAnchor),
+            visual.centerYAnchor.constraint(equalTo: centerYAnchor),
+            visual.widthAnchor.constraint(equalToConstant: 44),
+            visual.heightAnchor.constraint(equalToConstant: 44),
+        ])
+        addAction(UIAction { _ in action() }, for: .touchUpInside)
+        setContentHuggingPriority(.required, for: .horizontal)
+        setContentHuggingPriority(.required, for: .vertical)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override func sizeThatFits(_ size: CGSize) -> CGSize { intrinsicContentSize }
+
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        let expansion = max(0, (44 - bounds.height) / 2)
+        return bounds.insetBy(dx: 0, dy: -expansion).contains(point)
+    }
+}
+
+private extension CGRect {
+    init(_ rect: FirstRunModalLayout.Rect) {
+        self.init(x: rect.x, y: rect.y, width: rect.width, height: rect.height)
     }
 }
 
 // MARK: - Page dots
 
-/// White page dots: the current page solid, others translucent. One adjustable element reading
-/// "Page, n of N"; tapping a dot jumps to that page.
+/// White page dots: the current page is solid and enlarged; others are translucent.
+/// Direct taps are enabled only when every hit slot is at least 44 points wide.
 @MainActor
 final class UKFirstRunDots: UIView {
     private let count: Int
     private let dotViews: [UIView]
+    private let slots: [UIView]
+    private var directTaps = false
     /// Called with the tapped page.
     var onSelect: ((Int) -> Void)?
     /// The current page.
-    var index = 0 {
-        didSet {
-            for (position, dot) in dotViews.enumerated() { dot.backgroundColor = UIColor.white.withAlphaComponent(position == index ? 1 : 0.35) }
-            accessibilityValue = "\(index + 1) of \(count)"
-        }
-    }
+    private(set) var index = 0
 
     /// Creates the dots.
     ///
@@ -271,56 +536,101 @@ final class UKFirstRunDots: UIView {
             dot.heightAnchor.constraint(equalToConstant: 8).isActive = true
             return dot
         }
-        super.init(frame: .zero)
-        let slots = dotViews.enumerated().map { position, dot -> UIView in
+        slots = dotViews.enumerated().map { position, dot in
             let slot = UIView()
-            slot.translatesAutoresizingMaskIntoConstraints = false
-            slot.addSubview(dot)
-            NSLayoutConstraint.activate([
-                dot.centerXAnchor.constraint(equalTo: slot.centerXAnchor), dot.centerYAnchor.constraint(equalTo: slot.centerYAnchor),
-                slot.widthAnchor.constraint(equalToConstant: 20), slot.heightAnchor.constraint(equalToConstant: 24),
-            ])
-            slot.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapped(_:))))
+            slot.translatesAutoresizingMaskIntoConstraints = true
             slot.tag = position
             return slot
         }
-        let row = UIStackView(arrangedSubviews: slots)
-        row.axis = .horizontal
-        row.spacing = 0
-        row.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(row)
-        NSLayoutConstraint.activate([
-            row.leadingAnchor.constraint(equalTo: leadingAnchor), row.trailingAnchor.constraint(equalTo: trailingAnchor),
-            row.topAnchor.constraint(equalTo: topAnchor), row.bottomAnchor.constraint(equalTo: bottomAnchor),
-        ])
+        super.init(frame: .zero)
+        for (slot, dot) in zip(slots, dotViews) {
+            slot.addSubview(dot)
+            NSLayoutConstraint.activate([
+                dot.centerXAnchor.constraint(equalTo: slot.centerXAnchor),
+                dot.centerYAnchor.constraint(equalTo: slot.centerYAnchor),
+            ])
+            slot.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapped(_:))))
+            addSubview(slot)
+        }
         isAccessibilityElement = true
         accessibilityTraits = .adjustable
         accessibilityLabel = "Page"
         accessibilityIdentifier = "fst.first-run.dots"
-        index = 0
+        setIndex(0, animated: false)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-    @objc private func tapped(_ recognizer: UITapGestureRecognizer) {
-        if let tag = recognizer.view?.tag { onSelect?(tag) }
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard count > 0 else { return }
+        directTaps = bounds.width / CGFloat(count) >= 44
+        let spacing = directTaps ? min(44, bounds.width / CGFloat(count)) : 12
+        let groupWidth = spacing * CGFloat(count)
+        let start = (bounds.width - groupWidth) / 2
+        for (position, slot) in slots.enumerated() {
+            slot.frame = CGRect(
+                x: start + CGFloat(position) * spacing,
+                y: directTaps ? 0 : 8,
+                width: spacing,
+                height: directTaps ? 44 : 28
+            )
+            slot.isUserInteractionEnabled = directTaps
+        }
     }
 
-    override func accessibilityIncrement() { onSelect?(min(count - 1, index + 1)) }
-    override func accessibilityDecrement() { onSelect?(max(0, index - 1)) }
+    /// Sets the page and optionally animates colour and scale with the web's CSS ease.
+    func setIndex(_ value: Int, animated: Bool) {
+        guard (0..<count).contains(value) else { return }
+        let old = index
+        index = value
+        accessibilityValue = "\(index + 1) of \(count)"
+        let animations = {
+            for (position, dot) in self.dotViews.enumerated() {
+                dot.backgroundColor = UIColor.white.withAlphaComponent(position == value ? 1 : 0.35)
+                dot.transform = position == value
+                    ? CGAffineTransform(scaleX: FirstRunMotion.activeDotScale, y: FirstRunMotion.activeDotScale)
+                    : .identity
+            }
+        }
+        if !animated || old == value {
+            animations()
+        } else {
+            UIViewPropertyAnimator(
+                duration: FirstRunMotion.dotSeconds,
+                controlPoint1: CGPoint(x: 0.25, y: 0.1),
+                controlPoint2: CGPoint(x: 0.25, y: 1),
+                animations: animations
+            ).startAnimation()
+        }
+    }
+
+    @objc private func tapped(_ recognizer: UITapGestureRecognizer) {
+        guard directTaps, let tag = recognizer.view?.tag else { return }
+        onSelect?(tag)
+    }
+
+    override func accessibilityIncrement() {
+        onSelect?(min(count - 1, index + 1))
+    }
+
+    override func accessibilityDecrement() {
+        onSelect?(max(0, index - 1))
+    }
 }
 
 // MARK: - One slide
 
-/// One slide's illustration, title and description as a single VoiceOver element; position is
-/// announced by the page dots. Compact height and accessibility text sizes scroll.
+/// One active slide. Its measured demo receives the stage publication, while one
+/// static-text narration combines the title and description for VoiceOver.
 @MainActor
 final class UKFirstRunSlideView: UIView {
     private let slide: FirstRunSlide
     private let layoutProvider: () -> DeviceLayout
-    private let scroll = UKScrollView()
-    private let content = UIStackView()
+    private let contentScroll = UKScrollView()
+    private let narrationScroll = UKScrollView()
+    private let demoSlot: UKFirstRunDemoSlot
     private let cataloguePreview: UKFirstRunSongListPreview?
     private let rankingsPreview: UKFirstRunRankingsPreview?
     private let competitionPreview: UKFirstRunCompetitionPreview?
@@ -330,8 +640,20 @@ final class UKFirstRunSlideView: UIView {
     private let historyRows: [UKBoardScoreHistoryRowView]
     private let titleLabel: UKLabel
     private let descriptionLabel: UKLabel
-    private var compactDemoConstraints: [NSLayoutConstraint] = []
-    private var regularDemoConstraints: [NSLayoutConstraint] = []
+    private var narrationHeight: CGFloat = 0
+
+    /// Enables or disables touch in an opted-in interactive demo during a fade.
+    var allowsInteraction = true {
+        didSet {
+            demoSlot.setInteractionAllowed(allowsInteraction)
+        }
+    }
+
+    /// The one narration accessibility stop.
+    var narrationAccessibilityElement: UIView {
+        demoSlot.isInteractive ? narrationScroll : self
+    }
+
     /// Whether this slide is the page on screen.
     private(set) var isActiveSlide = false
 
@@ -377,16 +699,10 @@ final class UKFirstRunSlideView: UIView {
         layoutProvider = layout
         titleLabel = UKLabel(slide.title, style: .title2, weight: .bold, alignment: .center)
         descriptionLabel = UKLabel(slide.description, style: .subheadline, alignment: .center)
-        super.init(frame: .zero)
         let paragraph = NSMutableParagraphStyle()
         paragraph.alignment = .center
         paragraph.lineSpacing = 2
         descriptionLabel.attributedText = NSAttributedString(string: slide.description, attributes: [.paragraphStyle: paragraph])
-        translatesAutoresizingMaskIntoConstraints = false
-        scroll.translatesAutoresizingMaskIntoConstraints = false
-        scroll.alwaysBounceVertical = false
-        scroll.contentInsetAdjustmentBehavior = .never
-        addSubview(scroll)
         let demo: UIView
         if let cataloguePreview {
             demo = cataloguePreview
@@ -428,90 +744,121 @@ final class UKFirstRunSlideView: UIView {
             card.embed(icon)
             demo = card
         }
-        demo.translatesAutoresizingMaskIntoConstraints = false
-        demo.isAccessibilityElement = false
-        demo.accessibilityElementsHidden = true
-        demo.isUserInteractionEnabled = false
-        let demoHolder = UIView()
-        demo.translatesAutoresizingMaskIntoConstraints = false
-        demoHolder.addSubview(demo)
-        NSLayoutConstraint.activate([
-            demo.leadingAnchor.constraint(equalTo: demoHolder.leadingAnchor, constant: 20),
-            demo.trailingAnchor.constraint(equalTo: demoHolder.trailingAnchor, constant: -20),
-            demo.topAnchor.constraint(equalTo: demoHolder.topAnchor), demo.bottomAnchor.constraint(equalTo: demoHolder.bottomAnchor),
-        ])
-        let texts = UIStackView(arrangedSubviews: [titleLabel, descriptionLabel])
-        texts.axis = .vertical
-        texts.spacing = 8
-        let textHolder = UIView()
-        texts.translatesAutoresizingMaskIntoConstraints = false
-        textHolder.addSubview(texts)
-        NSLayoutConstraint.activate([
-            texts.leadingAnchor.constraint(equalTo: textHolder.leadingAnchor, constant: 28),
-            texts.trailingAnchor.constraint(equalTo: textHolder.trailingAnchor, constant: -28),
-            texts.topAnchor.constraint(equalTo: textHolder.topAnchor), texts.bottomAnchor.constraint(equalTo: textHolder.bottomAnchor),
-        ])
-        content.axis = .vertical
-        content.spacing = 20
-        content.addArrangedSubview(demoHolder)
-        content.addArrangedSubview(textHolder)
-        content.translatesAutoresizingMaskIntoConstraints = false
-        scroll.addSubview(content)
-        let topInset = content.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 36)
-        topInset.priority = UILayoutPriority(249)
-        // On short viewports, give the full narration priority over the decorative insets.
-        let fitNarration = content.bottomAnchor.constraint(lessThanOrEqualTo: scroll.frameLayoutGuide.bottomAnchor)
-        fitNarration.priority = .defaultLow
-        let fillViewport = content.bottomAnchor.constraint(equalTo: scroll.frameLayoutGuide.bottomAnchor, constant: -20)
-        fillViewport.priority = UILayoutPriority(248)
-        compactDemoConstraints = [
-            demo.heightAnchor.constraint(equalToConstant: 120),
-            content.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 8),
-        ]
-        regularDemoConstraints = [
-            demo.heightAnchor.constraint(greaterThanOrEqualToConstant: 170),
-            demo.heightAnchor.constraint(lessThanOrEqualToConstant: 320),
-            fitNarration, topInset, fillViewport,
-        ]
-        NSLayoutConstraint.activate([
-            scroll.leadingAnchor.constraint(equalTo: leadingAnchor), scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
-            scroll.topAnchor.constraint(equalTo: topAnchor), scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
-            content.topAnchor.constraint(greaterThanOrEqualTo: scroll.contentLayoutGuide.topAnchor, constant: 8),
-            scroll.contentLayoutGuide.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor),
-            content.leadingAnchor.constraint(equalTo: scroll.frameLayoutGuide.leadingAnchor),
-            content.trailingAnchor.constraint(equalTo: scroll.frameLayoutGuide.trailingAnchor),
-            content.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -8),
-        ])
-        isAccessibilityElement = false
-        scroll.isAccessibilityElement = true
-        scroll.accessibilityTraits = .staticText
-        scroll.accessibilityLabel = "\(slide.title). \(slide.description)"
-        accessibilityElements = [scroll]
-        updateMetrics()
-        registerForTraitChanges([UITraitPreferredContentSizeCategory.self, UITraitVerticalSizeClass.self]) { (self: UKFirstRunSlideView, _) in
-            self.updateMetrics()
-        }
+        demoSlot = UKFirstRunDemoSlot(demo: demo)
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = true
+        contentScroll.contentInsetAdjustmentBehavior = .never
+        contentScroll.alwaysBounceVertical = false
+        narrationScroll.contentInsetAdjustmentBehavior = .never
+        narrationScroll.alwaysBounceVertical = false
+        addSubview(contentScroll)
+        contentScroll.addSubview(demoSlot)
+        contentScroll.addSubview(narrationScroll)
+        narrationScroll.addSubview(titleLabel)
+        narrationScroll.addSubview(descriptionLabel)
+        titleLabel.translatesAutoresizingMaskIntoConstraints = true
+        descriptionLabel.translatesAutoresizingMaskIntoConstraints = true
+        isAccessibilityElement = true
+        accessibilityTraits = [.staticText, .header]
+        accessibilityIdentifier = "fst.first-run.narration"
+        accessibilityLabel = "\(slide.title). \(slide.description)"
+        titleLabel.isAccessibilityElement = false
+        descriptionLabel.isAccessibilityElement = false
+        narrationScroll.isAccessibilityElement = true
+        narrationScroll.accessibilityTraits = [.staticText, .header]
+        narrationScroll.accessibilityIdentifier = "fst.first-run.narration"
+        narrationScroll.accessibilityLabel = "\(slide.title). \(slide.description)"
+        updateAccessibility()
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-    private func updateMetrics() {
-        let compact = layoutProvider().heightClass == .compact || UKFont.isAccessibilitySize(traitCollection)
-        competitionPreview?.setCompact(compact)
-        if compact {
-            NSLayoutConstraint.deactivate(regularDemoConstraints)
-            NSLayoutConstraint.activate(compactDemoConstraints)
+    private func updateAccessibility() {
+        if demoSlot.isInteractive {
+            isAccessibilityElement = false
+            narrationScroll.isAccessibilityElement = true
+            accessibilityElements = [narrationScroll, demoSlot]
         } else {
-            NSLayoutConstraint.deactivate(compactDemoConstraints)
-            NSLayoutConstraint.activate(regularDemoConstraints)
+            isAccessibilityElement = true
+            narrationScroll.isAccessibilityElement = false
+            accessibilityElements = nil
         }
-        content.spacing = compact ? 12 : 20
     }
 
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        updateMetrics()
+    override var accessibilityFrame: CGRect {
+        get {
+            guard !demoSlot.isInteractive else { return super.accessibilityFrame }
+            let union = demoSlot.frame.union(narrationScroll.frame)
+            return UIAccessibility.convertToScreenCoordinates(union, in: contentScroll)
+        }
+        set { super.accessibilityFrame = newValue }
+    }
+
+    /// Applies a pure body plan, then publishes the resulting stage.
+    func apply(_ plan: FirstRunModalLayout) {
+        if let superview {
+            frame = CGRect(
+                x: 0, y: 0, width: superview.bounds.width, height: CGFloat(plan.footer.y)
+            )
+        }
+        contentScroll.frame = CGRect(
+            x: 0, y: 0, width: bounds.width, height: bounds.height
+        )
+        let bodyMode = plan.scrollMode == .body
+        contentScroll.isScrollEnabled = bodyMode
+        if bodyMode {
+            let width = bounds.width - 32
+            let stageHeight: CGFloat = 180
+            demoSlot.frame = CGRect(x: 16, y: 8, width: width, height: stageHeight)
+            narrationScroll.frame = CGRect(
+                x: 16, y: stageHeight + 16, width: width,
+                height: measuredNarrationHeight(width: max(0, width - 48))
+            )
+            contentScroll.contentSize = CGSize(
+                width: bounds.width, height: narrationScroll.frame.maxY + 8
+            )
+        } else {
+            demoSlot.frame = CGRect(plan.stage)
+            narrationScroll.frame = CGRect(plan.narration)
+            contentScroll.contentSize = contentScroll.bounds.size
+            contentScroll.contentOffset = .zero
+        }
+        layoutNarration(allowsScrolling: plan.scrollMode == .narration)
+        demoSlot.apply(.init(
+            size: demoSlot.bounds.size,
+            isSplit: plan.arrangement == .split,
+            reduceMotion: UKAccessibility.reduceMotion
+        ))
+        competitionPreview?.setCompact(
+            layoutProvider().heightClass == .compact || UKFont.isAccessibilitySize(traitCollection)
+        )
+        updateAccessibility()
+    }
+
+    private func layoutNarration(allowsScrolling: Bool) {
+        let width = max(0, narrationScroll.bounds.width - 48)
+        let titleSize = titleLabel.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
+        let descriptionSize = descriptionLabel.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
+        titleLabel.frame = CGRect(
+            x: 24, y: 0, width: width, height: ceil(titleSize.height)
+        )
+        descriptionLabel.frame = CGRect(
+            x: 24, y: titleLabel.frame.maxY + 10,
+            width: width, height: ceil(descriptionSize.height)
+        )
+        narrationHeight = descriptionLabel.frame.maxY
+        narrationScroll.contentSize = CGSize(
+            width: narrationScroll.bounds.width,
+            height: max(narrationScroll.bounds.height, narrationHeight)
+        )
+        narrationScroll.isScrollEnabled = allowsScrolling
+    }
+
+    private func measuredNarrationHeight(width: CGFloat) -> CGFloat {
+        let titleSize = titleLabel.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
+        let descriptionSize = descriptionLabel.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
+        return ceil(titleSize.height + 8 + descriptionSize.height)
     }
 
     /// Builds the same illustrative scores and shared columns as the SwiftUI guide, never
@@ -544,12 +891,22 @@ final class UKFirstRunSlideView: UIView {
         competitionPreview?.setActive(active)
         statisticsPreview?.setActive(active)
         songChartPreview?.setActive(active)
+        allowsInteraction = active
         if !keepsEntrance { positionEntrance(visible: active, animated: active && animated) }
     }
 
-    /// Plays the incoming content fade without exposing the moving slide to VoiceOver.
-    func beginEntrance() {
-        positionEntrance(visible: true, animated: true)
+    /// Whether a body swipe starts inside an opted-in interactive demo.
+    func interactiveDemoContains(_ point: CGPoint) -> Bool {
+        demoSlot.isInteractive && demoSlot.frame.contains(point)
+    }
+
+    /// Cancels all entrance work and settles the committed page at rest.
+    func cancelEntrance() {
+        for view in entranceViews {
+            view.layer.removeAllAnimations()
+            view.alpha = 1
+            view.transform = .identity
+        }
     }
 
     private func positionEntrance(visible: Bool, animated: Bool) {
@@ -587,30 +944,68 @@ final class UKFirstRunSlideView: UIView {
         place(descriptionLabel, delay: delays.description)
     }
 
+    private var entranceViews: [UIView] {
+        var views = cataloguePreview?.entrances.map(\.view) ?? []
+        if let rankingsPreview { views += rankingsPreview.entranceItems }
+        if let competitionPreview { views += competitionPreview.entranceItems }
+        if let content = statisticsPreview?.entranceContent { views.append(content) }
+        if let pathsPreview { views += [pathsPreview.selectors, pathsPreview.path] }
+        views += historyRows
+        views += [titleLabel, descriptionLabel]
+        return views
+    }
+
     /// Positions an illustration before or after the carousel's staggered entrance.
     static func enter(_ view: UIView, delay: Double, visible: Bool, animated: Bool) {
         view.layer.removeAllAnimations()
         let held = animated || !visible
         view.alpha = held ? 0 : 1
-        view.transform = held ? CGAffineTransform(translationX: 0, y: FirstRunDemoTiming.entranceRise) : .identity
+        view.transform = held
+            ? CGAffineTransform(translationX: 0, y: FirstRunMotion.entranceRise) : .identity
         guard animated else { return }
-        UIView.animate(withDuration: FirstRunDemoTiming.fadeSeconds, delay: delay, options: [.curveEaseOut, .beginFromCurrentState]) {
+        let animator = UIViewPropertyAnimator(
+            duration: FirstRunMotion.entranceSeconds,
+            controlPoint1: CGPoint(x: 0, y: 0),
+            controlPoint2: CGPoint(x: 0.58, y: 1)
+        ) {
             view.alpha = 1
             view.transform = .identity
         }
+        animator.startAnimation(afterDelay: delay)
     }
 }
 
 // MARK: - Embedded previews
 
-/// An inert preview of a native form or tab bar, without the app's routes or actions.
+/// An inert preview of a native form or tab bar, fitted in full rather than cropped.
 @MainActor
-final class UKFirstRunControllerPreview: UIView {
+final class UKFirstRunControllerPreview: UIView, UKFirstRunDemoHosting {
     let controller: UIViewController
     private let previewHeight: CGFloat
-    private let bottomAligned: Bool
+    private var previewView: UIView?
 
-    /// Returns a read-only child controller preview with its reference height and alignment.
+    static func firstRunDemoMetrics(for traits: UITraitCollection) -> FirstRunDemoMetrics {
+        FirstRunDemoMetrics(interactive: false)
+    }
+
+    func firstRunDemoAvailableSizeDidChange(_ stage: FirstRunStage) {
+        guard let previewView else { return }
+        let design = CGSize(width: 520, height: previewHeight)
+        previewView.transform = .identity
+        previewView.frame = CGRect(origin: .zero, size: design)
+        let fit = FirstRunDemoFit.fittedRect(
+            availableWidth: stage.size.width, availableHeight: stage.size.height,
+            designWidth: design.width, designHeight: design.height
+        )
+        previewView.center = CGPoint(
+            x: fit.x + fit.width / 2,
+            y: fit.y + fit.height / 2
+        )
+        let scale = fit.width / design.width
+        previewView.transform = CGAffineTransform(scaleX: scale, y: scale)
+    }
+
+    /// Returns a read-only child controller preview with its fixed design height.
     ///
     /// - Parameter slideID: The guide slide's catalogue identifier.
     static func make(for slideID: String) -> UKFirstRunControllerPreview? {
@@ -621,7 +1016,7 @@ final class UKFirstRunControllerPreview: UIView {
                 height: 420
             )
         case "songs-navigation":
-            UKFirstRunControllerPreview(navigationDemo(), height: 150, bottomAligned: true)
+            UKFirstRunControllerPreview(navigationDemo(), height: 150)
         case "songs-filter":
             UKFirstRunControllerPreview(
                 UKSongsFilterSheetController(.init(
@@ -647,10 +1042,9 @@ final class UKFirstRunControllerPreview: UIView {
         }
     }
 
-    private init(_ controller: UIViewController, height: CGFloat, bottomAligned: Bool = false) {
+    private init(_ controller: UIViewController, height: CGFloat) {
         self.controller = controller
         previewHeight = height
-        self.bottomAligned = bottomAligned
         super.init(frame: .zero)
         clipsToBounds = true
     }
@@ -689,27 +1083,28 @@ final class UKFirstRunControllerPreview: UIView {
         preview.layer.borderWidth = 1
         preview.layer.borderColor = BrandUIColors.glassBorder.cgColor
         preview.clipsToBounds = true
-        preview.translatesAutoresizingMaskIntoConstraints = false
+        preview.translatesAutoresizingMaskIntoConstraints = true
         addSubview(preview)
-        NSLayoutConstraint.activate([
-            preview.leadingAnchor.constraint(equalTo: leadingAnchor), preview.trailingAnchor.constraint(equalTo: trailingAnchor),
-            preview.heightAnchor.constraint(equalToConstant: previewHeight),
-            bottomAligned ? preview.bottomAnchor.constraint(equalTo: bottomAnchor)
-                : preview.centerYAnchor.constraint(equalTo: centerYAnchor),
-        ])
+        previewView = preview
+        firstRunDemoAvailableSizeDidChange(.init(
+            size: bounds.size, isSplit: false, reduceMotion: UKAccessibility.reduceMotion
+        ))
     }
 }
 
 // MARK: - Presentation
 
 /// One carousel presentation: the slides offered, the pages actually viewed, and the
-/// bookkeeping when it closes by any route (Done, Skip, Close, swipe or tap outside).
+/// bookkeeping when it closes by any route (Done, Close or swipe).
 @MainActor
 final class UKFirstRunPresentation: NSObject, UISheetPresentationControllerDelegate {
     private let carousel: UKFirstRunCarouselViewController
     private let navigation: UKSheetNavigationController
     private let slides: [FirstRunSlide]
+    private weak var presenter: UIViewController?
     private var finished = false
+    private var sizingScheduled = false
+    private let sizing = UKFirstRunSheetSizing()
     private let onClosed: ([FirstRunSlide]) -> Void
 
     /// Presents a carousel.
@@ -732,26 +1127,106 @@ final class UKFirstRunPresentation: NSObject, UISheetPresentationControllerDeleg
         super.init()
         finish = { [weak self] in self?.dismiss() }
         if let sheet = navigation.sheetPresentationController {
-            sheet.detents = [.custom(identifier: .init("fst.first-run")) { context in
-                context.maximumDetentValue * UKFirstRunCarouselViewController.heightFraction
+            let metrics = sizing
+            sheet.detents = [.custom(identifier: .init("fst.first-run")) { [weak metrics] context in
+                guard let metrics else { return FirstRunModalSizing.compactDetent(maximum: context.maximumDetentValue, needed: 0) }
+                return metrics.resolvedDetent(maximum: context.maximumDetentValue)
             }]
+            sheet.selectedDetentIdentifier = .init("fst.first-run")
             sheet.prefersGrabberVisible = true
+            navigation.isModalInPresentation = false
+            sheet.prefersScrollingExpandsWhenScrolledToEdge = false
+            if #available(iOS 18.0, *) { sheet.prefersPageSizing = false }
             sheet.delegate = self
         }
+        self.presenter = presenter
+        if #available(iOS 27.1, *) {
+            carousel.navigationItem.rightBarButtonItem?.axisBehavior = .horizontalOnly
+        }
+        carousel.geometryDidChange = { [weak self] in self?.scheduleSizing() }
+        refreshSizing()
         objc_setAssociatedObject(navigation, &presentationKey, self, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-        (presenter.presentedViewController ?? presenter).present(navigation, animated: true)
+        let presenting = presenter.presentedViewController ?? presenter
+        let animated = !(UKAccessibility.appReduceMotion || DebugAnimationOverride.stillBackground)
+        presenting.present(navigation, animated: animated) { [weak self] in
+            self?.carousel.presentationDidFinish(animated: animated)
+        }
     }
 
     private func dismiss() {
-        navigation.dismiss(animated: true) { [weak self] in self?.closed() }
+        guard carousel.beginDismissal() else { return }
+        let animated = !(UKAccessibility.appReduceMotion || DebugAnimationOverride.stillBackground)
+        navigation.dismiss(animated: animated) { [weak self] in self?.closed() }
     }
 
-    func presentationControllerDidDismiss(_ presentationController: UIPresentationController) { closed() }
+    func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
+        carousel.beginDismissal()
+        closed()
+    }
 
     private func closed() {
         guard !finished else { return }
         finished = true
         onClosed(carousel.viewedSlides)
+    }
+
+    private func scheduleSizing() {
+        guard !sizingScheduled else { return }
+        sizingScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.sizingScheduled = false
+            self.refreshSizing()
+        }
+    }
+
+    private func refreshSizing() {
+        guard let presenter else { return }
+        let regular = presenter.traitCollection.horizontalSizeClass == .regular
+            || carousel.traitCollection.horizontalSizeClass == .regular
+            || navigation.traitCollection.horizontalSizeClass == .regular
+        let safe = presenter.view.safeAreaLayoutGuide.layoutFrame
+        let window = presenter.view.bounds.size
+        let barHeight = max(44, navigation.navigationBar.bounds.height)
+        let width = max(0, min(520, safe.width - 48))
+        let textWidth = max(0, width - 48)
+        let textHeight = carousel.measuredNarrationHeight(width: textWidth)
+        let regularSize = FirstRunModalSizing.regular(
+            windowWidth: window.width, windowHeight: window.height,
+            safeWidth: safe.width, safeHeight: safe.height,
+            navigationBarHeight: barHeight,
+            narrationHeight: textHeight, preferredDemoHeight: 300,
+            footerHeight: carousel.stackedFooterHeight(regularWidth: true)
+        )
+        sizing.regular = regular
+        sizing.regularHeight = regularSize.height
+        sizing.compactNeeded = FirstRunModalSizing.compactNeeded(
+            navigationBarHeight: barHeight, narrationHeight: textHeight, preferredDemoHeight: 300,
+            footerHeight: carousel.stackedFooterHeight(regularWidth: false)
+        )
+        if regular {
+            navigation.preferredContentSize = CGSize(
+                width: regularSize.width, height: regularSize.height
+            )
+        }
+        navigation.sheetPresentationController?.invalidateDetents()
+    }
+}
+
+/// Mutable sizing box captured weakly by the custom-detent resolver.
+@MainActor
+private final class UKFirstRunSheetSizing {
+    var regular = false
+    var regularHeight: Double = 0
+    var compactNeeded: Double = 0
+
+    /// Resolves the one fitting first-run detent.
+    func resolvedDetent(maximum: CGFloat) -> CGFloat {
+        regular
+            ? min(maximum, CGFloat(regularHeight))
+            : CGFloat(FirstRunModalSizing.compactDetent(
+                maximum: maximum, needed: compactNeeded
+            ))
     }
 }
 

@@ -1,0 +1,145 @@
+import Foundation
+import Testing
+@testable import FestivalCore
+
+// MARK: - Target geometry
+
+@Suite("FirstRun modal policy")
+struct FirstRunModalTests {
+
+@Test func modalLayoutFitsTheFirstRunTargetMatrix() {
+    let cases: [(
+        name: String, width: Double, height: Double, leading: Double, trailing: Double,
+        stackedText: Double, footer: Double, arrangement: FirstRunModalLayout.Arrangement,
+        stageHeight: Double
+    )] = [
+        ("SE landscape", 619, 331, 24, 24, 120, 110, .split, 241),
+        ("Pro Max landscape", 720, 375, 24, 24, 120, 110, .split, 285),
+        ("iPad portrait", 520 - 48, 720 - 56, 0, 0, 120, 110, .stacked, 402),
+        ("Duo folded portrait", 348, 588, 0, 0, 144, 106, .stacked, 306),
+        ("Duo folded landscape", 582, 402, 0, 0, 112, 110, .split, 312),
+        ("Duo inner portrait", 520 - 48, 640 - 56, 0, 0, 120, 110, .stacked, 322),
+        ("Duo inner landscape", 520 - 48, 601 - 56, 0, 0, 112, 110, .stacked, 291),
+    ]
+
+    for item in cases {
+        let plan = FirstRunModalLayout.solve(.init(
+            width: item.width, height: item.height,
+            leadingMargin: item.leading, trailingMargin: item.trailing,
+            stackedNarrationHeight: item.stackedText,
+            splitNarrationHeight: item.stackedText,
+            minimumNarrationLineHeight: 22,
+            minimumDemoHeight: 180, preferredDemoHeight: 300,
+            stackedFooterHeight: item.footer
+        ))
+        #expect(plan.arrangement == item.arrangement, "\(item.name)")
+        #expect(abs(plan.stage.height - item.stageHeight) < 1, "\(item.name): \(plan.stage.height)")
+        #expect(plan.stage.x >= 0 && plan.stage.y >= 0)
+        #expect(plan.stage.width > 0 && plan.narration.height > 0)
+        #expect(plan.footer.y + plan.footer.height <= item.height + 0.001)
+    }
+}
+
+@Test func modalLayoutRejectsTooNarrowSplitsAndCountsTheRailOnce() {
+    let input = FirstRunModalLayout.Input(
+        width: 348, height: 588, leadingMargin: 24, trailingMargin: 0,
+        stackedNarrationHeight: 144, splitNarrationHeight: 144,
+        minimumNarrationLineHeight: 22, minimumDemoHeight: 180,
+        preferredDemoHeight: 300, stackedFooterHeight: 106
+    )
+    let plan = FirstRunModalLayout.solve(input)
+    #expect(plan.arrangement == .stacked)
+    #expect(plan.leadingMargin == 24 && plan.trailingMargin == 0)
+    #expect(plan.stage.x == 24 && plan.stage.width == 324)
+}
+
+@Test func modalLayoutFallsBackToNarrationAndThenBodyScrolling() {
+    let narrationOnly = FirstRunModalLayout.solve(.init(
+        width: 348, height: 300, leadingMargin: 16, trailingMargin: 16,
+        stackedNarrationHeight: 300, splitNarrationHeight: 300,
+        minimumNarrationLineHeight: 24, minimumDemoHeight: 180,
+        preferredDemoHeight: 300, stackedFooterHeight: 106
+    ))
+    #expect(narrationOnly.scrollMode == .narration)
+    #expect(narrationOnly.stage.height == 180)
+
+    let body = FirstRunModalLayout.solve(.init(
+        width: 320, height: 180, leadingMargin: 16, trailingMargin: 16,
+        stackedNarrationHeight: 300, splitNarrationHeight: 300,
+        minimumNarrationLineHeight: 24, minimumDemoHeight: 180,
+        preferredDemoHeight: 300, stackedFooterHeight: 106
+    ))
+    #expect(body.scrollMode == .body)
+    #expect(body.footer.height + body.stage.height <= 180)
+}
+
+@Test func modalLayoutKeepsWideShortBodiesSplitWhenOnlyTheNarrationOverflows() {
+    // SE landscape: the longest guide narration is taller than the split slot.
+    let plan = FirstRunModalLayout.solve(.init(
+        width: 667, height: 310, leadingMargin: 24, trailingMargin: 24,
+        stackedNarrationHeight: 160, splitNarrationHeight: 260,
+        minimumNarrationLineHeight: 22, minimumDemoHeight: 180,
+        preferredDemoHeight: 300, stackedFooterHeight: 106
+    ))
+    #expect(plan.arrangement == .split)
+    #expect(plan.scrollMode == .narration)
+    #expect(plan.stage.height >= 180)
+    #expect(plan.narration.height == plan.stage.height)
+    #expect(plan.footer.y + plan.footer.height <= 310)
+}
+
+@Test func formAndDetentSizingKeepTheWebReferenceWithinTheWindow() {
+    let form = FirstRunModalSizing.regular(
+        windowWidth: 834, windowHeight: 1_210, safeWidth: 834, safeHeight: 1_210,
+        navigationBarHeight: 56, narrationHeight: 120, preferredDemoHeight: 300
+    )
+    #expect(form.width == 520 && form.height == 720)
+
+    let needed = FirstRunModalSizing.compactNeeded(
+        navigationBarHeight: 44, narrationHeight: 144, preferredDemoHeight: 300
+    )
+    #expect(needed == 626)
+    #expect(FirstRunModalSizing.compactDetent(maximum: 600, needed: 500) == 516)
+    #expect(FirstRunModalSizing.compactDetent(maximum: 600, needed: 626) == 600)
+}
+
+@Test func decorativeDemoFitUsesUniformScaleWithoutCropping() {
+    let scale = FirstRunDemoFit.scale(
+        availableWidth: 240, availableHeight: 180, designWidth: 480, designHeight: 240
+    )
+    #expect(scale == 0.5)
+    let rect = FirstRunDemoFit.fittedRect(
+        availableWidth: 240, availableHeight: 180, designWidth: 480, designHeight: 240
+    )
+    #expect(rect.x == 0 && rect.y == 30 && rect.width == 240 && rect.height == 120)
+    #expect(FirstRunDemoFit.scale(
+        availableWidth: 600, availableHeight: 500, designWidth: 480, designHeight: 240
+    ) == 1)
+}
+
+@Test func carouselStateDropsBusyInputAndSettlesDismissalOnce() {
+    var state = FirstRunCarouselState(count: 3)
+    let openingRequest = state.request(1)
+    let opened = state.finishOpening()
+    let accepted = state.request(1)
+    let busyRequest = state.request(2)
+    let committed = state.commitFade()
+    let outOfRange = state.request(3)
+    let samePage = state.request(1)
+    let reversal = state.request(0)
+    let cancelled = state.cancelFade()
+    #expect(!openingRequest && opened && accepted && !busyRequest)
+    #expect(committed == 1 && !outOfRange && !samePage && reversal && cancelled)
+    #expect(state.index == 1)
+    let dismissed = state.dismiss()
+    let dismissedAgain = state.dismiss()
+    let requestWhileDismissing = state.request(2)
+    #expect(dismissed && !dismissedAgain && !requestWhileDismissing)
+
+    var single = FirstRunCarouselState(count: 1)
+    let openedSingle = single.finishOpening()
+    let singleForward = single.request(1)
+    #expect(openedSingle && !singleForward)
+}
+
+}

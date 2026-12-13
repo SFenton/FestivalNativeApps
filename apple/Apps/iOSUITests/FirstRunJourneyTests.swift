@@ -1,8 +1,8 @@
 import XCTest
 
 /// First-run carousel journeys (operator batch 6 item 6.7, batch 7; Apple's onboarding layout
-/// since issue #25): Next/Done at the bottom with Skip beneath it while pages remain, Back in
-/// the navigation bar only after the first page (never disabled), 44 pt hit regions,
+/// since issue #25): Next/Done at the bottom, Back in the navigation bar only after the
+/// first page (never disabled), 44 pt hit regions,
 /// dismissal by swiping down or tapping outside, and "only pages actually seen count" across
 /// a relaunch.
 ///
@@ -1102,9 +1102,8 @@ final class FirstRunJourneyTests: XCTestCase {
                        "Expected page \(value), saw \(pageValue(app))", file: file, line: line)
     }
 
-    /// Issue #25 (Apple's onboarding layout): the first page offers Next with Skip beneath it
-    /// and no Back; from page two Back sits at the leading edge of the guide's navigation
-    /// bar, before the title and Close, and returns to the first page; Skip closes the guide.
+    /// Issue #25 (Apple's onboarding layout): the first page offers Next and no Back;
+    /// from page two Back sits at the leading edge before the title and Close.
     @MainActor
     func testNextFirstThenBackAppears() throws {
         continueAfterFailure = false
@@ -1112,9 +1111,7 @@ final class FirstRunJourneyTests: XCTestCase {
         app.launch()
         let next = app.buttons["fst.first-run.next"]
         XCTAssertTrue(next.waitForExistence(timeout: 15))
-        let skip = app.buttons["fst.first-run.skip"]
-        XCTAssertTrue(skip.exists, "Skip while pages remain")
-        XCTAssertGreaterThan(skip.frame.minY, next.frame.maxY - 1, "Skip sits beneath Next")
+        XCTAssertFalse(app.buttons["fst.first-run.skip"].exists, "Close is the only early dismissal")
         XCTAssertFalse(app.buttons["fst.first-run.back"].exists, "No Back on the first page")
         XCTAssertTrue(app.otherElements["fst.first-run.dots"].exists || app.descendants(matching: .any)
             .matching(identifier: "fst.first-run.dots").firstMatch.exists)
@@ -1140,12 +1137,90 @@ final class FirstRunJourneyTests: XCTestCase {
             predicate: NSPredicate(format: "exists == false"), object: back
         )
         XCTAssertEqual(XCTWaiter.wait(for: [backGone], timeout: 10), .completed)
-        app.buttons["fst.first-run.skip"].tap()
+        app.buttons["fst.first-run.close"].tap()
         assertCarouselClosed(app)
     }
 
-    /// Issue #25: on the last page Done replaces Next in the same place and Skip goes away
-    /// (its row keeps its space); Done closes the guide.
+    /// The Demo/orientation acceptance gate: rotating a slab iPhone keeps one full-height
+    /// sheet whose presented frame equals the window bounds.
+    @MainActor
+    func testSlabLandscapePresentedFrameEqualsWindowBounds() throws {
+        try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .phone, "Slab iPhone only")
+        let app = FestivalApp.makeApp([
+            "FST_API_BASE_URL": ProcessInfo.processInfo.environment["FST_FIRST_RUN_FIXTURE_URL"]
+                ?? "http://127.0.0.1:8765",
+            "FST_UI_TEST_CLEAR_PROFILE": "1",
+            "FST_DEBUG_FIRST_RUN": "force",
+            "FST_DEBUG_ORIENTATIONS": "all",
+            "FST_DEBUG_STILL_BACKGROUND": "1",
+        ])
+        app.launch()
+        let close = app.buttons["fst.first-run.close"]
+        XCTAssertTrue(close.waitForExistence(timeout: FestivalApp.budget(15)))
+        XCUIDevice.shared.orientation = .landscapeLeft
+        Thread.sleep(forTimeInterval: FestivalApp.budget(1))
+        let window = app.windows.firstMatch.frame
+        XCTAssertTrue(window.width > window.height, "Debug override rotated the slab: \(window)")
+
+        let next = app.buttons["fst.first-run.next"]
+        let narration = slide(app, titled: "Song List")
+        XCTAssertTrue(narration.exists && next.exists)
+        let dots = app.descendants(matching: .any)["fst.first-run.dots"]
+        let required = [close.frame, narration.frame, dots.frame, next.frame]
+        let nodes = try Self.flatten(app.snapshot()).map(\.node)
+        let frames = nodes.map(\.frame).filter { frame in
+            required.allSatisfy { frame.contains($0) || frame.insetBy(dx: -1, dy: -1).contains($0) }
+        }
+        let presented = try XCTUnwrap(
+            frames.min { $0.width * $0.height < $1.width * $1.height },
+            "No presented container encloses the guide"
+        )
+        XCTAssertEqual(presented.width, window.width, accuracy: 2, "Presented width equals the window")
+        XCTAssertEqual(presented.height, window.height, accuracy: 2, "Presented height equals the window")
+        XCTAssertTrue(window.contains(narration.frame) && window.contains(next.frame))
+    }
+
+    /// Duo acceptance gate for folded portrait and either folded-landscape rotation:
+    /// Back and Close stay hittable, at least 44 pt and clear of both possible physical rails.
+    @MainActor
+    func testDuoGuideHeaderStaysClearOfFoldedRails() throws {
+        let app = fixtureApp()
+        app.launch()
+        let next = app.buttons["fst.first-run.next"]
+        XCTAssertTrue(next.waitForExistence(timeout: FestivalApp.budget(15)))
+        next.tap()
+        let window = app.windows.firstMatch.frame
+        let size = window.size
+        guard (abs(size.width - 466) < 2 && abs(size.height - 678) < 2)
+                || (abs(size.width - 678) < 2 && abs(size.height - 466) < 2)
+        else { throw XCTSkip("Requires the folded iPhone Duo display: \(size)") }
+
+        let close = app.buttons["fst.first-run.close"]
+        let back = app.buttons["fst.first-run.back"]
+        XCTAssertTrue(close.waitForExistence(timeout: FestivalApp.budget(5)))
+        XCTAssertTrue(back.waitForExistence(timeout: FestivalApp.budget(5)))
+        let portrait = size.height > size.width
+        let rails: [CGRect]
+        if portrait {
+            rails = [CGRect(x: window.maxX - 70, y: window.minY, width: 70, height: window.height)]
+        } else if back.frame.minX >= window.minX + 72 {
+            rails = [CGRect(x: window.minX, y: window.minY, width: 72, height: window.height)]
+        } else {
+            rails = [CGRect(x: window.maxX - 72, y: window.minY, width: 72, height: window.height)]
+        }
+        for control in [back, close] {
+            XCTAssertTrue(control.isHittable, "\(control.identifier) hittable in \(size)")
+            XCTAssertGreaterThanOrEqual(control.frame.width, 43.5, "\(control.identifier) \(control.frame)")
+            XCTAssertGreaterThanOrEqual(control.frame.height, 43.5, "\(control.identifier) \(control.frame)")
+            for rail in rails {
+                XCTAssertFalse(control.frame.intersects(rail), "\(control.identifier) intersects \(rail)")
+            }
+        }
+        XCTAssertLessThanOrEqual(back.frame.minY, close.frame.maxY)
+        XCTAssertTrue(window.contains(next.frame), "primary remains on screen")
+    }
+
+    /// Issue #25: on the last page Done replaces Next in the same place and closes the guide.
     @MainActor
     func testLastPageShowsDoneInPlaceOfNext() throws {
         continueAfterFailure = false
@@ -1161,7 +1236,7 @@ final class FirstRunJourneyTests: XCTestCase {
         let done = app.buttons["fst.first-run.done"]
         XCTAssertTrue(done.waitForExistence(timeout: 5))
         XCTAssertEqual(done.frame.minY, nextFrame.minY, accuracy: 1, "Done takes Next's place")
-        XCTAssertFalse(app.buttons["fst.first-run.skip"].exists, "No Skip on the last page")
+        XCTAssertFalse(app.buttons["fst.first-run.skip"].exists)
         let back = app.buttons.matching(identifier: "fst.first-run.back")
         XCTAssertEqual(back.count, 1, "Back on the last page")
         let backButton = back.firstMatch
@@ -1179,7 +1254,7 @@ final class FirstRunJourneyTests: XCTestCase {
 
     /// Issue #25: every control answers taps within a 44 × 44 pt square centred on it (HIG
     /// Buttons: "the hit region is at least 44x44 pt") and VoiceOver reads it as a button
-    /// with its name. Next/Back are probed by the page they reach, Skip/Close by closing the
+    /// with its name. Next/Back are probed by the page they reach, Close by closing the
     /// guide (reopened from Settings between probes).
     @MainActor
     func testControlsAcceptNearMissesAndReadAsButtons() throws {
@@ -1190,10 +1265,7 @@ final class FirstRunJourneyTests: XCTestCase {
         XCTAssertTrue(next.waitForExistence(timeout: 15))
         XCTAssertEqual(next.label, "Next")
         XCTAssertGreaterThanOrEqual(next.frame.height, 44, "Next \(next.frame)")
-        let skip = app.buttons["fst.first-run.skip"]
-        XCTAssertEqual(skip.label, "Skip")
-        XCTAssertGreaterThanOrEqual(skip.frame.height, 44, "Skip \(skip.frame)")
-        XCTAssertGreaterThanOrEqual(skip.frame.width, 44, "Skip \(skip.frame)")
+        XCTAssertFalse(app.buttons["fst.first-run.skip"].exists)
         XCTAssertEqual(app.navigationBars.buttons["fst.first-run.close"].label, "Close")
 
         let origin = app.coordinate(withNormalizedOffset: .zero)
@@ -1212,9 +1284,8 @@ final class FirstRunJourneyTests: XCTestCase {
             waitForPage(app, "1 of 6")
         }
 
-        // Skip and Close: each probe closes the guide; Settings reopens it.
-        let probes: [(String, CGVector)] = Self.nearMisses.map { ("fst.first-run.skip", $0) }
-            + Self.nearMisses.map { ("fst.first-run.close", $0) }
+        // Close: each probe closes the guide; Settings reopens it.
+        let probes = Self.nearMisses.map { ("fst.first-run.close", $0) }
         for (index, probe) in probes.enumerated() {
             if index > 0 { reopenSongsGuide(app) }
             let control = app.buttons[probe.0]
@@ -1242,6 +1313,8 @@ final class FirstRunJourneyTests: XCTestCase {
         let replay = app.buttons["fst.settings.first-run.songs"]
         if !replay.exists {
             SongsUITestSupport.rootControl("Settings", app: app).tap()
+            let firstRun = app.buttons["fst.settings.topic.firstRun"]
+            if firstRun.waitForExistence(timeout: 5) { firstRun.tap() }
         }
         SongsUITestSupport.reveal(replay, in: app, scrollingUp: true)
         replay.tap()
@@ -1654,7 +1727,7 @@ final class FirstRunJourneyTests: XCTestCase {
     /// they load), as a decorative picture. At the largest accessibility text size (AX5) the
     /// slide is still one element named by its title and description only: no placeholder,
     /// song title or song row from the demo is reachable, the slide reads above the page dots,
-    /// Next and Skip, both actions keep 44 pt targets on screen, and the system audit finds no
+    /// Next keeps a 44 pt target on screen, and the system audit finds no
     /// clipped text, small hit regions or unnamed elements in the guide. HIG VoiceOver:
     /// "Exclude purely decorative images that convey no useful or actionable information".
     /// Hosted counterpart: `FirstRunDemoSongsAccessibilityTests` (every song demo, both states).
@@ -1736,7 +1809,7 @@ final class FirstRunJourneyTests: XCTestCase {
     }
 
     /// The guide's AX5 checks for the Songs list demo slide: no demo song or placeholder is
-    /// reachable, the slide reads above the page dots, Next and Skip, both actions keep 44 pt
+    /// reachable, the slide reads above the page dots and Next, the action keeps a 44 pt
     /// on-screen targets, and the scoped system audit finds nothing.
     ///
     /// - Parameters:
@@ -1760,19 +1833,17 @@ final class FirstRunJourneyTests: XCTestCase {
         }.map { "\($0.elementType.rawValue) '\($0.label)' #\($0.identifier) \($0.frame)" }
         XCTAssertEqual(leaks, [], "Demo songs or placeholders reachable:\n\(app.debugDescription)")
 
-        // Reading order follows the layout: slide, page dots, Next, Skip.
+        // Reading order follows the layout: slide, page dots, Next.
         let dots = app.descendants(matching: .any).matching(identifier: "fst.first-run.dots").firstMatch
         let next = app.buttons["fst.first-run.next"]
-        let skip = app.buttons["fst.first-run.skip"]
-        XCTAssertTrue(dots.exists && next.exists && skip.exists)
+        XCTAssertTrue(dots.exists && next.exists)
         XCTAssertEqual(dots.label, "Page")
         XCTAssertEqual(dots.value as? String, "1 of 6")
         XCTAssertLessThanOrEqual(slide.frame.minY, dots.frame.minY, "slide \(slide.frame) above dots \(dots.frame)")
         XCTAssertLessThan(dots.frame.minY, next.frame.minY, "dots above Next")
-        XCTAssertLessThan(next.frame.minY, skip.frame.minY, "Next above Skip")
 
         // Targets: 44 pt and on screen at AX5 (the sheet draws about 0.96× scaled).
-        for control in [next, skip] {
+        for control in [next] {
             XCTAssertGreaterThanOrEqual(control.frame.height, 44 * 0.96, "\(control.identifier) \(control.frame)")
             XCTAssertTrue(window.contains(control.frame), "\(control.identifier) on screen: \(control.frame)")
             XCTAssertTrue(control.isHittable, control.identifier)
@@ -1813,13 +1884,16 @@ final class FirstRunJourneyTests: XCTestCase {
         let window = app.windows.firstMatch.frame
         let nodes = Self.flatten(try app.snapshot()).map(\.node)
         // The slide scrolls at AX5, so its frame can run past the sheet: Close (top) and
-        // Skip (bottom) bound it instead.
-        let parts = [app.buttons["fst.first-run.close"].frame, app.buttons["fst.first-run.skip"].frame]
-        // The sheet: the smallest container holding Close and Skip.
+        // the primary (bottom) bound it instead.
+        let primary = app.buttons.matching(
+            NSPredicate(format: "identifier IN %@", ["fst.first-run.next", "fst.first-run.done"])
+        ).firstMatch
+        let parts = [app.buttons["fst.first-run.close"].frame, primary.frame]
+        // The sheet: the smallest container holding Close and the primary action.
         let sheet = nodes.map(\.frame)
             .filter { frame in parts.allSatisfy { frame.insetBy(dx: -1, dy: -1).contains($0) } }
             .min { $0.width * $0.height < $1.width * $1.height }
-        let sheetFrame = try XCTUnwrap(sheet, "No container holds the guide's Close and Skip")
+        let sheetFrame = try XCTUnwrap(sheet, "No container holds the guide's Close and primary action")
         XCTAssertLessThan(sheetFrame.width, window.width - 40, "\(issues) unnamed texts, but the sheet \(sheetFrame) fills \(window)")
         let names = nodes.flatMap { [$0.label, ($0.value as? String) ?? "", $0.title] }.filter { !$0.isEmpty }
         let lines = RecognizedText.lines(in: app.screenshot())
@@ -1853,17 +1927,16 @@ final class FirstRunJourneyTests: XCTestCase {
     ]
 
     /// Issue #380 rebuilt the demos from the pages' real controls (the Sort sheet with its
-    /// toggles and Apply, a real tab bar with five tabs) and made Skip a borderless accent
-    /// button. At AX5, on every page of the Songs guide: the slide is one element named only by
+    /// toggles and Apply, a real tab bar with five tabs). At AX5, on every page of the Songs guide: the slide is one element named only by
     /// its title and description; no button, toggle, tab, cell or text from its demo is
-    /// reachable; VoiceOver reads the slide, the page dots, Next (Done on the last page), then
-    /// Skip; Next, Done and Skip are named buttons with on-screen 44 pt targets; and Back from
+    /// reachable; VoiceOver reads the slide, the page dots, then Next (Done on the last page);
+    /// Next and Done are named buttons with on-screen 44 pt targets; and Back from
     /// page two on is a named button. The real-control pages and the last page pass the
     /// system audit (clipped text, hit regions, descriptions, element detection, contrast)
     /// with no issue accepted. HIG VoiceOver: "Exclude purely decorative images that convey no useful or
     /// actionable information"; HIG Accessibility: 44×44 pt default control size. Hosted
     /// counterpart: `FirstRunNativeDemosAccessibilityTests` (all 42 demos, Reduce Motion,
-    /// hard edges, Skip contrast).
+    /// hard edges).
     @MainActor
     func testSongsGuideRealControlDemosAccessibleAtLargestText() throws {
         try assertSongsGuideAccessibleAtLargestText(duoWindow: nil)
@@ -1980,7 +2053,7 @@ final class FirstRunJourneyTests: XCTestCase {
         }.map { "\($0.node.elementType.rawValue) '\($0.node.label)' #\($0.node.identifier) \($0.node.frame)" }
         XCTAssertEqual(leaks, [], "page \(page): the demo's controls reach VoiceOver (\(form))")
 
-        // Reading order: slide, dots, Next or Done, then Skip while pages remain.
+        // Reading order: slide, dots, Next or Done.
         let action = last ? "fst.first-run.done" : "fst.first-run.next"
         let order = all.map { name($0.node) }
         let slideIndex = try XCTUnwrap(all.firstIndex { $0.path == slidePath }, "slide in the snapshot (\(form))")
@@ -1988,17 +2061,10 @@ final class FirstRunJourneyTests: XCTestCase {
         let actionIndex = try XCTUnwrap(order.firstIndex(of: action), "\(action) (\(form))")
         XCTAssertLessThan(slideIndex, dotsIndex, "page \(page): the slide reads before the dots (\(form))")
         XCTAssertLessThan(dotsIndex, actionIndex, "page \(page): the dots read before \(action) (\(form))")
-        let skip = app.buttons["fst.first-run.skip"]
-        if last {
-            XCTAssertFalse(skip.exists, "the last page offers no Skip (\(form))")
-        } else {
-            let skipIndex = try XCTUnwrap(order.firstIndex(of: "fst.first-run.skip"), "Skip (\(form))")
-            XCTAssertLessThan(actionIndex, skipIndex, "page \(page): Next reads before Skip (\(form))")
-        }
+        XCTAssertFalse(app.buttons["fst.first-run.skip"].exists, "Skip is not part of the modal (\(form))")
 
         // Named buttons with 44 pt on-screen targets (the sheet draws about 0.96× scaled).
-        var controls = [(app.buttons[action], last ? "Done" : "Next")]
-        if !last { controls.append((skip, "Skip")) }
+        let controls = [(app.buttons[action], last ? "Done" : "Next")]
         for (control, label) in controls {
             XCTAssertEqual(control.label, label, "page \(page) \(control.identifier) (\(form))")
             XCTAssertEqual(control.elementType, .button, "page \(page): \(label) is a button (\(form))")
@@ -2016,7 +2082,7 @@ final class FirstRunJourneyTests: XCTestCase {
     }
 
     /// Audit one guide page at AX5: clipped text, hit regions, descriptions, element detection
-    /// and contrast (Skip's borderless accent text, Next, Done), with no issue accepted.
+    /// and contrast (Next and Done), with no issue accepted.
     ///
     /// - Parameters:
     ///   - app: The running app showing the page.

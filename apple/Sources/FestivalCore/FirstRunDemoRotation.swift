@@ -8,11 +8,11 @@ public enum FirstRunDemoTiming {
     /// Time between two data swaps (web `DEMO_SWAP_INTERVAL_MS`).
     public static let swapInterval: Duration = .milliseconds(5_000)
     /// Fade-out, and then fade-in, time of one swap in seconds (web `FADE_DURATION`).
-    public static let fadeSeconds: Double = 0.4
+    public static let fadeSeconds: Double = FirstRunMotion.entranceSeconds
     /// Delay between cascading rows on entrance in seconds (web `STAGGER_INTERVAL`).
-    public static let staggerSeconds: Double = 0.125
+    public static let staggerSeconds: Double = FirstRunMotion.staggerSeconds
     /// Rise distance of a row's entrance in points (web `fadeInUp`: `translateY(12px)`).
-    public static let entranceRise: Double = 12
+    public static let entranceRise: Double = FirstRunMotion.entranceRise
     /// Selection cycle of the Song Info bar-select demo (web `BarSelectDemo` `CYCLE_MS`).
     public static let barSelectInterval: Duration = .milliseconds(2_500)
     /// Detail-card fade of the bar-select demo in seconds (web `BarSelectDemo`'s 300 ms).

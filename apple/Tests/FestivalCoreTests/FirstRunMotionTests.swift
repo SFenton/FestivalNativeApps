@@ -15,13 +15,21 @@ import Testing
 }
 
 /// The web's timing constants: 125 ms cascade steps, 80 ms row and 60 ms tile cascades,
-/// 100 ms Rivals detail steps and a 200 ms exit.
+/// 100 ms Rivals detail steps, a 200 ms exit and the shell/entrance values.
 @Test func motionConstantsMatchTheWeb() {
     #expect(FirstRunMotion.staggerSeconds == 0.125)
     #expect(FirstRunMotion.rowStaggerSeconds == 0.08)
     #expect(FirstRunMotion.tileStaggerSeconds == 0.06)
     #expect(FirstRunMotion.detailStaggerSeconds == 0.1)
     #expect(FirstRunMotion.exitSeconds == 0.2)
+    #expect(FirstRunMotion.entranceSeconds == 0.4)
+    #expect(FirstRunMotion.entranceRise == 12)
+    #expect(FirstRunMotion.swipeThreshold == 50)
+    #expect(FirstRunMotion.dotSeconds == 0.2)
+    #expect(FirstRunMotion.activeDotScale == 1.25)
+    #expect(FirstRunMotion.presentationSeconds == 0.3)
+    #expect(FirstRunMotion.presentationScale == 0.95)
+    #expect(FirstRunMotion.presentationRise == 10)
 }
 
 /// The title waits for the demo's cascade and the description one step longer.
