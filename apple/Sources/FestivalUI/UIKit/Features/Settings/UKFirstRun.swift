@@ -289,6 +289,10 @@ final class UKFirstRunCarouselViewController: UIViewController {
             let y = footer.minY + (footer.height - 44) / 2
             let backX = footer.minX
             let nextX = footer.maxX - 44
+            let moved = backLeadingConstraint?.constant != backX
+                || backTopConstraint?.constant != y
+                || nextLeadingConstraint?.constant != nextX
+                || nextTopConstraint?.constant != y
             backLeadingConstraint?.constant = backX
             backTopConstraint?.constant = y
             nextLeadingConstraint?.constant = nextX
@@ -299,7 +303,7 @@ final class UKFirstRunCarouselViewController: UIViewController {
                 width: max(0, nextX - 8 - dotsX),
                 height: 44
             )
-            body.layoutIfNeeded()
+            if moved { body.layoutIfNeeded() }
         }
         dots.setNeedsLayout()
         refreshAccessibilityOrder()
@@ -362,6 +366,9 @@ final class UKFirstRunCarouselViewController: UIViewController {
             settle()
             return
         }
+        displayedIndex = position
+        dots.setIndex(position, animated: true)
+        updateControls(for: position, animated: true)
         if abs(position - previous) > 1 {
             ensureWindow(around: position, keeping: previous)
             UIView.transition(
@@ -393,6 +400,7 @@ final class UKFirstRunCarouselViewController: UIViewController {
     private func commitSettle(from previous: Int, to index: Int) {
         displayedIndex = index
         dots.setIndex(index, animated: true)
+        updateControls(for: index, animated: true)
         guard previous != index else {
             announcesPageScroll = false
             return
@@ -402,7 +410,7 @@ final class UKFirstRunCarouselViewController: UIViewController {
         let slide = mounted[index]
         slide?.setActive(true, animated: false)
         viewing.view(index, of: slides)
-        updateControls(animated: true)
+        refreshAccessibilityOrder()
         if announcesPageScroll {
             announcesPageScroll = false
             UIAccessibility.post(
@@ -479,70 +487,105 @@ final class UKFirstRunCarouselViewController: UIViewController {
         slide.removeFromSuperview()
     }
 
-    /// Synchronizes footer and rail controls after a committed page change.
-    private func updateControls(animated: Bool) {
-        let value = controls
+    /// Synchronizes footer and rail controls for a target or committed page.
+    private func updateControls(for pageIndex: Int? = nil, animated: Bool) {
+        let value = FirstRunControls.forPage(pageIndex ?? state.index, of: slides.count)
         setBackVisible(value.canGoBack, animated: animated)
         setForwardVisible(value.canGoForward, animated: animated)
         installBarItemsIfNeeded(vertical: usesVerticalRail)
+        updateRailItems(
+            canGoBack: value.canGoBack,
+            canGoForward: value.canGoForward,
+            animated: animated
+        )
         refreshAccessibilityOrder()
     }
 
-    /// Shows or hides Back without changing its reserved footer slot or rail identity.
+    /// Shows or hides Back without changing its reserved footer slot.
     private func setBackVisible(_ visible: Bool, animated: Bool) {
-        backGeneration += 1
-        let generation = backGeneration
         setEdgeControlVisible(
             button: backButton,
-            item: backItem,
             visible: visible,
             animated: animated,
+            currentPresentation: { self.backPresentation },
             setPresentation: { [weak self] in self?.backPresentation = $0 },
-            isCurrent: { [weak self] in self?.backGeneration == generation }
+            nextGeneration: {
+                self.backGeneration += 1
+                let generation = self.backGeneration
+                return { [weak self] in self?.backGeneration == generation }
+            }
         )
     }
 
-    /// Shows or hides Forward without changing its reserved footer slot or identity.
+    /// Shows or hides Forward without changing its reserved footer slot.
     private func setForwardVisible(_ visible: Bool, animated: Bool) {
-        forwardGeneration += 1
-        let generation = forwardGeneration
         setEdgeControlVisible(
             button: nextButton,
-            item: nextItem,
             visible: visible,
             animated: animated,
+            currentPresentation: { self.forwardPresentation },
             setPresentation: { [weak self] in self?.forwardPresentation = $0 },
-            isCurrent: { [weak self] in self?.forwardGeneration == generation }
+            nextGeneration: {
+                self.forwardGeneration += 1
+                let generation = self.forwardGeneration
+                return { [weak self] in self?.forwardGeneration == generation }
+            }
         )
     }
 
-    /// Applies symmetric show/hide transitions to either edge pager control.
+    /// Applies symmetric spring show/hide transitions to either horizontal footer chevron.
     private func setEdgeControlVisible(
         button: UKPagerArrowButton,
-        item: UIBarButtonItem,
         visible: Bool,
         animated: Bool,
+        currentPresentation: () -> EdgeButtonPresentation,
         setPresentation: @escaping (EdgeButtonPresentation) -> Void,
-        isCurrent: @escaping () -> Bool
+        nextGeneration: () -> () -> Bool
     ) {
-        item.isHidden = !visible
-        item.isEnabled = visible
-        button.isEnabled = visible
-        button.accessibilityElementsHidden = !visible
         let vertical = usesVerticalRail
         let still = !animated || vertical || button.window == nil
             || UKAccessibility.reduceMotion || DebugAnimationOverride.stillBackground
         let hiddenTransform = CGAffineTransform(scaleX: 0.8, y: 0.8)
+        let presentation = currentPresentation()
         if still {
+            _ = nextGeneration()
             button.layer.removeAllAnimations()
+            button.isEnabled = visible
+            button.isUserInteractionEnabled = visible
+            button.accessibilityElementsHidden = !visible
             button.alpha = visible ? 1 : 0
             button.transform = visible ? .identity : hiddenTransform
             setPresentation(visible ? .shown : .hidden)
             button.isHidden = vertical || slides.count <= 1 || !visible
             return
         }
+        if visible, presentation == .shown || presentation == .showing, !button.isHidden {
+            button.isEnabled = true
+            button.isUserInteractionEnabled = true
+            button.accessibilityElementsHidden = false
+            return
+        }
+        if !visible, presentation == .hidden || presentation == .hiding {
+            button.isUserInteractionEnabled = false
+            button.accessibilityElementsHidden = true
+            return
+        }
+        let isCurrent = nextGeneration()
+        button.accessibilityElementsHidden = !visible
+        button.isUserInteractionEnabled = visible
+        if visible {
+            button.isEnabled = true
+            if button.isHidden {
+                UIView.performWithoutAnimation {
+                    button.isHidden = false
+                    button.alpha = 0
+                    button.transform = hiddenTransform
+                    button.updateConfiguration()
+                    button.layoutIfNeeded()
+                }
+            }
+        }
         setPresentation(visible ? .showing : .hiding)
-        if visible { button.isHidden = false }
         UIView.animate(
             springDuration: 0.35, bounce: 0, initialSpringVelocity: 0, delay: 0,
             options: [.beginFromCurrentState, .allowUserInteraction]
@@ -552,9 +595,40 @@ final class UKFirstRunCarouselViewController: UIViewController {
         } completion: { [weak self] _ in
             guard let self, isCurrent() else { return }
             setPresentation(visible ? .shown : .hidden)
+            button.isEnabled = visible
             button.isHidden = self.usesVerticalRail
                 || self.slides.count <= 1 || !visible
             self.refreshAccessibilityOrder()
+        }
+    }
+
+    /// Shows or hides folded Duo rail chevrons with UIKit's native bar-layout animation
+    /// while preserving fixed group identity.
+    private func updateRailItems(canGoBack: Bool, canGoForward: Bool, animated: Bool) {
+        let hideBack = !canGoBack
+        let hideNext = !canGoForward
+        backItem.isEnabled = canGoBack
+        nextItem.isEnabled = canGoForward
+        guard backItem.isHidden != hideBack || nextItem.isHidden != hideNext else { return }
+        let still = !animated || !usesVerticalRail || view.window == nil
+            || UKAccessibility.reduceMotion || DebugAnimationOverride.stillBackground
+        if still {
+            backItem.isHidden = hideBack
+            nextItem.isHidden = hideNext
+            return
+        }
+        UIView.animate(
+            springDuration: 0.35, bounce: 0, initialSpringVelocity: 0, delay: 0,
+            options: [.beginFromCurrentState, .allowUserInteraction]
+        ) {
+            self.backItem.isHidden = hideBack
+            self.nextItem.isHidden = hideNext
+            if let nav = self.navigationController {
+                nav.navigationBar.setNeedsLayout()
+                nav.navigationBar.layoutIfNeeded()
+                nav.view.layoutIfNeeded()
+            }
+            self.view.window?.layoutIfNeeded()
         }
     }
 
@@ -705,14 +779,14 @@ extension UKFirstRunCarouselViewController: UIScrollViewDelegate {
         ensureWindow(around: state.index)
     }
 
-    /// Keeps the dots at the nearest logical page while the offset follows a finger.
+    /// Keeps dots and edge chevrons synced with the nearest logical page while dragging.
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
-        guard scrollView.isTracking || scrollView.isDecelerating || pager.isAnimatingOffset
-        else { return }
+        guard scrollView.isTracking || scrollView.isDecelerating else { return }
         let index = logicalIndex(forOffsetX: scrollView.contentOffset.x)
         guard index != displayedIndex else { return }
         displayedIndex = index
         dots.setIndex(index, animated: true)
+        updateControls(for: index, animated: true)
     }
 
     /// Commits immediately when a drag releases without deceleration.

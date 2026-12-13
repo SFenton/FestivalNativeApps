@@ -36,7 +36,7 @@ final class UKShopBreathingGlyphView: UIView {
     private var observer: UKAccessibilityObserver?
     nonisolated(unsafe) private var sceneObservers: [NSObjectProtocol] = []
 
-    /// Off-slide guide glyphs, unlike the live action, stay still inside a visible window.
+    /// Whether the glyph is permitted to pulse while its window scene is active.
     var allowsMotion = true { didSet { if allowsMotion != oldValue { refresh() } } }
 
     /// Creates the glyph.

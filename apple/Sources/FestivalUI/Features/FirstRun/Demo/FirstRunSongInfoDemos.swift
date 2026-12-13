@@ -350,7 +350,7 @@ struct FirstRunSongInfoShopPillDemo: View {
                 }
                 Spacer(minLength: 8)
                 FirstRunCircleIconSpecimen(
-                    kind: .shop(statusTone), allowsMotion: allowsDecoration
+                    kind: .shop(statusTone), allowsMotion: windowVisible
                 )
             }
             .padding(14)

@@ -99,6 +99,73 @@ struct FirstRunSongInfoDemoPolicyTests {
         }
     }
 
+    @Test("Song Info Shop badges stay synchronized on ShopPulseClock across slide transitions")
+    func shopBadgesShareSynchronizedPulseClockAcrossSlides() throws {
+        let scene = try #require(
+            UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        )
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        let root = UIViewController()
+        window.rootViewController = root
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+
+        let ids = [
+            "songinfo-shop-button",
+            "songinfo-new-in-shop",
+            "songinfo-leaving-tomorrow",
+        ]
+        let specimens = try ids.map { id -> UKFirstRunBarSpecimen in
+            let specimen = try #require(
+                UKFirstRunBarSpecimen(slideID: id, layout: { .standardPhone })
+            )
+            specimen.frame = CGRect(x: 0, y: 0, width: 313, height: 241)
+            root.view.addSubview(specimen)
+            specimen.layoutIfNeeded()
+            return specimen
+        }
+
+        // Navigating between slides must not freeze or reset mounted badges.
+        specimens[0].firstRunDemoSetActive(true, animated: true)
+        specimens[1].firstRunDemoSetActive(false, animated: true)
+        specimens[2].firstRunDemoSetActive(false, animated: true)
+        specimens[0].firstRunDemoSetActive(false, animated: true)
+        specimens[1].firstRunDemoSetActive(true, animated: true)
+
+        func pulseAnimation(in root: UIView) -> CAAnimation? {
+            func find(in layer: CALayer) -> CAAnimation? {
+                if let animation = layer.animation(forKey: "pulse") { return animation }
+                for sub in layer.sublayers ?? [] {
+                    if let hit = find(in: sub) { return hit }
+                }
+                return nil
+            }
+            return find(in: root.layer)
+        }
+
+        let glyphs = try specimens.map { specimen in
+            try #require(
+                descendants(of: specimen).compactMap { $0 as? UKShopBreathingGlyphView }.first
+            )
+        }
+        #expect(glyphs.allSatisfy { $0.allowsMotion })
+
+        if !UKAccessibility.reduceMotion && !DebugAnimationOverride.stillBackground
+            && scene.activationState == .foregroundActive {
+            let animations = try specimens.map { try #require(pulseAnimation(in: $0)) }
+            for animation in animations {
+                #expect(animation.duration == ShopStatusTone.period)
+            }
+            let reference = animations[0].beginTime
+            for animation in animations.dropFirst() {
+                let phaseDelta = abs((animation.beginTime - reference)
+                    .remainder(dividingBy: ShopStatusTone.period))
+                #expect(phaseDelta <= DecorationFrameClock.frameDuration + 0.002)
+            }
+        }
+    }
+
     @Test("Score and leaderboard cards fill the measured stage without partial rows")
     func scoreCardFit() throws {
         for id in ["songinfo-view-all", "songinfo-top-scores"] {

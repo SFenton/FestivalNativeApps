@@ -222,11 +222,11 @@ struct UKFirstRunShellTests {
         let glyph = try #require(
             descendants(in: shopSpecimen).compactMap { $0 as? UKShopBreathingGlyphView }.first
         )
-        #expect(!glyph.allowsMotion)
-        shopSpecimen.firstRunDemoSetActive(true, animated: false)
         #expect(glyph.allowsMotion)
         shopSpecimen.firstRunDemoSetActive(false, animated: false)
-        #expect(!glyph.allowsMotion)
+        #expect(glyph.allowsMotion)
+        shopSpecimen.firstRunDemoSetActive(true, animated: false)
+        #expect(glyph.allowsMotion)
     }
 
     @Test("AX5 reflow stage scrolls internally without changing the fixed plan")

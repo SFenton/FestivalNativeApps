@@ -53,7 +53,6 @@ final class UKFirstRunBarSpecimen: UIView, UKFirstRunDemoHosting {
                 tone: tone, diameter: 68,
                 symbolPointSizeOverride: 30
             )
-            glyph.allowsMotion = false
             circle = glyph
             shopGlyph = glyph
             identityIcon = nil
@@ -109,13 +108,13 @@ final class UKFirstRunBarSpecimen: UIView, UKFirstRunDemoHosting {
         updateDiameter()
     }
 
-    /// Binds Shop pulse motion to the specimen's active-slide state.
+    /// Keeps mounted Shop badges synchronized on ``ShopPulseClock`` across page changes.
     ///
     /// - Parameters:
     ///   - active: Whether this First Run slide is visible.
     ///   - animated: Whether the hosting carousel is animating the transition.
     func firstRunDemoSetActive(_ active: Bool, animated: Bool) {
-        shopGlyph?.allowsMotion = active
+        // Mounted Shop badges share the render-server ShopPulseClock rather than resetting per slide.
     }
 
     private static func action(for slideID: String) -> Action? {

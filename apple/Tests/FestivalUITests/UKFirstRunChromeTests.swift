@@ -321,5 +321,108 @@ struct UKFirstRunChromeTests {
         carousel.view.layoutIfNeeded()
         #expect(!back.isHidden && !next.isHidden)
     }
+
+    @Test("Horizontal footer chevrons animate immediately on page change without dimming early")
+    func horizontalFooterChevronsAnimateImmediatelyOnPageChange() async throws {
+        let restore = setReduceMotion(false)
+        defer { restore() }
+        guard !UKAccessibility.reduceMotion && !DebugAnimationOverride.stillBackground else { return }
+        let scene = try #require(
+            UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        )
+        let slides = Array(FirstRunCatalog.slides(for: .songs).prefix(2))
+        let carousel = UKFirstRunCarouselViewController(
+            page: .songs, slides: slides, session: sessionWithoutReads(),
+            layout: { .standardPhone }
+        ) {}
+        let sheet = UKSheet.make(
+            carousel, title: "Songs Guide", closeIdentifier: "fst.first-run.close"
+        )
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 393, height: 700)
+        window.rootViewController = sheet
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        sheet.view.layoutIfNeeded()
+        carousel.view.layoutIfNeeded()
+        carousel.viewIsAppearing(false)
+        carousel.presentationDidFinish(animated: false)
+
+        let back = try #require(identified("fst.first-run.back", in: carousel.view) as? UIButton)
+        let next = try #require(identified("fst.first-run.next", in: carousel.view) as? UIButton)
+        #expect(back.isHidden && !next.isHidden)
+
+        // Programmatic Next triggers both show (Back) and hide (Next) animations immediately.
+        next.sendActions(for: .touchUpInside)
+        #expect(!back.isHidden)
+        #expect(back.isEnabled && back.isUserInteractionEnabled)
+        #expect(next.isEnabled && !next.isUserInteractionEnabled)
+        let backKeys = Set(back.layer.animationKeys() ?? [])
+        let nextKeys = Set(next.layer.animationKeys() ?? [])
+        #expect(backKeys.contains("opacity") && backKeys.contains("transform"))
+        #expect(nextKeys.contains("opacity") && nextKeys.contains("transform"))
+
+        try await Task.sleep(for: .milliseconds(550))
+        #expect(!back.isHidden && back.alpha == 1 && back.transform == .identity)
+        #expect(next.isHidden && !next.isEnabled && !next.isUserInteractionEnabled)
+    }
+
+    @Test("Folded Duo rail chevrons animate bar layout while preserving group identity")
+    func verticalRailChevronsAnimateBarLayoutWhileKeepingGroupIdentity() async throws {
+        let restore = setReduceMotion(false)
+        defer { restore() }
+        guard !UKAccessibility.reduceMotion && !DebugAnimationOverride.stillBackground else { return }
+        let scene = try #require(
+            UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        )
+        let keyRoot = try #require(scene.keyWindow?.rootViewController)
+        let presenter = keyRoot.presentedViewController ?? keyRoot
+        let slides = Array(FirstRunCatalog.slides(for: .songs).prefix(3))
+        let carousel = UKFirstRunCarouselViewController(
+            page: .songs, slides: slides, session: sessionWithoutReads(),
+            layout: { Self.rail }
+        ) {}
+        let sheet = UKSheet.make(
+            carousel, title: "Songs Guide", closeIdentifier: "fst.first-run.close",
+            size: .large, sizing: .automatic, regularWidth: false
+        )
+        await withCheckedContinuation { continuation in
+            presenter.present(sheet, animated: false) { continuation.resume() }
+        }
+        defer { sheet.dismiss(animated: false) }
+        carousel.presentationDidFinish(animated: false)
+        try await Task.sleep(for: .milliseconds(100))
+
+        let groupsBefore = carousel.navigationItem.trailingItemGroups
+        #expect(groupsBefore.count == 3)
+        let backItem = groupsBefore[1].barButtonItems[0]
+        let nextItem = groupsBefore[2].barButtonItems[0]
+        #expect(backItem.isHidden && !nextItem.isHidden)
+
+        func hasChromeGeometryAnimation(in layer: CALayer, excluding excluded: CALayer) -> Bool {
+            if layer === excluded { return false }
+            if let keys = layer.animationKeys(),
+               keys.contains(where: { $0.contains("bounds") || $0.contains("position") }) {
+                return true
+            }
+            return (layer.sublayers ?? []).contains {
+                hasChromeGeometryAnimation(in: $0, excluding: excluded)
+            }
+        }
+
+        let hostLayer = try #require(sheet.view.window?.layer)
+        // Page 0 -> 1: Back appears beside Next with a bar layout animation.
+        nextItem.primaryAction?.performWithSender(nextItem, target: nil)
+        #expect(!backItem.isHidden && !nextItem.isHidden)
+        #expect(carousel.navigationItem.trailingItemGroups.map(ObjectIdentifier.init)
+            == groupsBefore.map(ObjectIdentifier.init))
+        #expect(hasChromeGeometryAnimation(in: hostLayer, excluding: carousel.view.layer))
+
+        // Wait for settle, then page 1 -> 2: Next hides with a bar layout animation.
+        try await Task.sleep(for: .milliseconds(500))
+        nextItem.primaryAction?.performWithSender(nextItem, target: nil)
+        #expect(!backItem.isHidden && nextItem.isHidden)
+        #expect(hasChromeGeometryAnimation(in: hostLayer, excluding: carousel.view.layer))
+    }
 }
 #endif
