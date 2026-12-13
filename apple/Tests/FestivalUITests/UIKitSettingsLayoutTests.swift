@@ -41,6 +41,43 @@ struct UIKitSettingsLayoutTests {
         }
     }
 
+    @Test("Settings root and topic pages expose no Quick Links chrome or registry entry")
+    func settingsRootAndTopicsOfferNoQuickLinks() throws {
+        let scene = try #require(
+            UIApplication.shared.connectedScenes
+                .compactMap { $0 as? UIWindowScene }
+                .first { $0.activationState == .foregroundActive }
+        )
+        let session = FestivalSession(factory: { throw FestivalAPIError.invalidResource })
+        let pages: [UKSettingsViewController] = [
+            UKSettingsViewController(context: UKContext(session: session)),
+        ] + SettingsTopic.allCases.map {
+            UKSettingsViewController(context: UKContext(session: session), topic: $0)
+        }
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        defer { window.isHidden = true }
+
+        let previousFront = UKQuickLinksRegistry.shared.front
+        for page in pages {
+            #expect(!(page is UKPageToolsProviding), "Settings must not provide Quick Links page tools")
+            window.rootViewController = UINavigationController(rootViewController: page)
+            window.makeKeyAndVisible()
+            page.viewDidAppear(false)
+            window.layoutIfNeeded()
+            #expect(
+                UKQuickLinksRegistry.shared.front === previousFront,
+                "Settings must not register a Quick Links controller"
+            )
+            let navItems = (page.navigationItem.leftBarButtonItems ?? [])
+                + (page.navigationItem.rightBarButtonItems ?? [])
+            #expect(!navItems.contains { $0.accessibilityIdentifier == "fst.quick-links.open" })
+            let views = descendants(of: UIView.self, in: page.view)
+            #expect(!views.contains { $0.accessibilityIdentifier == "fst.quick-links.open" })
+            page.viewWillDisappear(false)
+        }
+    }
+
     private func assertRowsFit(
         context: UIContentSizeCategory, size: CGSize
     ) throws {
