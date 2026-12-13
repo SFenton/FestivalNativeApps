@@ -1777,8 +1777,8 @@ final class FirstRunJourneyTests: XCTestCase {
                        "Expected page \(value), saw \(pageValue(app))", file: file, line: line)
     }
 
-    /// Issue #25: UIKit keeps Previous present but disabled on page zero; SwiftUI exposes it
-    /// from page two. Both forms keep the controls symmetric and stable.
+    /// Issue #25: Back/Previous is hidden on page zero and appears from page two, keeping the
+    /// controls symmetric and stable.
     @MainActor
     func testNextFirstThenBackAppears() throws {
         continueAfterFailure = false
@@ -1788,13 +1788,7 @@ final class FirstRunJourneyTests: XCTestCase {
         XCTAssertTrue(next.waitForExistence(timeout: 15))
         XCTAssertFalse(app.buttons["fst.first-run.skip"].exists, "Close is the only early dismissal")
         let back = app.buttons["fst.first-run.back"]
-        #if FST_UIKIT_PORT
-        XCTAssertTrue(back.waitForExistence(timeout: 10), "Previous remains in the pager")
-        XCTAssertFalse(back.isEnabled, "Previous is disabled on page zero")
-        XCTAssertEqual(back.label, "Previous")
-        #else
-        XCTAssertFalse(back.exists, "No Previous on SwiftUI's first page")
-        #endif
+        XCTAssertFalse(back.exists, "No Previous/Back on the first page")
         XCTAssertTrue(app.otherElements["fst.first-run.dots"].exists || app.descendants(matching: .any)
             .matching(identifier: "fst.first-run.dots").firstMatch.exists)
         SongsUITestSupport.record(app, name: "first-run-first-page")
@@ -1811,13 +1805,10 @@ final class FirstRunJourneyTests: XCTestCase {
         let close = app.buttons["fst.first-run.close"]
         let barBack = app.navigationBars.buttons["fst.first-run.back"]
         let barClose = app.navigationBars.buttons["fst.first-run.close"]
-        if barBack.exists && barClose.exists {
-            XCTAssertLessThan(back.frame.maxX, close.frame.minX, "Back leads, Close trails")
-            let bar = app.navigationBars.containing(.button, identifier: "fst.first-run.close").firstMatch
-            let title = bar.staticTexts["Songs"]
-            XCTAssertTrue(title.exists)
-            XCTAssertLessThan(back.frame.maxX, title.frame.minX, "Back comes before the title")
-        } else {
+        let nextAfter = app.buttons["fst.first-run.next"].frame
+        let onVerticalRail = abs(back.frame.midX - close.frame.midX) < 20
+            && close.frame.maxY < back.frame.minY
+        if onVerticalRail {
             let window = app.windows.firstMatch.frame
             XCTAssertTrue(
                 [back.frame, close.frame].allSatisfy {
@@ -1825,20 +1816,27 @@ final class FirstRunJourneyTests: XCTestCase {
                 },
                 "Back and Close use the Duo vertical rail"
             )
+            XCTAssertEqual(nextAfter.midX, nextFrame.midX, accuracy: 1,
+                           "Next stays on the vertical rail when Back appears")
+            XCTAssertLessThan(close.frame.maxY, back.frame.minY, "Back sits below Close")
+            XCTAssertLessThan(back.frame.maxY, nextAfter.minY, "Next sits below Back")
+        } else {
+            if barBack.exists && barClose.exists {
+                XCTAssertLessThan(back.frame.maxX, close.frame.minX, "Back leads, Close trails")
+                let bar = app.navigationBars.containing(.button, identifier: "fst.first-run.close").firstMatch
+                let title = bar.staticTexts["Songs"]
+                XCTAssertTrue(title.exists)
+                XCTAssertLessThan(back.frame.maxX, title.frame.minX, "Back comes before the title")
+            }
+            XCTAssertEqual(nextAfter.minY, nextFrame.minY, accuracy: 1,
+                           "Next stays in place when Back appears")
         }
-        XCTAssertEqual(app.buttons["fst.first-run.next"].frame.minY, nextFrame.minY, accuracy: 1,
-                       "Next stays in place when Back appears")
         SongsUITestSupport.record(app, name: "first-run-second-page")
         back.tap()
-        #if FST_UIKIT_PORT
-        XCTAssertTrue(back.exists)
-        XCTAssertFalse(back.isEnabled, "Previous is disabled again on page zero")
-        #else
         let backGone = XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "exists == false"), object: back
         )
         XCTAssertEqual(XCTWaiter.wait(for: [backGone], timeout: 10), .completed)
-        #endif
         app.buttons["fst.first-run.close"].tap()
         assertCarouselClosed(app)
     }
@@ -2912,13 +2910,7 @@ final class FirstRunJourneyTests: XCTestCase {
         }
         let back = app.buttons["fst.first-run.back"]
         if page == 1 {
-            #if FST_UIKIT_PORT
-            XCTAssertTrue(back.exists, "Previous remains in the pager (\(form))")
-            XCTAssertEqual(back.label, "Previous", "page \(page) Previous (\(form))")
-            XCTAssertFalse(back.isEnabled, "page \(page) Previous disabled (\(form))")
-            #else
             XCTAssertFalse(back.exists, "no Back on the first page (\(form))")
-            #endif
         } else {
             #if FST_UIKIT_PORT
             XCTAssertEqual(back.label, "Previous", "page \(page) Previous (\(form))")

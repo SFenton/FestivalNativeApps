@@ -69,9 +69,10 @@ per-page `pages/<page>/firstRun/**`, `pages/settings/SettingsPage.tsx` (replay U
   tour: <page>") and Windows' `ContentDialog.Title` is the page label; iOS gained an inline
   navigation title.
 - Navigation controls follow each platform's onboarding convention (issue #25), not the web's
-  footer: every page has one prominent primary **Next** (**Done** on the last page); **Back**
-  appears only after page one except on Apple UIKit where the symmetric **Previous** arrow
-  remains in the footer/rail disabled on page zero; **Close** dismisses. Skip is platform-specific:
+  footer: every page has one prominent primary **Next** (**Done** on the last page on Android,
+  Windows, and macOS); **Back** appears only after page one (on Apple UIKit **Previous** hides
+  symmetrically on page zero just as **Next** hides on the last page, reserving its footer slot
+  so the dots stay centered); **Close** dismisses. Skip is platform-specific:
   Apple removes it from the guide because Close has the same early-dismiss semantics, while
   Android and Windows retain their platform-specific Skip/Close contract.
   Each control is a named button with at least the

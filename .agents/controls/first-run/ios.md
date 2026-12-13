@@ -365,10 +365,10 @@
     Settings replay alike. Controls follow Apple's onboarding layout (issue #25): a system
     toolbar **Back** chevron at the top leading edge (`fst.first-run.back`, label "Back");
     UIKit instead keeps symmetric 44×44 pt footer/rail **Previous** and **Next** controls
-    around the dots. `Previous` is disabled on page zero and keeps
-    `fst.first-run.back`; the final page mutates Next in place to a prominent checkmark
-    labelled **Done** (`fst.first-run.done`). This is D-F1, superseding the earlier
-    show/hide Back rule. One large **Next/Done** is drawn with the app's prominent action,
+    around the dots (`fst.first-run.back` / `fst.first-run.next`). `Previous` hides on page zero
+    and `Next` hides on the last page (`alpha = 0`, `scale = 0.8` in the footer while reserving
+    each slot so the dots never shift; `isHidden = true` on the folded Duo rail), with no Done
+    button or checkmark — Close finishes the guide. One large **Next/Done** is drawn with the app's prominent action,
     `festivalProminentButton()` (`.borderedProminent` on `AccentText.prominentFill` with its
     Increase Contrast pair; `.controlSize(.large)`, ≈48 pt on screen; #626). Apple has no
     **Skip** action or reserved Skip row: Close is the only early dismissal, and it records

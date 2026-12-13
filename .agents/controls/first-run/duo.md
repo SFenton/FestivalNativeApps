@@ -72,10 +72,10 @@
    switch item in `UKFirstRunBarSpecimen`.
 8. Folded Duo rails (`pose == .folded && sectionChrome.isVerticalBar`, Round 4 DDR-F2)
    install three separate single-item `UIBarButtonItemGroup` capsules (`sharesBackground = false`)
-   top-to-bottom: Close, Previous (`fst.first-run.back`, disabled on page zero), and Next
-   (`fst.first-run.next`). On the last page, Next hides via `nextItem.isHidden = true`
-   (Spike S2 Rung A) without changing group identity; there is no Done button or checkmark
-   anywhere — Close finishes the guide. Unfolded Duo `.formSheet` uses a horizontal top bar
+   top-to-bottom: Close, Previous (`fst.first-run.back`), and Next (`fst.first-run.next`).
+   Previous hides on page zero (`backItem.isHidden = true`) and Next hides on the last page
+   (`nextItem.isHidden = true`, Spike S2 Rung A) without changing group identity; there is no
+   Done button or checkmark anywhere — Close finishes the guide. Unfolded Duo `.formSheet` uses a horizontal top bar
    with Close alone and keeps Previous/Next in the footer beside the dots (Spike S1 recorded
    that UIKit renders `trailingItemGroups` horizontally in unfolded formSheet nav bars).
    Single-slide guides install only Close.

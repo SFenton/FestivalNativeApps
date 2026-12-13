@@ -113,10 +113,11 @@ struct UKFirstRunShellTests {
         let dots = try #require(
             identified("fst.first-run.dots", in: carousel.view) as? UKFirstRunDots
         )
-        let previousFrame = previous.frame
+        let previousCenter = previous.center
+        let previousSize = previous.bounds.size
         let nextFrame = next.frame
         let dotsFrame = dots.frame
-        #expect(!previous.isEnabled)
+        #expect(previous.isHidden && previous.alpha == 0 && !previous.isEnabled)
         #expect(nextFrame.width == 44 && nextFrame.height == 44)
         #expect(plan.footer.height == 60)
 
@@ -124,12 +125,12 @@ struct UKFirstRunShellTests {
         carousel.view.layoutIfNeeded()
 
         #expect(carousel.appliedPlan == plan)
-        #expect(previous.isEnabled)
+        #expect(!previous.isHidden && previous.alpha == 1 && previous.isEnabled)
         #expect(next.isHidden && next.alpha == 0)
         #expect(descendants(in: carousel.view).allSatisfy {
             $0.accessibilityIdentifier != "fst.first-run.done"
         })
-        #expect(previous.frame == previousFrame)
+        #expect(previous.center == previousCenter && previous.bounds.size == previousSize)
         #expect(next.center == CGPoint(x: nextFrame.midX, y: nextFrame.midY))
         #expect(next.bounds.size == nextFrame.size)
         #expect(dots.frame == dotsFrame)
@@ -159,7 +160,7 @@ struct UKFirstRunShellTests {
         #expect(groups.count == 2)
         let previous = try #require(groups[0].barButtonItems.first)
         let next = try #require(groups[1].barButtonItems.first)
-        #expect(!previous.isEnabled)
+        #expect(previous.isHidden && !previous.isEnabled)
         #expect(previous.accessibilityIdentifier == "fst.first-run.back")
         #expect(next.accessibilityIdentifier == "fst.first-run.next")
 
@@ -174,7 +175,7 @@ struct UKFirstRunShellTests {
         #expect(installed[0] === groups[0] && installed[1] === groups[1])
         #expect(installed[0].barButtonItems.first === previous)
         #expect(installed[1].barButtonItems.first === next)
-        #expect(previous.isEnabled)
+        #expect(!previous.isHidden && previous.isEnabled)
         #expect(next.isHidden)
         #expect(next.accessibilityIdentifier == "fst.first-run.next")
         #expect(

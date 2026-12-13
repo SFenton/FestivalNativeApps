@@ -101,15 +101,24 @@ struct UKFirstRunChromeTests {
         let dots = try #require(
             identified("fst.first-run.dots", in: carousel.view) as? UKFirstRunDots
         )
+        let back = try #require(
+            identified("fst.first-run.back", in: carousel.view) as? UIButton
+        )
         let next = try #require(
             identified("fst.first-run.next", in: carousel.view) as? UIButton
         )
         let dotsFrame = dots.frame
+        let backCenter = back.center
+        let backSize = back.bounds.size
         let nextFrame = next.frame
+        #expect(back.isHidden && back.alpha == 0 && back.accessibilityElementsHidden)
+        #expect(!next.isHidden && next.alpha == 1 && !next.accessibilityElementsHidden)
 
         next.sendActions(for: .touchUpInside)
         carousel.view.layoutIfNeeded()
 
+        #expect(!back.isHidden && back.alpha == 1 && !back.accessibilityElementsHidden)
+        #expect(back.center == backCenter && back.bounds.size == backSize)
         #expect(next.isHidden && next.alpha == 0)
         #expect(next.accessibilityElementsHidden)
         #expect(dots.frame == dotsFrame)
@@ -119,14 +128,13 @@ struct UKFirstRunChromeTests {
             $0.accessibilityIdentifier != "fst.first-run.done"
         })
 
-        let back = try #require(
-            identified("fst.first-run.back", in: carousel.view) as? UIButton
-        )
         back.sendActions(for: .touchUpInside)
         carousel.view.layoutIfNeeded()
+        #expect(back.isHidden && back.alpha == 0 && back.accessibilityElementsHidden)
         #expect(!next.isHidden && next.alpha == 1)
         #expect(!next.accessibilityElementsHidden)
         #expect(next.frame == nextFrame)
+        #expect(dots.frame == dotsFrame)
     }
 
     @Test func verticalRailInstallsSeparateGroupsUnderClose() throws {
@@ -178,16 +186,23 @@ struct UKFirstRunChromeTests {
         carousel.presentationDidFinish(animated: false)
 
         let original = carousel.navigationItem.trailingItemGroups
+        let backGroup = original[1]
+        let backItem = try #require(backGroup.barButtonItems.first)
         let nextGroup = try #require(original.last)
         let nextItem = try #require(nextGroup.barButtonItems.first)
+        #expect(backItem.isHidden && !backGroup.isHidden)
+        #expect(!nextItem.isHidden)
+
         let forward = try #require(
             identified("fst.first-run.next", in: carousel.view) as? UIButton
         )
         forward.sendActions(for: .touchUpInside)
         carousel.view.layoutIfNeeded()
 
+        #expect(!backItem.isHidden)
         #expect(nextItem.isHidden)
         #expect(!nextGroup.isHidden)
+        #expect(carousel.navigationItem.trailingItemGroups[1] === backGroup)
         #expect(carousel.navigationItem.trailingItemGroups[2] === nextGroup)
 
         let back = try #require(
@@ -195,6 +210,7 @@ struct UKFirstRunChromeTests {
         )
         back.sendActions(for: .touchUpInside)
         carousel.view.layoutIfNeeded()
+        #expect(backItem.isHidden)
         #expect(!nextItem.isHidden)
     }
 
@@ -250,12 +266,19 @@ struct UKFirstRunChromeTests {
         )
         defer { window.isHidden = true }
         carousel.presentationDidFinish(animated: false)
+        let body = try identified("fst.first-run.body", in: carousel.view)
+        let firstElements = body.accessibilityElements as? [UIView]
+        #expect(firstElements?.count == 3)
+        #expect(firstElements?[0] === carousel.mounted[0])
+        #expect(firstElements?.dropFirst().map(\.accessibilityIdentifier) == [
+            "fst.first-run.dots", "fst.first-run.next",
+        ])
+
         let next = try #require(
             identified("fst.first-run.next", in: carousel.view) as? UIButton
         )
         next.sendActions(for: .touchUpInside)
 
-        let body = try identified("fst.first-run.body", in: carousel.view)
         let elements = body.accessibilityElements as? [UIView]
         #expect(elements?.count == 3)
         #expect(elements?[0] === carousel.mounted[1])
@@ -293,6 +316,9 @@ struct UKFirstRunChromeTests {
         let next = try #require(
             identified("fst.first-run.next", in: carousel.view) as? UIButton
         )
+        #expect(back.isHidden && !next.isHidden)
+        next.sendActions(for: .touchUpInside)
+        carousel.view.layoutIfNeeded()
         #expect(!back.isHidden && !next.isHidden)
     }
 }

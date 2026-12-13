@@ -66,9 +66,9 @@
     and [Typography](https://developer.apple.com/design/human-interface-guidelines/typography)
     by preserving complete rows and native text size instead of clipping a preview.
 15. The footer keeps Previous and Next at fixed 44 pt positions around the dots (Round 4
-    DDR-F2). Previous is disabled on page zero; on the last page Next animates out
-    (`alpha = 0`, `scale = 0.8`) while reserving its slot so the dots never shift, and
-    returns when navigating back. There is no Done button or checkmark; Close in the
+    DDR-F2). Previous hides on page zero and Next hides on the last page (`alpha = 0`,
+    `scale = 0.8`) while reserving each slot so the dots never shift, returning when
+    navigating away from either boundary. There is no Done button or checkmark; Close in the
     horizontal top bar finishes the guide.
 
 ## Evidence

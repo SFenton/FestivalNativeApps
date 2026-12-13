@@ -37,8 +37,10 @@ final class UKFirstRunCarouselViewController: UIViewController {
     private var lastLayout = ""
     private var closeItem: UIBarButtonItem?
     private var installedChrome: (vertical: Bool, close: ObjectIdentifier?)?
-    private enum ForwardPresentation { case shown, hiding, hidden, showing }
-    private var forwardPresentation: ForwardPresentation = .shown
+    private enum EdgeButtonPresentation { case shown, hiding, hidden, showing }
+    private var backPresentation: EdgeButtonPresentation = .hidden
+    private var backGeneration = 0
+    private var forwardPresentation: EdgeButtonPresentation = .shown
     private var forwardGeneration = 0
     private(set) var viewing: FirstRunViewing
     private(set) var appliedPlan: FirstRunModalLayout?
@@ -274,7 +276,7 @@ final class UKFirstRunCarouselViewController: UIViewController {
         let footer = CGRect(plan.footer)
         let vertical = usesVerticalRail
         let single = slides.count <= 1
-        backButton.isHidden = vertical || single
+        backButton.isHidden = vertical || single || backPresentation == .hidden
         nextButton.isHidden = vertical || single || forwardPresentation == .hidden
         installBarItemsIfNeeded(vertical: vertical)
         if vertical {
@@ -480,44 +482,77 @@ final class UKFirstRunCarouselViewController: UIViewController {
     /// Synchronizes footer and rail controls after a committed page change.
     private func updateControls(animated: Bool) {
         let value = controls
-        backButton.isEnabled = value.canGoBack
-        backItem.isEnabled = value.canGoBack
+        setBackVisible(value.canGoBack, animated: animated)
         setForwardVisible(value.canGoForward, animated: animated)
         installBarItemsIfNeeded(vertical: usesVerticalRail)
         refreshAccessibilityOrder()
     }
 
+    /// Shows or hides Back without changing its reserved footer slot or rail identity.
+    private func setBackVisible(_ visible: Bool, animated: Bool) {
+        backGeneration += 1
+        let generation = backGeneration
+        setEdgeControlVisible(
+            button: backButton,
+            item: backItem,
+            visible: visible,
+            animated: animated,
+            setPresentation: { [weak self] in self?.backPresentation = $0 },
+            isCurrent: { [weak self] in self?.backGeneration == generation }
+        )
+    }
+
     /// Shows or hides Forward without changing its reserved footer slot or identity.
     private func setForwardVisible(_ visible: Bool, animated: Bool) {
-        nextItem.isHidden = !visible
-        nextButton.isEnabled = visible
-        nextButton.accessibilityElementsHidden = !visible
         forwardGeneration += 1
         let generation = forwardGeneration
+        setEdgeControlVisible(
+            button: nextButton,
+            item: nextItem,
+            visible: visible,
+            animated: animated,
+            setPresentation: { [weak self] in self?.forwardPresentation = $0 },
+            isCurrent: { [weak self] in self?.forwardGeneration == generation }
+        )
+    }
+
+    /// Applies symmetric show/hide transitions to either edge pager control.
+    private func setEdgeControlVisible(
+        button: UKPagerArrowButton,
+        item: UIBarButtonItem,
+        visible: Bool,
+        animated: Bool,
+        setPresentation: @escaping (EdgeButtonPresentation) -> Void,
+        isCurrent: @escaping () -> Bool
+    ) {
+        item.isHidden = !visible
+        item.isEnabled = visible
+        button.isEnabled = visible
+        button.accessibilityElementsHidden = !visible
         let vertical = usesVerticalRail
-        let still = !animated || vertical || nextButton.window == nil
+        let still = !animated || vertical || button.window == nil
             || UKAccessibility.reduceMotion || DebugAnimationOverride.stillBackground
         let hiddenTransform = CGAffineTransform(scaleX: 0.8, y: 0.8)
         if still {
-            nextButton.layer.removeAllAnimations()
-            nextButton.alpha = visible ? 1 : 0
-            nextButton.transform = visible ? .identity : hiddenTransform
-            forwardPresentation = visible ? .shown : .hidden
-            nextButton.isHidden = vertical || slides.count <= 1 || !visible
+            button.layer.removeAllAnimations()
+            button.alpha = visible ? 1 : 0
+            button.transform = visible ? .identity : hiddenTransform
+            setPresentation(visible ? .shown : .hidden)
+            button.isHidden = vertical || slides.count <= 1 || !visible
             return
         }
-        forwardPresentation = visible ? .showing : .hiding
-        if visible { nextButton.isHidden = false }
+        setPresentation(visible ? .showing : .hiding)
+        if visible { button.isHidden = false }
         UIView.animate(
             springDuration: 0.35, bounce: 0, initialSpringVelocity: 0, delay: 0,
             options: [.beginFromCurrentState, .allowUserInteraction]
         ) {
-            self.nextButton.alpha = visible ? 1 : 0
-            self.nextButton.transform = visible ? .identity : hiddenTransform
+            button.alpha = visible ? 1 : 0
+            button.transform = visible ? .identity : hiddenTransform
         } completion: { [weak self] _ in
-            guard let self, generation == self.forwardGeneration else { return }
-            self.forwardPresentation = visible ? .shown : .hidden
-            self.nextButton.isHidden = self.usesVerticalRail
+            guard let self, isCurrent() else { return }
+            setPresentation(visible ? .shown : .hidden)
+            button.isHidden = self.usesVerticalRail
                 || self.slides.count <= 1 || !visible
             self.refreshAccessibilityOrder()
         }
@@ -600,7 +635,9 @@ final class UKFirstRunCarouselViewController: UIViewController {
         if usesVerticalRail {
             if !dots.isHidden { elements.append(dots) }
         } else {
-            if !backButton.isHidden { elements.append(backButton) }
+            if backPresentation == .shown || backPresentation == .showing {
+                elements.append(backButton)
+            }
             if !dots.isHidden { elements.append(dots) }
             if forwardPresentation == .shown || forwardPresentation == .showing {
                 elements.append(nextButton)
