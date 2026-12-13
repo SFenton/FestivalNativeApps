@@ -217,10 +217,10 @@ public enum FirstRunCatalog {
             contentKey: "statistics-select-profile"
         ),
         FirstRunSlide(
-            id: "statistics-switch-profile", version: 1, title: "Switch Player Profile",
-            description: "If you've already selected a player, tap "
-                + "\(FestivalControlNames.switchProfile) in the toolbar on another profile to "
-                + "switch to them.",
+            id: "statistics-switch-profile", version: 1, title: "Switch Profile",
+            description: "If you've already selected a player or band, tap "
+                + "\(FestivalControlNames.switchProfile) in the toolbar on another player or "
+                + "band to switch to them.",
             contentKey: "statistics-switch-profile"
         ),
         FirstRunSlide(

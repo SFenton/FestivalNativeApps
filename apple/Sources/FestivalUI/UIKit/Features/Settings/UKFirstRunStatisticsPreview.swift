@@ -23,6 +23,17 @@ final class UKFirstRunStatisticsPreview: UIView, UKFirstRunDemoHosting {
     private var entranceRise: CGFloat = CGFloat(FirstRunMotion.entranceRise)
     private var lastFitSignature: String?
     private var measuredBodyHeight: CGFloat?
+    private var active = false
+    private var playbackPaused = false
+    private var rotation = FirstRunInstrumentRotation(
+        visibleInstruments: Instrument.allCases.filter(UKSettings.visibleInstruments().contains)
+    )
+    private var rotationTask: Task<Void, Never>?
+    private var rotationRunStarted: ContinuousClock.Instant?
+    private var swapAnimator: UIViewPropertyAnimator?
+    private var accessibilityObserver: UKAccessibilityObserver?
+    nonisolated(unsafe) private var settingsObserver: NSObjectProtocol?
+    nonisolated(unsafe) private var sceneObservers: [NSObjectProtocol] = []
 
     /// Creates one measured Statistics guide preview.
     ///
@@ -60,15 +71,18 @@ final class UKFirstRunStatisticsPreview: UIView, UKFirstRunDemoHosting {
             pulseGroup = nil
         case "statistics-instrument-breakdown":
             mode = .instrument
+            let visible = UKSettings.visibleInstruments()
+            let initialInstrument = Instrument.allCases.first(where: visible.contains) ?? .lead
             grid = UKStatGridView(
-                tiles: FirstRunStatisticsSamples.instrument,
+                tiles: FirstRunStatisticsSamples.instrument(for: initialInstrument),
                 scope: "tile", identifierPrefix: "fst.first-run.demo.\(slideID)",
                 layoutProvider: layout
             )
-            let instrumentHeader = UKProfileInstrumentHeader(.lead)
+            let instrumentHeader = UKProfileInstrumentHeader(initialInstrument)
             instrumentHeader.translatesAutoresizingMaskIntoConstraints = true
             instrumentHeader.accessibilityIdentifier =
                 "fst.first-run.demo.\(slideID).header"
+            instrumentHeader.accessibilityValue = initialInstrument.label
             header = instrumentHeader
             table = nil
             pulseGroup = nil
@@ -96,6 +110,7 @@ final class UKFirstRunStatisticsPreview: UIView, UKFirstRunDemoHosting {
         isUserInteractionEnabled = false
         accessibilityElementsHidden = true
         accessibilityIdentifier = "fst.first-run.demo.\(slideID)"
+        accessibilityValue = mode == .instrument ? (rotation.currentInstrument ?? .lead).label : nil
         if let header { addSubview(header) }
         if let grid {
             grid.translatesAutoresizingMaskIntoConstraints = true
@@ -112,10 +127,41 @@ final class UKFirstRunStatisticsPreview: UIView, UKFirstRunDemoHosting {
             self.lastFitSignature = nil
             self.fitContent()
         }
+        accessibilityObserver = UKAccessibilityObserver { [weak self] in
+            self?.refreshRotation()
+        }
+        let center = NotificationCenter.default
+        sceneObservers = [UIScene.didActivateNotification, UIScene.willDeactivateNotification].map { name in
+            center.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                guard let scene = note.object as? UIScene else { return }
+                let sceneID = ObjectIdentifier(scene)
+                MainActor.assumeIsolated {
+                    guard let self, let ownScene = self.window?.windowScene,
+                          sceneID == ObjectIdentifier(ownScene) else { return }
+                    self.refreshRotation(
+                        sceneActive: name == UIScene.didActivateNotification
+                    )
+                }
+            }
+        }
+        settingsObserver = center.addObserver(
+            forName: UKSettings.didChange, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refreshVisibleInstruments() }
+        }
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    deinit {
+        rotationTask?.cancel()
+        swapAnimator?.stopAnimation(true)
+        sceneObservers.forEach(NotificationCenter.default.removeObserver)
+        if let settingsObserver {
+            NotificationCenter.default.removeObserver(settingsObserver)
+        }
+    }
 
     static func firstRunDemoMetrics(for traits: UITraitCollection) -> FirstRunDemoMetrics {
         FirstRunDemoMetrics(minimumHeight: 180, minimumWidth: 238, preferredHeight: 300, fit: .reflow)
@@ -154,17 +200,41 @@ final class UKFirstRunStatisticsPreview: UIView, UKFirstRunDemoHosting {
         return (last + 0.375, last + 0.5)
     }
 
+    /// Reflows the measured preview and updates the rotation's motion policy.
+    ///
+    /// - Parameter stage: Current guide stage geometry and Reduce Motion policy.
     func firstRunDemoAvailableSizeDidChange(_ stage: FirstRunStage) {
         self.stage = stage
         lastFitSignature = nil
         fitContent()
     }
 
+    /// Starts or stops guide animation for the visible slide.
+    ///
+    /// - Parameters:
+    ///   - active: Whether this slide owns the visible carousel page.
+    ///   - animated: Whether the shell is transitioning this slide.
     func firstRunDemoSetActive(_ active: Bool, animated: Bool) {
-        if active {
-            pulseGroup?.setActive(true)
-        }
-        // The slide unmount removes the guide epoch after the shell's outgoing fade.
+        self.active = active
+        pulseGroup?.setActive(active && !playbackPaused)
+        refreshRotation()
+        if !active { settleSwap() }
+    }
+
+    /// Temporarily suspends the pulse and instrument deadline.
+    ///
+    /// - Parameter paused: Whether shell playback is paused.
+    func firstRunDemoPausePlayback(_ paused: Bool) {
+        playbackPaused = paused
+        pulseGroup?.setActive(active && !paused)
+        refreshRotation()
+        if paused { settleSwap() }
+    }
+
+    /// Re-evaluates scene gating after the preview enters or leaves a window.
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        refreshRotation()
     }
 
     override func layoutSubviews() {
@@ -281,6 +351,133 @@ final class UKFirstRunStatisticsPreview: UIView, UKFirstRunDemoHosting {
     private func snap(_ value: CGFloat) -> CGFloat {
         let scale = max(1, traitCollection.displayScale)
         return round(value * scale) / scale
+    }
+
+    /// Reseeds the Statistics rotation from the current shared Settings-visible instruments.
+    private func refreshVisibleInstruments() {
+        guard mode == .instrument else { return }
+        let visible = Instrument.allCases.filter(UKSettings.visibleInstruments().contains)
+        guard rotation.setVisibleInstruments(visible) else { return }
+        pauseRotation()
+        applyCurrentInstrument()
+        refreshRotation()
+    }
+
+    /// Starts or pauses rotation under the full guide accessibility and scene policy.
+    ///
+    /// - Parameter sceneActive: A scene notification's explicit activation state, if known.
+    private func refreshRotation(sceneActive: Bool? = nil) {
+        guard mode == .instrument else { return }
+        let foreground = sceneActive ?? (
+            window?.windowScene?.activationState == .foregroundActive
+        )
+        if rotation.canRotate(
+            isActive: active,
+            isPaused: playbackPaused,
+            reduceMotion: stage.reduceMotion || UKAccessibility.reduceMotion,
+            voiceOver: UIAccessibility.isVoiceOverRunning,
+            switchControl: UIAccessibility.isSwitchControlRunning,
+            stillBackground: DebugAnimationOverride.stillBackground,
+            opaqueCard: UKAccessibility.cardIsOpaque,
+            sceneActive: foreground
+        ) {
+            startRotationIfNeeded()
+        } else {
+            pauseRotation()
+            settleSwap()
+        }
+    }
+
+    /// Starts the pausable 5 s deadline loop when no task already owns it.
+    private func startRotationIfNeeded() {
+        guard rotationTask == nil else { return }
+        let started = ContinuousClock.now
+        rotationRunStarted = started
+        let remaining = rotation.deadline.remaining
+        rotationTask = Task { @MainActor [weak self] in
+            var deadline = started.advanced(by: remaining)
+            while !Task.isCancelled {
+                do {
+                    try await Task.sleep(
+                        until: deadline, tolerance: .milliseconds(8), clock: .continuous
+                    )
+                } catch {
+                    return
+                }
+                guard let self, !Task.isCancelled else { return }
+                self.rotationRunStarted = deadline
+                if self.rotation.advance() {
+                    await self.applyRotatedInstrument()
+                }
+                deadline = deadline.advanced(by: FirstRunDemoTiming.swapInterval)
+            }
+        }
+    }
+
+    /// Pauses the deadline at the elapsed instant and cancels the current task.
+    private func pauseRotation() {
+        if let started = rotationRunStarted {
+            rotation.pause(after: ContinuousClock.now - started)
+        }
+        rotationTask?.cancel()
+        rotationTask = nil
+        rotationRunStarted = nil
+    }
+
+    /// Cross-fades the stable header and grid to the rotation's selected instrument.
+    private func applyRotatedInstrument() async {
+        guard let header, let grid else { return }
+        let targets = [header, grid]
+        let timing = UICubicTimingParameters(
+            controlPoint1: CGPoint(x: 0.25, y: 0.1),
+            controlPoint2: CGPoint(x: 0.25, y: 1)
+        )
+        let outgoing = UIViewPropertyAnimator(
+            duration: FirstRunDemoTiming.fadeSeconds, timingParameters: timing
+        )
+        outgoing.addAnimations { targets.forEach { $0.alpha = 0 } }
+        swapAnimator = outgoing
+        outgoing.startAnimation()
+        do {
+            try await Task.sleep(
+                for: .milliseconds(Int(FirstRunDemoTiming.fadeSeconds * 1_000))
+            )
+        } catch {
+            applyCurrentInstrument()
+            settleSwap()
+            return
+        }
+        guard !Task.isCancelled else {
+            applyCurrentInstrument()
+            settleSwap()
+            return
+        }
+        applyCurrentInstrument()
+        let incoming = UIViewPropertyAnimator(
+            duration: FirstRunDemoTiming.fadeSeconds, timingParameters: timing
+        )
+        incoming.addAnimations { targets.forEach { $0.alpha = 1 } }
+        swapAnimator = incoming
+        incoming.startAnimation()
+    }
+
+    /// Updates the stable header and tile views in place for the selected instrument.
+    private func applyCurrentInstrument() {
+        guard let header, let grid, let instrument = rotation.currentInstrument else { return }
+        header.setInstrument(instrument)
+        header.accessibilityValue = instrument.label
+        accessibilityValue = instrument.label
+        grid.setTiles(FirstRunStatisticsSamples.instrument(for: instrument))
+        lastFitSignature = nil
+        fitContent()
+    }
+
+    /// Cancels any in-flight fade and leaves the demo visible at its current data.
+    private func settleSwap() {
+        swapAnimator?.stopAnimation(true)
+        swapAnimator = nil
+        header?.alpha = 1
+        grid?.alpha = 1
     }
 }
 

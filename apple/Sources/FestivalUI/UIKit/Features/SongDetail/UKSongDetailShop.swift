@@ -30,6 +30,9 @@ final class UKShopBreathingGlyphView: UIView {
     private let icon = UIImageView(image: UIImage(systemName: "bag"))
     private let tone: ShopStatusTone
     private let limitsSymbolSize: Bool
+    private var widthConstraint: NSLayoutConstraint!
+    private var heightConstraint: NSLayoutConstraint!
+    private var symbolPointSizeOverride: CGFloat?
     private var observer: UKAccessibilityObserver?
     nonisolated(unsafe) private var sceneObservers: [NSObjectProtocol] = []
 
@@ -41,22 +44,32 @@ final class UKShopBreathingGlyphView: UIView {
     /// - Parameters:
     ///   - tone: The song's Shop status.
     ///   - limitsSymbolSize: Match the floating row's Dynamic Type cap.
-    init(tone: ShopStatusTone, limitsSymbolSize: Bool = false) {
+    ///   - diameter: Circle diameter in points; production uses 34 pt.
+    ///   - symbolPointSizeOverride: Fixed symbol size for a showcase, or nil for production Dynamic Type.
+    init(
+        tone: ShopStatusTone,
+        limitsSymbolSize: Bool = false,
+        diameter: CGFloat = 34,
+        symbolPointSizeOverride: CGFloat? = nil
+    ) {
         self.tone = tone
         self.limitsSymbolSize = limitsSymbolSize
-        super.init(frame: CGRect(x: 0, y: 0, width: 34, height: 34))
+        self.symbolPointSizeOverride = symbolPointSizeOverride
+        super.init(frame: CGRect(x: 0, y: 0, width: diameter, height: diameter))
         translatesAutoresizingMaskIntoConstraints = false
         isUserInteractionEnabled = false
         backgroundColor = ShopStatusTone.ukBase
-        layer.cornerRadius = 17
+        layer.cornerRadius = diameter / 2
         layer.masksToBounds = true
         ukPin(status)
         icon.tintColor = BrandUIColors.textPrimary
         icon.contentMode = .center
         icon.translatesAutoresizingMaskIntoConstraints = false
         addSubview(icon)
+        widthConstraint = widthAnchor.constraint(equalToConstant: diameter)
+        heightConstraint = heightAnchor.constraint(equalToConstant: diameter)
         NSLayoutConstraint.activate([
-            widthAnchor.constraint(equalToConstant: 34), heightAnchor.constraint(equalToConstant: 34),
+            widthConstraint, heightConstraint,
             icon.centerXAnchor.constraint(equalTo: centerXAnchor), icon.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
         isAccessibilityElement = false
@@ -84,15 +97,32 @@ final class UKShopBreathingGlyphView: UIView {
 
     deinit { sceneObservers.forEach(NotificationCenter.default.removeObserver) }
 
+    /// Resizes a showcase glyph while preserving production Dynamic Type defaults when no symbol size is supplied.
+    ///
+    /// - Parameters:
+    ///   - diameter: New circle diameter in points.
+    ///   - symbolPointSize: Fixed showcase symbol size, or nil to restore the production sizing rule.
+    func setDiameter(_ diameter: CGFloat, symbolPointSize: CGFloat?) {
+        widthConstraint.constant = diameter
+        heightConstraint.constant = diameter
+        layer.cornerRadius = diameter / 2
+        symbolPointSizeOverride = symbolPointSize
+        updateSymbolSize()
+        invalidateIntrinsicContentSize()
+        setNeedsLayout()
+    }
+
     override func didMoveToWindow() {
         super.didMoveToWindow()
         refresh()
     }
 
     private func updateSymbolSize() {
-        let size = limitsSymbolSize
-            ? UKFloatingPageToolsView.symbolPointSize(for: traitCollection)
-            : UIFont.preferredFont(forTextStyle: .body, compatibleWith: traitCollection).pointSize
+        let size = symbolPointSizeOverride ?? (
+            limitsSymbolSize
+                ? UKFloatingPageToolsView.symbolPointSize(for: traitCollection)
+                : UIFont.preferredFont(forTextStyle: .body, compatibleWith: traitCollection).pointSize
+        )
         icon.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: size, weight: .semibold)
     }
 
@@ -247,8 +277,7 @@ enum UKSongDetailShopItemFactory {
 
     private static func foreground(for tone: ShopStatusTone) -> UIColor {
         switch tone {
-        case .inShop, .leaving: .white
-        case .new: ShopStatusTone.ukBase
+        case .inShop, .new, .leaving: .white
         }
     }
 }

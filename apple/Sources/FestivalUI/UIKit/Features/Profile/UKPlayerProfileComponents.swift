@@ -9,14 +9,17 @@ import UIKit
 /// and a bold title3 name drawn above the card it titles, never inside it. The icon is
 /// decorative; the name is a heading.
 final class UKProfileInstrumentHeader: UIView {
+    private let icon: UKInstrumentIconView
+    private let label: UKLabel
+
     /// Creates the header.
     ///
     /// - Parameter instrument: Chart whose icon and name to draw.
     init(_ instrument: Instrument) {
+        icon = UKInstrumentIconView(instrument, size: 48, hidesFromAccessibility: true)
+        label = UKLabel(instrument.label, style: .title3, weight: .bold).asHeader()
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
-        let icon = UKInstrumentIconView(instrument, size: 48, hidesFromAccessibility: true)
-        let label = UKLabel(instrument.label, style: .title3, weight: .bold).asHeader()
         let row = UIStackView(arrangedSubviews: [icon, label])
         row.axis = .horizontal
         row.spacing = 12
@@ -26,6 +29,15 @@ final class UKProfileInstrumentHeader: UIView {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    /// Updates the existing header's chart art and title without changing its constraints or identity.
+    ///
+    /// - Parameter instrument: Chart whose icon and name should be drawn.
+    func setInstrument(_ instrument: Instrument) {
+        icon.setInstrument(instrument)
+        label.text = instrument.label
+        setNeedsLayout()
+    }
 }
 
 // MARK: - Percentile pill

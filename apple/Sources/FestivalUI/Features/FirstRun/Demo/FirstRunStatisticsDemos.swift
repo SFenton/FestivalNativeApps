@@ -14,9 +14,7 @@ struct FirstRunStatsSelectProfileDemo: View {
                 .foregroundStyle(FestivalText.primary)
                 .lineLimit(1)
             Spacer(minLength: 8)
-            ProfileIdentityButton(action: .select) { _ in }
-                .firstRunPulse(BrandTokens.accentBlue, shape: .capsule)
-                .firstRunInert()
+            FirstRunCircleIconSpecimen(kind: .identity(.select))
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
@@ -37,9 +35,7 @@ struct FirstRunStatsSwitchProfileDemo: View {
                 .foregroundStyle(FestivalText.primary)
                 .lineLimit(1)
             Spacer(minLength: 8)
-            ProfileIdentityButton(action: .switchTo) { _ in }
-                .firstRunPulse(BrandTokens.accentBlue, shape: .capsule)
-                .firstRunInert()
+            FirstRunCircleIconSpecimen(kind: .identity(.switchTo))
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
@@ -84,19 +80,63 @@ enum FirstRunStatisticsSamples {
         )
     }
 
-    /// A web-equivalent Lead profile decoded through the production compact-wire model.
-    static let instrumentProfile: PlayerProfileResponse = {
-        let scores = (0..<98).map { index -> [String: Any] in
+    /// One illustrative profile's compact-wire values, independent of service fixtures.
+    private struct InstrumentSpec {
+        let scores: Int
+        let fullCombos: Int
+        let bestRank: Int
+        let stars: (six: Int, five: Int, four: Int, three: Int, two: Int)
+        let baseAccuracy: Int
+    }
+
+    /// A production-wire profile for one instrument with stable, non-zero star tiers.
+    ///
+    /// - Parameter instrument: Chart whose sample profile should be generated.
+    /// - Returns: The decoded compact-wire response.
+    static func instrumentProfile(for instrument: Instrument) -> PlayerProfileResponse {
+        let spec: InstrumentSpec = switch instrument {
+        case .lead: .init(scores: 98, fullCombos: 24, bestRank: 1,
+                          stars: (8, 15, 20, 12, 43), baseAccuracy: 900)
+        case .bass: .init(scores: 84, fullCombos: 31, bestRank: 3,
+                          stars: (14, 22, 18, 14, 16), baseAccuracy: 860)
+        case .drums: .init(scores: 76, fullCombos: 16, bestRank: 7,
+                         stars: (5, 14, 21, 16, 20), baseAccuracy: 850)
+        case .vocals: .init(scores: 112, fullCombos: 42, bestRank: 2,
+                          stars: (19, 30, 26, 17, 20), baseAccuracy: 880)
+        case .proLead: .init(scores: 64, fullCombos: 11, bestRank: 12,
+                            stars: (4, 12, 18, 14, 16), baseAccuracy: 820)
+        case .proBass: .init(scores: 58, fullCombos: 19, bestRank: 6,
+                            stars: (9, 16, 15, 10, 8), baseAccuracy: 830)
+        case .karaoke: .init(scores: 45, fullCombos: 15, bestRank: 9,
+                            stars: (7, 13, 11, 8, 6), baseAccuracy: 840)
+        case .proCymbals: .init(scores: 52, fullCombos: 9, bestRank: 15,
+                              stars: (3, 10, 15, 12, 12), baseAccuracy: 800)
+        case .proDrums: .init(scores: 61, fullCombos: 13, bestRank: 11,
+                             stars: (5, 12, 17, 13, 14), baseAccuracy: 810)
+        }
+        let index = Instrument.allCases.firstIndex(of: instrument) ?? 0
+        let hex = String(format: "%02x", 1 << index)
+        let starThresholds = [
+            spec.stars.six,
+            spec.stars.six + spec.stars.five,
+            spec.stars.six + spec.stars.five + spec.stars.four,
+            spec.stars.six + spec.stars.five + spec.stars.four + spec.stars.three,
+        ]
+        let scores = (0..<spec.scores).map { index -> [String: Any] in
             var row: [String: Any] = [
                 "si": "demo-\(index)",
-                "ins": "01",
+                "ins": hex,
                 "sc": 100_000 + 1_000 * index,
-                "acc": 900 + index,
-                "fc": index < 24,
-                "rk": index + 1,
+                "acc": spec.baseAccuracy + index,
+                "fc": index < spec.fullCombos,
+                "rk": spec.bestRank + index,
                 "te": 500,
             ]
-            row["st"] = index < 8 ? 6 : index < 23 ? 5 : index < 43 ? 4 : index < 55 ? 3 : 2
+            row["st"] = index < starThresholds[0] ? 6
+                : index < starThresholds[1] ? 5
+                : index < starThresholds[2] ? 4
+                : index < starThresholds[3] ? 3
+                : 2
             return row
         }
         let data = try! JSONSerialization.data(withJSONObject: [
@@ -105,16 +145,26 @@ enum FirstRunStatisticsSamples {
             "scores": scores,
         ])
         return try! JSONDecoder().decode(PlayerProfileResponse.self, from: data)
-    }()
+    }
 
-    /// Lead's production per-instrument sample tiles in reading order.
-    static var instrument: [StatTile] {
-        PlayerProfileTiles.instrument(
-            instrumentProfile,
-            stats: instrumentProfile.instrumentStats(.lead),
+    /// The original Lead profile remains available to existing guide consumers.
+    static var instrumentProfile: PlayerProfileResponse { instrumentProfile(for: .lead) }
+
+    /// Production per-instrument sample tiles in reading order.
+    ///
+    /// - Parameter instrument: Chart whose tile values should be generated.
+    /// - Returns: The same tile keys and labels for every supported instrument.
+    static func instrument(for instrument: Instrument) -> [StatTile] {
+        let profile = instrumentProfile(for: instrument)
+        return PlayerProfileTiles.instrument(
+            profile,
+            stats: profile.instrumentStats(instrument),
             link: { $0 }
         )
     }
+
+    /// Lead's production per-instrument sample tiles in reading order.
+    static var instrument: [StatTile] { instrument(for: .lead) }
 
     /// The chevrons in the drill-down illustration mark only the linked sample tiles.
     static var drillDown: [StatTile] {
@@ -167,16 +217,70 @@ struct FirstRunStatsOverviewDemo: View {
 /// Ported from `pages/player/firstRun/demo/InstrumentBreakdownDemo.tsx`: one instrument's real
 /// stat tiles under its header.
 struct FirstRunStatsInstrumentBreakdownDemo: View {
+    @FirstRunReduceMotion private var reduceMotion
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @Environment(\.accessibilitySwitchControlEnabled) private var switchControl
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @AppStorage("fst.accessibility.lessTransparency") private var lessTransparency = false
+    @AppStorage("fst.accessibility.moreContrast") private var moreContrast = false
+    @State private var rotation: FirstRunInstrumentRotation
+    @State private var fading: Set<Int> = []
+
+    /// Creates the demo from the same Settings-visible store used at launch.
+    init() {
+        let visible = Instrument.allCases.filter(FestivalLaunchResets.visibleInstruments().contains)
+        _rotation = State(initialValue: FirstRunInstrumentRotation(visibleInstruments: visible))
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            // The Statistics page's real instrument header (`PlayerProfileContent`).
-            InstrumentSectionHeader(.lead, size: .medium)
-                .firstRunStagger(0)
-            FirstRunStatTiles(tiles: Array(FirstRunStatisticsSamples.instrument.filter {
+            InstrumentSectionHeader(currentInstrument, size: .medium)
+                .accessibilityIdentifier("fst.first-run.demo.statistics-instrument-breakdown.header")
+                .accessibilityValue(currentInstrument.label)
+                .firstRunSwapRow(0)
+            FirstRunStatTiles(tiles: Array(FirstRunStatisticsSamples.instrument(for: currentInstrument).filter {
                 ["songs-played", "full-combos", "stars-6", "avg-accuracy"].contains($0.id)
             }))
+            .firstRunSwapRow(0)
         }
-        .accessibilityHidden(true)
+        .environment(\.firstRunFadingRows, fading)
+        .firstRunDecorative()
+        .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
+            refreshVisibleInstruments()
+        }
+        .firstRunDemoTicker(
+            every: FirstRunDemoTiming.swapInterval,
+            enabled: rotation.canRotate(
+                isActive: true,
+                reduceMotion: reduceMotion,
+                voiceOver: voiceOver,
+                switchControl: switchControl,
+                stillBackground: DebugAnimationOverride.stillBackground,
+                opaqueCard: reduceTransparency || lessTransparency || moreContrast,
+                sceneActive: true
+            )
+        ) {
+            await swap()
+        }
+    }
+
+    private var currentInstrument: Instrument { rotation.currentInstrument ?? .lead }
+
+    /// Reseeds rotation when the shared visible-instrument settings change.
+    private func refreshVisibleInstruments() {
+        let visible = Instrument.allCases.filter(FestivalLaunchResets.visibleInstruments().contains)
+        guard rotation.setVisibleInstruments(visible) else { return }
+        fading = []
+    }
+
+    /// Performs the web's 5 s instrument swap with one shared fade transition.
+    private func swap() async {
+        await FirstRunDemoSwap.run(
+            reduceMotion: reduceMotion,
+            fadeOut: { fading = [0] },
+            update: { _ = rotation.advance() },
+            fadeIn: { fading = [] }
+        )
     }
 }
 

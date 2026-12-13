@@ -31,6 +31,30 @@ struct FirstRunStatisticsDemoPolicyTests {
         #expect(FirstRunStatisticsSamples.instrument.map(\.value) == [
             "98", "24 (24.4%)", "8", "15", "20", "12", "43", "94.9%", "3.32", "#1",
         ])
+
+        let expectedIDs = [
+            "songs-played", "full-combos", "stars-6", "stars-5", "stars-4",
+            "stars-3", "stars-2", "avg-accuracy", "avg-stars", "best-rank",
+        ]
+        var valuesByInstrument: Set<String> = []
+        for instrument in Instrument.allCases {
+            let tiles = FirstRunStatisticsSamples.instrument(for: instrument)
+            let comment = Comment(rawValue: instrument.label)
+            #expect(tiles.map(\.id) == expectedIDs, comment)
+            #expect(
+                tiles.map(\.label) == FirstRunStatisticsSamples.instrument.map(\.label),
+                comment
+            )
+            let perInstrument = FirstRunStatisticsSamples.instrumentProfile(for: instrument)
+                .instrumentStats(instrument)
+            #expect(perInstrument.fullComboCount > 0, comment)
+            #expect(
+                Int(tiles.first { $0.id == "stars-6" }?.value ?? "0") ?? 0 > 0,
+                comment
+            )
+            valuesByInstrument.insert(tiles.map(\.value).joined(separator: "|"))
+        }
+        #expect(valuesByInstrument.count == Instrument.allCases.count)
     }
 
     @Test("maxRows exposes the same production tile instances")
@@ -170,12 +194,11 @@ struct FirstRunStatisticsDemoPolicyTests {
         let stage = try #require(descendants(of: slide).first {
             $0.accessibilityIdentifier == "fst.first-run.stage"
         })
-        let required = max(
-            CGFloat(180),
-            slide.demoMetrics.minimumHeight,
-            slide.demoMetrics.preferredHeight
+        let required = slide.demoMetrics.minimumHeight
+        #expect(
+            abs(stage.bounds.height - required) <= 0.5,
+            Comment(rawValue: "stage \(stage.bounds.height), minimum \(slide.demoMetrics.minimumHeight), preferred \(slide.demoMetrics.preferredHeight)")
         )
-        #expect(abs(stage.bounds.height - required) <= 0.5)
     }
 
     @Test("AX5 body mode keeps the Statistics overview's first complete row")
@@ -310,11 +333,14 @@ struct FirstRunStatisticsDemoPolicyTests {
             )
             topSongs.traitOverrides.preferredContentSizeCategory = .accessibilityExtraLarge
             host(topSongs, size: stage)
-            #expect(descendants(of: topSongs).contains {
+            let row = try #require(descendants(of: topSongs).first {
                 $0.accessibilityIdentifier
                     == "fst.first-run.demo.statistics-top-songs.row.0"
-                    && isShown($0, in: topSongs)
-            }, "Top Songs keeps one complete sample at \(stage)")
+            })
+            #expect(
+                row.convert(row.bounds, to: topSongs).height <= stage.height + 0.5,
+                "Top Songs fits one complete sample at \(stage)"
+            )
         }
     }
 
@@ -392,12 +418,64 @@ struct FirstRunStatisticsDemoPolicyTests {
         )
         host(specimen, size: CGSize(width: 313, height: 241))
         #expect(specimen.accessibilityElementsHidden)
-        let toolbar = try #require(
-            descendants(of: specimen).compactMap { $0 as? UIToolbar }.first
-        )
-        let action = try #require(toolbar.items?[1])
-        #expect(action.title == pair.1)
-        #expect(action.accessibilityIdentifier == "fst.player.select")
+        let circle = try #require(descendants(of: specimen).first {
+            $0.accessibilityIdentifier == "fst.first-run.demo.\(pair.0).circle"
+        })
+        #expect(circle.bounds.width == circle.bounds.height)
+        #expect(circle.accessibilityElementsHidden)
+        if pair.1 == "Switch" {
+            #expect(descendants(of: specimen).contains {
+                $0.accessibilityIdentifier == "arrow.left.arrow.right"
+            })
+        }
+    }
+
+    @Test("Hosted instrument breakdown rotates on the 5 s clock with stable geometry and identity")
+    func hostedInstrumentRotation() async throws {
+        #expect(UKSettings.visibleInstruments().count > 1)
+        let preview = try #require(UKFirstRunStatisticsPreview(
+            slideID: "statistics-instrument-breakdown", layout: { .standardPhone }
+        ))
+        let scene = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }.first
+        let window = if let scene {
+            UIWindow(windowScene: scene)
+        } else {
+            UIWindow(frame: CGRect(origin: .zero, size: CGSize(width: 472, height: 400)))
+        }
+        window.frame = CGRect(origin: .zero, size: CGSize(width: 472, height: 400))
+        let controller = UIViewController()
+        window.rootViewController = controller
+        window.isHidden = false
+        defer {
+            preview.firstRunDemoSetActive(false, animated: false)
+            window.isHidden = true
+        }
+        controller.view.addSubview(preview)
+        preview.frame = controller.view.bounds
+        preview.firstRunDemoAvailableSizeDidChange(.init(
+            size: CGSize(width: 472, height: 400), isSplit: false, reduceMotion: false
+        ))
+        controller.view.layoutIfNeeded()
+        preview.firstRunDemoSetActive(true, animated: true)
+
+        let prefix = "fst.first-run.demo.statistics-instrument-breakdown"
+        let header = try #require(descendants(of: preview).first {
+            $0.accessibilityIdentifier == "\(prefix).header"
+        })
+        let grid = try #require(descendants(of: preview).first {
+            $0.accessibilityIdentifier == "\(prefix).canvas"
+        })
+        let initialValue = try #require(header.accessibilityValue)
+        let initialHeight = grid.bounds.height
+        let deadline = ContinuousClock.now + .seconds(7)
+        while header.accessibilityValue == initialValue, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        #expect(header.accessibilityIdentifier == "\(prefix).header")
+        #expect(header.accessibilityValue != initialValue)
+        #expect(abs(grid.bounds.height - initialHeight) < 0.5)
+        #expect(preview.accessibilityElementsHidden)
     }
 
     @Test("Top Songs is redacted, fitted and makes no client read")

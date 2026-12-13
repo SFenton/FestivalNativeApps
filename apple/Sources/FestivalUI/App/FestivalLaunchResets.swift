@@ -66,7 +66,10 @@ public enum FestivalLaunchResets {
         PagePreferenceStore().primeAtLaunch(visibleInstruments: visibleInstruments())
     }
 
-    private static func visibleInstruments() -> Set<Instrument> {
+    /// The Settings-visible instrument set shared by launch priming and First Run demos.
+    ///
+    /// - Returns: Instruments whose `fst.settings.show*` toggle is enabled.
+    public static func visibleInstruments() -> Set<Instrument> {
         let toggles: [(Instrument, String)] = [
             (.lead, "fst.settings.showLead"), (.bass, "fst.settings.showBass"),
             (.drums, "fst.settings.showDrums"), (.vocals, "fst.settings.showVocals"),

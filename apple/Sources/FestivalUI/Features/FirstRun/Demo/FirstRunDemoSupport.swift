@@ -101,6 +101,40 @@ enum FirstRunPulsePolicy {
     }
 }
 
+/// One shared 68 pt circular icon treatment for First Run Shop and profile toolbar lessons.
+struct FirstRunCircleIconSpecimen: View {
+    enum Kind {
+        case shop(ShopStatusTone)
+        case identity(ProfileIdentityAction)
+    }
+
+    let kind: Kind
+    var diameter: CGFloat = 68
+    var symbolPointSize: CGFloat = 30
+    var allowsMotion = true
+
+    var body: some View {
+        Group {
+            switch kind {
+            case let .shop(tone):
+                Image(systemName: "bag")
+                    .font(.system(size: symbolPointSize, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: diameter, height: diameter)
+                    .modifier(ShopStatusBreathe(tone: tone, allowsMotion: allowsMotion))
+            case let .identity(action):
+                Image(systemName: action.systemImage)
+                    .font(.system(size: symbolPointSize, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: diameter, height: diameter)
+                    .background(BrandTokens.accentBlue, in: Circle())
+            }
+        }
+        .clipShape(Circle())
+        .accessibilityHidden(true)
+    }
+}
+
 extension EnvironmentValues {
     /// Whether the enclosing first-run slide is the page on screen. Neighbouring slides that
     /// the paged carousel keeps alive see false, so their looping demos stay idle and their

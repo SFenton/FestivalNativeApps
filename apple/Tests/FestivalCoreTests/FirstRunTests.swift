@@ -357,7 +357,7 @@ struct FirstRunCatalogTests {
             "statistics-top-songs",
         ])
         let slide = FirstRunCatalog.statistics[1]
-        #expect(slide.title == "Switch Player Profile")
+        #expect(slide.title == "Switch Profile")
         #expect(slide.contentKey == "statistics-switch-profile")
     }
 
@@ -374,7 +374,7 @@ struct FirstRunCatalogTests {
             "statistics-select-profile":
                 "Open a player's profile and tap \(FestivalControlNames.select) in the toolbar to make it your selected profile and see all of their tracked data.",
             "statistics-switch-profile":
-                "If you've already selected a player, tap \(FestivalControlNames.switchProfile) in the toolbar on another profile to switch to them.",
+                "If you've already selected a player or band, tap \(FestivalControlNames.switchProfile) in the toolbar on another player or band to switch to them.",
             "leaderboards-experimental-metrics":
                 "Sort by experimental ranking metrics. These metrics estimate performance from rank percentiles, score counts, and population weighting. Choose one from the \(FestivalControlNames.rankBy) menu in the toolbar.",
             "leaderboards-your-rank":

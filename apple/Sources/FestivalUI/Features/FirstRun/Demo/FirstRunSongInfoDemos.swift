@@ -317,7 +317,6 @@ struct FirstRunSongInfoShopPillDemo: View {
     enum Tone { case shop, new, leaving }
     let tone: Tone
 
-    @AppStorage("fst.settings.disableShopHighlighting") private var highlightingDisabled = false
     @AppStorage("fst.accessibility.lessTransparency") private var lessTransparency = false
     @AppStorage("fst.accessibility.moreContrast") private var moreContrast = false
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -326,7 +325,6 @@ struct FirstRunSongInfoShopPillDemo: View {
 
     private var allowsDecoration: Bool {
         active && windowVisible && !ArtworkNetworkStatus.shared.isConstrained
-            && !highlightingDisabled
             && !(reduceTransparency || lessTransparency || moreContrast)
     }
 
@@ -350,35 +348,14 @@ struct FirstRunSongInfoShopPillDemo: View {
                     .firstRunRedacted(song)
                 }
                 Spacer(minLength: 8)
-                action
+                FirstRunCircleIconSpecimen(
+                    kind: .shop(statusTone), allowsMotion: allowsDecoration
+                )
             }
             .padding(14)
             .festivalCard(cornerRadius: 16)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .firstRunDecorative()
-    }
-
-    private var action: some View {
-        FirstRunSongInfoShopCircle(
-            tone: statusTone, allowsMotion: allowsDecoration
-        )
-    }
-}
-
-/// A large showcase-only Shop disc that keeps the canonical breathing fill.
-private struct FirstRunSongInfoShopCircle: View {
-    let tone: ShopStatusTone
-    let allowsMotion: Bool
-
-    var body: some View {
-        Image(systemName: "bag")
-            .font(.system(size: 30, weight: .semibold))
-            .foregroundStyle(.white)
-            .frame(width: 68, height: 68)
-            .modifier(ShopStatusBreathe(
-                tone: tone, allowsMotion: allowsMotion
-            ))
-            .accessibilityHidden(true)
     }
 }
