@@ -100,6 +100,8 @@ struct ArtworkBackdropState: Equatable {
 
     private(set) var layers = [Layer(id: 0), Layer(id: 1)]
     private(set) var active = 0
+    /// True while the outgoing cover is still fading after a crossfade.
+    private(set) var isCrossfading = false
 
     /// Seed a deterministic image for hosted visual tests, never a disk cache.
     ///
@@ -129,6 +131,7 @@ struct ArtworkBackdropState: Equatable {
         layers[active].raw = raw
         layers[active].visible = true
         layers[active].fadeStart = fade ? now : nil
+        isCrossfading = false
     }
 
     /// Animate the visible layer through one of ten source-backed motions.
@@ -149,15 +152,22 @@ struct ArtworkBackdropState: Equatable {
     /// - Parameters:
     ///   - fallback: Preset used when the visible layer has no motion yet.
     ///   - now: Resume instant.
-    mutating func resumeMotion(or fallback: ArtworkMotionPreset, now: Date = .now) {
-        guard !layers[active].moving else { return }
+    /// - Returns: The motion fraction (0...1) resumed from, or 0 for a fresh motion.
+    @discardableResult
+    mutating func resumeMotion(
+        or fallback: ArtworkMotionPreset, now: Date = .now
+    ) -> Double {
+        if layers[active].moving {
+            return min(max(layers[active].fraction(at: now), 0), 1)
+        }
         let layer = layers[active]
         guard layer.motion != .still, layer.motionFraction < 1 else {
             startMotion(fallback, now: now)
-            return
+            return 0
         }
         layers[active].motionStart = now.addingTimeInterval(-layer.motionFraction * 6)
         layers[active].moving = true
+        return layer.motionFraction
     }
 
     /// Decode only one next image while the old layer remains visible.
@@ -169,6 +179,7 @@ struct ArtworkBackdropState: Equatable {
     mutating func stage(
         _ image: CGImage, raw: String, motion: ArtworkMotionPreset
     ) {
+        isCrossfading = false
         layers[1 - active] = Layer(
             id: 1 - active, image: image, raw: raw, motion: motion
         )
@@ -186,12 +197,14 @@ struct ArtworkBackdropState: Equatable {
         layers[1 - active].motionStart = now
         layers[1 - active].moving = true
         active = 1 - active
+        isCrossfading = true
     }
 
     /// Release the old slot after its one-second opacity transition.
     mutating func releaseHidden() {
         layers[1 - active] = Layer(id: 1 - active)
         layers[active].fadeStart = nil
+        isCrossfading = false
     }
 
     /// Stop work immediately while hidden or honoring reduced motion, keeping
@@ -199,18 +212,40 @@ struct ArtworkBackdropState: Equatable {
     ///
     /// - Parameter now: Pause instant.
     mutating func pauseMotion(now: Date = .now) {
+        let fading = isCrossfading
         for index in layers.indices where layers[index].moving {
             layers[index].motionFraction = layers[index].fraction(at: now)
             layers[index].motionStart = nil
             layers[index].moving = false
         }
-        releaseHidden()
+        if fading {
+            releaseHidden()
+        } else {
+            layers[active].fadeStart = nil
+        }
+    }
+
+    /// The decoded standby waiting behind the visible cover, if any.
+    var stagedStandby: String? {
+        let layer = layers[1 - active]
+        guard !isCrossfading, layer.image != nil, !layer.visible, !layer.moving else {
+            return nil
+        }
+        return layer.raw
+    }
+
+    /// Finish a crossfade a cancelled playback loop left in flight.
+    mutating func settleInterruptedFade() {
+        if isCrossfading {
+            releaseHidden()
+        }
     }
 
     /// Remove both image buffers when data saving or opaque content is requested.
     mutating func clear() {
         layers = [Layer(id: 0), Layer(id: 1)]
         active = 0
+        isCrossfading = false
     }
 }
 
@@ -290,6 +325,18 @@ struct ArtworkTransitionSchedule {
     ) -> Instant where Instant.Duration == Duration {
         max(previous.advanced(by: dwell), ready)
     }
+
+    /// Align the next dwell deadline with a motion resumed at its paused fraction.
+    ///
+    /// - Parameters:
+    ///   - now: Resume instant.
+    ///   - resumedFraction: Fraction of the six-second motion already shown.
+    /// - Returns: The resume instant moved back by the elapsed motion time.
+    static func resumeAnchor<Instant: InstantProtocol>(
+        now: Instant, resumedFraction: Double
+    ) -> Instant where Instant.Duration == Duration {
+        now.advanced(by: .seconds(-min(max(resumedFraction, 0), 1) * 6))
+    }
 }
 
 // MARK: - Carousel engine
@@ -315,6 +362,10 @@ final class ArtworkCarouselEngine {
     private var failureRevision = -1
     @ObservationIgnored
     private var wasLoading = false
+    @ObservationIgnored
+    private var stagedMaxPixels: Int?
+    @ObservationIgnored
+    private var stagedRevision: Int?
 
     private static let log = Logger(
         subsystem: "com.sfenton.festivalscoretracker", category: "artwork-background"
@@ -331,6 +382,16 @@ final class ArtworkCarouselEngine {
     init(session: FestivalSession, preview: CGImage? = nil) {
         self.session = session
         state = ArtworkBackdropState(preview: preview)
+    }
+
+    /// Create an engine from an existing backdrop for hosted state tests.
+    ///
+    /// - Parameters:
+    ///   - session: Artwork cache owner held weakly by the engine.
+    ///   - state: Existing visible and standby layers.
+    init(session: FestivalSession, state: ArtworkBackdropState) {
+        self.session = session
+        self.state = state
     }
 
     /// Preload one standby cover and start fades on paced deadlines.
@@ -409,45 +470,61 @@ final class ArtworkCarouselEngine {
             state.pauseMotion()
             return
         }
-        var lastTransition = clock.now
+        guard let motion = ArtworkMotionPreset.all.randomElement() else {
+            Self.log.error("Artwork motion presets unavailable")
+            state.pauseMotion()
+            return
+        }
+        state.settleInterruptedFade()
+        let resumed = state.resumeMotion(or: motion)
+        var lastTransition = ArtworkTransitionSchedule.resumeAnchor(
+            now: clock.now, resumedFraction: resumed
+        )
+        var carried = reusableStandby(
+            paths: paths, cursor: cursor, maxPixels: maxPixels,
+            revision: session.publicationRevision
+        )
         do {
-            guard let motion = ArtworkMotionPreset.all.randomElement() else {
-                Self.log.error("Artwork motion presets unavailable")
-                state.pauseMotion()
-                return
-            }
-            state.resumeMotion(or: motion)
             while true {
                 try Task.checkCancellation()
-                let standby = try await Self.preloadNext(
-                    session: session, after: cursor, paths: paths,
-                    maxPixels: maxPixels, excluding: failedArtwork
-                )
-                try Task.checkCancellation()
-                failedArtwork.formUnion(standby.rejected)
-                guard let next = standby.next else {
-                    let remaining = Set(paths).subtracting(failedArtwork)
-                        .subtracting([paths[cursor]])
-                    guard !remaining.isEmpty,
-                          failedArtwork.count < Self.maxFailuresPerPool else {
+                let nextIndex: Int
+                if let index = carried {
+                    carried = nil
+                    nextIndex = index
+                } else {
+                    let standby = try await Self.preloadNext(
+                        session: session, after: cursor, paths: paths,
+                        maxPixels: maxPixels, excluding: failedArtwork
+                    )
+                    try Task.checkCancellation()
+                    failedArtwork.formUnion(standby.rejected)
+                    guard let next = standby.next else {
+                        let remaining = Set(paths).subtracting(failedArtwork)
+                            .subtracting([paths[cursor]])
+                        guard !remaining.isEmpty,
+                              failedArtwork.count < Self.maxFailuresPerPool else {
+                            state.pauseMotion()
+                            return
+                        }
+                        let retryAt = ArtworkTransitionSchedule.deadline(
+                            after: lastTransition, ready: clock.now
+                        )
+                        try await clock.sleep(until: retryAt, tolerance: nil)
+                        lastTransition = retryAt
+                        continue
+                    }
+                    guard let nextMotion = ArtworkMotionPreset.all.randomElement() else {
+                        Self.log.error("Artwork motion presets unavailable")
                         state.pauseMotion()
                         return
                     }
-                    let retryAt = ArtworkTransitionSchedule.deadline(
-                        after: lastTransition, ready: clock.now
-                    )
-                    try await clock.sleep(until: retryAt, tolerance: nil)
-                    lastTransition = retryAt
-                    continue
+                    state.stage(next.image, raw: paths[next.index], motion: nextMotion)
+                    stagedMaxPixels = maxPixels
+                    stagedRevision = session.publicationRevision
+                    nextIndex = next.index
+                    await Task.yield()
+                    try Task.checkCancellation()
                 }
-                guard let nextMotion = ArtworkMotionPreset.all.randomElement() else {
-                    Self.log.error("Artwork motion presets unavailable")
-                    state.pauseMotion()
-                    return
-                }
-                state.stage(next.image, raw: paths[next.index], motion: nextMotion)
-                await Task.yield()
-                try Task.checkCancellation()
                 let deadline = ArtworkTransitionSchedule.deadline(
                     after: lastTransition, ready: clock.now
                 )
@@ -460,7 +537,7 @@ final class ArtworkCarouselEngine {
                 )
                 try Task.checkCancellation()
                 state.releaseHidden()
-                cursor = next.index
+                cursor = nextIndex
             }
         } catch is CancellationError {
             return
@@ -470,6 +547,26 @@ final class ArtworkCarouselEngine {
             Self.log.error("Artwork transition unavailable: \(error.localizedDescription)")
             state.pauseMotion()
         }
+    }
+
+    /// Find an existing standby safe to reuse for this pool and render size.
+    ///
+    /// - Parameters:
+    ///   - paths: Current artwork pool.
+    ///   - cursor: Index of the visible cover.
+    ///   - maxPixels: Current decode edge bound.
+    ///   - revision: Publication represented by the decode.
+    /// - Returns: The standby's pool index when all reuse guards match.
+    private func reusableStandby(
+        paths: [String], cursor: Int, maxPixels: Int, revision: Int
+    ) -> Int? {
+        guard let raw = state.stagedStandby, raw != state.currentRaw,
+              stagedMaxPixels == maxPixels, stagedRevision == revision,
+              !failedArtwork.contains(raw),
+              let index = paths.firstIndex(of: raw), index != cursor else {
+            return nil
+        }
+        return index
     }
 
     /// Result of one bounded standby search.

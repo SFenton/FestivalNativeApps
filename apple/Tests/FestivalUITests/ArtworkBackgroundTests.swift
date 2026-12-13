@@ -78,6 +78,36 @@ private actor ArtworkResponseTransport: HTTPTransport {
     }
 }
 
+/// Compare clock durations without relying on floating-point-duration equality.
+///
+/// - Parameters:
+///   - actual: Measured duration.
+///   - expected: Expected duration.
+///   - tolerance: Maximum permitted difference.
+/// - Returns: Whether the durations differ by no more than `tolerance`.
+private func durationIsWithin(
+    _ actual: Duration, of expected: Duration,
+    tolerance: Duration = .milliseconds(1)
+) -> Bool {
+    actual >= expected - tolerance && actual <= expected + tolerance
+}
+
+/// Build the production playback policy used by animation engine tests.
+///
+/// - Parameters:
+///   - visiblePage: Whether the artwork is uncovered and visible.
+///   - artCount: Number of covers in the current pool.
+/// - Returns: An enabled or covered artwork policy.
+private func artworkPlaybackPolicy(
+    visiblePage: Bool = true, artCount: Int = 3
+) -> ArtworkPlaybackPolicy {
+    ArtworkPlaybackPolicy(
+        activeScene: true, visiblePage: visiblePage, reduceMotion: false,
+        disableAnimation: false, reduceTransparency: false, saveData: false,
+        lowPower: false, artCount: artCount
+    )
+}
+
 /// Readable five-second instants must not grow to six after the fade finishes.
 @Test func artworkDeadlinesIncludeFadeWithoutAddingItToTheDwell() {
     let clock = ContinuousClock()
@@ -100,6 +130,263 @@ private actor ArtworkResponseTransport: HTTPTransport {
     #expect(late == first.advanced(by: .seconds(7)))
     #expect(ArtworkTransitionSchedule.fade == .seconds(1))
     #expect(ArtworkTransitionSchedule.motion == .seconds(6))
+}
+
+/// A resumed motion keeps its next crossfade aligned with the elapsed dwell.
+@Test func resumeAnchorRealignsDeadlineWithResumedMotion() {
+    let clock = ManualTestClock()
+    let now = clock.now
+    let anchor = ArtworkTransitionSchedule.resumeAnchor(
+        now: now, resumedFraction: 0.8
+    )
+    #expect(durationIsWithin(
+        anchor.duration(to: now), of: .milliseconds(4800)
+    ))
+    let deadline = ArtworkTransitionSchedule.deadline(after: anchor, ready: now)
+    #expect(durationIsWithin(
+        now.duration(to: deadline), of: .milliseconds(200)
+    ))
+    #expect(ArtworkTransitionSchedule.resumeAnchor(
+        now: now, resumedFraction: -0.5
+    ) == now)
+    #expect(durationIsWithin(
+        ArtworkTransitionSchedule.resumeAnchor(
+            now: now, resumedFraction: 1.5
+        ).duration(to: now),
+        of: .seconds(6)
+    ))
+    #expect(ArtworkTransitionSchedule.deadline(
+        after: ArtworkTransitionSchedule.resumeAnchor(
+            now: now, resumedFraction: 0.9
+        ),
+        ready: now
+    ) == now)
+}
+
+/// Resume reports the retained progress and preserves a moving layer's live fraction.
+@Test func resumeMotionReportsResumedFraction() throws {
+    let image = try fixtureCover()
+    let started = Date(timeIntervalSince1970: 1_700_000_000)
+    let preset = ArtworkMotionPreset.all[0]
+    var state = ArtworkBackdropState()
+    state.show(image, raw: "paused", now: started, fade: false)
+    state.startMotion(preset, now: started)
+    state.pauseMotion(now: started.addingTimeInterval(3))
+
+    let resumedAt = started.addingTimeInterval(10)
+    let resumed = state.resumeMotion(or: preset, now: resumedAt)
+    #expect(abs(resumed - 0.5) < 0.000_001)
+    #expect(state.layers[state.active].moving)
+    #expect(abs(state.layers[state.active].fraction(at: resumedAt) - 0.5) < 0.000_001)
+    #expect(abs(state.resumeMotion(
+        or: preset, now: resumedAt.addingTimeInterval(1.5)
+    ) - 0.75) < 0.000_001)
+
+    var fresh = ArtworkBackdropState()
+    fresh.show(image, raw: "fresh", now: started, fade: false)
+    #expect(fresh.resumeMotion(or: preset, now: started) == 0)
+    #expect(fresh.layers[fresh.active].moving)
+}
+
+/// A covered dwell keeps standby art, while a covered in-flight fade is settled.
+@Test func pauseKeepsStagedStandbyButSettlesAnInFlightFade() throws {
+    let image = try fixtureCover()
+    let started = Date(timeIntervalSince1970: 1_700_000_000)
+    let preset = ArtworkMotionPreset.all[0]
+
+    var dwelling = ArtworkBackdropState()
+    dwelling.show(image, raw: "first", now: started, fade: true)
+    dwelling.stage(image, raw: "second", motion: preset)
+    dwelling.pauseMotion(now: started.addingTimeInterval(0.5))
+    #expect(dwelling.stagedStandby == "second")
+    #expect(dwelling.layers[dwelling.active].fadeStart == nil)
+    #expect(!dwelling.isCrossfading)
+
+    var fading = ArtworkBackdropState()
+    fading.show(image, raw: "first", now: started, fade: false)
+    fading.stage(image, raw: "second", motion: preset)
+    fading.crossfade(now: started.addingTimeInterval(5))
+    #expect(fading.isCrossfading)
+    fading.pauseMotion(now: started.addingTimeInterval(5.5))
+    #expect(fading.currentRaw == "second")
+    #expect(fading.layers[1 - fading.active].image == nil)
+    #expect(fading.stagedStandby == nil)
+    #expect(!fading.isCrossfading)
+}
+
+/// Resume starts the next fade from the retained motion fraction, not a new dwell.
+@MainActor
+@Test(.timeLimit(.minutes(10)))
+func resumedCarouselCrossfadesOnScheduleWithoutFreezing() async throws {
+    let clock = ManualTestClock()
+    let image = try fixtureCover()
+    let imageURL = try #require(Bundle.module.url(forResource: "pulse", withExtension: "png"))
+    let paths = ["/__fixture__/art/a.png", "/__fixture__/art/b.png"]
+    let transport = ArtworkResponseTransport(
+        data: try Data(contentsOf: imageURL), failures: []
+    )
+    let session = FestivalSession(
+        factory: { try FestivalAPI(baseURL: URL(string: "http://127.0.0.1:8765")!) },
+        artwork: ArtworkCache(transport: transport)
+    )
+    let pausedAt = Date(timeIntervalSince1970: 1_700_000_000)
+    var state = ArtworkBackdropState()
+    state.show(image, raw: paths[0], now: pausedAt, fade: false)
+    state.startMotion(
+        ArtworkMotionPreset.all[0], now: pausedAt.addingTimeInterval(-4.8)
+    )
+    state.pauseMotion(now: pausedAt)
+    let engine = ArtworkCarouselEngine(session: session, state: state)
+
+    let run = Task {
+        await engine.play(
+            paths, maxPixels: 64,
+            policy: artworkPlaybackPolicy(artCount: paths.count), clock: clock
+        )
+    }
+    let sleepers = await clock.sleepers(atLeast: 1)
+    #expect(durationIsWithin(
+        sleepers[0].offset, of: .milliseconds(200)
+    ))
+    run.cancel()
+    await run.value
+}
+
+/// Coverage keeps a matching decoded standby for the next visible playback run.
+@MainActor
+@Test(.timeLimit(.minutes(10)))
+func coveredPauseReusesStagedStandbyWithoutRefetch() async throws {
+    let clock = ManualTestClock()
+    let imageURL = try #require(Bundle.module.url(forResource: "pulse", withExtension: "png"))
+    let paths = ["/__fixture__/art/a.png", "/__fixture__/art/b.png"]
+    let transport = ArtworkResponseTransport(
+        data: try Data(contentsOf: imageURL), failures: []
+    )
+    let session = FestivalSession(
+        factory: { try FestivalAPI(baseURL: URL(string: "http://127.0.0.1:8765")!) },
+        artwork: ArtworkCache(transport: transport)
+    )
+    let engine = ArtworkCarouselEngine(session: session)
+
+    let first = Task {
+        await engine.play(
+            paths, maxPixels: 64,
+            policy: artworkPlaybackPolicy(artCount: paths.count), clock: clock
+        )
+    }
+    await clock.sleepers(atLeast: 1)
+    #expect(await transport.requests(atLeast: 2) == paths)
+    first.cancel()
+    await first.value
+
+    await engine.play(
+        paths, maxPixels: 64,
+        policy: artworkPlaybackPolicy(visiblePage: false, artCount: paths.count),
+        clock: clock
+    )
+    #expect(engine.state.stagedStandby == paths[1])
+
+    let resumed = Task {
+        await engine.play(
+            paths, maxPixels: 64,
+            policy: artworkPlaybackPolicy(artCount: paths.count), clock: clock
+        )
+    }
+    let sleepers = await clock.sleepers(atLeast: 1)
+    #expect(await transport.requestedPaths() == paths)
+    #expect(engine.state.layers[1 - engine.state.active].raw == paths[1])
+    #expect(sleepers[0].offset <= .seconds(5))
+    resumed.cancel()
+    await resumed.value
+}
+
+/// A changed decode edge invalidates the paused standby and decodes a replacement.
+@MainActor
+@Test(.timeLimit(.minutes(10)))
+func changedMaxPixelsDoesNotReuseStandby() async throws {
+    let clock = ManualTestClock()
+    let imageURL = try #require(Bundle.module.url(forResource: "pulse", withExtension: "png"))
+    let paths = ["/__fixture__/art/a.png", "/__fixture__/art/b.png"]
+    let transport = ArtworkResponseTransport(
+        data: try Data(contentsOf: imageURL), failures: []
+    )
+    let session = FestivalSession(
+        factory: { try FestivalAPI(baseURL: URL(string: "http://127.0.0.1:8765")!) },
+        artwork: ArtworkCache(transport: transport)
+    )
+    let engine = ArtworkCarouselEngine(session: session)
+    let policy = artworkPlaybackPolicy(artCount: paths.count)
+
+    let first = Task {
+        await engine.play(paths, maxPixels: 64, policy: policy, clock: clock)
+    }
+    await clock.sleepers(atLeast: 1)
+    #expect(await transport.requests(atLeast: 2) == paths)
+    first.cancel()
+    await first.value
+    await engine.play(
+        paths, maxPixels: 64,
+        policy: artworkPlaybackPolicy(visiblePage: false, artCount: paths.count),
+        clock: clock
+    )
+    let oldStandby = try #require(
+        engine.state.layers[1 - engine.state.active].image
+    )
+
+    let resized = Task {
+        await engine.play(paths, maxPixels: 128, policy: policy, clock: clock)
+    }
+    await clock.sleepers(atLeast: 1)
+    let newStandby = try #require(
+        engine.state.layers[1 - engine.state.active].image
+    )
+    #expect(newStandby !== oldStandby)
+    #expect(await transport.requestedPaths() == paths)
+    resized.cancel()
+    await resized.value
+}
+
+/// A cancelled fade releases its outgoing slot before the next standby is staged.
+@MainActor
+@Test(.timeLimit(.minutes(10)))
+func cancelMidFadeSettlesBeforeStaging() async throws {
+    let clock = ManualTestClock()
+    let imageURL = try #require(Bundle.module.url(forResource: "pulse", withExtension: "png"))
+    let paths = [
+        "/__fixture__/art/a.png",
+        "/__fixture__/art/b.png",
+        "/__fixture__/art/c.png",
+    ]
+    let transport = ArtworkResponseTransport(
+        data: try Data(contentsOf: imageURL), failures: []
+    )
+    let session = FestivalSession(
+        factory: { try FestivalAPI(baseURL: URL(string: "http://127.0.0.1:8765")!) },
+        artwork: ArtworkCache(transport: transport)
+    )
+    let engine = ArtworkCarouselEngine(session: session)
+    let policy = artworkPlaybackPolicy(artCount: paths.count)
+
+    let first = Task {
+        await engine.play(paths, maxPixels: 64, policy: policy, clock: clock)
+    }
+    await clock.sleepers(atLeast: 1)
+    clock.advance(by: .seconds(5))
+    await clock.sleepers(atLeast: 1)
+    #expect(engine.state.isCrossfading)
+    first.cancel()
+    await first.value
+
+    let resumed = Task {
+        await engine.play(paths, maxPixels: 64, policy: policy, clock: clock)
+    }
+    #expect(await transport.requests(atLeast: 3) == paths)
+    await clock.sleepers(atLeast: 1)
+    #expect(engine.state.layers.filter { $0.image != nil }.count <= 2)
+    #expect(!engine.state.layers[1 - engine.state.active].moving)
+    #expect(!engine.state.isCrossfading)
+    resumed.cancel()
+    await resumed.value
 }
 
 /// The second cover's 404 must not prevent a valid third cover from staging.
@@ -334,8 +621,10 @@ func artworkEngineStopsAfterPoolFailureBudget() async throws {
     state.releaseHidden()
     #expect(state.layers[0].image == nil)
     #expect(state.layers[1].image != nil)
+    state.stage(image, raw: "third", motion: ArtworkMotionPreset.all[1])
     state.pauseMotion()
     #expect(!state.layers[1].moving)
+    #expect(state.stagedStandby == "third")
     state.clear()
     #expect(!state.hasImage && state.layers.allSatisfy { $0.image == nil })
 }
