@@ -119,6 +119,7 @@ targets:
       - path: Tests/FestivalUITests/FirstRunStatisticsDemoPolicyTests.swift
       - path: Tests/FestivalUITests/ProfileIdentityItemFactoryTests.swift
       - path: Tests/FestivalUITests/UKSongInfoViewSizingTests.swift
+      - path: Tests/FestivalUITests/UKFirstRunNavigationTabFitTests.swift
       - path: Tests/FestivalUITests/UKFirstRunShellTests.swift
       - path: Tests/FestivalUITests/UKFirstRunModalCardTests.swift
       - path: Tests/FestivalUITests/UIKitReloadGateTests.swift
