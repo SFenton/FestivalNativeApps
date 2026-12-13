@@ -53,6 +53,17 @@ struct UKPageTool {
         self.verticalBarPlacement = verticalBarPlacement
         self.showsTitleInBottomRow = showsTitleInBottomRow
     }
+
+    /// Returns a copy that opts into the reusable iPhone Duo bottom row.
+    ///
+    /// - Parameter titled: Whether the row may accompany the glyph with the tool's title.
+    /// - Returns: The same tool, placed in the Duo bottom row.
+    func duoBottomRow(titled: Bool = true) -> UKPageTool {
+        var copy = self
+        copy.verticalBarPlacement = .bottomRail
+        copy.showsTitleInBottomRow = titled
+        return copy
+    }
 }
 
 /// A page that offers tools. Implement it on a section root or a pushed page; call
@@ -95,6 +106,10 @@ extension UIViewController {
 
     /// Tells the shell the page's tools changed.
     func ukPageToolsDidChange() { ukShell?.refreshChrome() }
+
+    /// Tells the shell the page's primary scrolling viewport changed so bottom scroll-edge
+    /// fades rebind automatically.
+    func ukPageScrollViewDidChange() { ukShell?.refreshFloatingToolsScrollEdge() }
 
     /// Puts the notifications bell and the profile button on this (pushed) page's
     /// navigation bar, before the page's own tools: the UIKit `pageTrailingItems()`.

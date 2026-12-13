@@ -134,5 +134,58 @@ struct UKBottomRowAnchorTests {
         owner.view.layoutIfNeeded()
         #expect(abs(board.collectionView.contentInset.bottom - chromeHeight) <= 0.5)
     }
+
+    @Test("Board pager leaves the Search row while bottom tools are present")
+    func bottomToolsMovePagerAboveReserve() async throws {
+        let shell = UKShellState()
+        shell.layout = DeviceLayout.resolve(LayoutSignals(
+            size: CGSize(width: 466, height: 678), widthClass: .compact,
+            verticalBarEdge: .trailing, hinge: .closed
+        ))
+        let owner = UIViewController()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 466, height: 678))
+        window.rootViewController = owner
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        owner.additionalSafeAreaInsets.bottom = 100
+        let board = UKBoardView(
+            gateKey: "anchor-tools", isLoading: false, spinnerLabel: "Rankings",
+            spinnerIdentifier: nil, retainsFrame: false, shell: shell
+        )
+        board.translatesAutoresizingMaskIntoConstraints = false
+        owner.view.addSubview(board)
+        NSLayoutConstraint.activate([
+            board.leadingAnchor.constraint(equalTo: owner.view.leadingAnchor),
+            board.trailingAnchor.constraint(equalTo: owner.view.trailingAnchor),
+            board.topAnchor.constraint(equalTo: owner.view.topAnchor),
+            board.bottomAnchor.constraint(equalTo: owner.view.bottomAnchor),
+        ])
+        let pager = UKRankingsPagerView(idPrefix: "fst.anchor", shell: shell)
+        pager.show(RankingsPagerState(page: 1, totalPages: 3))
+        board.chrome.addArrangedSubview(ukChromePadded(
+            pager, UIEdgeInsets(top: 8, left: 0, bottom: UKBoardView.pagerBottomPadding, right: 0)
+        ))
+        board.alignsToSearchRow = true
+        owner.view.layoutIfNeeded()
+        let alignedBottom = board.chrome.convert(board.chrome.bounds, to: window).maxY
+        let safeBottom = board.convert(board.safeAreaLayoutGuide.layoutFrame, to: window).maxY
+        #expect(alignedBottom > safeBottom)
+
+        shell.hasVerticalBottomTools = true
+        let moved = await FrameTicker.wait(timeout: 3) {
+            owner.view.layoutIfNeeded()
+            board.layoutIfNeeded()
+            return abs(board.chrome.convert(board.chrome.bounds, to: window).maxY - safeBottom) < 1
+        }
+        #expect(moved != nil, "chrome=\(board.chrome.convert(board.chrome.bounds, to: window).maxY), safe=\(safeBottom), aligned=\(alignedBottom)")
+        #expect(board.chrome.convert(board.chrome.bounds, to: window).maxY <= safeBottom + 0.5)
+
+        shell.hasVerticalBottomTools = false
+        try #require(await FrameTicker.wait(timeout: 3) {
+            owner.view.layoutIfNeeded()
+            board.layoutIfNeeded()
+            return abs(board.chrome.convert(board.chrome.bounds, to: window).maxY - alignedBottom) < 1
+        } != nil)
+    }
 }
 #endif

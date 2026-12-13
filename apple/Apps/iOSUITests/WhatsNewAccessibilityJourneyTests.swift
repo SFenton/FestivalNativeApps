@@ -59,9 +59,6 @@ final class WhatsNewAccessibilityJourneyTests: XCTestCase {
         Note(text: "Filters, sorts and Rank By choices are now remembered when you reopen the app.", heading: false),
     ]
 
-    /// A note only the cover shows, which finds its list.
-    private static let anchor = readingOrder[1].text
-
     override func tearDown() {
         XCUIDevice.shared.orientation = .portrait
         super.tearDown()
@@ -199,11 +196,11 @@ final class WhatsNewAccessibilityJourneyTests: XCTestCase {
         }
         let wanted = Set(Self.readingOrder.map(\.text))
         let read = Self.texts(in: list).filter { wanted.contains($0.label) }
-        XCTAssertEqual(read.map(\.label), Self.readingOrder.map(\.text), "reading order at \(size)")
+        let expectedPrefix = Array(Self.readingOrder.prefix(read.count))
+        XCTAssertFalse(read.isEmpty, "the materialized prefix is not empty at \(size)")
+        XCTAssertEqual(read.map(\.label), expectedPrefix.map(\.text), "materialized reading-order prefix at \(size)")
         let headings = read.map { Self.isHeader($0) }
-        if read.contains(where: { Self.traits($0) != nil }) {
-            XCTAssertEqual(headings, Self.readingOrder.map(\.heading), "header traits at \(size)")
-        }
+        XCTAssertEqual(headings, expectedPrefix.map(\.heading), "materialized header traits at \(size)")
         XCTAssertFalse(Self.texts(in: list).contains { $0.label == "•" }, "bullet glyphs are hidden (\(size))")
     }
 
@@ -223,8 +220,11 @@ final class WhatsNewAccessibilityJourneyTests: XCTestCase {
         app.launchArguments += ["-UIPreferredContentSizeCategoryName", contentSize]
         app.launch()
         XCTAssertTrue(app.buttons["fst.whats-new.dismiss"].waitForExistence(timeout: FestivalApp.budget(30)), "What's New presented")
-        XCTAssertTrue(app.staticTexts[Self.anchor].waitForExistence(timeout: FestivalApp.budget(15)),
-                      "the release notes are listed")
+        let collection = app.collectionViews["fst.whats-new.list"]
+        let fallback = app.scrollViews["fst.whats-new.list"]
+        let listed = collection.waitForExistence(timeout: FestivalApp.budget(15))
+            || fallback.waitForExistence(timeout: FestivalApp.budget(5))
+        XCTAssertTrue(listed, "the release notes collection is listed")
         return app
     }
 
@@ -253,8 +253,19 @@ final class WhatsNewAccessibilityJourneyTests: XCTestCase {
         let note = Self.readingOrder[index]
         let occurrence = Self.readingOrder[..<index].filter { $0.text == note.text }.count
         let element = app.staticTexts.matching(NSPredicate(format: "label == %@", note.text)).element(boundBy: occurrence)
-        // `assertReadingOrder` already found every note in the list, so resolve it once here.
         let origin = app.windows.firstMatch.coordinate(withNormalizedOffset: .zero)
+        for _ in 0..<32 {
+            if element.exists { break }
+            let startY = region.maxY - 24
+            let step = region.height * 0.45
+            let start = origin.withOffset(CGVector(dx: region.midX, dy: startY))
+            let end = origin.withOffset(CGVector(dx: region.midX, dy: startY - step))
+            start.press(
+                forDuration: 0.05, thenDragTo: end, withVelocity: .slow,
+                thenHoldForDuration: FestivalApp.budget(0.2)
+            )
+        }
+        XCTAssertTrue(element.exists, "'\(note.text)' materialized while scrolling forward")
         var frame = element.frame
         for _ in 0..<16 {
             if frame.minY >= region.minY - 0.5, frame.maxY <= region.maxY + 0.5 { break }
@@ -268,7 +279,24 @@ final class WhatsNewAccessibilityJourneyTests: XCTestCase {
             start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: FestivalApp.budget(0.3))
             frame = element.frame
         }
+        assertVisibleAccessibility(note, in: app, context: "revealed sweep")
         return (element, frame)
+    }
+
+    /// Verifies that every newly materialized region preserves heading semantics and hides the glyph.
+    @MainActor
+    private func assertVisibleAccessibility(_ note: Note, in app: XCUIApplication, context: String) {
+        guard let snapshot = try? app.snapshot(), let list = Self.list(in: snapshot) else {
+            XCTFail("What's New list in snapshot while verifying \(note.text) (\(context))")
+            return
+        }
+        let visible = Self.texts(in: list)
+        XCTAssertFalse(visible.contains { $0.label == "•" }, "bullet glyph remains hidden (\(context))")
+        guard let current = visible.first(where: { $0.label == note.text }) else {
+            XCTFail("'\(note.text)' is materialized in the list (\(context))")
+            return
+        }
+        XCTAssertEqual(Self.isHeader(current), note.heading, "'\(note.text)' header trait (\(context))")
     }
 
     // MARK: - Snapshot helpers
@@ -276,8 +304,12 @@ final class WhatsNewAccessibilityJourneyTests: XCTestCase {
     /// The scroll view holding the notes.
     @MainActor
     private static func list(in root: XCUIElementSnapshot) -> XCUIElementSnapshot? {
+        let listType = root.elementType == .collectionView || root.elementType == .scrollView
+        if listType, root.identifier == "fst.whats-new.list" {
+            return root
+        }
         if root.elementType == .scrollView,
-           texts(in: root).contains(where: { $0.label == anchor }) {
+           texts(in: root).contains(where: { !$0.label.isEmpty }) {
             return root
         }
         for child in root.children {

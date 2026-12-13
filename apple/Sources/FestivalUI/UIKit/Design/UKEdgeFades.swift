@@ -12,6 +12,20 @@ final class UKScrollEdge {
     private var contrastRegistration: UITraitChangeRegistration?
     private var settingsObserver: UKAccessibilityObserver?
     private let passiveDragRate: AnyObject?
+    private let isTopEdge: Bool
+
+    /// Binds a navigation edge to the scroll view.
+    init?(scrollView: UIScrollView) {
+        guard #available(iOS 26.0, *) else { return nil }
+        self.scrollView = scrollView
+        isTopEdge = true
+        passiveDragRate = UKNativeDragRate.acquire(scrollView)
+        update()
+        settingsObserver = UKAccessibilityObserver { [weak self] in self?.update() }
+        contrastRegistration = scrollView.registerForTraitChanges([UITraitAccessibilityContrast.self]) {
+            [weak self] (_: UIScrollView, _: UITraitCollection) in self?.update()
+        }
+    }
 
     /// Binds the navigation edge, or a custom bar overlapping the bottom of the scroll view.
     /// - Parameters:
@@ -20,11 +34,36 @@ final class UKScrollEdge {
     init?(scrollView: UIScrollView, bottomOverlays: UIView...) {
         guard #available(iOS 26.0, *) else { return nil }
         self.scrollView = scrollView
+        isTopEdge = bottomOverlays.isEmpty
         passiveDragRate = UKNativeDragRate.acquire(scrollView)
         for overlay in bottomOverlays {
             let interaction = UIScrollEdgeElementContainerInteraction()
             interaction.scrollView = scrollView
             interaction.edge = .bottom
+            overlay.addInteraction(interaction)
+            interactions.append(interaction)
+        }
+        update()
+        settingsObserver = UKAccessibilityObserver { [weak self] in self?.update() }
+        contrastRegistration = scrollView.registerForTraitChanges([UITraitAccessibilityContrast.self]) {
+            [weak self] (_: UIScrollView, _: UITraitCollection) in self?.update()
+        }
+    }
+
+    /// Binds a custom bar overlapping the top of the scroll view.
+    ///
+    /// - Parameters:
+    ///   - scrollView: The actual scrolling content beneath the bar.
+    ///   - topOverlays: Containers of floating top controls.
+    init?(scrollView: UIScrollView, topOverlays: UIView...) {
+        guard #available(iOS 26.0, *) else { return nil }
+        self.scrollView = scrollView
+        isTopEdge = true
+        passiveDragRate = UKNativeDragRate.acquire(scrollView)
+        for overlay in topOverlays {
+            let interaction = UIScrollEdgeElementContainerInteraction()
+            interaction.scrollView = scrollView
+            interaction.edge = .top
             overlay.addInteraction(interaction)
             interactions.append(interaction)
         }
@@ -48,7 +87,7 @@ final class UKScrollEdge {
 
     private func update() {
         guard #available(iOS 26.0, *), let scrollView else { return }
-        let effect = interactions.isEmpty ? scrollView.topEdgeEffect : scrollView.bottomEdgeEffect
+        let effect = isTopEdge ? scrollView.topEdgeEffect : scrollView.bottomEdgeEffect
         let style: UIScrollEdgeEffect.Style = UKAccessibility.hardEdge(scrollView.traitCollection) ? .hard : .soft
         if effect.style != style { effect.style = style }
     }

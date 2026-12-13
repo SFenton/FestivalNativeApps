@@ -22,6 +22,23 @@ struct UKPageToolAppearanceTests {
         #expect(horizontal.surface == .floating)
     }
 
+    @Test("Unified row metrics preserve Duo and use clear row glass on standard devices")
+    func edgeAwareRowStyle() {
+        let cases: [(DeviceLayout.SectionChrome, PageToolsRowEdge, DeviceLayout.Pose, CGFloat, CGFloat, Bool, UKPageToolSurface)] = [
+            (.tabBar, .top, .standard, 44, 8, false, .bottomRow),
+            (.tabBar, .bottom, .standard, 44, 8, false, .bottomRow),
+            (.verticalBar(.trailing), .bottom, .folded, 48, 8, true, .bottomRow),
+            (.tabBar, .bottom, .unfolded, 44, 10, false, .floating),
+        ]
+        for (chrome, edge, pose, height, spacing, sharesSearch, surface) in cases {
+            let style = UKPageToolAppearance.rowStyle(for: chrome, edge: edge, pose: pose)
+            #expect(style.metrics.controlHeight == height)
+            #expect(style.metrics.spacing == spacing)
+            #expect(style.metrics.sharesSearchRow == sharesSearch)
+            #expect(style.surface == surface)
+        }
+    }
+
     @Test("Default bar tools are neutral and non-default tools are prominent")
     func barState() {
         let item = UIBarButtonItem()
@@ -206,6 +223,84 @@ struct UKPageToolAppearanceTests {
         ))
         #expect(iconOnly.configuration?.title == nil)
         #expect(abs(iconOnly.bounds.width - iconOnly.bounds.height) <= 0.5)
+    }
+
+    @Test("Pane width refresh preserves button and menu while switching its decorative glyph")
+    func titleRefreshPreservesMenuAndGlyph() throws {
+        let item = UIBarButtonItem(title: "Filter", image: UIImage(systemName: PageToolSymbols.filter))
+        item.accessibilityIdentifier = "fst.test.filter"
+        item.menu = UIMenu(children: [UIAction(title: "All") { _ in }])
+        let glyph = UIView(frame: CGRect(x: 0, y: 0, width: 20, height: 20))
+        let tool = UKPageTool(
+            order: PageToolOrder.primary, item: item, floatingGlyph: glyph,
+            verticalBarPlacement: .bottomRail, showsTitleInBottomRow: true
+        )
+        let row = UKFloatingPageToolsView()
+        row.frame = CGRect(x: 0, y: 0, width: 300, height: 64)
+        row.availableRowWidth = 250
+        row.configure(controlHeight: 48, surface: .bottomRow, spacing: 8, allowsTitles: true)
+        row.update(tools: [tool], scope: nil, covered: false)
+        row.layoutIfNeeded()
+        let button = try #require(button(identifier: item.accessibilityIdentifier, in: row))
+        let menu = try #require(button.menu)
+        #expect(button.configuration?.title == "Filter")
+        #expect(glyph.superview == nil)
+        #expect(button.bounds.width >= 44 && button.bounds.height >= 44)
+
+        row.availableRowWidth = 48
+        row.layoutIfNeeded()
+        #expect(button.configuration?.title == nil)
+        #expect(glyph.superview === button)
+        #expect(glyph.frame == button.bounds)
+        #expect(button.menu === menu)
+        #expect(button.bounds.width >= 44 && button.bounds.height >= 44)
+        #expect(abs(button.bounds.width - button.bounds.height) <= 0.5)
+
+        row.availableRowWidth = 250
+        row.update(tools: [tool], scope: nil, covered: false)
+        row.layoutIfNeeded()
+        #expect(self.button(identifier: item.accessibilityIdentifier, in: row) === button)
+        #expect(button.configuration?.title == "Filter")
+        #expect(glyph.superview == nil)
+        #expect(button.menu === menu)
+    }
+
+    @Test("Song Detail breathing Item Shop glyph fills the entire bottom-row glass circle")
+    func breathingShopGlyphFillsBottomRowCircle() throws {
+        let tool = UKSongDetailShopAction.tool(
+            tone: .new, chrome: .verticalBar(.trailing), floating: false, openShop: {}
+        )
+        let glyph = try #require(tool.floatingGlyph as? UKShopBreathingGlyphView)
+        let row = UKFloatingPageToolsView()
+        row.frame = CGRect(x: 0, y: 0, width: 120, height: 64)
+        row.availableRowWidth = 48
+        row.configure(controlHeight: 48, surface: .bottomRow, spacing: 8, allowsTitles: true)
+        row.update(tools: [tool], scope: nil, covered: false)
+        row.layoutIfNeeded()
+
+        let button = try #require(button(identifier: "fst.song-detail.shop", in: row))
+        #expect(button.bounds.size == CGSize(width: 48, height: 48))
+        #expect(glyph.superview === button)
+        #expect(glyph.frame == button.bounds)
+        #expect(abs(glyph.layer.cornerRadius - 24) <= 0.1)
+    }
+
+    @Test("A prominent action is not announced as selected")
+    func prominentIsNotSelected() throws {
+        if #available(iOS 26.0, *) {
+            let item = UIBarButtonItem(title: "Find Rival", image: UIImage(systemName: "person.badge.plus"))
+            item.style = .prominent
+            item.accessibilityIdentifier = "fst.test.prominent"
+            let row = UKFloatingPageToolsView()
+            row.availableRowWidth = 300
+            row.configure(controlHeight: 48, surface: .bottomRow, allowsTitles: true)
+            row.update(tools: [UKPageTool(order: 0, item: item).duoBottomRow()], scope: nil, covered: false)
+            let button = try #require(button(identifier: item.accessibilityIdentifier, in: row))
+            #expect(UKPageToolAppearance.isProminent(item))
+            #expect(!button.isSelected)
+            #expect(!button.accessibilityTraits.contains(.selected))
+            #expect(button.accessibilityTraits.contains(.button))
+        }
     }
 
     private func button(identifier: String?, in root: UIView) -> UIButton? {

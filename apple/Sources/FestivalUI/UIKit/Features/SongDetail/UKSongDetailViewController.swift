@@ -341,11 +341,18 @@ final class UKSongDetailViewController:
                 item.menuRepresentation = open
                 item.accessibilityIdentifier = identifier
                 item.accessibilityLabel = "Paths"
-                item.tintColor = vertical ? .systemBlue : BrandUIColors.textPrimary
+                item.tintColor = BrandUIColors.textPrimary
                 UKRootChrome.applyRailPriority(.songDetailAction, to: item, chrome: chrome)
                 cachedPaths = (vertical, item)
             }
-            if let item = cachedPaths?.item { result.append(UKPageTool(order: PageToolOrder.secondary, item: item)) }
+            if let item = cachedPaths?.item {
+                result.append(
+                    UKPageTool(
+                        order: PageToolOrder.secondary, item: item,
+                        verticalBarPlacement: .bottomRail, showsTitleInBottomRow: true
+                    )
+                )
+            }
         }
         if tools.quickLinks, let tool = quickLinks.tool { result.append(tool) }
         return result

@@ -342,6 +342,8 @@ enum UKSheet {
 final class UKPullDownToDismiss {
     private var offsetObservation: NSKeyValueObservation?
     private var stateObservation: NSKeyValueObservation?
+    private weak var scrollView: UIScrollView?
+    private let action: @MainActor () -> Void
     private var maxPull: CGFloat = 0
     private var fired = false
 
@@ -351,26 +353,61 @@ final class UKPullDownToDismiss {
     ///   - scrollView: The sheet's scroll view.
     ///   - action: Called once when the pull qualifies.
     init(scrollView: UIScrollView, action: @escaping @MainActor () -> Void) {
-        offsetObservation = scrollView.observe(\.contentOffset, options: [.new]) { [weak self] scroll, _ in
+        self.scrollView = scrollView
+        self.action = action
+        stateObservation = scrollView.panGestureRecognizer.observe(\.state, options: [.new]) {
+            [weak self] pan, _ in
             MainActor.assumeIsolated {
-                self?.maxPull = max(self?.maxPull ?? 0, -(scroll.contentOffset.y + scroll.adjustedContentInset.top))
-            }
-        }
-        stateObservation = scrollView.panGestureRecognizer.observe(\.state, options: [.new]) { [weak self] pan, _ in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                switch pan.state {
-                case .began: self.maxPull = 0
-                case .ended, .cancelled:
-                    if PullDownToDismiss.shouldDismiss(pull: self.maxPull), !self.fired {
-                        self.fired = true
-                        action()
-                    }
-                    self.maxPull = 0
-                default: break
-                }
+                self?.panStateDidChange(pan.state)
             }
         }
     }
+
+    private func panStateDidChange(_ state: UIGestureRecognizer.State) {
+        guard let scrollView else { return }
+        switch state {
+        case .began:
+            maxPull = 0
+            offsetObservation?.invalidate()
+            offsetObservation = scrollView.observe(\.contentOffset, options: [.new]) {
+                [weak self] scroll, _ in
+                MainActor.assumeIsolated { self?.samplePull(in: scroll) }
+            }
+            samplePull(in: scrollView)
+        case .ended, .cancelled:
+            samplePull(in: scrollView)
+            offsetObservation?.invalidate()
+            offsetObservation = nil
+            if PullDownToDismiss.shouldDismiss(pull: maxPull), !fired {
+                fired = true
+                action()
+            }
+            maxPull = 0
+        case .failed:
+            offsetObservation?.invalidate()
+            offsetObservation = nil
+            maxPull = 0
+        default:
+            break
+        }
+    }
+
+    private func samplePull(in scrollView: UIScrollView) {
+        let pull = -(scrollView.contentOffset.y + scrollView.adjustedContentInset.top)
+        guard pull > 0 else { return }
+        maxPull = max(maxPull, pull)
+    }
+
+    #if DEBUG
+    /// Simulates a pan transition for hosted gesture tests without synthetic touches.
+    func debugPanStateDidChange(_ state: UIGestureRecognizer.State) {
+        panStateDidChange(state)
+    }
+
+    /// Whether a content-offset observation is currently attached.
+    var debugObservesContentOffset: Bool { offsetObservation != nil }
+    /// The largest sampled pull in the active gesture.
+    var debugMaxPull: CGFloat { maxPull }
+    #endif
 }
 #endif

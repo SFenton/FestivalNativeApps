@@ -92,7 +92,12 @@ final class UKPlayerHistoryViewController: UKSongBoardViewController {
             active: PlayerScoreHistorySort.isCustomized(mode: sortMode, ascending: sortAscending),
             to: item
         )
-        return [UKPageTool(order: PageToolOrder.primary, item: item)]
+        return [UKPageTool(
+            order: PageToolOrder.primary,
+            item: item,
+            verticalBarPlacement: .bottomRail,
+            showsTitleInBottomRow: true
+        )]
     }
 
     // MARK: Sort

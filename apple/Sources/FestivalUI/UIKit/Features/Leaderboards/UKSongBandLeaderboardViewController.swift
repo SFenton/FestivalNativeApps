@@ -94,9 +94,18 @@ final class UKSongBandLeaderboardViewController: UKSongBoardViewController, UKPa
 
     override var ukPageTools: [UKPageTool] {
         let vertical = ukWindowLayout.sectionChrome.isVerticalBar
+        let duo = vertical || ukWindowLayout.pose != .standard
         let item = keepsBandSizeMenuAnchor ? bandSizeRailItem : makeBandSizeItem()
-        if vertical { item.tintColor = UKBoardMenus.bandTypeRailTint }
-        return [UKPageTool(order: PageToolOrder.primary, item: item)]
+        if duo {
+            item.title = bandType.label
+            item.tintColor = BrandUIColors.textPrimary
+        }
+        return [UKPageTool(
+            order: PageToolOrder.primary,
+            item: item,
+            verticalBarPlacement: .bottomRail,
+            showsTitleInBottomRow: true
+        )]
     }
     override var ukChromeRevealGate: UKChromeRevealGate? { chromeGate }
 
@@ -126,14 +135,10 @@ final class UKSongBandLeaderboardViewController: UKSongBoardViewController, UKPa
         bandType = size
         focusPending = false
         page = 1
-        if keepsBandSizeMenuAnchor {
-            // Keep the rail anchor alive while UIKit dismisses its single-selection menu.
-            bandSizeRailItem.accessibilityLabel = "Band size: \(size.label)"
-        } else {
-            bandSizeRailItem.menu = bandTypeMenu()
-            bandSizeRailItem.accessibilityLabel = "Band size: \(size.label)"
-            ukPageToolsDidChange()
-        }
+        bandSizeRailItem.title = size.label
+        bandSizeRailItem.menu = bandTypeMenu()
+        bandSizeRailItem.accessibilityLabel = "Band size: \(size.label)"
+        ukPageToolsDidChange()
         startLoad()
     }
 

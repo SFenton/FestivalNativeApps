@@ -21,17 +21,18 @@ extension ShopStatusTone {
 
 // MARK: - Breathing glyph
 
-/// The Item Shop action's 34 pt circle (``SongDetailShopGlyph``): a `bag` symbol on the
+/// The Item Shop action's breathing circle (``SongDetailShopGlyph``): a `bag` symbol on the
 /// resting fill, with the status colour breathing over it (opacity 0 to 0.8 and back over
 /// three seconds, rendered by Core Animation). Still, at the peak fill, under Reduce Motion
 /// (system or in-app), in an inactive scene and with `FST_DEBUG_STILL_BACKGROUND`.
 final class UKShopBreathingGlyphView: UIView {
+    private static let fixedDiameter: CGFloat = 34
     private let status = ShopPulseView()
     private let icon = UIImageView(image: UIImage(systemName: "bag"))
     private let tone: ShopStatusTone
     private let limitsSymbolSize: Bool
-    private var widthConstraint: NSLayoutConstraint!
-    private var heightConstraint: NSLayoutConstraint!
+    private var widthConstraint: NSLayoutConstraint?
+    private var heightConstraint: NSLayoutConstraint?
     private var symbolPointSizeOverride: CGFloat?
     private var observer: UKAccessibilityObserver?
     nonisolated(unsafe) private var sceneObservers: [NSObjectProtocol] = []
@@ -43,35 +44,45 @@ final class UKShopBreathingGlyphView: UIView {
     ///
     /// - Parameters:
     ///   - tone: The song's Shop status.
-    ///   - limitsSymbolSize: Match the floating row's Dynamic Type cap.
-    ///   - diameter: Circle diameter in points; production uses 34 pt.
+    ///   - limitsSymbolSize: Match the reusable page-tool row's Dynamic Type cap.
+    ///   - diameter: Circle diameter in points when not filling a host button; production uses 34 pt.
     ///   - symbolPointSizeOverride: Fixed symbol size for a showcase, or nil for production Dynamic Type.
+    ///   - fillsContainer: When true, stretches to fill its host button instead of pinning
+    ///     to a fixed diameter.
     init(
         tone: ShopStatusTone,
         limitsSymbolSize: Bool = false,
         diameter: CGFloat = 34,
-        symbolPointSizeOverride: CGFloat? = nil
+        symbolPointSizeOverride: CGFloat? = nil,
+        fillsContainer: Bool = false
     ) {
         self.tone = tone
         self.limitsSymbolSize = limitsSymbolSize
         self.symbolPointSizeOverride = symbolPointSizeOverride
-        super.init(frame: CGRect(x: 0, y: 0, width: diameter, height: diameter))
+        let initialDiameter = fillsContainer ? 0 : diameter
+        super.init(frame: CGRect(x: 0, y: 0, width: initialDiameter, height: initialDiameter))
         translatesAutoresizingMaskIntoConstraints = false
         isUserInteractionEnabled = false
         backgroundColor = ShopStatusTone.ukBase
-        layer.cornerRadius = diameter / 2
+        layer.cornerRadius = initialDiameter / 2
         layer.masksToBounds = true
         ukPin(status)
         icon.tintColor = BrandUIColors.textPrimary
         icon.contentMode = .center
         icon.translatesAutoresizingMaskIntoConstraints = false
         addSubview(icon)
-        widthConstraint = widthAnchor.constraint(equalToConstant: diameter)
-        heightConstraint = heightAnchor.constraint(equalToConstant: diameter)
-        NSLayoutConstraint.activate([
-            widthConstraint, heightConstraint,
-            icon.centerXAnchor.constraint(equalTo: centerXAnchor), icon.centerYAnchor.constraint(equalTo: centerYAnchor),
-        ])
+        var constraints = [
+            icon.centerXAnchor.constraint(equalTo: centerXAnchor),
+            icon.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ]
+        if !fillsContainer {
+            let width = widthAnchor.constraint(equalToConstant: diameter)
+            let height = heightAnchor.constraint(equalToConstant: diameter)
+            widthConstraint = width
+            heightConstraint = height
+            constraints.append(contentsOf: [width, height])
+        }
+        NSLayoutConstraint.activate(constraints)
         isAccessibilityElement = false
         updateSymbolSize()
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (glyph: UKShopBreathingGlyphView, _) in
@@ -103,13 +114,21 @@ final class UKShopBreathingGlyphView: UIView {
     ///   - diameter: New circle diameter in points.
     ///   - symbolPointSize: Fixed showcase symbol size, or nil to restore the production sizing rule.
     func setDiameter(_ diameter: CGFloat, symbolPointSize: CGFloat?) {
-        widthConstraint.constant = diameter
-        heightConstraint.constant = diameter
+        widthConstraint?.constant = diameter
+        heightConstraint?.constant = diameter
         layer.cornerRadius = diameter / 2
         symbolPointSizeOverride = symbolPointSize
         updateSymbolSize()
         invalidateIntrinsicContentSize()
         setNeedsLayout()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let radius = min(bounds.width, bounds.height) / 2
+        if abs(layer.cornerRadius - radius) > 0.01 {
+            layer.cornerRadius = radius
+        }
     }
 
     override func didMoveToWindow() {
@@ -146,12 +165,12 @@ final class UKShopBreathingGlyphView: UIView {
 /// an external link to the official Shop page with a spoken status.
 @MainActor
 enum UKSongDetailShopAction {
-    /// The Shop link and its optional live floating glyph.
+    /// The Shop link and its optional live page-tool row glyph.
     ///
     /// - Parameters:
     ///   - tone: Shop status tone, nil when highlighting is off.
-    ///   - chrome: The section chrome (a vertical bar needs a titled symbol item).
-    ///   - floating: The item is hosted in the floating row instead of the bar.
+    ///   - chrome: The section chrome; a vertical bar routes the tool to the bottom row.
+    ///   - floating: Whether the item is hosted in the floating page-tool row.
     ///   - openShop: Presents the current offer.
     /// - Returns: The page tool for the current chrome.
     static func tool(
@@ -161,26 +180,16 @@ enum UKSongDetailShopAction {
         let image = UIImage(systemName: "bag")
         let open = UIAction(title: "Item Shop", image: image) { _ in openShop() }
         open.accessibilityIdentifier = identifier
-        let style = SongDetailShopActionStyle.resolve(
-            floating: floating, vertical: chrome.isVerticalBar
-        )
         let item: UIBarButtonItem
         let floatingGlyph: UIView?
-        switch style {
-        case .breathing:
-            if let tone {
-                item = UIBarButtonItem(title: "Item Shop", image: image, primaryAction: open)
-                floatingGlyph = UKShopBreathingGlyphView(
-                    tone: tone, limitsSymbolSize: floating
-                )
-                item.accessibilityLabel = "Item Shop, \(tone.spokenStatus)"
-            } else {
-                item = UKSongDetailShopItemFactory.make(
-                    tone: nil, chrome: chrome, perform: openShop
-                )
-                floatingGlyph = nil
+        if chrome.isVerticalBar || floating {
+            item = UIBarButtonItem(title: "Item Shop", image: image, primaryAction: open)
+            item.accessibilityLabel = tone.map { "Item Shop, \($0.spokenStatus)" } ?? "Item Shop"
+            floatingGlyph = tone.map {
+                UKShopBreathingGlyphView(tone: $0, limitsSymbolSize: true, fillsContainer: true)
             }
-        case .titledBar, .railIcon:
+            item.tintColor = BrandUIColors.textPrimary
+        } else {
             item = UKSongDetailShopItemFactory.make(
                 tone: tone, chrome: chrome, perform: openShop
             )
@@ -189,11 +198,9 @@ enum UKSongDetailShopAction {
         item.menuRepresentation = open
         item.accessibilityTraits = .link
         item.accessibilityIdentifier = identifier
-        if floating {
-            item.tintColor = BrandUIColors.textPrimary
-        }
         return UKPageTool(
-            order: PageToolOrder.primary, item: item, floatingGlyph: floatingGlyph
+            order: PageToolOrder.primary, item: item, floatingGlyph: floatingGlyph,
+            verticalBarPlacement: .bottomRail, showsTitleInBottomRow: true
         )
     }
 }

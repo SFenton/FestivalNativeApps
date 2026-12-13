@@ -255,13 +255,23 @@ final class UKFullRankingsViewController: UIViewController, UKPageToolsProviding
             let item = UKBoardMenus.instrumentItem(
                 selected: instrument, choices: visibleInstruments, identifier: "fst.full-rankings.instrument-menu"
             ) { [weak self] chart in self?.select(instrument: chart) }
-            tools.append(UKPageTool(order: PageToolOrder.primary, item: item))
+            tools.append(UKPageTool(
+                order: PageToolOrder.primary,
+                item: item,
+                verticalBarPlacement: .bottomRail,
+                showsTitleInBottomRow: true
+            ))
         }
         if experimental {
             let item = UKBoardMenus.rankByItem(selection: selectedRankBy, experimental: experimental) { [weak self] metric in
                 self?.select(rankBy: metric)
             }
-            tools.append(UKPageTool(order: PageToolOrder.secondary, item: item))
+            tools.append(UKPageTool(
+                order: PageToolOrder.secondary,
+                item: item,
+                verticalBarPlacement: .bottomRail,
+                showsTitleInBottomRow: true
+            ))
         }
         return tools
     }

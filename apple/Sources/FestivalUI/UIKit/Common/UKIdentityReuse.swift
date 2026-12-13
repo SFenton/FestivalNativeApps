@@ -84,7 +84,7 @@ extension UKBindingKeyed {
 
 /// Traits that affect native UIKit text, colour, layout and image measurement.
 #if canImport(UIKit)
-struct UKRenderedTraitInputs: Equatable {
+struct UKRenderedTraitInputs: Hashable {
     let preferredContentSizeCategory: UIContentSizeCategory
     let legibilityWeight: UILegibilityWeight
     let accessibilityContrast: UIAccessibilityContrast

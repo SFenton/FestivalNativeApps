@@ -96,6 +96,7 @@ class UKSongBoardViewController: UIViewController, UKPageToolsProviding, UKBackg
         boardView.collectionView.accessibilityIdentifier = "\(idPrefix).rows"
         ukRegisterScrollReflow(boardView.collectionView, source: boardView)
         boardView.chrome.accessibilityIdentifier = "\(idPrefix).bottom-chrome"
+        setContentScrollView(boardView.collectionView, for: .top)
         pageTopScrollEdge = UKScrollEdge(scrollView: boardView.collectionView)
         ukInstallAccountItems()
         ukSetPageTitle(showsSongHeader ? song.title : boardTitle, mode: .inline)

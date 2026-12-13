@@ -425,7 +425,7 @@ struct SlabPhoneNavButtonAccessibilityTests {
         #expect(PageToolsRowPolicy.destination(
             floatsAboveTabBar: true, verticalBar: false, staysInBar: false,
             prefersBottomRail: false, slabPhone: true
-        ) == .bar)
+        ) == .floatingRow)
     }
 }
 #endif

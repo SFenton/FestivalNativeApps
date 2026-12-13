@@ -4,12 +4,12 @@ import UIKit
 
 // MARK: - Floating page tools
 
-/// The front page's tools as individual 44 pt Liquid Glass circles, trailing-aligned above
-/// the horizontal tab bar (iPhone, compact iPad windows, the iPhone Duo inner display in
-/// portrait; issues #92, #632, #633): the UIKit counterpart of ``FloatingPageToolsBar``.
+/// The front page's reusable page-tools row: trailing-aligned beneath standard-pose
+/// navigation chrome or above the active pane's bottom controls. It is the UIKit counterpart
+/// of ``FloatingPageToolsBar`` for slab iPhone, iPad and every iPhone Duo pose.
 ///
 /// List-local tools that opt into ``UKPageToolRailPlacement/bottomRail`` reuse this row
-/// beside a Duo vertical bar; other rail and iPad tools remain system navigation items.
+/// at its resolved edge; tools that stay in the bar remain system navigation items.
 /// The row hides while Search or an unhosted shell overlay covers the page, and fades its
 /// tools with ``FloatingPageToolsMotion``. UIKit modal sheets and the drawer instead cover
 /// an in-tab row natively, blocking interaction and VoiceOver without a redundant fade.
@@ -30,8 +30,10 @@ final class UKFloatingPageToolsView: UIView {
                 glyph.accessibilityElementsHidden = true
                 addSubview(glyph)
                 NSLayoutConstraint.activate([
-                    glyph.centerXAnchor.constraint(equalTo: centerXAnchor),
-                    glyph.centerYAnchor.constraint(equalTo: centerYAnchor),
+                    glyph.leadingAnchor.constraint(equalTo: leadingAnchor),
+                    glyph.trailingAnchor.constraint(equalTo: trailingAnchor),
+                    glyph.topAnchor.constraint(equalTo: topAnchor),
+                    glyph.bottomAnchor.constraint(equalTo: bottomAnchor),
                 ])
             }
         }
@@ -60,12 +62,21 @@ final class UKFloatingPageToolsView: UIView {
             let exactWidth = widthAnchor.constraint(equalToConstant: height)
             let minimumWidth = widthAnchor.constraint(greaterThanOrEqualToConstant: height)
             let sideHeight = heightAnchor.constraint(equalToConstant: height)
-            exactWidth.isActive = !titled
-            minimumWidth.isActive = titled
             sideHeight.isActive = true
             self.exactWidth = exactWidth
             self.minimumWidth = minimumWidth
             self.sideHeight = sideHeight
+            setTitleRendering(titled)
+        }
+
+        /// Switches between an exact glyph circle and a title-sized capsule in place.
+        func setTitleRendering(_ titled: Bool) {
+            exactWidth?.isActive = !titled
+            minimumWidth?.isActive = titled
+            setContentCompressionResistancePriority(
+                titled ? .required : .fittingSizeLevel, for: .horizontal
+            )
+            titleLabel?.numberOfLines = 1
         }
     }
 
@@ -78,9 +89,20 @@ final class UKFloatingPageToolsView: UIView {
     private var appearanceSurface = UKPageToolSurface.floating
     private var allowsTitles = false
     private var titlesRendered = false
-    private var shownScope: AnyObject?
-    private var covered = false
     private var titleWidths: [String: CGFloat] = [:]
+
+    /// The row width selected by the shell's active pane, or nil for the safe-area fallback.
+    var availableRowWidth: CGFloat? {
+        didSet {
+            let changed = switch (oldValue, availableRowWidth) {
+            case let (old?, new?): abs(new - old) > 0.5
+            case (.none, .none): false
+            default: true
+            }
+            guard changed else { return }
+            reapplyTitleRenderingIfNeeded()
+        }
+    }
 
     /// Creates the row.
     init() {
@@ -100,7 +122,10 @@ final class UKFloatingPageToolsView: UIView {
             stack.trailingAnchor.constraint(equalTo: trailingAnchor),
             stack.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor),
         ])
-        registerForTraitChanges([UITraitAccessibilityContrast.self]) {
+        registerForTraitChanges([
+            UITraitAccessibilityContrast.self,
+            UITraitPreferredContentSizeCategory.self,
+        ]) {
             (tools: UKFloatingPageToolsView, _) in tools.refreshAppearance()
         }
         appearanceObserver = UKAccessibilityObserver { [weak self] in
@@ -167,6 +192,7 @@ final class UKFloatingPageToolsView: UIView {
             self.allowsTitles = allowsTitles
             setNeedsLayout()
         }
+        reapplyTitleRenderingIfNeeded()
     }
 
     /// Shows the front page's tools.
@@ -177,8 +203,6 @@ final class UKFloatingPageToolsView: UIView {
     ///   - covered: Search or an unhosted shell overlay covers the row.
     func update(tools: [UKPageTool], scope: AnyObject?, covered: Bool) {
         shownTools = tools
-        shownScope = scope
-        self.covered = covered
         let reduce = UIAccessibility.isReduceMotionEnabled || UKSettings.bool("fst.accessibility.reduceMotion", default: false)
         let revealed = scope.map { revealedScopes.contains(ObjectIdentifier($0)) } ?? true
         let motion = FloatingPageToolsMotion.resolve(reduceMotion: reduce, revealed: revealed)
@@ -186,7 +210,7 @@ final class UKFloatingPageToolsView: UIView {
         // Pages build fresh bar items each time they are asked, so a tool is matched by its
         // identifier and kind, not its object: an equal row updates in place, which keeps an open
         // menu open (rebuilding the buttons closed it, the Full Rankings instrument switch).
-        let ids = tools.map { Self.key(for: $0, titled: titled($0)) }
+        let ids = tools.map(Self.key(for:))
         if ids != shownIDs {
             shownIDs = ids
             let old = stack.arrangedSubviews
@@ -250,9 +274,9 @@ final class UKFloatingPageToolsView: UIView {
 
     /// A tool's identity across rebuilt bar items: its identifier and whether it opens a
     /// sheet or a menu. (A sheet reads its choices when it opens, so a kept button stays current.)
-    private static func key(for tool: UKPageTool, titled: Bool) -> String {
+    private static func key(for tool: UKPageTool) -> String {
         let id = tool.item.accessibilityIdentifier ?? "\(ObjectIdentifier(tool.item).hashValue)"
-        return "\(id)#\(tool.sheet != nil)#\(tool.item.menu != nil)#\(titled)"
+        return "\(id)#\(tool.sheet != nil)#\(tool.item.menu != nil)"
     }
 
     /// Carry a rebuilt item's look, spoken name and value, and menu onto its existing button.
@@ -268,19 +292,27 @@ final class UKFloatingPageToolsView: UIView {
         let active = UKPageToolAppearance.isActive(item)
         button.configuration = UKPageToolAppearance.configuration(
             active: active, surface: surface, title: titled ? tool.item.title : nil,
-            image: tool.floatingGlyph == nil ? item.image : nil,
-            symbolConfiguration: button.configuration?.preferredSymbolConfigurationForImage,
-            traits: button.traitCollection
+            image: titled || tool.floatingGlyph == nil ? item.image : nil,
+            symbolConfiguration: Self.symbolConfiguration(for: button.traitCollection),
+            traits: button.traitCollection,
+            prominent: UKPageToolAppearance.isProminent(item),
+            enabled: item.isEnabled
         )
         button.item = item
-        button.glyph = tool.floatingGlyph
+        button.isEnabled = item.isEnabled
+        button.glyph = titled ? nil : tool.floatingGlyph
+        button.setTitleRendering(titled)
         button.accessibilityLabel = item.accessibilityLabel ?? item.title
         button.accessibilityValue = item.accessibilityValue
         button.accessibilityHint = item.accessibilityHint
-        button.accessibilityTraits = item.accessibilityTraits.contains(.link) ? .link : .button
+        var traits = item.accessibilityTraits
+        if !traits.contains(.link) { traits.insert(.button) }
+        button.accessibilityTraits = traits
         UKPageToolAppearance.applyState(active: active, to: button)
         button.largeContentTitle = item.accessibilityLabel ?? item.title
         button.largeContentImage = item.image
+        button.invalidateIntrinsicContentSize()
+        button.superview?.setNeedsLayout()
         guard let menu = item.menu, let current = button.menu else { return }
         if signature(of: current) != signature(of: menu) { button.menu = menu }
         button.preferredMenuElementOrder = item.preferredMenuElementOrder
@@ -316,13 +348,16 @@ final class UKFloatingPageToolsView: UIView {
     ) -> UIButton {
         let item = tool.item
         var configuration = UKPageToolAppearance.configuration(
-            active: UKPageToolAppearance.isActive(item), surface: surface,
+            active: UKPageToolAppearance.isActive(item),
+            surface: surface,
             title: titled ? item.title : nil,
-            image: tool.floatingGlyph == nil ? item.image : nil,
-            symbolConfiguration: nil,
-            traits: UITraitCollection()
+            image: titled || tool.floatingGlyph == nil ? item.image : nil,
+            symbolConfiguration: Self.symbolConfiguration(for: UITraitCollection()),
+            traits: UITraitCollection(),
+            prominent: UKPageToolAppearance.isProminent(item),
+            enabled: item.isEnabled
         )
-        configuration.contentInsets = .zero
+        configuration.titleLineBreakMode = .byTruncatingTail
         let button = ToolButton(configuration: configuration)
         button.accessibilityIdentifier = item.accessibilityIdentifier
         button.showsLargeContentViewer = true
@@ -337,7 +372,7 @@ final class UKFloatingPageToolsView: UIView {
         } else if let menu = item.menu {
             button.menu = menu
             button.showsMenuAsPrimaryAction = true
-            // A menu opened from the bottom bar otherwise lists its rows bottom-up.
+            // Preserve the item's native or fixed ordering at either row edge.
             button.preferredMenuElementOrder = item.preferredMenuElementOrder
         } else {
             button.addAction(UIAction { [weak button] _ in
@@ -355,6 +390,7 @@ final class UKFloatingPageToolsView: UIView {
     }
 
     private func refreshAppearance() {
+        reapplyTitleRenderingIfNeeded()
         for (view, tool) in zip(stack.arrangedSubviews, shownTools) {
             guard let button = view as? ToolButton else { continue }
             Self.refresh(
@@ -368,9 +404,7 @@ final class UKFloatingPageToolsView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        let desired = shouldRenderTitles(for: shownTools)
-        guard desired != titlesRendered, !shownTools.isEmpty else { return }
-        update(tools: shownTools, scope: shownScope, covered: covered)
+        reapplyTitleRenderingIfNeeded()
     }
 
     private func titled(_ tool: UKPageTool) -> Bool {
@@ -378,28 +412,26 @@ final class UKFloatingPageToolsView: UIView {
     }
 
     private func shouldRenderTitles(for tools: [UKPageTool]) -> Bool {
-        guard allowsTitles,
-              !traitCollection.preferredContentSizeCategory.isAccessibilityCategory,
-              tools.contains(where: \.showsTitleInBottomRow),
-              availableTitleWidth > 0 else {
-            return false
-        }
-        let measured = tools.reduce(CGFloat.zero) { total, tool in
-            let width: CGFloat
-            if tool.showsTitleInBottomRow {
-                width = titledWidth(for: tool)
-            } else {
-                width = controlHeight
+        BottomRowTitleFit.shouldRenderTitles(
+            allowsTitles: allowsTitles,
+            isAccessibilityCategory: traitCollection.preferredContentSizeCategory.isAccessibilityCategory,
+            availableWidth: availableTitleWidth,
+            controlHeight: controlHeight,
+            spacing: stack.spacing,
+            items: tools.map {
+                (
+                    wantsTitle: $0.showsTitleInBottomRow,
+                    titledWidth: $0.showsTitleInBottomRow ? titledWidth(for: $0) : controlHeight
+                )
             }
-            return total + width
-        } + CGFloat(max(0, tools.count - 1)) * stack.spacing
-        return measured <= availableTitleWidth + 0.5
+        )
     }
 
     private var availableTitleWidth: CGFloat {
-        guard let superview else { return bounds.width }
+        if let availableRowWidth { return max(0, availableRowWidth) }
+        guard let superview else { return max(0, bounds.width) }
         return max(
-            bounds.width,
+            0,
             superview.safeAreaLayoutGuide.layoutFrame.width
                 - 2 * FloatingPageToolsFit.margin
         )
@@ -407,24 +439,54 @@ final class UKFloatingPageToolsView: UIView {
 
     private func titledWidth(for tool: UKPageTool) -> CGFloat {
         let category = traitCollection.preferredContentSizeCategory.rawValue
-        let key = "\(tool.item.title ?? "")|\(controlHeight)|\(category)"
+        let surface = appearanceSurface == .floating ? "floating" : "bottomRow"
+        let hasImage = tool.item.image != nil
+        let key = "\(tool.item.title ?? "")|\(controlHeight)|\(category)|\(surface)|\(hasImage)"
         if let cached = titleWidths[key] { return cached }
+        let prominent = UKPageToolAppearance.isProminent(tool.item)
         let button = UIButton(
             configuration: UKPageToolAppearance.configuration(
                 active: UKPageToolAppearance.isActive(tool.item),
                 surface: appearanceSurface,
                 title: tool.item.title,
                 image: tool.item.image,
-                symbolConfiguration: nil,
-                traits: traitCollection
+                symbolConfiguration: Self.symbolConfiguration(for: traitCollection),
+                traits: traitCollection,
+                prominent: prominent,
+                enabled: tool.item.isEnabled
             )
         )
+        button.setContentCompressionResistancePriority(.required, for: .horizontal)
+        button.titleLabel?.numberOfLines = 1
         let width = max(
             controlHeight,
             button.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize).width
         )
         titleWidths[key] = width
         return width
+    }
+
+    private static func symbolConfiguration(
+        for traits: UITraitCollection
+    ) -> UIImage.SymbolConfiguration {
+        UIImage.SymbolConfiguration(pointSize: symbolPointSize(for: traits))
+    }
+
+    private func reapplyTitleRenderingIfNeeded() {
+        let desired = shouldRenderTitles(for: shownTools)
+        guard desired != titlesRendered, !shownTools.isEmpty else { return }
+        titlesRendered = desired
+        for (view, tool) in zip(stack.arrangedSubviews, shownTools) {
+            guard let button = view as? ToolButton else { continue }
+            Self.refresh(
+                button,
+                from: tool,
+                surface: appearanceSurface,
+                titled: titled(tool)
+            )
+        }
+        stack.setNeedsLayout()
+        setNeedsLayout()
     }
 }
 #endif

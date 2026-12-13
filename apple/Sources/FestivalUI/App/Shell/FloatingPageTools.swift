@@ -436,9 +436,53 @@ enum FloatingPageToolsFit {
     }
 }
 
+/// The pure width policy for the Duo bottom row's title-or-glyph presentation.
+enum BottomRowTitleFit {
+    /// Whether every opted-in tool can retain its title in the row.
+    ///
+    /// - Parameters:
+    ///   - allowsTitles: The chrome permits titled capsules in this pose.
+    ///   - isAccessibilityCategory: Dynamic Type is at an accessibility size.
+    ///   - availableWidth: The row's usable width.
+    ///   - controlHeight: The minimum icon-only width and button height.
+    ///   - spacing: The gap between adjacent tools.
+    ///   - items: Each tool's title opt-in and measured titled width.
+    /// - Returns: True when at least one title is requested and the complete row fits.
+    nonisolated static func shouldRenderTitles(
+        allowsTitles: Bool,
+        isAccessibilityCategory: Bool,
+        availableWidth: CGFloat,
+        controlHeight: CGFloat,
+        spacing: CGFloat,
+        items: [(wantsTitle: Bool, titledWidth: CGFloat)]
+    ) -> Bool {
+        guard allowsTitles,
+              !isAccessibilityCategory,
+              availableWidth > 0,
+              !items.isEmpty,
+              items.contains(where: \.wantsTitle) else {
+            return false
+        }
+        let itemWidth = items.reduce(CGFloat.zero) { total, item in
+            total + (item.wantsTitle ? max(controlHeight, item.titledWidth) : controlHeight)
+        }
+        let totalWidth = itemWidth
+            + CGFloat(max(0, items.count - 1)) * spacing
+        return totalWidth <= availableWidth + 0.5
+    }
+}
+
 // MARK: - Placement policy
 
 // MARK: - Slab iPhone
+
+/// Which edge hosts the reusable page-tools row.
+enum PageToolsRowEdge: Equatable, Sendable {
+    /// Pinned directly beneath the navigation bar (bottom tab-bar devices: slab iPhone, compact iPad).
+    case top
+    /// Pinned at the bottom of the active pane (regular iPad flyout, all iPhone Duo poses).
+    case bottom
+}
 
 /// The page-tool chrome policy for an ordinary, single-screen iPhone.
 enum SlabPhoneChrome {
@@ -465,16 +509,32 @@ enum PageToolsRowPolicy {
         case floatingRow
     }
 
+    /// Resolves whether the unified page-tools row sits at the top or bottom edge.
+    ///
+    /// - Parameters:
+    ///   - pose: The window's physical/device layout pose.
+    ///   - hasBottomTabBar: The window presents a horizontal bottom tab bar.
+    /// - Returns: The reusable row's active viewport edge.
+    nonisolated static func rowEdge(
+        pose: DeviceLayout.Pose,
+        hasBottomTabBar: Bool
+    ) -> PageToolsRowEdge {
+        guard pose == .standard else { return .bottom }
+        return hasBottomTabBar ? .top : .bottom
+    }
+
     /// Resolves one tool's destination from window and page policy.
     nonisolated static func destination(
         floatsAboveTabBar: Bool,
         verticalBar: Bool,
         staysInBar: Bool,
         prefersBottomRail: Bool,
-        slabPhone: Bool = false
+        slabPhone: Bool = false,
+        flyout: Bool = false
     ) -> Destination {
         if staysInBar { return .bar }
-        if floatsAboveTabBar { return slabPhone ? .bar : .floatingRow }
+        if floatsAboveTabBar { return .floatingRow }
+        if flyout { return prefersBottomRail ? .floatingRow : .bar }
         return verticalBar && prefersBottomRail ? .floatingRow : .bar
     }
 }

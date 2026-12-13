@@ -226,6 +226,7 @@ final class UKBoardView: UIView, UICollectionViewDelegate, UKScrollReflowSource 
     private var lastChromeHeight: CGFloat = -1
     private var lastViewportSize: CGSize = .zero
     private var windowLayout: DeviceLayout = .standardPhone
+    private var hasVerticalBottomTools = false
     private var layoutObservation: UKObservation?
     private var restoringHeadOffset = false
     private var gatePageBottom: NSLayoutConstraint!
@@ -368,9 +369,11 @@ final class UKBoardView: UIView, UICollectionViewDelegate, UKScrollReflowSource 
         configureDataSource()
         layoutObservation = UKObservation { [weak self] in
             let latest = shell?.layout ?? .standardPhone
+            let latestHasVerticalBottomTools = shell?.hasVerticalBottomTools ?? false
             guard let self else { return }
             let hingeChanged = windowLayout.splitHinge != latest.splitHinge
             windowLayout = latest
+            hasVerticalBottomTools = latestHasVerticalBottomTools
             updateRowAnchor()
             if columns > 1 && hingeChanged {
                 collectionView.refitHorizontalColumns(animated: true)
@@ -651,7 +654,7 @@ final class UKBoardView: UIView, UICollectionViewDelegate, UKScrollReflowSource 
 
     private func updateRowAnchor() {
         guard window != nil else { return }
-        let changed = alignsToSearchRow
+        let changed = alignsToSearchRow && !hasVerticalBottomTools
             ? rowAnchor.update(
                 in: self,
                 chrome: windowLayout.sectionChrome,

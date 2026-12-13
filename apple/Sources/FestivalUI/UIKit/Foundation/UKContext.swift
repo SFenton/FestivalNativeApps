@@ -76,6 +76,10 @@ final class UKShellState {
     var selectedSection: FestivalSection?
     /// The Search tab (or the iPad flyout's Search row) is showing. Shell lane.
     var searchActive = false
+    /// The viewport edge that hosts the window's reusable page-tools row.
+    var pageToolsRowEdge: PageToolsRowEdge = .bottom
+    /// The selected page has tools in the Duo vertical-bar bottom row.
+    var hasVerticalBottomTools = false
     /// The drawer or flyout is open. Shell lane.
     var drawerPresented = false
     /// The selection in the on-screen section's trailing pane, or nil outside a split.

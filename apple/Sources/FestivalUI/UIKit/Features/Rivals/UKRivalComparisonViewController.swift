@@ -51,9 +51,12 @@ class UKRivalComparisonViewController: UKRivalsPageViewController, UKPageMenuPro
     var displayName: String? { detail?.rival.displayName ?? routeName }
 
     override var pageTools: [UKPageTool] {
-        [Self.tool(title: "View Profile", symbol: "person.crop.circle", identifier: profileIdentifier) { [weak self] in
+        var tool = Self.tool(title: "View Profile", symbol: "person.crop.circle", identifier: profileIdentifier) { [weak self] in
             self?.viewProfile()
-        }]
+        }
+        tool.verticalBarPlacement = .bottomRail
+        tool.showsTitleInBottomRow = true
+        return [tool]
     }
 
     func populatePageMenu(_ state: inout PageToolMenuState) {

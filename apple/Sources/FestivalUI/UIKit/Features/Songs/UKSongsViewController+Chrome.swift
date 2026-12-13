@@ -96,10 +96,11 @@ extension UKSongsViewController: UISearchResultsUpdating, UISearchBarDelegate {
         updateStatusHinge(layout.splitHinge)
         layoutNavigationNotice(in: layout)
         let placement = SongsFilterFieldPlacement.resolve(pose: layout.pose)
-        let slabTopRow = placement == .system && (context.shell?.isSlabPhone ?? false)
-        if placement == lastPlacement {
-            topFilterRow?.isHidden = !slabTopRow
-            if placement == .system, !slabTopRow {
+        let usesTopFilterRow = placement == .system && context.shell?.pageToolsRowEdge == .top
+        let topRowMatches = (topFilterRow?.isHidden == false) == usesTopFilterRow
+        if placement == lastPlacement, topRowMatches {
+            topFilterRow?.isHidden = !usesTopFilterRow
+            if placement == .system, !usesTopFilterRow {
                 navigationItem.searchController = chromeGate.isRevealed ? searchController : nil
             }
             let column = ukContentColumn
@@ -131,9 +132,14 @@ extension UKSongsViewController: UISearchResultsUpdating, UISearchBarDelegate {
                 let actions = UKSongsFilterActions()
                 actions.onSort = { [weak self] in self?.presentSort() }
                 actions.onFilter = { [weak self] in self?.presentFilter() }
+                actions.onQuickLinks = { [weak self] in self?.presentBottomQuickLinks() }
                 let column = ukContentColumn
+                let pipeline = makePipeline()
+                let hasQuickLinks = quickLinks?.tool != nil
+                let buttonCount = (pipeline.canPresentFilter ? 2 : 1)
+                    + (hasQuickLinks ? 1 : 0)
                 let minimumActionWidth = UKSongsFilterActions.minimumBookWidth(
-                    controlHeight: field.controlHeight
+                    controlHeight: field.controlHeight, buttonCount: buttonCount
                 )
                 field.contentColumn = column
                 field.bookActionMinimumWidth = minimumActionWidth
@@ -161,9 +167,14 @@ extension UKSongsViewController: UISearchResultsUpdating, UISearchBarDelegate {
                 field.onBookActionWidthChange = updateActions
                 field.onControlHeightChange = { [weak self, weak field] height in
                     guard let self, let field else { return }
+                    let pipeline = self.makePipeline()
+                    let buttonCount = (pipeline.canPresentFilter ? 2 : 1)
+                        + (self.quickLinks?.tool != nil ? 1 : 0)
                     self.bottomFilterActions?.setControlHeight(height)
-                    field.bookActionMinimumWidth = UKSongsFilterActions.minimumBookWidth(controlHeight: height)
-                    self.updateTools(pipeline: self.makePipeline())
+                    field.bookActionMinimumWidth = UKSongsFilterActions.minimumBookWidth(
+                        controlHeight: height, buttonCount: buttonCount
+                    )
+                    self.updateTools(pipeline: pipeline)
                 }
                 updateTools(pipeline: makePipeline())
             }
@@ -178,12 +189,13 @@ extension UKSongsViewController: UISearchResultsUpdating, UISearchBarDelegate {
             bottomField?.isHidden = true
             bottomFilterActions?.isHidden = true
             bottomEdge = nil
-            if slabTopRow {
+            if usesTopFilterRow {
                 navigationItem.searchController = nil
                 if topFilterRow == nil {
                     let actions = UKSongsFilterActions()
                     actions.onSort = { [weak self] in self?.presentSort() }
                     actions.onFilter = { [weak self] in self?.presentFilter() }
+                    actions.onQuickLinks = { [weak self] in self?.presentBottomQuickLinks() }
                     let row = UKSongsTopFilterRow(
                         searchBar: topSearchBar, actions: actions
                     )
@@ -735,7 +747,7 @@ extension UKSongsViewController {
             quickLinksKey = key
             quickLinks?.willDisappear()
             let binding = UKQuickLinks(controller: quickLinksController, title: title, sections: sections, activationOffset: 0)
-            binding.onToolChange = { [weak self] in self?.ukPageToolsDidChange() }
+            binding.onToolChange = { [weak self] in self?.quickLinksToolDidChange() }
             binding.attach(
                 to: collectionView,
                 rect: { [weak self] id in self?.navigationHeaderFrame(forQuickLink: id) },
@@ -743,7 +755,9 @@ extension UKSongsViewController {
             )
             quickLinks = binding
             if isVisible { binding.didAppear() }
-            ukPageToolsDidChange()
+            quickLinksToolDidChange()
+        } else if lastPlacement == .bottom || topFilterRow?.isHidden == false {
+            updateTools(pipeline: pipeline)
         }
         indexView.isHidden = !showsIndex
         layoutIndex()
@@ -905,14 +919,12 @@ extension UKSongsViewController {
     }
 
     private var canLabelFilterActions: Bool {
-        guard !traitCollection.preferredContentSizeCategory.isAccessibilityCategory else { return false }
-        let layout = ukWindowLayout
-        return layout.orientation == .landscape
-            && (layout.pose == .unfolded || layout.pose == .partiallyFolded)
+        !traitCollection.preferredContentSizeCategory.isAccessibilityCategory
     }
 
     func pageTools() -> [UKPageTool] {
-        (lastPlacement == .bottom ? [] : tools) + [quickLinks?.tool].compactMap { $0 }
+        guard lastPlacement != .bottom, topFilterRow?.isHidden != false else { return [] }
+        return tools + [quickLinks?.tool].compactMap { $0 }
     }
 
     func updateTools(pipeline: SongsPipeline) {
@@ -923,6 +935,12 @@ extension UKSongsViewController {
         let labels = canLabelFilterActions
         if lastPlacement == .bottom {
             if let bottomFilterActions, let bottomField {
+                let quickLinksTool = quickLinks?.tool
+                let hasQuickLinks = quickLinksTool != nil
+                let buttonCount = (canFilter ? 2 : 1) + (hasQuickLinks ? 1 : 0)
+                bottomField.bookActionMinimumWidth = UKSongsFilterActions.minimumBookWidth(
+                    controlHeight: bottomField.controlHeight, buttonCount: buttonCount
+                )
                 let column = ukContentColumn
                 bottomField.contentColumn = column
                 bottomFilterActions.install(
@@ -935,6 +953,7 @@ extension UKSongsViewController {
                     bottomFilterActions, preferLabels: labels,
                     canFilter: canFilter, sortValue: sortValue, filterValue: pipeline.filterAccessibilityValue,
                     sortActive: sortCustomized, filterActive: filterActive,
+                    hasQuickLinks: hasQuickLinks, quickLinksTool: quickLinksTool,
                     bookWidth: bottomField.bookActionWidth, companionField: bottomField
                 )
             }
@@ -952,7 +971,10 @@ extension UKSongsViewController {
                 sortValue: sortValue,
                 filterValue: pipeline.filterAccessibilityValue,
                 sortActive: sortCustomized,
-                filterActive: filterActive
+                filterActive: filterActive,
+                hasQuickLinks: quickLinks?.tool != nil,
+                quickLinksValue: quickLinks?.controller.activeSection?.title ?? "",
+                quickLinksMenu: quickLinks?.tool?.sheet == nil ? quickLinks?.tool?.item.menu : nil
             )
             if !tools.isEmpty {
                 tools = []
@@ -995,7 +1017,12 @@ extension UKSongsViewController {
                 item.accessibilityValue = sortValue
                 item.accessibilityIdentifier = "fst.songs.sort"
                 UKPageToolAppearance.apply(active: sortCustomized, to: item)
-                built.append(UKPageTool(order: PageToolOrder.primary, item: item))
+                built.append(UKPageTool(
+                    order: PageToolOrder.primary,
+                    item: item,
+                    verticalBarPlacement: .bottomRail,
+                    showsTitleInBottomRow: true
+                ))
             } else {
                 let item = UIBarButtonItem(
                     title: "Sort and Filter", image: UIImage(systemName: PageToolSymbols.sortAndFilter),
@@ -1005,7 +1032,12 @@ extension UKSongsViewController {
                 UKPageToolAppearance.apply(active: highlighted, to: item)
                 item.accessibilityLabel = "Sort and Filter"
                 item.accessibilityIdentifier = "fst.songs.tools"
-                built.append(UKPageTool(order: PageToolOrder.primary, item: item))
+                built.append(UKPageTool(
+                    order: PageToolOrder.primary,
+                    item: item,
+                    verticalBarPlacement: .bottomRail,
+                    showsTitleInBottomRow: true
+                ))
             }
         } else {
             let sort = UIBarButtonItem(
@@ -1016,7 +1048,12 @@ extension UKSongsViewController {
                 + (pipeline.sortPausedMessage == nil ? "" : ", paused; showing Title order")
             sort.accessibilityIdentifier = "fst.songs.sort"
             UKPageToolAppearance.apply(active: sortCustomized, to: sort)
-            built.append(UKPageTool(order: PageToolOrder.primary, item: sort))
+            built.append(UKPageTool(
+                order: PageToolOrder.primary,
+                item: sort,
+                verticalBarPlacement: .bottomRail,
+                showsTitleInBottomRow: true
+            ))
             if canFilter {
                 let filter = UIBarButtonItem(
                     title: "Filter", image: UIImage(systemName: PageToolSymbols.filter),
@@ -1026,7 +1063,12 @@ extension UKSongsViewController {
                 filter.accessibilityValue = pipeline.filterAccessibilityValue
                 filter.accessibilityIdentifier = "fst.songs.filter"
                 UKPageToolAppearance.apply(active: filterActive, to: filter)
-                built.append(UKPageTool(order: PageToolOrder.secondary, item: filter))
+                built.append(UKPageTool(
+                    order: PageToolOrder.secondary,
+                    item: filter,
+                    verticalBarPlacement: .bottomRail,
+                    showsTitleInBottomRow: true
+                ))
             }
         }
         tools = built
@@ -1036,12 +1078,15 @@ extension UKSongsViewController {
     private func updateFilterActions(
         _ actions: UKSongsFilterActions, preferLabels: Bool,
         canFilter: Bool, sortValue: String, filterValue: String,
-        sortActive: Bool, filterActive: Bool, bookWidth: CGFloat? = nil,
+        sortActive: Bool, filterActive: Bool,
+        hasQuickLinks: Bool = false, quickLinksTool: UKPageTool? = nil, bookWidth: CGFloat? = nil,
         companionField: UKBottomSearchField
     ) {
         var showLabels = false
         if preferLabels {
-            let width = actions.labelledWidth(canFilter: canFilter)
+            let width = actions.labelledWidth(
+                canFilter: canFilter, hasQuickLinks: hasQuickLinks
+            )
             if let bookWidth {
                 showLabels = width <= bookWidth
             } else {
@@ -1050,9 +1095,24 @@ extension UKSongsViewController {
             }
         }
         actions.update(showLabels: showLabels, canFilter: canFilter, sortValue: sortValue,
-                       filterValue: filterValue, sortActive: sortActive, filterActive: filterActive)
+                       filterValue: filterValue, sortActive: sortActive, filterActive: filterActive,
+                       hasQuickLinks: hasQuickLinks,
+                       quickLinksValue: quickLinks?.controller.activeSection?.title ?? "",
+                       quickLinksMenu: quickLinksTool?.sheet == nil ? quickLinksTool?.item.menu : nil)
         companionField.trailingActionWidth = actions.intrinsicContentSize.width
         actions.refreshPresentation()
+    }
+
+    private func quickLinksToolDidChange() {
+        if lastPlacement == .bottom || topFilterRow?.isHidden == false {
+            updateTools(pipeline: makePipeline())
+        }
+        ukPageToolsDidChange()
+    }
+
+    private func presentBottomQuickLinks() {
+        guard let sheet = quickLinks?.tool?.sheet else { return }
+        UKPageToolMenuViewController.present(sheet, from: ukShell ?? self)
     }
 
     // MARK: Debug

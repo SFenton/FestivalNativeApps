@@ -28,6 +28,41 @@ enum UKPageToolAppearance {
         return (metrics, metrics.sharesSearchRow ? .bottomRow : .floating)
     }
 
+    /// Resolves the edge-aware metrics and surface for the unified reusable row.
+    ///
+    /// - Parameters:
+    ///   - chrome: The window's section chrome.
+    ///   - edge: The active page-tools row edge.
+    ///   - pose: The window's device pose.
+    /// - Returns: The row metrics and inactive material for that placement.
+    static func rowStyle(
+        for chrome: DeviceLayout.SectionChrome,
+        edge: PageToolsRowEdge,
+        pose: DeviceLayout.Pose
+    ) -> (metrics: PageToolMetrics.Row, surface: UKPageToolSurface) {
+        if chrome.isVerticalBar {
+            return (PageToolMetrics.row(for: chrome), .bottomRow)
+        }
+        if edge == .top || (edge == .bottom && pose == .standard) {
+            return (
+                PageToolMetrics.Row(
+                    controlHeight: 44,
+                    spacing: 8,
+                    sharesSearchRow: false
+                ),
+                .bottomRow
+            )
+        }
+        return (
+            PageToolMetrics.Row(
+                controlHeight: 44,
+                spacing: 10,
+                sharesSearchRow: false
+            ),
+            .floating
+        )
+    }
+
     /// Applies a stateful page tool's bar-item presentation.
     ///
     /// - Parameters:
@@ -54,6 +89,15 @@ enum UKPageToolAppearance {
     /// - Returns: True when the item is selected in the accessibility tree.
     static func isActive(_ item: UIBarButtonItem) -> Bool {
         item.accessibilityTraits.contains(.selected)
+    }
+
+    /// Whether a bar item is a non-selected primary action.
+    ///
+    /// - Parameter item: The item styled for the native bar.
+    /// - Returns: True for an iOS 26+ prominent bar item.
+    static func isProminent(_ item: UIBarButtonItem) -> Bool {
+        guard #available(iOS 26.0, *) else { return false }
+        return item.style == .prominent
     }
 
     /// The system search field's Body-font symbol metric, shared with its companions.
@@ -89,6 +133,7 @@ enum UKPageToolAppearance {
     ///   - image: The tool's glyph.
     ///   - symbolConfiguration: The glyph's preferred symbol metrics.
     ///   - traits: The button's current accessibility and material traits.
+    ///   - prominent: Whether this is a non-selected primary action.
     ///   - enabled: Whether the control is currently available.
     /// - Returns: The correctly materialized button configuration.
     static func configuration(
@@ -98,11 +143,13 @@ enum UKPageToolAppearance {
         image: UIImage?,
         symbolConfiguration: UIImage.SymbolConfiguration?,
         traits: UITraitCollection,
+        prominent: Bool = false,
         enabled: Bool = true
     ) -> UIButton.Configuration {
+        let accented = active || prominent
         var configuration: UIButton.Configuration
         if #available(iOS 26.0, *), UKAccessibility.glassSurface(traits) == .glass {
-            switch (surface, active) {
+            switch (surface, accented) {
             case (.bottomRow, false): configuration = .clearGlass()
             case (.floating, false): configuration = .glass()
             case (_, true):
@@ -111,7 +158,7 @@ enum UKPageToolAppearance {
             }
         } else {
             configuration = .filled()
-            configuration.baseBackgroundColor = active
+            configuration.baseBackgroundColor = accented
                 ? UKAccentText.prominentFill : BrandUIColors.cardBackground
             configuration.background.strokeColor = BrandUIColors.borderSubtle
             configuration.background.strokeWidth = 1
@@ -123,6 +170,7 @@ enum UKPageToolAppearance {
         configuration.image = image
         configuration.preferredSymbolConfigurationForImage = symbolConfiguration
         configuration.title = title
+        configuration.titleLineBreakMode = .byTruncatingTail
         configuration.imagePadding = title == nil ? 0 : 6
         let inset: CGFloat = title == nil ? 0 : 8
         configuration.contentInsets = NSDirectionalEdgeInsets(

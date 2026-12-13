@@ -153,13 +153,16 @@ struct UKBottomSearchFieldAccessibilityTests {
             #expect(songs.showsIndex == (mode == .title))
             #expect(songs.ukContentColumn == column)
             #expect(field.contentColumn == column)
-            #expect(abs(field.frame.width - loadingWidth) <= 0.5)
+            // Quick Links may become available when catalogue sections are built.
+            #expect(field.frame.width >= 44)
             #expect(abs(actions.frame.maxX - loadingEdge) <= 0.5)
             #expect(field.field.accessibilityLabel == "Filter Songs")
             #expect(field.field.accessibilityTraits.contains(.searchField))
             #expect(field.bounds.height >= 44)
             let controls = actions.orderedAccessibilityElements
-            #expect(controls.map(\.accessibilityIdentifier) == ["fst.songs.sort", "fst.songs.filter"])
+            var expected = ["fst.songs.sort", "fst.songs.filter"]
+            if songs.quickLinks?.tool != nil { expected.append("fst.quick-links.open") }
+            #expect(controls.compactMap(\.accessibilityIdentifier) == expected)
             for control in controls {
                 #expect(control.accessibilityTraits.contains(.button))
                 #expect(control.accessibilityLabel?.isEmpty == false)

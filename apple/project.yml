@@ -152,6 +152,7 @@ targets:
       - path: Tests/FestivalUITests/PercentilePillShapeTests.swift
       - path: Tests/FestivalUITests/RivalSongRowTests.swift
       - path: Tests/FestivalUITests/UIKitSettingsLayoutTests.swift
+      - path: Tests/FestivalUITests/UKWhatsNewCollectionTests.swift
       - path: Tests/FestivalUITests/UKScrollOverflowTests.swift
       - path: Tests/FestivalUITests/UKScrollSurfacesTests.swift
       - path: Tests/FestivalUITests/ModalListShellTests.swift
