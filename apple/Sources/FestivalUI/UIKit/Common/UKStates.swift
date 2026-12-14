@@ -200,10 +200,11 @@ final class UKStateSubtitleLabel: UILabel {
 final class UKLoadingView: UIView {
     /// Spinner size (SwiftUI control size).
     enum Size {
-        case small, medium, large
+        case micro, small, medium, large
 
         var metrics: FestivalArcMetrics.Size {
             switch self {
+            case .micro: FestivalArcMetrics.inlineSubtitle
             case .small: FestivalArcMetrics.small
             case .medium: FestivalArcMetrics.medium
             case .large: FestivalArcMetrics.large

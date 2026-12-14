@@ -20,6 +20,8 @@ public sealed partial class SongsViewModel : ObservableObject
     private string appliedSearch = "";
     private (SongSortMode Mode, bool Ascending)? builtSort;
     private bool publicationRefreshing;
+    private bool applyingFilter;
+    private string? lastFilterFingerprint;
 
     /// <summary>Creates the page model.</summary>
     /// <param name="session">Shared session.</param>
@@ -29,6 +31,7 @@ public sealed partial class SongsViewModel : ObservableObject
         Status = new ServiceStatusViewModel("songs", "Songs unavailable", () => LoadAsync(force: true), session.Time);
         SortDraft = new SongSortDraft(session);
         FilterDraft = new SongFilterDraft(session);
+        HeaderSubtitle = new SongsHeaderSubtitleTransition(session.Time);
         // Sort and filter flyouts apply live (operator 2026-09-28): every valid change commits; no Cancel/Apply.
         SortDraft.PropertyChanged += (_, e) =>
         {
@@ -55,6 +58,16 @@ public sealed partial class SongsViewModel : ObservableObject
     /// list fades in. The page stays put: search, filters, sort and page tools are unchanged.
     /// </summary>
     public LoadSwap PublicationSwap { get; }
+    /// <summary>Pure Songs header subtitle state machine.</summary>
+    public SongsHeaderSubtitleTransition HeaderSubtitle { get; private set; }
+    /// <summary>Current header phase exposed to the view.</summary>
+    public SongsHeaderSubtitleTransition.Phase HeaderSubtitlePhase => HeaderSubtitle.CurrentPhase;
+    /// <summary>Frozen count text while the subtitle layer is present.</summary>
+    public string? HeaderDisplayedSubtitle => HeaderSubtitle.DisplayedSubtitle;
+    /// <summary>Current inline status copy.</summary>
+    public string? HeaderStatusText => HeaderSubtitle.StatusText;
+    /// <summary>Whether load fades are allowed; the app supplies <c>Motion.Allowed</c>.</summary>
+    public bool AnimateSubtitleTransition { get; set; }
 
     /// <summary>Whether the refresh fades (set by the view from its motion policy; tests leave it off).</summary>
     public bool AnimatePublicationRefresh { get; set; }
@@ -73,7 +86,7 @@ public sealed partial class SongsViewModel : ObservableObject
 
     /// <summary>Load lifecycle.</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsLoading), nameof(ShowList), nameof(ShowEmpty), nameof(ShowError), nameof(ShowInvalidFilter))]
+    [NotifyPropertyChangedFor(nameof(IsLoading), nameof(ShowList), nameof(ShowEmpty), nameof(ShowCount), nameof(ShowError), nameof(ShowInvalidFilter))]
     private LoadState state = LoadState.Idle;
 
     /// <summary>Search box text (applied after <see cref="SearchDebounce"/>).</summary>
@@ -88,6 +101,11 @@ public sealed partial class SongsViewModel : ObservableObject
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CountText))]
     private int resultCount;
+
+    /// <summary>Total songs available in the loaded catalogue.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CountText))]
+    private int totalCount;
 
     /// <summary>Pause and status notices shown above the list (sort, Shop filter, score filter, player scores).</summary>
     [ObservableProperty]
@@ -106,6 +124,9 @@ public sealed partial class SongsViewModel : ObservableObject
     /// <summary>Whether the no-results view is shown.</summary>
     public bool ShowEmpty => State == LoadState.Empty;
 
+    /// <summary>Whether the Songs header subtitle is shown (catalogue loaded, including empty filtered results).</summary>
+    public bool ShowCount => ShowList || ShowEmpty;
+
     /// <summary>Whether the status view is shown.</summary>
     public bool ShowError => State == LoadState.Failed && !InvalidSavedFilter;
 
@@ -115,8 +136,8 @@ public sealed partial class SongsViewModel : ObservableObject
     /// <summary>Whether any notice is present.</summary>
     public bool HasNotices => Notices.Count > 0;
 
-    /// <summary>"728 songs" style count.</summary>
-    public string CountText => ResultCount == 1 ? "1 song" : string.Create(CultureInfo.CurrentCulture, $"{ResultCount:N0} songs");
+    /// <summary>Songs header subtitle: "{n} Songs", or "{m} Filtered Songs · {n} Total Songs" while narrowed.</summary>
+    public string CountText => SongHeaderSubtitle.Format(ResultCount, TotalCount);
 
     /// <summary>No-results message (names filters when they are active).</summary>
     public string EmptyMessage => IsFilterActive ? "No songs match your filters. Try adjusting your search or filters." : "No songs match your search.";
@@ -166,6 +187,7 @@ public sealed partial class SongsViewModel : ObservableObject
         {
             Status.Report(error);
             State = LoadState.Failed;
+            SyncHeaderFromRebuild();
             return;
         }
         await session.TryLoadShopAsync(force);
@@ -188,6 +210,7 @@ public sealed partial class SongsViewModel : ObservableObject
             await LoadAsync(force: true);
             return;
         }
+        BeginHeaderWork(SongsHeaderSubtitleTransition.Status.Updating, publication: true);
         SetPublicationRefreshing(true);
         var animate = AnimatePublicationRefresh;
         var hold = Task.Delay(PublicationRefreshHold, session.Time);
@@ -219,6 +242,7 @@ public sealed partial class SongsViewModel : ObservableObject
             Status.Report(failure);
             State = LoadState.Failed;
         }, animate);
+        FinishHeaderWork(revealReady: false);
     }
 
     /// <summary>Starts or ends the hold on rebuilds during a publication refresh.</summary>
@@ -238,7 +262,13 @@ public sealed partial class SongsViewModel : ObservableObject
     /// <summary>Re-reads from the service.</summary>
     /// <returns>Load task.</returns>
     [RelayCommand]
-    private Task RefreshAsync() => LoadAsync(force: true);
+    private async Task RefreshAsync()
+    {
+        if (State is LoadState.Loaded or LoadState.Empty)
+            BeginHeaderWork(SongsHeaderSubtitleTransition.Status.Refreshing);
+        await LoadAsync(force: true);
+        FinishHeaderWork(revealReady: true);
+    }
 
     /// <summary>Applies the sort draft.</summary>
     [RelayCommand]
@@ -249,22 +279,43 @@ public sealed partial class SongsViewModel : ObservableObject
     [RelayCommand]
     private void ApplyFilter()
     {
-        session.UpdateSettings(FilterDraft.Apply);
-        FilterDraft.SyncApplied();
+        applyingFilter = true;
+        try
+        {
+            session.UpdateSettings(FilterDraft.Apply);
+            FilterDraft.SyncApplied();
+        }
+        finally
+        {
+            applyingFilter = false;
+        }
     }
 
     /// <summary>Clears every applied filter (no-results and invalid-filter action).</summary>
     [RelayCommand]
-    private void ClearFilter() => session.UpdateSettings(s => s with
+    private void ClearFilter()
     {
-        GeneralFilter = SongGeneralFilter.None, SongFilter = SongFilter.None, ShopFilter = SongShopFilter.None,
-        PlayerScoreFilter = SongPlayerScoreFilter.None,
-    });
+        applyingFilter = true;
+        try
+        {
+            session.UpdateSettings(s => s with
+            {
+                GeneralFilter = SongGeneralFilter.None, SongFilter = SongFilter.None, ShopFilter = SongShopFilter.None,
+                PlayerScoreFilter = SongPlayerScoreFilter.None,
+            });
+        }
+        finally
+        {
+            applyingFilter = false;
+        }
+    }
 
     /// <summary>Debounces search input.</summary>
     /// <param name="value">New text.</param>
     partial void OnSearchTextChanged(string value)
     {
+        if (value != appliedSearch)
+            BeginHeaderWork(SongsHeaderSubtitleTransition.Status.Filtering);
         searchDebounce?.Cancel();
         searchDebounce = new CancellationTokenSource();
         _ = ApplySearchAsync(value, searchDebounce.Token);
@@ -286,6 +337,7 @@ public sealed partial class SongsViewModel : ObservableObject
         }
         appliedSearch = value;
         Rebuild();
+        FinishHeaderWork(revealReady: true);
     }
 
     /// <summary>Applies search immediately (Enter key).</summary>
@@ -295,6 +347,7 @@ public sealed partial class SongsViewModel : ObservableObject
         searchDebounce?.Cancel();
         appliedSearch = SearchText;
         Rebuild();
+        FinishHeaderWork(revealReady: true);
     }
 
     /// <summary>Loads Shop and player scores when the page reappears with a catalogue already shown.</summary>
@@ -321,6 +374,19 @@ public sealed partial class SongsViewModel : ObservableObject
         }
     }
 
+    /// <summary>Releases a publication header spinner as the list swap reveals.</summary>
+    public void RevealHeaderSubtitle()
+    {
+        FinishHeaderWork(revealReady: true);
+    }
+
+    /// <summary>Advances subtitle fades and the minimum hold.</summary>
+    public void AdvanceHeaderSubtitle()
+    {
+        HeaderSubtitle.Advance(reduceMotion: !AnimateSubtitleTransition);
+        NotifyHeaderSubtitle();
+    }
+
     /// <summary>Runs the pipeline over the current catalogue and projects rows.</summary>
     private void Rebuild()
     {
@@ -337,10 +403,12 @@ public sealed partial class SongsViewModel : ObservableObject
         {
             Sections = [];
             ResultCount = 0;
+            TotalCount = 0;
             Notices = [];
             OnPropertyChanged(nameof(HasNotices));
             State = LoadState.Failed;
             OnPropertyChanged(nameof(ShowInvalidFilter));
+            SyncHeaderFromRebuild();
             return;
         }
 
@@ -378,6 +446,7 @@ public sealed partial class SongsViewModel : ObservableObject
         // No quick-jump under the Year sort (operator 2026-09-28): decade headers stay, the zoomed-out index does not.
         HasJumpIndex = settings.SongSort != SongSortMode.Year &&
                        (Sections.Count > 1 || (Sections.Count == 1 && Sections[0].Label.Length > 0));
+        TotalCount = catalog.Songs.Count;
         ResultCount = result.Count;
         var notices = new List<SongNotice>();
         if (scores.Notice is { } scoreNotice) notices.Add(new(SongNotice.ProfilePausedId, scoreNotice));
@@ -389,6 +458,84 @@ public sealed partial class SongsViewModel : ObservableObject
         State = result.Count == 0 ? LoadState.Empty : LoadState.Loaded;
         OnPropertyChanged(nameof(ShowInvalidFilter));
         OnPropertyChanged(nameof(ShowError));
+        SyncHeaderFromRebuild();
+    }
+
+    private string? CurrentHeaderTarget() =>
+        State is LoadState.Loaded or LoadState.Empty && !InvalidSavedFilter
+            ? SongHeaderSubtitle.Format(ResultCount, TotalCount)
+            : null;
+
+    private string FilterFingerprint() => string.Join("|",
+        session.Settings.GeneralFilter,
+        session.Settings.SongFilter,
+        session.Settings.ShopFilter,
+        session.Settings.PlayerScoreFilter,
+        session.Settings.FilterInvalidScores,
+        session.Settings.Leeway,
+        session.Settings.HideShop,
+        string.Join(",", session.Settings.VisibleInstruments));
+
+    private void BeginHeaderWork(SongsHeaderSubtitleTransition.Status status, bool publication = false)
+    {
+        HeaderSubtitle.Begin(
+            status,
+            HeaderSubtitle.DisplayedSubtitle ?? CurrentHeaderTarget(),
+            spinnerOutDuration: publication
+                ? SongsHeaderSubtitleTransition.PublicationSpinnerOut
+                : SongsHeaderSubtitleTransition.StandaloneSpinnerOut
+        );
+        NotifyHeaderSubtitle();
+    }
+
+    private void FinishHeaderWork(bool revealReady)
+    {
+        HeaderSubtitle.FinishWork(CurrentHeaderTarget(), canReveal: revealReady);
+        NotifyHeaderSubtitle();
+    }
+
+    private void SyncHeaderFromRebuild()
+    {
+        var target = CurrentHeaderTarget();
+        var fingerprint = FilterFingerprint();
+        if (target is null)
+        {
+            lastFilterFingerprint = fingerprint;
+            HeaderSubtitle.Hide();
+            NotifyHeaderSubtitle();
+            return;
+        }
+        if (HeaderSubtitle.CurrentPhase == SongsHeaderSubtitleTransition.Phase.Hidden)
+        {
+            lastFilterFingerprint = fingerprint;
+            HeaderSubtitle.RevealFirst(target);
+        }
+        else if (applyingFilter && (fingerprint != lastFilterFingerprint || HeaderSubtitle.DisplayedSubtitle != target))
+        {
+            lastFilterFingerprint = fingerprint;
+            BeginHeaderWork(SongsHeaderSubtitleTransition.Status.Filtering);
+            FinishHeaderWork(revealReady: true);
+        }
+        else if (HeaderSubtitle.CurrentPhase == SongsHeaderSubtitleTransition.Phase.Subtitle &&
+                 HeaderSubtitle.DisplayedSubtitle != target)
+        {
+            lastFilterFingerprint = fingerprint;
+            BeginHeaderWork(SongsHeaderSubtitleTransition.Status.Updating);
+            FinishHeaderWork(revealReady: true);
+        }
+        else
+        {
+            lastFilterFingerprint = fingerprint;
+            FinishHeaderWork(revealReady: !publicationRefreshing);
+        }
+        NotifyHeaderSubtitle();
+    }
+
+    private void NotifyHeaderSubtitle()
+    {
+        OnPropertyChanged(nameof(HeaderSubtitlePhase));
+        OnPropertyChanged(nameof(HeaderDisplayedSubtitle));
+        OnPropertyChanged(nameof(HeaderStatusText));
     }
 }
 #endregion
