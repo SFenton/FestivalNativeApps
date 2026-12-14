@@ -121,13 +121,19 @@ final class SongsModalJourneyTests: XCTestCase {
 
         SongsUITestSupport.openFilterSubpage("fst.songs.filter.year", title: "Year", in: app)
         let bar = app.navigationBars["Year"]
+        let barBack = bar.buttons["BackButton"].firstMatch
         let railBack = app.buttons.matching(
-            NSPredicate(format: "identifier == %@ AND label == %@", "BackButton", "Filter Songs")
+            NSPredicate(format: "identifier == %@ AND label == %@", "BackButton", "Back")
         ).firstMatch
-        XCTAssertTrue(
-            bar.buttons["Filter Songs"].exists || railBack.exists,
-            "Back should name the Filter Songs root"
+        let back = barBack.exists ? barBack : railBack
+        XCTAssertTrue(back.exists, "Sub-page should show the chevron-only system Back button")
+        XCTAssertEqual(back.label, "Back", "Sub-page Back button should not carry root title text")
+        XCTAssertFalse(
+            bar.buttons["Filter Songs"].exists,
+            "Sub-page Back button must not show the Filter Songs title"
         )
+        assertTarget(back)
+        XCTAssertLessThan(back.frame.width, 70, "Back button should be chevron-only without title text")
         let clear = app.buttons["fst.songs.filter.year.clear-all"]
         XCTAssertEqual(clear.label, "Clear All, Year")
         assertTarget(clear)

@@ -85,6 +85,7 @@ final class UKSheetNavigationController: UINavigationController, UINavigationCon
 
     private func configureFixedHeader(_ item: UINavigationItem) {
         item.largeTitleDisplayMode = .never
+        item.backButtonDisplayMode = .minimal
         if #available(iOS 27.0, *) {
             item.navigationBarMinimization.minimizationBehavior = .never
         }
