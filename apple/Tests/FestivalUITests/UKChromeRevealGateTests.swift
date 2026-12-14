@@ -100,6 +100,7 @@ struct UKChromeRevealGateTests {
             let shell = UKShellState()
             shell.layout = .standardPhone
             shell.isSlabPhone = slab
+            shell.pageToolsRowEdge = slab ? .top : .bottom
             var context = UKContext(session: session)
             context.shell = shell
             let songs = UKSongsViewController(context: context)

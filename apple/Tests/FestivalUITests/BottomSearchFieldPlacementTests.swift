@@ -12,12 +12,16 @@ struct BottomSearchFieldPlacementTests {
     /// the trailing vertical bar.
     private let innerRow = CGRect(x: 0, y: 600, width: 867, height: 60)
 
-    @Test("Slab iPhone keeps Filter Songs in the top system row and Duo uses the bottom field")
+    @Test("Slab iPhone, iPad, and Duo unfolded portrait keep Filter Songs at the top; Duo vertical bars use the bottom field")
     func slabUsesTheSystemFieldAndDuoUsesTheBottomField() {
-        #expect(SongsFilterFieldPlacement.resolve(pose: .standard) == .system)
-        #expect(SongsFilterFieldPlacement.resolve(pose: .folded) == .bottom)
-        #expect(SongsFilterFieldPlacement.resolve(pose: .unfolded) == .bottom)
-        #expect(SongsFilterFieldPlacement.resolve(pose: .partiallyFolded) == .bottom)
+        #expect(SongsFilterFieldPlacement.resolve(pose: .standard, chrome: .tabBar) == .system)
+        #expect(SongsFilterFieldPlacement.resolve(pose: .standard, chrome: .sidebar) == .system)
+        #expect(SongsFilterFieldPlacement.resolve(pose: .unfolded, chrome: .tabBar) == .system)
+        #expect(SongsFilterFieldPlacement.resolve(pose: .partiallyFolded, chrome: .tabBar) == .system)
+        #expect(SongsFilterFieldPlacement.resolve(pose: .folded, chrome: .verticalBar(.trailing)) == .bottom)
+        #expect(SongsFilterFieldPlacement.resolve(pose: .folded, chrome: .verticalBar(.leading)) == .bottom)
+        #expect(SongsFilterFieldPlacement.resolve(pose: .unfolded, chrome: .verticalBar(.trailing)) == .bottom)
+        #expect(SongsFilterFieldPlacement.resolve(pose: .partiallyFolded, chrome: .verticalBar(.trailing)) == .bottom)
     }
 
     @Test func searchUsesTheBottomFieldOnlyOnTheDuoInnerDisplay() {

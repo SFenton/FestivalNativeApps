@@ -478,9 +478,11 @@ enum BottomRowTitleFit {
 
 /// Which edge hosts the reusable page-tools row.
 enum PageToolsRowEdge: Equatable, Sendable {
-    /// Pinned directly beneath the navigation bar (bottom tab-bar devices: slab iPhone, compact iPad).
+    /// Pinned directly beneath the navigation bar (horizontal bottom tab-bar windows:
+    /// slab iPhone, compact iPad, iPhone Duo unfolded portrait).
     case top
-    /// Pinned at the bottom of the active pane (regular iPad flyout, all iPhone Duo poses).
+    /// Pinned at the bottom of the active pane (regular iPad flyout, iPhone Duo
+    /// vertical-bar poses).
     case bottom
 }
 
@@ -519,7 +521,7 @@ enum PageToolsRowPolicy {
         pose: DeviceLayout.Pose,
         hasBottomTabBar: Bool
     ) -> PageToolsRowEdge {
-        guard pose == .standard else { return .bottom }
+        guard pose != .folded else { return .bottom }
         return hasBottomTabBar ? .top : .bottom
     }
 
