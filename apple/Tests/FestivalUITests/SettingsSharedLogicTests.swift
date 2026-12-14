@@ -62,18 +62,31 @@ import FestivalCore
 
 @Test func firstRunGateContextFollowsShopSettings() {
     let on = FirstRunPresentationPolicy.gateContext(
-        hasPlayer: true, hideShop: false, disableShopHighlighting: false, experimentalRanks: true, alwaysShow: false
+        for: .songs, hasPlayer: true, hideShop: false, disableShopHighlighting: false,
+        experimentalRanks: true, alwaysShow: false
     )
     #expect(on.shopHighlightEnabled && on.experimentalRanksEnabled && on.hasPlayer && on.ready)
     let hidden = FirstRunPresentationPolicy.gateContext(
-        hasPlayer: false, hideShop: true, disableShopHighlighting: false, experimentalRanks: false, alwaysShow: true
+        for: .songs, hasPlayer: false, hideShop: true, disableShopHighlighting: false,
+        experimentalRanks: false, alwaysShow: true
     )
     #expect(!hidden.shopHighlightEnabled && hidden.alwaysShow)
+    let songsDisabled = FirstRunPresentationPolicy.gateContext(
+        for: .songs, hasPlayer: false, hideShop: false, disableShopHighlighting: true,
+        experimentalRanks: false, alwaysShow: false
+    )
+    let shopHidden = FirstRunPresentationPolicy.gateContext(
+        for: .shop, hasPlayer: false, hideShop: true, disableShopHighlighting: true,
+        experimentalRanks: false, alwaysShow: false
+    )
+    #expect(!songsDisabled.shopHighlightEnabled)
+    #expect(shopHidden.shopHighlightEnabled && !shopHidden.hasPlayer && !shopHidden.experimentalRanksEnabled)
 }
 
 @Test func firstRunShowsNothingWhenDebugModeIsOff() {
     let context = FirstRunPresentationPolicy.gateContext(
-        hasPlayer: true, hideShop: false, disableShopHighlighting: false, experimentalRanks: true, alwaysShow: false
+        for: .songs, hasPlayer: true, hideShop: false, disableShopHighlighting: false,
+        experimentalRanks: true, alwaysShow: false
     )
     let seen = FirstRunSeenStorage()
     #expect(FirstRunPresentationPolicy.slides(for: .songs, debugMode: .off, context: context, seen: seen).isEmpty)

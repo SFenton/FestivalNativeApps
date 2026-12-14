@@ -108,6 +108,7 @@ targets:
     deploymentTarget: "17.0"
     sources:
       - path: Tests/FestivalUITests/FirstRunModalPolicyTests.swift
+      - path: Tests/FestivalUITests/FirstRunCenterSessionTests.swift
       - path: Tests/FestivalUITests/FirstRunUIKitDemoTests.swift
       - path: Tests/FestivalCoreTests/FirstRunDemoSongsTests.swift
       - path: Tests/FestivalCoreTests/FirstRunDemoFitPolicyTests.swift

@@ -41,7 +41,8 @@ public final class FirstRunSeenStore: @unchecked Sendable {
         defaults.set(Self.encode(Self.bounded(storage)), forKey: Self.storageKey)
     }
 
-    /// Mark a set of slides as seen, merging into the existing store.
+    /// Mark only viewed slides as seen, merging them into the existing store without clearing
+    /// records from earlier presentations.
     ///
     /// - Parameters:
     ///   - slides: Slides that were actually displayed to the user.
@@ -57,8 +58,9 @@ public final class FirstRunSeenStore: @unchecked Sendable {
         lock.unlock()
     }
 
-    /// Clear seen-state for one page's slides only (used before a Settings replay so the
-    /// replayed slides are freshly re-recorded on dismiss, matching the web's `resetPage`).
+    /// Clear seen-state for an explicitly supplied page's slides.
+    ///
+    /// Settings replay is intentionally non-destructive and does not call this method.
     ///
     /// - Parameter slideIDs: Ids belonging to the page being reset.
     public func resetPage(_ slideIDs: [String]) {
@@ -70,9 +72,10 @@ public final class FirstRunSeenStore: @unchecked Sendable {
         lock.unlock()
     }
 
-    /// Clear all seen-state, matching the web's `resetAll`. Not currently wired to any UI
-    /// (the web Settings page doesn't expose a "reset all" control either), but kept available
-    /// and tested for a future Settings addition.
+    /// Clear all seen-state, matching the web's `resetAll`.
+    ///
+    /// The app does not expose a reset control; debug UI-test launches use this method to create
+    /// a known first-run state.
     public func resetAll() {
         lock.lock()
         defaults.removeObject(forKey: Self.storageKey)

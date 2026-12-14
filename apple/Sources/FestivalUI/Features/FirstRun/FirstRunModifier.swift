@@ -33,7 +33,11 @@ struct FirstRunPageModifier: ViewModifier {
             .onChange(of: hideShop) { _, _ in evaluate() }
             .onChange(of: disableShopHighlighting) { _, _ in evaluate() }
             .onChange(of: experimentalRanks) { _, _ in evaluate() }
-            .onDisappear { center.release(page.rawValue) }
+            .onDisappear {
+                if presentation == nil {
+                    center.release(page.rawValue)
+                }
+            }
             .sheet(item: $presentation, onDismiss: finish) { shown in
                 FirstRunCarouselView(page: page, slides: shown.slides, viewing: $viewing) {
                     presentation = nil
@@ -50,7 +54,7 @@ struct FirstRunPageModifier: ViewModifier {
     /// is no async gap during which gates could be evaluated against stale data.
     private var context: FirstRunGateContext {
         FirstRunPresentationPolicy.gateContext(
-            hasPlayer: session.selectedPlayer != nil, hideShop: hideShop,
+            for: page, hasPlayer: session.selectedPlayer != nil, hideShop: hideShop,
             disableShopHighlighting: disableShopHighlighting, experimentalRanks: experimentalRanks,
             alwaysShow: center.debugMode == .force
         )
@@ -60,9 +64,7 @@ struct FirstRunPageModifier: ViewModifier {
     /// time" slot if so.
     private func evaluate() {
         guard center.debugMode != .off, presentation == nil else { return }
-        let slides = FirstRunPresentationPolicy.slides(
-            for: page, debugMode: center.debugMode, context: context, seen: center.store.load()
-        )
+        let slides = center.pendingSlides(for: page, context: context)
         guard !slides.isEmpty, center.claim(page.rawValue) else { return }
         shownSlides = slides
         viewing = FirstRunViewing(slides: slides)
@@ -70,12 +72,16 @@ struct FirstRunPageModifier: ViewModifier {
     }
 
     /// The slides actually viewed are marked seen and the shared slot released exactly once,
-    /// whether the sheet closed via Done/Close, a swipe down or a tap outside. Pages the
-    /// person never reached stay unseen and show next time (operator batch 6, item 6.7).
+    /// whether the sheet closed via Done/Close, a swipe down or a tap outside. All offered slides
+    /// are suppressed for this session, while unviewed slides stay unseen for the next launch
+    /// (operator batch 6, item 6.7).
     private func finish() {
         guard !shownSlides.isEmpty else { return }
-        center.store.markSeen(viewing.seenSlides(shownSlides))
-        center.release(page.rawValue)
+        center.close(
+            page: page,
+            offered: shownSlides,
+            viewed: viewing.seenSlides(shownSlides)
+        )
         shownSlides = []
     }
 }

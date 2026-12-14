@@ -349,7 +349,11 @@
     `FestivalSession+Artwork.swift`'s `backgroundCoordinator`, so no edit to
     `FestivalSession.swift` itself was needed). Owns the `FirstRunSeenStore` and arbitrates the
     single `activeKey` ("one carousel at a time") via `claim`/`release`. Also resolves
-    `FirstRunDebugMode` from `FST_DEBUG_FIRST_RUN` once at session start.
+    `FirstRunDebugMode` from `FST_DEBUG_FIRST_RUN` once at session start. Its process-scoped
+    `closedThisSession` set receives every offered slide id when a guide closes, so navigation,
+    rotation, resizing and unrelated settings changes cannot re-present that guide; newly
+    gate-passing slides remain eligible immediately. Force debug mode intentionally bypasses
+    this set. `close` persists only viewed slides.
   - `.firstRun(page:session:)` (`FirstRunModifier.swift`) — the one seam every page needs.
     Evaluates gates from live `@AppStorage` settings + `session.selectedPlayer` on appear and on
     every relevant setting/profile change, presents a `.sheet` when unseen gate-passing slides
@@ -435,14 +439,19 @@
     present/dismiss without animation.
   - **Seen pages only**: the carousel records every page shown in a `FirstRunViewing` binding;
     the presenter's `onDismiss` marks only those seen (however it closed), so unviewed pages
-    show next time (web new-info rule). Settings replays do the same after resetting the page.
+    show next time (operator batch 6.7). Every offered slide is added to
+    `FirstRunCenter.closedThisSession`, preventing same-session replay through an automatic page
+    check. Settings replay uses the same viewed-only close path without resetting earlier
+    seen-state; closing it early therefore cannot resurrect previously-seen slides.
   - `FirstRunDemoContent.swift` / `Demo/FirstRunSongsDemos.swift` — see the parity table below.
   - `FirstRunSettingsSection.swift` — the Settings "First Run Guides" section (web title): one
     "Show" row per `FirstRunPageKey` in the web's order (`settingsOrder`; Player History labelled
     "Score History" like the web's `history.title`), opening a carousel over `FirstRunSlideEvaluator.allSlides(...)` (gates and
-    seen-state both ignored, matching `getAllSlides`), resetting that page's seen-state first
-    (matching `useFirstRunReplay.open`'s `resetPage` call) and re-marking everything seen on
-    dismiss. No "reset all" control — the web doesn't have one either.
+    seen-state both ignored, matching `getAllSlides`). No "reset all" control — the web doesn't
+    have one either. Apple deliberately diverges from the web in replay persistence (issue
+    #608): `beginReplay` claims the slot and returns every slide without calling `resetPage`;
+    dismissal persists only viewed slides into the existing store and suppresses the full offered
+    set for the rest of the session.
 - **Debug:** `FST_DEBUG_FIRST_RUN` — unset/anything else → `.off` in DEBUG (default, so other
   lanes' `ios_sim.py shot`/`drive` scripts aren't blocked by an unexpected sheet); `force` → shows
   every gate-passing slide on every page regardless of seen-state; `on` → real seen-state

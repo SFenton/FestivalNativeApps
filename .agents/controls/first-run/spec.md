@@ -30,7 +30,7 @@ per-page `pages/<page>/firstRun/**`, `pages/settings/SettingsPage.tsx` (replay U
   stabilizes — nothing shows while `ready === false`), `alwaysShow` (bypasses seen-state but
   still respects gates — an internal escape hatch, not exposed as a user setting).
 - Dismissing the carousel (close button, Skip after the last slide, or finishing) marks every
-  *displayed* slide seen at once, not just the current one.
+  *offered* slide seen at once on the web, not just the current one.
 - Only one carousel may be visible at a time app-wide (`activeCarouselKey`); a second page whose
   slides also became eligible waits until the first is dismissed.
 - Settings "First Run Guides" section: one row per registered page with a "Show" button. Opening
@@ -59,9 +59,9 @@ per-page `pages/<page>/firstRun/**`, `pages/settings/SettingsPage.tsx` (replay U
   exactly — a platform must not "improve" this by re-applying gates to replay.
 - A closed carousel never re-presents in the same app session (issue #608): navigation, rotation,
   window resizes and settings changes re-run the check, so a platform must remember what the user
-  closed this session (Windows per page, Android per offered slide). Slides closed without being
-  displayed return on the next launch (operator batch 6.7). Closing a Settings replay early must
-  not bring back slides seen before it (Android keeps earlier seen-state rather than resetting).
+  closed this session (Windows per page; Apple and Android per offered slide). Slides closed
+  without being displayed return on the next launch (operator batch 6.7). Apple and Android
+  Settings replay is non-destructive: closing it early must not bring back slides seen before it.
 - Native carousels are titled modals (issue #24): a short visible title naming the page the guide
   explains (the Settings row label, e.g. "Songs", "Score History"), announced first by the screen
   reader, on first run and replay alike. The web only labels its overlay (`aria-label` "Feature
@@ -78,10 +78,9 @@ per-page `pages/<page>/firstRun/**`, `pages/settings/SettingsPage.tsx` (replay U
   Each control is a named button with at least the
   platform's minimum target (44×44 pt iOS, 48×48 dp Android, 40×40 epx touch target on
   Windows).   Apple SwiftUI keeps its native Back convention. Apple UIKit uses symmetric 44×44 pt Previous
-  and Next arrows around the dots (`fst.first-run.back` / `fst.first-run.next`); the final page
-  replaces Next with the prominent `checkmark` Done button (`fst.first-run.done`). A folded Duo
-  rail installs Previous and Next once and mutates Next into Done in place. There is no reserved
-  Skip row or spacing.
+  and Next arrows around the dots (`fst.first-run.back` / `fst.first-run.next`); Next hides on the
+  final page and Close finishes the guide. A folded Duo rail installs Previous and Next once and
+  hides the unavailable action. There is no reserved Skip row or spacing.
   Close records every slide actually displayed, exactly as an Apple Skip would. Google
   (Material 3 / Setup Wizard footer): primary Next at the bottom end, secondary Skip at the
   bottom start, Back is the system Back or top app bar arrow; the app's guide is a dialog, so

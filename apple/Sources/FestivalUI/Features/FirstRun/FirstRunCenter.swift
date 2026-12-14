@@ -46,6 +46,12 @@ public final class FirstRunCenter {
     let store: FirstRunSeenStore
     @ObservationIgnored
     public let debugMode: FirstRunDebugMode
+    /// Slide ids offered by a guide that closed during this process.
+    ///
+    /// Force mode intentionally ignores this session-only suppression; normal mode uses it to
+    /// prevent navigation, settings and layout changes from reopening an already-closed guide.
+    @ObservationIgnored
+    public private(set) var closedThisSession: Set<String> = []
 
     /// The page key currently presenting its carousel, or nil. Only one page may claim this at
     /// a time; a second page's evaluation simply doesn't show until the first releases it.
@@ -54,7 +60,7 @@ public final class FirstRunCenter {
     /// Create a coordinator.
     ///
     /// - Parameters:
-    ///   - store: Seen-state persistence; a fresh in-memory-backed store by default.
+    ///   - store: Seen-state persistence; a standard `UserDefaults`-backed store by default.
     ///   - debugMode: Resolved once at session start from the launch environment.
     public init(
         store: FirstRunSeenStore = FirstRunSeenStore(),
@@ -80,6 +86,61 @@ public final class FirstRunCenter {
     func release(_ key: String) {
         guard activeKey == key else { return }
         activeKey = nil
+    }
+
+    /// The gate-passing slides that should be offered now, excluding slides suppressed after a
+    /// close in this session.
+    ///
+    /// - Parameters:
+    ///   - page: The page whose catalog should be evaluated.
+    ///   - context: Current gate facts.
+    /// - Returns: Slides eligible for presentation, or an empty array in debug-off mode.
+    public func pendingSlides(
+        for page: FirstRunPageKey,
+        context: FirstRunGateContext
+    ) -> [FirstRunSlide] {
+        let slides = FirstRunPresentationPolicy.slides(
+            for: page,
+            debugMode: debugMode,
+            context: context,
+            seen: store.load()
+        )
+        guard !slides.isEmpty else { return [] }
+        guard debugMode != .force else { return slides }
+        return slides.filter { !closedThisSession.contains($0.id) }
+    }
+
+    /// Finish a closed presentation by persisting only its viewed slides, suppressing every
+    /// offered slide for the rest of this process, and releasing the shared presentation slot.
+    ///
+    /// - Parameters:
+    ///   - page: The page whose presentation closed.
+    ///   - offered: Every slide offered by that presentation.
+    ///   - viewed: The slides that reached the screen.
+    public func close(
+        page: FirstRunPageKey,
+        offered: [FirstRunSlide],
+        viewed: [FirstRunSlide]
+    ) {
+        store.markSeen(viewed)
+        closedThisSession.formUnion(offered.map(\.id))
+        release(page.rawValue)
+    }
+
+    /// Claim the presentation slot and return a page's complete ungated replay catalog.
+    ///
+    /// Replay deliberately preserves existing seen-state and ignores the debug mode.
+    ///
+    /// - Parameter page: The page to replay.
+    /// - Returns: Every catalog slide, or `nil` when the slot is held or the catalog is empty.
+    public func beginReplay(_ page: FirstRunPageKey) -> [FirstRunSlide]? {
+        guard claim(page.rawValue) else { return nil }
+        let slides = FirstRunSlideEvaluator.allSlides(FirstRunCatalog.slides(for: page))
+        guard !slides.isEmpty else {
+            release(page.rawValue)
+            return nil
+        }
+        return slides
     }
 
     /// Every registered page and its label, for the Settings "First-Run Guides" list, in the

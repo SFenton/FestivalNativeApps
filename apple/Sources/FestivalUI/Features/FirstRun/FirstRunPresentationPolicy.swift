@@ -13,6 +13,7 @@ enum FirstRunPresentationPolicy {
     /// synchronously from storage at session start (`FestivalSession.init`).
     ///
     /// - Parameters:
+    ///   - page: The page whose guide is being evaluated.
     ///   - hasPlayer: Whether a profile is selected.
     ///   - hideShop: `fst.settings.hideShop`.
     ///   - disableShopHighlighting: `fst.settings.disableShopHighlighting`.
@@ -20,9 +21,20 @@ enum FirstRunPresentationPolicy {
     ///   - alwaysShow: Debug `force` mode.
     /// - Returns: The context slide gates are evaluated against.
     static func gateContext(
-        hasPlayer: Bool, hideShop: Bool, disableShopHighlighting: Bool, experimentalRanks: Bool, alwaysShow: Bool
+        for page: FirstRunPageKey,
+        hasPlayer: Bool, hideShop: Bool, disableShopHighlighting: Bool,
+        experimentalRanks: Bool, alwaysShow: Bool
     ) -> FirstRunGateContext {
-        FirstRunGateContext(
+        if page == .shop {
+            return FirstRunGateContext(
+                hasPlayer: false,
+                shopHighlightEnabled: true,
+                experimentalRanksEnabled: false,
+                ready: true,
+                alwaysShow: alwaysShow
+            )
+        }
+        return FirstRunGateContext(
             hasPlayer: hasPlayer,
             shopHighlightEnabled: !hideShop && !disableShopHighlighting,
             experimentalRanksEnabled: experimentalRanks,

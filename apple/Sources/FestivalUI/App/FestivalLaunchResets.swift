@@ -10,6 +10,9 @@ public enum FestivalLaunchResets {
     /// Clears the settings each requested reset names. Debug builds only.
     public static func applyIfRequested() {
         #if DEBUG
+        if ProcessInfo.processInfo.environment["FST_UI_TEST_RESET_FIRST_RUN"] == "1" {
+            FirstRunSeenStore().resetAll()
+        }
         if ProcessInfo.processInfo.environment["FST_UI_TEST_RESET_PAGE_PREFERENCES"] == "1" {
             PagePreferenceStore().resetAll()
         }

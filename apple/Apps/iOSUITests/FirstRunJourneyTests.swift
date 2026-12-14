@@ -2175,13 +2175,15 @@ final class FirstRunJourneyTests: XCTestCase {
         assertCarouselClosed(app)
     }
 
-    /// Only viewed pages count as seen: a Settings replay closed after two pages leaves the
-    /// rest unseen, so the next launch's Songs guide starts at the third slide.
+    /// Replay is non-destructive: a Settings replay closed after two pages leaves earlier
+    /// seen-state intact, suppresses every offered page for this session, and resumes at the
+    /// first still-unviewed page on the next launch.
     @MainActor
     func testOnlyViewedPagesAreMarkedSeen() throws {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait
         let app = fixtureApp(mode: "on")
+        app.launchEnvironment["FST_UI_TEST_RESET_FIRST_RUN"] = "1"
         app.launch()
         // A previous run may have left Songs slides unseen; close whatever shows.
         let close = app.buttons["fst.first-run.close"]
@@ -2199,6 +2201,10 @@ final class FirstRunJourneyTests: XCTestCase {
         app.buttons["fst.first-run.close"].tap()
         let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: close)
         XCTAssertEqual(XCTWaiter.wait(for: [gone], timeout: 10), .completed)
+
+        SongsUITestSupport.rootControl("Songs", app: app).tap()
+        XCTAssertTrue(songsRow(app, "fixture-pulse").waitForExistence(timeout: 15))
+        XCTAssertFalse(close.waitForExistence(timeout: 2), "A closed replay stays closed in this session")
         app.terminate()
 
         let relaunched = fixtureApp(mode: "on")
@@ -2209,6 +2215,37 @@ final class FirstRunJourneyTests: XCTestCase {
         XCTAssertFalse(slide(relaunched, titled: "Song List").isHittable, "Viewed pages stay seen")
         SongsUITestSupport.record(relaunched, name: "first-run-resumes-unseen")
         relaunched.buttons["fst.first-run.close"].tap()
+    }
+
+    /// Closing a normal Songs guide suppresses its remaining offered slides until relaunch,
+    /// while the page keeps the accessibility focus and content tree after a tab round trip.
+    @MainActor
+    func testDismissedSongsGuideStaysClosedOnSameSessionReturn() throws {
+        continueAfterFailure = false
+        let app = fixtureApp(mode: "on")
+        app.launchEnvironment["FST_UI_TEST_RESET_FIRST_RUN"] = "1"
+        app.launch()
+        let close = app.buttons["fst.first-run.close"]
+        XCTAssertTrue(close.waitForExistence(timeout: FestivalApp.budget(15)))
+        app.buttons["fst.first-run.next"].tap()
+        XCTAssertTrue(slide(app, titled: "Sort Songs").waitForExistence(timeout: 10))
+        close.tap()
+        assertCarouselClosed(app)
+
+        SongsUITestSupport.rootControl("Settings", app: app).tap()
+        SongsUITestSupport.rootControl("Songs", app: app).tap()
+        let song = songsRow(app, "fixture-pulse")
+        XCTAssertTrue(song.waitForExistence(timeout: 15))
+        XCTAssertTrue(SongsUITestSupport.rootControl("Songs", app: app).isSelected)
+        XCTAssertFalse(close.exists, "The guide must not steal focus after a tab round trip")
+
+        let nodes = Self.flatten(try app.snapshot())
+        XCTAssertTrue(nodes.contains { $0.node.identifier == "fst.songs.row.fixture-pulse" },
+                      "The Songs content remains in the accessibility tree")
+        XCTAssertFalse(
+            nodes.contains { $0.node.identifier.hasPrefix("fst.first-run.") },
+            "No stranded First Run modal remains in the accessibility tree"
+        )
     }
 
     // MARK: - Guide title (issue #24, accessibility backfill #429)

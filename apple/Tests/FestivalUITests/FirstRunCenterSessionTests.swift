@@ -1,0 +1,193 @@
+import Foundation
+import Testing
+import FestivalCore
+@testable import FestivalUI
+#if os(iOS)
+import UIKit
+#endif
+
+@MainActor
+@Suite("First Run center session state", .serialized)
+struct FirstRunCenterSessionTests {
+    private func store() throws -> (String, FirstRunSeenStore) {
+        let suite = "fst.tests.first-run.center.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        return (suite, FirstRunSeenStore(defaults: defaults))
+    }
+
+    private func anonymousSongsContext(shopHighlightEnabled: Bool = false) -> FirstRunGateContext {
+        FirstRunPresentationPolicy.gateContext(
+            for: .songs,
+            hasPlayer: false,
+            hideShop: !shopHighlightEnabled,
+            disableShopHighlighting: false,
+            experimentalRanks: false,
+            alwaysShow: false
+        )
+    }
+
+    @Test func closeSuppressesAllOfferedSlidesButPersistsOnlyViewedSlides() throws {
+        let (suite, store) = try store()
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        let center = FirstRunCenter(store: store, debugMode: .normal)
+        let context = anonymousSongsContext()
+        let offered = center.pendingSlides(for: .songs, context: context)
+        #expect(offered.map(\.id) == [
+            "songs-song-list", "songs-sort", "songs-navigation",
+        ])
+        #expect(center.claim(FirstRunPageKey.songs.rawValue))
+
+        center.close(page: .songs, offered: offered, viewed: [offered[0]])
+
+        #expect(center.closedThisSession == Set(offered.map(\.id)))
+        #expect(Set(store.load().keys) == [offered[0].id])
+        #expect(center.pendingSlides(for: .songs, context: context).isEmpty)
+
+        let relaunched = FirstRunCenter(store: store, debugMode: .normal)
+        #expect(relaunched.pendingSlides(for: .songs, context: context).map(\.id) == [
+            "songs-sort", "songs-navigation",
+        ])
+    }
+
+    @Test func newlyGatePassingSongsSlidesAppearWithoutReofferingClosedSlides() throws {
+        let (suite, store) = try store()
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        let center = FirstRunCenter(store: store, debugMode: .normal)
+        let anonymous = anonymousSongsContext(shopHighlightEnabled: true)
+        let offered = center.pendingSlides(for: .songs, context: anonymous)
+        #expect(center.claim(FirstRunPageKey.songs.rawValue))
+
+        center.close(page: .songs, offered: offered, viewed: [offered[0]])
+
+        #expect(center.pendingSlides(for: .songs, context: anonymous).isEmpty)
+        let selected = FirstRunPresentationPolicy.gateContext(
+            for: .songs,
+            hasPlayer: true,
+            hideShop: false,
+            disableShopHighlighting: false,
+            experimentalRanks: false,
+            alwaysShow: false
+        )
+        #expect(center.pendingSlides(for: .songs, context: selected).map(\.id) == [
+            "songs-filter", "songs-icons", "songs-metadata",
+        ])
+    }
+
+    @Test func forceBypassesSessionSuppressionAndOffNeverOffersSlides() throws {
+        let (suite, store) = try store()
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        let context = FirstRunPresentationPolicy.gateContext(
+            for: .songs,
+            hasPlayer: false,
+            hideShop: true,
+            disableShopHighlighting: false,
+            experimentalRanks: false,
+            alwaysShow: true
+        )
+        let forced = FirstRunCenter(store: store, debugMode: .force)
+        let offered = forced.pendingSlides(for: .songs, context: context)
+        #expect(!offered.isEmpty)
+        #expect(forced.claim(FirstRunPageKey.songs.rawValue))
+        forced.close(page: .songs, offered: offered, viewed: [offered[0]])
+        #expect(forced.pendingSlides(for: .songs, context: context).map(\.id) == offered.map(\.id))
+
+        let off = FirstRunCenter(store: store, debugMode: .off)
+        #expect(off.pendingSlides(for: .songs, context: context).isEmpty)
+    }
+
+    @Test func earlyClosedReplayPreservesEarlierSeenState() throws {
+        let (suite, store) = try store()
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        let catalog = FirstRunCatalog.slides(for: .songs)
+        store.markSeen(catalog, at: Date(timeIntervalSince1970: 1_000))
+        let originalKeys = Set(store.load().keys)
+        let center = FirstRunCenter(store: store, debugMode: .normal)
+        let replay = try #require(center.beginReplay(.songs))
+        #expect(replay.map(\.id) == catalog.map(\.id))
+
+        center.close(page: .songs, offered: replay, viewed: [replay[0]])
+
+        #expect(Set(store.load().keys) == originalKeys)
+        #expect(center.activeKey == nil)
+        let context = FirstRunPresentationPolicy.gateContext(
+            for: .songs, hasPlayer: true, hideShop: false, disableShopHighlighting: false,
+            experimentalRanks: true, alwaysShow: false
+        )
+        #expect(center.pendingSlides(for: .songs, context: context).isEmpty)
+        #expect(
+            FirstRunCenter(store: store, debugMode: .normal)
+                .pendingSlides(for: .songs, context: context)
+                .isEmpty
+        )
+    }
+
+    @Test func replayCannotClaimAnOccupiedSlot() throws {
+        let (suite, store) = try store()
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        let center = FirstRunCenter(store: store, debugMode: .normal)
+
+        #expect(center.claim(FirstRunPageKey.shop.rawValue))
+        #expect(center.beginReplay(.songs) == nil)
+        #expect(center.activeKey == FirstRunPageKey.shop.rawValue)
+        center.release(FirstRunPageKey.shop.rawValue)
+
+        #expect(center.claim(WhatsNewGate.slotKey))
+        #expect(center.beginReplay(.songs) == nil)
+        #expect(center.activeKey == WhatsNewGate.slotKey)
+    }
+
+    #if os(iOS)
+    @Test func watcherDisappearanceKeepsAnActivePresentationSlot() throws {
+        let (suite, store) = try store()
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        let center = FirstRunCenter(store: store, debugMode: .normal)
+        let session = FestivalSession(factory: { throw FestivalAPIError.invalidResource })
+        let host = UIViewController()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 393, height: 852))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        let watcher = UKFirstRunPageWatcher(
+            page: .songs, session: session, host: host, center: center
+        )
+
+        watcher.appeared()
+
+        #expect(host.presentedViewController != nil)
+        #expect(center.activeKey == FirstRunPageKey.songs.rawValue)
+        watcher.disappeared()
+        #expect(center.activeKey == FirstRunPageKey.songs.rawValue)
+    }
+
+    @Test func refusedPresentationDoesNotPersistOrSuppressSlides() async throws {
+        let (suite, store) = try store()
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        let center = FirstRunCenter(store: store, debugMode: .normal)
+        let session = FestivalSession(factory: { throw FestivalAPIError.invalidResource })
+        let offered = Array(FirstRunCatalog.slides(for: .songs).prefix(1))
+        var refusals = 0
+        var closes = 0
+        #expect(center.claim(FirstRunPageKey.songs.rawValue))
+        let presentation = UKFirstRunPresentation(
+            page: .songs,
+            slides: offered,
+            session: session,
+            presenter: UIViewController(),
+            onClosed: { _ in closes += 1 },
+            onRefused: {
+                refusals += 1
+                center.release(FirstRunPageKey.songs.rawValue)
+            }
+        )
+
+        try await Task.sleep(for: .milliseconds(50))
+
+        #expect(refusals == 1)
+        #expect(closes == 0)
+        #expect(center.activeKey == nil)
+        #expect(store.load().isEmpty)
+        #expect(center.closedThisSession.isEmpty)
+        withExtendedLifetime(presentation) {}
+    }
+    #endif
+}
