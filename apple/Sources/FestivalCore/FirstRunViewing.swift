@@ -2,9 +2,9 @@ import Foundation
 
 // MARK: - Viewed slides
 
-/// Which carousel pages a person actually saw, so dismissing a guide early only records
-/// those pages as "don't show again" (operator batch 6, item 6.7). Unseen pages keep
-/// showing next time, matching the web's rule that new or changed slides reappear.
+/// Which carousel slides a person actually saw, so dismissing a guide early persists only
+/// those slides (operator batch 6, item 6.7). All offered slides are still suppressed for the
+/// current process session, while unviewed slides return on the next launch.
 public struct FirstRunViewing: Equatable, Sendable {
     /// Slide IDs shown on screen at least once during this presentation.
     public private(set) var viewedIDs: Set<String>

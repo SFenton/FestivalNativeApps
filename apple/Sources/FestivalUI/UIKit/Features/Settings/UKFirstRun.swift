@@ -1505,6 +1505,7 @@ final class UKFirstRunPresentation: NSObject, UISheetPresentationControllerDeleg
     private let slides: [FirstRunSlide]
     private var finished = false
     private let onClosed: ([FirstRunSlide]) -> Void
+    private let onRefused: () -> Void
 
     /// Presents a carousel.
     ///
@@ -1514,9 +1515,18 @@ final class UKFirstRunPresentation: NSObject, UISheetPresentationControllerDeleg
     ///   - session: The shared session used by live previews.
     ///   - presenter: The controller to present from.
     ///   - onClosed: Runs once with the slides actually viewed, however the sheet closed.
-    init(page: FirstRunPageKey, slides: [FirstRunSlide], session: FestivalSession, presenter: UIViewController, onClosed: @escaping ([FirstRunSlide]) -> Void) {
+    ///   - onRefused: Runs once when UIKit cannot accept the presentation.
+    init(
+        page: FirstRunPageKey,
+        slides: [FirstRunSlide],
+        session: FestivalSession,
+        presenter: UIViewController,
+        onClosed: @escaping ([FirstRunSlide]) -> Void,
+        onRefused: @escaping () -> Void = {}
+    ) {
         self.slides = slides
         self.onClosed = onClosed
+        self.onRefused = onRefused
         var finish: () -> Void = {}
         carousel = UKFirstRunCarouselViewController(page: page, slides: slides, session: session) { finish() }
         navigation = UKSheet.make(
@@ -1530,11 +1540,23 @@ final class UKFirstRunPresentation: NSObject, UISheetPresentationControllerDeleg
         if let sheet = navigation.sheetPresentationController {
             sheet.delegate = self
         }
-        objc_setAssociatedObject(navigation, &presentationKey, self, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         let presenting = presenter.presentedViewController ?? presenter
+        if presenter.view.window == nil
+            || presenting.presentedViewController != nil
+            || presenting.isBeingDismissed
+            || presenting.isBeingPresented {
+            refused(deferred: true)
+            return
+        }
+        objc_setAssociatedObject(navigation, &presentationKey, self, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         let animated = !(UKAccessibility.appReduceMotion || DebugAnimationOverride.stillBackground)
         presenting.present(navigation, animated: animated) { [weak self] in
             self?.carousel.presentationDidFinish(animated: animated)
+        }
+        DispatchQueue.main.async { [weak self, weak navigation] in
+            guard let self, !self.finished, let navigation,
+                  navigation.presentingViewController == nil else { return }
+            self.refused()
         }
     }
 
@@ -1554,6 +1576,16 @@ final class UKFirstRunPresentation: NSObject, UISheetPresentationControllerDeleg
         finished = true
         onClosed(carousel.viewedSlides)
     }
+
+    private func refused(deferred: Bool = false) {
+        guard !finished else { return }
+        finished = true
+        if deferred {
+            DispatchQueue.main.async { [onRefused] in onRefused() }
+        } else {
+            onRefused()
+        }
+    }
 }
 
 nonisolated(unsafe) private var presentationKey: UInt8 = 0
@@ -1565,6 +1597,7 @@ nonisolated(unsafe) private var presentationKey: UInt8 = 0
 @MainActor
 final class UKFirstRunSettingsSection: UIView {
     private let session: FestivalSession
+    private var presentation: UKFirstRunPresentation?
 
     /// Creates the section.
     ///
@@ -1607,17 +1640,23 @@ final class UKFirstRunSettingsSection: UIView {
         return row
     }
 
-    /// Reset the page's seen-state (as the web's `open()` calling `resetPage` first) and present
-    /// its full, ungated slide catalog.
+    /// Claim the shared slot and present the page's full, ungated slide catalog without clearing
+    /// earlier seen-state.
     private func replay(_ page: FirstRunPageKey) {
-        guard let presenter = nearestViewController() else { return }
-        let slides = FirstRunCatalog.slides(for: page)
-        session.firstRunCenter.store.resetPage(slides.map(\.id))
-        let replay = FirstRunSettingsSection.replaySlides(page)
         let center = session.firstRunCenter
-        _ = UKFirstRunPresentation(page: page, slides: replay, session: session, presenter: presenter) { viewed in
-            center.store.markSeen(viewed)
-        }
+        guard let presenter = nearestViewController(),
+              let replay = center.beginReplay(page) else { return }
+        presentation = UKFirstRunPresentation(
+            page: page, slides: replay, session: session, presenter: presenter,
+            onClosed: { [weak self] viewed in
+                center.close(page: page, offered: replay, viewed: viewed)
+                self?.presentation = nil
+            },
+            onRefused: { [weak self] in
+                center.release(page.rawValue)
+                self?.presentation = nil
+            }
+        )
     }
 }
 
@@ -1642,6 +1681,7 @@ extension UIView {
 final class UKFirstRunPageWatcher {
     private let page: FirstRunPageKey
     private let session: FestivalSession
+    private let center: FirstRunCenter
     private weak var host: UIViewController?
     private var presentation: UKFirstRunPresentation?
     private var shown: [FirstRunSlide] = []
@@ -1656,9 +1696,16 @@ final class UKFirstRunPageWatcher {
     ///   - page: The page whose catalogue to evaluate.
     ///   - session: Shared session.
     ///   - host: The page's controller, which presents the carousel.
-    init(page: FirstRunPageKey, session: FestivalSession, host: UIViewController) {
+    ///   - center: Injectable coordinator; defaults to the session-owned coordinator.
+    init(
+        page: FirstRunPageKey,
+        session: FestivalSession,
+        host: UIViewController,
+        center: FirstRunCenter? = nil
+    ) {
         self.page = page
         self.session = session
+        self.center = center ?? session.firstRunCenter
         self.host = host
         observations.observe { [weak self] in
             _ = self?.session.selectedPlayer
@@ -1695,29 +1742,38 @@ final class UKFirstRunPageWatcher {
     /// The page went away: free the slot.
     func disappeared() {
         visible = false
-        session.firstRunCenter.release(page.rawValue)
+        if presentation == nil {
+            center.release(page.rawValue)
+        }
     }
 
     /// Recompute which slides (if any) should show, and claim the shared slot if so.
     func evaluate() {
-        let center = session.firstRunCenter
         lastGate = gateFlags()
         guard visible, center.debugMode != .off, presentation == nil, let host, host.view.window != nil else { return }
         let flags = gateFlags()
         let context = FirstRunPresentationPolicy.gateContext(
-            hasPlayer: session.selectedPlayer != nil, hideShop: flags[0], disableShopHighlighting: flags[1],
+            for: page, hasPlayer: session.selectedPlayer != nil, hideShop: flags[0], disableShopHighlighting: flags[1],
             experimentalRanks: flags[2], alwaysShow: center.debugMode == .force
         )
-        let slides = FirstRunPresentationPolicy.slides(for: page, debugMode: center.debugMode, context: context, seen: center.store.load())
+        let slides = center.pendingSlides(for: page, context: context)
         guard !slides.isEmpty, center.claim(page.rawValue) else { return }
         shown = slides
-        presentation = UKFirstRunPresentation(page: page, slides: slides, session: session, presenter: host) { [weak self] viewed in
-            guard let self else { return }
-            center.store.markSeen(viewed)
-            center.release(page.rawValue)
-            shown = []
-            presentation = nil
-        }
+        let center = self.center
+        let page = self.page
+        presentation = UKFirstRunPresentation(
+            page: page, slides: slides, session: session, presenter: host,
+            onClosed: { [weak self] viewed in
+                center.close(page: page, offered: slides, viewed: viewed)
+                self?.shown = []
+                self?.presentation = nil
+            },
+            onRefused: { [weak self] in
+                center.release(page.rawValue)
+                self?.shown = []
+                self?.presentation = nil
+            }
+        )
     }
 }
 #endif
