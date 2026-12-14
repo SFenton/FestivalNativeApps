@@ -10,9 +10,9 @@ import XCTest
 final class WhatsNewJourneyTests: XCTestCase {
     private static let fixture = ProcessInfo.processInfo.environment["FST_FIXTURE_URL"] ?? "http://127.0.0.1:18791"
     /// The first `ReleaseNotes` bullet, under the first heading, so it is on screen at launch.
-    private static let releaseNote = "Songs you haven't scored show song information without a repeated no-score line or intensity meter."
-    /// The note's last painted line at the 402 pt viewport (it wraps to three lines).
-    private static let releaseNoteEnd = "meter."
+    private static let releaseNote = "Filter and Sort controls stay in place while Songs loads instead of shifting as results arrive."
+    /// The note's last painted line at the 402 pt viewport (it wraps across lines).
+    private static let releaseNoteEnd = "arrive."
 
     @MainActor
     private func app(_ extra: [String: String]) -> XCUIApplication {
