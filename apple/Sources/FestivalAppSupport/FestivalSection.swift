@@ -53,6 +53,19 @@ package enum FestivalProfileKind: Sendable, Equatable {
 
 // MARK: - Tab visibility policy
 
+/// How a cross-tab route presents inside its host section's stack.
+package enum HostPresentation: Equatable, Sendable {
+    /// Push onto the host's canonical root (e.g. `Songs › Item Shop`, `Songs › Profile`).
+    case push
+    /// Replace the host's root directly with root drawer chrome and no Back button
+    /// (e.g. side-panel Leaderboards and Rivals under Compete).
+    case replaceRoot
+    /// When opened from another tab, replace the host's root directly (without showing
+    /// the host page as an intermediary) and show Back returning to the originating tab;
+    /// when already on the host tab, push normally.
+    case crossTabDirectDetail
+}
+
 /// How a route relates to the tab that owns it on phone and compact windows.
 package struct RouteOwnership: Equatable, Sendable {
     /// The section that hosts the route.
@@ -61,12 +74,23 @@ package struct RouteOwnership: Equatable, Sendable {
     package let route: AppRoute
     /// Whether reopening the route resets the host to `host › route`.
     package let resetsHostTrail: Bool
+    /// How the route presents inside its host section's stack.
+    package let presentation: HostPresentation
+
+    /// Whether the route replaces the host's root screen directly instead of pushing onto it.
+    package var replacesHostRoot: Bool { presentation == .replaceRoot }
 
     /// Creates one route-to-tab ownership result.
-    package init(host: FestivalSection, route: AppRoute, resetsHostTrail: Bool) {
+    package init(
+        host: FestivalSection,
+        route: AppRoute,
+        resetsHostTrail: Bool,
+        presentation: HostPresentation = .push
+    ) {
         self.host = host
         self.route = route
         self.resetsHostTrail = resetsHostTrail
+        self.presentation = presentation
     }
 }
 
@@ -198,13 +222,29 @@ package enum FestivalTabPolicy {
     ) -> RouteOwnership? {
         let canonical = canonicalRoute(route, selectedAccountId: selectedAccountId)
         guard let home = home(of: canonical),
-              !visible.contains(home.section),
+              home.section.map({ !visible.contains($0) }) ?? true,
               visible.contains(home.home) else { return nil }
         return RouteOwnership(
             host: home.home,
             route: canonical,
-            resetsHostTrail: home.resetsHostTrail
+            resetsHostTrail: home.resetsHostTrail,
+            presentation: home.presentation
         )
+    }
+
+    /// Whether `route` replaces `section`'s root screen directly instead of pushing onto it.
+    ///
+    /// On compact windows, Compete hosts the hidden Leaderboards and Rivals sections in its
+    /// tab slot. Replacing Compete's root directly avoids mounting or loading Compete
+    /// underneath and keeps root drawer chrome instead of a Back button to Compete.
+    ///
+    /// - Parameters:
+    ///   - route: The first route in `section`'s path.
+    ///   - section: The hosting tab section.
+    /// - Returns: True when `route` sits at index 0 of `section`'s stack.
+    package static func replacesHostRoot(_ route: AppRoute, on section: FestivalSection) -> Bool {
+        guard let home = home(of: route) else { return false }
+        return home.home == section && home.presentation == .replaceRoot
     }
 
     /// Kept for callers that only need the host section of a top-level route.
@@ -222,12 +262,13 @@ package enum FestivalTabPolicy {
     /// The route's own section, home tab and section-destination behavior.
     private static func home(
         of route: AppRoute
-    ) -> (section: FestivalSection, home: FestivalSection, resetsHostTrail: Bool)? {
+    ) -> (section: FestivalSection?, home: FestivalSection, resetsHostTrail: Bool, presentation: HostPresentation)? {
         switch route {
-        case .leaderboards: (.leaderboards, .compete, true)
-        case .rivals: (.rivals, .compete, true)
-        case .shop: (.shop, .songs, true)
-        case .statistics: (.statistics, .songs, false)
+        case .leaderboards: (.leaderboards, .compete, true, .replaceRoot)
+        case .rivals: (.rivals, .compete, true, .replaceRoot)
+        case .shop: (.shop, .songs, true, .push)
+        case .statistics: (.statistics, .songs, false, .push)
+        case .songDetail: (nil, .songs, false, .crossTabDirectDetail)
         default: nil
         }
     }
