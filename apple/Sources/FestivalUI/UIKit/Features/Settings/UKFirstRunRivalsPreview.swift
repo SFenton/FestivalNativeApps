@@ -221,7 +221,8 @@ final class UKFirstRunRivalRowSlot: UIView {
             albumArt: allowsArtwork ? song?.albumArt : nil,
             session: session, playerName: "You",
             rivalName: FirstRunRivalDemoCopy.headToHeadRival,
-            opensSong: false, redactsSongText: song == nil || song?.title.isEmpty == true
+            opensSong: false, redactsSongText: song == nil || song?.title.isEmpty == true,
+            pillBenchmark: .firstRunHeadToHead
         )
         row.isUserInteractionEnabled = false
         accessibilityIdentifier = identifier
@@ -1241,7 +1242,8 @@ final class UKFirstRunRivalsDetailPreview: UKFirstRunRivalPlaybackView, UKFirstR
                     song: comparison, albumArt: nil, session: session,
                     playerName: "You",
                     rivalName: FirstRunRivalDemoCopy.headToHeadRival,
-                    opensSong: false, redactsSongText: isPlaceholder
+                    opensSong: false, redactsSongText: isPlaceholder,
+                    pillBenchmark: .firstRunHeadToHead
                 )
                 return Self.settledHeight(
                     of: UKGroupSectionView.paddedRow(row), width: width

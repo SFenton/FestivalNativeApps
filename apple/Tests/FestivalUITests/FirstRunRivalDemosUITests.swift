@@ -243,6 +243,13 @@ struct FirstRunRivalDemosUITests {
         #expect(!rows.isEmpty)
         let stacks = rows.flatMap { descendants(in: $0) }.compactMap { $0 as? UKFittingStack }
         #expect(stacks.contains { $0.axis == .vertical })
+        let pillWidths = rows.flatMap { descendants(in: $0) }
+            .compactMap { $0 as? UKRivalStatusPill }
+            .map(\.bounds.width)
+        let firstWidth = try #require(pillWidths.first)
+        for width in pillWidths {
+            #expect(abs(width - firstWidth) < 0.5, "FRE pill width \(width) diverged from \(firstWidth)")
+        }
         for row in rows {
             for pill in descendants(in: row) where pill is UKRivalStatusPill {
                 let frame = pill.convert(pill.bounds, to: row)

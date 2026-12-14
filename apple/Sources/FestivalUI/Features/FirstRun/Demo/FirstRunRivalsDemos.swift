@@ -232,7 +232,8 @@ private struct FirstRunRivalsDetailCard: View {
                 albumArt: song.albumArt,
                 session: session,
                 playerName: "You",
-                rivalName: FirstRunRivalDemoCopy.headToHeadRival
+                rivalName: FirstRunRivalDemoCopy.headToHeadRival,
+                pillBenchmark: .firstRunHeadToHead
             )
         } else {
             FirstRunRivalFallbackRow(song: song, comparison: comparison)
@@ -269,7 +270,6 @@ private enum FirstRunRivalsDetailComparison {
 private struct FirstRunRivalFallbackRow: View {
     let song: Song
     let comparison: RivalSongComparison
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         let deltaColor: Color = comparison.rankDelta == 0
@@ -293,6 +293,7 @@ private struct FirstRunRivalFallbackRow: View {
                     .firstRunRedacted(song)
                 standingPills
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             Spacer(minLength: 8)
             let magnitude = abs(comparison.rankDelta)
             VStack(spacing: 0) {
@@ -316,31 +317,12 @@ private struct FirstRunRivalFallbackRow: View {
         )
     }
 
-    @ViewBuilder private var standingPills: some View {
-        let standing = RivalSongStanding(rankDelta: comparison.rankDelta)
-        let player = RivalStatusPill(
-            "#\(comparison.userRank) You", tint: standing.playerTint
+    private var standingPills: some View {
+        RivalStandingPills(
+            playerText: "#\(comparison.userRank) You",
+            rivalText: "#\(comparison.rivalRank) \(FirstRunRivalDemoCopy.headToHeadRival)",
+            standing: RivalSongStanding(rankDelta: comparison.rankDelta),
+            benchmark: .firstRunHeadToHead
         )
-        let rival = RivalStatusPill(
-            "#\(comparison.rivalRank) \(FirstRunRivalDemoCopy.headToHeadRival)",
-            tint: standing.rivalTint
-        )
-        if dynamicTypeSize.isAccessibilitySize {
-            VStack(alignment: .leading, spacing: 4) {
-                player.fixedSize(horizontal: false, vertical: true)
-                rival.fixedSize(horizontal: false, vertical: true)
-            }
-        } else {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 6) {
-                    player
-                    rival
-                }
-                VStack(alignment: .leading, spacing: 4) {
-                    player
-                    rival
-                }
-            }
-        }
     }
 }

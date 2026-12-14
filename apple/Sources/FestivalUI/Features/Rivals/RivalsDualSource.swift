@@ -91,11 +91,19 @@ private struct RivalDualDetailContent: View {
                         subtitle: "You and this rival don't share any scored songs yet."
                     )
                 } else {
+                    let rivalName = detail.rival.displayName ?? name ?? "Rival"
+                    let playerName = session.selectedPlayer?.displayName ?? "You"
+                    let pillBenchmark = RivalPillWidthBenchmark(
+                        playerName: playerName,
+                        rivalName: rivalName,
+                        songs: categories.flatMap { Array($0.songs.prefix(5)) }
+                    )
                     HorizontalCarousel("\(displayName) Rivalry", items: categories, minimumCardWidth: 300) { category in
                         RivalDualCategoryCard(
                             session: session, category: category, rivalId: rivalId, scope: scope,
-                            rivalName: detail.rival.displayName ?? name ?? "Rival",
-                            playerName: session.selectedPlayer?.displayName ?? "You",
+                            rivalName: rivalName,
+                            playerName: playerName,
+                            pillBenchmark: pillBenchmark,
                             songsById: songsById
                         )
                     }
@@ -140,6 +148,7 @@ struct RivalDualCategoryCard: View {
     let scope: RivalScope?
     let rivalName: String
     let playerName: String
+    let pillBenchmark: RivalPillWidthBenchmark
     let songsById: [String: Song]
 
     var body: some View {
@@ -148,7 +157,7 @@ struct RivalDualCategoryCard: View {
                 let match = songsById[song.songId]
                 let row = RivalSongRowContent(
                     song: song, albumArt: match?.albumArt, session: session,
-                    playerName: playerName, rivalName: rivalName
+                    playerName: playerName, rivalName: rivalName, pillBenchmark: pillBenchmark
                 )
                 if let match {
                     NavigationLink(value: AppRoute.songDetail(match)) { row }
