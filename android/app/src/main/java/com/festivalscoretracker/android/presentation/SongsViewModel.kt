@@ -12,6 +12,7 @@ import com.festivalscoretracker.android.core.shop.SongRelatedPublicationPolicy
 import com.festivalscoretracker.android.core.songs.SongCatalogBuckets
 import com.festivalscoretracker.android.core.songs.SongCatalogSort
 import com.festivalscoretracker.android.core.songs.SongFilter
+import com.festivalscoretracker.android.core.songs.SongHeaderSubtitle
 import com.festivalscoretracker.android.core.songs.SongListHeader
 import com.festivalscoretracker.android.core.songs.SongListInputs
 import com.festivalscoretracker.android.core.songs.SongListPipeline
@@ -93,6 +94,8 @@ data class SongsUiState(
     val availableDecades: List<Int> = emptyList(),
     val durationBuckets: List<Int> = emptyList(),
     val publicationRefreshing: Boolean = false,
+    val settledSearch: String = "",
+    val filterFingerprint: String = "",
 ) {
     /** Whether a saved filter applies (gold Filter icon; web `isFilterActive`). */
     val filterActive: Boolean get() = prefs.filterActive(hasPlayer, hideShop)
@@ -111,6 +114,21 @@ data class SongsUiState(
 
     /** Empty-list message. */
     val emptyMessage: String get() = if (filtersApplied) "No songs match the filters." else "No songs match your search."
+
+    /**
+     * Header subtitle: "{n} Songs", or "{m} Filtered Songs · {n} Total Songs" while narrowed,
+     * else null until the catalogue is loaded and unfiltered/filtered rows are ready.
+     */
+    val headerSubtitle: String?
+        get() = if (catalog is LoadState.Loaded && !invalidSavedFilter) {
+            SongHeaderSubtitle.format(filteredCount = rows.size, totalCount = totalSongs)
+        } else {
+            null
+        }
+
+    /** Whether a user-started pull refresh is in progress. */
+    val isManualRefreshing: Boolean
+        get() = catalog is LoadState.Loaded && catalog.refreshing && !publicationRefreshing
 }
 
 /**
@@ -246,6 +264,11 @@ class SongsViewModel(
             effectiveSort = savedSort.mode, hasPlayer = app.selectedPlayer != null, hideShop = app.hideShop,
             filterInvalidScores = app.filterInvalidScores, sortChart = filter.scopedTo(app.visibleInstruments).instrument,
             visibleMetadata = app.visibleMetadata,
+            settledSearch = text,
+            filterFingerprint = listOf(
+                saved.filter, saved.general, saved.playerFilter, app.filterInvalidScores,
+                app.leeway, app.hideShop, app.visibleInstruments,
+            ).joinToString("|"),
             availableSeasons = if (app.selectedPlayer == null) emptyList() else seasons(player),
         )
         val payload = catalog.valueOrNull ?: return base

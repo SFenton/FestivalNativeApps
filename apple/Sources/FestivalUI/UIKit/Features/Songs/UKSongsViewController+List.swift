@@ -397,8 +397,64 @@ extension UKSongsViewController: UKContentColumnProviding {
             chromeGate.revealIfReady(presented.allowsBottomFilterRow)
         }
         applyPresentation(pipeline: pipeline)
+        updateHeaderSubtitle()
         updateTools(pipeline: pipeline)
         updateRefreshAnchor()
+    }
+
+    /// Header subtitle showing the total catalogue size, or filtered vs total counts
+    /// while search or filters narrow the list.
+    var headerSubtitle: String? {
+        guard case let .loaded(payload) = state else { return nil }
+        switch presented {
+        case .list, .empty:
+            return SongsHeaderSubtitle.format(
+                filteredCount: visibleSongs.count,
+                totalCount: payload.catalog.songs.count
+            )
+        case .loading, .failed, .savedFiltersInvalid, .sortFailed:
+            return nil
+        }
+    }
+
+    /// Keeps the native navigation bar subtitle synchronized with the visible and total counts.
+    func updateHeaderSubtitle() {
+        let subtitle = headerSubtitle
+        guard isVisible else {
+            lastHeaderSubtitle = subtitle
+            return
+        }
+        if let subtitle, lastHeaderSubtitle == nil, !headerTransitionPending {
+            headerSubtitleController.revealFirst(subtitle)
+            lastHeaderSubtitle = subtitle
+            return
+        }
+        if subtitle != lastHeaderSubtitle, subtitle != nil {
+            if !headerTransitionPending {
+                headerTransitionRevision = headerSubtitleController.begin(.updating)
+                headerTransitionPending = true
+            }
+        }
+        lastHeaderSubtitle = subtitle
+        if subtitle == nil {
+            headerSubtitleController.hide()
+            headerTransitionPending = false
+            headerTransitionRevision = nil
+            return
+        }
+        if headerTransitionPending {
+            let workInFlight = state.isLoading || searchText != settledSearch || refreshing
+            guard !workInFlight else { return }
+            headerSubtitleController.finish(
+                subtitle,
+                revision: headerTransitionRevision,
+                revealReady: gate.showsContent
+            )
+            if gate.showsContent {
+                headerTransitionPending = false
+                headerTransitionRevision = nil
+            }
+        }
     }
 
     private func applyPresentation(pipeline: SongsPipeline) {

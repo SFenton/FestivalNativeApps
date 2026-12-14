@@ -148,6 +148,11 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
     var topFilterRow: UKSongsTopFilterRow?
     var topFilterRowTop: NSLayoutConstraint?
     lazy var chromeGate = UKChromeRevealGate(owner: self)
+    lazy var headerSubtitleController = UKSongsHeaderSubtitleController(navigationItem: navigationItem)
+    var lastHeaderSubtitle: String?
+    var headerTransitionRevision: Int?
+    var headerTransitionPending = false
+    var preFilterHeaderSubtitle: String?
     let searchController = UISearchController(searchResultsController: nil)
     let topSearchBar = UISearchBar()
     let rowHeightMeasurer = UKSongRowHeightMeasurer()
@@ -203,6 +208,7 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
         view.backgroundColor = .clear
         view.accessibilityIdentifier = "fst.songs.page"
         ukSetPageTitle("Songs", role: .root)
+        headerSubtitleController.attach()
         chromeGate.onChange = { [weak self] _ in
             guard let self, self.lastPlacement == .system,
                   self.context.shell?.pageToolsRowEdge != .top else { return }
@@ -491,6 +497,7 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
     private func revealList() {
         sectionBarNeedsUpdate()
         chromeGate.revealIfReady(presented.allowsBottomFilterRow)
+        updateHeaderSubtitle()
     }
 
     // MARK: Loading
@@ -544,6 +551,8 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
         let revision = session.publicationRevision
         guard isVisible, revision != shownRevision, !refreshing else { return }
         refreshing = true
+        headerTransitionRevision = headerSubtitleController.begin(.updating, publication: true)
+        headerTransitionPending = true
         hasRefreshed = true
         recompute()
         Task { @MainActor [weak self] in
@@ -578,6 +587,10 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
 
     /// Refreshes the public catalogue, preserving the last-viewed process cache.
     func reloadCatalogue(publicationRefresh: Bool = false) async {
+        if !publicationRefresh, !state.isLoading {
+            headerTransitionRevision = headerSubtitleController.begin(.refreshing)
+            headerTransitionPending = true
+        }
         let prior: CatalogPayload?
         if case let .loaded(payload) = state {
             prior = payload
@@ -634,6 +647,14 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
         guard text != searchText else { return }
         searchText = text
         searchTask?.cancel()
+        if text == settledSearch {
+            headerTransitionPending = false
+            headerTransitionRevision = nil
+            headerSubtitleController.cancel(lastHeaderSubtitle)
+        } else {
+            headerTransitionRevision = headerSubtitleController.begin(.filtering)
+            headerTransitionPending = true
+        }
         recompute()
         searchTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(250))

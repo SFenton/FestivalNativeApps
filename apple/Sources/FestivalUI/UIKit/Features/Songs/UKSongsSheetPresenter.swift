@@ -11,13 +11,17 @@ extension UIViewController {
     ///   - closeIdentifier: Close button identifier.
     ///   - size: Sheet size.
     func ukPresentSongsSheet(
-        _ content: UIViewController, title: String, closeIdentifier: String, size: FestivalSheetSize
+        _ content: UIViewController, title: String, closeIdentifier: String, size: FestivalSheetSize,
+        onDismiss: (() -> Void)? = nil
     ) {
         let sheet = UKSheet.make(
             content, title: title, closeIdentifier: closeIdentifier, size: size,
             regularWidth: traitCollection.horizontalSizeClass == .regular
         )
-        sheet.onDismiss = { [weak self] in self?.ukPageToolsDidChange() }
+        sheet.onDismiss = { [weak self] in
+            self?.ukPageToolsDidChange()
+            onDismiss?()
+        }
         present(sheet, animated: true)
     }
 }

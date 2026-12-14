@@ -54,6 +54,7 @@ public sealed partial class SongsPage : Page, IPageBack
     /// <summary>List width the enabled pills need inline, measured at the current text size.</summary>
     private double metadataRequired = double.PositiveInfinity;
     private readonly TopEdgeFade edgeFade;
+    private readonly DispatcherQueueTimer headerTicker;
 
     /// <summary>Viewport-relative text tops of the first visible row's section title and the next one (edge-fade cut).</summary>
     private double? fadeOwnTop, fadeNextTop;
@@ -106,6 +107,15 @@ public sealed partial class SongsPage : Page, IPageBack
     {
         ViewModel = new SongsViewModel(App.Session);
         InitializeComponent();
+        headerTicker = DispatcherQueue.CreateTimer();
+        headerTicker.Interval = TimeSpan.FromMilliseconds(16);
+        headerTicker.Tick += (_, _) =>
+        {
+            ViewModel.AdvanceHeaderSubtitle();
+            if (ViewModel.HeaderSubtitlePhase == SongsHeaderSubtitleTransition.Phase.Subtitle ||
+                ViewModel.HeaderSubtitlePhase == SongsHeaderSubtitleTransition.Phase.Hidden)
+                headerTicker.Stop();
+        };
         ViewModel.PropertyChanged += OnViewModelChanged;
         ViewModel.PublicationSwap.ContentRevealed += OnPublicationRefreshRevealed;
         ScreenReader.Attach(this, [ViewModel], () => ViewModel.IsLoading,
@@ -128,6 +138,7 @@ public sealed partial class SongsPage : Page, IPageBack
         edgeFade = new TopEdgeFade(ListFadeSource, ListFadeHost);
         Loaded += (_, _) => AttachEdgeFadeSettings();
         Loaded += OnReturned;
+        Loaded += (_, _) => ViewModel.AnimateSubtitleTransition = Motion.Allowed;
         Unloaded += (_, _) => DetachEdgeFadeSettings();
         Unloaded += (_, _) => StopJumpTrace();
     }
@@ -213,6 +224,10 @@ public sealed partial class SongsPage : Page, IPageBack
             case nameof(SongsViewModel.IsPublicationRefreshing) when ViewModel.IsPublicationRefreshing:
                 BeginPublicationRefresh();
                 break;
+            case nameof(SongsViewModel.HeaderSubtitlePhase):
+                UpdateHeaderSubtitleVisual();
+                headerTicker.Start();
+                break;
         }
     }
 
@@ -240,6 +255,7 @@ public sealed partial class SongsPage : Page, IPageBack
     /// <param name="e">Unused.</param>
     private void OnPublicationRefreshRevealed(object? sender, EventArgs e)
     {
+        ViewModel.RevealHeaderSubtitle();
         var holder = refreshFocusHolder;
         refreshFocusHolder = null;
         if (holder is null || !IsLoaded || XamlRoot is null || !ViewModel.ShowList) return;
@@ -1130,6 +1146,31 @@ public sealed partial class SongsPage : Page, IPageBack
         }
         FilterInstrumentPicker.Instruments = ViewModel.FilterDraft.Instruments;
         FilterInstrumentPicker.Selected = ViewModel.FilterDraft.SelectedInstrument;
+    }
+
+    /// <summary>Crossfades the settled count and inline status layers without resizing the header.</summary>
+    private void UpdateHeaderSubtitleVisual()
+    {
+        var phase = ViewModel.HeaderSubtitlePhase;
+        var spinner = phase is SongsHeaderSubtitleTransition.Phase.Spinner or SongsHeaderSubtitleTransition.Phase.SpinnerOut;
+        var subtitle = phase == SongsHeaderSubtitleTransition.Phase.Subtitle;
+        CountSubtitle.OpacityTransition = Motion.Allowed && ViewModel.AnimateSubtitleTransition
+            ? new ScalarTransition { Duration = phase == SongsHeaderSubtitleTransition.Phase.Subtitle
+                ? SongsHeaderSubtitleTransition.SubtitleIn
+                : SongsHeaderSubtitleTransition.SubtitleOut }
+            : null;
+        StatusSubtitle.OpacityTransition = Motion.Allowed && ViewModel.AnimateSubtitleTransition
+            ? new ScalarTransition { Duration = phase == SongsHeaderSubtitleTransition.Phase.SpinnerOut
+                ? SongsHeaderSubtitleTransition.StandaloneSpinnerOut
+                : SongsHeaderSubtitleTransition.SpinnerIn }
+            : null;
+        CountSubtitle.Opacity = subtitle ? 1 : 0;
+        StatusSubtitle.Opacity = phase == SongsHeaderSubtitleTransition.Phase.Spinner ? 1 : 0;
+        SubtitleSpinner.IsActive = spinner;
+        AutomationProperties.SetAccessibilityView(
+            CountSubtitle, subtitle ? AccessibilityView.Content : AccessibilityView.Raw);
+        AutomationProperties.SetAccessibilityView(
+            StatusSubtitle, spinner ? AccessibilityView.Content : AccessibilityView.Raw);
     }
 
     /// <summary>Instrument Selector choice (web <c>instrumentFilter</c>): applies live and reveals its bucket sections.</summary>

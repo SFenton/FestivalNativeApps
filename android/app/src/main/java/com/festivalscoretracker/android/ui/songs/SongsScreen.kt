@@ -4,6 +4,8 @@ import com.festivalscoretracker.android.ui.common.rememberPageFadeInWindow
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -50,6 +52,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.adaptive.currentWindowSize
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
@@ -107,6 +110,7 @@ import com.festivalscoretracker.android.core.songs.SongRowModel
 import com.festivalscoretracker.android.core.songs.SongSection
 import com.festivalscoretracker.android.core.songs.SongSectionIndex
 import com.festivalscoretracker.android.core.songs.SongSortDraft
+import com.festivalscoretracker.android.core.songs.SongsHeaderSubtitleTransition
 import com.festivalscoretracker.android.presentation.LoadState
 import com.festivalscoretracker.android.presentation.SongsUiState
 import com.festivalscoretracker.android.presentation.SongsViewModel
@@ -147,6 +151,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.delay
 import com.festivalscoretracker.android.ui.common.FestivalAlertDialog
 
 // region Songs screen
@@ -207,6 +212,21 @@ fun SongsScreen(
     Box(modifier.fillMaxSize()) {
         FestivalScreen(
             title = "Songs",
+            subtitleContent = {
+                SongsHeaderSubtitle(
+                    subtitle = state.headerSubtitle,
+                    filterKey = state.filterFingerprint,
+                    status = when {
+                        state.isManualRefreshing -> SongsHeaderSubtitleTransition.Status.Refreshing
+                        state.publicationRefreshing -> SongsHeaderSubtitleTransition.Status.Updating
+                        search != state.settledSearch -> SongsHeaderSubtitleTransition.Status.Filtering
+                        else -> null
+                    },
+                    workPending = state.isManualRefreshing || state.publicationRefreshing ||
+                        search != state.settledSearch,
+                    publication = state.publicationRefreshing,
+                )
+            },
             isRoot = true,
             fadeInWindow = fadeIn,
             scrolled = scrolled,
@@ -214,7 +234,11 @@ fun SongsScreen(
             // not after them (issue #160, as Suggestions #112).
             actionsReadFirst = true,
             actions = {
-                SongsPageTools(state, quickLinks, windowWidthDp, onSort = { showSort = true }, onFilter = { showFilter = true })
+                SongsPageTools(
+                    state, quickLinks, windowWidthDp,
+                    onSort = { showSort = true },
+                    onFilter = { showFilter = true },
+                )
             },
         ) { padding ->
             when (val catalog = state.catalog) {
@@ -261,6 +285,134 @@ fun SongsScreen(
         InvalidScoreAlert(shown, onDismiss = { warning = null }, onOpenSettings = { warning = null; onOpenSettings() })
     }
 }
+
+/** Animated count/status layer used as the Songs navigation subtitle. */
+@Composable
+internal fun SongsHeaderSubtitle(
+        subtitle: String?,
+        filterKey: String = "",
+        status: SongsHeaderSubtitleTransition.Status?,
+        workPending: Boolean,
+        publication: Boolean,
+    ) {
+        val transition = remember { SongsHeaderSubtitleTransition() }
+        var phase by remember { mutableStateOf(transition.phase) }
+        var stateVersion by remember { mutableStateOf(transition.stateVersion) }
+        var lastTarget by remember { mutableStateOf<String?>(null) }
+        var lastFilterKey by remember { mutableStateOf<String?>(null) }
+        val subtitleAlpha = remember { Animatable(0f) }
+        val statusAlpha = remember { Animatable(0f) }
+        val reduceMotion = LocalFestivalAccessibility.current.reduceMotion
+        var logicalTime by remember { mutableStateOf(0L) }
+        val now = { logicalTime }
+
+        fun sync() {
+            phase = transition.phase
+            stateVersion = transition.stateVersion
+            lastTarget = transition.pendingSubtitle
+        }
+
+        LaunchedEffect(subtitle, filterKey, status, workPending, publication) {
+            val previousTarget = lastTarget
+            val previousFilterKey = lastFilterKey
+            val filterChanged = previousFilterKey != null && filterKey != previousFilterKey
+            when {
+                transition.phase == SongsHeaderSubtitleTransition.Phase.Hidden && subtitle != null && status == null -> {
+                    transition.revealFirst(subtitle, now())
+                    lastFilterKey = filterKey
+                }
+                subtitle == null && status == null -> {
+                    transition.hide(now())
+                    lastFilterKey = filterKey
+                }
+                status != null -> {
+                    transition.begin(
+                        status, subtitle, workPending, now(),
+                        if (publication) SongsHeaderSubtitleTransition.PUBLICATION_SPINNER_OUT_MS
+                        else SongsHeaderSubtitleTransition.STANDALONE_SPINNER_OUT_MS,
+                    )
+                    if (!workPending) transition.finishWork(subtitle, now = now())
+                    lastFilterKey = filterKey
+                }
+                transition.phase != SongsHeaderSubtitleTransition.Phase.Hidden && filterChanged -> {
+                    transition.begin(SongsHeaderSubtitleTransition.Status.Filtering, subtitle, false, now())
+                    transition.finishWork(subtitle, now = now())
+                    lastFilterKey = filterKey
+                }
+                transition.phase != SongsHeaderSubtitleTransition.Phase.Hidden &&
+                    subtitle != previousTarget && transition.phase == SongsHeaderSubtitleTransition.Phase.Subtitle -> {
+                    transition.begin(SongsHeaderSubtitleTransition.Status.Updating, subtitle, false, now())
+                    transition.finishWork(subtitle, now = now())
+                }
+                else -> transition.finishWork(subtitle, now = now())
+            }
+            sync()
+        }
+
+        LaunchedEffect(phase, stateVersion, workPending) {
+            val delayMillis = transition.nextDelayMilliseconds(now(), reduceMotion) ?: return@LaunchedEffect
+            if (delayMillis > 0L) delay(delayMillis)
+            logicalTime += delayMillis
+            transition.advance(now(), reduceMotion)
+            sync()
+        }
+
+        LaunchedEffect(phase, reduceMotion) {
+            if (reduceMotion) {
+                subtitleAlpha.snapTo(if (phase == SongsHeaderSubtitleTransition.Phase.Subtitle) 1f else 0f)
+                statusAlpha.snapTo(if (phase == SongsHeaderSubtitleTransition.Phase.Spinner) 1f else 0f)
+                return@LaunchedEffect
+            }
+            val duration = when (phase) {
+                SongsHeaderSubtitleTransition.Phase.Subtitle -> transition.subtitleFadeMilliseconds
+                SongsHeaderSubtitleTransition.Phase.SubtitleOut -> SongsHeaderSubtitleTransition.SUBTITLE_OUT_MS
+                SongsHeaderSubtitleTransition.Phase.Spinner -> SongsHeaderSubtitleTransition.SPINNER_IN_MS
+                SongsHeaderSubtitleTransition.Phase.SpinnerOut -> transition.spinnerOutMilliseconds
+                else -> 0
+            }
+            coroutineScope {
+                launch {
+                    subtitleAlpha.animateTo(
+                        if (phase == SongsHeaderSubtitleTransition.Phase.Subtitle) 1f else 0f,
+                        tween(duration, easing = LinearOutSlowInEasing),
+                    )
+                }
+                launch {
+                    statusAlpha.animateTo(
+                        if (phase == SongsHeaderSubtitleTransition.Phase.Spinner) 1f else 0f,
+                        tween(duration, easing = LinearOutSlowInEasing),
+                    )
+                }
+            }
+        }
+
+        Box(Modifier.fillMaxWidth().sizeIn(minHeight = 20.dp), contentAlignment = Alignment.CenterStart) {
+            transition.displayedSubtitle?.let {
+                Text(
+                    it,
+                    modifier = Modifier.graphicsLayer { alpha = subtitleAlpha.value }.testTag("fst.nav.subtitle"),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            transition.status?.let { current ->
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.graphicsLayer { alpha = statusAlpha.value },
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(14.dp).clearAndSetSemantics {}
+                            .testTag("fst.songs.subtitle.spinner"),
+                        strokeWidth = 2.dp,
+                        color = Color.White,
+                        trackColor = Color.White.copy(alpha = .1f),
+                    )
+                    Text(current.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+    }
 
 /**
  * Quick Links, Sort and Filter (always; General filters only without a player): the page's own tools, in the floating
