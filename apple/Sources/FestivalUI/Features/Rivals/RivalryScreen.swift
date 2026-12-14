@@ -189,9 +189,19 @@ struct RivalryScreen: View {
                         } action: { hidden in
                             titleHidden = hidden
                         }
+                        let resolvedRivalName = detail.rival.displayName ?? name ?? "Rival"
+                        let playerName = session.selectedPlayer?.displayName ?? "You"
+                        let pillBenchmark = RivalPillWidthBenchmark(
+                            playerName: playerName,
+                            rivalName: resolvedRivalName,
+                            songs: category.songs
+                        )
                         FestivalGlassSection {
                             ForEach(category.songs) { song in
-                                songRow(song, rivalName: detail.rival.displayName ?? name ?? "Rival")
+                                songRow(
+                                    song, playerName: playerName, rivalName: resolvedRivalName,
+                                    pillBenchmark: pillBenchmark
+                                )
                             }
                         }
                         .padding(.horizontal, 16)
@@ -209,11 +219,14 @@ struct RivalryScreen: View {
     }
 
     @ViewBuilder
-    private func songRow(_ song: RivalSongComparison, rivalName: String) -> some View {
+    private func songRow(
+        _ song: RivalSongComparison, playerName: String, rivalName: String,
+        pillBenchmark: RivalPillWidthBenchmark
+    ) -> some View {
         let match = songsById[song.songId]
         let row = RivalSongRowContent(
             song: song, albumArt: match?.albumArt, session: session,
-            playerName: session.selectedPlayer?.displayName ?? "You", rivalName: rivalName
+            playerName: playerName, rivalName: rivalName, pillBenchmark: pillBenchmark
         )
         if let match {
             NavigationLink(value: AppRoute.songDetail(match)) { row }
