@@ -4,9 +4,9 @@ import Foundation
 
 /// Any allowlisted keyless GET that the shared request helper can resolve.
 ///
-/// `PublicEndpoint` (publication-pinned), `OperationalEndpoint` and
-/// `RivalsEndpoint` (both unpinned) conform. Add a new read by adding a case to
-/// one of them; never create another `URLSession`.
+/// `PublicEndpoint` (publication-aware or operationally classified) and
+/// `OperationalEndpoint` conform. Add a new read by adding a case to one of them;
+/// never create another `URLSession`.
 protocol ServiceEndpoint: Sendable {
     /// Build the request URL from individually validated segments.
     ///
@@ -148,7 +148,7 @@ extension FestivalAPI {
     ) async throws -> ServiceResponse<Data> {
         let url = try endpoint.url(relativeTo: baseURL)
         let observed = observesPublication ? try await publication().publicationId : nil
-        let response = try await send(Self.makeRequest(url))
+        let response = try await sendWithCommitRetry(Self.makeRequest(url))
         _ = try Self.mapStatus(response, acceptsSyncing: acceptsSyncing)
         return ServiceResponse(
             value: response.data,

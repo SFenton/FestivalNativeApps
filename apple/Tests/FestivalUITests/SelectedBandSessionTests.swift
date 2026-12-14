@@ -89,7 +89,7 @@ func selectedBandSession(
 // MARK: - Band score index
 
 /// The band index loads from `/song-rows` only, applies to Songs from the same
-/// publication, and is cleared (back to loading) by a new publication (#340).
+/// publication, and atomically advances with a coherent new publication (#340).
 @MainActor
 @Test func selectedBandIndexLoadsAndGatesOnPublication() async throws {
     let transport = HostedBandSongRowsTransport()
@@ -110,9 +110,8 @@ func selectedBandSession(
         == ["/api/rankings/bands/Band_Duets/\(HostedBandSongRowsTransport.scoredTeam)/song-rows"])
 
     try await session.observe(publicationId: 8)
-    #expect(session.bandLoadState == .loading)
-    #expect(session.selectedBandScores.isEmpty)
-    #expect(!session.hasCurrentBandScores(forCatalogue: 8))
+    #expect(session.bandLoadState == .available)
+    #expect(session.selectedBandScores["fixture-pulse"]?.score == 1_234_567)
 }
 
 /// An unpublished projection (503) fails the band index rather than reading as "no

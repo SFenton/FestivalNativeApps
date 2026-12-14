@@ -208,7 +208,6 @@ extension FestivalAPI {
         guard response.count <= top else {
             throw FestivalAPIError.invalidLeaderboard
         }
-        try await rememberUnverified(payload, for: resource)
         return LeaderboardPayload(
             page: page, leaderboard: response,
             publicationId: payload.publicationId,

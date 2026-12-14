@@ -28,7 +28,6 @@ extension FestivalAPI {
         let payload = try await read(resource)
         let response = try JSONDecoder().decode(RankingsResponse.self, from: payload.data)
         try response.validate(instrument: instrument)
-        try await rememberUnverified(payload, for: resource)
         return RankingsPayload(
             page: page, rankings: response,
             publicationId: payload.publicationId,
@@ -61,7 +60,6 @@ extension FestivalAPI {
         let payload = try await read(resource)
         let response = try JSONDecoder().decode(BandRankingsResponse.self, from: payload.data)
         try response.validate(bandType: bandType)
-        try await rememberUnverified(payload, for: resource)
         return BandRankingsPayload(
             page: page, rankings: response,
             publicationId: payload.publicationId,

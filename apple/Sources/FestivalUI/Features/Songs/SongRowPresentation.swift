@@ -7,8 +7,6 @@ import FestivalCore
 enum SongRowProfileContent {
     /// Nothing (anonymous, or a band with nothing to show).
     case none
-    /// "Player scores paused until songs update".
-    case pausedPlayer
     /// Per-chart status chips.
     case chips([SongInstrumentBadge])
     /// The one-line selected-chart summary (``SongProfileSummary``).
@@ -17,8 +15,6 @@ enum SongRowProfileContent {
     case bandLoading(String)
     /// "Band scores unavailable".
     case bandFailed
-    /// "Band scores paused until songs update".
-    case bandPaused
     /// The band's score pills.
     case bandFields([SongMetadataField])
 }
@@ -81,7 +77,7 @@ struct SongRowPresentation {
     /// The selected player's scores for this song as the row shows them: raw, or with
     /// Filter Invalid Scores applied.
     var playerScores: SongEffectiveScores {
-        guard showsProfile else { return SongEffectiveScores(scores: [:]) }
+        guard showsProfile, scoreDataCurrent else { return SongEffectiveScores(scores: [:]) }
         let raw = session.selectedPlayerScores[song.songId] ?? [:]
         guard let invalidScoreLeeway, !raw.isEmpty else { return SongEffectiveScores(scores: raw) }
         return InvalidScorePolicy.resolve(raw, song: song, leeway: invalidScoreLeeway, overThreshold: overThresholdCharts)
@@ -146,7 +142,7 @@ struct SongRowPresentation {
     /// What goes under the title for the selected player or band.
     var profileContent: SongRowProfileContent {
         if let selected = selectedPlayer {
-            if session.playerLoadState == .available && !scoreDataCurrent { return .pausedPlayer }
+            if session.playerLoadState == .available && !scoreDataCurrent { return .none }
             if usesInstrumentChips {
                 return .chips(SongInstrumentStatusPolicy.badges(
                     for: song, visibleInstruments: visibleInstruments, scores: playerScores.scores
@@ -167,7 +163,7 @@ struct SongRowPresentation {
             switch session.bandLoadState {
             case .loading: return .bandLoading(band.displayName)
             case .failed: return .bandFailed
-            case .available where !bandScoreDataCurrent: return .bandPaused
+            case .available where !bandScoreDataCurrent: return .none
             case .available, .none, .syncing:
                 if let bandFields { return .bandFields(bandFields) }
                 return .none

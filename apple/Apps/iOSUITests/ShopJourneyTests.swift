@@ -8,11 +8,11 @@ import XCTest
 /// ``SongsUITestSupport`` so this file, ``SongDetailJourneyTests`` and ``ShopJourneyTests`` can
 /// each carry only their own journeys.
 final class ShopJourneyTests: XCTestCase {
-    /// A cold Shop launch exposes a live unverified feed as offers plus a distinct notice.
+    /// A cold operationally unpinned Shop launch exposes offers without provenance copy.
     ///
     /// - Throws: A fixture setup error, a failed launch, or an inaccessible notice.
     @MainActor
-    func testColdShopLaunchShowsUnverifiedOffers() throws {
+    func testColdShopLaunchShowsOffersWithoutLegacyNotice() throws {
         continueAfterFailure = false
         guard let fixture = ProcessInfo.processInfo.environment["FST_SHOP_UNPINNED_FIXTURE_URL"] else {
             throw XCTSkip("Run mock_service.py with --unpinned and set TEST_RUNNER_FST_SHOP_UNPINNED_FIXTURE_URL.")
@@ -31,13 +31,13 @@ final class ShopJourneyTests: XCTestCase {
             "FST_DEBUG_WHATS_NEW": "off",
             "FST_DEBUG_ROUTE": "shop",
         ])
-        let notice = app.staticTexts["Showing live shop without publication verification"]
-        XCTAssertTrue(notice.waitForExistence(timeout: FestivalApp.budget(15)))
         let orbit = app.buttons["fst.shop.song.fixture-orbit"]
         let pulse = app.buttons["fst.shop.song.fixture-pulse"]
         XCTAssertTrue(orbit.exists)
         XCTAssertTrue(pulse.exists)
-        XCTAssertLessThan(notice.frame.midY, min(orbit.frame.midY, pulse.frame.midY))
+        XCTAssertFalse(app.staticTexts[
+            "Showing live shop without publication verification"
+        ].exists)
         XCTAssertFalse(app.buttons["fst.service-status.retry"].exists)
         SongsUITestSupport.record(app, name: "shop-cold-unverified-offers")
     }

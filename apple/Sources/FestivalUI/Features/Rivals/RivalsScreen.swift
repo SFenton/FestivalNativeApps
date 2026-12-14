@@ -167,8 +167,7 @@ struct RivalsScreen: View {
                     }
                     ForEach(instruments) { instrument in
                         RivalInstrumentSongSection(
-                            session: session, instrument: instrument,
-                            detailScope: RivalDetailScopes.hubScope(visible: instruments)
+                            session: session, instrument: instrument
                         )
                     }
                 } else {

@@ -615,12 +615,6 @@ struct SoloLeaderboardScreen: View {
                 symbol: "wifi.slash"
             )
             .padding(.horizontal, 16)
-        } else if payload.publicationId == nil {
-            FreshnessDisclosure(
-                message: "Showing live scores without publication verification",
-                symbol: "info.circle"
-            )
-            .padding(.horizontal, 16)
         }
     }
 

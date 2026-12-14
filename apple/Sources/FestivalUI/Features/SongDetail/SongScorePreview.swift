@@ -196,12 +196,6 @@ struct SongScorePreview: View {
     /// - Returns: Empty, live or offline native row content.
     @ViewBuilder
     private func previewRows(_ payload: LeaderboardPayload) -> some View {
-        if payload.publicationId == nil {
-            FreshnessDisclosure(
-                message: "Showing live scores without publication verification",
-                symbol: "info.circle"
-            )
-        }
         let displayed = Array(payload.leaderboard.entries.prefix(10))
         // Web `filterPlayerScores`: with Filter Invalid Scores on, the selected player's
         // row shows their best valid score at the leeway, or nothing.

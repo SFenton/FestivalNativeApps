@@ -309,7 +309,6 @@ extension FestivalAPI {
             throw FestivalAPIError.invalidPathData
         }
         try path.validate(for: difficulty)
-        try await rememberUnverified(payload, for: endpoint)
         return SongPathDataPayload(
             path: path, rows: path.activationRows(), publicationId: payload.publicationId,
             observedPublicationId: payload.observedPublicationId, isStale: payload.isStale
@@ -336,7 +335,6 @@ extension FestivalAPI {
         let payload = try await read(endpoint)
         let image = try await SongPathImageDecoding.prepare(payload.data)
         try Task.checkCancellation()
-        try await rememberUnverified(payload, for: endpoint)
         return SongPathImagePayload(
             image: image, publicationId: payload.publicationId,
             observedPublicationId: payload.observedPublicationId, isStale: payload.isStale

@@ -150,7 +150,6 @@ extension FestivalAPI {
             throw FestivalAPIError.invalidLeaderboard
         }
         try response.validate(combo: combo)
-        try await rememberUnverified(payload, for: resource)
         return RankingsPayload(
             page: page, rankings: response.rankings(metric: rankBy),
             publicationId: payload.publicationId,

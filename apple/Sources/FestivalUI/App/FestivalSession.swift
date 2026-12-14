@@ -70,7 +70,18 @@ final class FestivalSession {
     @ObservationIgnored
     let liveConnection: PublicationLiveConnection?
     private(set) var publicationId: Int?
+    /// The newest generation seen by the client while the coherent current generation
+    /// remains on screen and its replacement is staged.
+    private(set) var pendingPublicationId: Int?
     private(set) var publicationRevision = 0
+    @ObservationIgnored
+    private var publicationStageTask: Task<Void, Never>?
+    @ObservationIgnored
+    private var committedCatalog: CatalogPayload?
+    @ObservationIgnored
+    private var atomicCatalogToConsume: CatalogPayload?
+    @ObservationIgnored
+    private var atomicShopToConsume: ShopPayload?
     private(set) var artworkPaths: [String] = []
     /// Bounded catalogue projection first-run demos may read without starting work.
     private(set) var firstRunSongPool: [Song] = []
@@ -191,6 +202,11 @@ final class FestivalSession {
     /// - Returns: Catalog data with explicit freshness and publication provenance.
     /// - Throws: Client configuration, transport, decoding or validation failures.
     func catalog() async throws -> CatalogPayload {
+        if let atomicCatalogToConsume,
+           atomicCatalogToConsume.observedPublicationId == publicationId {
+            self.atomicCatalogToConsume = nil
+            return atomicCatalogToConsume
+        }
         try Task.checkCancellation()
         let load: CatalogLoad
         if let current = catalogLoad, current.revision == publicationRevision {
@@ -211,13 +227,28 @@ final class FestivalSession {
             Task { @MainActor in self.releaseCatalogWaiter(waiter, from: load) }
         }
         try await observe(publicationId: payload.observedPublicationId)
-        if catalogCurrentSeason != payload.catalog.currentSeason {
-            catalogCurrentSeason = payload.catalog.currentSeason
+        if publicationId == payload.observedPublicationId,
+           committedCatalog?.observedPublicationId != payload.observedPublicationId {
+            committedCatalog = payload
+            applyCatalogPresentation(payload)
         }
-        let candidates = payload.catalog.songs.compactMap(\.albumArt).filter { !$0.isEmpty }
-        if candidates != sourceArtworkPaths {
-            sourceArtworkPaths = candidates
-            artworkPaths = Array(candidates.shuffled().prefix(100))
+        if payload.observedPublicationId != publicationId || pendingPublicationId != nil {
+            if let committedCatalog { return committedCatalog }
+            if let publicationStageTask {
+                await publicationStageTask.value
+            }
+            if let atomicCatalogToConsume,
+               atomicCatalogToConsume.observedPublicationId == publicationId {
+                self.atomicCatalogToConsume = nil
+                return atomicCatalogToConsume
+            }
+            if let committedCatalog { return committedCatalog }
+            if payload.observedPublicationId >= (publicationId ?? 0) {
+                committedCatalog = payload
+                applyCatalogPresentation(payload)
+                return payload
+            }
+            throw FestivalAPIError.invalidPublication
         }
         firstRunSongPool = FirstRunDemoSongs.sessionPool(from: payload.catalog.songs)
         firstRunSongPoolObservation = payload.observedPublicationId
@@ -239,17 +270,36 @@ final class FestivalSession {
     /// - Returns: Validated current or explicitly stale Shop rows.
     /// - Throws: Configuration, network, publication or invalid-shop errors.
     func shop() async throws -> ShopPayload {
+        if let atomicShopToConsume,
+           atomicShopToConsume.observedPublicationId == publicationId {
+            self.atomicShopToConsume = nil
+            return atomicShopToConsume
+        }
         do {
             let result = try await client().shop()
             try Task.checkCancellation()
             try await observe(publicationId: result.observedPublicationId)
             try Task.checkCancellation()
-            currentShop = result
-            shopOffersById = Dictionary(
-                result.shop.songs.map { ($0.songId, $0) },
-                uniquingKeysWith: { original, _ in original }
-            )
-            shopError = nil
+            if publicationId == result.observedPublicationId {
+                applyShop(result)
+            }
+            if result.observedPublicationId != publicationId || pendingPublicationId != nil {
+                if let currentShop { return currentShop }
+                if let publicationStageTask {
+                    await publicationStageTask.value
+                }
+                if let atomicShopToConsume,
+                   atomicShopToConsume.observedPublicationId == publicationId {
+                    self.atomicShopToConsume = nil
+                    return atomicShopToConsume
+                }
+                if let currentShop { return currentShop }
+                if result.observedPublicationId >= (publicationId ?? 0) {
+                    applyShop(result)
+                    return result
+                }
+                throw FestivalAPIError.invalidPublication
+            }
             return result
         } catch is CancellationError {
             throw CancellationError()
@@ -333,7 +383,7 @@ final class FestivalSession {
     ) throws {
         let identity = try SelectedPlayerIdentity(searchResult: result)
         guard payload.state == .available, let active = publicationId,
-              payload.publicationId == active,
+              (payload.publicationId == nil || payload.publicationId == active),
               payload.observedPublicationId == active else {
             throw FestivalAPIError.invalidPublication
         }
@@ -356,6 +406,7 @@ final class FestivalSession {
     /// return Songs to its default filters, instrument and sort like the web.
     func deselectPlayer() {
         let previous = songsProfileScope
+        let identity = selectedPlayer
         selectionStorage?.removeObject(forKey: SelectedPlayerIdentity.storageKey)
         profileRequestRevision += 1
         selectedPlayer = nil
@@ -365,6 +416,7 @@ final class FestivalSession {
         playerError = nil
         resetSongSettingsIfNeeded(from: previous)
         selectionRevision += 1
+        if let identity { purgeSnapshots(containing: identity.accountId) }
     }
 
     /// The selected profile's kind for the web's Songs reset rule, or nil without one.
@@ -407,10 +459,20 @@ final class FestivalSession {
         guard let identity = selectedPlayer else { return }
         profileRequestRevision += 1
         let requestRevision = profileRequestRevision
-        playerLoadState = .loading
-        selectedPlayerScores.removeAll()
-        selectedPlayerScoreObservation = nil
-        playerError = nil
+        let retainedScores = selectedPlayerScores
+        let retainedObservation = selectedPlayerScoreObservation
+        let retainedLoadState = playerLoadState
+        let retainedError = playerError
+        let hasCoherentRetained =
+            retainedObservation != nil
+            && retainedObservation == publicationId
+            && retainedLoadState == .available
+        if !hasCoherentRetained {
+            playerLoadState = .loading
+            selectedPlayerScores.removeAll()
+            selectedPlayerScoreObservation = nil
+            playerError = nil
+        }
         do {
             let payload = try await profile(accountId: identity.accountId)
             try Task.checkCancellation()
@@ -418,13 +480,27 @@ final class FestivalSession {
                   selectedPlayer == identity else {
                 throw CancellationError()
             }
+            guard pendingPublicationId == nil,
+                  payload.observedPublicationId == publicationId else {
+                if hasCoherentRetained {
+                    selectedPlayerScores = retainedScores
+                    selectedPlayerScoreObservation = retainedObservation
+                    playerLoadState = retainedLoadState
+                    playerError = retainedError
+                }
+                return
+            }
             if payload.state == .syncing {
+                selectedPlayerScores.removeAll()
+                selectedPlayerScoreObservation = nil
+                playerError = nil
                 playerLoadState = .syncing
             } else {
                 selectedPlayerScores = try payload.profile.scoreIndex(
                     requestedAccountId: identity.accountId
                 )
                 selectedPlayerScoreObservation = payload.observedPublicationId
+                playerError = nil
                 playerLoadState = .available
             }
         } catch is CancellationError {
@@ -449,9 +525,18 @@ final class FestivalSession {
         guard let band = selectedBand else { return }
         bandRequestRevision += 1
         let requestRevision = bandRequestRevision
-        bandLoadState = .loading
-        selectedBandScores.removeAll()
-        selectedBandScoreObservation = nil
+        let retainedScores = selectedBandScores
+        let retainedObservation = selectedBandScoreObservation
+        let retainedLoadState = bandLoadState
+        let hasCoherentRetained =
+            retainedObservation != nil
+            && retainedObservation == publicationId
+            && retainedLoadState == .available
+        if !hasCoherentRetained {
+            bandLoadState = .loading
+            selectedBandScores.removeAll()
+            selectedBandScoreObservation = nil
+        }
         do {
             let payload = try await client().bandSongRows(
                 bandType: band.bandType, teamKey: band.teamKey
@@ -460,6 +545,15 @@ final class FestivalSession {
             try Task.checkCancellation()
             guard bandRequestRevision == requestRevision, selectedBand == band else {
                 throw CancellationError()
+            }
+            guard pendingPublicationId == nil,
+                  payload.observedPublicationId == publicationId else {
+                if hasCoherentRetained {
+                    selectedBandScores = retainedScores
+                    selectedBandScoreObservation = retainedObservation
+                    bandLoadState = retainedLoadState
+                }
+                return
             }
             selectedBandScores = try payload.response.scoreIndex(
                 bandType: band.bandType, teamKey: band.teamKey
@@ -495,11 +589,13 @@ final class FestivalSession {
 
     /// Drop the in-memory band selection and its index.
     private func clearSelectedBand() {
+        let previousBand = selectedBand
         bandRequestRevision += 1
         selectedBand = nil
         selectedBandScores.removeAll()
         selectedBandScoreObservation = nil
         bandLoadState = .none
+        if let previousBand { purgeSnapshots(containing: previousBand.teamKey) }
     }
 
     /// Apply selected scores only to Songs from the same current observation.
@@ -655,6 +751,9 @@ final class FestivalSession {
     func refreshPublication() async throws -> Publication {
         let result = try await client().publication(force: true)
         try await observe(publicationId: result.publicationId)
+        if let publicationStageTask {
+            await publicationStageTask.value
+        }
         return result
     }
 
@@ -676,47 +775,166 @@ final class FestivalSession {
 
     // MARK: - Publication observation
 
-    /// A new generation invalidates visible loaded data; pages refresh in place
-    /// (`PublicationRefreshBoundary`).
+    /// A new generation is staged while the current coherent generation remains visible.
+    /// Pages refresh only when the replacement feeds commit atomically.
     ///
     /// Internal rather than private so same-module `FestivalSession+<Feature>.swift`
     /// extensions (see PROGRESS.md's lane file ownership) can feed their own reads
     /// through the same publication-consistency tracking as the methods below.
     ///
     /// - Parameter publicationId: Validated service generation, even for unpinned bytes.
-    /// - Throws: `FestivalAPIError.invalidPublication` if an older async result arrives late.
+    /// - Throws: Cancellation while staging is scheduled.
     func observe(publicationId: Int) async throws {
         if let previous = self.publicationId {
-            guard publicationId >= previous else {
-                throw FestivalAPIError.invalidPublication
-            }
-            if previous != publicationId {
-                self.publicationId = publicationId
-                publicationRevision += 1
-                profileRequestRevision += 1
-                selectedPlayerScores.removeAll()
-                selectedPlayerScoreObservation = nil
-                playerLoadState = selectedPlayer == nil ? .none : .loading
-                playerError = nil
-                bandRequestRevision += 1
-                selectedBandScores.removeAll()
-                selectedBandScoreObservation = nil
-                bandLoadState = selectedBand == nil ? .none : .loading
-                currentShop = nil
-                shopOffersById.removeAll()
-                shopError = nil
-                sourceArtworkPaths.removeAll()
-                artworkPaths.removeAll()
-                firstRunSongPool.removeAll()
-                firstRunSongPoolObservation = nil
-                cancelAllArtworkPrefetches()
-                cancelThumbnailLoads()
-                thumbnails.removeAllObjects()
-                await artwork.clearForPublicationChange()
-                return
-            }
+            guard publicationId > previous else { return }
+            pendingPublicationId = max(publicationId, pendingPublicationId ?? publicationId)
+            cancelAllArtworkPrefetches()
+            cancelThumbnailLoads()
+            thumbnails.removeAllObjects()
+            await artwork.clearForPublicationChange()
+            guard publicationStageTask == nil else { return }
+            guard let target = pendingPublicationId else { return }
+            beginPublicationStaging(target: target)
+            return
         }
         self.publicationId = publicationId
+    }
+
+    /// Begin one cancellable double-buffer pass for a newer publication.
+    private func beginPublicationStaging(target: Int) {
+        publicationStageTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.stagePublication(target)
+            self.publicationStageTask = nil
+            if let next = self.pendingPublicationId,
+               next != self.publicationId {
+                self.beginPublicationStaging(target: next)
+            }
+        }
+    }
+
+    /// Load every feed required by Songs before swapping any visible publication state.
+    private func stagePublication(_ target: Int) async {
+        do {
+            let catalog = try await client().catalog()
+            try Task.checkCancellation()
+            if catalog.observedPublicationId < target {
+                if pendingPublicationId == target { pendingPublicationId = nil }
+                return
+            }
+            if catalog.observedPublicationId > target {
+                try await observe(publicationId: catalog.observedPublicationId)
+                return
+            }
+            let shop = try await client().shop()
+            try Task.checkCancellation()
+            guard shop.observedPublicationId >= target else {
+                if pendingPublicationId == target { pendingPublicationId = nil }
+                return
+            }
+            guard shop.observedPublicationId == target else {
+                try await observe(publicationId: shop.observedPublicationId)
+                return
+            }
+            let player: PlayerProfilePayload?
+            let band: BandSongRowsPayload?
+            if let selectedPlayer {
+                player = try await client().playerProfile(accountId: selectedPlayer.accountId)
+                band = nil
+            } else if let selectedBand {
+                player = nil
+                band = try await client().bandSongRows(
+                    bandType: selectedBand.bandType, teamKey: selectedBand.teamKey
+                )
+            } else {
+                player = nil
+                band = nil
+            }
+            try Task.checkCancellation()
+            if player.map({ $0.observedPublicationId != target }) == true
+                || band.map({ $0.observedPublicationId != target }) == true {
+                let newer = max(
+                    player?.observedPublicationId ?? target,
+                    band?.observedPublicationId ?? target
+                )
+                if newer > target {
+                    try await observe(publicationId: newer)
+                } else if pendingPublicationId == target {
+                    pendingPublicationId = nil
+                }
+                return
+            }
+            guard pendingPublicationId == target, !Task.isCancelled else { return }
+            commitPublication(
+                target, catalog: catalog, shop: shop, player: player, band: band
+            )
+        } catch {
+            if pendingPublicationId == target { pendingPublicationId = nil }
+            // Keep the coherent current generation visible. A later read retries staging.
+        }
+    }
+
+    /// Atomically publish all coherent N+1 values on the Main Actor.
+    private func commitPublication(
+        _ target: Int, catalog: CatalogPayload, shop: ShopPayload,
+        player: PlayerProfilePayload?, band: BandSongRowsPayload?
+    ) {
+        publicationId = target
+        pendingPublicationId = nil
+        committedCatalog = catalog
+        atomicCatalogToConsume = catalog
+        atomicShopToConsume = shop
+        applyCatalogPresentation(catalog)
+        applyShop(shop)
+        if let selectedPlayer, let player {
+            profileRequestRevision += 1
+            if player.state == .syncing {
+                selectedPlayerScores.removeAll()
+                selectedPlayerScoreObservation = target
+                playerLoadState = .syncing
+            } else if let scores = try? player.profile.scoreIndex(
+                requestedAccountId: selectedPlayer.accountId
+            ) {
+                selectedPlayerScores = scores
+                selectedPlayerScoreObservation = target
+                playerLoadState = .available
+            }
+            playerError = nil
+        }
+        if let selectedBand, let band {
+            bandRequestRevision += 1
+            if let scores = try? band.response.scoreIndex(
+                bandType: selectedBand.bandType, teamKey: selectedBand.teamKey
+            ) {
+                selectedBandScores = scores
+                selectedBandScoreObservation = target
+                bandLoadState = .available
+            }
+        }
+        publicationRevision += 1
+    }
+
+    /// Apply one catalogue's current-season and bounded artwork choices.
+    private func applyCatalogPresentation(_ payload: CatalogPayload) {
+        catalogCurrentSeason = payload.catalog.currentSeason
+        sourceArtworkPaths = payload.catalog.songs.compactMap(\.albumArt).filter { !$0.isEmpty }
+        artworkPaths = Array(sourceArtworkPaths.shuffled().prefix(100))
+    }
+
+    /// Apply one coherent Shop payload and its ID lookup atomically.
+    private func applyShop(_ result: ShopPayload) {
+        currentShop = result
+        shopOffersById = Dictionary(
+            result.shop.songs.map { ($0.songId, $0) },
+            uniquingKeysWith: { original, _ in original }
+        )
+        shopError = nil
+    }
+
+    /// Queue cache eviction for a player or band identity removed from selection.
+    private func purgeSnapshots(containing fragment: String) {
+        guard let client = try? client() else { return }
+        Task { await client.purgeSnapshots(containing: fragment) }
     }
 }
 

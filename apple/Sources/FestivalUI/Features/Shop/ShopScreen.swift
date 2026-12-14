@@ -574,12 +574,6 @@ struct ShopScreen: View {
             FreshnessDisclosure(message: Self.sortPausedMessage, symbol: "arrow.up.arrow.down")
                 .accessibilityIdentifier("fst.shop.sort-paused")
         }
-        if snapshot.payload.publicationId == nil {
-            FreshnessDisclosure(
-                message: "Showing live shop without publication verification",
-                symbol: "info.circle"
-            )
-        }
         if let error = snapshot.songDetailsError {
             FreshnessDisclosure(
                 message: "Song details unavailable: \(error)",

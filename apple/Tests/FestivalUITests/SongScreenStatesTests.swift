@@ -233,16 +233,22 @@ func catalogueVisualStates(_ scenario: CatalogScenario) throws {
     let baseline = try snapshot(catalog)
     #expect(try snapshot(catalog, refresh: "Update unavailable") != baseline)
     #expect(try snapshot(catalog, notice: "Scores changed; returned to Songs") != baseline)
-    #expect(try snapshot(unpinned) != baseline)
+    let unpinnedPipeline = SongsPipeline(
+        session: offlineSession(), payload: unpinned, settings: SongsSettings(),
+        instrument: nil, visibleInstruments: Set(Instrument.allCases)
+    )
+    #expect(unpinnedPipeline.disclosures(
+        refreshFailure: nil, shopRefreshFailure: nil
+    ).isEmpty)
     // Online-only (2026-09-27): Songs no longer renders a distinct warm-cache
     // disclosure for `isStale`, so an unverified-live payload and its stale
     // counterpart now paint identically.
     #expect(try snapshot(unverifiedOffline) == snapshot(unpinned))
 }
 
-/// Offline scores have a different visible warning when bytes were never pinned.
+/// Unsigned live scores do not add implementation-provenance UI.
 @MainActor
-@Test func unpinnedScoresHaveAVisibleProvenanceWarning() throws {
+@Test func unpinnedLiveScoresHaveNoLegacyProvenanceWarning() throws {
     let pinned = try fixtureLeaderboard(visible: 1)
     let unpinned = LeaderboardPayload(
         page: pinned.page, leaderboard: pinned.leaderboard,
@@ -268,7 +274,7 @@ func catalogueVisualStates(_ scenario: CatalogScenario) throws {
             NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
         )
     }
-    #expect(try snapshot(pinned) != snapshot(unpinned))
+    #expect(try snapshot(pinned) == snapshot(unpinned))
     #expect(try snapshot(unverifiedOffline) != snapshot(unpinned))
     #expect(try snapshot(unverifiedOffline) != snapshot(verifiedOffline))
 }

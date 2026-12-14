@@ -514,13 +514,12 @@ final class UKRivalsViewController:
         song: [UIView], instrument: [UIView], leaderboard: [UIView]
     )] {
         guard !key.instruments.isEmpty else { return [] }
-        let detail = RivalDetailScopes.hubScope(visible: key.instruments)
         return [{ [self] in
             let common = key.instruments.count >= 2 ? commonCard(key) : nil
             return ([common, comboCard(key)].compactMap { $0 }, [], [])
         }] + key.instruments.map { instrument in
             { [self] in
-                ([], [songCard(instrument, detailScope: detail)].compactMap { $0 },
+                ([], [songCard(instrument, detailScope: nil)].compactMap { $0 },
                  [leaderboardCard(instrument, key: key)].compactMap { $0 })
             }
         }

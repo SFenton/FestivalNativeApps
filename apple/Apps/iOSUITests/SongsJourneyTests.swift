@@ -1736,15 +1736,9 @@ final class SongsJourneyTests: XCTestCase {
         XCTAssertTrue(
             appeared, "Unpinned Songs initial state: \(app.debugDescription.prefix(1_800))"
         )
-        XCTAssertTrue(app.descendants(matching: .any).matching(
-            NSPredicate(
-                format: "label == %@",
-                "Showing live songs without publication verification"
-            )
-        ).firstMatch.exists)
-        XCTAssertFalse(app.descendants(matching: .any).matching(
-            NSPredicate(format: "label == %@", "Publication changed - updating songs")
-        ).firstMatch.exists)
+        XCTAssertFalse(app.staticTexts[
+            "Showing live songs without publication verification"
+        ].exists)
         song.tap()
         XCTAssertTrue(app.staticTexts["Intensity"].waitForExistence(timeout: 10))
 
@@ -2101,8 +2095,8 @@ final class SongsJourneyTests: XCTestCase {
                 bottomMargin: 0
             )
             XCTAssertTrue(
-                row.label.contains("Player scores paused until songs update"),
-                "The retained \(name) row still presents newer player data"
+                row.label.contains("Score 99,800"),
+                "The retained \(name) row keeps the coherent publication-N score"
             )
             SongsUITestSupport.record(app, name: "songs-shop-join-\(name)-fully-visible")
         }
@@ -2120,17 +2114,15 @@ final class SongsJourneyTests: XCTestCase {
             failureName: "songs-shop-join-icons-off-pulse-unreachable",
             bottomMargin: 0
         )
-        let pausedLabel = "Player scores paused until songs update"
-        XCTAssertEqual(pulse.label.components(separatedBy: pausedLabel).count - 1, 1)
+        XCTAssertFalse(pulse.label.contains("Player scores paused until songs update"))
         XCTAssertFalse(pulse.label.contains("Score 99,850"))
-        XCTAssertFalse(pulse.label.contains("Score 99,800"))
+        XCTAssertTrue(pulse.label.contains("Score 99,800"))
         XCTAssertFalse(app.descendants(matching: .any).matching(
             identifier: "fst.songs.metadata.score.fixture-pulse"
         ).firstMatch.exists)
         #if FST_UIKIT_PORT
         let pause = app.staticTexts["fst.songs.profile-paused-row.fixture-pulse"]
-        XCTAssertTrue(pause.exists)
-        XCTAssertEqual(pause.label, pausedLabel)
+        XCTAssertFalse(pause.exists)
         if app.frame.width <= 470 {
             let font = UIFont.preferredFont(
                 forTextStyle: .footnote, compatibleWith: UITraitCollection(preferredContentSizeCategory: .large)

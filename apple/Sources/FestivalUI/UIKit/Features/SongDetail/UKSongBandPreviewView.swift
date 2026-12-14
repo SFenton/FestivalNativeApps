@@ -95,22 +95,15 @@ final class UKSongBandPreviewView: UIView, UKSongPreviewCard {
                 loading.bottomAnchor.constraint(equalTo: holder.bottomAnchor), loading.trailingAnchor.constraint(lessThanOrEqualTo: holder.trailingAnchor),
             ])
             next = holder
-        case let .failed(message):
-            let card = UKCardView(cornerRadius: 12)
-            var configuration = UIButton.Configuration.plain()
-            configuration.title = "Retry \(bandType.label) scores"
-            configuration.baseForegroundColor = UKAccentText.blue
-            configuration.contentInsets = .zero
-            let retry = UIButton(configuration: configuration)
-            retry.contentHorizontalAlignment = .leading
-            retry.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
-            retry.accessibilityIdentifier = "fst.song-detail.band-retry.\(bandType.rawValue)"
-            retry.addAction(UIAction { [weak self] _ in self?.onRetry() }, for: .primaryActionTriggered)
-            let column = UIStackView(arrangedSubviews: [UKLabel("Band scores unavailable: \(message)"), retry])
-            column.axis = .vertical
-            column.spacing = 8
-            card.embed(column, insets: UIEdgeInsets(top: 14, left: 14, bottom: 14, right: 14))
-            next = card
+        case let .failed(issue):
+            let status = UKServiceStatusInlineView(
+                issue,
+                scope: "song-detail.band.\(bandType.rawValue)"
+            ) { [weak self] in
+                self?.onRetry()
+            }
+            status.accessibilityIdentifier = "fst.song-detail.band-error.\(bandType.rawValue)"
+            next = status
         case let .loaded(response):
             next = rows(response.preview(for: bandType))
         }

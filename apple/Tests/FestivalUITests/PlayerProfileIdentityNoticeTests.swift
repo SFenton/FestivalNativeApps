@@ -18,14 +18,11 @@ struct PlayerProfileIdentityNoticeTests {
         ) == nil)
     }
 
-    @Test("A read without a verified publication pauses selection")
-    func unverified() {
-        let notice = PlayerProfileIdentityNotice.notice(
+    @Test("An operationally unpinned read does not create a disclosure")
+    func unpinnedReadShowsNothing() {
+        #expect(PlayerProfileIdentityNotice.notice(
             isSelected: false, payloadPublicationId: nil, sessionPublicationId: 7
-        )
-        #expect(notice == .unverified)
-        #expect(notice?.accessibilityIdentifier == "fst.player.unverified")
-        #expect(notice?.message == "These scores have no verified publication. Selection is paused.")
+        ) == nil)
     }
 
     @Test("A read from another publication pauses selection")

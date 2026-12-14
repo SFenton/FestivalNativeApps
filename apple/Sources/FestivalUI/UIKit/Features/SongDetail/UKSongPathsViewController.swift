@@ -11,28 +11,22 @@ import UIKit
 @MainActor
 private final class UKPathPane: UIView {
     let display: PathDisplayMode
-    private(set) var content: UIView?
+    private let stateHost = UKPageStateHost()
     private var spinner: UKLoadingView?
+    /// Full-bleed scroll/content slot installed by the canonical state host.
+    var content: UIView? { stateHost.contentView }
 
     init(display: PathDisplayMode) {
         self.display = display
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stateHost)
+        ukPin(stateHost)
         setSpinner(visible: true, fade: 0)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
-
-    /// Scrollable charts extend behind the chrome; centred states start below the title bar.
-    private func pin(_ view: UIView, belowTitle: Bool) {
-        view.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            view.leadingAnchor.constraint(equalTo: leadingAnchor), view.trailingAnchor.constraint(equalTo: trailingAnchor),
-            view.topAnchor.constraint(equalTo: belowTitle ? safeAreaLayoutGuide.topAnchor : topAnchor),
-            view.bottomAnchor.constraint(equalTo: bottomAnchor),
-        ])
-    }
 
     /// Shows or hides the spinner, fading over `fade` seconds.
     func setSpinner(visible: Bool, fade: TimeInterval) {
@@ -43,14 +37,21 @@ private final class UKPathPane: UIView {
                 usesPageRegion: false
             )
             loading.alpha = fade > 0 ? 0 : 1
-            addSubview(loading)
-            pin(loading, belowTitle: true)
+            stateHost.setState(loading)
             spinner = loading
             if fade > 0 { UIView.animate(withDuration: fade) { loading.alpha = 1 } }
         } else if let loading = spinner {
             spinner = nil
             if fade > 0 {
-                UIView.animate(withDuration: fade, animations: { loading.alpha = 0 }, completion: { _ in loading.removeFromSuperview() })
+                UIView.animate(withDuration: fade, animations: { loading.alpha = 0 }, completion: { [weak self] _ in
+                    if self?.stateHost.stateView === loading {
+                        self?.stateHost.setState(nil)
+                    } else {
+                        loading.removeFromSuperview()
+                    }
+                })
+            } else if stateHost.stateView === loading {
+                stateHost.setState(nil)
             } else {
                 loading.removeFromSuperview()
             }
@@ -58,22 +59,36 @@ private final class UKPathPane: UIView {
     }
 
     /// Replaces the content, fading the new one in (or out when nil).
-    func setContent(_ view: UIView?, fade: TimeInterval) {
-        let old = content
-        content = view
+    func setContent(_ view: UIView?, isState: Bool = false, fade: TimeInterval) {
         if let view {
             view.alpha = fade > 0 ? 0 : 1
-            insertSubview(view, at: 0)
-            pin(view, belowTitle: view is UKServiceStatusView)
-            if fade > 0 { UIView.animate(withDuration: fade) { view.alpha = 1 } }
-        }
-        if let old {
-            if fade > 0 {
-                UIView.animate(withDuration: fade, animations: { old.alpha = 0 }, completion: { _ in old.removeFromSuperview() })
+            if isState {
+                spinner = nil
+                stateHost.setContent(nil)
+                stateHost.setState(view)
             } else {
-                old.removeFromSuperview()
+                if stateHost.stateView !== spinner {
+                    stateHost.setState(nil)
+                }
+                stateHost.setContent(view)
+            }
+            if fade > 0 { UIView.animate(withDuration: fade) { view.alpha = 1 } }
+        } else {
+            stateHost.setContent(nil)
+            if stateHost.stateView !== spinner {
+                stateHost.setState(nil)
             }
         }
+    }
+
+    /// Return the scroll owned by this pane, if its current full-bleed content has one.
+    var activeScrollView: UIScrollView? {
+        content.flatMap(Self.scrollView(in:))
+    }
+
+    private static func scrollView(in view: UIView) -> UIScrollView? {
+        if let scroll = view as? UIScrollView { return scroll }
+        return view.subviews.lazy.compactMap { scrollView(in: $0) }.first
     }
 }
 
@@ -167,8 +182,11 @@ final class UKSongPathsViewController: UIViewController, UKModalScrollProviding 
     private var selectorStack: UIView?
     private let zoomLabel = UILabel()
 
-    /// The page's scroll view for the top edge fade: none (panes scroll independently).
-    var ukModalScrollView: UIScrollView? { nil }
+    /// The active single-pane scroll view; side-by-side panes keep independent edges.
+    var ukModalScrollView: UIScrollView? {
+        guard shownMode.displays.count == 1 else { return nil }
+        return pane(shownMode.displays[0]).activeScrollView
+    }
 
     /// Creates the viewer.
     ///
@@ -421,7 +439,14 @@ final class UKSongPathsViewController: UIViewController, UKModalScrollProviding 
         case let .showContent(content):
             guard key(for: display) == requestedKey else { return }
             shown[display] = content
-            pane.setContent(makeContent(content, display: display), fade: fade)
+            pane.setContent(
+                makeContent(content, display: display),
+                isState: {
+                    if case .failed = content { return true }
+                    return false
+                }(),
+                fade: fade
+            )
             reconcileChrome()
             if announces(display), let spoken = content.loadedAnnouncement(instrument: instrument, difficulty: difficulty) {
                 UIAccessibility.post(notification: .announcement, argument: spoken)
@@ -446,7 +471,7 @@ final class UKSongPathsViewController: UIViewController, UKModalScrollProviding 
             scroll.zoom = zoom
             scroll.onPinch = { [weak self] value, ended in self?.setZoom(value, commit: ended) }
             installPullDown(scroll)
-            return container(freshness: payload.publicationId, content: scroll)
+            return scroll
         case let .text(payload):
             let scroll = UKControlScrollView()
             scroll.ukScrollsOnlyWhenOverflowing()
@@ -473,20 +498,8 @@ final class UKSongPathsViewController: UIViewController, UKModalScrollProviding 
                 stack.addArrangedSubview(UKPathActivationCardView(row: row))
             }
             installPullDown(scroll)
-            return container(freshness: payload.publicationId, content: scroll)
+            return scroll
         }
-    }
-
-    private func container(freshness publicationId: Int?, content: UIScrollView) -> UIView {
-        let stack = UIStackView()
-        stack.axis = .vertical
-        stack.spacing = 8
-        if publicationId == nil {
-            stack.addArrangedSubview(UKFreshnessDisclosureView(message: "Showing live path without publication verification", symbol: "info.circle"))
-        }
-        stack.addArrangedSubview(content)
-        UKNativeDragRate.bind(content, to: stack)
-        return stack
     }
 
     private func installPullDown(_ scroll: UIScrollView) {
@@ -522,6 +535,7 @@ final class UKSongPathsViewController: UIViewController, UKModalScrollProviding 
 
     private func reconcileChrome() {
         updateZoomItems()
+        setContentScrollView(ukModalScrollView, for: .top)
     }
 
     private func updateZoomItems() {

@@ -106,10 +106,19 @@ private func entry(_ accountId: String, name: String? = nil, samples: [[String: 
     #expect(RivalDetailScopes.hubScope(visible: []) == .song(instruments: ["Solo_Guitar"]))
 }
 
-@Test func settingsScopesPortsWebGroups() {
-    #expect(RivalDetailScopes.settingsScopes(visible: Instrument.allCases) == ["0f", "30", "pro_drums"])
-    #expect(RivalDetailScopes.settingsScopes(visible: [.lead, .vocals, .proDrums]) == ["09"])
-    #expect(RivalDetailScopes.settingsScopes(visible: [.karaoke, .proDrums]) == ["Solo_PeripheralVocals"])
+@Test func settingsScopesCoversEveryVisibleInstrument() {
+    #expect(
+        RivalDetailScopes.settingsScopes(visible: Instrument.allCases)
+            == ["0f", "30", "Solo_PeripheralVocals", "pro_drums"]
+    )
+    #expect(
+        RivalDetailScopes.settingsScopes(visible: [.lead, .vocals, .proDrums])
+            == ["09", "Solo_PeripheralDrums"]
+    )
+    #expect(
+        RivalDetailScopes.settingsScopes(visible: [.karaoke, .proDrums])
+            == ["Solo_PeripheralVocals", "Solo_PeripheralDrums"]
+    )
     #expect(RivalDetailScopes.settingsScopes(visible: []) == ["Solo_Guitar"])
 }
 
@@ -118,15 +127,20 @@ private func entry(_ accountId: String, name: String? = nil, samples: [[String: 
     #expect(RivalDetailScopes.tokens(for: .combo(token: "03", instruments: []), visible: visible) == ["03"])
     #expect(RivalDetailScopes.tokens(for: .combo(token: "../x", instruments: []), visible: visible) == ["0f"])
     #expect(RivalDetailScopes.tokens(for: .song(instruments: ["Solo_Bass"]), visible: visible) == ["Solo_Bass"])
-    // Common Rivals carries every visible instrument: the web opens it with the Settings scope.
+    // Common Rivals carries every visible instrument: resolve across all enabled instrument groups.
     #expect(RivalDetailScopes.tokens(
         for: .song(instruments: visible.map(\.rawValue)), visible: visible
     ) == ["0f"])
+    #expect(RivalDetailScopes.tokens(
+        for: .song(instruments: Instrument.allCases.map(\.rawValue)), visible: Instrument.allCases
+    ) == ["0f", "30", "Solo_PeripheralVocals", "pro_drums"])
     #expect(RivalDetailScopes.tokens(for: .song(instruments: ["bogus"]), visible: visible) == ["0f"])
     #expect(RivalDetailScopes.tokens(
         for: .leaderboard(instrument: "Solo_Drums", rankBy: .totalscore), visible: visible
     ) == ["Solo_Drums"])
-    #expect(RivalDetailScopes.tokens(for: nil, visible: Instrument.allCases) == ["0f", "30", "pro_drums"])
+    #expect(RivalDetailScopes.tokens(for: nil, visible: Instrument.allCases) == [
+        "0f", "30", "Solo_PeripheralVocals", "pro_drums",
+    ])
 }
 
 @Test func onlyANilScopeAllowsLiveFallback() {

@@ -3,9 +3,8 @@ import FestivalCore
 
 /// Rivals/Compete reads for the selected player.
 ///
-/// Unlike Songs/Shop/Player reads, these do not go through `session.observe(publicationId:)` —
-/// Rivals data is not part of the catalogue/score publication contract (see
-/// `FestivalAPI+Rivals.swift`), so there is no generation to invalidate against.
+/// Rivals share the client's publication observation and retained-response policy. The
+/// session continues to own score/profile selection revision, not raw request headers.
 extension FestivalSession {
     /// The currently selected player's account ID, if any.
     ///
@@ -97,6 +96,9 @@ extension FestivalSession {
         guard let merged = RivalDetailResponse.combined(succeeded, scopes: unique) else {
             throw firstError ?? FestivalAPIError.invalidResponse
         }
+        if merged.songs.isEmpty, let firstError {
+            throw firstError
+        }
         return merged
     }
 
@@ -123,7 +125,28 @@ extension FestivalSession {
     ) async throws -> RivalDetailResponse {
         if case let .leaderboard(instrumentRaw, rankBy) = scope,
            let instrument = Instrument(rawValue: instrumentRaw) {
-            return try await leaderboardRivalDetail(instrument: instrument, rivalId: rivalId, rankBy: rankBy)
+            do {
+                return try await leaderboardRivalDetail(instrument: instrument, rivalId: rivalId, rankBy: rankBy)
+            } catch let error as FestivalAPIError {
+                switch error {
+                case .publicReadFrozen, .unavailable:
+                    if let fallback = await leaderboardFallbackDetail(
+                        instrument: instrument, rivalId: rivalId, allowLiveSongDetail: false
+                    ) {
+                        return fallback
+                    }
+                default:
+                    break
+                }
+                throw error
+            } catch let error as URLError where error.code == .timedOut {
+                if let fallback = await leaderboardFallbackDetail(
+                    instrument: instrument, rivalId: rivalId, allowLiveSongDetail: true
+                ) {
+                    return fallback
+                }
+                throw error
+            }
         }
         let scopes = RivalDetailScopes.tokens(for: scope, visible: visibleInstruments)
         do {
@@ -142,6 +165,37 @@ extension FestivalSession {
             }
             throw error
         }
+    }
+
+    /// Fallback for a frozen or timed-out leaderboard-rival detail read.
+    ///
+    /// Uses `/rivals/all` samples for the same instrument when present, and on a
+    /// non-frozen timeout falls back to the faster per-instrument song-rival
+    /// detail read. Never returns an empty response, so a rival who is only a
+    /// leaderboard neighbor keeps the honest retry state instead of showing
+    /// "No Shared Songs".
+    ///
+    /// - Parameters:
+    ///   - instrument: Solo chart scope.
+    ///   - rivalId: Target rival's account ID.
+    ///   - allowLiveSongDetail: Whether to try the live song-rival detail read
+    ///     when `/rivals/all` has no samples for this instrument.
+    /// - Returns: A non-empty comparison, or `nil` when no fallback has songs.
+    private func leaderboardFallbackDetail(
+        instrument: Instrument, rivalId: String, allowLiveSongDetail: Bool
+    ) async -> RivalDetailResponse? {
+        if let fallback = await publishFallbackDetail(rivalId: rivalId, scopes: [instrument.rawValue]),
+           !fallback.songs.isEmpty {
+            return fallback
+        }
+        if allowLiveSongDetail,
+           let detail = try? await rivalScopeDetail(
+               token: instrument.rawValue, rivalId: rivalId, allowLiveFallback: true
+           ),
+           !detail.songs.isEmpty {
+            return detail
+        }
+        return nil
     }
 
     /// Rebuild a detail from `/rivals/all` while the detail endpoint is frozen.

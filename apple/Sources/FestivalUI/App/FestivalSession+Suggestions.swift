@@ -527,5 +527,5 @@ final class SuggestionsViewModel {
 @MainActor
 private func rivalsAll(session: FestivalSession, accountId: String) async -> RivalsAllResponse? {
     guard let client = try? session.client() else { return nil }
-    return try? await client.rivalsAll(accountId: accountId)
+    return try? await client.rivalsSuggestions(accountId: accountId)
 }

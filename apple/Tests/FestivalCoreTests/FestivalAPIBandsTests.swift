@@ -345,7 +345,7 @@ private let bandsPublicationJSON = Data("""
         .url(relativeTo: base)
     #expect(url.absoluteString == "https://example.test/api/leaderboard/s1/bands/all?top=10")
     #expect(PublicEndpoint.songBandLeaderboards(songId: "s1", top: 10, accountId: nil).allowsSnapshotCache)
-    #expect(!PublicEndpoint.songBandLeaderboards(songId: "s1", top: 10, accountId: "a1").allowsSnapshotCache)
+    #expect(PublicEndpoint.songBandLeaderboards(songId: "s1", top: 10, accountId: "a1").allowsSnapshotCache)
 }
 
 @Test func songBandPreviewsRejectInvalidInput() throws {
