@@ -63,6 +63,7 @@ class MockServiceTests(unittest.TestCase):
             "songLeaderboardPaging": False,
             "songLeaderboardJump": False,
             "denseSongDetail": False,
+            "scenario": None,
         })
         self.assertEqual(set(identity["sourceHashes"]), {
             "tools/mock_service.py",

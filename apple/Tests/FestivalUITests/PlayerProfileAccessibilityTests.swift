@@ -13,10 +13,8 @@ import Testing
 // selection-pause notice or a Select/Switch error applies. These hosted checks (macOS
 // host, `apple-ci`) pin what that region exposes to VoiceOver on every Apple platform,
 // since the page is the same SwiftUI on iPhone, iPad, iPhone Duo and Mac: the player's
-// name is read once (by the title), the content starts at its first heading, a pause
-// notice reads before it as plain text, and the notice wraps whole at the largest text
-// size in a narrow column. macOS has no Dynamic Type, so the notice's real `.footnote`
-// growth at AX5 is proved on iPhone by `ProfileNoticeTextSizeJourneyTests` (XCUITest).
+// name is read once (by the title) and the content starts at its first heading with no
+// spurious unverified-publication pause notice card.
 
 // MARK: - Fixture
 
