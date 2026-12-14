@@ -28,6 +28,10 @@ private actor AdvancingPublicationTransport: HTTPTransport {
              {"songId":"kept","title":"Kept \(id)","artist":"Fixture"},
              {"songId":"only-\(id)","title":"Only \(id)","artist":"Fixture"}]}
             """.utf8))
+        case "/api/shop":
+            return HTTPResult(
+                status: 200, data: Data(#"{"count":0,"songs":[]}"#.utf8)
+            )
         default:
             throw FestivalAPIError.invalidResource
         }

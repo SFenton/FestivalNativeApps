@@ -249,10 +249,7 @@ struct SongRowView: View {
                 .foregroundStyle(BrandTokens.gold)
                 .accessibilityIdentifier("fst.songs.band-summary.\(song.songId)")
         case .available where !bandScoreDataCurrent:
-            Label("Band scores paused until songs update", systemImage: "pause.circle")
-                .font(.footnote)
-                .foregroundStyle(BrandTokens.gold)
-                .accessibilityIdentifier("fst.songs.profile-paused-row.\(song.songId)")
+            EmptyView()
         case .available, .none, .syncing:
             if let bandFields {
                 SongProfileMetadataPills(fields: bandFields, songId: song.songId)
@@ -339,10 +336,7 @@ struct SongRowView: View {
     @ViewBuilder private var profileContent: some View {
         if let selected = presentation.selectedPlayer {
             if session.playerLoadState == .available && !scoreDataCurrent {
-                Label("Player scores paused until songs update", systemImage: "pause.circle")
-                    .font(.footnote)
-                    .foregroundStyle(BrandTokens.gold)
-                    .accessibilityIdentifier("fst.songs.profile-paused-row.\(song.songId)")
+                EmptyView()
             } else if usesInstrumentChips {
                 SongInstrumentStatusChips(
                     songId: song.songId,

@@ -659,7 +659,7 @@ private func renderSongBandPreviews(
 @MainActor
 @Test func songBandPreviewsRenderLoadingAndFailure() async throws {
     try await renderSongBandPreviews(.loading, filename: "song-band-previews-loading.png")
-    try await renderSongBandPreviews(.failed("The service is busy."), filename: "song-band-previews-failed.png")
+    try await renderSongBandPreviews(.failed(ServiceIssue(stringLiteral: "The service is busy.")), filename: "song-band-previews-failed.png")
 }
 
 @MainActor

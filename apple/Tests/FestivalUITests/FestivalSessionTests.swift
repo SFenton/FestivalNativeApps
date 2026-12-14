@@ -61,6 +61,12 @@ private actor PublicationTransitionTransport: HTTPTransport {
                 """.utf8),
                 headers: pinned ? ["X-FST-Publication-Id": String(id)] : [:]
             )
+        case "/api/shop":
+            let id = publicationReads == 1 || !advances ? 7 : 8
+            return HTTPResult(
+                status: 200, data: Data(#"{"count":0,"songs":[]}"#.utf8),
+                headers: pinned ? ["X-FST-Publication-Id": String(id)] : [:]
+            )
         case "/api/leaderboard/fixture-8/Solo_Guitar":
             scoreQueries.append(request.url?.query ?? "")
             return HTTPResult(
@@ -243,7 +249,7 @@ private func waitForArtwork(_ condition: @MainActor () async -> Bool) async {
     _ = try await session.refreshPublication()
     #expect(session.publicationId == 8)
     #expect(session.publicationRevision == 1)
-    #expect(session.artworkPaths.isEmpty)
+    #expect(session.artworkPaths == ["/__fixture__/art/pulse.png"])
     let current = try await session.catalog()
     #expect(current.catalog.songs.first?.title == "Generation 8")
     #expect(session.artworkPaths == ["/__fixture__/art/pulse.png"])
@@ -314,7 +320,7 @@ func sessionTracksHeaderlessPublicationWithoutInventingProvenance(advances: Bool
     #expect(await transport.requestCount() == 1)
 
     _ = try await session.refreshPublication()
-    #expect(session.artworkPaths.isEmpty)
+    #expect(session.artworkPaths == ["/__fixture__/art/pulse.png"])
     #expect(session.cachedArtwork(raw: "/__fixture__/art/pulse.png", maxPixels: 56) == nil)
     let current = try await session.preparedArtwork(
         raw: "/__fixture__/art/pulse.png", maxPixels: 56

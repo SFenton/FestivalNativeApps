@@ -333,8 +333,6 @@ final class UKSongScorePreviewView: UIView, UKSongPreviewCard {
             } ?? raw,
             displayed: displayed
         )
-        let disclosure: UIView? = payload.publicationId == nil
-            ? UKFreshnessDisclosureView(message: "Showing live scores without publication verification", symbol: "info.circle") : nil
         let content: UIView
         if displayed.isEmpty && spotlight == nil {
             let card = UKCardView(cornerRadius: 12)
@@ -360,11 +358,7 @@ final class UKSongScorePreviewView: UIView, UKSongPreviewCard {
             section.setAction(showsViewFull ? viewFullButton() : nil)
             content = section
         }
-        guard let disclosure else { return content }
-        let stack = UIStackView(arrangedSubviews: [disclosure, content])
-        stack.axis = .vertical
-        stack.spacing = 8
-        return stack
+        return content
     }
 
     private func row(_ entry: LeaderboardEntry, highlighted: Bool, isFooter: Bool, columns: LeaderboardRowColumns) -> UIView {

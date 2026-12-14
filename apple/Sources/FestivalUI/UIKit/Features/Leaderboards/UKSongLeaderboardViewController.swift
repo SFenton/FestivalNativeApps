@@ -219,10 +219,6 @@ final class UKSongLeaderboardViewController: UKSongBoardViewController {
             heads.append(("banner", UKFreshnessDisclosureView(
                 message: OfflineDisclosure.label(.scores, publicationId: shown.publicationId), symbol: "wifi.slash"
             )))
-        } else if shown.publicationId == nil {
-            heads.append(("banner", UKFreshnessDisclosureView(
-                message: "Showing live scores without publication verification", symbol: "info.circle"
-            )))
         }
         let total = shown.leaderboard.totalEntries
         let totals = shown.leaderboard.showLeaderboardEntryTotals

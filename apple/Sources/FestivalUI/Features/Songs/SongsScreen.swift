@@ -718,18 +718,9 @@ struct SongsScreen: View, Equatable {
     /// - Parameter payload: Catalogue state to check for visible disclosure.
     /// - Returns: True when at least one warning must appear above the rows.
     private func hasDisclosure(for payload: CatalogPayload) -> Bool {
-        refreshFailure != nil || payload.publicationId == nil
-            || session.publicationId.map { $0 != payload.observedPublicationId } == true
-            || profilePublicationMismatch
-            || session.playerError != nil
-            || (session.selectedPlayer != nil && session.playerLoadState != .available)
-            || (!hideShop && (
-                session.shopError != nil
-                    || (session.currentShop == nil && shopRefreshFailure != nil)
-            ))
-            || sortPausedMessage != nil || shopFilterPausedMessage != nil
-            || playerScoreFilterPausedMessage != nil
-            || hiddenPlayerScoreChecks
+        !pipeline.disclosures(
+            refreshFailure: refreshFailure, shopRefreshFailure: shopRefreshFailure
+        ).isEmpty
     }
 
     /// Show freshness and update errors even when search finds no matching rows.
@@ -740,27 +731,6 @@ struct SongsScreen: View, Equatable {
     private func disclosures(for payload: CatalogPayload) -> some View {
         if let refreshFailure {
             RefreshErrorBanner(message: refreshFailure)
-        }
-        if payload.publicationId == nil {
-            FreshnessDisclosure(
-                message: "Showing live songs without publication verification",
-                symbol: "info.circle"
-            )
-        }
-        if let current = session.publicationId,
-           payload.observedPublicationId != current {
-            FreshnessDisclosure(
-                message: "Publication changed - updating songs",
-                symbol: "arrow.clockwise"
-            )
-        }
-        if profilePublicationMismatch {
-            FreshnessDisclosure(
-                message: "Player scores paused until songs and player data share "
-                    + "the current observed publication. Showing songs without player scores.",
-                symbol: "pause.circle"
-            )
-            .accessibilityIdentifier("fst.songs.profile-paused")
         }
         if let playerScoreFilterPausedMessage {
             FreshnessDisclosure(
@@ -787,14 +757,10 @@ struct SongsScreen: View, Equatable {
             )
             .accessibilityIdentifier("fst.songs.filter-paused")
         }
-        if let selected = session.selectedPlayer {
+        if session.selectedPlayer != nil {
             switch session.playerLoadState {
             case .loading:
-                FreshnessDisclosure(
-                    message: "Loading public scores for \(selected.displayName)",
-                    symbol: "hourglass"
-                )
-                .accessibilityIdentifier("fst.songs.profile-status")
+                EmptyView()
             case .syncing:
                 FreshnessDisclosure(
                     message: "Player scores are syncing. No published score cards yet.",

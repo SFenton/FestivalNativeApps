@@ -32,8 +32,6 @@ enum PlayerProfilePhase {
 
 /// Why Select/Switch is paused for a viewed player, shown above the page content.
 enum PlayerProfileIdentityNotice: Equatable {
-    /// The read carried no verified publication header.
-    case unverified
     /// The read's publication differs from the session's current one.
     case publicationChanged
 
@@ -49,14 +47,13 @@ enum PlayerProfileIdentityNotice: Equatable {
         isSelected: Bool, payloadPublicationId: Int?, sessionPublicationId: Int?
     ) -> PlayerProfileIdentityNotice? {
         if isSelected { return nil }
-        guard let payloadPublicationId else { return .unverified }
+        guard let payloadPublicationId else { return nil }
         return payloadPublicationId == sessionPublicationId ? nil : .publicationChanged
     }
 
     /// Readable explanation of the pause.
     var message: String {
         switch self {
-        case .unverified: "These scores have no verified publication. Selection is paused."
         case .publicationChanged: "Published scores changed. Reload this page before selecting."
         }
     }
@@ -64,7 +61,6 @@ enum PlayerProfileIdentityNotice: Equatable {
     /// UI-test identifier of the notice text.
     var accessibilityIdentifier: String {
         switch self {
-        case .unverified: "fst.player.unverified"
         case .publicationChanged: "fst.player.preview-changed"
         }
     }

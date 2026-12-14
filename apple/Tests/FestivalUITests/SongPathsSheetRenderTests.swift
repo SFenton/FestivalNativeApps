@@ -44,7 +44,7 @@ private actor HostedPathTransport: HTTPTransport {
             """.utf8))
         }
         guard url.query == "generationId=fixture-generation",
-              request.value(forHTTPHeaderField: "X-FST-Publication-Id") == "7" else {
+              request.value(forHTTPHeaderField: "X-FST-Publication-Id") == nil else {
             throw FestivalAPIError.invalidPublication
         }
         let bytes: Data
@@ -58,8 +58,7 @@ private actor HostedPathTransport: HTTPTransport {
         }
         paths.append(url.path)
         return HTTPResult(
-            status: 200, data: bytes,
-            headers: ["X-FST-Publication-Id": "7"]
+            status: 200, data: bytes
         )
     }
 

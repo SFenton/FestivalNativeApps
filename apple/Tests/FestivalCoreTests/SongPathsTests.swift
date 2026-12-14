@@ -138,13 +138,11 @@ private func pathTestPNG() throws -> Data {
     #expect(FestivalAPIError.invalidPathImage.errorDescription?.contains("path image") == true)
 }
 
-@Test func songPathTextPinsPublicationAndReusesSafeETag() async throws {
+@Test func songPathTextIsOperationalAndNeverSendsPublicationPin() async throws {
     let transport = FixtureTransport([
         HTTPResult(status: 200, data: pathPublication),
-        HTTPResult(status: 200, data: pathJSON, headers: [
-            "X-FST-Publication-Id": "7", "ETag": "\"path-revision\"",
-        ]),
-        HTTPResult(status: 304, data: Data(), headers: ["X-FST-Publication-Id": "7"]),
+        HTTPResult(status: 200, data: pathJSON, headers: ["ETag": "\"path-revision\""]),
+        HTTPResult(status: 200, data: pathJSON, headers: ["ETag": "\"path-revision\""]),
     ])
     let client = try FestivalAPI(transport: transport)
     let first = try await client.pathData(
@@ -157,14 +155,14 @@ private func pathTestPNG() throws -> Data {
     )
     #expect(first.path.activations.count == 2)
     #expect(first.rows.map(\.frets) == [["green", "red"], ["open"]])
-    #expect(first.publicationId == 7)
+    #expect(first.publicationId == nil)
     #expect(!second.isStale)
     let requests = await transport.recorded()
     #expect(requests.count == 3)
     #expect(requests[1].url?.path == "/api/paths/fixture-pulse/Solo_Guitar/expert/data")
     #expect(requests[1].url?.query == "generationId=fixture-generation")
-    #expect(requests[1].value(forHTTPHeaderField: "X-FST-Publication-Id") == "7")
-    #expect(requests[2].value(forHTTPHeaderField: "If-None-Match") == "\"path-revision\"")
+    #expect(requests[1].value(forHTTPHeaderField: "X-FST-Publication-Id") == nil)
+    #expect(requests[2].value(forHTTPHeaderField: "If-None-Match") == nil)
     #expect(requests.allSatisfy { $0.value(forHTTPHeaderField: "X-API-Key") == nil })
 }
 
@@ -187,7 +185,7 @@ private func pathTestPNG() throws -> Data {
     }
 }
 
-@Test func songPathImageDecodesAndStaysProcessOnlyOnWarmLoss() async throws {
+@Test func songPathImageDecodesAndPropagatesWarmLoss() async throws {
     let png = try pathTestPNG()
     let transport = FixtureTransport(results: [
         .success(HTTPResult(status: 200, data: unpinnedPathPublication)),
@@ -200,11 +198,11 @@ private func pathTestPNG() throws -> Data {
     )
     #expect(image.image.width == 8 && image.image.height == 8)
     #expect(image.publicationId == nil)
-    let offline = try await client.pathImage(
-        songId: "fixture-pulse", instrument: .lead, difficulty: .expert
-    )
-    #expect(offline.isStale && offline.observedPublicationId == 7)
-    #expect(offline.publicationId == nil)
+    await #expect(throws: URLError.self) {
+        try await client.pathImage(
+            songId: "fixture-pulse", instrument: .lead, difficulty: .expert
+        )
+    }
     await #expect(throws: FestivalAPIError.invalidPathImage) {
         try await SongPathImageDecoding.prepare(Data("not a PNG".utf8))
     }
@@ -232,14 +230,12 @@ private func pathTestPNG() throws -> Data {
     }
 }
 
-@Test func songPathImagePinsAndSafelyRevalidatesVerifiedBytes() async throws {
+@Test func songPathImageIsOperationalWithoutRevalidationCache() async throws {
     let png = try pathTestPNG()
     let transport = FixtureTransport([
         HTTPResult(status: 200, data: pathPublication),
-        HTTPResult(status: 200, data: png, headers: [
-            "X-FST-Publication-Id": "7", "ETag": "\"image-revision\"",
-        ]),
-        HTTPResult(status: 304, data: Data(), headers: ["X-FST-Publication-Id": "7"]),
+        HTTPResult(status: 200, data: png, headers: ["ETag": "\"image-revision\""]),
+        HTTPResult(status: 200, data: png, headers: ["ETag": "\"image-revision\""]),
     ])
     let client = try FestivalAPI(transport: transport)
     let first = try await client.pathImage(
@@ -248,12 +244,15 @@ private func pathTestPNG() throws -> Data {
     let second = try await client.pathImage(
         songId: "fixture-pulse", instrument: .lead, difficulty: .expert
     )
-    #expect(first.publicationId == 7 && second.publicationId == 7)
+    #expect(first.publicationId == nil && second.publicationId == nil)
     #expect(second.image.width == 8 && !second.isStale)
     let requests = await transport.recorded()
     #expect(requests.count == 3)
     #expect(requests[1].url?.path == "/api/paths/fixture-pulse/Solo_Guitar/expert")
-    #expect(requests[2].value(forHTTPHeaderField: "If-None-Match") == "\"image-revision\"")
+    #expect(requests.allSatisfy {
+        $0.value(forHTTPHeaderField: "X-FST-Publication-Id") == nil
+    })
+    #expect(requests[2].value(forHTTPHeaderField: "If-None-Match") == nil)
 }
 
 @Test func songPathImageOversizeCannotEnterPinnedCache() async throws {

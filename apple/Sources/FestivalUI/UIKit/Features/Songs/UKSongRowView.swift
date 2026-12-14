@@ -520,8 +520,6 @@ final class UKSongRowView: UIView {
         switch presentation.profileContent {
         case .none:
             break
-        case .pausedPlayer:
-            setStatus("Player scores paused until songs update", symbol: "pause.circle", gold: true, id: "fst.songs.profile-paused-row.\(song.songId)", parts: &parts)
         case let .chips(badges):
             let keyboard = song.usesKeyboardIcon
             let chips = reuseDynamic(
@@ -541,8 +539,6 @@ final class UKSongRowView: UIView {
             setStatus("Loading \(name)'s scores", symbol: "hourglass", gold: false, id: "fst.songs.band-summary.\(song.songId)", parts: &parts)
         case .bandFailed:
             setStatus("Band scores unavailable", symbol: "exclamationmark.triangle", gold: true, id: "fst.songs.band-summary.\(song.songId)", parts: &parts)
-        case .bandPaused:
-            setStatus("Band scores paused until songs update", symbol: "pause.circle", gold: true, id: "fst.songs.profile-paused-row.\(song.songId)", parts: &parts)
         case let .bandFields(fields):
             let flow = reuseDynamic(
                 { UKSongMetadataFlowView(fields: fields, traits: layoutTraits, leading: false) },

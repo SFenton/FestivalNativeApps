@@ -23,8 +23,9 @@ public enum RivalDetailScopes {
     /// Server scope tokens to query for a rival route's scope.
     ///
     /// - `.combo(token, _)`: that token (web: `state.combo` from a combo list).
-    /// - `.song([one])`: that instrument (web: All Rivals for one instrument).
-    /// - `.song(many)`: Common Rivals, which the web opens with the Settings scope.
+    /// - `.song([one])`: that instrument (a single-instrument Song Rivals list).
+    /// - `.song(many)`: Common Rivals, resolved across every enabled instrument group
+    ///   so Pro and Karaoke rivals are not collapsed into Pad (`0f`) only.
     /// - `nil` (Find Rival, deep link): every Settings group scope, like web Find
     ///   Rival's `comboScope: 'settings'`.
     /// - `.leaderboard`: not a combo scope; returns the instrument for completeness.
@@ -40,8 +41,8 @@ public enum RivalDetailScopes {
         case let .song(raw):
             let instruments = canonical(raw.compactMap(Instrument.init(rawValue:)))
             if instruments.count == 1 { return [instruments[0].rawValue] }
-            if instruments.isEmpty { return [settingsScope(visible: visible)] }
-            return [settingsScope(visible: instruments)]
+            if instruments.isEmpty { return settingsScopes(visible: visible) }
+            return settingsScopes(visible: instruments)
         case let .leaderboard(raw, _):
             return [Instrument(rawValue: raw)?.rawValue ?? settingsScope(visible: visible)]
         case nil:
@@ -83,23 +84,27 @@ public enum RivalDetailScopes {
         return .song(instruments: [ordered.first?.rawValue ?? defaultToken])
     }
 
-    /// Every Settings group's scope (`deriveRivalScopesFromSettings`): the pad
-    /// combo, the Pro Strings combo and the Pro Drums family when each has enough
-    /// visible instruments, else the first visible instrument.
+    /// Every Settings group's scope covering all visible instruments: Pad combo (or
+    /// single Pad instrument), Pro Strings combo (or single Pro String instrument),
+    /// Karaoke when visible, and Pro Drums family (or single Pro Drum instrument).
     ///
     /// - Parameter visible: Settings-visible instruments, in any order.
-    /// - Returns: One or more scope tokens.
+    /// - Returns: One or more scope tokens covering every visible instrument.
     public static func settingsScopes(visible: [Instrument]) -> [String] {
         let ordered = canonical(visible)
         let set = Set(ordered)
         var scopes: [String] = []
         let pad = padGroup.filter(set.contains)
         if pad.count >= 2 { scopes.append(RivalCombo.comboId(for: pad)) }
+        else if let only = pad.first { scopes.append(only.rawValue) }
         let proStrings = proStringsGroup.filter(set.contains)
         if proStrings.count >= 2 { scopes.append(RivalCombo.comboId(for: proStrings)) }
-        if proDrumsFamily.allSatisfy(set.contains) { scopes.append(RivalCombo.proDrumsToken) }
-        if !scopes.isEmpty { return scopes }
-        return [ordered.first?.rawValue ?? defaultToken]
+        else if let only = proStrings.first { scopes.append(only.rawValue) }
+        if set.contains(.karaoke) { scopes.append(Instrument.karaoke.rawValue) }
+        let proDrums = proDrumsFamily.filter(set.contains)
+        if proDrums.count == proDrumsFamily.count { scopes.append(RivalCombo.proDrumsToken) }
+        else if let only = proDrums.first { scopes.append(only.rawValue) }
+        return scopes.isEmpty ? [defaultToken] : scopes
     }
 
     /// The instruments a scope token covers, matching the service's

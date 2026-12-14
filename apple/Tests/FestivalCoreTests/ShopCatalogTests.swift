@@ -106,7 +106,7 @@ private let shopJSON = Data("""
     #expect(requests.allSatisfy { $0.value(forHTTPHeaderField: "X-API-Key") == nil })
 }
 
-@Test func shopCatalogUnpinnedWarmOfflineExpiresOnColdLaunch() async throws {
+@Test func shopCatalogUnpinnedWarmOfflineStillPropagates() async throws {
     let transport = FixtureTransport(results: [
         .success(HTTPResult(status: 200, data: unpinnedShopPublication)),
         .success(HTTPResult(status: 200, data: shopJSON)),
@@ -114,10 +114,10 @@ private let shopJSON = Data("""
     ])
     let warm = try FestivalAPI(transport: transport)
     let live = try await warm.shop()
-    let offline = try await warm.shop()
     #expect(!live.isStale && live.publicationId == nil)
-    #expect(offline.isStale && offline.publicationId == nil)
-    #expect(offline.observedPublicationId == 7 && offline.shop.count == 2)
+    await #expect(throws: URLError.self) {
+        try await warm.shop()
+    }
     let cold = try FestivalAPI(transport: FixtureTransport(results: [
         .failure(URLError(.notConnectedToInternet)),
     ]))

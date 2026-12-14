@@ -43,6 +43,18 @@ actor ProfileSelectionTransport: HTTPTransport {
              "pinningEnabled":\(pinning),"unreadySurfaces":[]}
             """.utf8))
         }
+        if request.url?.path == "/api/songs" {
+            return HTTPResult(
+                status: 200, data: Data(#"{"count":0,"songs":[]}"#.utf8),
+                headers: responseHeaders(for: generation)
+            )
+        }
+        if request.url?.path == "/api/shop" {
+            return HTTPResult(
+                status: 200, data: Data(#"{"count":0,"songs":[]}"#.utf8),
+                headers: responseHeaders(for: generation)
+            )
+        }
         guard let accountId = request.url?.path.split(separator: "/").last.map(String.init),
               request.url?.path == "/api/player/\(accountId)",
               ["fixture-player-1", "fixture-player-2"].contains(accountId),
@@ -311,9 +323,9 @@ private func viewedPlayer(_ rank: Int) throws -> PlayerSearchResult {
     _ = try await session.refreshPublication()
     #expect(session.publicationRevision == 1)
     #expect(session.selectedPlayer?.accountId == result.accountId)
-    #expect(session.selectedPlayerScores.isEmpty)
-    #expect(session.selectedPlayerScoreObservation == nil)
-    #expect(session.playerLoadState == .loading)
+    #expect(session.selectedPlayerScores["fixture-pulse"]?[.lead]?.score == 99_900)
+    #expect(session.selectedPlayerScoreObservation == 8)
+    #expect(session.playerLoadState == .available)
     await session.refreshSelectedPlayer()
     #expect(session.playerLoadState == .available)
     #expect(session.selectedPlayerScores["fixture-pulse"]?[.lead]?.score == 99_900)
@@ -343,9 +355,9 @@ private func viewedPlayer(_ rank: Int) throws -> PlayerSearchResult {
     #expect(session.selectedPlayerScoreObservation == 7)
 }
 
-/// A headerless player response may be viewed but cannot persist selected identity.
+/// A deliberately unpinned player response may be viewed and selected without a banner.
 @MainActor
-@Test func unpinnedPlayerReadCannotBecomeSelectedOrPersist() async throws {
+@Test func unpinnedPlayerReadCanBecomeSelectedWhenPinningIsDisabled() async throws {
     let suiteName = "fst-profile-tests-\(UUID().uuidString)"
     let storage = try #require(UserDefaults(suiteName: suiteName))
     defer { storage.removePersistentDomain(forName: suiteName) }
@@ -356,13 +368,11 @@ private func viewedPlayer(_ rank: Int) throws -> PlayerSearchResult {
     let preview = try await session.viewPlayer(player)
     #expect(preview.publicationId == nil)
     #expect(preview.observedPublicationId == 7)
-    #expect(throws: FestivalAPIError.invalidPublication) {
-        try session.selectPlayer(player, from: preview)
-    }
-    #expect(session.selectedPlayer == nil)
-    #expect(session.selectedPlayerScores.isEmpty)
-    #expect(session.selectedPlayerScoreObservation == nil)
-    #expect(storage.data(forKey: SelectedPlayerIdentity.storageKey) == nil)
+    try session.selectPlayer(player, from: preview)
+    #expect(session.selectedPlayer?.accountId == player.accountId)
+    #expect(session.selectedPlayerScores["fixture-pulse"]?[.lead]?.score == 99_900)
+    #expect(session.selectedPlayerScoreObservation == 7)
+    #expect(storage.data(forKey: SelectedPlayerIdentity.storageKey) != nil)
 }
 
 /// A preview from an old generation cannot select a player after publication changes.
