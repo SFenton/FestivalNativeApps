@@ -392,32 +392,51 @@ final class DuoFilterFieldAccessibilityJourneyTests: XCTestCase {
         XCTAssertLessThanOrEqual(frame.maxY, window.maxY, "\(label): field \(frame) leaves the window")
         if let fold, onRightPage(frame) { XCTAssertGreaterThan(frame.minX, CGFloat(fold) + 12, "\(label): field \(frame) crosses the fold") }
 
+        let isTopRow = pose == "unfolded-portrait"
+        if isTopRow {
+            XCTAssertTrue(
+                app.descendants(matching: .any)["fst.songs.filter-top-row"].exists,
+                "\(label): unfolded portrait should use the top filter row like slab iPhone"
+            )
+            XCTAssertLessThan(frame.midY, window.midY, "\(label): field \(frame) should sit in the top half of \(window)")
+        } else {
+            XCTAssertGreaterThan(frame.midY, window.midY, "\(label): field \(frame) should sit in the bottom half of \(window)")
+        }
+
         assertStandaloneActions(app, field: element, label: label)
 
         try assertCapsuleTarget(app, element, label: label)
 
-        // Typed text: Clear Search, a 44 pt target read right after the field.
+        // Typed text: Clear button appears and empties the field.
         element.tap()
         element.typeText("zq")
-        let clear = app.buttons[Self.clear]
-        XCTAssertTrue(clear.waitForExistence(timeout: FestivalApp.budget(5)), "\(label): no Clear Search after typing")
-        XCTAssertEqual(clear.label, "Clear Search", "\(label): Clear Search name")
-        XCTAssertGreaterThanOrEqual(clear.frame.width, Self.minimumTarget, "\(label): Clear Search target \(clear.frame)")
-        XCTAssertGreaterThanOrEqual(clear.frame.height, Self.minimumTarget, "\(label): Clear Search target \(clear.frame)")
-        // Trailing: after the text line, or inside the trailing end when iOS reports the
-        // whole capsule as the field's frame.
-        XCTAssertGreaterThan(clear.frame.midX, element.frame.midX, "\(label): Clear Search \(clear.frame) is not trailing the field \(element.frame)")
-        XCTAssertLessThanOrEqual(clear.frame.maxX, window.maxX, "\(label): Clear Search \(clear.frame) leaves the window")
-        if let fold {
-            if element.frame.maxX < CGFloat(fold) - Self.foldHalfWidth {
-                XCTAssertLessThan(clear.frame.maxX, CGFloat(fold) - Self.foldHalfWidth, "\(label): Clear Search \(clear.frame) crosses the fold")
-            } else {
-                XCTAssertGreaterThan(clear.frame.minX, CGFloat(fold), "\(label): Clear Search \(clear.frame) crosses the fold")
+        let clear: XCUIElement
+        if isTopRow {
+            clear = element.buttons.matching(
+                NSPredicate(format: "label == %@ OR label == %@", "Clear text", "Clear")
+            ).firstMatch
+            XCTAssertTrue(clear.waitForExistence(timeout: FestivalApp.budget(5)), "\(label): no system Clear button after typing")
+        } else {
+            clear = app.buttons[Self.clear]
+            XCTAssertTrue(clear.waitForExistence(timeout: FestivalApp.budget(5)), "\(label): no Clear Search after typing")
+            XCTAssertEqual(clear.label, "Clear Search", "\(label): Clear Search name")
+            XCTAssertGreaterThanOrEqual(clear.frame.width, Self.minimumTarget, "\(label): Clear Search target \(clear.frame)")
+            XCTAssertGreaterThanOrEqual(clear.frame.height, Self.minimumTarget, "\(label): Clear Search target \(clear.frame)")
+            // Trailing: after the text line, or inside the trailing end when iOS reports the
+            // whole capsule as the field's frame.
+            XCTAssertGreaterThan(clear.frame.midX, element.frame.midX, "\(label): Clear Search \(clear.frame) is not trailing the field \(element.frame)")
+            XCTAssertLessThanOrEqual(clear.frame.maxX, window.maxX, "\(label): Clear Search \(clear.frame) leaves the window")
+            if let fold {
+                if element.frame.maxX < CGFloat(fold) - Self.foldHalfWidth {
+                    XCTAssertLessThan(clear.frame.maxX, CGFloat(fold) - Self.foldHalfWidth, "\(label): Clear Search \(clear.frame) crosses the fold")
+                } else {
+                    XCTAssertGreaterThan(clear.frame.minX, CGFloat(fold), "\(label): Clear Search \(clear.frame) crosses the fold")
+                }
             }
+            let order = try FestivalApp.snapshotNodes(in: app) { [Self.field, Self.clear].contains($0.identifier) }
+                .map(\.identifier)
+            XCTAssertEqual(order, [Self.field, Self.clear], "\(label): reading order \(order)")
         }
-        let order = try FestivalApp.snapshotNodes(in: app) { [Self.field, Self.clear].contains($0.identifier) }
-            .map(\.identifier)
-        XCTAssertEqual(order, [Self.field, Self.clear], "\(label): reading order \(order)")
         attach(app, name: "\(label)-typed")
         // The pixel check behind the audit's accepted clipping prediction (see `audit`).
         let reading = RecognizedText.recognize(element, label: "zq", frame: element.frame)
@@ -428,7 +447,7 @@ final class DuoFilterFieldAccessibilityJourneyTests: XCTestCase {
 
         clear.tap()
         let emptied = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in !clear.exists }, object: nil)
-        XCTAssertEqual(XCTWaiter.wait(for: [emptied], timeout: FestivalApp.budget(5)), .completed, "\(label): Clear Search did not clear")
+        XCTAssertEqual(XCTWaiter.wait(for: [emptied], timeout: FestivalApp.budget(5)), .completed, "\(label): Clear did not clear")
         XCTAssertNotEqual(element.value as? String, "zq", "\(label): the field kept its text")
         element.typeText("\n")
         return frame.height

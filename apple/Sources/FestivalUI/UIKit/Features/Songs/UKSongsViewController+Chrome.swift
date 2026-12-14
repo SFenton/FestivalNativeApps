@@ -89,13 +89,16 @@ extension UKSongsViewController: UISearchResultsUpdating, UISearchBarDelegate {
         searchBar.setShowsCancelButton(false, animated: true)
     }
 
-    /// Keeps Filter Songs in the slab top row, the iPad horizontal search chrome or the
-    /// iPhone Duo bottom row (issues #333, #349).
+    /// Keeps Filter Songs in the top row (slab iPhone, compact iPad, Duo unfolded portrait),
+    /// the iPad horizontal search chrome, or the iPhone Duo vertical-bar bottom row
+    /// (issues #333, #349).
     func installFilterPlacement() {
         let layout = context.shell?.layout ?? ukWindowLayout
         updateStatusHinge(layout.splitHinge)
         layoutNavigationNotice(in: layout)
-        let placement = SongsFilterFieldPlacement.resolve(pose: layout.pose)
+        let placement = SongsFilterFieldPlacement.resolve(
+            pose: layout.pose, chrome: layout.sectionChrome
+        )
         let usesTopFilterRow = placement == .system && context.shell?.pageToolsRowEdge == .top
         let topRowMatches = (topFilterRow?.isHidden == false) == usesTopFilterRow
         if placement == lastPlacement, topRowMatches {
@@ -121,6 +124,10 @@ extension UKSongsViewController: UISearchResultsUpdating, UISearchBarDelegate {
         lastPlacement = placement
         if placement == .bottom {
             navigationItem.searchController = nil
+            if topSearchBar.searchTextField.isFirstResponder {
+                topSearchBar.searchTextField.resignFirstResponder()
+                topSearchBar.setShowsCancelButton(false, animated: false)
+            }
             topFilterRow?.isHidden = true
             if bottomField == nil {
                 let field = UKBottomSearchField(
@@ -176,16 +183,20 @@ extension UKSongsViewController: UISearchResultsUpdating, UISearchBarDelegate {
                     )
                     self.updateTools(pipeline: pipeline)
                 }
-                updateTools(pipeline: makePipeline())
             }
             if bottomEdge == nil, let bottomField, let bottomFilterActions {
                 bottomEdge = UKScrollEdge(scrollView: collectionView, bottomOverlays: bottomField, bottomFilterActions)
             }
+            bottomField?.text = searchText
             bottomField?.isHidden = false
             bottomFilterActions?.isHidden = false
             bottomField?.refreshPlacement()
             chromeGate.applyOverlayVisibility()
+            updateTools(pipeline: makePipeline())
         } else {
+            if bottomField?.field.isFirstResponder == true {
+                bottomField?.field.resignFirstResponder()
+            }
             bottomField?.isHidden = true
             bottomFilterActions?.isHidden = true
             bottomEdge = nil
@@ -207,11 +218,14 @@ extension UKSongsViewController: UISearchResultsUpdating, UISearchBarDelegate {
                     topFilterRow = row
                     chromeGate.manage(row, textField: topSearchBar.searchTextField)
                 }
+                topSearchBar.text = searchText
                 topFilterRow?.attachSearchBar()
                 topFilterRow?.isHidden = false
                 chromeGate.applyOverlayVisibility()
+                updateTools(pipeline: makePipeline())
             } else {
                 topFilterRow?.isHidden = true
+                searchController.searchBar.text = searchText
                 navigationItem.searchController = chromeGate.isRevealed ? searchController : nil
             }
         }
@@ -221,6 +235,7 @@ extension UKSongsViewController: UISearchResultsUpdating, UISearchBarDelegate {
         updateSearchDrawerBacking()
         updateGateContentTop()
         constrainStatusAboveFilterField()
+        layoutChrome()
     }
 }
 

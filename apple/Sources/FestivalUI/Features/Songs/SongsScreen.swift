@@ -616,7 +616,9 @@ struct SongsScreen: View, Equatable {
     /// everywhere but iPhone Duo, which has its own at the bottom of the page.
     private var filterPlacement: SongsFilterFieldPlacement {
         #if os(iOS)
-        SongsFilterFieldPlacement.resolve(pose: deviceLayout.pose)
+        SongsFilterFieldPlacement.resolve(
+            pose: deviceLayout.pose, chrome: deviceLayout.sectionChrome
+        )
         #else
         .system
         #endif

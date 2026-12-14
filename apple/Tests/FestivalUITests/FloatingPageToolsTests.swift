@@ -167,15 +167,17 @@ struct PageToolsRowPolicyTests {
 
 @Suite("Page tools row edge")
 struct PageToolsRowEdgeTests {
-    @Test("Standard tab bars use the top; flyout and all Duo poses use the bottom")
+    @Test("Bottom tab bars (slab iPhone, compact iPad, Duo inner portrait) use the top; flyout and Duo vertical bars use the bottom")
     func deviceMatrix() {
         let cases: [(DeviceLayout.Pose, Bool, PageToolsRowEdge)] = [
             (.standard, true, .top), // Slab iPhone and compact iPad.
             (.standard, false, .bottom), // Regular iPad flyout.
             (.folded, false, .bottom),
-            (.partiallyFolded, false, .bottom),
-            (.unfolded, false, .bottom),
-            (.unfolded, true, .bottom), // Duo portrait tab bar.
+            (.folded, true, .bottom),
+            (.partiallyFolded, false, .bottom), // Duo book landscape vertical bar.
+            (.partiallyFolded, true, .top), // Duo partially folded portrait tab bar.
+            (.unfolded, false, .bottom), // Duo unfolded landscape vertical bar.
+            (.unfolded, true, .top), // Duo unfolded portrait tab bar.
         ]
         for (pose, hasBottomTabBar, expected) in cases {
             #expect(PageToolsRowPolicy.rowEdge(
