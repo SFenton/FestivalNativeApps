@@ -44,19 +44,18 @@ final class WhatsNewAccessibilityJourneyTests: XCTestCase {
     /// are left out so one note still fits the list region at AX5 on iPhone.
     private static let readingOrder: [Note] = [
         Note(text: "Songs", heading: true),
-        Note(text: "Filters have pinned sections, value summaries, instrument icons and focused sub-pages.", heading: false),
-        Note(text: "Sort choices follow your profile and the charts available, with clear spoken labels.", heading: false),
-        Note(text: "Song Details", heading: true),
-        Note(text: "Paths keeps the song name visible on the inner iPhone Duo display.", heading: false),
-        Note(text: "The animated artwork returns after you leave a song for a profile.", heading: false),
-        Note(text: "Rivals", heading: true),
-        Note(text: "Rivals cards no longer overlap after scrolling.", heading: false),
+        Note(text: "Filter and Sort controls stay in place while Songs loads instead of shifting as results arrive.", heading: false),
+        Note(text: "Settings", heading: true),
+        Note(text: "Removed the redundant Quick Links button from Settings.", heading: false),
+        Note(text: "First Run", heading: true),
+        Note(text: "Guides hide Back on the first page and Forward on the last.", heading: false),
         Note(text: "Navigation", heading: true),
-        Note(text: "The navigation menu uses the system Close button.", heading: false),
+        Note(text: "Page controls appear in sync with loaded content and stay visible behind sheets and the menu.", heading: false),
         Note(text: "Performance", heading: true),
-        Note(text: "Scrolling is smoother and long lists keep up better throughout the app.", heading: false),
+        Note(text: "What's New scrolls smoothly at 120 Hz with lower memory use.", heading: false),
         Note(text: "General", heading: true),
-        Note(text: "Filters, sorts and Rank By choices are now remembered when you reopen the app.", heading: false),
+        Note(text: "Animated background artwork now resumes smoothly after you dismiss a sheet or guide.", heading: false),
+        Note(text: "The Item Shop toolbar button icon now fills its circular glass button cleanly.", heading: false),
     ]
 
     override func tearDown() {
