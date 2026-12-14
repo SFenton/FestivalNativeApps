@@ -393,10 +393,8 @@ enum SongsUITestSupport {
     @MainActor
     static func returnToFilterRoot(in app: XCUIApplication) {
         if app.navigationBars["Filter Songs"].exists { return }
-        let back = app.navigationBars.buttons["Filter Songs"].firstMatch
-        let railBack = app.buttons.matching(
-            NSPredicate(format: "identifier == %@ AND label == %@", "BackButton", "Filter Songs")
-        ).firstMatch
+        let back = app.navigationBars.buttons["BackButton"].firstMatch
+        let railBack = ShellUITestSupport.backButton(in: app)
         if back.exists {
             back.tap()
         } else if railBack.exists {
