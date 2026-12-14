@@ -31,10 +31,13 @@ final class UKShopBreathingGlyphView: UIView {
     private let icon = UIImageView(image: UIImage(systemName: "bag"))
     private let tone: ShopStatusTone
     private let limitsSymbolSize: Bool
+    private var widthConstraint: NSLayoutConstraint?
+    private var heightConstraint: NSLayoutConstraint?
+    private var symbolPointSizeOverride: CGFloat?
     private var observer: UKAccessibilityObserver?
     nonisolated(unsafe) private var sceneObservers: [NSObjectProtocol] = []
 
-    /// Off-slide guide glyphs, unlike the live action, stay still inside a visible window.
+    /// Whether the glyph is permitted to pulse while its window scene is active.
     var allowsMotion = true { didSet { if allowsMotion != oldValue { refresh() } } }
 
     /// Creates the glyph.
@@ -42,17 +45,26 @@ final class UKShopBreathingGlyphView: UIView {
     /// - Parameters:
     ///   - tone: The song's Shop status.
     ///   - limitsSymbolSize: Match the reusable page-tool row's Dynamic Type cap.
+    ///   - diameter: Circle diameter in points when not filling a host button; production uses 34 pt.
+    ///   - symbolPointSizeOverride: Fixed symbol size for a showcase, or nil for production Dynamic Type.
     ///   - fillsContainer: When true, stretches to fill its host button instead of pinning
-    ///     to the navigation bar's 34 pt diameter.
-    init(tone: ShopStatusTone, limitsSymbolSize: Bool = false, fillsContainer: Bool = false) {
+    ///     to a fixed diameter.
+    init(
+        tone: ShopStatusTone,
+        limitsSymbolSize: Bool = false,
+        diameter: CGFloat = 34,
+        symbolPointSizeOverride: CGFloat? = nil,
+        fillsContainer: Bool = false
+    ) {
         self.tone = tone
         self.limitsSymbolSize = limitsSymbolSize
-        let diameter = fillsContainer ? 0 : Self.fixedDiameter
-        super.init(frame: CGRect(x: 0, y: 0, width: diameter, height: diameter))
+        self.symbolPointSizeOverride = symbolPointSizeOverride
+        let initialDiameter = fillsContainer ? 0 : diameter
+        super.init(frame: CGRect(x: 0, y: 0, width: initialDiameter, height: initialDiameter))
         translatesAutoresizingMaskIntoConstraints = false
         isUserInteractionEnabled = false
         backgroundColor = ShopStatusTone.ukBase
-        layer.cornerRadius = diameter / 2
+        layer.cornerRadius = initialDiameter / 2
         layer.masksToBounds = true
         ukPin(status)
         icon.tintColor = BrandUIColors.textPrimary
@@ -64,10 +76,11 @@ final class UKShopBreathingGlyphView: UIView {
             icon.centerYAnchor.constraint(equalTo: centerYAnchor),
         ]
         if !fillsContainer {
-            constraints.append(contentsOf: [
-                widthAnchor.constraint(equalToConstant: Self.fixedDiameter),
-                heightAnchor.constraint(equalToConstant: Self.fixedDiameter),
-            ])
+            let width = widthAnchor.constraint(equalToConstant: diameter)
+            let height = heightAnchor.constraint(equalToConstant: diameter)
+            widthConstraint = width
+            heightConstraint = height
+            constraints.append(contentsOf: [width, height])
         }
         NSLayoutConstraint.activate(constraints)
         isAccessibilityElement = false
@@ -95,6 +108,21 @@ final class UKShopBreathingGlyphView: UIView {
 
     deinit { sceneObservers.forEach(NotificationCenter.default.removeObserver) }
 
+    /// Resizes a showcase glyph while preserving production Dynamic Type defaults when no symbol size is supplied.
+    ///
+    /// - Parameters:
+    ///   - diameter: New circle diameter in points.
+    ///   - symbolPointSize: Fixed showcase symbol size, or nil to restore the production sizing rule.
+    func setDiameter(_ diameter: CGFloat, symbolPointSize: CGFloat?) {
+        widthConstraint?.constant = diameter
+        heightConstraint?.constant = diameter
+        layer.cornerRadius = diameter / 2
+        symbolPointSizeOverride = symbolPointSize
+        updateSymbolSize()
+        invalidateIntrinsicContentSize()
+        setNeedsLayout()
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
         let radius = min(bounds.width, bounds.height) / 2
@@ -109,9 +137,11 @@ final class UKShopBreathingGlyphView: UIView {
     }
 
     private func updateSymbolSize() {
-        let size = limitsSymbolSize
-            ? UKFloatingPageToolsView.symbolPointSize(for: traitCollection)
-            : UIFont.preferredFont(forTextStyle: .body, compatibleWith: traitCollection).pointSize
+        let size = symbolPointSizeOverride ?? (
+            limitsSymbolSize
+                ? UKFloatingPageToolsView.symbolPointSize(for: traitCollection)
+                : UIFont.preferredFont(forTextStyle: .body, compatibleWith: traitCollection).pointSize
+        )
         icon.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: size, weight: .semibold)
     }
 
@@ -150,7 +180,6 @@ enum UKSongDetailShopAction {
         let image = UIImage(systemName: "bag")
         let open = UIAction(title: "Item Shop", image: image) { _ in openShop() }
         open.accessibilityIdentifier = identifier
-        let style = SongDetailShopActionStyle.resolve(tone: tone, chrome: chrome)
         let item: UIBarButtonItem
         let floatingGlyph: UIView?
         if chrome.isVerticalBar || floating {
@@ -159,40 +188,114 @@ enum UKSongDetailShopAction {
             floatingGlyph = tone.map {
                 UKShopBreathingGlyphView(tone: $0, limitsSymbolSize: true, fillsContainer: true)
             }
+            item.tintColor = BrandUIColors.textPrimary
         } else {
-            switch style {
-            case let .breathing(tone):
-                let glyph = UKShopBreathingGlyphView(tone: tone)
-                let button = UIButton(type: .custom)
-                button.addAction(open, for: .primaryActionTriggered)
-                button.addSubview(glyph)
-                button.translatesAutoresizingMaskIntoConstraints = false
-                NSLayoutConstraint.activate([
-                    glyph.centerXAnchor.constraint(equalTo: button.centerXAnchor), glyph.centerYAnchor.constraint(equalTo: button.centerYAnchor),
-                    button.widthAnchor.constraint(equalToConstant: 44), button.heightAnchor.constraint(equalToConstant: 44),
-                ])
-                button.accessibilityLabel = "Item Shop, \(tone.spokenStatus)"
-                button.accessibilityTraits = .link
-                button.accessibilityIdentifier = "fst.song-detail.shop"
-                item = UIBarButtonItem(customView: button)
-                floatingGlyph = nil
-                item.accessibilityLabel = "Item Shop, \(tone.spokenStatus)"
-            case let .titled(spoken):
-                item = UIBarButtonItem(title: "Item Shop", image: image, primaryAction: open)
-                item.menuRepresentation = open
-                item.accessibilityLabel = spoken
-                floatingGlyph = nil
-            }
+            item = UKSongDetailShopItemFactory.make(
+                tone: tone, chrome: chrome, perform: openShop
+            )
+            floatingGlyph = nil
         }
+        item.menuRepresentation = open
         item.accessibilityTraits = .link
         item.accessibilityIdentifier = identifier
-        item.tintColor = BrandUIColors.textPrimary
-        if #available(iOS 26.0, *), !floating { item.sharesBackground = true }
-        UKRootChrome.applyRailPriority(.songDetailAction, to: item, chrome: chrome)
         return UKPageTool(
             order: PageToolOrder.primary, item: item, floatingGlyph: floatingGlyph,
             verticalBarPlacement: .bottomRail, showsTitleInBottomRow: true
         )
+    }
+}
+
+// MARK: - Shop item
+
+/// Adapts Song Detail's Shop action for a native horizontal or vertical bar.
+@MainActor
+enum UKSongDetailShopItemFactory {
+    /// Builds the installed Shop bar item while retaining the production action's link semantics.
+    ///
+    /// - Parameters:
+    ///   - tone: Shop status tone, nil when highlighting is off.
+    ///   - chrome: Current section chrome and native bar axis.
+    ///   - perform: Opens the current Shop offer.
+    /// - Returns: The non-floating `UIBarButtonItem` for a native root-chrome group.
+    static func make(
+        tone: ShopStatusTone?,
+        chrome: DeviceLayout.SectionChrome,
+        perform: @escaping () -> Void
+    ) -> UIBarButtonItem {
+        let identifier = "fst.song-detail.shop"
+        let foreground = tone.map(Self.foreground) ?? BrandUIColors.textPrimary
+        let baseImage = UIImage(systemName: "bag")
+        let image: UIImage?
+        if #available(iOS 26.0, *) {
+            image = baseImage?.withTintColor(
+                foreground, renderingMode: .alwaysOriginal
+            )
+        } else {
+            image = baseImage
+        }
+        let action = UIAction(title: "Item Shop", image: chrome.isVerticalBar ? image : nil) { _ in perform() }
+        action.accessibilityIdentifier = identifier
+        let menuAction = UIAction(title: "Item Shop", image: baseImage) { _ in perform() }
+        menuAction.accessibilityIdentifier = identifier
+        let item = UIBarButtonItem(
+            title: chrome.isVerticalBar ? nil : "Item Shop",
+            image: chrome.isVerticalBar ? image : nil,
+            primaryAction: action
+        )
+        item.menuRepresentation = menuAction
+        item.accessibilityLabel = tone.map {
+            "Item Shop, \($0.spokenStatus)"
+        } ?? "Item Shop"
+        item.accessibilityTraits = .link
+        item.accessibilityIdentifier = identifier
+        if #available(iOS 26.0, *) {
+            item.sharesBackground = chrome.isVerticalBar
+            if let tone {
+                item.style = .prominent
+                item.tintColor = Self.fill(for: tone)
+            } else {
+                item.style = .plain
+                item.tintColor = BrandUIColors.textPrimary
+            }
+            let titleAttributes: [NSAttributedString.Key: Any] = [
+                .font: UKFont.font(.body, weight: .semibold),
+                .foregroundColor: foreground,
+            ]
+            for state in [
+                UIControl.State.normal, .highlighted, .disabled, .selected, .focused,
+            ] {
+                item.setTitleTextAttributes(titleAttributes, for: state)
+            }
+        } else {
+            item.style = .plain
+            item.tintColor = tone?.ukBarTint ?? BrandUIColors.textPrimary
+        }
+        UKRootChrome.applyRailPriority(.songDetailAction, to: item, chrome: chrome)
+        return item
+    }
+
+    private static func fill(for tone: ShopStatusTone) -> UIColor {
+        switch tone {
+        case .inShop: BrandUIColors.statusGreenStroke
+        case .new: BrandUIColors.goldStroke
+        case .leaving: BrandUIColors.statusRed
+        }
+    }
+
+    private static func foreground(for tone: ShopStatusTone) -> UIColor {
+        switch tone {
+        case .inShop, .new, .leaving: .white
+        }
+    }
+}
+
+private extension ShopStatusTone {
+    var ukBarTint: UIColor {
+        switch self {
+        case .inShop: BrandUIColors.statusGreen
+        case .new: BrandUIColors.gold
+        case .leaving: UIColor(red: 239 / 255, green: 68 / 255, blue: 68 / 255, alpha: 1)
+        }
     }
 }
 #endif

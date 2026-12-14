@@ -197,6 +197,33 @@ struct UKPagerAppearanceTests {
         }
     }
 
+    @Test("Circular pager arrow buttons keep their chevron inside the 44 pt circle at AX5")
+    func arrowButtonCapsSymbolSizeAtLargestText() throws {
+        let button = UKPagerArrowButton(
+            symbol: "chevron.forward", label: "Next",
+            identifier: "fst.test-arrow.next", framed: true
+        )
+        button.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
+        let host = UIViewController()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 200, height: 200))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        host.view.addSubview(button)
+        NSLayoutConstraint.activate([
+            button.centerXAnchor.constraint(equalTo: host.view.centerXAnchor),
+            button.centerYAnchor.constraint(equalTo: host.view.centerYAnchor),
+        ])
+        host.view.layoutIfNeeded()
+        button.updateConfiguration()
+
+        let imageSize = try #require(button.imageView?.image?.size)
+        #expect(abs(button.bounds.width - 44) <= 0.5)
+        #expect(abs(button.bounds.height - 44) <= 0.5)
+        #expect(imageSize.height <= 26)
+        #expect(imageSize.width <= 26)
+    }
+
     private func host(_ content: UIView, width: CGFloat) -> (UIViewController, UIWindow) {
         let host = UIViewController()
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: width, height: 200))

@@ -65,7 +65,7 @@ private func firstRunSettleAfterEntrance<Content: View>(
     #expect(!finished, "onFinish must only fire from a user action, never on render")
 }
 
-/// A multi-slide carousel starts on its first slide with "Next" first, Skip, no
+/// A multi-slide carousel starts on its first slide with "Next" and no
 /// reachable Back, white page dots ("Page", 1 of 3), and only slide zero viewed.
 @MainActor
 @Test func firstRunCarouselMultiSlideStartsOnFirstSlideWithNextOnly() async throws {
@@ -97,12 +97,12 @@ private func firstRunSettleAfterEntrance<Content: View>(
     let window = nativeHostedWindow(host, size: size)
     defer { window.orderOut(nil) }
     let image = try await firstRunSettleAfterEntrance(
-        host, slideId: slides[0].id, untilText: ["Browse Every Song", "Page", "Next", "Skip"]
+        host, slideId: slides[0].id, untilText: ["Browse Every Song", "Page", "Next"]
     )
     _ = try nativeHostedPNG(image, filename: "first-run-multi-slide.png", environment: "FST_FIRST_RUN_RENDER_OUT")
     assertRendersContent(
-        host, image: image, containing: ["Browse Every Song", "Page", "Next", "Skip"],
-        notContaining: ["Back", "Done"]
+        host, image: image, containing: ["Browse Every Song", "Page", "Next"],
+        notContaining: ["Back", "Done", "Skip"]
     )
     #expect(viewing.seenSlides(slides).map(\.id) == ["songs-song-list"])
 }
@@ -119,6 +119,16 @@ private func firstRunSettleAfterEntrance<Content: View>(
         slides, context: context, seen: [:]
     )
     #expect(unseen.map(\.id) == ["a"])
+}
+
+/// The UIKit pager additions do not alter macOS's existing control values.
+@Test func macCarouselControlsRemainBackwardCompatible() {
+    let first = FirstRunControls.forPage(0, of: 3)
+    let last = FirstRunControls.forPage(2, of: 3)
+    #expect(first.primaryTitle == "Next" && !first.primaryFinishes && !first.showsBack)
+    #expect(last.primaryTitle == "Done" && last.primaryFinishes && last.showsBack)
+    #expect(!first.canGoBack && first.canGoForward && !first.isLast)
+    #expect(last.canGoBack && !last.canGoForward && last.isLast)
 }
 
 /// Replaying via Settings ignores both seen-state and gates (`allSlides`), the

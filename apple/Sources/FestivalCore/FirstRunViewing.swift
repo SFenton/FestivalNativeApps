@@ -37,26 +37,34 @@ public struct FirstRunViewing: Equatable, Sendable {
 
 // MARK: - Controls
 
-/// Which buttons a carousel page shows (operator batch 6 item 6.7, batch 7 item 1; laid out
-/// to Apple's onboarding pattern in issue #25): a primary Next/Done; Back only when there
-/// is a page to go back to; Skip only while pages remain after this one. A one-page guide
-/// shows only Done — no disabled Back and no Skip.
+/// Which buttons a carousel page shows: a primary Next/Done and Back only when
+/// there is a page to go back to. Close is the sole early dismissal action.
 public struct FirstRunControls: Equatable, Sendable {
-    /// Minimum layout height, in points, of the Skip row: HIG Buttons' 44 pt hit region plus
-    /// room for a partial-height sheet drawn slightly scaled down.
-    public static let minimumHeight: Double = 48
-
     /// Primary action title: "Next", or "Done" on the last (or only) page.
     public let primaryTitle: String
     /// Whether the primary action closes the carousel.
     public let primaryFinishes: Bool
     /// Whether a Back button is shown.
     public let showsBack: Bool
-    /// Whether a Skip button is shown.
-    public let showsSkip: Bool
-    /// Whether the Skip row keeps its space, even on the last page where Skip is hidden, so
-    /// the primary button stays in the same place on every page of a multi-page guide.
-    public let reservesSkipRow: Bool
+    /// Whether the carousel can move to an earlier page.
+    public let canGoBack: Bool
+    /// Whether the carousel can move to a later page.
+    public let canGoForward: Bool
+    /// Whether this is the last (or only) page.
+    public let isLast: Bool
+
+    /// Creates carousel controls, preserving the original macOS initializer.
+    public init(
+        primaryTitle: String, primaryFinishes: Bool, showsBack: Bool,
+        canGoBack: Bool? = nil, canGoForward: Bool? = nil, isLast: Bool? = nil
+    ) {
+        self.primaryTitle = primaryTitle
+        self.primaryFinishes = primaryFinishes
+        self.showsBack = showsBack
+        self.canGoBack = canGoBack ?? showsBack
+        self.canGoForward = canGoForward ?? !primaryFinishes
+        self.isLast = isLast ?? primaryFinishes
+    }
 
     /// Controls for one page.
     ///
@@ -66,12 +74,14 @@ public struct FirstRunControls: Equatable, Sendable {
     /// - Returns: The page's controls.
     public static func forPage(_ index: Int, of count: Int) -> FirstRunControls {
         let last = index >= count - 1
+        let hasBack = index > 0 && count > 1
         return FirstRunControls(
             primaryTitle: last ? "Done" : "Next",
             primaryFinishes: last,
-            showsBack: index > 0 && count > 1,
-            showsSkip: !last,
-            reservesSkipRow: count > 1
+            showsBack: hasBack,
+            canGoBack: hasBack,
+            canGoForward: index < count - 1,
+            isLast: last
         )
     }
 }

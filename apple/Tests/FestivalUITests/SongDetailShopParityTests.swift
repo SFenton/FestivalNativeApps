@@ -2,7 +2,10 @@ import CoreGraphics
 import Foundation
 import SwiftUI
 import Testing
-import FestivalAppSupport
+#if os(iOS)
+import UIKit
+#endif
+@testable import FestivalAppSupport
 @testable import FestivalCore
 @testable import FestivalUI
 
@@ -360,23 +363,194 @@ private func playerScore(rank: Int?, score: Int = 500) throws -> PlayerScore {
 /// both the rail and its overflow; the rail gets a titled symbol instead.
 @Suite("Song Detail Shop action style")
 struct SongDetailShopActionStyleTests {
-    @Test("Horizontal bars keep the breathing status fill")
-    func horizontalBarsBreathe() {
-        for chrome in [DeviceLayout.SectionChrome.tabBar, .sidebar] {
-            #expect(SongDetailShopActionStyle.resolve(tone: .new, chrome: chrome) == .breathing(.new))
-            #expect(SongDetailShopActionStyle.resolve(tone: nil, chrome: chrome)
-                == .titled(spokenLabel: "Item Shop"))
+    @Test("Floating actions breathe while horizontal bars use a titled item")
+    func floatingAndHorizontalResolveIndependently() {
+        #expect(SongDetailShopActionStyle.resolve(floating: true, vertical: false) == .breathing)
+        #expect(SongDetailShopActionStyle.resolve(floating: false, vertical: false) == .titledBar)
+    }
+
+    @Test("The vertical rail always uses an image-only item")
+    func verticalBarIsAnIcon() {
+        #expect(SongDetailShopActionStyle.resolve(floating: false, vertical: true) == .railIcon)
+        #expect(SongDetailShopActionStyle.resolve(floating: true, vertical: true) == .railIcon)
+    }
+}
+
+#if os(iOS)
+@MainActor
+@Suite("UIKit Song Detail Shop item")
+struct SongDetailShopParityTests {
+    @Test("Horizontal bars get a separate colored platter and every bar item keeps link semantics")
+    func horizontalItemKeepsItsOwnColoredPlatter() {
+        let item = UKSongDetailShopItemFactory.make(
+            tone: .new, chrome: .tabBar, perform: {}
+        )
+        #expect(item.title == "Item Shop")
+        #expect(item.accessibilityIdentifier == "fst.song-detail.shop")
+        #expect(item.accessibilityTraits.contains(.link))
+        #expect(item.accessibilityLabel == "Item Shop, New in the Item Shop")
+        if #available(iOS 26.0, *) {
+            #expect(item.style == .prominent)
+            #expect(!item.sharesBackground)
+            for state in [
+                UIControl.State.normal, .highlighted, .disabled, .selected, .focused,
+            ] {
+                let foreground = item.titleTextAttributes(for: state)?[.foregroundColor] as? UIColor
+                #expect(foreground == .white)
+            }
         }
     }
 
-    @Test("The vertical bar always uses a titled symbol and keeps the spoken status")
-    func verticalBarIsTitled() {
-        for edge in [HorizontalEdge.leading, .trailing] {
-            let chrome = DeviceLayout.SectionChrome.verticalBar(edge)
-            #expect(SongDetailShopActionStyle.resolve(tone: .leaving, chrome: chrome)
-                == .titled(spokenLabel: "Item Shop, Leaving the Item Shop tomorrow"))
-            #expect(SongDetailShopActionStyle.resolve(tone: nil, chrome: chrome)
-                == .titled(spokenLabel: "Item Shop"))
+    @Test("The vertical rail gets one image-only native item")
+    func verticalItemIsImageOnly() throws {
+        let item = UKSongDetailShopItemFactory.make(
+            tone: .new, chrome: .verticalBar(.leading), perform: {}
+        )
+        #expect(item.title == nil)
+        #expect(item.image != nil)
+        #expect(item.accessibilityTraits.contains(.link))
+        #expect(item.accessibilityLabel == "Item Shop, New in the Item Shop")
+        if #available(iOS 26.0, *), let image = item.image {
+            #expect(image.renderingMode == .alwaysOriginal)
+            let renderer = UIGraphicsImageRenderer(size: image.size)
+            let rendered = renderer.image { _ in
+                image.draw(in: CGRect(origin: .zero, size: image.size))
+            }
+            let image = try #require(rendered.cgImage)
+            let width = image.width
+            let height = image.height
+            var pixels = [UInt8](repeating: 0, count: width * height * 4)
+            var opaqueCount = 0
+            var nonWhiteCount = 0
+            pixels.withUnsafeMutableBytes { bytes in
+                let context = CGContext(
+                    data: bytes.baseAddress,
+                    width: width,
+                    height: height,
+                    bitsPerComponent: 8,
+                    bytesPerRow: width * 4,
+                    space: CGColorSpace(name: CGColorSpace.sRGB)
+                        ?? CGColorSpaceCreateDeviceRGB(),
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                )
+                context?.draw(
+                    image,
+                    in: CGRect(x: 0, y: 0, width: width, height: height)
+                )
+            }
+            pixels.withUnsafeBytes { bytes in
+                let bytes = bytes.bindMemory(to: UInt8.self)
+                for offset in stride(from: 0, to: bytes.count, by: 4) {
+                    let alpha = Int(bytes[offset + 3])
+                    guard alpha > 200 else { continue }
+                    opaqueCount += 1
+                    let red = Int(bytes[offset]) * 255 / alpha
+                    let green = Int(bytes[offset + 1]) * 255 / alpha
+                    let blue = Int(bytes[offset + 2]) * 255 / alpha
+                    if red < 242 || green < 242 || blue < 242 {
+                        nonWhiteCount += 1
+                    }
+                }
+            }
+            #expect(opaqueCount > 0)
+            #expect(nonWhiteCount == 0)
         }
     }
+
+    @Test("A floating Shop action keeps the production breathing glyph")
+    func floatingActionKeepsBreathingGlyph() {
+        let tool = UKSongDetailShopAction.tool(
+            tone: .new, chrome: .tabBar, floating: true, openShop: {}
+        )
+        #expect(tool.floatingGlyph is UKShopBreathingGlyphView)
+        #expect(tool.item.accessibilityTraits.contains(.link))
+    }
+
+    @Test("Breathing glyph preserves 34 pt production sizing and supports a 68 pt showcase")
+    func breathingGlyphSupportsShowcaseDiameter() {
+        let glyph = UKShopBreathingGlyphView(tone: .new)
+        host(glyph, size: CGSize(width: 100, height: 100))
+        #expect(abs(glyph.bounds.width - 34) < 0.5)
+        #expect(abs(glyph.bounds.height - 34) < 0.5)
+        glyph.setDiameter(68, symbolPointSize: 30)
+        glyph.layoutIfNeeded()
+        #expect(abs(glyph.bounds.width - 68) < 0.5)
+        #expect(abs(glyph.bounds.height - 68) < 0.5)
+        #expect(abs(glyph.layer.cornerRadius - 34) < 0.5)
+        glyph.allowsMotion = false
+        #expect(!glyph.allowsMotion)
+    }
+
+    @Test("All five bar lessons use centered accessible-hidden 68 and 56 pt circles")
+    func circleSpecimensUseResponsiveDiameter() throws {
+        let slideIDs = [
+            "songinfo-shop-button",
+            "songinfo-new-in-shop",
+            "songinfo-leaving-tomorrow",
+            "statistics-select-profile",
+            "statistics-switch-profile",
+        ]
+        for slideID in slideIDs {
+            let specimen = try #require(
+                UKFirstRunBarSpecimen(slideID: slideID, layout: { .standardPhone })
+            )
+            #expect(specimen.firstRunDemoMetrics.preferredHeight == 68)
+            #expect(specimen.accessibilityElementsHidden)
+            for (stageHeight, diameter) in [(CGFloat(260), CGFloat(68)), (180, 56)] {
+                host(specimen, size: CGSize(width: 313, height: stageHeight))
+                specimen.firstRunDemoAvailableSizeDidChange(.init(
+                    size: CGSize(width: 313, height: stageHeight),
+                    isSplit: false, reduceMotion: false
+                ))
+                specimen.layoutIfNeeded()
+                let circle = try #require(descendants(of: specimen).first {
+                    $0.accessibilityIdentifier == "fst.first-run.demo.\(slideID).circle"
+                })
+                #expect(abs(circle.bounds.width - diameter) < 0.5)
+                #expect(abs(circle.bounds.height - diameter) < 0.5)
+                #expect(abs(circle.center.x - specimen.bounds.midX) < 0.5)
+                #expect(abs(circle.center.y - specimen.bounds.midY) < 0.5)
+                #expect(circle.accessibilityElementsHidden)
+            }
+        }
+        let switchSpecimen = try #require(
+            UKFirstRunBarSpecimen(
+                slideID: "statistics-switch-profile", layout: { .standardPhone }
+            )
+        )
+        host(switchSpecimen, size: CGSize(width: 313, height: 260))
+        #expect(descendants(of: switchSpecimen).contains {
+            $0.accessibilityIdentifier == "arrow.left.arrow.right"
+        })
+    }
+
+    /// Hosts a centered UIKit specimen without changing the app's shared window.
+    ///
+    /// - Parameters:
+    ///   - view: Specimen to measure.
+    ///   - size: Container size.
+    private func host(_ view: UIView, size: CGSize) {
+        if view is UKFirstRunBarSpecimen {
+            view.frame = CGRect(origin: .zero, size: size)
+            view.layoutIfNeeded()
+            return
+        }
+        let container = UIView(frame: CGRect(origin: .zero, size: size))
+        view.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(view)
+        NSLayoutConstraint.activate([
+            view.centerXAnchor.constraint(equalTo: container.centerXAnchor),
+            view.centerYAnchor.constraint(equalTo: container.centerYAnchor),
+        ])
+        container.layoutIfNeeded()
+    }
+
+    /// Returns the measured specimen and all nested visual elements in source order.
+    ///
+    /// - Parameter view: Root view to traverse.
+    /// - Returns: Every descendant below the root.
+    private func descendants(of view: UIView) -> [UIView] {
+        view.subviews.flatMap { [$0] + descendants(of: $0) }
+    }
 }
+#endif

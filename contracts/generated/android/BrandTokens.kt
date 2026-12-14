@@ -30,4 +30,5 @@ object BrandTokens {
     val textMuted = Color(0xFF8899AA)
     val textPrimary = Color(0xFFFFFFFF)
     val textSecondary = Color(0xFFD7DEE8)
+    val textTertiary = Color(0xFF9AA6B2)
 }

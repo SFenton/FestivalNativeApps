@@ -20,8 +20,8 @@ enum ProfileIdentityAction: Hashable {
     /// Short title for the header button.
     var shortTitle: String {
         switch self {
-        case .select: "Select"
-        case .switchTo: "Switch"
+        case .select: FestivalControlNames.select
+        case .switchTo: FestivalControlNames.switchProfile
         case .deselect: "Deselect"
         }
     }

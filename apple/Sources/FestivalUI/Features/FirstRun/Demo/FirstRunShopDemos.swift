@@ -32,39 +32,6 @@ struct FirstRunShopOverviewDemo: View {
 
 // MARK: - Shop rows (highlighting / new items / leaving tomorrow)
 
-/// One phase of the web shop demos' row cycle (`ShopHighlightingDemo`, `ShopNewItemsDemo`,
-/// `ShopLeavingTomorrowDemo`).
-enum FirstRunShopRowPhase: Equatable {
-    /// No highlight.
-    case plain
-    /// In the shop: green pulse.
-    case inShop
-    /// New or leaving tomorrow: gold or red pulse.
-    case highlighted(ShopHighlight)
-
-    /// The status badge inside an outlined row, if any.
-    var highlight: ShopHighlight? {
-        if case let .highlighted(badge) = self { return badge }
-        return nil
-    }
-
-    /// The phases the web demo cycles each row through by index.
-    ///
-    /// - Parameters:
-    ///   - index: Row position.
-    ///   - highlight: The slide's badge (`nil`: the highlighting slide's green/plain pairs).
-    /// - Returns: `index % 2` green/plain without a badge; otherwise `index % 3`
-    ///   badge/green/plain.
-    static func phase(at index: Int, highlight: ShopHighlight?) -> Self {
-        guard let highlight else { return index.isMultiple(of: 2) ? .inShop : .plain }
-        switch index % 3 {
-        case 0: return .highlighted(highlight)
-        case 1: return .inShop
-        default: return .plain
-        }
-    }
-}
-
 /// The Songs/Item Shop list's real rows (``FirstRunSongRow`` over ``SongRowView``) in the
 /// web demo's highlight cycle, cascading in 80 ms apart like its `FadeIn delay={i * 80}`.
 private struct FirstRunShopRows: View {
@@ -75,17 +42,88 @@ private struct FirstRunShopRows: View {
     var body: some View {
         FirstRunCatalogueSongs(count: count, source: .itemShop) { songs, session in
             VStack(spacing: 8) {
-                ForEach(Array(songs.enumerated()), id: \.element.id) { index, song in
-                    let phase = FirstRunShopRowPhase.phase(at: index, highlight: highlight)
-                    FirstRunSongRow(
-                        song: song, session: session,
-                        highlight: phase.highlight, inShop: phase != .plain
-                    )
-                    .firstRunStagger(index, interval: FirstRunMotion.rowStaggerSeconds)
+                let result = liveSamples(session: session)
+                if let result {
+                    ForEach(
+                        Array(result.samples.enumerated()), id: \.element.song.id
+                    ) { index, sample in
+                        FirstRunSongRow(
+                            song: sample.song, session: session,
+                            highlight: sample.phase.highlight,
+                            inShop: session?.shopOffersById[sample.song.songId] != nil
+                        )
+                        .firstRunStagger(
+                            index, interval: FirstRunMotion.rowStaggerSeconds
+                        )
+                    }
+                    if result.isSimulated {
+                        simulatedCaption
+                    }
+                } else {
+                    ForEach(Array(songs.enumerated()), id: \.element.id) { index, song in
+                        let phase = session == nil
+                            ? FirstRunShopRowPhase.phase(at: index, highlight: highlight)
+                            : .plain
+                        FirstRunSongRow(
+                            song: song, session: session,
+                            highlight: phase.highlight, inShop: session == nil && phase != .plain
+                        )
+                        .firstRunStagger(
+                            index, interval: FirstRunMotion.rowStaggerSeconds
+                        )
+                    }
                 }
             }
         }
         .firstRunInert()
+    }
+
+    /// Samples truthful rows from a matching, already-loaded Shop publication.
+    ///
+    /// - Parameter session: The guide's catalogue and Shop owner.
+    /// - Returns: Bounded rows and whether a genuine Shop member illustrates a tone.
+    private func liveSamples(session: FestivalSession?) -> FirstRunDemoSongs.ShopSampleSet? {
+        guard let session,
+              let shop = session.currentShop,
+              session.shopError == nil,
+              !shop.isStale,
+              !shop.shop.songs.isEmpty,
+              SongShopPublicationPolicy.matches(
+                  catalogue: session.firstRunSongPoolObservation ?? -1,
+                  shop: shop.observedPublicationId,
+                  current: session.publicationId
+              ) else { return nil }
+        switch highlight {
+        case .none:
+            return FirstRunDemoSongs.shopHighlightSamples(
+                from: session.firstRunSongPool,
+                offers: session.shopOffersById,
+                capacity: count
+            ).map {
+                FirstRunDemoSongs.ShopSampleSet(samples: $0, isSimulated: false)
+            }
+        case .new:
+            return FirstRunDemoSongs.newInShopSamples(
+                from: session.firstRunSongPool,
+                offers: session.shopOffersById,
+                capacity: count
+            )
+        case .leavingTomorrow:
+            return FirstRunDemoSongs.leavingTomorrowSamples(
+                from: session.firstRunSongPool,
+                offers: session.shopOffersById,
+                capacity: count,
+                usesWebCycle: true
+            )
+        }
+    }
+
+    /// The guide's caption for illustrative status on a truthful Shop member.
+    private var simulatedCaption: some View {
+        Text("Some demo data may be simulated.")
+            .font(.caption2.italic())
+            .foregroundStyle(FestivalText.deemphasized)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

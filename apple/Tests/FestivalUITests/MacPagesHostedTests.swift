@@ -89,7 +89,7 @@ private struct MacPageHost<Content: View>: View {
     let window = nativeHostedWindow(host, size: size)
     defer { window.orderOut(nil) }
     let image = try await nativeHostedSettle(
-        host, untilText: ["Lead", "Bass", "Fixture Rank 1", "View all rankings (3)"], timeout: .seconds(60)
+        host, untilText: ["Lead", "Bass", "Fixture Rank 1", "View All Rankings (3)"], timeout: .seconds(60)
     )
     _ = try nativeHostedPNG(image, filename: "mac-leaderboards.png", environment: "FST_SHELL_RENDER_OUT")
     assertRendersContent(host, image: image, containing: ["Lead", "Bass", "Fixture Rank 1"])
@@ -138,7 +138,7 @@ private struct MacPageHost<Content: View>: View {
     }
 }
 
-/// Song Detail → View full leaderboard in the Mac split: the trailing pane is titled by
+/// Song Detail → View Full Leaderboard in the Mac split: the trailing pane is titled by
 /// the instrument and never repeats the song header; a board pushed deeper inside that
 /// pane is a page of its own and keeps the song header (owner-approved variant, #342).
 @MainActor
@@ -180,7 +180,7 @@ func macSongBoardBesideSongDetailIsTitledByItsInstrument(pushedDeeper: Bool) asy
     #expect(tree.identifiers.contains(expected))
     #expect(!tree.identifiers.contains(absent))
 }
-/// Song Detail → a band's View full leaderboard in the Mac split (issue #367): the Duos
+/// Song Detail → a band's View Full Leaderboard in the Mac split (issue #367): the Duos
 /// board opens in the trailing pane beside the song, titled by its band size with no
 /// repeated song header, as instrument boards do (#342).
 @MainActor

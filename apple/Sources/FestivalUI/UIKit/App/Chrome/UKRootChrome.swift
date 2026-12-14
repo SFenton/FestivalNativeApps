@@ -347,14 +347,25 @@ enum UKRootChrome {
         let installation = installation(for: item)
         let stable = installation.reconcile(items, scope: "leading")
         for pinned in stable {
-            applyRailPlacement(highPriority: false, to: pinned, chrome: .verticalBar(.leading))
+            applyRailPlacement(
+                highPriority: RootChromeRailItem.primaryPageAction.staysVisibleAheadOfOthers,
+                to: pinned,
+                chrome: .verticalBar(.leading)
+            )
         }
         sync(stable, in: installation.leadingGroup)
         let groups = stable.isEmpty ? [] : [installation.leadingGroup]
+        if !groups.isEmpty, item.leadingItemGroups.isEmpty, installation.stashedLeftBarButtonItems == nil {
+            installation.stashedLeftBarButtonItems = item.leftBarButtonItems
+        }
         if item.leftItemsSupplementBackButton != !groups.isEmpty {
             item.leftItemsSupplementBackButton = !groups.isEmpty
         }
         if !sameObjects(item.leadingItemGroups, groups) { item.leadingItemGroups = groups }
+        if groups.isEmpty, let stashed = installation.stashedLeftBarButtonItems {
+            installation.stashedLeftBarButtonItems = nil
+            item.leftBarButtonItems = stashed
+        }
     }
 
     /// Assigns the public 26+ transition identifier without changing a page's chosen
@@ -390,10 +401,11 @@ nonisolated(unsafe) private var chromeInstallationKey: UInt8 = 0
 /// refreshing state; matching transition/accessibility identifiers update the retained
 /// object instead of removing the menu's anchor from the rail.
 @MainActor
-fileprivate final class UKRootChromeInstallation {
+final class UKRootChromeInstallation {
     let drawer = UIBarButtonItem(title: nil, image: nil, target: nil, action: nil)
     let bell = UIBarButtonItem(title: nil, image: nil, target: nil, action: nil)
     let profile = UIBarButtonItem(title: nil, image: nil, target: nil, action: nil)
+    var stashedLeftBarButtonItems: [UIBarButtonItem]?
     let fixedSpace: UIBarButtonItem
     let pageRepresentative: UIBarButtonItem
     let pageGroup: UIBarButtonItemGroup
@@ -524,6 +536,15 @@ fileprivate final class UKRootChromeInstallation {
         if target.largeContentSizeImage != source.largeContentSizeImage {
             target.largeContentSizeImage = source.largeContentSizeImage
         }
+        for state in [
+            UIControl.State.normal, .highlighted, .disabled, .selected, .focused,
+        ] {
+            let sourceAttributes = source.titleTextAttributes(for: state)
+            let targetAttributes = target.titleTextAttributes(for: state)
+            if sourceAttributes != nil || targetAttributes != nil {
+                target.setTitleTextAttributes(sourceAttributes, for: state)
+            }
+        }
         if #available(iOS 26.0, *) {
             if target.identifier != source.identifier { target.identifier = source.identifier }
             target.badge = source.badge
@@ -531,6 +552,16 @@ fileprivate final class UKRootChromeInstallation {
                 target.hidesSharedBackground = source.hidesSharedBackground
             }
             if target.sharesBackground != source.sharesBackground { target.sharesBackground = source.sharesBackground }
+        }
+        if #available(iOS 27.0, *) {
+            if target.visibilityPriority != source.visibilityPriority {
+                target.visibilityPriority = source.visibilityPriority
+            }
+        }
+        if #available(iOS 27.1, *) {
+            if target.axisBehavior != source.axisBehavior {
+                target.axisBehavior = source.axisBehavior
+            }
         }
     }
 }

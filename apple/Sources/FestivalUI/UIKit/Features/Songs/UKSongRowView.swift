@@ -46,12 +46,15 @@ struct UKSongRowInput {
 /// The row's title and "artist · year · duration" lines: tail-truncating labels that
 /// wrap at accessibility sizes without rasterizing row text.
 final class UKSongInfoView: UIView {
+    private static let fallbackMeasurementWidth: CGFloat = 160
+
     private let titleLabel = UKRowLabel(font: UKFont.font(.headline))
     private let subtitleLabel = UKRowLabel(font: UKFont.font(.subheadline))
     private var wraps = false
     private var displayScale: CGFloat = 1
     private let lineSpacing: CGFloat = 4
     private var fontRefresh: UKFontRefresh?
+    private var lastLayoutWidth: CGFloat?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -61,6 +64,8 @@ final class UKSongInfoView: UIView {
         }
         applyFonts()
         isAccessibilityElement = false
+        setContentHuggingPriority(.required, for: .vertical)
+        setContentCompressionResistancePriority(.required, for: .vertical)
         fontRefresh = UKFontRefresh(self) { [weak self] in self?.applyFonts() }
     }
 
@@ -80,12 +85,41 @@ final class UKSongInfoView: UIView {
         subtitleLabel.text = subtitle
         titleLabel.useWrappingForLayout(wraps)
         subtitleLabel.useWrappingForLayout(wraps)
+        invalidateIntrinsicContentSize()
         setNeedsLayout()
     }
 
-    /// The height at `width`.
+    /// The measured minimum height for a title and subtitle at the supplied text traits.
+    ///
+    /// - Parameters:
+    ///   - width: Available text width.
+    ///   - wraps: Whether the lines participate in wrapping layouts.
+    ///   - traits: Dynamic Type and display-scale traits used for measurement.
+    /// - Returns: The pixel-rounded two-line height.
+    static func fittingHeight(
+        width: CGFloat, wraps: Bool, traits: UITraitCollection
+    ) -> CGFloat {
+        _ = width
+        _ = wraps
+        var height: CGFloat = 0
+        traits.performAsCurrent {
+            let scale = max(1, traits.displayScale)
+            let title = ceil(UKFont.font(.headline).lineHeight * scale) / scale
+            let subtitle = ceil(UKFont.font(.subheadline).lineHeight * scale) / scale
+            height = title + 4 + subtitle
+        }
+        return height
+    }
+
+    /// The rendered height at `width`.
+    ///
+    /// - Parameter width: Available text width.
+    /// - Returns: The title and subtitle height, including their vertical spacing.
     func height(forWidth width: CGFloat) -> CGFloat {
-        lineHeight(of: titleLabel, forWidth: width) + lineSpacing + lineHeight(of: subtitleLabel, forWidth: width)
+        let fittingWidth = width > 0 ? width : Self.fallbackMeasurementWidth
+        return lineHeight(of: titleLabel, forWidth: fittingWidth)
+            + lineSpacing
+            + lineHeight(of: subtitleLabel, forWidth: fittingWidth)
     }
 
     private func lineHeight(of label: UILabel, forWidth width: CGFloat) -> CGFloat {
@@ -95,15 +129,51 @@ final class UKSongInfoView: UIView {
         return ceil(label.font.lineHeight * displayScale) / displayScale
     }
 
+    override var intrinsicContentSize: CGSize {
+        CGSize(
+            width: UIView.noIntrinsicMetric,
+            height: height(forWidth: lastLayoutWidth ?? bounds.width)
+        )
+    }
+
+    override func sizeThatFits(_ size: CGSize) -> CGSize {
+        CGSize(width: size.width, height: height(forWidth: size.width))
+    }
+
+    override func systemLayoutSizeFitting(
+        _ targetSize: CGSize,
+        withHorizontalFittingPriority horizontalFittingPriority: UILayoutPriority,
+        verticalFittingPriority: UILayoutPriority
+    ) -> CGSize {
+        CGSize(width: targetSize.width, height: height(forWidth: targetSize.width))
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
         let width = bounds.width
+        if width > 0,
+           lastLayoutWidth == nil || abs((lastLayoutWidth ?? 0) - width) > 0.5 {
+            lastLayoutWidth = width
+            invalidateIntrinsicContentSize()
+        }
         let titleHeight = lineHeight(of: titleLabel, forWidth: width)
         let subtitleHeight = lineHeight(of: subtitleLabel, forWidth: width)
         let titleFrame = CGRect(x: 0, y: 0, width: width, height: titleHeight)
         let subtitleFrame = CGRect(x: 0, y: titleHeight + lineSpacing, width: width, height: subtitleHeight)
         titleLabel.frame = titleFrame
         subtitleLabel.frame = subtitleFrame
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        let traitsChanged =
+            previousTraitCollection?.preferredContentSizeCategory
+                != traitCollection.preferredContentSizeCategory
+            || previousTraitCollection?.legibilityWeight != traitCollection.legibilityWeight
+        guard traitsChanged else { return }
+        traitCollection.performAsCurrent(applyFonts)
+        invalidateIntrinsicContentSize()
+        setNeedsLayout()
     }
 
     #if DEBUG
@@ -121,8 +191,12 @@ final class UKSongInfoView: UIView {
 final class UKSongRowView: UIView {
     /// Illustrative guide content only; no selected-player state or saved visual order.
     enum GuideExample {
+        /// A plain catalogue row: art, title and `artist · year` only.
+        case plainSong
         case instrumentIcons([SongInstrumentBadge])
         case metadata(score: Int, fields: [SongMetadataField])
+        /// A live, publication-matched Shop row; the badge only claims true offer data.
+        case shopBadge(inShop: Bool, highlight: ShopHighlight?)
     }
 
     /// Horizontal padding inside the card.
@@ -201,6 +275,12 @@ final class UKSongRowView: UIView {
     #if DEBUG
     /// The row's title and subtitle labels.
     var debugInfoLabels: [UKRowLabel] { info.debugLabels }
+    /// Whether this guide row is drawing the live Item Shop bag.
+    var debugShowsShopBadge: Bool { pieces.bag != nil && pieces.bag?.isHidden == false }
+    /// Whether this guide row is drawing the live Leaving Tomorrow clock.
+    var debugShowsLeavingClock: Bool {
+        pieces.leaving != nil && pieces.leaving?.isHidden == false
+    }
     #endif
 
     override init(frame: CGRect) {
@@ -344,12 +424,15 @@ final class UKSongRowView: UIView {
     }
 
     private func configureGuide(_ example: GuideExample, song: Song) {
-        let subtitle = [song.artist, song.year.map(String.init), song.formattedDuration]
+        let year = song.year.flatMap { $0 > 0 ? String($0) : nil }
+        let subtitle = [song.artist, year]
             .compactMap { $0 }.joined(separator: " · ")
         info.configure(title: song.title, subtitle: subtitle, wraps: isAX, displayScale: layoutTraits.displayScale)
-        pieces.kind = isAX ? .plainAX : .plain
         switch example {
+        case .plainSong:
+            pieces.kind = isAX ? .plainAX : .plain
         case let .instrumentIcons(badges):
+            pieces.kind = isAX ? .plainAX : .plain
             let keyboard = song.usesKeyboardIcon
             let chips = reuseDynamic(
                 { UKSongStatusChipsView(badges: badges, keyboard: keyboard, traits: layoutTraits) },
@@ -357,6 +440,7 @@ final class UKSongRowView: UIView {
             )
             pieces.chips = chips
         case let .metadata(score, fields):
+            pieces.kind = .structured
             let scoreField = SongMetadataField.score(score)
             let primary = reuseDynamic(
                 { UKSongMetadataFieldView(field: scoreField, traits: layoutTraits) },
@@ -368,6 +452,13 @@ final class UKSongRowView: UIView {
             )
             pieces.primary = primary
             pieces.flow = flow
+        case let .shopBadge(inShop, highlight):
+            pieces.kind = isAX ? .plainAX : .plain
+            var parts = [song.title, subtitle]
+            buildShopGlyphs(
+                inShop: inShop, highlight: highlight, parts: &parts
+            )
+            pieces.parts = parts
         }
     }
 
@@ -509,7 +600,15 @@ final class UKSongRowView: UIView {
                 view.addSymbolEffect(.pulse, options: .repeating)
             }
         }
-        guard input.inShop else { return }
+        buildShopGlyphs(
+            inShop: input.inShop, highlight: input.shopHighlight, parts: &parts
+        )
+    }
+
+    private func buildShopGlyphs(
+        inShop: Bool, highlight: ShopHighlight?, parts: inout [String]
+    ) {
+        guard inShop else { return }
         let bagImage = UIImage(
             systemName: "bag.fill", withConfiguration: UIImage.SymbolConfiguration(font: UKFont.font(.subheadline))
         )
@@ -520,7 +619,7 @@ final class UKSongRowView: UIView {
         bag.isHidden = false
         pieces.bag = bag
         parts.append("In the Item Shop")
-        switch input.shopHighlight {
+        switch highlight {
         case .new:
             let marker = installReusable(&reusableMarker) { UIView() }
             marker.isHidden = false

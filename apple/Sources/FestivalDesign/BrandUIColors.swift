@@ -29,5 +29,6 @@ public enum BrandUIColors {
     public static let textMuted = UIColor(red: 136.0 / 255, green: 153.0 / 255, blue: 170.0 / 255, alpha: 255.0 / 255)
     public static let textPrimary = UIColor(red: 255.0 / 255, green: 255.0 / 255, blue: 255.0 / 255, alpha: 255.0 / 255)
     public static let textSecondary = UIColor(red: 215.0 / 255, green: 222.0 / 255, blue: 232.0 / 255, alpha: 255.0 / 255)
+    public static let textTertiary = UIColor(red: 154.0 / 255, green: 166.0 / 255, blue: 178.0 / 255, alpha: 255.0 / 255)
 }
 #endif

@@ -229,6 +229,18 @@ final class UKSongMetadataFieldView: UIView {
             view.isAccessibilityElement = false
             meter = view
             addSubview(view)
+            if isAX {
+                style(label, .callout, bold: true)
+                label.text = "Intensity \(Self.intensityLevel(raw)) of 7"
+                label.textAlignment = .center
+                label.numberOfLines = 1
+                label.textColor = BrandUIColors.textPrimary
+                backgroundColor = BrandUIColors.surfaceSubtle
+                layer.cornerRadius = 6
+                layer.cornerCurve = .continuous
+                addSubview(label)
+                label.isHidden = true
+            }
         case let .difficulty(number):
             style(label, .callout, bold: true)
             label.text = Self.difficultyInitial(number)
@@ -341,6 +353,7 @@ final class UKSongMetadataFieldView: UIView {
             backgroundColor = current ? BrandUIColors.textSecondary : BrandUIColors.surfaceSubtle
         case let .intensity(raw):
             meter?.configure(level: raw, raw: true)
+            label.text = "Intensity \(Self.intensityLevel(raw)) of 7"
         case let .difficulty(number):
             label.text = Self.difficultyInitial(number)
             label.textColor = Self.difficultyForeground(number)
@@ -414,7 +427,18 @@ final class UKSongMetadataFieldView: UIView {
             return CGSize(width: min(maxWidth, max(42, text.width + 2 * inset)), height: badgeHeight)
         case .intensity:
             let scale = badgeHeight / 20
-            return CGSize(width: 62 * scale, height: badgeHeight)
+            let naturalWidth = 62 * scale
+            if isAX, naturalWidth > maxWidth {
+                let text = label.sizeThatFits(CGSize(
+                    width: max(0, maxWidth - 2 * inset),
+                    height: .greatestFiniteMagnitude
+                ))
+                return CGSize(
+                    width: min(maxWidth, text.width + 2 * inset),
+                    height: max(badgeHeight, text.height)
+                )
+            }
+            return CGSize(width: naturalWidth, height: badgeHeight)
         case .difficulty:
             let text = label.sizeThatFits(CGSize(width: maxWidth, height: .greatestFiniteMagnitude))
             return CGSize(width: min(maxWidth, max(32, text.width + 2 * inset)), height: badgeHeight)
@@ -447,9 +471,16 @@ final class UKSongMetadataFieldView: UIView {
             }
         case .intensity:
             let scale = badgeHeight / 20
-            meter?.bounds = CGRect(x: 0, y: 0, width: 62, height: 20)
-            meter?.center = CGPoint(x: bounds.midX, y: bounds.midY)
-            meter?.transform = CGAffineTransform(scaleX: scale, y: scale)
+            let usesText = isAX && 62 * scale > bounds.width
+            meter?.isHidden = usesText
+            label.isHidden = !usesText
+            if usesText {
+                label.frame = bounds.insetBy(dx: inset, dy: 0)
+            } else {
+                meter?.bounds = CGRect(x: 0, y: 0, width: 62, height: 20)
+                meter?.center = CGPoint(x: bounds.midX, y: bounds.midY)
+                meter?.transform = CGAffineTransform(scaleX: scale, y: scale)
+            }
         case .lastPlayedChart:
             icon?.frame = CGRect(x: inset, y: (bounds.height - 28) / 2, width: 28, height: 28)
             label.frame = CGRect(
@@ -458,11 +489,16 @@ final class UKSongMetadataFieldView: UIView {
                 height: bounds.height
             )
         }
+
         if let outline {
             outline.path = bounds.width > outline.lineWidth && bounds.height > outline.lineWidth
                 ? GoldSkewBadgeShape(skewed: true).inset(by: outline.lineWidth / 2).path(in: bounds).cgPath
                 : nil
         }
+    }
+
+    private static func intensityLevel(_ raw: Double) -> Int {
+        Int(max(0, min(6, raw.rounded(.towardZero)))) + 1
     }
 
     // MARK: Copy

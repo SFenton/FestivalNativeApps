@@ -200,7 +200,7 @@ struct RivalDetailScreen: View {
                                     }
                                 } action: {
                                     PurpleActionLink(
-                                        title: "View All",
+                                        title: ViewAllCta.viewAll,
                                         route: .rivalry(
                                             rivalId: rivalId, mode: category.key,
                                             name: detail.rival.displayName ?? name, scope: scope

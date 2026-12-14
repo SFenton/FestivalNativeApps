@@ -51,4 +51,6 @@
     <SolidColorBrush x:Key="FSTTextPrimaryBrush" Color="{StaticResource FSTTextPrimaryColor}" />
     <Color x:Key="FSTTextSecondaryColor">#FFD7DEE8</Color>
     <SolidColorBrush x:Key="FSTTextSecondaryBrush" Color="{StaticResource FSTTextSecondaryColor}" />
+    <Color x:Key="FSTTextTertiaryColor">#FF9AA6B2</Color>
+    <SolidColorBrush x:Key="FSTTextTertiaryBrush" Color="{StaticResource FSTTextTertiaryColor}" />
 </ResourceDictionary>

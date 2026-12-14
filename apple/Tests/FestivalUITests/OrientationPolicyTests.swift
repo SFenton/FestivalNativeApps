@@ -18,6 +18,19 @@ import Testing
     #expect(OrientationPolicy.supported(declared: [], hasHinge: false) == .portrait)
 }
 
+/// A Debug launch can expose slab landscape without changing Release declarations.
+@Test func debugOrientationOverrideIsExplicitAndNonPersistent() {
+    #expect(OrientationPolicy.supported(
+        declared: .portrait, hasHinge: false, debugAll: true
+    ) == .all)
+    #expect(OrientationPolicy.supported(
+        declared: .portrait, hasHinge: false, debugAll: false
+    ) == .portrait)
+    #expect(OrientationPolicy.debugAll(in: ["FST_DEBUG_ORIENTATIONS": "all"]))
+    #expect(!OrientationPolicy.debugAll(in: ["FST_DEBUG_ORIENTATIONS": "portrait"]))
+    #expect(!OrientationPolicy.debugAll(in: [:]))
+}
+
 /// Info.plist names parse, unknown names are ignored, and the device-specific key wins.
 @Test func orientationDeclarationsReadTheIdiomKey() {
     let info: [String: Any] = [

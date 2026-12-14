@@ -96,7 +96,9 @@ enum UKRivalCards {
     static func viewAll(
         route: AppRoute, identifier: String, card: String, context: UKContext, selectsDetail: Bool = false
     ) -> UIView {
-        UKPurpleActionButton(title: "View All Rivals", card: card, identifier: identifier) { [weak navigator = context.navigator] in
+        UKPurpleActionButton(
+            title: ViewAllCta.viewAllRivals, card: card, identifier: identifier
+        ) { [weak navigator = context.navigator] in
             if selectsDetail { navigator?.selectDetail(route) } else { navigator?.push(route) }
         }
     }

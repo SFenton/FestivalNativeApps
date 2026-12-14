@@ -7,22 +7,60 @@ import FestivalDesign
 /// Ported from `pages/leaderboards/firstRun/demo/RankingsOverviewDemo.tsx`: one instrument's
 /// top rankings.
 struct FirstRunLeaderboardsOverviewDemo: View {
+    private var visibleInstruments = VisibleInstrumentsReader()
+    @FirstRunReduceMotion private var reduceMotion
+    @State private var rotation = FirstRunInstrumentRotation(
+        visibleInstruments: Instrument.allCases
+    )
+    @State private var fading: Set<Int> = []
+
+    private var displayedInstrument: Instrument {
+        let visible = visibleInstruments.instruments
+        if let current = rotation.currentInstrument, visible.contains(current) {
+            return current
+        }
+        return visible.first ?? .lead
+    }
+
     var body: some View {
+        let instrument = displayedInstrument
         VStack(alignment: .leading, spacing: 10) {
-            FirstRunInstrumentHeader(instrument: .lead)
+            FirstRunInstrumentHeader(instrument: instrument)
+                .firstRunSwapRow(-1, rise: 4)
                 .firstRunStagger(0)
             // One group card ending with View All, like the real overview cards (#381, #382).
             FestivalGlassSection(rows: .flush(separatorInset: RankingRowLayout.horizontalPadding)) {
-                ForEach(Array(FirstRunDemoPool.rankings.prefix(5).enumerated()), id: \.element.id) { index, entry in
+                ForEach(Array(FirstRunDemoPool.rankings(for: instrument).enumerated()), id: \.element.id) { index, entry in
                     FirstRunRankRow(entry: entry)
+                        .firstRunSwapRow(index, rise: 4)
                         .firstRunStagger(index + 1, interval: FirstRunMotion.rowStaggerSeconds)
                 }
             } action: {
-                FirstRunViewAllRow(title: "View all rankings (12,480)")
-                    .firstRunStagger(6, interval: FirstRunMotion.rowStaggerSeconds)
+                FirstRunViewAllRow(title: ViewAllCta.rankings(count: 12_480))
+                    .firstRunStagger(9, interval: FirstRunMotion.rowStaggerSeconds)
             }
         }
+        .environment(\.firstRunFadingRows, fading)
         .firstRunDecorative()
+        .onAppear {
+            rotation.setVisibleInstruments(visibleInstruments.instruments)
+        }
+        .onChange(of: visibleInstruments.instruments) { _, visible in
+            rotation.setVisibleInstruments(visible)
+        }
+        .firstRunDemoTicker(enabled: visibleInstruments.instruments.count > 1) {
+            await swap()
+        }
+    }
+
+    /// Advances the complete leaderboard sample after fading only its header and rows.
+    private func swap() async {
+        await FirstRunDemoSwap.run(
+            reduceMotion: reduceMotion,
+            fadeOut: { fading = Set(-1...7) },
+            update: { rotation.advance() },
+            fadeIn: { fading = [] }
+        )
     }
 }
 
@@ -56,10 +94,14 @@ struct FirstRunLeaderboardsExperimentalMetricsDemo: View {
                     Spacer(minLength: 0)
                 }
             }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .festivalCard(cornerRadius: 16)
+            Text("Choose how players are ranked.")
+                .font(.footnote)
+                .foregroundStyle(FestivalText.deemphasized)
+                .padding(.horizontal, 16)
         }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .festivalCard(cornerRadius: 16)
         .firstRunDecorative()
         .firstRunDemoTicker { active = (active + 1) % Self.metrics.count }
     }
@@ -68,7 +110,7 @@ struct FirstRunLeaderboardsExperimentalMetricsDemo: View {
 // MARK: - leaderboards-your-rank
 
 /// Ported from `pages/leaderboards/firstRun/demo/YourRankDemo.tsx`: the neighborhood around the
-/// player's own rank, plus a pulsing "View all rankings" row.
+/// player's own rank, plus a pulsing "View All Rankings" row.
 struct FirstRunLeaderboardsYourRankDemo: View {
     var body: some View {
         // One group card ending with View All, like the real overview cards (#381, #382).
@@ -78,7 +120,7 @@ struct FirstRunLeaderboardsYourRankDemo: View {
                     .firstRunStagger(index, interval: FirstRunMotion.rowStaggerSeconds)
             }
         } action: {
-            FirstRunViewAllRow(title: "View all rankings (12,480)")
+            FirstRunViewAllRow(title: ViewAllCta.rankings(count: 12_480))
                 .firstRunStagger(
                     FirstRunDemoPool.rankingNeighborhood.count, interval: FirstRunMotion.rowStaggerSeconds
                 )

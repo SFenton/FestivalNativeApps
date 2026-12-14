@@ -327,7 +327,7 @@ final class LeaderboardsJourneyTests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Leaderboards"].waitForExistence(timeout: 15))
         let viewAll = app.buttons["fst.leaderboards.card.Solo_Guitar.view-all"]
         XCTAssertTrue(viewAll.waitForExistence(timeout: 15))
-        XCTAssertEqual(viewAll.label, "View all rankings (3)")
+        XCTAssertEqual(viewAll.label, "View All Rankings (3), Lead")
         viewAll.tap()
 
         XCTAssertTrue(app.navigationBars["Lead Rankings"].waitForExistence(timeout: 15))

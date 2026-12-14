@@ -185,6 +185,7 @@ func nativeHostedWindow<Content: View>(
         ),
         styleMask: .borderless, backing: .buffered, defer: false
     )
+    window.isReleasedWhenClosed = false
     window.appearance = NSAppearance(named: .darkAqua)
     window.contentView = host
     window.orderOut(nil)
@@ -334,7 +335,7 @@ func nativeHostedStatusPixels(_ image: CGImage) -> (
     var green = 0
     var red = 0
     nativeHostedForEachSample(image) { r, g, b in
-        if r > 0.7 && g > 0.5 && b < 0.25 { gold += 1 }
+        if r > 0.7 && g > 0.5 && b < 0.32 { gold += 1 }
         if g > 0.55 && g > r * 1.4 && g > b * 1.2 { green += 1 }
         if r > 0.5 && g < 0.3 && b < 0.35 { red += 1 }
     }

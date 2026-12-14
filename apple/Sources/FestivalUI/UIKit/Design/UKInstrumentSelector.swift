@@ -12,8 +12,11 @@ import UIKit
 final class UKInstrumentCircleButton: UIControl {
     private let fill = UIView()
     private let icon = UIImageView()
+    private let buttonSize: CGFloat
+    private let iconSize: CGFloat
     private var baseAlpha: CGFloat = 1
     private static var greyCache: [String: UIImage] = [:]
+    private var touchOrigin: CGPoint?
 
     /// The instrument this button picks.
     let instrument: Instrument
@@ -23,12 +26,20 @@ final class UKInstrumentCircleButton: UIControl {
     /// - Parameters:
     ///   - instrument: The instrument.
     ///   - keyboard: The keys variant of Lead and Pro Lead.
-    init(instrument: Instrument, keyboard: Bool) {
+    ///   - buttonSize: Diameter of the circular touch target.
+    ///   - iconSize: Width and height of the instrument glyph.
+    init(
+        instrument: Instrument, keyboard: Bool,
+        buttonSize: CGFloat = InstrumentSelectorMetrics.buttonSize,
+        iconSize: CGFloat = InstrumentSelectorMetrics.iconSize
+    ) {
         self.instrument = instrument
         self.keyboard = keyboard
+        self.buttonSize = buttonSize
+        self.iconSize = iconSize
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
-        let side = InstrumentSelectorMetrics.buttonSize
+        let side = buttonSize
         fill.backgroundColor = BrandUIColors.statusGreen
         fill.isUserInteractionEnabled = false
         fill.layer.cornerRadius = side / 2
@@ -43,8 +54,8 @@ final class UKInstrumentCircleButton: UIControl {
             fill.leadingAnchor.constraint(equalTo: leadingAnchor), fill.trailingAnchor.constraint(equalTo: trailingAnchor),
             fill.topAnchor.constraint(equalTo: topAnchor), fill.bottomAnchor.constraint(equalTo: bottomAnchor),
             icon.centerXAnchor.constraint(equalTo: centerXAnchor), icon.centerYAnchor.constraint(equalTo: centerYAnchor),
-            icon.widthAnchor.constraint(equalToConstant: InstrumentSelectorMetrics.iconSize),
-            icon.heightAnchor.constraint(equalToConstant: InstrumentSelectorMetrics.iconSize),
+            icon.widthAnchor.constraint(equalToConstant: iconSize),
+            icon.heightAnchor.constraint(equalToConstant: iconSize),
         ])
         isAccessibilityElement = true
         accessibilityLabel = instrument.label
@@ -59,6 +70,20 @@ final class UKInstrumentCircleButton: UIControl {
 
     override var isHighlighted: Bool {
         didSet { alpha = baseAlpha * (isHighlighted ? 0.78 : 1) }
+    }
+
+    override func beginTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
+        touchOrigin = touch.location(in: self)
+        return super.beginTracking(touch, with: event)
+    }
+
+    override func continueTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
+        guard let touchOrigin,
+              hypot(
+                  touch.location(in: self).x - touchOrigin.x,
+                  touch.location(in: self).y - touchOrigin.y
+              ) <= 12 else { return false }
+        return super.continueTracking(touch, with: event)
     }
 
     /// Applies a state.
@@ -88,6 +113,13 @@ final class UKInstrumentCircleButton: UIControl {
         accessibilityTraits = traits
     }
 
+    /// Keeps the decorative glyph under its control's accessibility identifier prefix.
+    func setDecorativeIdentifier(_ identifier: String) {
+        icon.accessibilityIdentifier = identifier
+        icon.isAccessibilityElement = false
+        icon.accessibilityElementsHidden = true
+    }
+
     private static func greyscale(_ instrument: Instrument, keyboard: Bool) -> UIImage? {
         let name = InstrumentIcon.assetName(for: instrument, keyboard: keyboard)
         if let cached = greyCache[name] { return cached }
@@ -103,6 +135,25 @@ final class UKInstrumentCircleButton: UIControl {
 }
 
 // MARK: - Selector
+
+/// A selector arrow that cancels a tap after 12 pt of travel so the pager owns a swipe.
+private final class UKInstrumentSelectorArrow: UIControl {
+    private var touchOrigin: CGPoint?
+
+    override func beginTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
+        touchOrigin = touch.location(in: self)
+        return super.beginTracking(touch, with: event)
+    }
+
+    override func continueTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
+        guard let touchOrigin,
+              hypot(
+                  touch.location(in: self).x - touchOrigin.x,
+                  touch.location(in: self).y - touchOrigin.y
+              ) <= 12 else { return false }
+        return super.continueTracking(touch, with: event)
+    }
+}
 
 /// The instrument filter / graph selector (``InstrumentSelector``): a row of 64 pt
 /// instrument circles, or, when the row does not fit, previous / next arrows around a
@@ -123,8 +174,12 @@ final class UKInstrumentSelectorView: UIView {
     private let identifier: String
     private let look: Look
     private let keyboardIcon: Bool
+    private let buttonSize: CGFloat
+    private let iconSize: CGFloat
     private let labels: (previous: String, next: String)
     private let compactOverride: Bool?
+    private let selectionAnimationSeconds: TimeInterval
+    private let selectionUsesCSSEase: Bool
     private let rowHolder = UIView()
     private var row: UIStackView?
     private var rowIsCompact: Bool?
@@ -132,6 +187,13 @@ final class UKInstrumentSelectorView: UIView {
     private var buttons: [UKInstrumentCircleButton] = []
     private var accordion: UKAccordionView<Instrument>?
     private var lastWidth: CGFloat = 0
+
+    /// First surviving native control to receive focus after a guide refit removes a row.
+    var focusFallbackElement: UIView? {
+        row?.arrangedSubviews.first {
+            $0.isAccessibilityElement
+        } ?? buttons.first
+    }
 
     /// The selection rules; set to change the available instruments or states.
     var selection: InstrumentSelection { didSet { previewIndex = 0; rebuildRow(); accordion?.follow(effective) } }
@@ -154,6 +216,8 @@ final class UKInstrumentSelectorView: UIView {
     ///   - look: Filter or graph appearance.
     ///   - keyboardIcon: Draw the keys variant of Lead and Pro Lead.
     ///   - labels: Spoken names of the arrows.
+    ///   - buttonSize: Diameter of each instrument touch target.
+    ///   - iconSize: Width and height of each instrument glyph.
     ///   - identifier: Accessibility identifier prefix.
     ///   - panel: Builds the accordion panel for the chosen instrument, if any.
     init(
@@ -161,6 +225,9 @@ final class UKInstrumentSelectorView: UIView {
         muted: Set<Instrument> = [], required: Bool = false, compact: Bool? = nil, deferSelection: Bool = false,
         look: Look = .filter, keyboardIcon: Bool = false,
         labels: (previous: String, next: String) = ("Previous Instrument", "Next Instrument"),
+        buttonSize: CGFloat = InstrumentSelectorMetrics.buttonSize,
+        iconSize: CGFloat = InstrumentSelectorMetrics.iconSize,
+        selectionAnimationSeconds: TimeInterval = 0.2, selectionUsesCSSEase: Bool = false,
         identifier: String, panel: ((Instrument) -> UIView)? = nil
     ) {
         selection = InstrumentSelection(
@@ -170,8 +237,12 @@ final class UKInstrumentSelectorView: UIView {
         self.selected = selected
         self.look = look
         self.keyboardIcon = keyboardIcon
+        self.buttonSize = buttonSize
+        self.iconSize = iconSize
         self.labels = labels
         self.identifier = identifier
+        self.selectionAnimationSeconds = max(0, selectionAnimationSeconds)
+        self.selectionUsesCSSEase = selectionUsesCSSEase
         self.compactOverride = compact
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
@@ -182,7 +253,7 @@ final class UKInstrumentSelectorView: UIView {
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
         NSLayoutConstraint.activate([
-            rowHolder.heightAnchor.constraint(equalToConstant: InstrumentSelectorMetrics.buttonSize),
+            rowHolder.heightAnchor.constraint(equalToConstant: buttonSize),
             stack.leadingAnchor.constraint(equalTo: leadingAnchor), stack.trailingAnchor.constraint(equalTo: trailingAnchor),
             stack.topAnchor.constraint(equalTo: topAnchor), stack.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
@@ -202,7 +273,7 @@ final class UKInstrumentSelectorView: UIView {
     private var isCompact: Bool {
         guard !selection.available.isEmpty else { return false }
         return compactOverride ?? selection.needsCompact(
-            width: Double(lastWidth), buttonWidth: Double(InstrumentSelectorMetrics.buttonSize),
+            width: Double(lastWidth), buttonWidth: Double(buttonSize),
             gap: Double(InstrumentSelectorMetrics.gap)
         )
     }
@@ -219,6 +290,12 @@ final class UKInstrumentSelectorView: UIView {
     // MARK: Rows
 
     private func rebuildRow() {
+        let focusedIdentifier: String?
+        if UIAccessibility.isVoiceOverRunning {
+            focusedIdentifier = row.flatMap(Self.focusedIdentifier(in:))
+        } else {
+            focusedIdentifier = nil
+        }
         row?.removeFromSuperview()
         buttons = []
         guard lastWidth > 0 || compactOverride != nil else { return }
@@ -258,6 +335,13 @@ final class UKInstrumentSelectorView: UIView {
         ])
         row = stack
         updateStates(animated: false)
+        if let focusedIdentifier {
+            let replacement = Self.accessibilityView(with: focusedIdentifier, in: stack)
+                ?? focusFallbackElement
+            if let replacement {
+                UIAccessibility.post(notification: .layoutChanged, argument: replacement)
+            }
+        }
     }
 
     private func choose(_ next: Instrument?) {
@@ -267,20 +351,27 @@ final class UKInstrumentSelectorView: UIView {
 
     private func circle(_ instrument: Instrument, action: @escaping () -> Void) -> UKInstrumentCircleButton {
         let keyboard = keyboardIcon && (instrument == .lead || instrument == .proLead)
-        let button = UKInstrumentCircleButton(instrument: instrument, keyboard: keyboard)
+        let button = UKInstrumentCircleButton(
+            instrument: instrument, keyboard: keyboard,
+            buttonSize: buttonSize, iconSize: iconSize
+        )
+        button.setDecorativeIdentifier("\(identifier).\(instrument.rawValue).icon")
         button.addAction(UIAction { _ in action() }, for: .touchUpInside)
         buttons.append(button)
         return button
     }
 
     private func arrow(_ direction: InstrumentSelection.Direction) -> UIControl {
-        let control = UIControl()
+        let control = UKInstrumentSelectorArrow()
         control.translatesAutoresizingMaskIntoConstraints = false
         let image = UIImageView(image: UIImage(systemName: direction == .previous ? "chevron.backward" : "chevron.forward"))
         image.tintColor = BrandUIColors.textPrimary
         image.preferredSymbolConfiguration = UIImage.SymbolConfiguration(font: UKFont.font(.body, weight: .semibold))
         image.translatesAutoresizingMaskIntoConstraints = false
         image.isUserInteractionEnabled = false
+        image.isAccessibilityElement = false
+        image.accessibilityElementsHidden = true
+        image.accessibilityIdentifier = "\(identifier).\(direction == .previous ? "previous" : "next").icon"
         control.addSubview(image)
         control.layer.cornerRadius = 22
         control.layer.borderWidth = 1
@@ -317,7 +408,19 @@ final class UKInstrumentSelectorView: UIView {
             }
         }
         if animated && !UKAccessibility.reduceMotion {
-            UIView.animate(withDuration: 0.2, delay: 0, options: [.curveEaseOut, .beginFromCurrentState], animations: apply)
+            if selectionUsesCSSEase {
+                UIViewPropertyAnimator(
+                    duration: selectionAnimationSeconds,
+                    controlPoint1: CGPoint(x: 0.25, y: 0.1),
+                    controlPoint2: CGPoint(x: 0.25, y: 1),
+                    animations: apply
+                ).startAnimation()
+            } else {
+                UIView.animate(
+                    withDuration: selectionAnimationSeconds, delay: 0,
+                    options: [.curveEaseOut, .beginFromCurrentState], animations: apply
+                )
+            }
         } else {
             apply()
         }
@@ -326,19 +429,47 @@ final class UKInstrumentSelectorView: UIView {
     private func rebuildCompactCentre() {
         guard let stack = row, stack.arrangedSubviews.count == 3 || buttons.count == 1 else { return }
         let centre = selection.compactCentre(selected: selected, previewIndex: previewIndex)
-        if buttons.first?.instrument != centre {
-            rowIsCompact = nil
-            rebuildRowKeepingState()
+        guard buttons.first?.instrument != centre, let centre else { return }
+        let old = buttons.first
+        let oldIndex = old.flatMap(stack.arrangedSubviews.firstIndex)
+        let replacement = circle(centre) { [weak self] in
+            guard let self,
+                  let next = self.selection.pressingCentre(
+                      selected: self.selected, previewIndex: self.previewIndex
+                  ) else { return }
+            self.choose(next)
+        }
+        replacement.accessibilityIdentifier = "\(identifier).centre"
+        if let old {
+            let focused = UIAccessibility.isVoiceOverRunning && old.isFocused
+            stack.removeArrangedSubview(old)
+            old.removeFromSuperview()
+            buttons.removeAll { $0 === old }
+            stack.insertArrangedSubview(replacement, at: oldIndex ?? 1)
+            if focused {
+                UIAccessibility.post(notification: .layoutChanged, argument: replacement)
+            }
+        } else {
+            stack.insertArrangedSubview(replacement, at: 1)
         }
     }
 
-    private func rebuildRowKeepingState() {
-        let saved = row
-        row = nil
-        saved?.removeFromSuperview()
-        buttons = []
-        rowIsCompact = isCompact
-        rebuildRow()
+    private static func focusedIdentifier(in view: UIView) -> String? {
+        if view.isAccessibilityElement, view.isFocused { return view.accessibilityIdentifier }
+        for child in view.subviews {
+            if let identifier = focusedIdentifier(in: child) { return identifier }
+        }
+        return nil
+    }
+
+    private static func accessibilityView(
+        with identifier: String, in view: UIView
+    ) -> UIView? {
+        if view.accessibilityIdentifier == identifier { return view }
+        for child in view.subviews {
+            if let match = accessibilityView(with: identifier, in: child) { return match }
+        }
+        return nil
     }
 }
 #endif

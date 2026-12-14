@@ -60,6 +60,14 @@ tools/**                      → orchestrator
 
 ## 2. Priorities (from operator, 2026-09-27; updated 2026-09-28)
 
+- **Apple First Run Round 3 Stage 4 (2026-12-11):** Lane 5 applies the
+  Track A V2 copy contract, adds Apple Statistics' P16 Switch Profile lesson as
+  slide two, keeps 14 session-pool and 29 static/local slides under one tested
+  partition, and records DD-01–DD-06 plus D-A1/D-A2/D-A6/D-F1/D-F2/D-F4/D-F5.
+  Canonical `ViewAllCta` copy and `UKGlassView` consumer guards are final, the
+  obsolete pill specimen is removed, and the UIKit hosted shell/identity/sizing
+  tests are registered in `FestivalMobile`.
+
 - **iOS/Duo bug pass (2026-12, branch `t3/53db1640`):** tracks R1–R8 (nav chrome, page tools, modal shell + Songs Filter, Songs Sort, list reuse, boards, Settings/flyout, Suggestions loading) are implemented and merged; simulator test lanes, journey triage, hosted UIKit fixes and the iPhone device A/B (no regression against a transplanted-harness baseline; system-transition and `UISwitch` frames are platform-bound) and the unfolded iPhone Duo device A/B (no regression) are integrated in PR #880. Tracker and verbatim ask: [plans/2026-12-ios-bug-pass/PLAN.md](plans/2026-12-ios-bug-pass/PLAN.md). Android/Windows follow-ups: #878, #879.
 
 - **iPhone ProMotion 120 Hz:** `UKNativeDragRate` and `UKIdentityReuse` now provide the shared scroll owners for the 12 measured pages; gates, reproducible commands and the retained device result live in the [device perf runbook](.agents/testing/apple/device-perf.md).

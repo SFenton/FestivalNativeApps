@@ -11,6 +11,20 @@ import UIKit
 /// At accessibility sizes the date, season, score and accuracy stack. Compatible values
 /// rebind this hierarchy in place; a changed content shape is rebuilt by the caller.
 final class UKScoreHistoryRowView: UIView {
+    /// The date presentation used by the row.
+    enum DateStyle: Equatable {
+        /// Device-localized abbreviated month, day and year.
+        case medium
+        /// The production chart's compact `M/D/YY` date.
+        case chart
+    }
+
+    /// The width-aware date treatment for a first-run detail row.
+    struct DemoDatePresentation: Equatable {
+        let dateStyle: DateStyle
+        let reflows: Bool
+    }
+
     private enum SeasonShape: Equatable {
         case none, pill, emptySlot
     }
@@ -30,6 +44,8 @@ final class UKScoreHistoryRowView: UIView {
         var season: SeasonShape
         var accuracy: AccuracyShape
         var scoreTemplate: String?
+        var dateStyle: DateStyle
+        var reflows: Bool
     }
 
     private struct Content {
@@ -51,10 +67,13 @@ final class UKScoreHistoryRowView: UIView {
     ///   - currentSeason: The catalogue's current season, whose pill is inverted.
     ///   - grouped: Inside the Score History group card (no card of its own).
     ///   - scoreTemplate: The list's widest score, so scores line up (``LeaderboardRowColumns/scoreLabel``).
+    ///   - dateStyle: The date format to draw.
+    ///   - reflows: Stack the date above a complete score/accuracy line.
     ///   - traits: Traits that determine Dynamic Type shape.
     init(
         entry: ScoreHistoryEntry, isBest: Bool, seasonColumn: Bool, currentSeason: Int?,
-        grouped: Bool, scoreTemplate: String?, traits: UITraitCollection = .current
+        grouped: Bool, scoreTemplate: String?, dateStyle: DateStyle = .medium,
+        reflows: Bool = false, traits: UITraitCollection = .current
     ) {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
@@ -63,7 +82,8 @@ final class UKScoreHistoryRowView: UIView {
             rebuild(
                 Model(
                     entry: entry, isBest: isBest, seasonColumn: seasonColumn,
-                    currentSeason: currentSeason, grouped: grouped, scoreTemplate: scoreTemplate
+                    currentSeason: currentSeason, grouped: grouped,
+                    scoreTemplate: scoreTemplate, dateStyle: dateStyle, reflows: reflows
                 ),
                 traits: traits
             )
@@ -79,16 +99,20 @@ final class UKScoreHistoryRowView: UIView {
     ///   - currentSeason: The catalogue's current season, whose pill is inverted.
     ///   - grouped: Inside the Score History group card.
     ///   - scoreTemplate: The list's widest score.
+    ///   - dateStyle: The date format to draw.
+    ///   - reflows: Stack the date above a complete score/accuracy line.
     ///   - traits: The host's current traits when it is rebinding during a trait change.
     /// - Returns: Whether the existing hierarchy was compatible.
     @discardableResult
     func updateIfCompatible(
         entry: ScoreHistoryEntry, isBest: Bool, seasonColumn: Bool, currentSeason: Int?,
-        grouped: Bool, scoreTemplate: String?, traits: UITraitCollection? = nil
+        grouped: Bool, scoreTemplate: String?, dateStyle: DateStyle = .medium,
+        reflows: Bool = false, traits: UITraitCollection? = nil
     ) -> Bool {
         let model = Model(
             entry: entry, isBest: isBest, seasonColumn: seasonColumn,
-            currentSeason: currentSeason, grouped: grouped, scoreTemplate: scoreTemplate
+            currentSeason: currentSeason, grouped: grouped,
+            scoreTemplate: scoreTemplate, dateStyle: dateStyle, reflows: reflows
         )
         let traits = traits ?? traitCollection
         let next = Self.shape(model, traits: traits)
@@ -103,6 +127,9 @@ final class UKScoreHistoryRowView: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
+    /// Whether the row uses its explicit complete-content reflow shape.
+    var demoUsesReflow: Bool { shape?.reflows == true }
+
     private struct Model {
         var entry: ScoreHistoryEntry
         var isBest: Bool
@@ -110,6 +137,8 @@ final class UKScoreHistoryRowView: UIView {
         var currentSeason: Int?
         var grouped: Bool
         var scoreTemplate: String?
+        var dateStyle: DateStyle
+        var reflows: Bool
     }
 
     private static func season(_ entry: ScoreHistoryEntry, in model: Model) -> Int? {
@@ -138,7 +167,9 @@ final class UKScoreHistoryRowView: UIView {
             surface: model.grouped ? .grouped : (model.isBest ? .highlighted : .card),
             season: seasonShape,
             accuracy: accuracyShape,
-            scoreTemplate: accessibilitySize ? nil : model.scoreTemplate
+            scoreTemplate: accessibilitySize || model.reflows ? nil : model.scoreTemplate,
+            dateStyle: model.dateStyle,
+            reflows: model.reflows
         )
     }
 
@@ -171,9 +202,13 @@ final class UKScoreHistoryRowView: UIView {
             layer.borderWidth = 1
         }
 
-        let date = UKLabel(nil, style: .body, lines: next.accessibilitySize ? 0 : 1)
-        date.adjustsFontSizeToFitWidth = !next.accessibilitySize
-        date.minimumScaleFactor = next.accessibilitySize ? 1 : 0.75
+        let expands = next.accessibilitySize || next.reflows
+        let date = UKLabel(nil, style: .body, lines: expands ? 0 : 1)
+        date.adjustsFontSizeToFitWidth = !expands
+        date.minimumScaleFactor = expands ? 1 : 0.75
+        if expands {
+            date.setContentCompressionResistancePriority(.required, for: .horizontal)
+        }
         let score = UKLabel(
             nil, style: .body, weight: .semibold, monospacedDigit: true, lines: 1,
             alignment: .right
@@ -181,7 +216,7 @@ final class UKScoreHistoryRowView: UIView {
         score.adjustsFontSizeToFitWidth = next.accessibilitySize
         score.minimumScaleFactor = next.accessibilitySize ? 0.5 : 1
         score.setContentCompressionResistancePriority(.required, for: .horizontal)
-        let scoreView: UIView = next.accessibilitySize
+        let scoreView: UIView = expands
             ? score
             : UKLeaderboardColumnSlot(template: next.scoreTemplate, content: score)
 
@@ -210,8 +245,9 @@ final class UKScoreHistoryRowView: UIView {
                 let badge = UKAccuracyBadgeView(
                     text: "\(ScoreFormatting.accuracy(accuracy))%", spoken: "",
                     tint: fullCombo ? nil : tint, fullCombo: fullCombo,
-                    compact: !next.accessibilitySize,
-                    fixedSize: CGSize(width: 76, height: 24), skewsAlways: true,
+                    compact: !expands,
+                    fixedSize: expands ? nil : CGSize(width: 76, height: 24),
+                    skewsAlways: true,
                     identifier: nil
                 )
                 accuracyView = badge
@@ -238,6 +274,19 @@ final class UKScoreHistoryRowView: UIView {
             if let seasonView { stack.addArrangedSubview(seasonView) }
             stack.addArrangedSubview(scoreView)
             if let accuracyColumn { stack.addArrangedSubview(accuracyColumn) }
+        } else if next.reflows {
+            stack.axis = .vertical
+            stack.alignment = .leading
+            stack.spacing = 6
+            let values = UIStackView()
+            values.axis = .horizontal
+            values.alignment = .center
+            values.spacing = 10
+            values.addArrangedSubview(scoreView)
+            if let accuracyColumn { values.addArrangedSubview(accuracyColumn) }
+            stack.addArrangedSubview(date)
+            if let seasonView { stack.addArrangedSubview(seasonView) }
+            stack.addArrangedSubview(values)
         } else {
             stack.axis = .horizontal
             stack.alignment = .center
@@ -249,7 +298,7 @@ final class UKScoreHistoryRowView: UIView {
             if let accuracyColumn { stack.addArrangedSubview(accuracyColumn) }
         }
         addSubview(stack)
-        let vertical: CGFloat = next.accessibilitySize ? 10 : 0
+        let vertical: CGFloat = expands ? 10 : 0
         NSLayoutConstraint.activate([
             stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14),
             stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
@@ -272,9 +321,7 @@ final class UKScoreHistoryRowView: UIView {
     private func bind(_ model: Model, content: Content, shape: Shape) {
         let entry = model.entry
         let season = Self.season(entry, in: model)
-        let dateText = entry.displayDate.map {
-            $0.formatted(.dateTime.month(.abbreviated).day().year())
-        } ?? "\u{2014}"
+        let dateText = Self.dateText(entry, style: shape.dateStyle)
         content.date.text = dateText
         content.date.font = UKFont.font(.body, weight: model.isBest ? .bold : nil)
         content.score.text = entry.newScore.formatted()
@@ -304,6 +351,80 @@ final class UKScoreHistoryRowView: UIView {
             dateText: dateText, season: season, currentSeason: model.currentSeason,
             entry: entry, isBest: model.isBest
         )
+    }
+
+    private static func dateText(_ entry: ScoreHistoryEntry, style: DateStyle) -> String {
+        guard let date = entry.displayDate else { return "\u{2014}" }
+        switch style {
+        case .medium:
+            return date.formatted(.dateTime.month(.abbreviated).day().year())
+        case .chart:
+            return SongScoreHistoryChartMath.dateLabel(entry)
+        }
+    }
+
+    /// Measures the row's complete one-line width, including its shared score and
+    /// fixed accuracy slot, without allowing the date or score to shrink.
+    ///
+    /// - Parameters:
+    ///   - entries: Every row in the section.
+    ///   - isBest: Whether the measured row is emphasized.
+    ///   - scoreTemplate: The section's widest score.
+    ///   - dateStyle: The date format to measure.
+    ///   - traits: The host's current traits.
+    /// - Returns: The widest unshrunk row width.
+    static func oneLineWidth(
+        entries: [ScoreHistoryEntry], isBest: Bool = false, scoreTemplate: String?,
+        dateStyle: DateStyle, traits: UITraitCollection
+    ) -> CGFloat {
+        guard !entries.isEmpty else { return 0 }
+        var measured: CGFloat = 0
+        let dateWidth = entries.map { entry -> CGFloat in
+            let label = UKLabel(
+                Self.dateText(entry, style: dateStyle), style: .body,
+                weight: isBest ? .bold : nil, lines: 1
+            )
+            label.traitOverrides.preferredContentSizeCategory =
+                traits.preferredContentSizeCategory
+            label.updateTraitsIfNeeded()
+            return label.intrinsicContentSize.width
+        }.max() ?? 0
+        let score = UKLabel(
+            scoreTemplate ?? "0", style: .body, weight: .semibold,
+            monospacedDigit: true, lines: 1
+        )
+        score.traitOverrides.preferredContentSizeCategory =
+            traits.preferredContentSizeCategory
+        score.updateTraitsIfNeeded()
+        measured = ceil(28 + 30 + dateWidth + score.intrinsicContentSize.width + 76)
+        return measured
+    }
+
+    /// Resolves the first-run detail row's date without allowing an ellipsis or font shrink.
+    static func demoDatePresentation(
+        entries: [ScoreHistoryEntry], width: CGFloat, scoreTemplate: String?,
+        traits: UITraitCollection
+    ) -> DemoDatePresentation {
+        guard !entries.isEmpty else {
+            return DemoDatePresentation(dateStyle: .medium, reflows: false)
+        }
+        if UKFont.isAccessibilitySize(traits) {
+            return DemoDatePresentation(dateStyle: .medium, reflows: false)
+        }
+        let widestScore = scoreTemplate
+            ?? LeaderboardRowColumns.scoreHistory(entries.map(\.newScore)).scoreLabel
+        let mediumWidth = oneLineWidth(
+            entries: entries, scoreTemplate: widestScore, dateStyle: .medium, traits: traits
+        )
+        if mediumWidth <= width {
+            return DemoDatePresentation(dateStyle: .medium, reflows: false)
+        }
+        let chartWidth = oneLineWidth(
+            entries: entries, scoreTemplate: widestScore, dateStyle: .chart, traits: traits
+        )
+        return chartWidth <= width
+            ? DemoDatePresentation(dateStyle: .chart, reflows: false)
+            : DemoDatePresentation(dateStyle: .medium, reflows: true)
     }
 }
 #endif

@@ -3,7 +3,7 @@
 > **What:** platform-neutral behavior for the onboarding slide carousels shown the first time a
 > user visits a page, and their Settings "view again" replay. **Read when:** touching any page's
 > onboarding, the seen-state store, or the Settings "First Run Guides" section, on any platform.
-> Platform notes: [ios.md](ios.md).
+> Platform notes: [ios.md](ios.md), [ipados.md](ipados.md), [duo.md](duo.md).
 
 Source: `FortniteFestivalWeb/src/firstRun/types.ts`, `contexts/FirstRunContext.tsx`,
 `hooks/ui/{useFirstRun.ts,useRegisterFirstRun.ts}`, `components/firstRun/FirstRunCarousel.tsx`,
@@ -69,12 +69,20 @@ per-page `pages/<page>/firstRun/**`, `pages/settings/SettingsPage.tsx` (replay U
   tour: <page>") and Windows' `ContentDialog.Title` is the page label; iOS gained an inline
   navigation title.
 - Navigation controls follow each platform's onboarding convention (issue #25), not the web's
-  footer: every page has one prominent primary **Next** (**Done** on the last page); **Back**
-  appears only after page one and is never shown disabled; an optional **Skip** stays easy to
-  reach while pages remain; **Close** dismisses. Each control is a named button with at least the
+  footer: every page has one prominent primary **Next** (**Done** on the last page on Android,
+  Windows, and macOS); **Back** appears only after page one (on Apple UIKit **Previous** hides
+  symmetrically on page zero just as **Next** hides on the last page, reserving its footer slot
+  so the dots stay centered); **Close** dismisses. Skip is platform-specific:
+  Apple removes it from the guide because Close has the same early-dismiss semantics, while
+  Android and Windows retain their platform-specific Skip/Close contract.
+  Each control is a named button with at least the
   platform's minimum target (44×44 pt iOS, 48×48 dp Android, 40×40 epx touch target on
-  Windows). Apple: Back is the leading navigation-bar chevron before the
-  title, Next is a large prominent bottom button and Skip a quiet text button beneath it. Google
+  Windows).   Apple SwiftUI keeps its native Back convention. Apple UIKit uses symmetric 44×44 pt Previous
+  and Next arrows around the dots (`fst.first-run.back` / `fst.first-run.next`); the final page
+  replaces Next with the prominent `checkmark` Done button (`fst.first-run.done`). A folded Duo
+  rail installs Previous and Next once and mutates Next into Done in place. There is no reserved
+  Skip row or spacing.
+  Close records every slide actually displayed, exactly as an Apple Skip would. Google
   (Material 3 / Setup Wizard footer): primary Next at the bottom end, secondary Skip at the
   bottom start, Back is the system Back or top app bar arrow; the app's guide is a dialog, so
   Android orders its footer as Material 3 dialog actions. Microsoft (Fluent dialogs): the
@@ -84,6 +92,11 @@ per-page `pages/<page>/firstRun/**`, `pages/settings/SettingsPage.tsx` (replay U
   **disabled** on page one rather than hidden, because `ContentDialog` gives each visible command
   its own column and hiding Back would widen and shift Next and Close when it appears on page two
   (the mis-tap Android fixed in #25); Close is the Windows Skip.
+- Apple Statistics has seven slides. Its Apple-only `statistics-switch-profile`
+  capability is inserted as slide two, immediately after
+  `statistics-select-profile`. It teaches the existing `Switch` toolbar action
+  through the production identity control and the same content-key seen-state
+  model as every other slide.
 
 ## States
 

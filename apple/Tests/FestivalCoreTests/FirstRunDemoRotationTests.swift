@@ -28,10 +28,41 @@ struct FirstRunDemoTimingTests {
     }
 }
 
+// MARK: - Paused playback
+
+@Suite("FirstRunDemoPlayback")
+struct FirstRunDemoPlaybackTests {
+    @Test("A paused ticker resumes with its remaining deadline")
+    func pausableDeadline() {
+        var deadline = FirstRunDemoPausableDeadline(interval: .milliseconds(2_500))
+        deadline.pause(after: .milliseconds(900))
+        #expect(deadline.remaining == .milliseconds(1_600))
+        deadline.pause(after: .milliseconds(300))
+        #expect(deadline.remaining == .milliseconds(1_300))
+        deadline.rearm()
+        #expect(deadline.remaining == .milliseconds(2_500))
+        deadline.pause(after: .seconds(3))
+        #expect(deadline.remaining == .zero)
+    }
+
+    @Test("Reflow preserves visible selection and falls forward to the newest score")
+    func visibleSelection() {
+        #expect(FirstRunDemoSelection.resolve(selected: nil, visible: ["a", "b", "c"]) == "a")
+        #expect(FirstRunDemoSelection.resolve(selected: "b", visible: ["a", "b", "c"]) == "b")
+        #expect(FirstRunDemoSelection.resolve(selected: "a", visible: ["b", "c"]) == "c")
+        #expect(FirstRunDemoSelection.resolve(selected: "b", visible: [String]()) == nil)
+    }
+}
+
 // MARK: - Swap selection
 
 @Suite("FirstRunDemoRotation")
 struct FirstRunDemoRotationTests {
+    @Test("Guide pulses share the web period and two keyframe intervals")
+    func guidePulseTiming() {
+        #expect(FirstRunDemoTiming.guidePulseSeconds == 2)
+        #expect(FirstRunDemoTiming.guidePulseKeyTimes == [0, 0.5, 1])
+    }
     @Test("One row swaps for up to 3 rows, two for up to 6, three beyond", arguments: [
         (0, 0), (1, 1), (3, 1), (4, 2), (6, 2), (7, 3), (20, 3),
     ])

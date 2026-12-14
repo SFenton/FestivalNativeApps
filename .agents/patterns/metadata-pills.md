@@ -21,11 +21,16 @@ Both are shared by seven web files (song rows, Suggestions, Song Detail, leaderb
 
 1. **R1. One component each.** Every season chip is the platform's shared season pill and every "Top N%" chip is its shared percentile pill. A page never draws a private copy, a smaller variant or a plain text season. Pages differ only in placement and whether the chip shows (the 520 dp season rule stays with [leaderboard-row](leaderboard-row.md) R1).
 2. **R2. Season colours.** Normal: `surfaceSubtle` fill, `textSecondary` text, a 2 dp `borderSubtle` outline (text contrast ≥ 7:1). The catalogue's **current season** inverts: `textSecondary` fill with `surfaceSubtle` text. A page that doesn't know the current season shows every season neutral; it never guesses.
-3. **R3. One size.** Both pills use the platform's chip label style (Material 3 Label Large 14 sp; Apple `.body` semibold; Fluent Body), a 24 dp/pt minimum height, an 8 dp corner radius and 6 dp horizontal padding; the season pill is at least 48 dp wide and the percentile pill at least 5.5 em. Both grow with the text size, never clip and never truncate.
+3. **R3. One size.** Both pills use the platform's chip label style (Material 3 Label Large 14 sp; Apple `.body` semibold; Fluent Body), a 24 dp/pt minimum height, an 8 dp corner radius and 6 dp horizontal padding; the season pill is at least 48 dp wide and the percentile pill at least 5.5 em. Both grow with the text size, never clip, never truncate and never wrap: "Top 10%" stays one line.
 4. **R4. Percentile tiers.** Top 1%: the skewed italic gold outline with bold gold text. Top 5% (above 1%): the upright gold outline. Anything else: 10% white fill with `textSecondary` semibold text (bold on the selected player's row where the web uses `bold`). A solid gold fill is not a tier.
 5. **R5. Spoken label.** The season pill reads "Season N", or "Current season N" for the current season, so the inversion has a spoken equivalent. The percentile pill reads its text. Inside a row that is one screen-reader stop, the row's label carries the same words; the pills are never separate stops.
 6. **R6. Not this pattern.** The accuracy / FC pill ([score accuracy](../controls/score-accuracy/spec.md)), star ratings, difficulty and intensity pills, Item Shop badges ([shop-offer-status](shop-offer-status.md)), and the Leaderboards page's rating values (accent text, not a chip) are separate controls, but R7 lines them up with these pills.
 7. **R7. One visible height in a metadata row.** Where a Songs row shows these pills beside its accuracy / FC pill, difficulty pill, stars or intensity meter, each one reads at the same **visible** pill height, at every text size: a pill without an outline pads by the outline width, so the text pills grow to one shared height. An outline that disappears against the row doesn't count: a current-season outline drawn inside the pill takes the fill colour. Star circles are the pill height (web `MiniStars` 24 px circles; Apple and Android `pill height / 1.2` stars), and the intensity meter scales from its 20-unit artwork to the pill height (Apple `badgeHeight / 20`). A full-combo accuracy is the percent alone (`100%`, or `FC` with no accuracy) in the Top 1% skewed gold outline, the web `AccuracyDisplay` `fcBadge` (`goldOutlineSkew`), at least 3.75 em wide like a graded accuracy (#644: "'100% FC' does not match web or other platforms; … chips do not match height").
+
+**D-A2 (Apple gold outline):** reuse `GoldSkewBadgeShape` rather than a
+UIKit-only skew path. UIKit's `UKScoreRowParts` uses an inset stroke, and the
+horizontal label clearance is `8 + ceil(tan(8°) * bounds.height)`, keeping one
+geometry across SwiftUI, iPhone, iPad and Duo.
 
 ## Canonical implementation
 
@@ -37,9 +42,15 @@ Both are shared by seven web files (song rows, Suggestions, Song Detail, leaderb
 
 Apple song rows (Songs and Band Detail) use `SongMetadataFieldView` in SwiftUI and `UKSongMetadataFieldView` in UIKit. In a Band Detail stack, the shared field keeps its measured width and the song information takes the spare space. The row name includes the percentile (R5).
 
-Apple Songs, Band Detail and Suggestions use the same `GoldSkewBadgeShape` as full-combo accuracy for Top 1%. The shear applies to the outline, not the label or the layout frame. Top 5% stays upright. Profile's percentile table already draws both tiers.
+Apple Songs, Band Detail and Suggestions use the same `GoldSkewBadgeShape` as full-combo accuracy for Top 1%. The shear applies to the outline, not the label or the layout frame. Top 5% stays upright. Profile's percentile table already draws both tiers; in UIKit it uses `UKPercentilePillView` (`UIKit/Features/Profile/UKPlayerProfileComponents.swift`), whose one-line label resists horizontal compression so a reflow from a narrow stage (fold, rotation or the first-run fit) can't leave it wrapped inside the minimum width. The Statistics Top Songs first-run row uses Band's extracted `UKPercentileSongRowContent` and the same `UKSongMetadataFieldView` field; redacted rows retain the illustrative pill.
 
 UIKit Songs exposes individual pill test IDs when VoiceOver is off. Their frames come from the pill flow's placement plan, not the subviews' frames, which may still be unset when the row is first exposed. VoiceOver keeps the combined row rather than separate stops (R5; [Apple HIG VoiceOver](https://developer.apple.com/design/human-interface-guidelines/voiceover)).
+
+At accessibility text sizes, `UKSongMetadataFieldView` keeps the canonical intensity
+meter whenever it fits. If the available pill width cannot contain the seven-bar
+graphic, it renders "Intensity N of 7" with the same field height and spoken value
+instead of clipping or shrinking the meter. The First Run metadata card uses the same
+branch; it does not have a private meter.
 
 Android consumers:
 
@@ -102,5 +113,6 @@ Agent decision (#644, 2026-10-13, owner may override with `/choose`). The web dr
 
 ## Guards (`tools/pattern_guard.py`)
 
+- `metadata-pills/apple-gold-outline-path`: UIKit gold percentile and accuracy outlines use `GoldSkewBadgeShape`, not the rounded-rectangle path that cusps at small heights.
 - `metadata-pills/android-private-pill`: no `fun …SeasonPill(` or `fun …PercentilePill(` outside `ui/design/MetadataPills.kt`.
 - `metadata-pills/windows-private-pill`: no pill brush key (`FST(SeasonPill|CurrentSeason|PercentileNeutral|PercentilePill|GoldPillFill)…Brush`) in `windows/Festival.App` outside `Themes/Styles.xaml`; pages build pills through `MetadataPills`.

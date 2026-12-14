@@ -59,13 +59,11 @@ final class UKSongScoreRowView: UKRowHostView {
         columns: LeaderboardRowColumns, names: [RankingRowName], template: LeaderboardEntry,
         currentSeason: Int?, starsAfterScore: Bool
     ) -> CGFloat {
-        let nameWidth = names.map { UKLeaderboardNameView.oneLineWidth($0.name, emphasized: $0.emphasized) }.max() ?? 0
-        let row = UKSongLeaderboardEntryRowView(
-            entry: template, isPlayer: false, columns: columns, currentSeason: currentSeason,
+        UKSongLeaderboardEntryRowView.oneLineWidth(
+            entry: template, columns: columns, names: names, currentSeason: currentSeason,
             chevron: true, horizontalPadding: UKLeaderboardMetrics.horizontalPadding,
-            starsAfterScore: starsAfterScore, probeNameWidth: nameWidth
+            starsAfterScore: starsAfterScore, traits: .current
         )
-        return row.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize).width
     }
 
     override func traitCollectionDidChange(_ previous: UITraitCollection?) {

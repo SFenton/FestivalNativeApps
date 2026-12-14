@@ -9,14 +9,17 @@ import UIKit
 /// and a bold title3 name drawn above the card it titles, never inside it. The icon is
 /// decorative; the name is a heading.
 final class UKProfileInstrumentHeader: UIView {
+    private let icon: UKInstrumentIconView
+    private let label: UKLabel
+
     /// Creates the header.
     ///
     /// - Parameter instrument: Chart whose icon and name to draw.
     init(_ instrument: Instrument) {
+        icon = UKInstrumentIconView(instrument, size: 48, hidesFromAccessibility: true)
+        label = UKLabel(instrument.label, style: .title3, weight: .bold).asHeader()
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
-        let icon = UKInstrumentIconView(instrument, size: 48, hidesFromAccessibility: true)
-        let label = UKLabel(instrument.label, style: .title3, weight: .bold).asHeader()
         let row = UIStackView(arrangedSubviews: [icon, label])
         row.axis = .horizontal
         row.spacing = 12
@@ -26,6 +29,15 @@ final class UKProfileInstrumentHeader: UIView {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    /// Updates the existing header's chart art and title without changing its constraints or identity.
+    ///
+    /// - Parameter instrument: Chart whose icon and name should be drawn.
+    func setInstrument(_ instrument: Instrument) {
+        icon.setInstrument(instrument)
+        label.text = instrument.label
+        setNeedsLayout()
+    }
 }
 
 // MARK: - Percentile pill
@@ -34,8 +46,11 @@ final class UKProfileInstrumentHeader: UIView {
 /// outline for the top 5%, a sheared gold outline for the top 1%, else a subtle fill.
 final class UKPercentilePillView: UIView {
     private let topPercent: Int
-    private let shape = CAShapeLayer()
+    private let fill = CAShapeLayer()
+    private let outline = CAShapeLayer()
     private let label: UKLabel
+    private var labelLeading: NSLayoutConstraint!
+    private var labelTrailing: NSLayoutConstraint!
 
     /// Creates the pill.
     ///
@@ -45,15 +60,28 @@ final class UKPercentilePillView: UIView {
         let isTopOne = topPercent <= 1
         let isGold = topPercent <= 5
         let font = UKFont.font(.subheadline, weight: isGold ? .bold : .semibold, monospacedDigit: true, italic: isTopOne)
-        label = UKLabel("Top \(topPercent)%", style: .subheadline, color: isGold ? BrandUIColors.gold : BrandUIColors.textPrimary, lines: 0, alignment: .center)
+        label = UKLabel("Top \(topPercent)%", style: .subheadline, color: isGold ? BrandUIColors.gold : BrandUIColors.textPrimary, lines: 1, alignment: .center)
         label.font = font
+        // The web pill never wraps; a wrapping label first laid out narrow keeps that width
+        // and breaks "Top 10%" inside the 76 pt minimum.
+        label.setContentCompressionResistancePriority(.defaultHigh + 10, for: .horizontal)
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
-        layer.addSublayer(shape)
-        shape.fillColor = isGold ? UIColor.clear.cgColor : UIColor.white.withAlphaComponent(0.1).cgColor
-        shape.strokeColor = isGold ? BrandUIColors.goldStroke.cgColor : nil
-        shape.lineWidth = isGold ? 2 : 0
-        ukPin(label, insets: UIEdgeInsets(top: 3, left: 8, bottom: 3, right: 8))
+        layer.addSublayer(fill)
+        layer.addSublayer(outline)
+        fill.fillColor = isGold ? UIColor.clear.cgColor : UIColor.white.withAlphaComponent(0.1).cgColor
+        outline.fillColor = UIColor.clear.cgColor
+        outline.strokeColor = isGold ? BrandUIColors.goldStroke.cgColor : nil
+        outline.lineWidth = isGold ? 2 : 0
+        label.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(label)
+        labelLeading = label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8)
+        labelTrailing = label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8)
+        NSLayoutConstraint.activate([
+            labelLeading, labelTrailing,
+            label.topAnchor.constraint(equalTo: topAnchor, constant: 3),
+            label.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -3),
+        ])
         widthAnchor.constraint(greaterThanOrEqualToConstant: 76).isActive = true
         isUserInteractionEnabled = false
     }
@@ -63,8 +91,19 @@ final class UKPercentilePillView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        shape.frame = bounds
-        shape.path = Self.path(in: bounds, skewed: topPercent <= 1).cgPath
+        let horizontalInset = Self.horizontalInset(
+            height: bounds.height, skewed: topPercent <= 1
+        )
+        labelLeading.constant = horizontalInset
+        labelTrailing.constant = -horizontalInset
+        let path = Self.path(in: bounds, skewed: topPercent <= 1)
+        fill.frame = bounds
+        fill.path = path.cgPath
+        outline.frame = bounds
+        outline.path = GoldSkewBadgeShape(skewed: topPercent <= 1)
+            .inset(by: outline.lineWidth / 2)
+            .path(in: bounds)
+            .cgPath
     }
 
     /// The badge outline (``GoldSkewBadgeShape``): 8 pt corners, optionally sheared -8 degrees,
@@ -75,18 +114,48 @@ final class UKPercentilePillView: UIView {
     ///   - skewed: Apply the shear.
     /// - Returns: The outline.
     static func path(in rect: CGRect, skewed: Bool) -> UIBezierPath {
-        guard skewed, rect.width > 0, rect.height > 0 else {
-            return UIBezierPath(roundedRect: rect, cornerRadius: min(8, rect.height / 2))
-        }
-        let shift = tan(8 * CGFloat.pi / 180) * rect.height / 2
-        let local = CGRect(x: shift, y: 0, width: max(0, rect.width - 2 * shift), height: rect.height)
-        let path = UIBezierPath(roundedRect: local, cornerRadius: min(8, rect.height / 2))
-        path.apply(SongLeaderboardEntryRow.goldSkew(height: rect.height).concatenating(CGAffineTransform(translationX: rect.minX, y: rect.minY)))
-        return path
+        UIBezierPath(
+            cgPath: GoldSkewBadgeShape(skewed: skewed).path(in: rect).cgPath
+        )
+    }
+
+    /// Horizontal room reserved beside the one-line label.
+    ///
+    /// - Parameters:
+    ///   - height: Rendered or intrinsic pill height.
+    ///   - skewed: Whether the top-1% shear is active.
+    /// - Returns: Symmetric inset that clears the slanted outline.
+    static func horizontalInset(height: CGFloat, skewed: Bool) -> CGFloat {
+        let extra = skewed
+            ? ceil(tan(8 * CGFloat.pi / 180) * max(0, height))
+            : 0
+        return 8 + extra
+    }
+
+    override var intrinsicContentSize: CGSize {
+        let labelSize = label.intrinsicContentSize
+        let height = bounds.height > 0 ? bounds.height : labelSize.height + 6
+        return CGSize(
+            width: max(
+                76,
+                labelSize.width + 2 * Self.horizontalInset(
+                    height: height, skewed: topPercent <= 1
+                )
+            ),
+            height: labelSize.height + 6
+        )
     }
 }
 
 // MARK: - Percentile table card
+
+/// Measured parts of one production percentile table, used to fit a whole-row prefix.
+struct PercentileTableHeights: Equatable {
+    let header: CGFloat
+    let separator: CGFloat
+    let rows: [CGFloat]
+    let chrome: CGFloat
+}
 
 /// One instrument's percentile table on its own card (``PlayerPercentileTableCard``): a
 /// "Percentile | Songs" header, then one row per non-empty "Top N%" band. A row opens Songs
@@ -99,6 +168,14 @@ final class UKPlayerPercentileTableCardView: UIView {
     private let stack = UIStackView()
     private var buckets: [PlayerPercentileBucket]
     private var renderedRows: [PlayerPercentileRowState]?
+    private var headerView: UIView?
+    private var separators: [UIView] = []
+    private var rowViews: [UIView] = []
+    private var visibleRowCount: Int?
+    /// Optional guide-only identifier root; nil leaves production IDs unchanged.
+    var identifierPrefix: String? {
+        didSet { applyIdentifiers() }
+    }
 
     /// Creates the card.
     ///
@@ -131,19 +208,63 @@ final class UKPlayerPercentileTableCardView: UIView {
     /// Re-evaluates which rows link (the page's selection or identity changed).
     func refreshLinks() { rebuild() }
 
+    /// Limits the card to a measured best-first row prefix without rebuilding row views.
+    ///
+    /// - Parameter count: Visible rows, or nil to restore the production table.
+    func setVisibleRowCount(_ count: Int?) {
+        visibleRowCount = count.map { min(max(0, $0), rowViews.count) }
+        applyVisibility()
+    }
+
+    /// Measures every table part at the required width.
+    ///
+    /// - Parameter width: Card width in points.
+    /// - Returns: Header, one separator, each row and measured card chrome.
+    func fittingHeights(width: CGFloat) -> PercentileTableHeights {
+        let size = CGSize(width: max(1, width), height: UIView.layoutFittingCompressedSize.height)
+        func height(of view: UIView) -> CGFloat {
+            let scale = max(1, view.traitCollection.displayScale)
+            return ceil(view.systemLayoutSizeFitting(
+                size, withHorizontalFittingPriority: .required,
+                verticalFittingPriority: .fittingSizeLevel
+            ).height * scale) / scale
+        }
+        return PercentileTableHeights(
+            header: headerView.map(height) ?? 0,
+            separator: separators.first.map(height) ?? 1,
+            rows: rowViews.map(height),
+            chrome: 0
+        )
+    }
+
     private func rebuild() {
         let rows = PlayerPercentileTableRows.resolve(
             buckets: buckets, instrument: instrument, linkFilter: linkFilter
         )
-        guard rows != renderedRows else { return }
+        guard rows != renderedRows else {
+            applyVisibility()
+            applyIdentifiers()
+            return
+        }
         renderedRows = rows
         stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        headerView = nil
+        separators.removeAll()
+        rowViews.removeAll()
         guard !rows.isEmpty else { return }
-        stack.addArrangedSubview(header())
+        let header = header()
+        headerView = header
+        stack.addArrangedSubview(header)
         for state in rows {
-            stack.addArrangedSubview(UKHairlineView())
-            stack.addArrangedSubview(row(state.bucket, link: state.link))
+            let separator = UKHairlineView()
+            let band = row(state.bucket, link: state.link)
+            separators.append(separator)
+            rowViews.append(band)
+            stack.addArrangedSubview(separator)
+            stack.addArrangedSubview(band)
         }
+        applyVisibility()
+        applyIdentifiers()
     }
 
     private func header() -> UIView {
@@ -200,6 +321,33 @@ final class UKPlayerPercentileTableCardView: UIView {
     /// - Parameter bucket: One non-empty band.
     /// - Returns: Row and VoiceOver label.
     static func label(_ bucket: PlayerPercentileBucket) -> String { PlayerPercentileTableCard.label(bucket) }
+
+    private func applyVisibility() {
+        let count = visibleRowCount ?? rowViews.count
+        for index in rowViews.indices {
+            let hidden = index >= count
+            rowViews[index].isHidden = hidden
+            separators[index].isHidden = hidden
+        }
+    }
+
+    private func applyIdentifiers() {
+        guard !rowViews.isEmpty else { return }
+        if let identifierPrefix {
+            accessibilityIdentifier = "\(identifierPrefix).card"
+            headerView?.accessibilityIdentifier = "\(identifierPrefix).header"
+            for (index, row) in rowViews.enumerated() {
+                row.accessibilityIdentifier = "\(identifierPrefix).row.\(index)"
+            }
+        } else {
+            accessibilityIdentifier = "fst.player.percentiles.\(instrument.rawValue)"
+            headerView?.accessibilityIdentifier = nil
+            for (index, row) in rowViews.enumerated() {
+                row.accessibilityIdentifier =
+                    "fst.player.percentile-row.\(instrument.rawValue).\(buckets[index].topPercent)"
+            }
+        }
+    }
 }
 
 // MARK: - Instrument stats card

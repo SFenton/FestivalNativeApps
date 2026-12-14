@@ -174,6 +174,9 @@ final class UKSuggestionSongRowView: UIButton {
     private var visibleInstruments: Set<Instrument>
     private let presentation: Presentation
     private var defersArtwork: Bool
+    private let guideRegularWidth: Bool?
+    private let guideRowWidth: CGFloat?
+    private let guideIdentifierPrefix: String?
     private weak var artwork: UKArtworkTileView?
     private let contentInsets: NSDirectionalEdgeInsets
     private var content: UIView?
@@ -207,7 +210,9 @@ final class UKSuggestionSongRowView: UIButton {
     init(
         item: SuggestionSongItem, session: FestivalSession, categoryKey: String, categoryInstrument: Instrument?,
         currentSeason: Int?, visibleInstruments: Set<Instrument>, presentation: Presentation = .live,
-        contentInsets: NSDirectionalEdgeInsets = .zero, defersArtwork: Bool = false
+        contentInsets: NSDirectionalEdgeInsets = .zero, defersArtwork: Bool = false,
+        guideRegularWidth: Bool? = nil, guideRowWidth: CGFloat? = nil,
+        guideIdentifierPrefix: String? = nil
     ) {
         self.item = item
         self.session = session
@@ -217,11 +222,15 @@ final class UKSuggestionSongRowView: UIButton {
         self.visibleInstruments = visibleInstruments
         self.presentation = presentation
         self.defersArtwork = defersArtwork
+        self.guideRegularWidth = guideRegularWidth
+        self.guideRowWidth = guideRowWidth
+        self.guideIdentifierPrefix = guideIdentifierPrefix
         self.contentInsets = contentInsets
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
         if presentation.isGuide {
+            accessibilityIdentifier = guideIdentifierPrefix
             accessibilityElementsHidden = true
             isUserInteractionEnabled = false
         } else {
@@ -261,10 +270,25 @@ final class UKSuggestionSongRowView: UIButton {
         invalidateIntrinsicContentSize()
         let accessibilitySize = UKFont.isAccessibilitySize(traitCollection)
         let (metadata, spoken) = makeMetadata()
+        if let guideIdentifierPrefix {
+            metadata?.accessibilityIdentifier = "\(guideIdentifierPrefix).badge"
+        }
         spokenMetadata = spoken
-        let stacked = layout.stacksMetadata(
-            regularWidth: traitCollection.horizontalSizeClass == .regular, accessibilitySize: accessibilitySize, showsStars: showsStars
-        )
+        let regularWidth = guideRegularWidth ?? (traitCollection.horizontalSizeClass == .regular)
+        let guideWidth = max(0, guideRowWidth ?? bounds.width)
+        let stacked = presentation.isGuide
+            ? guideWidth > 0 && layout.stacksGuideMetadata(
+                rowWidth: Double(guideWidth),
+                badgeWidth: Double(metadata?.systemLayoutSizeFitting(
+                    UIView.layoutFittingCompressedSize
+                ).width ?? 0),
+                accessibilitySize: accessibilitySize, showsStars: showsStars
+            )
+            : layout.stacksMetadata(
+                regularWidth: regularWidth,
+                accessibilitySize: accessibilitySize,
+                showsStars: showsStars
+            )
         defer {
             ukFlattenAccessibility()
             if !presentation.isGuide {
@@ -368,12 +392,20 @@ final class UKSuggestionSongRowView: UIButton {
 
     private func songInfo() -> UIView {
         if presentation.isGuide, item.song.isFirstRunPlaceholder {
-            let icon = UKInstrumentIconView(rowInstrument ?? .lead, size: 26, hidesFromAccessibility: true)
+            let tile = UIView()
+            tile.translatesAutoresizingMaskIntoConstraints = false
+            tile.backgroundColor = BrandUIColors.surfaceMuted
+            tile.layer.cornerRadius = 8
+            tile.layer.cornerCurve = .continuous
+            NSLayoutConstraint.activate([
+                tile.widthAnchor.constraint(equalToConstant: Self.artworkSide),
+                tile.heightAnchor.constraint(equalToConstant: Self.artworkSide),
+            ])
             let bars = UIStackView(arrangedSubviews: [Self.redaction(width: 120, height: 11), Self.redaction(width: 78, height: 9)])
             bars.axis = .vertical
             bars.spacing = 5
             bars.alignment = .leading
-            let row = UIStackView(arrangedSubviews: [icon, bars, UIView()])
+            let row = UIStackView(arrangedSubviews: [tile, bars, UIView()])
             row.spacing = 12
             row.alignment = .center
             return row
@@ -620,13 +652,20 @@ final class UKSuggestionCardView: UIView {
     init(
         category: SuggestionCategory, session: FestivalSession, currentSeason: Int? = nil,
         visibleInstruments: Set<Instrument> = Set(Instrument.allCases),
-        presentation: UKSuggestionSongRowView.Presentation = .live, defersArtwork: Bool = false, onSelect: ((Song) -> Void)? = nil
+        presentation: UKSuggestionSongRowView.Presentation = .live, defersArtwork: Bool = false,
+        guideRegularWidth: Bool? = nil, guideRowWidth: CGFloat? = nil,
+        guideIdentifierPrefix: String? = nil, onSelect: ((Song) -> Void)? = nil
     ) {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
+        accessibilityIdentifier = guideIdentifierPrefix
+        if let guideRegularWidth {
+            traitOverrides.horizontalSizeClass = guideRegularWidth ? .regular : .compact
+        }
         let categoryInstrument = SuggestionRowLayout.categoryInstrument(category.key)
-        let top = Self.makeHeading(for: category)
+        let top = Self.makeHeading(for: category, identifierPrefix: guideIdentifierPrefix)
         let topHolder = UIView()
+        topHolder.accessibilityIdentifier = guideIdentifierPrefix.map { "\($0).heading" }
         top.translatesAutoresizingMaskIntoConstraints = false
         topHolder.addSubview(top)
         NSLayoutConstraint.activate([
@@ -634,11 +673,13 @@ final class UKSuggestionCardView: UIView {
             top.topAnchor.constraint(equalTo: topHolder.topAnchor), top.bottomAnchor.constraint(equalTo: topHolder.bottomAnchor),
         ])
         let group = UKGroupSectionView(rows: .flush(separatorInset: FestivalGroupRows.padded.separatorInset))
-        group.setRows(category.songs.map { item in
+        group.setRows(category.songs.enumerated().map { index, item in
             let row = UKSuggestionSongRowView(
                 item: item, session: session, categoryKey: category.key, categoryInstrument: categoryInstrument,
                 currentSeason: currentSeason, visibleInstruments: visibleInstruments, presentation: presentation,
-                contentInsets: Self.rowInsets, defersArtwork: defersArtwork
+                contentInsets: Self.rowInsets, defersArtwork: defersArtwork,
+                guideRegularWidth: guideRegularWidth, guideRowWidth: guideRowWidth,
+                guideIdentifierPrefix: guideIdentifierPrefix.map { "\($0).row.\(index)" }
             )
             if defersArtwork { deferredRows.append(row) }
             if let onSelect { row.onSelect = { onSelect(item.song) } }
@@ -662,13 +703,17 @@ final class UKSuggestionCardView: UIView {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
     /// The same heading and icon appear on a full category card and above its independently recycled rows.
-    static func makeHeading(for category: SuggestionCategory) -> UIStackView {
+    static func makeHeading(
+        for category: SuggestionCategory, identifierPrefix: String? = nil
+    ) -> UIStackView {
         let header = UKSectionHeaderView(category.title, subtitle: category.description)
         let stack = UIStackView(arrangedSubviews: [header])
         stack.spacing = 12
         stack.alignment = .top
         if let instrument = SuggestionRowLayout.categoryInstrument(category.key) {
-            stack.addArrangedSubview(UKInstrumentIconView(instrument, size: 36, hidesFromAccessibility: true))
+            let icon = UKInstrumentIconView(instrument, size: 36, hidesFromAccessibility: true)
+            icon.accessibilityIdentifier = identifierPrefix.map { "\($0).icon" }
+            stack.addArrangedSubview(icon)
         }
         return stack
     }

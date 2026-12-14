@@ -102,3 +102,23 @@ import Testing
     #expect(SuggestionRowLayout.season.stacksMetadata(regularWidth: false, accessibilitySize: true, showsStars: false))
     #expect(!SuggestionRowLayout.hidden.stacksMetadata(regularWidth: false, accessibilitySize: true, showsStars: false))
 }
+
+@Suite struct SuggestionGuideRowFitTests {
+    @Test func guideRowsKeepAUsableTitleColumn() {
+        #expect(SuggestionRowLayout.percentile.stacksGuideMetadata(
+            rowWidth: 313, badgeWidth: 116, accessibilitySize: false, showsStars: false
+        ))
+        #expect(!SuggestionRowLayout.percentile.stacksGuideMetadata(
+            rowWidth: 348, badgeWidth: 116, accessibilitySize: false, showsStars: false
+        ))
+        #expect(SuggestionRowLayout.unfcAccuracy.stacksGuideMetadata(
+            rowWidth: 294, badgeWidth: 66, accessibilitySize: false, showsStars: false
+        ) == false)
+        #expect(!SuggestionRowLayout.singleInstrument.stacksGuideMetadata(
+            rowWidth: 294, badgeWidth: 28, accessibilitySize: false, showsStars: false
+        ))
+        #expect(SuggestionRowLayout.singleInstrument.stacksGuideMetadata(
+            rowWidth: 472, badgeWidth: 28, accessibilitySize: true, showsStars: false
+        ))
+    }
+}

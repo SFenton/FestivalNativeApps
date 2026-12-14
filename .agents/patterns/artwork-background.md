@@ -32,6 +32,11 @@ Every page shares one dimmed decorative backdrop. A transient read failure must 
 
 **UIKit port (iOS/iPadOS, 2026-10-31).** The same coordinator, engine and policy types are hosted once per window: `apple/Sources/FestivalUI/UIKit/Background/UKBackgroundView.swift` `UKBackgroundView` (installed under the tab container by `UKRootViewController`; `CarouselSlotView` slots plus `UKCoverLayerView` direct-image Core Animation fades, no display link), driven by `UKBackgroundHost` (policy, sheet coverage, scene and Low Data/Power state). `UKRootViewController` owns the window's `UKBackgroundRegistration`; only Song Detail and song-board controllers conform to `UKBackgroundProviding`. `refreshBackground` resolves current panes and incoming transitions, with carousel as the default. Sheets pause the backdrop with `UKSheetCoverageToken`; thumbnails are `UKArtworkTileView`. `DimmedArtwork` and the shared coordinator policy are unchanged. Debug: `FST_DEBUG_BACKGROUND_PROBE=1` publishes `fst.debug.backgroundProbe` (mode, slot, plays) for `UKBackgroundJourneyTests`.
 
+First-run artwork grids reuse the same tile and bounded decoded cache. `setSize(_:)`
+retains an already-painted cover while a fold/rotation re-decodes the exact new edge;
+it cancels the old task and never clears to a guide-only loading treatment. A suppressed
+tile `suspend()`s pending work and returns to its muted rimmed slot.
+
 Android: `ArtworkBackground` starts the catalogue watcher only while resumed, uncovered and outside Data Saver. `BackgroundController` follows `FestivalApi.publicationChanges` and clears the singleton Coil memory cache on a newer generation through `AppContainer`. Publication-keyed render state resets failed and outgoing layers even if every URL stayed the same. The shared service backoff paces catalogue retries; a still/focused cover gets a five-second retry deadline without enabling motion. Successful pools do not poll or reshuffle on resume. Coil preloads one cover ahead and cancels that request when playback pauses.
 
 Material 3 Compose guidance (`material-3`, `references/layout-and-responsive.md`): "Use `enableEdgeToEdge()` on your `Activity` ... when you draw behind the system bars." The native edge-to-edge host is retained. Accessibility guidance: normal text needs 4.5:1 contrast; art-only dimming and the existing content surfaces remain unchanged.

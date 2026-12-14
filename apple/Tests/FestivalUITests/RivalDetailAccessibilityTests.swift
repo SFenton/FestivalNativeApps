@@ -456,6 +456,7 @@ struct RivalDetailAccessibilityTests {
             contentRect: NSRect(x: -10_000, y: -10_000, width: size.width, height: size.height),
             styleMask: [.titled], backing: .buffered, defer: false
         )
+        window.isReleasedWhenClosed = false
         window.contentView = host
         host.layoutSubtreeIfNeeded()
         defer { window.orderOut(nil) }

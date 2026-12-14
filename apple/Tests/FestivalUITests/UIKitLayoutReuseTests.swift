@@ -2138,6 +2138,37 @@ struct UIKitLayoutReuseTests {
         #expect(row.debugWrappingNameLabel.lineBreakMode == .byWordWrapping)
     }
 
+    @Test("Guide ranking rows omit songs and chevron space in both arrangements")
+    func guideRankingRowsOmitSongsColumn() {
+        let row = UKRankingRowView(frame: CGRect(x: 0, y: 0, width: 360, height: 56))
+        var model = rankingModel(columns: rankingColumns(rating: "9,999"))
+        model.showsSongsColumn = false
+        row.apply(model)
+        row.layoutIfNeeded()
+
+        #expect(!row.debugSongsSlotIsMounted)
+        #expect(!row.debugLineViews.contains(row.debugChevron))
+        #expect(row.accessibilityLabel?.contains("10 of 20 songs") == false)
+        #expect(row.accessibilityValue == nil)
+
+        let child = UIViewController()
+        child.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 294, height: 320))
+        window.rootViewController = child
+        child.view.addSubview(row)
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        child.updateTraitsIfNeeded()
+        row.frame = CGRect(x: 0, y: 0, width: 294, height: 180)
+        row.apply(model)
+        row.layoutIfNeeded()
+
+        #expect(row.debugIsStacked)
+        #expect(!row.debugSongsSlotIsMounted)
+        #expect(row.accessibilityLabel?.contains("10 of 20 songs") == false)
+        #expect(row.debugWrappingNameLabel.numberOfLines == 0)
+    }
+
     @Test("The song header still owns overflowing marquees")
     func songHeaderKeepsMarquee() throws {
         let title = String(repeating: "A long synthetic song identity ", count: 5)
