@@ -100,7 +100,7 @@ extension UKRootViewController: UKShellCommands {
              #selector(ukWhatsNew), #selector(ukLicenses), #selector(ukChooseProfile):
             return !sheetOpen
         case #selector(ukGoBack):
-            return !sheetOpen && !searchActive && !(stacks[selected]?.path.isEmpty ?? true)
+            return !sheetOpen && !searchActive && !(stacks[selected]?.isAtRoot ?? true)
         case #selector(ukDeselectProfile), #selector(ukNotifications):
             return !sheetOpen && session.selectedPlayer != nil
         case #selector(ukShowNavigation):

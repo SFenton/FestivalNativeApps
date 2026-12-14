@@ -296,7 +296,7 @@ extension UKRootViewController {
 
     /// Enables the flyout swipe at a section root (iPad flyout and the Duo).
     func updateEdgeSwipe() {
-        let atRoot = searchActive || (stacks[selected]?.path.isEmpty ?? true)
+        let atRoot = searchActive || (stacks[selected]?.isAtRoot ?? true)
         edgeSwipe?.isEnabled = drawer == nil && atRoot
             && (presentation.navigation == .flyout || layout.pose != .standard)
     }

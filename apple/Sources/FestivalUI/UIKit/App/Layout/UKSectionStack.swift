@@ -78,6 +78,8 @@ protocol UKSectionStackHost: AnyObject {
     func refreshChrome(for stack: UKSectionStack)
     /// The stack's path changed through a system gesture, Back button or split reshape.
     func stackDidChangePath(_ stack: UKSectionStack)
+    /// Returns from a cross-tab direct detail root back to the section that opened it.
+    func stackReturn(_ stack: UKSectionStack, to origin: FestivalSection)
 }
 
 // MARK: - Section stack
@@ -96,6 +98,10 @@ protocol UKSectionStackHost: AnyObject {
 final class UKSectionStack: FentonCoverSplitViewController, UINavigationControllerDelegate {
     /// The section this stack belongs to.
     let section: FestivalSection
+    /// The section's canonical root screen, restored when the stack returns to `[]`.
+    private let canonicalRoot: UIViewController
+    /// The originating section when a cross-tab detail replaced this stack's root directly.
+    private(set) var returnSection: FestivalSection?
     /// The leading (or only) navigation controller.
     let leading: UINavigationController = FentonNavigationController()
     /// The trailing controller allocated on the first real split. It survives one
@@ -146,6 +152,7 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
     ///   - host: The shell.
     init(section: FestivalSection, root: UIViewController, host: any UKSectionStackHost) {
         self.section = section
+        canonicalRoot = root
         self.host = host
         super.init(leading: leading)
         configure(leading)
@@ -201,11 +208,16 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
     /// The routes on the stack, leading pane first.
     var path: [AppRoute] {
         let detail = geometry == nil ? [] : trailing?.viewControllers.compactMap(\.ukRoute) ?? []
-        return leading.viewControllers.dropFirst().compactMap(\.ukRoute) + detail
+        return leading.viewControllers.compactMap(\.ukRoute) + detail
     }
 
     /// The page on top of the stack, if any.
     var topRoute: AppRoute? { path.last }
+
+    /// Whether the stack is showing only its active root screen, with no Back action.
+    var isAtRoot: Bool {
+        leading.viewControllers.count <= 1 && !isDetailOpen && returnSection == nil
+    }
 
     /// Replaces the path, reshaping the panes.
     ///
@@ -213,7 +225,19 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
     ///   - newPath: The routes above the root.
     ///   - animated: Whether the change animates.
     func setPath(_ newPath: [AppRoute], animated: Bool) {
+        returnSection = nil
         reshape(path: newPath, animated: animated)
+    }
+
+    /// Replaces the stack's root directly with `route` (without mounting the canonical
+    /// root as an intermediary) and remembers `origin` so Back returns there.
+    ///
+    /// - Parameters:
+    ///   - route: The detail route to place at index 0.
+    ///   - origin: The section that opened `route`.
+    func replaceRoot(with route: AppRoute, returningTo origin: FestivalSection) {
+        returnSection = origin
+        reshape(path: [route], animated: false)
     }
 
     /// Pushes a route on the path (a detail route of a list page on top opens beside it).
@@ -239,8 +263,13 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
         }
     }
 
-    /// Pops the top page (closing the open item first in a split).
+    /// Pops the top page (closing the open item first in a split, or returning to the
+    /// originating tab from a cross-tab direct detail root).
     func pop() {
+        if leading.viewControllers.count <= 1 && !isDetailOpen {
+            if let origin = returnSection { host.stackReturn(self, to: origin) }
+            return
+        }
         var current = path
         guard !current.isEmpty else { return }
         current.removeLast()
@@ -259,6 +288,7 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
 
     /// Pops to the section root.
     func popToRoot(animated: Bool) {
+        returnSection = nil
         reshape(path: [], animated: animated)
     }
 
@@ -330,6 +360,7 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
     var chromeShowsDrawer: Bool {
         transitionRailOwner == .automatic && !isDetailOpen
             && cut?.cover != .overSplit && chromeWindowPage === root
+            && returnSection == nil
     }
 
     /// Both side-by-side panes can contribute items to the shared header.
@@ -373,7 +404,7 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
         applyingPath = true
         defer { applyingPath = false }
         let target = newPath ?? path
-        var pool = Array(leading.viewControllers.dropFirst())
+        var pool = leading.viewControllers.filter { $0.ukRoute != nil }
             + (trailingNavigation?.viewControllers.filter { $0.ukRoute != nil } ?? [])
         func screen(_ route: AppRoute) -> UIViewController {
             if let index = pool.firstIndex(where: { $0.ukRoute == route }) { return pool.remove(at: index) }
@@ -399,9 +430,11 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
         // Detach the pooled pages first: a controller has one parent.
         let leadingScreens = leadingRoutes.map(screen)
         let trailingScreens = trailingRoutes.map(screen)
-        let rootScreen = leading.viewControllers.first
         let oldTrailing = trailingNavigation
-        let targetLeading = [rootScreen].compactMap { $0 } + leadingScreens
+        let replacesRoot = returnSection != nil || (leadingRoutes.first.map {
+            FestivalTabPolicy.replacesHostRoot($0, on: section)
+        } ?? false)
+        let targetLeading = replacesRoot ? leadingScreens : [canonicalRoot] + leadingScreens
         if let oldTrailing, oldTrailing.viewControllers.contains(where: { targetLeading.contains($0) }) {
             for page in targetLeading where page.navigationItem.leftBarButtonItem?.accessibilityIdentifier == "fst.split.close" {
                 page.navigationItem.leftBarButtonItem = nil
@@ -410,10 +443,17 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
         }
         cut = split ? candidate : nil
         geometry = split ? windowShape : nil
-        let animateLeading = animated && content == .none && !hadTrailingPane
+        let sameRoot = leading.viewControllers.first === targetLeading.first
+        let animateLeading = animated && sameRoot && content == .none && !hadTrailingPane
             && targetLeading.count != leading.viewControllers.count
         if leading.viewControllers != targetLeading {
-            leading.setViewControllers(targetLeading, animated: animateLeading)
+            if animateLeading,
+               leading.viewControllers.count == targetLeading.count + 1,
+               Array(leading.viewControllers.dropLast()) == targetLeading {
+                leading.popViewController(animated: true)
+            } else {
+                leading.setViewControllers(targetLeading, animated: animateLeading)
+            }
         }
         var pane: UINavigationController?
         if split, content != .none {
@@ -789,7 +829,7 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
         guard !applyingPath else { return }
         if navigationController === leading, let cut {
             // The leading pane popped (Back or edge swipe): its open item closes with it.
-            let newList = Array(leading.viewControllers.dropFirst().compactMap(\.ukRoute))
+            let newList = leading.viewControllers.compactMap(\.ukRoute)
             if newList != cut.list { reshape(path: newList, animated: false); return }
         }
         if navigationController === trailing, let cut {
@@ -858,13 +898,45 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
         layoutPanes(geometry: nil, coversLeading: false, dividerColor: nil)
     }
 
-    /// Back on the leading pane's list page closes the open item first (issue #347).
+    /// Back on the leading pane's list page closes the open item first (issue #347), and
+    /// a cross-tab direct detail root exposes a Back button returning to its originating tab.
     private func installLeadingChrome(on controller: UIViewController, navigation: UINavigationController) {
         let item = controller.navigationItem
         let hasSplitBack = item.leftBarButtonItem?.accessibilityIdentifier == "fst.split.list-back"
+        let hasReturnBack = item.leftBarButtonItem?.accessibilityIdentifier == "fst.nav.return-back"
         let vertical = host.stackLayout.sectionChrome.isVerticalBar
+        if controller === navigation.viewControllers.first {
+            if returnSection != nil {
+                if cut?.selection != nil, showsSideBySidePages {
+                    if vertical {
+                        if hasReturnBack || hasSplitBack { item.leftBarButtonItem = nil }
+                    } else if !hasSplitBack {
+                        let back = UIBarButtonItem(
+                            image: UIImage(systemName: "chevron.backward"), style: .plain,
+                            target: self, action: #selector(listBackPressed)
+                        )
+                        back.accessibilityLabel = "Back"
+                        back.accessibilityIdentifier = "fst.split.list-back"
+                        item.leftBarButtonItem = back
+                        item.hidesBackButton = true
+                    }
+                } else {
+                    if hasSplitBack { item.hidesBackButton = false }
+                    if !hasReturnBack { installReturnBack(on: controller) }
+                }
+            } else {
+                if hasSplitBack {
+                    item.leftBarButtonItem = nil
+                    item.hidesBackButton = false
+                } else if hasReturnBack {
+                    item.leftBarButtonItem = nil
+                }
+            }
+            return
+        }
         if vertical, cut?.selection != nil, showsSideBySidePages,
-           controller === navigation.viewControllers.last, controller.ukRoute != nil {
+           controller === navigation.viewControllers.last,
+           controller !== navigation.viewControllers.first {
             if hasSplitBack { item.leftBarButtonItem = nil }
             item.hidesBackButton = true
             suppressedListBackPage = controller
@@ -875,7 +947,9 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
             item.hidesBackButton = false
             suppressedListBackPage = nil
         }
-        guard cut?.selection != nil, controller === navigation.viewControllers.last, controller.ukRoute != nil else {
+        guard cut?.selection != nil,
+              controller === navigation.viewControllers.last,
+              controller !== navigation.viewControllers.first else {
             if hasSplitBack {
                 item.leftBarButtonItem = nil
                 item.hidesBackButton = false
@@ -888,6 +962,24 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
         back.accessibilityIdentifier = "fst.split.list-back"
         controller.navigationItem.leftBarButtonItem = back
         controller.navigationItem.hidesBackButton = true
+    }
+
+    /// Installs the leading Back button on a cross-tab direct detail root.
+    private func installReturnBack(on controller: UIViewController) {
+        let image = UIImage(systemName: "chevron.backward")
+        let action = UIAction(title: "Back", image: image) { [weak self] _ in self?.returnBackPressed() }
+        let back = UIBarButtonItem(image: image, primaryAction: action)
+        back.menuRepresentation = action
+        back.accessibilityLabel = "Back"
+        back.accessibilityIdentifier = "fst.nav.return-back"
+        back.largeContentSizeImage = nil
+        controller.navigationItem.leftBarButtonItem = back
+        controller.navigationItem.leftItemsSupplementBackButton = false
+    }
+
+    @objc private func returnBackPressed() {
+        guard let origin = returnSection else { return }
+        host.stackReturn(self, to: origin)
     }
 
     @objc private func closePressed() { closeDetail() }
@@ -915,6 +1007,8 @@ final class UKSectionStackLifecycleHarness: UKSectionStackHost, UKChromeActions 
         case regularPushedList
         case foldedFullRankings
         case ordinaryPhone
+        case phoneCompeteHosted
+        case phoneSongsCrossTab
     }
 
     let chromeSession = FestivalSession(factory: { throw FestivalAPIError.invalidResource })
@@ -927,6 +1021,8 @@ final class UKSectionStackLifecycleHarness: UKSectionStackHost, UKChromeActions 
     private(set) var stack: UKSectionStack!
     private(set) var animatedPageGroups: [[String]] = []
     private(set) var pathNotifications = 0
+    private var returnedToOrigin: FestivalSection?
+    var returnedToOriginName: String? { returnedToOrigin?.rawValue }
 
     /// Creates a hosted section stack for one navigation lifecycle.
     ///
@@ -951,13 +1047,16 @@ final class UKSectionStackLifecycleHarness: UKSectionStackHost, UKChromeActions 
                 verticalBarIsLeading: false, hinge: .closed,
                 occlusions: [], divisions: [], hinges: [], usesSidebarShell: false
             ))
-        case .ordinaryPhone:
+        case .ordinaryPhone, .phoneCompeteHosted, .phoneSongsCrossTab:
             chromeLayout = .standardPhone
         }
-        stack = UKSectionStack(
-            section: scenario == .unfoldedRoot ? .leaderboards : .compete,
-            root: root, host: self
-        )
+        let section: FestivalSection = switch scenario {
+        case .unfoldedRoot: .leaderboards
+        case .phoneCompeteHosted: .compete
+        case .phoneSongsCrossTab: .songs
+        case .unfoldedPushedList, .regularPushedList, .foldedFullRankings, .ordinaryPhone: .rivals
+        }
+        stack = UKSectionStack(section: section, root: root, host: self)
     }
 
     var stackLayout: DeviceLayout { chromeLayout }
@@ -976,6 +1075,10 @@ final class UKSectionStackLifecycleHarness: UKSectionStackHost, UKChromeActions 
     func stackDidChangePath(_ stack: UKSectionStack) {
         pathNotifications += 1
         refreshChrome(for: stack)
+    }
+
+    func stackReturn(_ stack: UKSectionStack, to origin: FestivalSection) {
+        returnedToOrigin = origin
     }
 
     func refreshChrome(for stack: UKSectionStack) {
@@ -1067,9 +1170,56 @@ final class UKSectionStackLifecycleHarness: UKSectionStackHost, UKChromeActions 
     /// Recreates the folded push-to-detail path, then unfolds it while retaining the owner.
     func unfoldFoldedFullRankings() {
         stack.setPath([
-            .leaderboards,
-            .fullRankings(instrument: .lead, rankBy: "totalscore"),
+            .allRivals(scope: .song(instruments: ["Solo_Guitar"])),
+            .rivalDetail(rivalId: "echo", name: "Echo", scope: nil),
         ], animated: false)
+        chromeLayout = DeviceLayout.resolve(LayoutSignals(
+            uikitSize: CGSize(width: 951, height: 669),
+            widthClass: .regular, heightClass: .regular,
+            safeArea: UIEdgeInsets(top: 0, left: 0, bottom: 21, right: 71),
+            verticalBarIsLeading: false, hinge: .fullyOpen,
+            occlusions: [], divisions: [], hinges: [], usesSidebarShell: false
+        ))
+        stack.view.window?.frame = CGRect(x: 0, y: 0, width: 951, height: 669)
+        publishWindowSafeArea()
+        stack.layoutDidChange()
+        stack.view.setNeedsLayout()
+        stack.view.layoutIfNeeded()
+    }
+
+    /// Replaces the Compete stack's root directly with Leaderboards or Rivals, as the side panel does.
+    func openHostedLeaderboards() {
+        stack.setPath([.leaderboards], animated: false)
+    }
+
+    /// Replaces the Compete stack's root directly with Rivals, as the side panel does.
+    func openHostedRivals() {
+        stack.setPath([.rivals], animated: false)
+    }
+
+    /// Replaces the Songs stack's root directly with Song Detail returning to Suggestions.
+    func openCrossTabSongDetail() throws {
+        let song = try JSONDecoder().decode(Song.self, from: Data("""
+        {"songId":"fixture-pulse","title":"Fixture Pulse","artist":"Fixture Artist"}
+        """.utf8))
+        stack.replaceRoot(with: .songDetail(song), returningTo: .suggestions)
+    }
+
+    /// Pushes a Song Leaderboard on top of Song Detail.
+    func pushSongLeaderboard() throws {
+        let song = try JSONDecoder().decode(Song.self, from: Data("""
+        {"songId":"fixture-pulse","title":"Fixture Pulse","artist":"Fixture Artist"}
+        """.utf8))
+        stack.push(.songLeaderboard(song, .lead, 1))
+    }
+
+    /// Restores the section's canonical root, as re-tapping the Compete tab does.
+    func popToRoot() {
+        stack.popToRoot(animated: true)
+    }
+
+    /// Unfolds the hosted stack to an inner-display split without changing its path.
+    func unfoldToSplit() {
         chromeLayout = DeviceLayout.resolve(LayoutSignals(
             uikitSize: CGSize(width: 951, height: 669),
             widthClass: .regular, heightClass: .regular,
@@ -1134,12 +1284,12 @@ final class UKSectionStackLifecycleHarness: UKSectionStackHost, UKChromeActions 
 
     var trailingPaneWidth: CGFloat? { stack.geometry?.trailingWidth }
 
-    /// Pushes the ordinary Rivals list page without opening a split item.
+    /// Pushes the ordinary All Rivals list page without opening a split item.
     func pushList() {
-        stack.push(.rivals)
+        stack.push(.allRivals(scope: .song(instruments: ["Solo_Guitar"])))
     }
 
-    /// Opens Rival Detail beside the pushed Rivals list.
+    /// Opens Rival Detail beside the pushed All Rivals list.
     func openListDetail() {
         stack.push(.rivalDetail(rivalId: "echo", name: "Echo", scope: nil))
     }
@@ -1158,6 +1308,11 @@ final class UKSectionStackLifecycleHarness: UKSectionStackHost, UKChromeActions 
     var railOwnerIsRoot: Bool { stack.chromeOwner === root }
     var railOwnerIsDetail: Bool { stack.chromeOwner === stack.trailing?.topViewController }
     var leadingPageDiffersFromRoot: Bool { stack.leading.topViewController !== root }
+    var leadingCount: Int { stack.leading.viewControllers.count }
+    var canonicalRootViewLoaded: Bool { root.isViewLoaded }
+    var isAtRoot: Bool { stack.isAtRoot }
+    var showsDrawer: Bool { stack.chromeShowsDrawer }
+    var topRouteName: String? { stack.topRoute?.ukPlaceholderTitle }
     var leadingTransitionIsActive: Bool { stack.leading.transitionCoordinator != nil }
     var detailDiffersFromList: Bool { stack.trailing?.topViewController !== stack.leading.topViewController }
     var outgoingPaneHasValidSize: Bool {
