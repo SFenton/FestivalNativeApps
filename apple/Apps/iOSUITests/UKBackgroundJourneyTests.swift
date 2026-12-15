@@ -50,6 +50,29 @@ final class UKBackgroundJourneyTests: XCTestCase {
         })
     }
 
+    /// Arm or clear one test-only Sync fault on the loopback listener.
+    @MainActor
+    private func configureSyncFault(
+        mode: String, target: String = "manifest", itemIndex: Int = 0,
+        failCount: Int = 1, retryAfter: Int = 1, delayMs: Int = 0
+    ) async throws {
+        var components = URLComponents(
+            url: URL(string: "http://127.0.0.1:8765/__fixture__/sync-fault")!,
+            resolvingAgainstBaseURL: false
+        )!
+        components.queryItems = [
+            .init(name: "mode", value: mode),
+            .init(name: "target", value: target),
+            .init(name: "failCount", value: String(failCount)),
+            .init(name: "retryAfter", value: String(retryAfter)),
+            .init(name: "delayMs", value: String(delayMs)),
+            .init(name: "itemIndex", value: String(itemIndex)),
+        ]
+        var request = URLRequest(url: try XCTUnwrap(components.url))
+        request.httpMethod = "POST"
+        _ = try await URLSession.shared.data(for: request)
+    }
+
     /// Waits until two reads half a second apart agree, so launch-time restarts (network path,
     /// catalogue arrival) are over before the test compares anything.
     @MainActor
@@ -81,6 +104,256 @@ final class UKBackgroundJourneyTests: XCTestCase {
         }
         XCTAssertTrue(covering.isEmpty, "the artwork backdrop must not be an accessibility element")
         XCTAssertEqual(state(probe)["mode"], "carousel")
+    }
+
+    /// Album Art on Cellular defaults ON: visible cellular art caches, while the bulk mirror stays idle.
+    @MainActor
+    func testCellularCachesImageArtButDoesNotStartSync() async throws {
+        let fixture = URL(string: "http://127.0.0.1:8765")!
+        var reset = URLRequest(
+            url: fixture.appendingPathComponent("__fixture__/requests/reset")
+        )
+        reset.httpMethod = "POST"
+        _ = try await URLSession.shared.data(for: reset)
+
+        let app = launch(["FST_DEBUG_NETWORK_PATH": "cellular"])
+        let probe = try self.probe(in: app)
+        _ = settled(probe)
+        try await Task.sleep(for: .seconds(1))
+        let (syncData, _) = try await URLSession.shared.data(
+            from: fixture.appendingPathComponent("__fixture__/requests")
+                .appending(queryItems: [URLQueryItem(name: "prefix", value: "/api/sync")])
+        )
+        let (artData, _) = try await URLSession.shared.data(
+            from: fixture.appendingPathComponent("__fixture__/requests")
+                .appending(queryItems: [
+                    URLQueryItem(name: "prefix", value: "/__fixture__/art")
+                ])
+        )
+        let sync = try XCTUnwrap(
+            try JSONSerialization.jsonObject(with: syncData)
+                as? [String: Any]
+        )
+        let art = try XCTUnwrap(
+            try JSONSerialization.jsonObject(with: artData)
+                as? [String: Any]
+        )
+        XCTAssertEqual(sync["count"] as? Int, 0)
+        XCTAssertGreaterThan(art["count"] as? Int ?? 0, 0)
+        XCTAssertNotEqual(state(probe)["raw"], "none")
+    }
+
+    /// Turning Album Art on Cellular off blocks both direct art and the full Sync mirror on cellular.
+    @MainActor
+    func testImageArtOffBlocksCellularArtworkAndSyncRequests() async throws {
+        let fixture = URL(string: "http://127.0.0.1:8765")!
+        var reset = URLRequest(
+            url: fixture.appendingPathComponent("__fixture__/requests/reset")
+        )
+        reset.httpMethod = "POST"
+        _ = try await URLSession.shared.data(for: reset)
+
+        let app = FestivalApp.makeApp([
+            "FST_API_BASE_URL": "http://127.0.0.1:8765",
+            "FST_UI_TEST_CLEAR_PROFILE": "1",
+            "FST_DEBUG_BACKGROUND_PROBE": "1",
+            "FST_DEBUG_NETWORK_PATH": "cellular",
+        ])
+        app.launchArguments += ["-fst.settings.imageArtOnCellular", "NO"]
+        app.launch()
+        let probe = try self.probe(in: app)
+        _ = settled(probe)
+        try await Task.sleep(for: .seconds(1))
+        let (syncData, _) = try await URLSession.shared.data(
+            from: fixture.appendingPathComponent("__fixture__/requests")
+                .appending(queryItems: [URLQueryItem(name: "prefix", value: "/api/sync")])
+        )
+        let (artData, _) = try await URLSession.shared.data(
+            from: fixture.appendingPathComponent("__fixture__/requests")
+                .appending(queryItems: [
+                    URLQueryItem(name: "prefix", value: "/__fixture__/art")
+                ])
+        )
+        let sync = try XCTUnwrap(
+            try JSONSerialization.jsonObject(with: syncData) as? [String: Any]
+        )
+        let art = try XCTUnwrap(
+            try JSONSerialization.jsonObject(with: artData) as? [String: Any]
+        )
+        XCTAssertEqual(sync["count"] as? Int, 0)
+        XCTAssertEqual(art["count"] as? Int, 0)
+        XCTAssertEqual(state(probe)["raw"], "none")
+        XCTAssertEqual(state(probe)["tilePlaceholder"], "music.note")
+    }
+
+    /// A captive portal pauses Sync without quarantine and recovers after the network opens.
+    @MainActor
+    func testCaptivePortalSyncFailureRecovers() async throws {
+        try await configureSyncFault(mode: "captive-portal", failCount: 0)
+        let app = launch([
+            "FST_DEBUG_NETWORK_PATH": "wifi",
+            "FST_DEBUG_TAB": "settings",
+        ])
+        do {
+            _ = try probe(in: app)
+            let progress = app.descendants(matching: .any)[
+                "fst.settings.sync.progress"
+            ]
+            ShellUITestSupport.openSettingsTopic(
+                "syncSettings", showing: progress, in: app
+            )
+            XCTAssertTrue(progress.waitForExistence(timeout: 15))
+            XCTAssertTrue(FeedbackJourney.waitUntil(timeout: FestivalApp.budget(10)) {
+                (progress.value as? String)?.contains("may need you to sign in") == true
+            }, "Expected captive portal sign-in copy, got: \(String(describing: progress.value))")
+            try await configureSyncFault(mode: "none")
+            let recovered = XCTNSPredicateExpectation(
+                predicate: NSPredicate(format: "exists == false"), object: progress
+            )
+            XCTAssertEqual(
+                XCTWaiter.wait(for: [recovered], timeout: FestivalApp.budget(25)),
+                .completed
+            )
+            app.terminate()
+        } catch {
+            try? await configureSyncFault(mode: "none")
+            app.terminate()
+            throw error
+        }
+    }
+
+    /// A busy mirror preserves Retry-After and resolves to healthy downloaded art.
+    @MainActor
+    func testServiceBusySyncFailureHonorsRetryAfterAndRecovers() async throws {
+        try await configureSyncFault(
+            mode: "service-unavailable", failCount: 0, retryAfter: 3
+        )
+        let app = launch([
+            "FST_DEBUG_NETWORK_PATH": "wifi",
+            "FST_DEBUG_TAB": "settings",
+        ])
+        do {
+            _ = try probe(in: app)
+            let progress = app.descendants(matching: .any)[
+                "fst.settings.sync.progress"
+            ]
+            ShellUITestSupport.openSettingsTopic(
+                "syncSettings", showing: progress, in: app
+            )
+            XCTAssertTrue(progress.waitForExistence(timeout: 15))
+            XCTAssertTrue(FeedbackJourney.waitUntil(timeout: FestivalApp.budget(10)) {
+                (progress.value as? String)?.contains("Festival Score Tracker is busy") == true
+            }, "Expected service busy copy, got: \(String(describing: progress.value))")
+            try await configureSyncFault(mode: "none")
+            let recovered = XCTNSPredicateExpectation(
+                predicate: NSPredicate(format: "exists == false"), object: progress
+            )
+            XCTAssertEqual(
+                XCTWaiter.wait(for: [recovered], timeout: FestivalApp.budget(25)),
+                .completed
+            )
+            app.terminate()
+        } catch {
+            try? await configureSyncFault(mode: "none")
+            app.terminate()
+            throw error
+        }
+    }
+
+    /// A request that crosses the debug wall clock pauses as timed out, then retries.
+    @MainActor
+    func testTimeoutSyncFailureRecovers() async throws {
+        try await configureSyncFault(
+            mode: "timeout", failCount: 0, delayMs: 500
+        )
+        let app = launch([
+            "FST_DEBUG_NETWORK_PATH": "wifi",
+            "FST_DEBUG_TAB": "settings",
+            "FST_DEBUG_SYNC_TIMEOUT_MS": "150",
+        ])
+        do {
+            _ = try probe(in: app)
+            let progress = app.descendants(matching: .any)[
+                "fst.settings.sync.progress"
+            ]
+            ShellUITestSupport.openSettingsTopic(
+                "syncSettings", showing: progress, in: app
+            )
+            XCTAssertTrue(progress.waitForExistence(timeout: 15))
+            XCTAssertTrue(FeedbackJourney.waitUntil(timeout: FestivalApp.budget(10)) {
+                (progress.value as? String)?.contains("Sync timed out") == true
+            }, "Expected timeout copy, got: \(String(describing: progress.value))")
+            try await configureSyncFault(mode: "none")
+            let recovered = XCTNSPredicateExpectation(
+                predicate: NSPredicate(format: "exists == false"), object: progress
+            )
+            XCTAssertEqual(
+                XCTWaiter.wait(for: [recovered], timeout: FestivalApp.budget(25)),
+                .completed
+            )
+            app.terminate()
+        } catch {
+            try? await configureSyncFault(mode: "none")
+            app.terminate()
+            throw error
+        }
+    }
+
+    /// One corrupt mirror object quarantines while healthy Sync art completes.
+    @MainActor
+    func testCorruptSyncItemFinishesAsIncomplete() async throws {
+        try await configureSyncFault(
+            mode: "corrupt-sha", target: "artwork", itemIndex: 0, failCount: 0
+        )
+        let app = launch([
+            "FST_DEBUG_NETWORK_PATH": "wifi",
+            "FST_DEBUG_TAB": "settings",
+        ])
+        do {
+            _ = try probe(in: app)
+            let toggle = app.switches["fst.settings.sync"]
+            ShellUITestSupport.openSettingsTopic(
+                "syncSettings", showing: toggle, in: app
+            )
+            SongsUITestSupport.reveal(toggle, in: app, scrollingUp: true)
+            // OFF preserves bytes; explicit Clear is the fresh-sync boundary.
+            toggle.tap()
+            XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 5) {
+                (toggle.value as? String) == "0"
+            })
+            XCTAssertFalse(app.alerts["Clear Album Art?"].exists)
+            let clearAll = app.buttons["fst.settings.sync.clear-all"].firstMatch
+            SongsUITestSupport.reveal(clearAll, in: app, scrollingUp: false)
+            XCTAssertTrue(clearAll.isEnabled, "OFF preserves bytes, so Clear remains enabled")
+            clearAll.tap()
+            let confirm = app.buttons["fst.settings.sync.clear.confirm"].firstMatch
+            XCTAssertTrue(app.alerts["Clear Album Art?"].waitForExistence(timeout: 5))
+            XCTAssertTrue(app.buttons["fst.settings.sync.clear.cancel"].exists)
+            confirm.tap()
+            let storage = app.descendants(matching: .any)[
+                "fst.settings.sync-storage"
+            ]
+            XCTAssertTrue(
+                FeedbackJourney.waitUntil(timeout: 5) {
+                    (storage.value as? String) == "0 KB"
+                }
+            )
+            XCTAssertFalse(clearAll.isEnabled, "Clear with Sync OFF remains empty")
+            SongsUITestSupport.setSwitch(toggle, to: "1")
+            let progress = app.descendants(matching: .any)[
+                "fst.settings.sync.progress"
+            ]
+            XCTAssertTrue(progress.waitForExistence(timeout: 15))
+            XCTAssertTrue(FeedbackJourney.waitUntil(timeout: FestivalApp.budget(15)) {
+                (progress.value as? String)?.contains("1 cover couldn’t be downloaded") == true
+            }, "Expected incomplete cover copy, got: \(String(describing: progress.value))")
+            try await configureSyncFault(mode: "none")
+            app.terminate()
+        } catch {
+            try? await configureSyncFault(mode: "none")
+            app.terminate()
+            throw error
+        }
     }
 
     /// Switching tabs and back neither rebuilds the backdrop nor restarts the carousel.
@@ -404,7 +677,10 @@ final class UKBackgroundJourneyTests: XCTestCase {
         XCTAssertEqual(resumed["activated"], deactivated, "The cover must not advance during the inactive dwell: \(resumed)")
         XCTAssertEqual(resumed["activatedMoving"], "0", "Animation is paused when the scene becomes active again: \(resumed)")
         XCTAssertEqual(resumed["views"], foreground["views"], "Do not replace the backdrop on activation")
-        XCTAssertEqual(resumed["plays"].flatMap(Int.init), plays + 2, "Evaluate one pause and one resume")
+        XCTAssertEqual(
+            resumed["plays"].flatMap(Int.init), plays + 1,
+            "Deactivation cancels in place; only active foreground playback restarts"
+        )
         XCTAssertTrue(FeedbackJourney.waitUntil(timeout: FestivalApp.budget(10)) {
             let current = self.state(probe)
             return current["moving"] == "1" && current["raw"] != resumed["raw"]
@@ -422,9 +698,14 @@ final class UKBackgroundJourneyTests: XCTestCase {
         var playsAtSong = ""
         while Date() < deadline, !sawSong {
             let current = state(probe)
-            if current["mode"] == "song" {
+            if current["mode"] == "song" && current["coverReady"] == "1" {
                 sawSong = true
                 playsAtSong = current["plays"] ?? ""
+                XCTAssertEqual(current["coverReady"], "1", "Song mode must only expose ready cover pixels")
+                XCTAssertTrue(
+                    ["memory", "disk", "network"].contains(current["coverSource"]),
+                    "The debug probe must report the cover byte source: \(current)"
+                )
             } else {
                 Thread.sleep(forTimeInterval: 0.5)
             }
@@ -442,6 +723,32 @@ final class UKBackgroundJourneyTests: XCTestCase {
         // the pause and resume only; it must not run away.
         let finalPlays = Int(state(probe)["plays"] ?? "") ?? 0
         XCTAssertLessThanOrEqual(finalPlays - (Int(playsAtSong) ?? 0), 3)
+    }
+
+    /// A song opened at launch paints its artwork in the shared backdrop.
+    @MainActor
+    func testSongLaunchPaintsBackdrop() throws {
+        let app = launch([
+            "FST_DEBUG_TAB": "songs",
+            "FST_DEBUG_SONG": "fixture-pulse",
+            "FST_DEBUG_FIRST_RUN": "off",
+            "FST_DEBUG_WHATS_NEW": "off",
+            "FST_DEBUG_STILL_BACKGROUND": "0",
+            "FST_UI_TEST_RESET_VISUALS": "1",
+        ])
+        let probe = try probe(in: app)
+        var current: [String: String] = [:]
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: FestivalApp.budget(20)) {
+            current = self.state(probe)
+            return current["mode"] == "song" && current["coverReady"] == "1"
+        }, "Song backdrop did not become ready: \(current)")
+        Thread.sleep(forTimeInterval: 2)
+        let window = app.windows.firstMatch
+        let image = try XCTUnwrap(XCUIScreen.main.screenshot().image.cgImage)
+        let pixels = try XCTUnwrap(ButtonFillPixels(image: image, pointWidth: window.frame.width))
+        let region = CGRect(x: 2, y: 170, width: 8, height: 100)
+        let blue = try XCTUnwrap(pixels.meanChannel(in: region, channel: 2))
+        XCTAssertGreaterThan(blue, 1, "Song backdrop is black despite ready cover: \(current)")
     }
 }
 

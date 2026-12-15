@@ -16,6 +16,15 @@
 - Never open a real Shop purchase link in automation; validate the official host instead. Never bundle third-party album art.
 - Never copy production payloads, titles or account IDs into fixtures or committed docs.
 
+## Artwork sync and network policy
+
+- Apple first resolves artwork through the keyless `/api/sync` mirror, falling back to the canonical `albumArt` URL only in explicit `legacyDirect` mode. Both paths use no selected-profile headers and never carry `X-API-Key`.
+- Every artwork, manifest and object request enforces `ArtworkNetworkGate`: **Album Art on Cellular** (ON) independently gates visible on-demand/backdrop art, while **Sync on Cellular** (OFF) gates the bulk mirror. Low Data blocks backdrop/bulk traffic but permits visible on-demand Wi-Fi song/row art. Bulk requires a foreground-active scene, known unconstrained path, Low Power off, Sync ON and at most four workers. OS request flags match the scope.
+- Manifest/object object URLs are client-built from a validated 64-lowercase-hex SHA-256, never copied from server `url`. Immutable object responses are SHA-verified before disk commit. A 404 drops the mapping, requests a re-sync and self-heals once through the direct legacy URL.
+- Honour 429/503 `Retry-After` (delta-seconds or HTTP-date, capped at five minutes). Captive HTML, unreachable transport, timeout, service-busy and terminal corrupt-item failures remain distinct. Corrupt SHAs quarantine after bounded retries; healthy objects continue; a completed pass pauses as incomplete instead of sticking in `.syncing`. Never decode or insert bulk-only bytes into the memory LRU.
+- The user-controlled store is uncapped under `Caches/<bundleId>/Sync/Artwork/v2`, excludes backup, and is purged when `Sync` turns OFF by atomically renaming the complete `Sync/` root. `legacyDirect` alone retains 14-day orphan grace. Artwork remains decorative; never retain or project third-party art into distributed app assets.
+- Production requires the Cloudflare Cache Rule: `/api/sync/artwork/` → **Eligible for cache**, respecting origin immutable cache headers. Verify an origin deployment with `curl -I` and `cf-cache-status: HIT`.
+
 ## Endpoint allowlist
 
 | Endpoint (keyless GET) | Status | Notes |
@@ -25,6 +34,8 @@
 | `/api/leaderboard/{song}/all?top=10` | allowed | Re-probed 2026-09-27: 200 keyless |
 | `/api/paths/{song}/{instrument}/{difficulty}` and `/data` | allowed (200) | PNG and schema-2 JSON |
 | `/api/shop` | allowed (200) | Validate outbound URLs are `https://www.fortnite.com/item-shop/jam-tracks/…` |
+| `/api/sync?appVersion=[&cursor=]` | allowed (keyless operational read) | Version-routed sync manifest; `304`, partial/unavailable and 404 fallback are explicit. Never send selected-profile headers |
+| `/api/sync/artwork/{sha256}` | allowed (validated 64-hex only) | Immutable SHA-addressed image; verify body digest before commit. Extensionless production paths require the Cloudflare cache rule above |
 | `/api/rankings/*` | allowed (200, re-probed 2026-09-27) | Earlier Cloudflare 1010 denial no longer applies |
 | `/api/rankings/{instrument}/{accountId}/history?days=` | allowed (pure read; probed live 2026-09-28: 200) | `FSTService/Api/RankingsEndpoints.cs:392-413` → `InstrumentDatabase.GetRankHistory` (`FSTService/Persistence/InstrumentDatabase.cs:3143-3224`): one `SELECT` over `rank_history` ⋈ snapshot stats. `GetOrCreateInstrumentDb` only memoizes an in-process handle. No 404 for an unranked account (empty `history`). Player-profile rank-history chart |
 | `/api/account/search?q=&limit=10` | allowed | Re-probed 2026-09-27: 200 keyless. Publication-bound (`FSTService/Api/ApiPublicationClassification.cs:78-84`). An empty envelope is also returned after a logged DB timeout (`FSTService/Persistence/MetaDatabase.cs:3495-3517,3523-3537`) — never proof of no match |

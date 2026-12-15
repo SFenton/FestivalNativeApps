@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Testing
 @testable import FestivalCore
@@ -221,6 +222,223 @@ private func allowedArtworkPolicy(
 }
 
 @MainActor
+@Test func localOnlyThumbnailLoadNeverPoisonedNetworkCoalescing() async throws {
+    let png = try #require(Data(base64Encoded:
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Z2SAAAAAASUVORK5CYII="
+    ))
+    let transport = DelayedArtworkTransport(data: png, delay: .milliseconds(40))
+    let client = try FestivalAPI(transport: transport)
+    let session = FestivalSession(
+        factory: { client }, artwork: ArtworkCache(transport: transport)
+    )
+    let raw = "https://cdn2.unrealengine.com/coalescing.png"
+    let local = Task {
+        try await session.preparedArtwork(
+            raw: raw, maxPixels: 32, allowNetwork: false
+        )
+    }
+    let network = Task {
+        try await session.preparedArtwork(
+            raw: raw, maxPixels: 32, allowNetwork: true
+        )
+    }
+    await #expect(throws: FestivalAPIError.artworkNotCached) {
+        try await local.value
+    }
+    _ = try await network.value
+    #expect((await transport.snapshot()).requests == 1)
+}
+
+private actor ReplacingSyncArtworkTransport: HTTPTransport {
+    let responses: [String: Data]
+
+    init(responses: [String: Data]) {
+        self.responses = responses
+    }
+
+    func send(_ request: URLRequest) async throws -> HTTPResult {
+        guard let sha = request.url?.lastPathComponent,
+              let data = responses[sha] else {
+            throw FestivalAPIError.invalidResource
+        }
+        return HTTPResult(
+            status: 200, data: data,
+            headers: ["Content-Type": "image/png", "ETag": "\"\(sha)\""]
+        )
+    }
+}
+
+@MainActor
+@Test func sameRawSyncReplacementEvictsDecodedThumbnailAndOverlay() async throws {
+    let oldData = try #require(Data(base64Encoded:
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Z2SAAAAAASUVORK5CYII="
+    ))
+    let newData = oldData + Data([0])
+    let oldSHA = ArtworkSyncTestDigest.sha256(oldData)
+    let newSHA = ArtworkSyncTestDigest.sha256(newData)
+    let transport = ReplacingSyncArtworkTransport(
+        responses: [oldSHA: oldData, newSHA: newData]
+    )
+    let client = try FestivalAPI(transport: transport)
+    let state = SyncStateStore(
+        rootDirectory: FileManager.default.temporaryDirectory
+            .appendingPathComponent("fst-session-sync-\(UUID().uuidString)")
+    )
+    let session = FestivalSession(
+        factory: { client },
+        artwork: ArtworkCache(transport: transport),
+        syncStateStore: state
+    )
+    let raw = "same-raw.png"
+    let old = SyncArtworkItem(
+        songId: "song-1", raw: raw, sha256: oldSHA,
+        bytes: Int64(oldData.count), contentType: "image/png"
+    )
+    await session.applySyncDomain(
+        SyncArtworkDomain(
+            status: .ready, totalCount: 1, readyCount: 1, reset: true,
+            items: [old], removed: []
+        ),
+        cursor: "s1.old", etag: nil
+    )
+    let decoded = try await session.preparedArtwork(raw: raw, maxPixels: 32)
+    session.backgroundCoordinator.showOverlay(
+        SongOverlay(raw: raw, image: decoded.image, start: .now)
+    )
+    let replacement = SyncArtworkItem(
+        songId: "song-1", raw: raw, sha256: newSHA,
+        bytes: Int64(newData.count), contentType: "image/png"
+    )
+    await session.applySyncDomain(
+        SyncArtworkDomain(
+            status: .ready, totalCount: 1, readyCount: 1, reset: false,
+            items: [replacement], removed: []
+        ),
+        cursor: "s1.new", etag: nil
+    )
+    #expect(session.cachedArtwork(raw: raw, maxPixels: 32) == nil)
+    #expect(session.backgroundCoordinator.overlay == nil)
+}
+
+private enum ArtworkSyncTestDigest {
+    static func sha256(_ data: Data) -> String {
+        CryptoKit.SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+}
+
+private actor SyncFallbackTransport: HTTPTransport {
+    private let data: Data
+    private(set) var paths: [String] = []
+
+    init(data: Data) {
+        self.data = data
+    }
+
+    func send(_ request: URLRequest) async throws -> HTTPResult {
+        guard let path = request.url?.path,
+              path == "/direct.png" || path.hasPrefix("/api/sync/artwork/") else {
+            throw FestivalAPIError.invalidResource
+        }
+        paths.append(path)
+        return HTTPResult(
+            status: 200,
+            data: data,
+            headers: ["Content-Type": "image/png"]
+        )
+    }
+
+    func requestedPaths() -> [String] { paths }
+}
+
+@MainActor
+@Test func syncOffThumbnailUsesOnlyAnAvailableMirrorSHA() async throws {
+    let data = try #require(Data(base64Encoded:
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Z2SAAAAAASUVORK5CYII="
+    ))
+    let sha = ArtworkSyncTestDigest.sha256(data)
+    let item = SyncArtworkItem(
+        songId: "song", raw: "direct.png", sha256: sha,
+        bytes: Int64(data.count), contentType: "image/png"
+    )
+    let transport = SyncFallbackTransport(data: data)
+    let client = try FestivalAPI(transport: transport)
+    let state = SyncStateStore(
+        rootDirectory: FileManager.default.temporaryDirectory
+            .appendingPathComponent("fst-session-off-fallback-\(UUID().uuidString)")
+    )
+    let session = FestivalSession(
+        factory: { client },
+        artwork: ArtworkCache(transport: transport),
+        syncStateStore: state
+    )
+    await session.applySyncDomain(
+        .init(
+            status: .ready, totalCount: 1, readyCount: 1,
+            reset: true, items: [item], removed: []
+        ),
+        cursor: "s1.off",
+        etag: nil
+    )
+    await session.setArtworkSyncWritesEnabled(false)
+    _ = try await session.preparedArtwork(
+        raw: "direct.png", maxPixels: 32
+    )
+    #expect(await transport.requestedPaths().last == "/direct.png")
+}
+
+@MainActor
+@Test func explicitClearPreservesMountedArtworkButClearsSessionAndStores() async throws {
+    let data = try #require(Data(base64Encoded:
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Z2SAAAAAASUVORK5CYII="
+    ))
+    let sha = ArtworkSyncTestDigest.sha256(data)
+    let root = FileManager.default.temporaryDirectory
+        .appendingPathComponent("fst-session-clear-\(UUID().uuidString)")
+        .appendingPathComponent("Artwork/v2")
+    defer {
+        try? FileManager.default.removeItem(
+            at: root.deletingLastPathComponent().deletingLastPathComponent()
+        )
+    }
+    let disk = ArtworkDiskStore(rootDirectory: root)
+    let transport = SyncFallbackTransport(data: data)
+    let artwork = ArtworkCache(transport: transport, diskStore: disk)
+    let state = SyncStateStore(rootDirectory: disk.syncRootDirectory)
+    let item = SyncArtworkItem(
+        songId: "clear", raw: "clear.png", sha256: sha,
+        bytes: Int64(data.count), contentType: "image/png"
+    )
+    try await artwork.storeSyncObject(data, item: item, contentType: "image/png")
+    let session = FestivalSession(
+        factory: { try FestivalAPI(transport: transport) },
+        artwork: artwork,
+        syncStateStore: state
+    )
+    await session.applySyncDomain(
+        .init(
+            status: .ready, totalCount: 1, readyCount: 1,
+            reset: true, items: [item], removed: []
+        ),
+        cursor: "s1.clear",
+        etag: nil
+    )
+    let prepared = try await session.preparedArtwork(
+        raw: item.raw, maxPixels: 32, allowNetwork: false
+    )
+    session.backgroundCoordinator.showOverlay(
+        SongOverlay(raw: item.raw, image: prepared.image, start: .now)
+    )
+
+    await session.clearAllSyncedArtwork()
+
+    #expect(session.cachedArtwork(raw: item.raw, maxPixels: 32) == nil)
+    #expect(session.backgroundCoordinator.overlay != nil)
+    #expect(await state.snapshot() == SyncState())
+    #expect(await artwork.storageUsage().bytes == 0)
+    #expect(session.syncStorage.bytes == 0)
+}
+
+@MainActor
 private func waitForArtwork(_ condition: @MainActor () async -> Bool) async {
     for _ in 0..<200 {
         if await condition() { return }
@@ -243,7 +461,7 @@ private func waitForArtwork(_ condition: @MainActor () async -> Bool) async {
     _ = try await session.refreshPublication()
     #expect(session.publicationId == 8)
     #expect(session.publicationRevision == 1)
-    #expect(session.artworkPaths.isEmpty)
+    #expect(session.artworkPaths == ["/__fixture__/art/pulse.png"])
     let current = try await session.catalog()
     #expect(current.catalog.songs.first?.title == "Generation 8")
     #expect(session.artworkPaths == ["/__fixture__/art/pulse.png"])
@@ -282,9 +500,9 @@ func sessionTracksHeaderlessPublicationWithoutInventingProvenance(advances: Bool
     #expect(await transport.pinnedCatalogues() == [7, expected])
 }
 
-/// Decoded and raw art are process-scoped and reset on a verified rollover.
+/// Unchanged canonical artwork survives a verified publication rollover.
 @MainActor
-@Test func sessionReusesDecodedArtAndClearsItOnPublicationChange() async throws {
+@Test func sessionReusesDecodedArtAcrossPublicationChange() async throws {
     let png = try #require(Bundle.module.url(forResource: "pulse", withExtension: "png"))
     let transport = ArtworkFixtureTransport(data: try Data(contentsOf: png))
     let client = try FestivalAPI(
@@ -314,13 +532,13 @@ func sessionTracksHeaderlessPublicationWithoutInventingProvenance(advances: Bool
     #expect(await transport.requestCount() == 1)
 
     _ = try await session.refreshPublication()
-    #expect(session.artworkPaths.isEmpty)
-    #expect(session.cachedArtwork(raw: "/__fixture__/art/pulse.png", maxPixels: 56) == nil)
+    #expect(session.artworkPaths == ["/__fixture__/art/pulse.png"])
+    #expect(session.cachedArtwork(raw: "/__fixture__/art/pulse.png", maxPixels: 56)?.width == 56)
     let current = try await session.preparedArtwork(
         raw: "/__fixture__/art/pulse.png", maxPixels: 56
     )
-    #expect(!current.fromMemory)
-    #expect(await transport.requestCount() == 2)
+    #expect(current.fromMemory)
+    #expect(await transport.requestCount() == 1)
     await #expect(throws: FestivalAPIError.invalidArtwork) {
         try await session.preparedArtwork(
             raw: "/__fixture__/art/pulse.png", maxPixels: 2049
@@ -536,7 +754,7 @@ func sessionTracksHeaderlessPublicationWithoutInventingProvenance(advances: Bool
 
 /// A publication rollover cancels prefetch work and clears the matching decoded key.
 @MainActor
-@Test func sessionArtworkPrefetchClearsOnPublicationChange() async throws {
+@Test func sessionArtworkPrefetchCancelsOnlyRemovedArtworkOnCatalogReconciliation() async throws {
     let png = try #require(Bundle.module.url(forResource: "pulse", withExtension: "png"))
     let transport = DelayedArtworkTransport(
         data: try Data(contentsOf: png), delay: .seconds(2)
@@ -548,13 +766,14 @@ func sessionTracksHeaderlessPublicationWithoutInventingProvenance(advances: Bool
     let session = FestivalSession(
         factory: { client }, artwork: ArtworkCache(transport: transport)
     )
-    try await session.observe(publicationId: 7)
+    _ = try await session.catalog()
     let raw = "/__fixture__/art/publication.png"
     _ = session.prefetchArtwork(
         raw: raw, maxPixels: 132, policy: allowedArtworkPolicy(), owner: UUID()
     )
     await waitForArtwork { await transport.snapshot().active == 1 }
-    try await session.observe(publicationId: 8)
+    _ = try await session.refreshPublication()
+    _ = try await session.catalog()
     await waitForArtwork { await transport.snapshot().cancellations == 1 }
     #expect(session.cachedArtwork(raw: raw, maxPixels: 132) == nil)
 }

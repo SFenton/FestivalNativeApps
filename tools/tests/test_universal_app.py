@@ -5,6 +5,7 @@ App Store-facing keys: device family, per-idiom orientations, the launch screen 
 of a separate iPad app target.
 """
 
+import json
 import re
 import unittest
 from pathlib import Path
@@ -75,6 +76,17 @@ class UniversalAppTests(unittest.TestCase):
     def test_launch_screen_and_icon_are_kept(self):
         self.assertIn("UIColorName: FestivalLaunchBackground", self.mobile)
         self.assertIn("ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon", self.mobile)
+        launch_color = json.loads(
+            (
+                ROOT
+                / "apple/Apps/iOS/Assets.xcassets/FestivalLaunchBackground.colorset/Contents.json"
+            ).read_text(encoding="utf-8")
+        )
+        components = launch_color["colors"][0]["color"]["components"]
+        self.assertEqual(
+            {key: float(components[key]) for key in ("red", "green", "blue", "alpha")},
+            {"red": 0.0, "green": 0.0, "blue": 0.0, "alpha": 1.0},
+        )
 
     def test_no_separate_ipad_app(self):
         self.assertNotIn("FestivalTablet", self.source)

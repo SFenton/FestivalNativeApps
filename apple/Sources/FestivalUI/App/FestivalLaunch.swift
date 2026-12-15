@@ -69,16 +69,43 @@ struct FestivalLaunch {
         if let shared = processSession {
             session = shared
         } else {
+            Task.detached(priority: .utility) {
+                AppStorageHygiene.sweepAtLaunch()
+            }
             let factory: @Sendable () throws -> FestivalAPI = {
                 try FestivalClientFactory.makeClient(environment: ProcessInfo.processInfo.environment)
             }
+            let environment = ProcessInfo.processInfo.environment
+            let baseURL = (try? FestivalClientFactory.baseURL(environment: environment))
+                ?? URL(string: "https://festivalscoretracker.com")!
+            let syncWritesEnabled = ArtworkSettingsKey.bool(
+                .syncEnabled, default: true
+            )
+            let diskStore = ArtworkDiskStore(
+                rootDirectory: ArtworkDiskStore.defaultRoot(
+                    for: baseURL, environment: environment
+                ),
+                writesEnabled: syncWritesEnabled
+            )
+            let stateStore = SyncStateStore(
+                rootDirectory: diskStore.syncRootDirectory,
+                writesEnabled: syncWritesEnabled
+            )
             session = FestivalSession(
-                factory: factory, selectionStorage: selectionStorage,
+                factory: factory,
+                artwork: ArtworkCache(
+                    diskStore: diskStore,
+                    networkGate: .shared,
+                    writesEnabled: syncWritesEnabled
+                ),
+                syncStateStore: stateStore,
+                selectionStorage: selectionStorage,
                 debugSelectedPlayer: debugSelectedPlayer, debugSelectedBand: debugSelectedBand,
                 liveConnection: PublicationLiveConnection.isEnabled() ? PublicationLiveConnection() : nil
             )
             processSession = session
         }
+        session.startArtworkSync()
         if let windowRoute { initialSection = windowRoute.section }
         // A deep link or restored tab may name a section the stored profile hides. The
         // first geometry pass has not published a layout yet; the shell re-resolves

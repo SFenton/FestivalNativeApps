@@ -34,6 +34,9 @@ public enum FestivalAPIError: LocalizedError, Equatable, Sendable {
     case invalidCatalogue
     case invalidLeaderboard
     case invalidArtwork
+    case artworkNotCached
+    case artworkNetworkBlocked
+    case captivePortalOrUnreachable
     case invalidShop
     case invalidSongFilter
     case invalidPathData
@@ -73,6 +76,12 @@ public enum FestivalAPIError: LocalizedError, Equatable, Sendable {
             "That song or chart is unavailable."
         case .invalidArtwork:
             "Album artwork could not be displayed."
+        case .artworkNotCached:
+            "Album artwork is not cached on this device."
+        case .artworkNetworkBlocked:
+            "Album artwork is waiting for an allowed network connection."
+        case .captivePortalOrUnreachable:
+            "This network needs attention before artwork can be downloaded."
         case .invalidShop:
             "The Item Shop data could not be read. Try again."
         case .invalidSongFilter:

@@ -17,6 +17,7 @@ private actor DelayedArtworkTransport: HTTPTransport {
         guard request.url?.path == "/fixture.png" else {
             throw FestivalAPIError.invalidResource
         }
+
         sends += 1
         if sends == 1 {
             return try await withCheckedThrowingContinuation { continuation in
@@ -50,6 +51,40 @@ private actor DelayedArtworkTransport: HTTPTransport {
     ///
     /// - Returns: Number of artwork downloads.
     func requestCount() -> Int { sends }
+}
+
+private actor CountingImageTransport: HTTPTransport {
+    let data: Data
+    private var sends = 0
+    private var last: URLRequest?
+
+    init(data: Data) {
+        self.data = data
+    }
+
+    func send(_ request: URLRequest) async throws -> HTTPResult {
+        sends += 1
+        last = request
+        return HTTPResult(
+            status: 200, data: data,
+            headers: ["Content-Type": "image/png", "ETag": "\"fixture\""]
+        )
+    }
+
+    func requestCount() -> Int { sends }
+    func lastRequest() -> URLRequest? { last }
+}
+
+private actor FixedArtworkTransport: HTTPTransport {
+    let result: HTTPResult
+    private(set) var lastRequest: URLRequest?
+
+    init(_ result: HTTPResult) { self.result = result }
+
+    func send(_ request: URLRequest) async throws -> HTTPResult {
+        lastRequest = request
+        return result
+    }
 }
 
 /// Clearing generation seven rejects an old in-flight response, not just NSCache.
@@ -89,4 +124,187 @@ private actor DelayedArtworkTransport: HTTPTransport {
     #expect(String(decoding: cached.data, as: UTF8.self) == "obsolete")
     #expect(cached.fromMemory)
     #expect(await transport.requestCount() == 1)
+}
+
+/// A disk hit never performs HTTP work and becomes the next process-memory read.
+@Test func artworkCacheLoadsDiskBeforeNetwork() async throws {
+    let data = try artworkFixture()
+    let root = FileManager.default.temporaryDirectory
+        .appendingPathComponent("fst-cache-disk-\(UUID().uuidString)")
+        .appendingPathComponent("v1")
+    defer { try? FileManager.default.removeItem(at: root.deletingLastPathComponent()) }
+    let disk = ArtworkDiskStore(rootDirectory: root)
+    let url = URL(string: "https://cdn2.unrealengine.com/disk.png")!
+    try await disk.store(
+        data, for: url, raw: "disk.png", etag: nil,
+        lastModified: nil, contentType: "image/png"
+    )
+    let transport = CountingImageTransport(data: data)
+    let cache = ArtworkCache(transport: transport, diskStore: disk)
+
+    let diskHit = try await cache.load(url, raw: "disk.png")
+    #expect(!(await cache.setWritesEnabled(true)))
+    #expect(diskHit.data == data)
+    #expect(diskHit.source == .disk)
+    #expect(!diskHit.fromMemory)
+    #expect((try await cache.load(url)).source == .memory)
+    #expect(await transport.requestCount() == 0)
+}
+
+/// Bulk ensure writes through without decoding or warming the memory LRU.
+@Test func ensureCachedIsDiskOnlyUntilAConsumerLoadsIt() async throws {
+    let data = try artworkFixture()
+    let root = FileManager.default.temporaryDirectory
+        .appendingPathComponent("fst-cache-sync-\(UUID().uuidString)")
+        .appendingPathComponent("v1")
+    defer { try? FileManager.default.removeItem(at: root.deletingLastPathComponent()) }
+    let disk = ArtworkDiskStore(rootDirectory: root)
+    let transport = CountingImageTransport(data: data)
+    let cache = ArtworkCache(transport: transport, diskStore: disk)
+    let url = URL(string: "https://cdn2.unrealengine.com/sync.png")!
+
+    try await cache.ensureCached(url, raw: "sync.png")
+    #expect(await transport.requestCount() == 1)
+    let loaded = try await cache.load(url, raw: "sync.png", allowNetwork: false)
+    #expect(loaded.source == .disk)
+    #expect(!loaded.fromMemory)
+    #expect(await transport.requestCount() == 1)
+}
+
+/// Network-free lookup and persistence OFF never leak HTTP or durable bytes.
+@Test func artworkCacheHonorsDiskOnlyAndPersistenceOff() async throws {
+    let data = try artworkFixture()
+    let root = FileManager.default.temporaryDirectory
+        .appendingPathComponent("fst-cache-off-\(UUID().uuidString)")
+        .appendingPathComponent("v1")
+    defer { try? FileManager.default.removeItem(at: root.deletingLastPathComponent()) }
+    let disk = ArtworkDiskStore(rootDirectory: root)
+    let transport = CountingImageTransport(data: data)
+    let cache = ArtworkCache(transport: transport, diskStore: disk)
+    let url = URL(string: "https://cdn2.unrealengine.com/off.png")!
+    await #expect(throws: FestivalAPIError.artworkNotCached) {
+        try await cache.load(url, raw: "off.png", allowNetwork: false)
+    }
+    #expect(await transport.requestCount() == 0)
+
+    _ = try await cache.load(url, raw: "off.png")
+    #expect(await disk.contains(url))
+    #expect(await cache.setWritesEnabled(false))
+    #expect(await disk.contains(url))
+    let retained = try await cache.load(url, raw: "off.png", allowNetwork: false)
+    #expect(retained.source == .memory || retained.source == .disk)
+    await cache.clearAllSyncedData()
+    #expect(!(await disk.contains(url)))
+}
+
+@Test func artworkCacheOffKeepsVisibleMemoryAndDiskReadsButBlocksBulkWrites() async throws {
+    let data = try artworkFixture()
+    let root = FileManager.default.temporaryDirectory
+        .appendingPathComponent("fst-cache-off-reads-\(UUID().uuidString)")
+        .appendingPathComponent("v2")
+    defer { try? FileManager.default.removeItem(at: root.deletingLastPathComponent()) }
+    let disk = ArtworkDiskStore(rootDirectory: root)
+    let transport = CountingImageTransport(data: data)
+    let cache = ArtworkCache(transport: transport, diskStore: disk)
+    let url = URL(string: "https://cdn2.unrealengine.com/off-reads.png")!
+    let loaded = try await cache.load(url, raw: "off-reads.png")
+    #expect(loaded.source == .network)
+    #expect(await cache.setWritesEnabled(false))
+
+    let memory = try await cache.load(
+        url, raw: "off-reads.png", allowNetwork: false
+    )
+    #expect(memory.source == .memory)
+    #expect(await cache.isCached(url))
+    await #expect(throws: FestivalAPIError.artworkNetworkBlocked) {
+        try await cache.ensureCached(
+            URL(string: "https://cdn2.unrealengine.com/not-written.png")!,
+            raw: "not-written.png"
+        )
+    }
+    #expect(await transport.requestCount() == 1)
+}
+
+@Test func artworkCacheBlocksCellularOffBeforeTransport() async {
+    let gate = ArtworkNetworkGate.open()
+    gate.update(
+        pathKnown: true, pathSatisfied: true, constrained: false,
+        expensive: true, lowPower: false, sceneActive: true
+    )
+    let defaults = UserDefaults(
+        suiteName: "fst-cache-cellular-\(UUID().uuidString)"
+    )!
+    defaults.set(false, forKey: "fst.settings.syncOnCellular")
+    defaults.set(false, forKey: "fst.settings.imageArtOnCellular")
+    gate.syncDefaults(defaults)
+    let transport = CountingImageTransport(data: Data())
+    let cache = ArtworkCache(transport: transport, networkGate: gate)
+    await #expect(throws: FestivalAPIError.artworkNetworkBlocked) {
+        try await cache.load(
+            URL(string: "https://cdn2.unrealengine.com/cellular.png")!
+        )
+    }
+    #expect(await transport.requestCount() == 0)
+}
+
+@Test func artworkCacheScopesExpensiveFlagsAndRejectsCaptivePortal() async throws {
+    let data = try artworkFixture()
+    let gate = ArtworkNetworkGate.open()
+    gate.update(
+        pathKnown: true, pathSatisfied: true, constrained: false,
+        expensive: true, lowPower: false, sceneActive: true
+    )
+    let defaults = try #require(
+        UserDefaults(suiteName: "fst-cache-request-\(UUID().uuidString)")
+    )
+    defaults.set(false, forKey: ArtworkSettingsKey.syncOnCellular.rawValue)
+    defaults.set(true, forKey: ArtworkSettingsKey.imageArtOnCellular.rawValue)
+    gate.syncDefaults(defaults)
+    let transport = CountingImageTransport(data: data)
+    let cache = ArtworkCache(transport: transport, networkGate: gate)
+    _ = try await cache.load(
+        URL(string: "https://cdn2.unrealengine.com/request.png")!,
+        scope: .onDemand
+    )
+    let request = try #require(await transport.lastRequest())
+    #expect(request.allowsExpensiveNetworkAccess)
+    #expect(!request.allowsConstrainedNetworkAccess)
+    #expect(request.timeoutInterval == 15)
+
+    let captive = FixedArtworkTransport(HTTPResult(
+        status: 200, data: Data("<html>".utf8),
+        headers: ["Content-Type": "text/html; charset=utf-8"]
+    ))
+    let blockedCache = ArtworkCache(transport: captive, networkGate: gate)
+    await #expect(throws: FestivalAPIError.captivePortalOrUnreachable) {
+        try await blockedCache.load(
+            URL(string: "https://cdn2.unrealengine.com/portal.png")!,
+            scope: .onDemand
+        )
+    }
+}
+
+@Test func artworkCacheFlushPersistenceSweepsStaleDiskHelpersWhileWritesOff() async throws {
+    let root = FileManager.default.temporaryDirectory
+        .appendingPathComponent("fst-cache-maintenance-\(UUID().uuidString)")
+        .appendingPathComponent("Sync/Artwork/v2")
+    defer { try? FileManager.default.removeItem(
+        at: root.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    ) }
+    let disk = ArtworkDiskStore(rootDirectory: root, startupHygiene: .manual)
+    let stale = root.appendingPathComponent("tmp/stale.img.tmp")
+    try FileManager.default.createDirectory(
+        at: stale.deletingLastPathComponent(), withIntermediateDirectories: true
+    )
+    try Data("stale".utf8).write(to: stale)
+    try FileManager.default.setAttributes(
+        [.modificationDate: Date.now.addingTimeInterval(-601)],
+        ofItemAtPath: stale.path
+    )
+    let cache = ArtworkCache(diskStore: disk)
+    #expect(await cache.setWritesEnabled(false))
+
+    await cache.flushPersistence()
+
+    #expect(!FileManager.default.fileExists(atPath: stale.path))
 }

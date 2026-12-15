@@ -215,6 +215,7 @@ struct SettingsScreen: View {
     /// The whole page in the web's order (iPhone, iPad).
     @ViewBuilder private var fullPage: some View {
                 appSettings.festivalFadeIn(isLoaded: true, index: 0)
+                syncSettings.festivalFadeIn(isLoaded: true, index: 1)
                 accessibility.festivalFadeIn(isLoaded: true, index: 2)
                 itemShop.festivalFadeIn(isLoaded: true, index: 3)
                 instruments.festivalFadeIn(isLoaded: true, index: 4)
@@ -239,6 +240,7 @@ struct SettingsScreen: View {
     /// in place and every group with more options a chevron row opening on the right.
     @ViewBuilder private var listPage: some View {
         appSettings.festivalFadeIn(isLoaded: true, index: 0)
+        topicRow(.syncSettings).festivalFadeIn(isLoaded: true, index: 1)
         topicRow(.accessibility).festivalFadeIn(isLoaded: true, index: 2)
         topicRow(.itemShop).festivalFadeIn(isLoaded: true, index: 3)
         topicRow(.instruments).festivalFadeIn(isLoaded: true, index: 4)
@@ -266,6 +268,8 @@ struct SettingsScreen: View {
                 visualOrderRows
                 if feedbackEnabled { feedbackRows }
             }
+        case .syncSettings:
+            syncSettings
         case .scoreAndPath:
             SettingsSectionCard(topic.rowTitle, subtitle: topic.subtitle, titled: false) {
                 pathRows
@@ -328,6 +332,8 @@ struct SettingsScreen: View {
                 }
             }
             reset
+        case .sync:
+            syncSettings
         case .songs:
             FestivalGlassSection(
                 "Song Rows", subtitle: "How each song appears in the Songs list."
@@ -382,6 +388,10 @@ struct SettingsScreen: View {
                 feedbackRows
             }
         }
+    }
+
+    private var syncSettings: some View {
+        ArtworkCacheSettingsRows(session: session, isVisible: isVisible)
     }
 
     private var instrumentIconsRow: some View {
@@ -827,25 +837,14 @@ struct SettingsScreen: View {
     }
 
     private var reset: some View {
-        // The web's reset block: header, then a full-width red (`btnDanger`) button.
-        VStack(alignment: .leading, spacing: 12) {
-            FestivalSectionHeader(
-                "Reset Settings", subtitle: "Restore all settings to their default values."
-            )
-            .padding(.horizontal, 4)
-            Button(role: .destructive) {
-                resetPending = true
-            } label: {
-                Text("Reset App Settings")
-                    .font(.headline)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 6)
-            }
-            .buttonStyle(.borderedProminent)
-            // The brand red (≈ 5.6:1 behind white); the dark system red measured ≈ 3.4:1.
-            .tint(BrandTokens.statusRed)
-            .foregroundStyle(.white)
-            .accessibilityIdentifier("fst.settings.reset")
+        SettingsDestructiveBlock(
+            title: "Reset Settings",
+            subtitle: "Restore all settings to their default values.",
+            buttonTitle: "Reset App Settings",
+            identifier: "fst.settings.reset",
+            enabled: true
+        ) {
+            resetPending = true
         }
     }
 

@@ -294,6 +294,9 @@ final class UKSettingsToggleRow: UIView, UIGestureRecognizerDelegate {
     private let fallback: Bool
     private let inverted: Bool
 
+    /// Optional gate run before writing a new displayed value; return false to revert
+    /// and handle confirmation externally without persisting.
+    var beforeChange: ((Bool) -> Bool)?
     /// Called after the user flips the switch, with the new displayed value.
     var onChange: ((Bool) -> Void)?
     /// Whether the row accepts taps.
@@ -380,9 +383,14 @@ final class UKSettingsToggleRow: UIView, UIGestureRecognizerDelegate {
     }
 
     private func switchFlipped() {
-        UKSettingsStore.set(inverted ? !switchView.isOn : switchView.isOn, forKey: key)
+        let next = switchView.isOn
+        if let beforeChange, !beforeChange(next) {
+            sync()
+            return
+        }
+        UKSettingsStore.set(inverted ? !next : next, forKey: key)
         updateAccessibility()
-        onChange?(switchView.isOn)
+        onChange?(next)
     }
 
     @objc private func rowTapped() {
@@ -574,6 +582,40 @@ enum UKSettingsButtons {
         button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
         return button
     }
+
+    /// One shared destructive header and full-width filled action.
+    static func destructiveBlock(
+        title: String, subtitle: String, buttonTitle: String, identifier: String,
+        enabled: Bool = true, action: @escaping (UIButton) -> Void
+    ) -> (view: UIView, button: UIButton) {
+        let header = UKSectionHeaderView(title, subtitle: subtitle)
+        let holder = UIView()
+        header.translatesAutoresizingMaskIntoConstraints = false
+        holder.addSubview(header)
+        var button: UIButton!
+        button = prominent(
+            buttonTitle,
+            font: UKFont.font(.headline),
+            fill: BrandUIColors.statusRed,
+            identifier: identifier,
+            verticalPadding: 13
+        ) {
+            action(button)
+        }
+        button.accessibilityLabel = buttonTitle
+        button.isEnabled = enabled
+        NSLayoutConstraint.activate([
+            header.leadingAnchor.constraint(equalTo: holder.leadingAnchor, constant: 4),
+            header.trailingAnchor.constraint(equalTo: holder.trailingAnchor, constant: -4),
+            header.topAnchor.constraint(equalTo: holder.topAnchor),
+            header.bottomAnchor.constraint(equalTo: holder.bottomAnchor),
+        ])
+        let stack = UIStackView(arrangedSubviews: [holder, button])
+        stack.axis = .vertical
+        stack.spacing = 12
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        return (stack, button)
+    }
 }
 
 // MARK: - Section card
@@ -595,7 +637,11 @@ final class UKSettingsSection: UIView {
     ///   - subtitle: Sentence-case description for a titled section.
     ///   - note: Page-specific guidance shown on an untitled topic page.
     ///   - titled: False on a topic page: no header or repeated list-row subtitle.
-    init(_ title: String, subtitle: String? = nil, note: String? = nil, titled: Bool = true) {
+    ///   - headerIdentifier: Stable identifier for the titled section header.
+    init(
+        _ title: String, subtitle: String? = nil, note: String? = nil, titled: Bool = true,
+        headerIdentifier: String? = nil
+    ) {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         rowStack.axis = .vertical
@@ -605,7 +651,9 @@ final class UKSettingsSection: UIView {
         outer.spacing = 8
         outer.translatesAutoresizingMaskIntoConstraints = false
         if titled {
-            outer.addArrangedSubview(Self.inset(UKSectionHeaderView(title, subtitle: subtitle)))
+            let header = UKSectionHeaderView(title, subtitle: subtitle)
+            header.accessibilityIdentifier = headerIdentifier
+            outer.addArrangedSubview(Self.inset(header))
         } else if let note {
             let label = UKLabel(note, style: .subheadline)
             label.accessibilityIdentifier = "fst.settings.topic-note"

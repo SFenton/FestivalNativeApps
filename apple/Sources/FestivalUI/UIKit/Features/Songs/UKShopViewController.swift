@@ -46,7 +46,10 @@ final class UKShopGridCell: UICollectionViewCell, UKBindingKeyed {
     private let border = CALayer()
     private let badge = UIView()
     private var raw: String?
+    private var loadedRaw: String?
     private var task: Task<Void, Never>?
+    private weak var session: FestivalSession?
+    nonisolated(unsafe) private var generationObserver: NSObjectProtocol?
     private var offer: ShopSong?
     private var highlight: ShopHighlight?
     var ukLastBindingKey: BindingKey?
@@ -86,15 +89,31 @@ final class UKShopGridCell: UICollectionViewCell, UKBindingKeyed {
         contentView.addSubview(mainProxy)
         contentView.addSubview(badgeProxy)
         isAccessibilityElement = false
+        generationObserver = NotificationCenter.default.addObserver(
+            forName: ArtworkNetworkGate.generationNotification,
+            object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, let session = self.session else { return }
+                guard self.loadedRaw == nil else { return }
+                self.loadImage(raw: self.raw, session: session, force: true)
+            }
+        }
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-    deinit { task?.cancel() }
+    deinit {
+        task?.cancel()
+        if let generationObserver {
+            NotificationCenter.default.removeObserver(generationObserver)
+        }
+    }
 
     /// Fills the card.
     func configure(offer: ShopSong, highlight: ShopHighlight?, session: FestivalSession) {
+        self.session = session
         let key = BindingKey(
             offer: offer, highlight: highlight, session: session, traits: traitCollection
         )
@@ -141,20 +160,46 @@ final class UKShopGridCell: UICollectionViewCell, UKBindingKeyed {
         rebuildAccessibility()
     }
 
-    private func loadImage(raw: String?, session: FestivalSession) {
-        guard raw != self.raw || image.image == nil else { return }
+    private func loadImage(
+        raw: String?, session: FestivalSession, force: Bool = false
+    ) {
+        guard force || raw != self.raw || loadedRaw != raw else { return }
         task?.cancel()
         self.raw = raw
+        loadedRaw = nil
         image.image = nil
         guard let raw, !raw.isEmpty else { return }
         let edge = ArtworkTile.decodedEdge(for: max(bounds.width, 160))
         if let cached = session.cachedArtwork(raw: raw, maxPixels: edge) {
+            image.contentMode = .scaleAspectFill
             image.image = UIImage(cgImage: cached)
+            loadedRaw = raw
             return
         }
         task = Task { [weak self] in
-            guard let result = try? await session.preparedArtwork(raw: raw, maxPixels: edge), !Task.isCancelled else { return }
-            self?.image.image = UIImage(cgImage: result.image)
+            do {
+                let result = try await session.preparedArtwork(
+                    raw: raw, maxPixels: edge
+                )
+                guard !Task.isCancelled else { return }
+                self?.image.contentMode = .scaleAspectFill
+                self?.image.image = UIImage(cgImage: result.image)
+                self?.loadedRaw = raw
+            } catch is CancellationError {
+                return
+            } catch let error as URLError where error.code == .cancelled {
+                return
+            } catch FestivalAPIError.artworkNetworkBlocked {
+                guard !Task.isCancelled else { return }
+                self?.image.contentMode = .center
+                self?.image.tintColor = BrandUIColors.textPrimary
+                self?.image.image = UIImage(systemName: "music.note")
+            } catch {
+                guard !Task.isCancelled else { return }
+                self?.image.contentMode = .center
+                self?.image.tintColor = BrandUIColors.textPrimary
+                self?.image.image = UIImage(systemName: "music.note")
+            }
         }
     }
 
@@ -525,7 +570,13 @@ final class UKShopViewController:
         await withTaskGroup(of: Void.self) { group in
             group.addTask {
                 await withTaskGroup(of: Void.self) { downloads in
-                    for raw in paths { downloads.addTask { _ = try? await session.preparedArtwork(raw: raw, maxPixels: maxPixels) } }
+                    for raw in paths {
+                        downloads.addTask {
+                            _ = try? await session.preparedArtwork(
+                                raw: raw, maxPixels: maxPixels, scope: .backdrop
+                            )
+                        }
+                    }
                     await downloads.waitForAll()
                 }
             }

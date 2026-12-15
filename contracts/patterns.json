@@ -8,8 +8,8 @@
       "title": "Artwork background",
       "status": "current",
       "doc": ".agents/patterns/artwork-background.md",
-      "summary": "One decorative dimmed carousel behind the shell, splits and native Duo rail, static focused song covers, reduced-motion still art and Data Saver no-art. UIKit bakes the dim into cover-sized opaque art off-main, shown by one opaque image layer, paints both carousel slots only through the shared-clock crossfade and suppresses slots beneath a fully shown cover; root/backdrop fallback fills stop painting under opaque art. System chrome owns its only material layer; no rail-sized tint duplicates the backdrop. Catalogue and cover failures recover with paced retries; visible tiles and directional two-screen row look-ahead share the bounded ephemeral decoded cache, and speculation stops when inactive, covered or on Data Saver; known publication changes reset the pool, render/failure state, active prefetch and image cache even for identical URLs.",
-      "keywords": ["artwork", "backdrop", "carousel", "album art", "thumbnail", "prefetch", "background", "reduced motion", "data saver", "cover retry"],
+      "summary": "One decorative dimmed carousel behind the shell, splits and native Duo rail, static focused song covers, reduced-motion still art and independent image-art/bulk Cellular gates. Launch/backdrop bases are pure black; reveals are bitmap-ready and recovery generations avoid foreground double-play. Apple stores uncapped SHA-addressed Sync artwork, reconciles on-demand and mirror bytes, quarantines corrupt sync items, preserves readable art while writes are OFF and purges only through explicit Clear.",
+      "keywords": ["artwork", "backdrop", "carousel", "album art", "thumbnail", "prefetch", "background", "reduced motion", "data saver", "cover retry", "sync", "quarantine", "recovery"],
       "web": [
         {"path": "components/shell/AnimatedBackground.tsx", "symbol": "AnimatedBackground"},
         {"path": "components/page/BackgroundImage.tsx", "symbol": "BackgroundImage"}
@@ -17,13 +17,17 @@
       "canonical": {
         "apple": [
           {"path": "apple/Sources/FestivalUI/Background/ArtworkBackground.swift", "symbol": "ArtworkCarouselEngine"},
+          {"path": "apple/Sources/FestivalCore/ArtworkDiskStore.swift", "symbol": "ArtworkDiskStore"},
+          {"path": "apple/Sources/FestivalCore/ArtworkCache.swift", "symbol": "ArtworkCache"},
+          {"path": "apple/Sources/FestivalUI/App/ArtworkSyncEngine.swift", "symbol": "SyncCoordinator"},
           {"path": "apple/Sources/FestivalUI/Background/FestivalBackgroundCoordinator.swift", "symbol": "FestivalBackgroundCoordinator"},
           {"path": "apple/Sources/FestivalUI/UIKit/Background/UKBackgroundView.swift", "symbol": "UKBackgroundView"},
           {"path": "apple/Sources/FestivalUI/UIKit/App/UKRootViewController+Background.swift", "symbol": "refreshBackground"},
           {"path": "apple/Sources/FestivalUI/UIKit/Background/UKBackgroundProviding.swift", "symbol": "UKBackgroundProviding"},
           {"path": "apple/Sources/FestivalUI/UIKit/Background/UKArtworkTileView.swift", "symbol": "UKArtworkTileView"},
           {"path": "apple/Sources/FestivalUI/App/FestivalSession.swift", "symbol": "prefetchArtwork"},
-          {"path": "apple/Sources/FestivalUI/Features/Songs/SongsArtworkLookahead.swift", "symbol": "SongsArtworkLookaheadPlan"}
+          {"path": "apple/Sources/FestivalUI/Features/Songs/SongsArtworkLookahead.swift", "symbol": "SongsArtworkLookaheadPlan"},
+          {"path": "apple/Sources/FestivalUI/Features/Settings/ArtworkCacheSettings.swift", "symbol": "SettingsStorageRow"}
         ],
         "android": [
           {"path": "android/app/src/main/java/com/festivalscoretracker/android/presentation/BackgroundController.kt", "symbol": "BackgroundController"},
@@ -45,6 +49,14 @@
           ],
           "debt": [],
           "message": "Pages declare UKBackgroundProviding; only the window owns UKBackgroundRegistration (artwork-background R4)."
+        },
+        {
+          "id": "apple-no-publication-artwork-clear",
+          "glob": "apple/Sources/FestivalUI/App/FestivalSession.swift",
+          "regex": "await\\s+artwork\\.clearForPublicationChange\\(\\)",
+          "allow": [],
+          "debt": [],
+          "message": "Publication rollover reconciles artwork by canonical URL; do not clear the whole cache from FestivalSession (artwork-background R6)."
         }
       ],
       "related": {
@@ -55,6 +67,48 @@
       "supersedes": [],
       "supersededBy": null,
       "issues": [623]
+    },
+    {
+      "id": "progress-bar",
+      "title": "Progress bar",
+      "status": "current",
+      "doc": ".agents/patterns/progress-bar.md",
+      "summary": "Determinate and indeterminate service progress uses the shared purple capsule bar and combines title, value, units and state into one accessible static-text element; the visual bar is hidden from accessibility, motion respects Reduce Motion and inactive scenes, and Settings Sync progress appears inside the canonical accordion after a one-second debounce.",
+      "keywords": ["progress", "progress bar", "sync progress", "service progress", "determinate", "indeterminate", "percent"],
+      "web": [
+        {"path": "pages/settings/SettingsServiceProgress.tsx", "symbol": "SettingsServiceProgress"}
+      ],
+      "canonical": {
+        "apple": [
+          {"path": "apple/Sources/FestivalUI/Features/Settings/SettingsServiceInfoSection.swift", "symbol": "ServiceProgressBar"},
+          {"path": "apple/Sources/FestivalUI/UIKit/Features/Settings/UKSettingsServiceInfo.swift", "symbol": "UKServiceProgressBar"},
+          {"path": "apple/Sources/FestivalUI/Features/Settings/ArtworkCacheSettings.swift", "symbol": "ArtworkCacheSettingsRows"}
+        ],
+        "android": [
+          {"path": "android/app/src/main/java/com/festivalscoretracker/android/ui/settings/ServiceInfoSection.kt", "symbol": "ProgressBar"}
+        ],
+        "windows": [
+          {"path": "windows/Festival.App/Pages/SettingsPage.xaml", "symbol": "ProgressBar"}
+        ]
+      },
+      "guards": [
+        {
+          "id": "apple-uikit-settings-no-parallel-progress",
+          "glob": "apple/Sources/FestivalUI/UIKit/Features/Settings/UKSettingsViewController.swift",
+          "regex": "UIProgressView",
+          "allow": [],
+          "debt": [],
+          "message": "Settings determinate progress uses UKServiceProgressBar inside UKSettingsAccordionRow; do not add UIProgressView (progress-bar R1)."
+        }
+      ],
+      "related": {
+        "patterns": ["accordion", "settings-value-row", "settings-toggle-row"],
+        "controls": ["artwork-background"],
+        "pages": ["settings"]
+      },
+      "supersedes": [],
+      "supersededBy": null,
+      "issues": []
     },
     {
       "id": "scroll-edge",
@@ -4423,7 +4477,7 @@
       "title": "Settings value row",
       "status": "current",
       "doc": ".agents/patterns/settings-value-row.md",
-      "summary": "A read-only Settings title/value row (Version rows, Service Info state) keeps the value beside the title only when the title's natural width, a 12-unit gap and the value fit; otherwise the value stacks 4 units under the title and supporting text. It is one non-interactive accessibility item, and each platform has one component for it.",
+      "summary": "A read-only Settings title/value row keeps the value beside the title only when the measured width fits; otherwise the value stacks. It is one non-interactive accessibility item. Album Art Storage composes this canonical row with a sibling audited-destructive Clear Album Art button and always reports explicit bytes including 0 KB.",
       "keywords": [
         "value row",
         "version row",

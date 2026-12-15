@@ -60,11 +60,21 @@ struct CarouselSlotPlan: Equatable {
         let duration: TimeInterval
         /// Seconds since the fade began (negative when it starts later).
         let elapsed: TimeInterval
+        let style: ArtworkFadeStyle
+
+        init(
+            duration: TimeInterval, elapsed: TimeInterval,
+            style: ArtworkFadeStyle = .carousel
+        ) {
+            self.duration = duration
+            self.elapsed = elapsed
+            self.style = style
+        }
     }
 
     /// Length of one zoom/pan journey (`ArtworkTransitionSchedule.motion`).
     static let motionDuration: TimeInterval = 6
-    /// Length of one crossfade (`ArtworkTransitionSchedule.fade`).
+    /// Default carousel crossfade length retained for existing test and policy callers.
     static let fadeDuration: TimeInterval = 1
     /// Frame-rate ceiling for the drift and crossfade. The pan moves well under a
     /// point per frame at 30 fps, so ProMotion rates add GPU work but no visible
@@ -108,8 +118,13 @@ struct CarouselSlotPlan: Equatable {
         }
         opacity = layer.fadeOpacity(at: now)
         if animate, let start = layer.fadeStart,
-           now.timeIntervalSince(start) < Self.fadeDuration {
-            fade = Fade(duration: Self.fadeDuration, elapsed: now.timeIntervalSince(start))
+           layer.fadeStyle.duration > 0,
+           now.timeIntervalSince(start) < layer.fadeStyle.duration {
+            fade = Fade(
+                duration: layer.fadeStyle.duration,
+                elapsed: now.timeIntervalSince(start),
+                style: layer.fadeStyle
+            )
         } else {
             fade = nil
         }
@@ -157,8 +172,10 @@ struct CarouselSlotPlan: Equatable {
     ///
     /// - Parameter duration: Fade length in seconds.
     /// - Returns: Opacities from 0 to 1, one per keyframe.
-    static func fadeKeyframes(duration: TimeInterval) -> [Double] {
-        keyframeFractions(duration: duration).map(BackdropEasing.inOut)
+    static func fadeKeyframes(
+        duration: TimeInterval, style: ArtworkFadeStyle = .carousel
+    ) -> [Double] {
+        keyframeFractions(duration: duration).map(style.opacity)
     }
 
     /// Linear zoom/pan poses for a motion preset, one per keyframe.
@@ -183,6 +200,8 @@ struct CarouselSlotKey: Equatable {
     let motionStart: Date?
     let motionFraction: Double
     let fadeStart: Date?
+    let fadeFraction: Double
+    let fadeStyle: ArtworkFadeStyle
     let isActive: Bool
     let animate: Bool
 
@@ -200,6 +219,8 @@ struct CarouselSlotKey: Equatable {
         motionStart = layer.motionStart
         motionFraction = layer.motionFraction
         fadeStart = layer.fadeStart
+        fadeFraction = layer.fadeFraction
+        fadeStyle = layer.fadeStyle
         self.isActive = isActive
         self.animate = animate
     }
@@ -283,6 +304,7 @@ final class CarouselSlotView: PlatformLayerHostView {
     #if os(iOS)
     private var artworkTask: Task<Void, Never>?
     private var fadeCompletion: ArtworkFadeCompletion?
+    private var artworkReadyAt: Date?
     /// Called after an asynchronous bitmap finishes; the host can then stop painting
     /// an opaque fallback beneath it.
     var onArtworkReady: (() -> Void)?
@@ -387,9 +409,15 @@ final class CarouselSlotView: PlatformLayerHostView {
             imageLayer.contents = DimmedArtwork.image(image, lightness: lightness)
         }
         #else
-        if imageLayer.contents == nil { imageLayer.isOpaque = false }
-        if artworkID != ObjectIdentifier(image) || appliedLightness != lightness {
+        if artworkID != ObjectIdentifier(image) {
             artworkID = ObjectIdentifier(image)
+            appliedLightness = lightness
+            artworkReadyAt = nil
+            imageLayer.contents = nil
+            imageLayer.opacity = 0
+            imageLayer.isOpaque = false
+            prepareArtwork(image, lightness: lightness)
+        } else if appliedLightness != lightness {
             appliedLightness = lightness
             prepareArtwork(image, lightness: lightness)
         }
@@ -407,8 +435,28 @@ final class CarouselSlotView: PlatformLayerHostView {
     /// the remainder.
     private func replan() {
         guard let timing, let key else { return }
+        var effectiveTiming = timing
+        #if os(iOS)
+        guard imageLayer.contents != nil else {
+            imageLayer.removeAllAnimations()
+            imageLayer.opacity = 0
+            return
+        }
+        if let artworkReadyAt {
+            if effectiveTiming.fadeStart != nil {
+                effectiveTiming.fadeStart = artworkReadyAt
+                effectiveTiming.fadeFraction = 0
+            }
+            if effectiveTiming.motionStart != nil {
+                effectiveTiming.motionStart = artworkReadyAt
+                effectiveTiming.motionFraction = 0
+            }
+            self.artworkReadyAt = nil
+        }
+        #endif
         let plan = CarouselSlotPlan(
-            layer: timing, isActive: active, animate: key.animate && window != nil, now: Date()
+            layer: effectiveTiming, isActive: active,
+            animate: key.animate && window != nil, now: Date()
         )
         let mediaNow = CACurrentMediaTime()
         CATransaction.begin()
@@ -433,7 +481,9 @@ final class CarouselSlotView: PlatformLayerHostView {
         if let fade = plan.fade {
             imageLayer.opacity = 1
             let animation = CAKeyframeAnimation(keyPath: "opacity")
-            animation.values = CarouselSlotPlan.fadeKeyframes(duration: fade.duration)
+            animation.values = CarouselSlotPlan.fadeKeyframes(
+                duration: fade.duration, style: fade.style
+            )
                 .map { NSNumber(value: $0) }
             Self.schedule(
                 animation, duration: fade.duration, elapsed: fade.elapsed, at: mediaNow
@@ -467,7 +517,7 @@ final class CarouselSlotView: PlatformLayerHostView {
     private func prepareArtwork(_ source: CGImage, lightness: Double) {
         artworkTask?.cancel()
         let id = ObjectIdentifier(source)
-        let background = BrandUIColors.appBackground.cgColor
+        let background = BackdropPresentation.baseCGColor
         if let cached = DimmedArtwork.cachedImage(source, lightness: lightness, background: background) {
             // Synchronous: the host is still applying and reads the result itself.
             installArtwork(cached, sourceID: id, lightness: lightness, notify: false)
@@ -493,12 +543,22 @@ final class CarouselSlotView: PlatformLayerHostView {
         _ image: CGImage, sourceID: ObjectIdentifier, lightness: Double, notify: Bool = true
     ) {
         guard artworkID == sourceID, appliedLightness == lightness else { return }
+        let wasMissing = imageLayer.contents == nil
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         imageLayer.contents = image
         imageLayer.isOpaque = true
         CATransaction.commit()
+        if wasMissing {
+            artworkReadyAt = Date()
+            replan()
+        }
         if notify { onArtworkReady?() }
+    }
+
+    /// Rejoin animations stripped by scene deactivation without changing the slot key.
+    func reattachAnimations() {
+        replan()
     }
 
     /// Whether this slot has a completed opaque bitmap ready to cover the fallback.

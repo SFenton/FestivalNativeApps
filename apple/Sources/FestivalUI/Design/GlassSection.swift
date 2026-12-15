@@ -50,6 +50,7 @@ enum FestivalGroupCardMetrics {
 public struct FestivalGlassSection<Content: View, Action: View>: View {
     private let title: String?
     private let subtitle: String?
+    private let headerIdentifier: String?
     private let rowStyle: FestivalGroupRows
     private let content: Content
     private let action: Action
@@ -73,11 +74,13 @@ public struct FestivalGlassSection<Content: View, Action: View>: View {
     ///   - action: The card's "View All" button (view-all-cta), or no view while the
     ///     card shows no rows; it is not a row, so no hairline sits above it.
     public init(
-        _ title: String? = nil, subtitle: String? = nil, rows: FestivalGroupRows = .padded,
+        _ title: String? = nil, subtitle: String? = nil,
+        headerIdentifier: String? = nil, rows: FestivalGroupRows = .padded,
         @ViewBuilder content: () -> Content, @ViewBuilder action: () -> Action
     ) {
         self.title = title
         self.subtitle = subtitle
+        self.headerIdentifier = headerIdentifier
         self.rowStyle = rows
         self.content = content()
         self.action = action()
@@ -86,8 +89,14 @@ public struct FestivalGlassSection<Content: View, Action: View>: View {
     public var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if let title {
-                FestivalSectionHeader(title, subtitle: subtitle)
-                    .padding(.horizontal, 4)
+                if let headerIdentifier {
+                    FestivalSectionHeader(title, subtitle: subtitle)
+                        .padding(.horizontal, 4)
+                        .accessibilityIdentifier(headerIdentifier)
+                } else {
+                    FestivalSectionHeader(title, subtitle: subtitle)
+                        .padding(.horizontal, 4)
+                }
             }
             card
         }
@@ -186,10 +195,18 @@ extension FestivalGlassSection where Action == EmptyView {
     ///   - rows: How the card lays out its rows; ``FestivalGroupRows/padded`` by default.
     ///   - content: Rows; each top-level child becomes one row.
     public init(
-        _ title: String? = nil, subtitle: String? = nil, rows: FestivalGroupRows = .padded,
+        _ title: String? = nil, subtitle: String? = nil,
+        headerIdentifier: String? = nil, rows: FestivalGroupRows = .padded,
         @ViewBuilder content: () -> Content
     ) {
-        self.init(title, subtitle: subtitle, rows: rows, content: content, action: { EmptyView() })
+        self.init(
+            title,
+            subtitle: subtitle,
+            headerIdentifier: headerIdentifier,
+            rows: rows,
+            content: content,
+            action: { EmptyView() }
+        )
     }
 }
 

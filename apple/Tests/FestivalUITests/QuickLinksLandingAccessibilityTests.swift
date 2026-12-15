@@ -26,6 +26,7 @@ import Testing
 /// (`AXHeading` with that name, or the row's `AXButton`).
 private let settingsSections: [(id: String, title: String, role: String, name: String)] = [
     ("app-settings", "App Settings", "AXHeading", "App Settings"),
+    ("sync-settings", "Sync Settings", "AXHeading", "Sync Settings"),
     ("accessibility", "Accessibility", "AXHeading", "Accessibility"),
     ("item-shop", "Item Shop", "AXHeading", "Item Shop"),
     ("show-instruments", "Show Instruments", "AXHeading", "Show Instruments"),

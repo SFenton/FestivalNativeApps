@@ -1,167 +1,484 @@
+import CryptoKit
 import Foundation
+import OSLog
 
-/// Artwork bytes with an explicit memory-origin indicator for presentation.
+/// Network policy class for one artwork byte request.
+public enum ArtworkRequestScope: Sendable, Hashable {
+    case onDemand
+    case backdrop
+    case bulk
+}
+
+/// Where a successful artwork byte payload originated.
+public enum ArtworkSource: Sendable, Equatable {
+    case memory
+    case disk
+    case network
+}
+
+/// Artwork bytes with explicit process-memory and transport origin indicators.
 public struct ArtworkPayload: Sendable {
     public let data: Data
     public let fromMemory: Bool
+    public let source: ArtworkSource
 }
 
-/// Process-lifetime image cache that never persists album art across cold starts.
-public actor ArtworkCache {
-    private struct Download {
-        let token: UUID
-        let task: Task<Data, Error>
+/// HTTP failure metadata needed by the bounded sync engine.
+public struct ArtworkHTTPError: LocalizedError, Sendable {
+    public let status: Int
+    public let retryAfter: String?
 
-        /// Create one byte request shared by every concurrent decoded size.
-        ///
-        /// - Parameters:
-        ///   - token: Identity of this in-flight request.
-        ///   - task: Ephemeral request that caches its completed bytes.
-        init(token: UUID, task: Task<Data, Error>) {
-            self.token = token
-            self.task = task
+    public init(status: Int, retryAfter: String? = nil) {
+        self.status = status
+        self.retryAfter = retryAfter
+    }
+
+    public var errorDescription: String? {
+        FestivalAPIError.httpStatus(status).localizedDescription
+    }
+
+    static func scopeAllowed(
+        _ scope: ArtworkRequestScope, gate: ArtworkNetworkGate
+    ) -> Bool {
+        switch scope {
+        case .onDemand: gate.allowsOnDemand
+        case .backdrop: gate.allowsBackdrop
+        case .bulk: gate.allowsBulk
         }
     }
 
+    static func digest(_ data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+}
+
+/// Process-lifetime memory cache with optional local-first persistent backing.
+public actor ArtworkCache {
+    private final class Download: @unchecked Sendable {
+        let token: UUID
+        let task: Task<Data, Error>
+        var cacheInMemory = false
+
+        init(token: UUID, task: Task<Data, Error>, cacheInMemory: Bool) {
+            self.token = token
+            self.task = task
+            self.cacheInMemory = cacheInMemory
+        }
+    }
+
+    private static let log = Logger(
+        subsystem: "com.sfenton.festivalscoretracker", category: "artwork-cache"
+    )
     private let transport: any HTTPTransport
     private let images = NSCache<NSURL, NSData>()
+    private let diskStore: ArtworkDiskStore?
     private var retained: [URL: Data] = [:]
     private var retainedRecency: [URL] = []
+    private var memoryURLs: Set<URL> = []
     private var retainedBytes = 0
     private let retainedByteLimit: Int
     private let retainedEntryLimit = 64
     private var inFlight: [URL: Download] = [:]
+    private var networkInFlight: [URL: Download] = [:]
     private var generation = 0
+    private var lastDiskMaintenanceAt: Date?
+    public private(set) var writesEnabled: Bool
+    public nonisolated let networkGate: ArtworkNetworkGate
 
     /// Use the same ephemeral transport contract as the JSON client.
     ///
     /// - Parameters:
     ///   - transport: Injectable, disk-cache-free HTTP transport.
     ///   - memoryLimit: Maximum raw-artwork bytes retained within this process.
+    ///   - diskStore: Optional app-owned persistence. Bare tests default to memory only.
     public init(
         transport: any HTTPTransport = URLSessionHTTPTransport(),
-        memoryLimit: Int = 32_000_000
+        memoryLimit: Int = 32_000_000,
+        diskStore: ArtworkDiskStore? = nil,
+        networkGate: ArtworkNetworkGate = .open(),
+        writesEnabled: Bool = true
     ) {
         self.transport = transport
+        self.diskStore = diskStore
+        self.networkGate = networkGate
+        self.writesEnabled = writesEnabled
         images.totalCostLimit = max(1, memoryLimit)
         retainedByteLimit = max(1, min(memoryLimit, 16_000_000))
     }
 
-    /// Discard old art when the observed service publication advances.
+    /// Discard old in-process art when a caller explicitly advances a generation.
     public func clearForPublicationChange() {
         generation += 1
-        images.removeAllObjects()
-        retained.removeAll()
-        retainedRecency.removeAll()
-        retainedBytes = 0
-        for download in inFlight.values {
-            download.task.cancel()
-        }
-        inFlight.removeAll()
+        clearMemory()
+        cancelDownloads()
     }
 
-    /// Reuse memory first, coalescing concurrent image requests to one download.
+    /// Reuse memory first, then disk, coalescing any permitted network request.
     ///
-    /// - Parameter url: HTTPS CDN or loopback fixture image URL.
-    /// - Returns: Validated image bytes and whether they came from memory.
-    /// - Throws: Network, HTTP or artwork validation failures.
-    public func load(_ url: URL) async throws -> ArtworkPayload {
+    /// - Parameters:
+    ///   - url: HTTPS CDN or loopback fixture image URL.
+    ///   - raw: Exact raw album-art string persisted with a network result.
+    ///   - allowNetwork: False prevents any HTTP byte transfer and yields a miss.
+    /// - Returns: Validated bytes and their origin.
+    /// - Throws: Cache miss, HTTP, validation or cancellation failures.
+    public func load(
+        _ url: URL, raw: String? = nil, allowNetwork: Bool = true,
+        expectedSHA256: String? = nil, scope: ArtworkRequestScope = .onDemand
+    ) async throws -> ArtworkPayload {
         try Task.checkCancellation()
         if let bytes = retained[url] {
-            retainedRecency.removeAll { $0 == url }
-            retainedRecency.append(url)
-            return ArtworkPayload(data: bytes, fromMemory: true)
+            touch(url)
+            return ArtworkPayload(data: bytes, fromMemory: true, source: .memory)
         }
         if let cached = images.object(forKey: url as NSURL) {
             let bytes = cached as Data
             remember(bytes, for: url)
-            return ArtworkPayload(data: bytes, fromMemory: true)
+            return ArtworkPayload(data: bytes, fromMemory: true, source: .memory)
         }
-        let observedGeneration = generation
-        let download: Download
-        if let existing = inFlight[url] {
-            download = existing
-        } else {
-            let transport = self.transport
-            let token = UUID()
-            let task = Task { [weak self] in
-                do {
-                    var request = URLRequest(
-                        url: url, cachePolicy: .reloadIgnoringLocalCacheData
-                    )
-                    request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
-                    let response = try await transport.send(request)
-                    ProductionEventSignposts.artworkReceived()
-                    guard response.status == 200 else {
-                        throw FestivalAPIError.httpStatus(response.status)
-                    }
-                    guard response.header("Content-Type")?.lowercased().hasPrefix("image/") == true,
-                          !response.data.isEmpty,
-                          response.data.count <= 8_000_000 else {
-                        throw FestivalAPIError.invalidArtwork
-                    }
-                    guard let self else { throw CancellationError() }
-                    try await self.finishDownload(
-                        response.data, url: url, token: token,
-                        observedGeneration: observedGeneration
-                    )
-                    return response.data
-                } catch {
-                    await self?.discardDownload(url: url, token: token)
-                    throw error
-                }
-            }
-            download = Download(token: token, task: task)
-            inFlight[url] = download
+        if let diskStore,
+           let bytes = await {
+               if let expectedSHA256 { return await diskStore.load(sha256: expectedSHA256) }
+               return await diskStore.load(url)
+           }() {
+            remember(bytes, for: url)
+            return ArtworkPayload(data: bytes, fromMemory: false, source: .disk)
         }
+        guard allowNetwork else { throw FestivalAPIError.artworkNotCached }
+        if !networkGate.snapshot.pathKnown {
+            _ = await networkGate.waitForInitialPath()
+        }
+        guard Self.scopeAllowed(scope, gate: networkGate) else {
+            throw FestivalAPIError.artworkNetworkBlocked
+        }
+        let download = sharedDownload(
+            url, raw: raw, cacheInMemory: true,
+            expectedSHA256: expectedSHA256, scope: scope
+        )
         let data = try await download.task.value
-        guard generation == observedGeneration else { throw CancellationError() }
         try Task.checkCancellation()
-        return ArtworkPayload(data: data, fromMemory: false)
+        remember(data, for: url)
+        return ArtworkPayload(data: data, fromMemory: false, source: .network)
     }
 
-    /// Store one completed request only inside its publication generation.
+    /// Populate the disk store for sync without decoding or inserting bytes in memory.
     ///
     /// - Parameters:
-    ///   - data: Validated artwork bytes.
-    ///   - url: Exact artwork URL.
-    ///   - token: Identity of this shared in-flight request.
-    ///   - observedGeneration: Publication generation when the request started.
-    /// - Throws: Cancellation for a cleared generation or task.
-    private func finishDownload(
+    ///   - url: Exact canonical artwork URL.
+    ///   - raw: Exact service raw path retained for cold-start seeding.
+    public func ensureCached(_ url: URL, raw: String? = nil) async throws {
+        guard writesEnabled, let diskStore, networkGate.allowsBulk else {
+            throw FestivalAPIError.artworkNetworkBlocked
+        }
+        if await diskStore.contains(url) { return }
+        let download = sharedDownload(
+            url, raw: raw, priority: .utility, cacheInMemory: false,
+            expectedSHA256: nil, scope: .bulk
+        )
+        _ = try await download.task.value
+        try Task.checkCancellation()
+    }
+
+    /// Check persistent availability without a disk read, decode or memory insert.
+    ///
+    /// - Parameter url: Exact canonical artwork URL.
+    /// - Returns: True when a disk entry and matching blob are present.
+    public func isCached(_ url: URL) async -> Bool {
+        guard let diskStore else { return false }
+        return await diskStore.contains(url)
+    }
+
+    /// Check a validated sync object without reading or decoding it.
+    public func isCached(sha256: String) async -> Bool {
+        guard let diskStore else { return false }
+        return await diskStore.contains(sha256: sha256)
+    }
+
+    /// Commit bytes already verified by the sync API client.
+    public func storeSyncObject(
+        _ data: Data, item: SyncArtworkItem, contentType: String
+    ) async throws {
+        guard writesEnabled, let diskStore else { return }
+        try await diskStore.store(
+            data, sha256: item.sha256, raw: item.raw, contentType: contentType
+        )
+        networkGate.notifyLocalCacheUpdated()
+    }
+
+    /// Reconcile CDN-on-demand entries with a confirmed public sync domain.
+    public func reconcileWithSync(
+        referencedShas: Set<String>, syncedRaws: Set<String>,
+        pruneUnreferenced: Bool
+    ) async -> Set<String> {
+        guard writesEnabled, let diskStore else { return [] }
+        return await diskStore.reconcileWithSync(
+            referencedShas: referencedShas, syncedRaws: syncedRaws,
+            pruneUnreferenced: pruneUnreferenced
+        )
+    }
+
+    /// Remove one confirmed orphan and all decoded memory copies.
+    public func removeSyncObject(sha256: String, raws: Set<String> = []) async {
+        await diskStore?.remove(sha256: sha256)
+        for url in retained.keys where raws.contains(url.lastPathComponent) {
+            retained[url] = nil
+            images.removeObject(forKey: url as NSURL)
+        }
+    }
+
+    /// Drop a legacy URL reference now that its SHA-addressed object exists.
+    public func removeLegacyURL(_ url: URL) async {
+        await diskStore?.removeLegacyURL(url)
+    }
+
+    /// Evict memory and mark disk entries by the latest validated reference set.
+    ///
+    /// - Parameter urls: Canonical catalogue plus Shop artwork URLs.
+    public func retain(
+        urls: [URL], rawByURL: [URL: String] = [:]
+    ) async {
+        let allowed = Set(urls)
+        for url in memoryURLs.subtracting(allowed) {
+            retained.removeValue(forKey: url).map { retainedBytes -= $0.count }
+            retainedRecency.removeAll { $0 == url }
+            images.removeObject(forKey: url as NSURL)
+            memoryURLs.remove(url)
+        }
+        if let diskStore, writesEnabled {
+            await diskStore.retain(urls: urls, rawByURL: rawByURL)
+        }
+    }
+
+    /// Allow or pause future disk writes without changing memory or disk reads.
+    @discardableResult
+    public func setWritesEnabled(_ enabled: Bool) async -> Bool {
+        guard writesEnabled != enabled else { return false }
+        writesEnabled = enabled
+        if !enabled {
+            cancelBulkDownloads()
+        }
+        await diskStore?.setWritesEnabled(enabled)
+        return true
+    }
+
+    /// Explicitly clear all synced artwork while leaving the mounted layers alone.
+    public func clearAllSyncedData() async {
+        generation += 1
+        cancelDownloads()
+        clearMemory()
+        await diskStore?.clearAll()
+    }
+
+    /// Flush manifest work after sync completion or app backgrounding.
+    public func flushPersistence() async {
+        guard let diskStore else { return }
+        let now = Date.now
+        if lastDiskMaintenanceAt.map({ now.timeIntervalSince($0) >= 600 }) ?? true {
+            lastDiskMaintenanceAt = now
+            await diskStore.sweepTemporaryFiles()
+        }
+        guard writesEnabled else { return }
+        await diskStore.flush()
+    }
+
+    /// Current durable byte and object counts.
+    public func storageUsage() async -> (bytes: Int64, count: Int) {
+        guard let diskStore else { return (0, 0) }
+        return await diskStore.usage()
+    }
+
+    /// Durable byte updates emitted after every object mutation.
+    public func storageUsageUpdates() async -> AsyncStream<Int64>? {
+        await diskStore?.usageUpdates
+    }
+
+    /// Raw artwork strings persisted for an early local-only carousel seed.
+    ///
+    /// - Parameter maximumCount: Maximum decorative paths to seed.
+    /// - Returns: Last accessed paths with the last shown cover first.
+    public func seededPaths(maximumCount: Int = 100) async -> [String] {
+        guard let diskStore else { return [] }
+        return await diskStore.seededPaths(maximumCount: maximumCount)
+    }
+
+    /// Record the currently painted raw path for next-launch ordering.
+    ///
+    /// - Parameter raw: Service artwork string.
+    public func markShown(raw: String) async {
+        guard writesEnabled, let diskStore else { return }
+        await diskStore.markShown(raw: raw)
+    }
+
+    /// Clear only process-memory state while leaving durable, referenced art intact.
+    public func clearMemory() {
+        images.removeAllObjects()
+        retained.removeAll()
+        retainedRecency.removeAll()
+        retainedBytes = 0
+        memoryURLs.removeAll()
+    }
+}
+
+// MARK: - Shared download
+
+private extension ArtworkCache {
+    private func sharedDownload(
+        _ url: URL, raw: String?, priority: TaskPriority? = nil,
+        cacheInMemory: Bool, expectedSHA256: String?,
+        scope: ArtworkRequestScope
+    ) -> Download {
+        let requestKey = url
+        let inflight = cacheInMemory ? networkInFlight : inFlight
+        if let existing = inflight[requestKey] {
+            existing.cacheInMemory = existing.cacheInMemory || cacheInMemory
+            return existing
+        }
+        let transport = self.transport
+        let token = UUID()
+        let observedGeneration = generation
+        let diskStore = self.diskStore
+        let writesEnabled = self.writesEnabled
+        let networkPolicy = networkGate.snapshot
+        let persistsFetches = networkGate.persistsFetches
+        let recoveryGate = networkGate
+        let persistedRaw = raw ?? url.absoluteString
+        let task = Task(priority: priority) { [weak self] in
+            do {
+                let timeouts = Self.timeouts(for: scope)
+                var request = URLRequest(
+                    url: url, cachePolicy: .reloadIgnoringLocalCacheData
+                )
+                request.timeoutInterval = timeouts.idle
+                request.allowsExpensiveNetworkAccess =
+                    networkPolicy.allowsExpensive(for: scope)
+                request.allowsConstrainedNetworkAccess =
+                    networkPolicy.allowsConstrained(for: scope)
+                if !url.path.hasPrefix("/api/sync/artwork/") {
+                    request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
+                }
+                let response: HTTPResult
+                do {
+                    response = try await Self.send(
+                        request, with: transport, wallTimeout: timeouts.wall
+                    )
+                } catch let error as URLError
+                    where error.networkUnavailableReason == .expensive
+                    || error.networkUnavailableReason == .constrained {
+                    throw FestivalAPIError.artworkNetworkBlocked
+                }
+                ProductionEventSignposts.artworkReceived()
+                guard response.status == 200 else {
+                    throw ArtworkHTTPError(
+                        status: response.status, retryAfter: response.header("Retry-After")
+                    )
+                }
+                if response.header("Content-Type")?.lowercased().hasPrefix("text/html") == true {
+                    throw FestivalAPIError.captivePortalOrUnreachable
+                }
+                guard response.header("Content-Type")?.lowercased().hasPrefix("image/") == true,
+                      !response.data.isEmpty,
+                      response.data.count <= 8_388_608,
+                      Self.matchesExpectedContentLength(response),
+                      let contentType = response.header("Content-Type") else {
+                    throw FestivalAPIError.invalidArtwork
+                }
+                if let expectedSHA256,
+                   ArtworkCache.digest(response.data) != expectedSHA256 {
+                    throw FestivalAPIError.invalidArtwork
+                }
+                if writesEnabled, persistsFetches, let diskStore {
+                    do {
+                        if let expectedSHA256 {
+                            try await diskStore.store(
+                                response.data, sha256: expectedSHA256,
+                                raw: persistedRaw, contentType: contentType
+                            )
+                        } else {
+                            try await diskStore.store(
+                                response.data, for: url, raw: persistedRaw,
+                                etag: response.header("ETag"),
+                                lastModified: response.header("Last-Modified"),
+                                contentType: contentType
+                            )
+                        }
+                        if scope == .bulk {
+                            recoveryGate.notifyLocalCacheUpdated()
+                        }
+                    } catch {
+                        Self.log.error(
+                            "Artwork disk write unavailable for \(url.absoluteString): \(error.localizedDescription)"
+                        )
+                    }
+                }
+                guard let self else { throw CancellationError() }
+                try await self.finishDownload(
+                    response.data, url: url, token: token,
+                    observedGeneration: observedGeneration
+                )
+                return response.data
+            } catch {
+                await self?.discardDownload(
+                    url: url, token: token, cacheInMemory: cacheInMemory
+                )
+                throw error
+            }
+        }
+        let download = Download(
+            token: token, task: task, cacheInMemory: cacheInMemory
+        )
+        if cacheInMemory {
+            networkInFlight[url] = download
+        } else {
+            inFlight[url] = download
+        }
+        return download
+    }
+
+    func finishDownload(
         _ data: Data, url: URL, token: UUID, observedGeneration: Int
     ) throws {
         guard generation == observedGeneration else { throw CancellationError() }
         try Task.checkCancellation()
-        images.setObject(data as NSData, forKey: url as NSURL, cost: data.count)
-        remember(data, for: url)
-        if inFlight[url]?.token == token {
+        let tableToken = networkInFlight[url]?.token == token
+            ? networkInFlight[url]?.token : inFlight[url]?.token
+        if tableToken == token {
+            let cacheInMemory = networkInFlight[url]?.token == token
+            if (networkInFlight[url] ?? inFlight[url])?.cacheInMemory == true {
+                remember(data, for: url)
+            }
+            if cacheInMemory {
+                networkInFlight[url] = nil
+            } else {
+                inFlight[url] = nil
+            }
+        }
+    }
+
+    func discardDownload(url: URL, token: UUID, cacheInMemory: Bool) {
+        if cacheInMemory, networkInFlight[url]?.token == token {
+            networkInFlight[url] = nil
+        } else if inFlight[url]?.token == token {
             inFlight[url] = nil
         }
     }
 
-    /// Forget a failed or cleared request if a newer request did not replace it.
-    ///
-    /// - Parameters:
-    ///   - url: Exact artwork URL.
-    ///   - token: Identity of the failed request.
-    private func discardDownload(url: URL, token: UUID) {
-        if inFlight[url]?.token == token {
-            inFlight[url] = nil
-        }
+    func cancelDownloads() {
+        cancelBulkDownloads()
+        networkInFlight.values.forEach { $0.task.cancel() }
+        networkInFlight.removeAll()
     }
 
-    /// Keep recent validated art strongly across backgrounding; NSCache alone may evict it.
-    ///
-    /// - Parameters:
-    ///   - data: Already-validated bytes no larger than one allowed image response.
-    ///   - url: Exact CDN or loopback artwork URL.
-    private func remember(_ data: Data, for url: URL) {
+    func cancelBulkDownloads() {
+        inFlight.values.forEach { $0.task.cancel() }
+        inFlight.removeAll()
+    }
+
+    func remember(_ data: Data, for url: URL) {
         if let old = retained.removeValue(forKey: url) {
             retainedBytes -= old.count
-            retainedRecency.removeAll { $0 == url }
         }
-        guard data.count <= retainedByteLimit else { return }
+        memoryURLs.insert(url)
+        images.setObject(data as NSData, forKey: url as NSURL, cost: data.count)
+        touch(url)
         retained[url] = data
         retainedBytes += data.count
         retainedRecency.append(url)
@@ -170,6 +487,78 @@ public actor ArtworkCache {
             if let evicted = retained.removeValue(forKey: oldest) {
                 retainedBytes -= evicted.count
             }
+        }
+    }
+
+    func touch(_ url: URL) {
+        retainedRecency.removeAll { $0 == url }
+        retainedRecency.append(url)
+    }
+
+    static func scopeAllowed(
+        _ scope: ArtworkRequestScope, gate: ArtworkNetworkGate
+    ) -> Bool {
+        switch scope {
+        case .onDemand: gate.allowsOnDemand
+        case .backdrop: gate.allowsBackdrop
+        case .bulk: gate.allowsBulk
+        }
+    }
+
+    static func digest(_ data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    static func matchesExpectedContentLength(_ response: HTTPResult) -> Bool {
+        guard let raw = response.header("Content-Length") else { return true }
+        guard let expected = Int64(raw), expected >= 0, expected <= 8_388_608 else {
+            return false
+        }
+        return expected == Int64(response.data.count)
+    }
+
+    static func timeouts(
+        for scope: ArtworkRequestScope
+    ) -> (idle: TimeInterval, wall: TimeInterval) {
+        #if DEBUG
+        if let milliseconds = debugTimeout(
+            scope == .bulk
+                ? "FST_DEBUG_SYNC_TIMEOUT_MS" : "FST_DEBUG_ARTWORK_TIMEOUT_MS"
+        ) {
+            let seconds = milliseconds / 1_000
+            return (seconds, seconds)
+        }
+        #endif
+        switch scope {
+        case .onDemand: return (15, 20)
+        case .backdrop: return (20, 25)
+        case .bulk: return (20, 45)
+        }
+    }
+
+    #if DEBUG
+    static func debugTimeout(_ key: String) -> Double? {
+        guard let raw = ProcessInfo.processInfo.environment[key],
+              let milliseconds = Double(raw), milliseconds > 0 else {
+            return nil
+        }
+        return milliseconds
+    }
+    #endif
+
+    static func send(
+        _ request: URLRequest, with transport: any HTTPTransport,
+        wallTimeout: TimeInterval
+    ) async throws -> HTTPResult {
+        try await withThrowingTaskGroup(of: HTTPResult.self) { group in
+            group.addTask { try await transport.send(request) }
+            group.addTask {
+                try await Task.sleep(for: .seconds(wallTimeout))
+                throw URLError(.timedOut)
+            }
+            let result = try await group.next()!
+            group.cancelAll()
+            return result
         }
     }
 }

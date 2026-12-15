@@ -28,7 +28,18 @@ struct SongOverlay: Equatable, Identifiable {
     /// - Parameter date: Render time.
     /// - Returns: Opacity in 0...1 on the CSS `ease` curve.
     func opacity(at date: Date) -> Double {
-        BackdropEasing.cssEase(date.timeIntervalSince(start) / Self.fadeDuration)
+        opacity(at: date, stillBackground: DebugAnimationOverride.stillBackground)
+    }
+
+    /// Evaluate a reveal with an explicit deterministic-still override.
+    ///
+    /// - Parameters:
+    ///   - date: Render time.
+    ///   - stillBackground: True for an immediate cut.
+    /// - Returns: Opacity in 0...1.
+    func opacity(at date: Date, stillBackground: Bool) -> Double {
+        guard !stillBackground else { return 1 }
+        return BackdropEasing.cssEase(date.timeIntervalSince(start) / Self.fadeDuration)
     }
 
     static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id }
@@ -90,6 +101,7 @@ struct CoverLayer: Identifiable, Equatable {
     /// - Parameter date: Render time.
     /// - Returns: Remaining seconds.
     func remaining(at date: Date) -> TimeInterval {
+        guard !DebugAnimationOverride.stillBackground else { return 0 }
         let start = exit?.start ?? overlay.start
         return max(0, SongOverlay.fadeDuration - date.timeIntervalSince(start))
     }
@@ -143,7 +155,7 @@ struct ArtworkBackdropCanvas: View {
         GeometryReader { geometry in
             let size = geometry.size
             ZStack {
-                BrandTokens.appBackground
+                BackdropPresentation.baseColor
                 if showsArt {
                     ForEach(carousel.layers) { layer in
                         if let image = layer.image {
@@ -288,7 +300,7 @@ struct CoverLayerView: View {
                 .colorMultiply(ArtworkBackdropCanvas.gray(lightness))
                 .accessibilityHidden(true)
             } else {
-                BrandTokens.appBackground
+                BackdropPresentation.baseColor
                     .frame(width: size.width, height: size.height)
             }
         }

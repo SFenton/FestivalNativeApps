@@ -20,6 +20,10 @@ import Testing
         appLessTransparency: false, systemReduceTransparency: true, constrained: false))
     #expect(!BackdropPresentation.showsArt(
         appLessTransparency: false, systemReduceTransparency: false, constrained: true))
+    #expect(BackdropPresentation.showsArt(
+        appLessTransparency: false, systemReduceTransparency: false, constrained: true,
+        hasLocalArt: true
+    ))
 }
 
 /// The shared policy factory maps each input onto the same decision the hosts rely on.
@@ -46,6 +50,7 @@ import Testing
     #expect(!policy(satisfied: false).mayLoad)
     #expect(!policy(reduceTransparency: true).mayLoad)
     #expect(!policy(saveData: true).mayLoad)
+    #expect(policy(saveData: true).mayDisplay)
     #expect(!policy(count: 0).mayLoad)
     #expect(policy(reduceMotion: true).mayLoad && !policy(reduceMotion: true).mayAnimate)
     #expect(policy(disable: true).mayLoad && !policy(disable: true).mayAnimate)

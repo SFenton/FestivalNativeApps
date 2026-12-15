@@ -652,7 +652,9 @@ struct SongsPipeline {
                 await withTaskGroup(of: Void.self) { downloads in
                     for raw in artworkPaths {
                         downloads.addTask {
-                            _ = try? await session.preparedArtwork(raw: raw, maxPixels: 132)
+                            _ = try? await session.preparedArtwork(
+                                raw: raw, maxPixels: 132, scope: .backdrop
+                            )
                         }
                     }
                     await downloads.waitForAll()

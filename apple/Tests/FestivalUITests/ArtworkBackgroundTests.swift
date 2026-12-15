@@ -15,6 +15,10 @@ private func fixtureCover() throws -> CGImage {
     return try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
 }
 
+@Test func artworkFailuresAlwaysUseTheCalmPlaceholderSymbol() {
+    #expect(ArtworkTile.failureSymbol == "music.note")
+}
+
 /// Return original PNG bytes or deliberate HTTP failures for named covers.
 private actor ArtworkResponseTransport: HTTPTransport {
     let data: Data
@@ -338,6 +342,53 @@ func artworkEngineStopsAfterPoolFailureBudget() async throws {
     #expect(!state.layers[1].moving)
     state.clear()
     #expect(!state.hasImage && state.layers.allSatisfy { $0.image == nil })
+}
+
+/// A motion resumed at its endpoint keeps the exact preset and settled transform.
+@Test func resumeMotionAtEndpointDoesNotTeleportToANewPreset() throws {
+    let image = try fixtureCover()
+    let original = ArtworkMotionPreset.all[3]
+    let fallback = ArtworkMotionPreset.all[8]
+    let start = Date(timeIntervalSinceReferenceDate: 1_000)
+    var state = ArtworkBackdropState()
+    state.show(image, raw: "first", fade: false)
+    state.startMotion(original, now: start)
+    state.pauseMotion(now: start.addingTimeInterval(6))
+    state.resumeMotion(or: fallback, now: start.addingTimeInterval(10))
+
+    #expect(state.layers[state.active].motion == original)
+    #expect(state.layers[state.active].motionFraction == 1)
+    #expect(!state.layers[state.active].moving)
+    #expect(state.layers[state.active].fadeStart == nil)
+}
+
+/// Foreground deactivation freezes reveals; normal motion pausing does not.
+@Test func revealAndMotionPauseOnDifferentLifecycleBoundaries() throws {
+    let image = try fixtureCover()
+    let start = Date(timeIntervalSinceReferenceDate: 2_000)
+    var state = ArtworkBackdropState()
+    state.show(
+        image, raw: "first", now: start, fade: true, fadeStyle: .dissolve
+    )
+    state.startMotion(ArtworkMotionPreset.all[0], now: start)
+    state.pauseMotion(now: start.addingTimeInterval(0.1))
+    #expect(state.layers[state.active].fadeStart == start)
+    #expect(!state.layers[state.active].moving)
+
+    state.pauseForDeactivation(now: start.addingTimeInterval(0.15))
+    let held = state.layers[state.active]
+    #expect(held.fadeStart == nil)
+    #expect(held.fadeOpacity(at: start.addingTimeInterval(1)) > 0.6)
+    state.resumeFades(now: start.addingTimeInterval(2))
+    #expect(state.layers[state.active].fadeStart != nil)
+}
+
+/// Both reveal styles cut immediately for deterministic background snapshots.
+@Test func stillBackgroundUsesImmediateArtworkCuts() throws {
+    #expect(ArtworkFadeStyle.carousel.duration(stillBackground: true) == 0)
+    #expect(ArtworkFadeStyle.dissolve.duration(stillBackground: true) == 0)
+    let overlay = SongOverlay(raw: "fixture", image: try fixtureCover(), start: .distantPast)
+    #expect(overlay.opacity(at: .distantPast, stillBackground: true) == 1)
 }
 
 /// Data Saver must remove both the cover and dim layer rather than downloading.

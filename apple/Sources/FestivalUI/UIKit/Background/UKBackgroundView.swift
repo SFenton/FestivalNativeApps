@@ -29,6 +29,8 @@ final class UKBackgroundView: UIView {
     private var slotViews: [Int: CarouselSlotView] = [:]
     private var coverViews: [UUID: UKCoverLayerView] = [:]
     nonisolated(unsafe) private var settingsObserver: NSObjectProtocol?
+    nonisolated(unsafe) private var foregroundObservers: [NSObjectProtocol] = []
+    private(set) var foregroundResumeEpoch = 0
     private var probe: UKBackgroundProbeView?
 
     /// Creates the backdrop for a session.
@@ -39,22 +41,50 @@ final class UKBackgroundView: UIView {
         host = UKBackgroundHost(session: session)
         super.init(frame: .zero)
         Self.installCount += 1
-        backgroundColor = BrandUIColors.appBackground
+        backgroundColor = BackdropPresentation.baseUIColor
         clipsToBounds = true
         isUserInteractionEnabled = false
         isAccessibilityElement = false
         accessibilityElementsHidden = true
         autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        host.prepareArtwork = { [weak self] image in
+            guard let self else { return }
+            _ = await DimmedArtwork.preparedImage(
+                image, lightness: 1 - self.dimming,
+                background: BackdropPresentation.baseCGColor
+            )
+        }
         settingsObserver = NotificationCenter.default.addObserver(
             forName: UKSettings.didChange, object: nil, queue: .main
         ) { [weak self] _ in MainActor.assumeIsolated { self?.apply() } }
         registerForTraitChanges([UITraitAccessibilityContrast.self]) { (view: UKBackgroundView, _) in
             view.apply()
         }
+        for name in [
+            UIScene.willEnterForegroundNotification,
+            UIScene.didActivateNotification,
+        ] {
+            foregroundObservers.append(NotificationCenter.default.addObserver(
+                forName: name, object: nil, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, self.window != nil else { return }
+                    self.foregroundResumeEpoch += 1
+                    self.reattachAnimations()
+                    self.apply()
+                }
+            })
+        }
         #if DEBUG
         if ProcessInfo.processInfo.environment["FST_DEBUG_BACKGROUND_PROBE"] == "1" {
             probe = UKBackgroundProbeView()
             host.didEvaluate = { [weak self] in self?.updateProbe() }
+            foregroundObservers.append(NotificationCenter.default.addObserver(
+                forName: UKArtworkTileView.placeholderNotification,
+                object: nil, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.updateProbe() }
+            })
         }
         #endif
         observation.observe { [weak self] in self?.apply() }
@@ -66,6 +96,7 @@ final class UKBackgroundView: UIView {
 
     deinit {
         if let settingsObserver { NotificationCenter.default.removeObserver(settingsObserver) }
+        foregroundObservers.forEach(NotificationCenter.default.removeObserver)
     }
 
     // MARK: Installation
@@ -123,17 +154,18 @@ final class UKBackgroundView: UIView {
         defer { updateProbe() }
 
         if DebugAnimationOverride.noBackdrop {
-            showOnly(color: BrandUIColors.appBackground)
+            showOnly(color: BackdropPresentation.baseUIColor)
             return
         }
         if DebugAnimationOverride.flatBackdrop {
-            showOnly(color: UIColor(white: 0.5 * (1 - dimming), alpha: 1))
+            showOnly(color: BackdropPresentation.baseUIColor)
             return
         }
         let showsArt = BackdropPresentation.showsArt(
             appLessTransparency: UKSettings.bool("fst.accessibility.lessTransparency", default: false),
             systemReduceTransparency: UIAccessibility.isReduceTransparencyEnabled,
-            constrained: constrained
+            constrained: constrained,
+            hasLocalArt: carousel.hasImage || overlay?.image != nil
         )
         let animate = window != nil
         let lightness = 1 - dimming
@@ -252,7 +284,13 @@ final class UKBackgroundView: UIView {
             $0.blocksCarousel(at: now)
                 && coverViews[$0.id]?.hasOpaqueContents == true
         }
-        backgroundColor = opaqueSlot || opaqueCover ? nil : BrandUIColors.appBackground
+        backgroundColor = opaqueSlot || opaqueCover ? nil : BackdropPresentation.baseUIColor
+    }
+
+    /// Rejoin Core Animations the render server may strip while a scene is inactive.
+    func reattachAnimations() {
+        slotViews.values.forEach { $0.reattachAnimations() }
+        coverViews.values.forEach { $0.reattachAnimations() }
     }
 
     // MARK: Debug probe
@@ -280,6 +318,15 @@ final class UKBackgroundView: UIView {
             "deactivated=\(host.artworkOnDeactivation ?? "none")",
             "activated=\(host.artworkOnActivation ?? "none")",
             "activatedMoving=\(host.artworkMovingOnActivation.map { $0 ? "1" : "0" } ?? "none")",
+            "resumeEpoch=\(foregroundResumeEpoch)",
+            "initialResolved=\(coordinator.hasResolvedInitialMode ? 1 : 0)",
+            "bootPhase=\(coordinator.hasResolvedInitialMode ? "resolved" : "pending")",
+            "fade=\(state.layers[state.active].fadeOpacity(at: Date()))",
+            "carouselSource=\(state.currentRaw.flatMap(session.artworkSource(raw:)).map(String.init(describing:)) ?? "none")",
+            "coverSource=\(coordinator.overlay.flatMap { session.artworkSource(raw: $0.raw) }.map(String.init(describing:)) ?? "none")",
+            "carouselReady=\(slotViews[state.active]?.hasOpaqueArtwork == true ? 1 : 0)",
+            "coverReady=\(coordinator.overlay.flatMap { coverViews[$0.id]?.hasOpaqueContents } == true ? 1 : 0)",
+            "tilePlaceholder=\(UKArtworkTileView.debugBlockedPlaceholder ? "music.note" : "none")",
         ].joined(separator: ";")
         #endif
     }
@@ -315,6 +362,9 @@ final class UKCoverLayerView: UIView {
     private var appliedLightness: Double?
     private var artworkTask: Task<Void, Never>?
     private var fadeCompletion: ArtworkFadeCompletion?
+    private var pendingLayer: CoverLayer?
+    private var artworkReadyAt: Date?
+    private var lastAnimate = false
 
     /// Called when an opaque bitmap becomes ready.
     var onArtworkReady: (() -> Void)?
@@ -358,6 +408,8 @@ final class UKCoverLayerView: UIView {
     ///   - lightness: Remaining brightness for art (the brand surface is never dimmed).
     ///   - animate: Whether the window is on screen.
     func apply(layer cover: CoverLayer, lightness: Double, animate: Bool) {
+        pendingLayer = cover
+        lastAnimate = animate
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         if let image = cover.overlay.image {
@@ -366,6 +418,10 @@ final class UKCoverLayerView: UIView {
             if artworkID != ObjectIdentifier(image) || appliedLightness != lightness {
                 artworkID = ObjectIdentifier(image)
                 appliedLightness = lightness
+                artworkReadyAt = nil
+                imageLayer.contents = nil
+                imageLayer.opacity = 0
+                imageLayer.isOpaque = false
                 prepareArtwork(image, lightness: lightness)
             }
         } else {
@@ -373,7 +429,7 @@ final class UKCoverLayerView: UIView {
             artworkID = nil
             appliedLightness = nil
             imageLayer.contents = nil
-            imageLayer.backgroundColor = BrandUIColors.appBackground.cgColor
+            imageLayer.backgroundColor = BackdropPresentation.baseCGColor
             imageLayer.isOpaque = true
         }
         CATransaction.commit()
@@ -386,16 +442,26 @@ final class UKCoverLayerView: UIView {
     /// Jump to the shared clock's current opacity, then animate the remainder.
     private func sync(_ cover: CoverLayer, animate: Bool) {
         let now = Date()
-        let current = Float(cover.opacity(at: now))
-        let left = cover.remaining(at: now)
+        let revealStart = artworkReadyAt ?? cover.overlay.start
+        artworkReadyAt = nil
+        let revealLayer = cover.exit == nil && revealStart != cover.overlay.start
+            ? CoverLayer(
+                overlay: SongOverlay(
+                    raw: cover.overlay.raw, image: cover.overlay.image, start: revealStart
+                ),
+                exit: nil
+            )
+            : cover
+        let current = Float(revealLayer.opacity(at: now))
+        let left = revealLayer.remaining(at: now)
         let target = Float(cover.target)
         imageLayer.removeAnimation(forKey: "fade")
         fadeCompletion = nil
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        imageLayer.opacity = animate || left <= 0 ? target : current
+        imageLayer.opacity = imageLayer.contents == nil ? 0 : target
         CATransaction.commit()
-        guard animate, left > 0 else { return }
+        guard imageLayer.contents != nil, animate, left > 0 else { return }
         let fade = CABasicAnimation(keyPath: "opacity")
         fade.fromValue = current
         fade.toValue = target
@@ -425,7 +491,7 @@ final class UKCoverLayerView: UIView {
     private func prepareArtwork(_ source: CGImage, lightness: Double) {
         artworkTask?.cancel()
         let id = ObjectIdentifier(source)
-        let background = BrandUIColors.appBackground.cgColor
+        let background = BackdropPresentation.baseCGColor
         if let cached = DimmedArtwork.cachedImage(source, lightness: lightness, background: background) {
             // Synchronous: the host is still applying and reads the result itself.
             installArtwork(cached, sourceID: id, lightness: lightness, notify: false)
@@ -451,12 +517,22 @@ final class UKCoverLayerView: UIView {
         _ image: CGImage, sourceID: ObjectIdentifier, lightness: Double, notify: Bool = true
     ) {
         guard artworkID == sourceID, appliedLightness == lightness else { return }
+        let wasMissing = imageLayer.contents == nil
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         imageLayer.contents = image
         imageLayer.isOpaque = true
         CATransaction.commit()
+        if wasMissing {
+            artworkReadyAt = Date()
+            if let pendingLayer { sync(pendingLayer, animate: lastAnimate) }
+        }
         if notify { onArtworkReady?() }
+    }
+
+    /// Rejoin a fade stripped from the render server during scene deactivation.
+    func reattachAnimations() {
+        if let pendingLayer { sync(pendingLayer, animate: lastAnimate) }
     }
 }
 #endif

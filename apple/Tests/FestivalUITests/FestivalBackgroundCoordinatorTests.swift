@@ -65,6 +65,18 @@ import Testing
     #expect(coordinator.resolvedMode == .song("b.png"))
 }
 
+/// A restored song resolves before playback and suppresses the carousel cold boot.
+@MainActor
+@Test func initialSongSuppressesCarouselBoot() {
+    let coordinator = FestivalBackgroundCoordinator(session: FestivalSession(
+        factory: { throw FestivalAPIError.invalidResource }
+    ))
+    coordinator.appear(UUID(), mode: .song("first.png"), visible: true)
+    #expect(coordinator.hasResolvedInitialMode)
+    #expect(coordinator.resolvedMode == .song("first.png"))
+    #expect(!coordinator.carouselVisible)
+}
+
 // MARK: - Cover transitions
 
 /// Showing a cover keeps the carousel running until settled; dismissing resumes it.

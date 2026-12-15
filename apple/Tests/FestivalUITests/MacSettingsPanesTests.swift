@@ -11,7 +11,9 @@ import Testing
 /// Every pane has a short toolbar label (HIG Toolbars: under 15 characters), a symbol
 /// and a unique identifier, and a missing or unknown stored pane restores General.
 @Test func settingsPanesHaveShortTitlesAndRestoreGeneral() {
-    #expect(SettingsPane.allCases.map(\.title) == ["General", "Songs", "Paths", "Guides", "Service", "About"])
+    #expect(SettingsPane.allCases.map(\.title) == [
+        "General", "Sync", "Songs", "Paths", "Guides", "Service", "About"
+    ])
     for pane in SettingsPane.allCases {
         #expect(pane.title.count < 15)
         #expect(!pane.symbol.isEmpty)
@@ -30,6 +32,11 @@ private let paneIdentifiers: [SettingsPane: [String]] = [
     .general: [
         "fst.settings.reduce-motion", "fst.settings.more-contrast", "fst.settings.hide-shop",
         "fst.settings.shop-highlights", "fst.settings.experimental-ranks", "fst.settings.reset",
+    ],
+    .sync: [
+        "fst.settings.sync", "fst.settings.sync-on-cellular",
+        "fst.settings.image-art-on-cellular", "fst.settings.sync-storage",
+        "fst.settings.sync-storage.clear", "fst.settings.sync.clear-all",
     ],
     .songs: [
         "fst.settings.show-instrument-icons", "fst.settings.enable-visual-order",
@@ -61,7 +68,7 @@ private func paneHost(_ pane: SettingsPane) -> (NSHostingView<some View>, NSWind
 /// Each Mac Settings pane shows its own settings (same identifiers as the iPhone page)
 /// and none of another pane's.
 @MainActor
-@Test(arguments: [SettingsPane.general, .songs, .paths, .about])
+@Test(arguments: [SettingsPane.general, .sync, .songs, .paths, .about])
 func macSettingsPaneShowsOnlyItsSettings(_ pane: SettingsPane) async throws {
     let (host, window) = paneHost(pane)
     defer { window.orderOut(nil) }

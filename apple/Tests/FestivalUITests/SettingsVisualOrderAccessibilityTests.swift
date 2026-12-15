@@ -180,6 +180,53 @@ struct SettingsVisualOrderAccessibilityTests {
         #expect(macAccessibilityFindings(nodes).isEmpty, "\(macAccessibilityFindings(nodes))")
     }
 
+    @Test func syncTopicReadsSectionsStorageAndActionsInOrder() async throws {
+        let hosted = try await Self.host(
+            topic: .syncSettings,
+            seed: ["fst.settings.syncEnabled": false],
+            until: "fst.settings.sync.clear-all"
+        )
+        defer { hosted.close() }
+        let nodes = hosted.tree("sync-topic")
+        let elements = nodes.filter(\.isElement)
+        let ids = elements.map(\.identifier)
+        let expected = [
+            "fst.settings.sync",
+            "fst.settings.sync-on-cellular",
+            "fst.settings.image-art-on-cellular",
+            "fst.settings.sync-storage",
+            "fst.settings.sync-storage.clear",
+            "fst.settings.sync.clear-all",
+        ]
+        for identifier in expected {
+            #expect(ids.contains(identifier), "\(identifier) is readable: \(ids)")
+        }
+        let indices = expected.compactMap(ids.firstIndex(of:))
+        #expect(indices == indices.sorted(), "Sync rows remain in section order")
+        let storage = try #require(
+            elements.first { $0.identifier == "fst.settings.sync-storage" }
+        )
+        let clear = try #require(
+            elements.first { $0.identifier == "fst.settings.sync-storage.clear" }
+        )
+        #expect(storage.role == "AXStaticText")
+        #expect(storage.spokenName.contains("Album Art Storage"))
+        #expect(storage.value == "0 KB")
+        #expect(clear.role == "AXButton")
+        #expect(clear.spokenName == "Clear Album Art")
+        let clearFrame = try #require(
+            nativeHostedAccessibilityFrame(
+                "fst.settings.sync-storage.clear", in: hosted.host
+            )
+        )
+        #expect(clearFrame.width >= 28 - 0.5)
+        #expect(clearFrame.height >= 28 - 0.5)
+        #expect(!(elements.first {
+            $0.identifier == "fst.settings.sync.clear-all"
+        }?.isEnabled ?? true), "Clear All is disabled at 0 KB while Sync is off")
+        #expect(macAccessibilityFindings(nodes).isEmpty, "\(macAccessibilityFindings(nodes))")
+    }
+
     /// Pressing Show Instrument Icons (AXPress) turns it off and saves it.
     @Test func pressingShowInstrumentIconsSavesIt() async throws {
         let hosted = try await Self.host(until: Self.iconsID)

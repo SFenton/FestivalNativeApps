@@ -520,6 +520,8 @@ public struct PublicPayload: Sendable {
 /// Publication-aware, read-only API client for distributable native apps.
 public actor FestivalAPI {
     let baseURL: URL
+    /// Validated origin used to partition durable sync state.
+    public nonisolated var serviceOrigin: URL { baseURL }
     let transport: any HTTPTransport
     private let cache: SessionResponseCache
     private let fixtureScenario: FixtureScenario?

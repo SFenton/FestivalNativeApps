@@ -92,6 +92,57 @@ class PatternGuardTests(unittest.TestCase):
         self.assertIn("[edge]", text)
         self.assertNotIn("[old]", text)
 
+    def test_sync_v4_rejects_v3_copy_and_wrong_trash_colour(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write(
+                root,
+                "apple/Sources/FestivalUI/Features/Settings/ArtworkCacheSettings.swift",
+                'Image(systemName: "trash")\n'
+                "    .foregroundStyle(BrandTokens.statusRed)\n"
+                'let old = "Turn off Sync?"\n',
+            )
+            _write(
+                root,
+                "apple/Sources/FestivalCore/ArtworkDiskStore.swift",
+                'public func other() { let path = "Sync.trash-\\(UUID())" }\n',
+            )
+            report = pg.Report()
+            pg.check_sync_settings_v4_guards(root, report)
+            self.assertTrue(any("v3 symbol or copy" in error for error in report.errors))
+            self.assertTrue(any("only allowed inside" in error for error in report.errors))
+            self.assertTrue(any("trash glyph" in error for error in report.errors))
+
+    def test_sync_v4_accepts_scoped_trash_and_destructive_glyph(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write(
+                root,
+                "apple/Sources/FestivalCore/ArtworkDiskStore.swift",
+                'public func clearAll() {\n'
+                '    let trash = "Sync.trash-\\(UUID().uuidString)"\n'
+                '}\n',
+            )
+            _write(
+                root,
+                "apple/Sources/FestivalUI/Features/Settings/ArtworkCacheSettings.swift",
+                'static let confirmLabel = "Clear"\n'
+                'Button(ClearSyncedDataConfirmation.confirmLabel, role: .destructive) {}\n'
+                'Image(systemName: "trash")\n'
+                "    .foregroundStyle(FestivalSheetActionColor.destructive)\n",
+            )
+            _write(
+                root,
+                "apple/Sources/FestivalUI/UIKit/Features/Settings/UKArtworkCacheSettings.swift",
+                'UIAlertAction(title: ClearSyncedDataConfirmation.confirmLabel, '
+                'style: .destructive, handler: nil)\n'
+                'let image = UIImage(systemName: "trash")\n'
+                "button.tintColor = UKModalStyle.destructive\n",
+            )
+            report = pg.Report()
+            pg.check_sync_settings_v4_guards(root, report)
+            self.assertEqual(report.errors, [])
+
 
 class RepositoryRegistryTests(unittest.TestCase):
     """The committed registry passes its own checks (the web tree is optional in CI)."""

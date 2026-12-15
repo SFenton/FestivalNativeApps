@@ -37,6 +37,9 @@ public final class MacAppModel {
     public convenience init() {
         FestivalLaunchResets.applyIfRequested()
         FestivalLaunchResets.primePagePreferences()
+        Task.detached(priority: .utility) {
+            AppStorageHygiene.sweepAtLaunch()
+        }
         var selectionStorage: UserDefaults? = .standard
         var debugPlayer: SelectedPlayerIdentity?
         var debugBand: SelectedBandIdentity?
@@ -56,12 +59,33 @@ public final class MacAppModel {
         debugBand = debug.debugSelectedBand()
         if debug.anonymous { selectionStorage = nil }
         #endif
+        let environment = ProcessInfo.processInfo.environment
+        let baseURL = (try? FestivalClientFactory.baseURL(environment: environment))
+            ?? URL(string: "https://festivalscoretracker.com")!
+        let syncWritesEnabled = ArtworkSettingsKey.bool(.syncEnabled, default: true)
+        let diskStore = ArtworkDiskStore(
+            rootDirectory: ArtworkDiskStore.defaultRoot(
+                for: baseURL, environment: environment
+            ),
+            writesEnabled: syncWritesEnabled
+        )
+        let stateStore = SyncStateStore(
+            rootDirectory: diskStore.syncRootDirectory,
+            writesEnabled: syncWritesEnabled
+        )
         let session = FestivalSession(
             factory: { try FestivalClientFactory.makeClient(environment: ProcessInfo.processInfo.environment) },
+            artwork: ArtworkCache(
+                diskStore: diskStore,
+                networkGate: .shared,
+                writesEnabled: syncWritesEnabled
+            ),
+            syncStateStore: stateStore,
             selectionStorage: selectionStorage, debugSelectedPlayer: debugPlayer,
             debugSelectedBand: debugBand,
             liveConnection: PublicationLiveConnection.isEnabled() ? PublicationLiveConnection() : nil
         )
+        session.startArtworkSync()
         self.init(
             session: session, storage: initial == nil ? .standard : nil,
             initial: initial, initialRoute: initialRoute

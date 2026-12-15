@@ -34,6 +34,9 @@ final class UKBackgroundHost {
     private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
     private var size: CGSize = .zero
     private var scale: CGFloat = 2
+    private var sceneForeground = UKBackgroundHost.anySceneForeground()
+    /// Off-main pre-dimming hook supplied by the window before a reveal is stamped.
+    var prepareArtwork: (@MainActor (CGImage) async -> Void)?
 
     /// Times the carousel loader was (re)started; a debug probe reads it to prove tab
     /// switches and pushes never restart the carousel.
@@ -55,6 +58,7 @@ final class UKBackgroundHost {
         let policy: ArtworkPlaybackPolicy
         let maxPixels: Int
         let revision: Int
+        let recoveryGeneration: Int
     }
 
     /// Inputs that decide which song cover (if any) is shown.
@@ -76,6 +80,7 @@ final class UKBackgroundHost {
             UIAccessibility.reduceTransparencyStatusDidChangeNotification,
             UIScene.didActivateNotification, UIScene.willDeactivateNotification,
             UIScene.didEnterBackgroundNotification, UIScene.willEnterForegroundNotification,
+            ArtworkNetworkGate.generationNotification,
         ]
         for name in names {
             observations.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
@@ -92,8 +97,11 @@ final class UKBackgroundHost {
                             self.artworkMovingOnActivation = state.animating
                         }
                         #endif
+                        self?.sceneForeground = true
                         self?.sceneActive = true
-                    case UIScene.willDeactivateNotification, UIScene.didEnterBackgroundNotification:
+                    case UIScene.willEnterForegroundNotification:
+                        self?.sceneForeground = true
+                    case UIScene.willDeactivateNotification:
                         // `willDeactivate` fires before the state flips: ScenePhase.inactive.
                         #if DEBUG
                         if let self, self.didEvaluate != nil, self.sceneActive {
@@ -101,6 +109,17 @@ final class UKBackgroundHost {
                         }
                         #endif
                         self?.sceneActive = false
+                        self?.session.backgroundCoordinator.carousel.pauseForDeactivation()
+                    case UIScene.didEnterBackgroundNotification:
+                        #if DEBUG
+                        if let self, self.didEvaluate != nil, self.sceneActive {
+                            self.artworkOnDeactivation = self.session.backgroundCoordinator.carousel.state.currentRaw
+                        }
+                        #endif
+                        self?.sceneForeground = false
+                        self?.sceneActive = false
+                        self?.session.backgroundCoordinator.carousel.settleForBackground()
+                        Task { await self?.session.flushArtworkPersistence() }
                     default:
                         break
                     }
@@ -154,13 +173,22 @@ final class UKBackgroundHost {
         UIApplication.shared.connectedScenes.contains { $0.activationState == .foregroundActive }
     }
 
+    /// Whether a window remains eligible to decode local foreground-inactive art.
+    private static func anySceneForeground() -> Bool {
+        UIApplication.shared.connectedScenes.contains {
+            $0.activationState == .foregroundActive || $0.activationState == .foregroundInactive
+        }
+    }
+
     /// Combine system and in-app preferences into one artwork policy.
     ///
     /// - Parameters:
     ///   - visible: Whether the carousel is uncovered.
     ///   - artCount: Number of candidate covers.
     /// - Returns: Loading and animation decisions.
-    private func policy(visible: Bool, artCount: Int) -> ArtworkPlaybackPolicy {
+    private func policy(
+        visible: Bool, artCount: Int, scope: ArtworkRequestScope
+    ) -> ArtworkPlaybackPolicy {
         ArtworkPlaybackPolicy.resolve(
             sceneActive: sceneActive,
             visible: visible,
@@ -171,8 +199,12 @@ final class UKBackgroundHost {
             disableAnimation: UKSettings.bool("fst.accessibility.disableAnimatedArtwork", default: false),
             reduceTransparency: UKSettings.bool("fst.accessibility.lessTransparency", default: false)
                 || UIAccessibility.isReduceTransparencyEnabled,
-            saveData: ArtworkNetworkStatus.shared.isConstrained,
-            lowPower: lowPower, artCount: artCount
+            saveData: scope != .onDemand && ArtworkNetworkStatus.shared.isConstrained,
+            lowPower: lowPower, artCount: artCount,
+            sceneForeground: sceneForeground,
+            networkAllowed: scope == .onDemand
+                ? ArtworkNetworkGate.shared.allowsOnDemand
+                : ArtworkNetworkGate.shared.allowsBackdrop
         )
     }
 
@@ -193,19 +225,27 @@ final class UKBackgroundHost {
         let mode = coordinator.resolvedMode
         let carouselPolicy = policy(
             visible: coordinator.carouselVisible && !FestivalSheetCoverage.shared.isCovered,
-            artCount: paths.count
+            artCount: paths.count, scope: .backdrop
         )
-        let coverPolicy = policy(visible: true, artCount: 1)
+        let coverPolicy = policy(visible: true, artCount: 1, scope: .onDemand)
         guard size != .zero else { return }
+        let recoveryKey = coordinator.carousel.state.hasImage
+            ? 0 : ArtworkNetworkGate.shared.recoveryGeneration
         let nextCarousel = CarouselKey(
-            paths: paths, policy: carouselPolicy, maxPixels: maxPixels, revision: revision
+            paths: paths, policy: carouselPolicy, maxPixels: maxPixels, revision: revision,
+            recoveryGeneration: recoveryKey
         )
-        if nextCarousel != carouselKey {
+        if coordinator.hasResolvedInitialMode && nextCarousel != carouselKey {
             carouselKey = nextCarousel
-            carouselPlays += 1
             carouselTask?.cancel()
-            carouselTask = Task {
-                await coordinator.carousel.play(paths, maxPixels: maxPixels, policy: carouselPolicy)
+            if sceneActive || !coordinator.carousel.state.hasImage {
+                carouselPlays += 1
+                carouselTask = Task {
+                    await coordinator.carousel.play(
+                        paths, maxPixels: maxPixels, policy: carouselPolicy,
+                        prepare: prepareArtwork
+                    )
+                }
             }
         }
         let nextCover = CoverKey(mode: mode, policy: coverPolicy, maxPixels: maxPixels)
@@ -213,7 +253,10 @@ final class UKBackgroundHost {
             coverKey = nextCover
             coverTask?.cancel()
             coverTask = Task { [session] in
-                await coordinator.present(mode, session: session, policy: coverPolicy, maxPixels: maxPixels)
+                await coordinator.present(
+                    mode, session: session, policy: coverPolicy,
+                    maxPixels: maxPixels, prepare: prepareArtwork
+                )
             }
         }
     }

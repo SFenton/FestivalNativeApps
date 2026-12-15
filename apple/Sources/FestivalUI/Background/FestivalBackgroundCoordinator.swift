@@ -44,6 +44,8 @@ final class FestivalBackgroundCoordinator {
     private(set) var exiting: ExitingOverlay?
     /// False once a cover fully hides the carousel, pausing its motion and loads.
     private(set) var carouselVisible = true
+    /// True after the first visible page registration decides the cold-boot mode.
+    private(set) var hasResolvedInitialMode = false
 
     @ObservationIgnored
     private var settleTask: Task<Void, Never>?
@@ -129,8 +131,14 @@ final class FestivalBackgroundCoordinator {
     private func resolve() {
         let top = Self.winner(of: registrations)
         if topToken != top { topToken = top }
-        if let top, let mode = registrations[top]?.mode, mode != resolvedMode {
-            resolvedMode = mode
+        if let top, let mode = registrations[top]?.mode {
+            if !hasResolvedInitialMode {
+                hasResolvedInitialMode = true
+                resolvedMode = mode
+                carouselVisible = mode == .carousel
+            } else if mode != resolvedMode {
+                resolvedMode = mode
+            }
         }
     }
 
@@ -146,6 +154,14 @@ final class FestivalBackgroundCoordinator {
         }
         overlay = cover
         scheduleSettle(at: cover.start.addingTimeInterval(SongOverlay.fadeDuration))
+    }
+
+    /// Evict a painted cover whose confirmed sync SHA changed.
+    func invalidateArtwork(raws: Set<String>) {
+        if overlay.map({ raws.contains($0.raw) }) == true {
+            dismissOverlay()
+        }
+        carousel.invalidate(raws: raws)
     }
 
     /// Fade the current cover back out to the carousel.
@@ -219,14 +235,15 @@ final class FestivalBackgroundCoordinator {
     ///   - maxPixels: Decode bound for a full-screen cover.
     func present(
         _ mode: ArtworkBackgroundMode, session: FestivalSession,
-        policy: ArtworkPlaybackPolicy, maxPixels: Int
+        policy: ArtworkPlaybackPolicy, maxPixels: Int,
+        prepare: (@MainActor (CGImage) async -> Void)? = nil
     ) async {
         switch mode {
         case .carousel:
             dismissOverlay()
         case let .song(optionalRaw):
             let raw = optionalRaw ?? ""
-            let opaque = policy.saveData || policy.reduceTransparency
+            let opaque = policy.reduceTransparency
             if Self.keepsCover(
                 current: overlay.map { ($0.raw, $0.image != nil) }, raw: raw, opaque: opaque
             ) {
@@ -234,12 +251,19 @@ final class FestivalBackgroundCoordinator {
             }
             var image: CGImage?
             if !raw.isEmpty && !opaque {
-                // Keep the carousel until the scene and network allow a fetch.
-                guard policy.mayLoad else { return }
+                // Decode an existing local cover before the scene becomes active;
+                // network work still waits for the active-scene fetch policy.
+                guard policy.mayDisplay else { return }
                 do {
-                    image = try await session.preparedArtwork(
-                        raw: raw, maxPixels: maxPixels
-                    ).image
+                    let prepared = try await session.preparedArtwork(
+                        raw: raw, maxPixels: maxPixels,
+                        allowNetwork: policy.mayFetchNetwork,
+                        scope: .onDemand
+                    )
+                    await prepare?(prepared.image)
+                    image = prepared.image
+                    try Task.checkCancellation()
+                    await session.markArtworkShown(raw: raw)
                 } catch is CancellationError {
                     return
                 } catch let error as URLError where error.code == .cancelled {

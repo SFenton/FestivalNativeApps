@@ -21,7 +21,7 @@ Debug-only launch overrides (fixture tests only, never simulator resets): `FST_U
 
 ## Launch screen prerequisite
 
-Keep the `UILaunchScreen` Info.plist key and named launch colour asset. Without them iOS runs the app in a legacy 320×480 / 768×1024 compatibility frame (iPhone captured 960×1440 of 1206×2622; iPad 1536×2048 of 1668×2420), which invalidates layout and audit evidence ([TN3208](https://developer.apple.com/documentation/technotes/tn3208-preparing-your-apps-launch-screen-to-meet-app-store-requirements) also requires the key for iOS 27 SDK uploads). XCTest's `UIScreen.main` may still report runner geometry: compare **app screenshot pixels** with `SIMULATOR_MAINSCREEN_WIDTH/HEIGHT`. The iOS AppIcon asset is still pending (XcodeGen sets an empty name); distribution branding needs a separate review.
+Keep the `UILaunchScreen` Info.plist key and named launch colour asset. `FestivalLaunchBackground` is pure sRGB black (`#000000`) to meet the artwork backdrop without a black-to-purple cold-boot flash. Without them iOS runs the app in a legacy 320×480 / 768×1024 compatibility frame (iPhone captured 960×1440 of 1206×2622; iPad 1536×2048 of 1668×2420), which invalidates layout and audit evidence ([TN3208](https://developer.apple.com/documentation/technotes/tn3208-preparing-your-apps-launch-screen-to-meet-app-store-requirements) also requires the key for iOS 27 SDK uploads). XCTest's `UIScreen.main` may still report runner geometry: compare **app screenshot pixels** with `SIMULATOR_MAINSCREEN_WIDTH/HEIGHT`. The iOS AppIcon asset is still pending (XcodeGen sets an empty name); distribution branding needs a separate review.
 
 ## Physical iPhone (operator device)
 

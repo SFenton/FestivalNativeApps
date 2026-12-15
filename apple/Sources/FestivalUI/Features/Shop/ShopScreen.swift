@@ -317,7 +317,7 @@ struct ShopScreen: View {
                     for raw in paths {
                         downloads.addTask {
                             _ = try? await session.preparedArtwork(
-                                raw: raw, maxPixels: maxPixels
+                                raw: raw, maxPixels: maxPixels, scope: .backdrop
                             )
                         }
                     }

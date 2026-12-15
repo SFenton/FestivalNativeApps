@@ -258,6 +258,50 @@ enum EnvironmentValuesProbe {
     #expect(!cover.isAccessibilityElement && !cover.isUserInteractionEnabled)
 }
 
+@Suite struct SongCoverFadeTests {
+    /// A completed reveal remains visible when Core Animation removes its fade.
+    @MainActor
+    @Test func keepsFadeTargetInModelLayer() async throws {
+        let image = try #require(solidImage(red: 0.84, green: 0.42, blue: 0.2, alpha: 1))
+        let overlay = SongOverlay(raw: "fixture-cover", image: image, start: .now)
+        let cover = UKCoverLayerView(frame: CGRect(x: 0, y: 0, width: 320, height: 640))
+        cover.apply(layer: CoverLayer(overlay: overlay, exit: nil), lightness: 0.3, animate: true)
+        _ = try #require(await waitForLayerContents(cover.layer))
+        let layer = try #require(cover.layer.sublayers?.first)
+        #expect(layer.opacity == 1)
+    }
+}
+
+/// Foreground resume restores animations stripped without changing the shared state key.
+#if os(iOS)
+@MainActor
+@Test func iOSBackdropSlotReattachesStrippedAnimations() async throws {
+    let image = try #require(solidImage(red: 0.6, green: 0.3, blue: 0.2, alpha: 1))
+    let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 640))
+    let slot = CarouselSlotView(frame: window.bounds)
+    window.addSubview(slot)
+    let now = Date()
+    let layer = ArtworkBackdropState.Layer(
+        id: 0, image: image, visible: true, moving: true,
+        motion: ArtworkMotionPreset.all[0],
+        fadeStart: now, fadeFraction: 0, fadeStyle: .carousel,
+        motionStart: now, motionFraction: 0
+    )
+    slot.apply(
+        image: image, layer: layer, isActive: true,
+        lightness: 0.3, animate: true
+    )
+    _ = try #require(await waitForLayerContents(slot.layer))
+    let imageLayer = try #require(slot.layer.sublayers?.first)
+    imageLayer.removeAllAnimations()
+    #expect(imageLayer.animationKeys()?.isEmpty != false)
+
+    slot.reattachAnimations()
+    #expect(Set(imageLayer.animationKeys() ?? []).contains("motion"))
+    #expect(Set(imageLayer.animationKeys() ?? []).contains("fade"))
+}
+#endif
+
 /// Make a synthetic opaque or translucent fixture image.
 @MainActor
 private func solidImage(

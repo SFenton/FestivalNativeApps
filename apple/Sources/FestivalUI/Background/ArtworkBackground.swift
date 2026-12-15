@@ -51,6 +51,40 @@ struct ArtworkMotionPreset: Equatable {
 
 // MARK: - Timestamped backdrop state
 
+/// Timing and easing for an artwork opacity reveal.
+enum ArtworkFadeStyle: Equatable {
+    case carousel
+    case dissolve
+
+    /// Requested duration, with the debug still-background override winning.
+    var duration: TimeInterval {
+        duration(stillBackground: DebugAnimationOverride.stillBackground)
+    }
+
+    /// Duration with an explicit deterministic override for pure unit tests.
+    ///
+    /// - Parameter stillBackground: True to cut immediately.
+    /// - Returns: Reveal duration in seconds.
+    func duration(stillBackground: Bool) -> TimeInterval {
+        guard !stillBackground else { return 0 }
+        return switch self {
+        case .carousel: 1
+        case .dissolve: 0.3
+        }
+    }
+
+    /// Evaluate the style's opacity curve.
+    ///
+    /// - Parameter fraction: Linear elapsed fraction.
+    /// - Returns: Eased opacity in 0...1.
+    func opacity(_ fraction: Double) -> Double {
+        switch self {
+        case .carousel: BackdropEasing.inOut(fraction)
+        case .dissolve: BackdropEasing.cssEase(fraction)
+        }
+    }
+}
+
 /// Two stable compositing slots whose fades and motions are pure functions of time.
 ///
 /// Every page mirrors the same value, so any number of on-screen copies (the
@@ -66,6 +100,10 @@ struct ArtworkBackdropState: Equatable {
         var motion = ArtworkMotionPreset.still
         /// Start of this slot's one-second fade-in; nil when already fully shown.
         var fadeStart: Date?
+        /// Linear fade progress retained while a scene is inactive.
+        var fadeFraction: Double = 1
+        /// Reveal curve and duration.
+        var fadeStyle: ArtworkFadeStyle = .carousel
         /// Start of the running six-second motion (shifted back when resuming).
         var motionStart: Date?
         /// Motion progress retained while paused.
@@ -85,14 +123,23 @@ struct ArtworkBackdropState: Equatable {
         /// - Parameter date: Render time.
         /// - Returns: Opacity in 0...1.
         func fadeOpacity(at date: Date) -> Double {
-            guard let fadeStart else { return 1 }
-            return BackdropEasing.inOut(date.timeIntervalSince(fadeStart) / 1)
+            let fraction: Double
+            if let fadeStart {
+                let duration = fadeStyle.duration
+                fraction = duration > 0
+                    ? date.timeIntervalSince(fadeStart) / duration
+                    : 1
+            } else {
+                fraction = fadeFraction
+            }
+            return fadeStyle.opacity(fraction)
         }
 
         static func == (lhs: Self, rhs: Self) -> Bool {
             lhs.id == rhs.id && lhs.image === rhs.image && lhs.raw == rhs.raw
                 && lhs.visible == rhs.visible && lhs.moving == rhs.moving
                 && lhs.motion == rhs.motion && lhs.fadeStart == rhs.fadeStart
+                && lhs.fadeFraction == rhs.fadeFraction && lhs.fadeStyle == rhs.fadeStyle
                 && lhs.motionStart == rhs.motionStart
                 && lhs.motionFraction == rhs.motionFraction
         }
@@ -122,13 +169,18 @@ struct ArtworkBackdropState: Equatable {
     ///   - raw: Original artwork URL or fixture path.
     ///   - now: Fade start instant.
     ///   - fade: Dissolve in from the brand surface rather than appearing at once.
-    mutating func show(_ image: CGImage, raw: String, now: Date = .now, fade: Bool = true) {
+    mutating func show(
+        _ image: CGImage, raw: String, now: Date = .now, fade: Bool = true,
+        fadeStyle: ArtworkFadeStyle = .carousel
+    ) {
         layers = [Layer(id: 0), Layer(id: 1)]
         active = 0
         layers[active].image = image
         layers[active].raw = raw
         layers[active].visible = true
-        layers[active].fadeStart = fade ? now : nil
+        layers[active].fadeStyle = fadeStyle
+        layers[active].fadeStart = fade && fadeStyle.duration > 0 ? now : nil
+        layers[active].fadeFraction = layers[active].fadeStart == nil ? 1 : 0
     }
 
     /// Animate the visible layer through one of ten source-backed motions.
@@ -152,12 +204,32 @@ struct ArtworkBackdropState: Equatable {
     mutating func resumeMotion(or fallback: ArtworkMotionPreset, now: Date = .now) {
         guard !layers[active].moving else { return }
         let layer = layers[active]
-        guard layer.motion != .still, layer.motionFraction < 1 else {
+        guard layer.motion != .still else {
             startMotion(fallback, now: now)
+            return
+        }
+        guard layer.motionFraction < 0.999 else {
+            layers[active].motionFraction = 1
+            layers[active].motionStart = nil
+            layers[active].moving = false
             return
         }
         layers[active].motionStart = now.addingTimeInterval(-layer.motionFraction * 6)
         layers[active].moving = true
+    }
+
+    /// Continue a reveal paused by scene deactivation.
+    ///
+    /// - Parameter now: Reactivation instant.
+    mutating func resumeFades(now: Date = .now) {
+        for index in layers.indices {
+            let fraction = layers[index].fadeFraction
+            guard layers[index].image != nil, fraction < 0.999,
+                  layers[index].fadeStyle.duration > 0 else { continue }
+            layers[index].fadeStart = now.addingTimeInterval(
+                -fraction * layers[index].fadeStyle.duration
+            )
+        }
     }
 
     /// Decode only one next image while the old layer remains visible.
@@ -170,7 +242,8 @@ struct ArtworkBackdropState: Equatable {
         _ image: CGImage, raw: String, motion: ArtworkMotionPreset
     ) {
         layers[1 - active] = Layer(
-            id: 1 - active, image: image, raw: raw, motion: motion
+            id: 1 - active, image: image, raw: raw, motion: motion,
+            fadeStyle: .carousel
         )
     }
 
@@ -182,6 +255,8 @@ struct ArtworkBackdropState: Equatable {
         layers[active].visible = false
         layers[1 - active].visible = true
         layers[1 - active].fadeStart = now
+        layers[1 - active].fadeFraction = 0
+        layers[1 - active].fadeStyle = .carousel
         layers[1 - active].motionFraction = 0
         layers[1 - active].motionStart = now
         layers[1 - active].moving = true
@@ -192,6 +267,7 @@ struct ArtworkBackdropState: Equatable {
     mutating func releaseHidden() {
         layers[1 - active] = Layer(id: 1 - active)
         layers[active].fadeStart = nil
+        layers[active].fadeFraction = 1
     }
 
     /// Stop work immediately while hidden or honoring reduced motion, keeping
@@ -203,6 +279,33 @@ struct ArtworkBackdropState: Equatable {
             layers[index].motionFraction = layers[index].fraction(at: now)
             layers[index].motionStart = nil
             layers[index].moving = false
+        }
+    }
+
+    /// Freeze motion and in-progress reveals while Control Center, app switching
+    /// or backgrounding makes the scene inactive.
+    ///
+    /// - Parameter now: Deactivation instant.
+    mutating func pauseForDeactivation(now: Date = .now) {
+        pauseMotion(now: now)
+        for index in layers.indices {
+            guard let start = layers[index].fadeStart else { continue }
+            let duration = layers[index].fadeStyle.duration
+            layers[index].fadeFraction = duration > 0
+                ? min(max(now.timeIntervalSince(start) / duration, 0), 1)
+                : 1
+            layers[index].fadeStart = nil
+        }
+    }
+
+    /// Finish the incoming cover so the app-switcher snapshot is stable.
+    mutating func settleForBackground() {
+        for index in layers.indices {
+            layers[index].motionFraction = 1
+            layers[index].motionStart = nil
+            layers[index].moving = false
+            layers[index].fadeStart = nil
+            layers[index].fadeFraction = 1
         }
         releaseHidden()
     }
@@ -347,9 +450,13 @@ final class ArtworkCarouselEngine {
     ///     scheduling on a busy shared main actor.
     func play(
         _ paths: [String], maxPixels: Int, policy: ArtworkPlaybackPolicy,
-        clock: any Clock<Duration> = ContinuousClock()
+        clock: any Clock<Duration> = ContinuousClock(),
+        prepare: (@MainActor (CGImage) async -> Void)? = nil
     ) async {
-        await play(paths, maxPixels: maxPixels, policy: policy, on: clock)
+        await play(
+            paths, maxPixels: maxPixels, policy: policy, on: clock,
+            prepare: prepare
+        )
     }
 
     /// Concrete-clock body of `play(_:maxPixels:policy:clock:)`.
@@ -360,7 +467,8 @@ final class ArtworkCarouselEngine {
     ///   - policy: Effective system/app visibility and resource policy.
     ///   - clock: Paces dwells and retries.
     private func play<C: Clock<Duration>>(
-        _ paths: [String], maxPixels: Int, policy: ArtworkPlaybackPolicy, on clock: C
+        _ paths: [String], maxPixels: Int, policy: ArtworkPlaybackPolicy, on clock: C,
+        prepare: (@MainActor (CGImage) async -> Void)?
     ) async {
         guard !Task.isCancelled, let session else { return }
         if failurePool != paths || failureRevision != session.publicationRevision
@@ -370,9 +478,11 @@ final class ArtworkCarouselEngine {
             failureRevision = session.publicationRevision
         }
         wasLoading = policy.mayLoad
-        guard policy.mayLoad else {
-            if paths.isEmpty || policy.saveData || policy.reduceTransparency {
+        guard policy.mayDisplay else {
+            if paths.isEmpty || policy.reduceTransparency {
                 state.clear()
+            } else if !policy.activeScene {
+                state.pauseForDeactivation()
             } else {
                 state.pauseMotion()
             }
@@ -383,7 +493,9 @@ final class ArtworkCarouselEngine {
             let initialAttempt = clock.now
             while !Task.isCancelled {
                 if let initial = await loadFirst(
-                    paths, maxPixels: maxPixels, fade: policy.mayAnimate
+                    paths, maxPixels: maxPixels,
+                    fadeStyle: policy.mayAnimate ? .carousel : .dissolve,
+                    prepare: prepare, allowNetwork: policy.mayFetchNetwork
                 ) {
                     cursor = initial
                     break
@@ -405,6 +517,7 @@ final class ArtworkCarouselEngine {
             }
             guard !Task.isCancelled else { return }
         }
+        state.resumeFades()
         guard policy.mayAnimate else {
             state.pauseMotion()
             return
@@ -421,7 +534,8 @@ final class ArtworkCarouselEngine {
                 try Task.checkCancellation()
                 let standby = try await Self.preloadNext(
                     session: session, after: cursor, paths: paths,
-                    maxPixels: maxPixels, excluding: failedArtwork
+                    maxPixels: maxPixels, excluding: failedArtwork,
+                    prepare: prepare, allowNetwork: policy.mayFetchNetwork
                 )
                 try Task.checkCancellation()
                 failedArtwork.formUnion(standby.rejected)
@@ -490,7 +604,9 @@ final class ArtworkCarouselEngine {
     /// - Throws: Cancellation or invalid cursor; errors for individual covers are logged.
     static func preloadNext(
         session: FestivalSession, after cursor: Int, paths: [String], maxPixels: Int,
-        excluding: Set<String>
+        excluding: Set<String>,
+        prepare: (@MainActor (CGImage) async -> Void)? = nil,
+        allowNetwork: Bool = true
     ) async throws -> Standby {
         guard paths.indices.contains(cursor) else {
             throw FestivalAPIError.invalidResource
@@ -512,8 +628,11 @@ final class ArtworkCarouselEngine {
                 attempts += 1
                 do {
                     let artwork = try await session.preparedArtwork(
-                        raw: raw, maxPixels: maxPixels
+                        raw: raw, maxPixels: maxPixels, allowNetwork: allowNetwork,
+                        scope: .backdrop
                     )
+                    try Task.checkCancellation()
+                    await prepare?(artwork.image)
                     try Task.checkCancellation()
                     return Standby(next: (index, artwork.image), rejected: rejected)
                 } catch is CancellationError {
@@ -538,13 +657,17 @@ final class ArtworkCarouselEngine {
     ///   - fade: Dissolve the first cover in from the brand surface.
     /// - Returns: Position of the first successfully displayed image, if any.
     private func loadFirst(
-        _ paths: [String], maxPixels: Int, fade: Bool
+        _ paths: [String], maxPixels: Int, fadeStyle: ArtworkFadeStyle,
+        prepare: (@MainActor (CGImage) async -> Void)?,
+        allowNetwork: Bool
     ) async -> Int? {
         guard let session else { return nil }
-        let budget = min(
-            Self.maxInitialAttempts,
-            max(0, Self.maxFailuresPerPool - failedArtwork.count)
-        )
+        let budget = allowNetwork
+            ? min(
+                Self.maxInitialAttempts,
+                max(0, Self.maxFailuresPerPool - failedArtwork.count)
+            )
+            : paths.count
         var attempts = 0
         for (index, raw) in paths.enumerated() {
             if failedArtwork.contains(raw) { continue }
@@ -552,10 +675,18 @@ final class ArtworkCarouselEngine {
             attempts += 1
             do {
                 let result = try await session.preparedArtwork(
-                    raw: raw, maxPixels: maxPixels
+                    raw: raw, maxPixels: maxPixels, allowNetwork: allowNetwork,
+                    scope: .backdrop
                 )
                 try Task.checkCancellation()
-                state.show(result.image, raw: raw, fade: fade)
+                await prepare?(result.image)
+                try Task.checkCancellation()
+                state.show(
+                    result.image, raw: raw,
+                    fade: !DebugAnimationOverride.stillBackground,
+                    fadeStyle: fadeStyle
+                )
+                await session.markArtworkShown(raw: raw)
                 return index
             } catch is CancellationError {
                 return nil
@@ -566,10 +697,36 @@ final class ArtworkCarouselEngine {
                 failedArtwork.insert(raw)
                 Self.log.error("Artwork background unavailable: \(error.localizedDescription)")
             }
+
         }
         guard !Task.isCancelled else { return nil }
         state.clear()
         return nil
+    }
+}
+
+extension ArtworkCarouselEngine {
+    /// Drop painted art whose sync object was replaced or removed.
+    func invalidate(raws: Set<String>) {
+        if state.currentRaw.map(raws.contains) == true {
+            state.clear()
+        }
+        failedArtwork.subtract(raws)
+    }
+
+    /// Pause zoom and pan without releasing a running foreground reveal.
+    func pauseMotion(now: Date = .now) {
+        state.pauseMotion(now: now)
+    }
+
+    /// Freeze motion and reveal while a scene is inactive.
+    func pauseForDeactivation(now: Date = .now) {
+        state.pauseForDeactivation(now: now)
+    }
+
+    /// Finish a crossfade before the system captures the background snapshot.
+    func settleForBackground() {
+        state.settleForBackground()
     }
 }
 
@@ -628,18 +785,21 @@ struct ArtworkBackground: View {
 
     /// Read the live OS and additive app preferences without a persistent timer.
     private func policy(artCount: Int) -> ArtworkPlaybackPolicy {
-        let usablePath = saveDataOverride != nil || ArtworkNetworkStatus.canFetch(
-            known: ArtworkNetworkStatus.shared.pathKnown,
-            satisfied: ArtworkNetworkStatus.shared.pathSatisfied
-        )
-        return ArtworkPlaybackPolicy(
+        ArtworkPlaybackPolicy(
             activeScene: AnimationActivity.sceneActive(scenePhase, windowVisible: windowVisible),
-            visiblePage: visible && usablePath,
+            visiblePage: visible,
             reduceMotion: reduceMotion || systemReduceMotion,
-            disableAnimation: disableAnimation || DebugAnimationOverride.stillBackground,
+            disableAnimation: disableAnimation,
             reduceTransparency: lessTransparency || systemReduceTransparency,
             saveData: saveDataOverride ?? ArtworkNetworkStatus.shared.isConstrained,
-            lowPower: lowPower, artCount: artCount
+            lowPower: lowPower, artCount: artCount,
+            sceneForeground: scenePhase != .background && windowVisible,
+            pathCanFetch: saveDataOverride != nil
+                || ArtworkNetworkStatus.canFetch(
+                    known: ArtworkNetworkStatus.shared.pathKnown,
+                    satisfied: ArtworkNetworkStatus.shared.pathSatisfied
+                ),
+            stillBackground: DebugAnimationOverride.stillBackground
         )
     }
 
@@ -662,8 +822,13 @@ struct ArtworkBackground: View {
             )
             ArtworkBackdropCanvas(
                 carousel: engine.state, overlay: nil, exiting: nil,
-                animate: presentation.mayAnimate,
-                showsArt: !presentation.saveData && !presentation.reduceTransparency,
+                animate: presentation.mayDisplay,
+                showsArt: BackdropPresentation.showsArt(
+                    appLessTransparency: lessTransparency,
+                    systemReduceTransparency: systemReduceTransparency,
+                    constrained: presentation.saveData,
+                    hasLocalArt: !previewOnly && engine.state.hasImage
+                ),
                 dimming: moreContrast || systemContrast == .increased ? 0.82 : 0.7
             )
             .task(id: TaskKey(

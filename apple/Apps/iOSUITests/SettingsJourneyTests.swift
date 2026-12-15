@@ -69,6 +69,136 @@ final class SettingsJourneyTests: XCTestCase {
         SongsUITestSupport.setSwitch(restoredToggle, to: original)
     }
 
+    /// Sync OFF is non-destructive; Clear uses the centred explicit confirmation.
+    @MainActor
+    func testSyncToggleProgressAndStorageAccessibility() throws {
+        continueAfterFailure = false
+        let app = fixtureApp()
+        app.launchEnvironment["FST_DEBUG_ARTWORK_SYNC_PROGRESS"] = "syncing:2:10"
+        app.launch()
+        let toggle = app.switches["fst.settings.sync"]
+        ShellUITestSupport.openSettingsTopic("syncSettings", showing: toggle, in: app)
+        SongsUITestSupport.reveal(toggle, in: app, scrollingUp: true)
+        SongsUITestSupport.setSwitch(toggle, to: "1")
+        let progress = app.descendants(matching: .any).matching(
+            identifier: "fst.settings.sync.progress"
+        ).firstMatch
+        XCTAssertTrue(progress.waitForExistence(timeout: 5), "Album art progress did not expand")
+        XCTAssertTrue(
+            (progress.value as? String)?.contains("20%, 2 of 10 covers") == true,
+            "Progress must expose its percentage and count as one value"
+        )
+        XCTAssertGreaterThanOrEqual(toggle.frame.height, 44)
+        try app.performAccessibilityAudit(
+            for: [.sufficientElementDescription, .hitRegion, .textClipped]
+        )
+
+        let storage = app.descendants(matching: .any).matching(
+            identifier: "fst.settings.sync-storage"
+        ).firstMatch
+        XCTAssertTrue(storage.label.contains("Album Art Storage"))
+        let storageValue = storage.value as? String
+
+        // Disabling Album Art Sync prompts that local art stays until manually cleared.
+        toggle.tap()
+        let disableAlert = app.alerts["Disable Album Art Sync?"]
+        let disableCancel = app.buttons["fst.settings.sync.turn-off.cancel"].firstMatch
+        let disableConfirm = app.buttons["fst.settings.sync.turn-off.confirm"].firstMatch
+        XCTAssertTrue(disableAlert.waitForExistence(timeout: 5))
+        XCTAssertTrue(disableCancel.exists && disableConfirm.exists)
+        disableCancel.tap()
+        XCTAssertTrue(disableConfirm.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(toggle.value as? String, "1")
+        XCTAssertTrue(progress.exists)
+
+        toggle.tap()
+        XCTAssertTrue(disableConfirm.waitForExistence(timeout: 5))
+        disableConfirm.tap()
+        XCTAssertEqual(toggle.value as? String, "0")
+        let collapsed = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "exists == false"), object: progress
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [collapsed], timeout: 5), .completed)
+        XCTAssertTrue(storage.waitForExistence(timeout: 2))
+        XCTAssertEqual(storage.value as? String, storageValue)
+        XCTAssertTrue(app.switches["fst.settings.sync-on-cellular"].exists)
+        let imageArt = app.switches["fst.settings.image-art-on-cellular"]
+        XCTAssertTrue(imageArt.exists)
+        XCTAssertEqual(imageArt.value as? String, "1")
+        SongsUITestSupport.setSwitch(toggle, to: "1")
+        XCTAssertTrue(progress.waitForExistence(timeout: 5), "Progress did not return after re-enable")
+
+        let clearAll = app.buttons["fst.settings.sync.clear-all"].firstMatch
+        let clearArt = app.buttons["fst.settings.sync-storage.clear"].firstMatch
+        XCTAssertTrue(clearArt.waitForExistence(timeout: 2))
+        XCTAssertEqual(clearArt.label, "Clear Album Art")
+        XCTAssertGreaterThanOrEqual(clearArt.frame.width, 44)
+        XCTAssertGreaterThanOrEqual(clearArt.frame.height, 44)
+        SongsUITestSupport.reveal(clearAll, in: app, scrollingUp: false)
+        clearAll.tap()
+        let cancel = app.buttons["fst.settings.sync.clear.cancel"].firstMatch
+        let confirm = app.buttons["fst.settings.sync.clear.confirm"].firstMatch
+        XCTAssertTrue(app.alerts["Clear Album Art?"].waitForExistence(timeout: 5))
+        XCTAssertTrue(cancel.exists && confirm.exists)
+        cancel.tap()
+        XCTAssertTrue(confirm.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(toggle.value as? String, "1")
+
+        clearAll.tap()
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+        confirm.tap()
+        XCTAssertTrue(
+            FeedbackJourney.waitUntil(timeout: 10) {
+                (storage.value as? String) == "0 KB"
+            }
+        )
+        XCTAssertEqual(toggle.value as? String, "1")
+        XCTAssertTrue(progress.waitForExistence(timeout: 10), "Clear with Sync ON re-syncs")
+    }
+
+    /// Album Art on Cellular remains independently interactive while Sync is off.
+    @MainActor
+    func testImageArtOnCellularCanBeDisabledWhileSyncIsOff() throws {
+        continueAfterFailure = false
+        let app = fixtureApp()
+        app.launchArguments += ["-fst.settings.syncEnabled", "NO"]
+        app.launch()
+        let imageArt = app.switches["fst.settings.image-art-on-cellular"]
+        ShellUITestSupport.openSettingsTopic("syncSettings", showing: imageArt, in: app)
+        SongsUITestSupport.reveal(imageArt, in: app, scrollingUp: true)
+        XCTAssertEqual(imageArt.value as? String, "1")
+        SongsUITestSupport.setSwitch(imageArt, to: "0")
+        XCTAssertEqual(imageArt.value as? String, "0")
+        XCTAssertTrue(imageArt.isEnabled)
+        XCTAssertGreaterThanOrEqual(imageArt.frame.height, 44)
+        SongsUITestSupport.setSwitch(imageArt, to: "1")
+        XCTAssertEqual(imageArt.value as? String, "1")
+    }
+
+    /// Album art storage stays readable as a zero value at the largest text size.
+    @MainActor
+    func testSyncStorageIsZeroAtAX5Accessibility() throws {
+        continueAfterFailure = false
+        let app = fixtureApp()
+        app.launchArguments += [
+            "-UIPreferredContentSizeCategoryName",
+            UIContentSizeCategory.accessibilityExtraExtraExtraLarge.rawValue,
+            "-fst.settings.syncEnabled", "NO",
+        ]
+        app.launch()
+        let storage = app.descendants(matching: .any).matching(
+            identifier: "fst.settings.sync-storage"
+        ).firstMatch
+        ShellUITestSupport.openSettingsTopic("syncSettings", showing: storage, in: app)
+        SongsUITestSupport.reveal(storage, in: app, scrollingUp: true)
+        XCTAssertTrue(storage.label.contains("Album Art Storage"))
+        XCTAssertEqual(storage.value as? String, "0 KB")
+        XCTAssertGreaterThanOrEqual(storage.frame.height, 44)
+        try app.performAccessibilityAudit(
+            for: [.sufficientElementDescription, .hitRegion, .textClipped]
+        )
+    }
+
     /// Operator batch 6 (6.11): enabling Independent Song Row Visual Order shows its
     /// reorder list inline (no sheet), and CHOpt Text Path Column Order rows reorder by
     /// dragging their grip handle; Reset restores the default order.
