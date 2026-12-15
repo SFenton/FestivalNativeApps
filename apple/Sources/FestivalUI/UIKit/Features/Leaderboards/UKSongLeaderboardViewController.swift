@@ -62,9 +62,15 @@ final class UKSongLeaderboardViewController: UKSongBoardViewController {
         )
     }
 
-    override var boardTitle: String { instrument.label }
     override var captionText: String? { instrument.label }
     override var captionInstrument: Instrument? { instrument }
+    override var boardSubtitle: String? {
+        guard let shownPayload else { return nil }
+        return SongLeaderboardBoardLine.totalText(
+            totalEntries: shownPayload.leaderboard.totalEntries,
+            showsTotals: shownPayload.leaderboard.showLeaderboardEntryTotals
+        )
+    }
 
     private var loadedPayload: LeaderboardPayload? {
         if case let .loaded(payload) = state { return payload }
@@ -222,12 +228,13 @@ final class UKSongLeaderboardViewController: UKSongBoardViewController {
         }
         let total = shown.leaderboard.totalEntries
         let totals = shown.leaderboard.showLeaderboardEntryTotals
-        heads.append(("header", makeHeader(
+        if let header = makeHeader(
             instrument: instrument,
             text: SongLeaderboardBoardLine.text(name: instrument.label, totalEntries: total, showsTotals: totals),
-            identifier: "fst.song-leaderboard.header", boardIdentifier: "fst.song-leaderboard.board-title",
-            subtitle: SongLeaderboardBoardLine.totalText(totalEntries: total, showsTotals: totals)
-        )))
+            identifier: "fst.song-leaderboard.header"
+        ) {
+            heads.append(("header", header))
+        }
         if rowsPayload == nil {
             let status = (showsResult ? failedIssue : nil).map { issue in
                 UKServiceStatusView(issue, title: "Leaderboard unavailable") { [weak self] in self?.startLoad() } as UIView

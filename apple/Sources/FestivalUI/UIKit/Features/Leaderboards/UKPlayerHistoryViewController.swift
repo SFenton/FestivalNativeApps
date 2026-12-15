@@ -39,10 +39,10 @@ final class UKPlayerHistoryViewController: UKSongBoardViewController {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
     override var rowInset: CGFloat { PlayerHistoryScreen.rowVerticalInset }
-    override var boardTitle: String { caption }
     override var captionText: String? { caption }
     override var captionTitle: String { instrument.label }
     override var captionInstrument: Instrument? { instrument }
+    override var boardSubtitle: String? { "Score History" }
     private var caption: String { "\(instrument.label) · Score History" }
 
     private var requestKey: String? {
@@ -216,10 +216,13 @@ final class UKPlayerHistoryViewController: UKSongBoardViewController {
         updatePinnedTitle()
         var heads: [(id: String, view: UIView)] = []
         var rows: [(id: String, row: UKLeaderboardRow)] = []
-        heads.append(("header", makeHeader(
-            instrument: instrument, text: caption, identifier: "fst.history.header", boardIdentifier: "fst.history.board-title",
-            subtitle: "Score History"
-        )))
+        if let header = makeHeader(
+            instrument: instrument,
+            text: caption,
+            identifier: "fst.history.header"
+        ) {
+            heads.append(("header", header))
+        }
         if let entries, !entries.isEmpty {
             let sorted = PlayerScoreHistorySort.sorted(entries, mode: sortMode, ascending: sortAscending)
             let best = PlayerScoreHistorySort.highScoreIndex(in: sorted)
