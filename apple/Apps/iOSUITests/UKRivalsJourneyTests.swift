@@ -56,6 +56,9 @@ final class UKRivalsJourneyTests: XCTestCase {
         let app = launch(["FST_DEBUG_ROUTE": "allRivals:song:Solo_Guitar"])
         let scroll = app.collectionViews["fst.rivals.page.scroll"]
         XCTAssertTrue(scroll.waitForExistence(timeout: FestivalApp.budget(20)))
+        let navTitle = app.navigationBars.descendants(matching: .any)["fst.all-rivals.title"]
+        XCTAssertTrue(navTitle.waitForExistence(timeout: FestivalApp.budget(10)), "All Rivals title sits in the navigation bar")
+        XCTAssertFalse(scroll.descendants(matching: .any)["fst.all-rivals.title"].exists, "No duplicate in-page title header")
         let aheadHeading = scroll.descendants(matching: .any)["fst.all-rivals.section.ahead"]
         XCTAssertTrue(aheadHeading.waitForExistence(timeout: FestivalApp.budget(20)))
         XCTAssertEqual(aheadHeading.label, "Ahead")

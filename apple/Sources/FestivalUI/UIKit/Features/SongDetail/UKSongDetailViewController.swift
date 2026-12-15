@@ -182,7 +182,12 @@ final class UKSongDetailViewController:
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         applyReclaimedTopInset()
-        ukSetPageTitle(song.title, mode: .inline, keepsNavigationBarVisible: true)
+        ukSetPageTitle(
+            song.title,
+            mode: .inline,
+            keepsNavigationBarVisible: true,
+            managesCustomTitleView: true
+        )
         applyBarTitle(animated: false)
         ukInstallAccountItems()
         quickLinks.didAppear()

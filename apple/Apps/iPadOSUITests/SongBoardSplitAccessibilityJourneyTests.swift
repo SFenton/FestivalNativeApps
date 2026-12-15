@@ -6,8 +6,8 @@ import XCTest
 /// instead of a second song header. Each launch checks that the title is a heading named
 /// by the chart, never the song; that VoiceOver focus moves to it when the pane opens;
 /// that it reads before the board's rows and stays inside the pane; and that it is drawn
-/// whole (Vision, ``RecognizedText``), with glyphs at least 1.35× taller at AX5 than at
-/// the default size (`.agents/testing/apple/accessibility.md`).
+/// whole (Vision, ``RecognizedText``). Navigation-bar text is capped at AX5 and offers
+/// the Large Content Viewer (`.agents/testing/apple/accessibility.md`).
 ///
 /// iPad landscape, and the iPhone Duo in a pose whose window splits (run with
 /// `ios_sim.py uitest --device duo --app ipad` after `pose --set open`; a pose that
@@ -39,21 +39,12 @@ final class SongBoardSplitAccessibilityJourneyTests: XCTestCase {
 
     // MARK: - Journey
 
-    /// The trailing pane's title at the default size and at AX5, then its glyphs' growth.
+    /// The trailing pane's title at the default size and at AX5.
     @MainActor
     func testSongBoardSplitTitleAtAX5() throws {
         if !Audit.runningOnDuo { XCUIDevice.shared.orientation = .landscapeLeft }
-        var heights: [CGFloat?] = []
         for contentSize in [UIContentSizeCategory.large, .accessibilityExtraExtraExtraLarge] {
-            heights.append(try measure(contentSize: contentSize, name: contentSize == .large ? "default" : "ax5"))
-        }
-        if let standard = heights[0], let largest = heights[1] {
-            XCTAssertGreaterThanOrEqual(
-                largest / standard, RecognizedText.minimumGrowth,
-                "the pane's title grows at AX5 (\(standard) → \(largest) pt)"
-            )
-        } else {
-            XCTFail("no whole title to compare (default \(String(describing: heights[0])), AX5 \(String(describing: heights[1])))")
+            _ = try measure(contentSize: contentSize, name: contentSize == .large ? "default" : "ax5")
         }
     }
 
@@ -122,6 +113,7 @@ final class SongBoardSplitAccessibilityJourneyTests: XCTestCase {
         // Order and frames: the heading, then the rows, all inside the pane.
         let nodes = IPadAuditPageEvidence.flatten(root)
         let titleIndex = nodes.firstIndex { $0.identifier == Self.titleID }
+        XCTAssertEqual(nodes.filter { $0.identifier == Self.titleID }.count, 1, "\(name): one board title")
         let rows = nodes.indices.filter { nodes[$0].identifier.hasPrefix(rowPrefix) }
         XCTAssertNotNil(titleIndex, "\(name): the title in the tree")
         XCTAssertFalse(rows.isEmpty, "\(name): rows in the tree")

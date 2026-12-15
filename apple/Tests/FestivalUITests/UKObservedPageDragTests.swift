@@ -38,6 +38,29 @@ struct UKObservedPageDragTests {
         #expect(!UKObservedScrollPage.allRivals.hasProof(list, in: page))
     }
 
+    @Test func rivalPagesRequireContentRatherThanNavigationTitles() {
+        let page = UIViewController()
+        let list = UIScrollView(frame: CGRect(x: 0, y: 0, width: 320, height: 200))
+        list.contentSize = CGSize(width: 320, height: 900)
+        list.accessibilityIdentifier = "fst.rivals.page.scroll"
+        let row = UIView()
+        page.view.addSubview(list)
+        list.addSubview(row)
+
+        for (route, title, content) in [
+            (UKObservedScrollPage.rivalDetail, "fst.rival-detail.title", "fst.rival-detail.category.closest_battles"),
+            (UKObservedScrollPage.rivalry, "fst.rivalry.title", "fst.rivalry.song.fixture")
+        ] {
+            row.accessibilityIdentifier = title
+            #expect(!route.hasProof(list, in: page))
+            row.accessibilityIdentifier = content
+            #expect(route.hasProof(list, in: page))
+            row.isHidden = true
+            #expect(!route.hasProof(list, in: page))
+            row.isHidden = false
+        }
+    }
+
     @Test func deepModalProofRemainsBoundedForPreflowStackRows() {
         let page = UIViewController()
         let scroll = UIScrollView(frame: CGRect(x: 0, y: 0, width: 320, height: 500))

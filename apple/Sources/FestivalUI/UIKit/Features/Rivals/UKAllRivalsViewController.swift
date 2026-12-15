@@ -6,21 +6,11 @@ import UIKit
 
 // MARK: - All Rivals
 
-/// `/rivals/all`: the full rival list for one scope with sticky Ahead/Behind
-/// landmarks, one grouped material card per non-empty direction, and Quick Links
-/// when both directions are present.
+/// `/rivals/all`: the full rival list for one scope with a navigation-bar title,
+/// sticky Ahead/Behind landmarks, one grouped material card per non-empty
+/// direction, and Quick Links when both directions are present.
 final class UKAllRivalsViewController:
     UKRivalsPageViewController, UICollectionViewDelegate {
-    private enum Section: Hashable {
-        case hero
-        case bucket(AllRivalsBucketSection)
-    }
-
-    private enum Item: Hashable {
-        case hero
-        case bucket(AllRivalsBucketSection)
-    }
-
     private struct Row: Hashable {
         let accountId: String
         let displayName: String?
@@ -38,9 +28,10 @@ final class UKAllRivalsViewController:
     }
 
     private let routeScope: RivalScope
-    private var dataSource: UICollectionViewDiffableDataSource<Section, Item>?
+    private var dataSource: UICollectionViewDiffableDataSource<
+        AllRivalsBucketSection, AllRivalsBucketSection
+    >?
     private var fadeObserver: UKAccessibilityObserver?
-    private var heroView: UIView?
     private var bucketViews: [AllRivalsBucketSection: UIView] = [:]
     private var collectionView: UICollectionView { scrollView as! UICollectionView }
 
@@ -68,10 +59,9 @@ final class UKAllRivalsViewController:
     private var scope: RivalScope { routeScope.coerced(experimentalRanks: experimentalRanks) }
 
     private static let sectionTopInset: CGFloat = 12
-    private static let heroReuseIdentifier = "UKAllRivalsHeroCell"
     private static let bucketReuseIdentifier = "UKAllRivalsBucketCell"
 
-    /// Makes the one-column layout: a headerless hero followed by pinned bucket sections.
+    /// Makes the one-column layout of pinned Ahead/Behind bucket sections.
     private static func makeCollectionLayout(
         sectionCount: @escaping () -> Int = { 0 }
     ) -> UICollectionViewCompositionalLayout {
@@ -89,27 +79,20 @@ final class UKAllRivalsViewController:
                 subitems: [item]
             )
             let section = NSCollectionLayoutSection(group: group)
-            if sectionIndex == 0 {
-                section.boundarySupplementaryItems = []
-                section.contentInsets = NSDirectionalEdgeInsets(
-                    top: 12, leading: 0, bottom: 12, trailing: 0
-                )
-            } else {
-                let header = NSCollectionLayoutBoundarySupplementaryItem(
-                    layoutSize: .init(
-                        widthDimension: .fractionalWidth(1), heightDimension: .estimated(32)
-                    ),
-                    elementKind: UKPinnedSectionHeaderView.kind, alignment: .top
-                )
-                UKSongsSectionBar.pin(header)
-                section.boundarySupplementaryItems = [header]
-                section.supplementariesFollowContentInsets = false
-                let total = sectionCount()
-                let bottom: CGFloat = sectionIndex + 1 < total ? 24 : 12
-                section.contentInsets = NSDirectionalEdgeInsets(
-                    top: sectionTopInset, leading: 0, bottom: bottom, trailing: 0
-                )
-            }
+            let header = NSCollectionLayoutBoundarySupplementaryItem(
+                layoutSize: .init(
+                    widthDimension: .fractionalWidth(1), heightDimension: .estimated(32)
+                ),
+                elementKind: UKPinnedSectionHeaderView.kind, alignment: .top
+            )
+            UKSongsSectionBar.pin(header)
+            section.boundarySupplementaryItems = [header]
+            section.supplementariesFollowContentInsets = false
+            let total = sectionCount()
+            let bottom: CGFloat = sectionIndex + 1 < total ? 24 : 12
+            section.contentInsets = NSDirectionalEdgeInsets(
+                top: sectionTopInset, leading: 0, bottom: bottom, trailing: 0
+            )
             return section
         }
     }
@@ -129,9 +112,6 @@ final class UKAllRivalsViewController:
             animated: false
         )
         collectionView.register(
-            UKSelfSizingCell.self, forCellWithReuseIdentifier: Self.heroReuseIdentifier
-        )
-        collectionView.register(
             UKRivalsSectionCell.self, forCellWithReuseIdentifier: Self.bucketReuseIdentifier
         )
         collectionView.register(
@@ -139,43 +119,25 @@ final class UKAllRivalsViewController:
             forSupplementaryViewOfKind: UKPinnedSectionHeaderView.kind,
             withReuseIdentifier: UKPinnedSectionHeaderView.kind
         )
-        dataSource = UICollectionViewDiffableDataSource<Section, Item>(
+        dataSource = UICollectionViewDiffableDataSource<
+            AllRivalsBucketSection, AllRivalsBucketSection
+        >(
             collectionView: collectionView
-        ) { [weak self] collection, indexPath, item in
+        ) { [weak self] collection, indexPath, bucket in
             guard let self else { return nil }
-            switch item {
-            case .hero:
-                let cell = collection.dequeueReusableCell(
-                    withReuseIdentifier: Self.heroReuseIdentifier, for: indexPath
-                ) as! UKSelfSizingCell
-                cell.contentView.subviews.forEach { $0.removeFromSuperview() }
-                if let heroView = self.heroView {
-                    heroView.removeFromSuperview()
-                    heroView.translatesAutoresizingMaskIntoConstraints = false
-                    cell.contentView.addSubview(heroView)
-                    NSLayoutConstraint.activate([
-                        heroView.leadingAnchor.constraint(equalTo: cell.contentView.leadingAnchor),
-                        heroView.trailingAnchor.constraint(equalTo: cell.contentView.trailingAnchor),
-                        heroView.topAnchor.constraint(equalTo: cell.contentView.topAnchor),
-                        heroView.bottomAnchor.constraint(equalTo: cell.contentView.bottomAnchor),
-                    ])
-                }
-                return cell
-            case let .bucket(section):
-                let cell = collection.dequeueReusableCell(
-                    withReuseIdentifier: Self.bucketReuseIdentifier, for: indexPath
-                ) as! UKRivalsSectionCell
-                if let card = self.bucketViews[section] { cell.host(card) }
-                return cell
-            }
+            let cell = collection.dequeueReusableCell(
+                withReuseIdentifier: Self.bucketReuseIdentifier, for: indexPath
+            ) as! UKRivalsSectionCell
+            if let card = self.bucketViews[bucket] { cell.host(card) }
+            return cell
         }
         dataSource?.supplementaryViewProvider = { [weak self] collection, kind, indexPath in
             guard kind == UKPinnedSectionHeaderView.kind,
                   let self,
                   let dataSource = self.dataSource else { return nil }
             let sections = dataSource.snapshot().sectionIdentifiers
-            guard sections.indices.contains(indexPath.section),
-                  case let .bucket(bucket) = sections[indexPath.section] else { return nil }
+            guard sections.indices.contains(indexPath.section) else { return nil }
+            let bucket = sections[indexPath.section]
             let header = collection.dequeueReusableSupplementaryView(
                 ofKind: kind, withReuseIdentifier: kind, for: indexPath
             ) as! UKPinnedSectionHeaderView
@@ -191,10 +153,11 @@ final class UKAllRivalsViewController:
     override func build() {
         let scope = scope
         let title = AllRivalsScreen.title(for: scope)
-        ukSetPageTitle(title, mode: .inline)
-        setPinnedTitle(
-            instrument: AllRivalsScreen.titleInstrument(for: scope), title: title,
-            pinnedIdentifier: "fst.all-rivals.pinned-title"
+        ukSetPageTitle(
+            title,
+            mode: .inline,
+            titleIcon: AllRivalsScreen.titleInstrument(for: scope),
+            titleIdentifier: "fst.all-rivals.title"
         )
         clearQuickLinks()
         guard session.selectedPlayer != nil else {
@@ -210,10 +173,10 @@ final class UKAllRivalsViewController:
             return
         }
         makeQuickLinks(activationOffset: 0)
-        load(scope: scope, instruments: instruments, title: title)
+        load(scope: scope, instruments: instruments)
     }
 
-    private func load(scope: RivalScope, instruments: [Instrument], title: String) {
+    private func load(scope: RivalScope, instruments: [Instrument]) {
         showLoading("Loading rivals")
         runTask { [weak self] in
             guard let self else { return }
@@ -222,14 +185,14 @@ final class UKAllRivalsViewController:
                     session: self.session, scope: scope, instruments: instruments
                 )
                 guard !Task.isCancelled else { return }
-                self.show(rows, scope: scope, title: title)
+                self.show(rows, scope: scope)
             } catch is CancellationError {
             } catch {
                 guard !Task.isCancelled else { return }
                 self.showStatus(
                     ServiceIssue(error), title: "Rivals Unavailable", scope: nil
                 ) { [weak self] in
-                    self?.load(scope: scope, instruments: instruments, title: title)
+                    self?.load(scope: scope, instruments: instruments)
                 }
             }
         }
@@ -271,7 +234,7 @@ final class UKAllRivalsViewController:
         }
     }
 
-    private func show(_ rows: [Row], scope: RivalScope, title: String) {
+    private func show(_ rows: [Row], scope: RivalScope) {
         guard !rows.isEmpty else {
             showEmpty(
                 "No Rivals Yet", systemImage: "person.2.slash",
@@ -282,13 +245,6 @@ final class UKAllRivalsViewController:
         clearScrollReflowAnchors()
         clearQuickLinks()
         showScroll()
-        let hero = makeHeroTitle(
-            instrument: AllRivalsScreen.titleInstrument(for: scope), title: title,
-            identifier: "fst.all-rivals.title", pinnedIdentifier: "fst.all-rivals.pinned-title"
-        )
-        heroView = hero
-        registerScrollReflowAnchor("fst.all-rivals.title", view: hero)
-
         let context = context
         let buckets = AllRivalsBucket.group(rows, direction: \.direction)
         bucketViews = [:]
@@ -321,13 +277,12 @@ final class UKAllRivalsViewController:
             )
         }
 
-        var snapshot = NSDiffableDataSourceSnapshot<Section, Item>()
-        snapshot.appendSections([.hero])
-        snapshot.appendItems([.hero], toSection: .hero)
+        var snapshot = NSDiffableDataSourceSnapshot<
+            AllRivalsBucketSection, AllRivalsBucketSection
+        >()
         for bucket in buckets {
-            let section = Section.bucket(bucket.section)
-            snapshot.appendSections([section])
-            snapshot.appendItems([.bucket(bucket.section)], toSection: section)
+            snapshot.appendSections([bucket.section])
+            snapshot.appendItems([bucket.section], toSection: bucket.section)
         }
         snapshot.reconfigureItems(snapshot.itemIdentifiers)
         dataSource?.apply(snapshot, animatingDifferences: false) { [weak self] in
@@ -339,7 +294,6 @@ final class UKAllRivalsViewController:
                 self.registerQuickLink(bucket.section.quickLink, view: card)
                 UKFadeIn.fadeIn(card)
             }
-            UKFadeIn.fadeIn(hero)
         }
     }
 
@@ -348,7 +302,7 @@ final class UKAllRivalsViewController:
     ) -> CGRect? {
         guard let bucket = AllRivalsBucketSection.allCases.first(where: { $0.id == section.id }),
               let sectionIndex = dataSource?.snapshot().sectionIdentifiers.firstIndex(
-                of: .bucket(bucket)
+                of: bucket
               ) else {
             return super.quickLinkFrame(for: section, view: view)
         }
