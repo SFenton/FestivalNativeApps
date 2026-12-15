@@ -38,6 +38,25 @@ struct UIKitNativeScrollEdgeTests {
         }
     }
 
+    @Test("A native edge hides and restores without changing its style")
+    func hiddenEdgeTracksItsState() throws {
+        guard #available(iOS 26.0, *) else { return }
+        let list = UIScrollView()
+        let edge = try #require(UKScrollEdge(scrollView: list))
+        list.traitOverrides.accessibilityContrast = .high
+        list.updateTraitsIfNeeded()
+
+        edge.setHidden(true)
+        #expect(edge.debugIsHidden)
+        #expect(list.topEdgeEffect.isHidden)
+        #expect(list.topEdgeEffect.style == .hard)
+
+        edge.setHidden(false)
+        #expect(!edge.debugIsHidden)
+        #expect(!list.topEdgeEffect.isHidden)
+        #expect(list.topEdgeEffect.style == .hard)
+    }
+
     @Test("A top overlay styles and shares the navigation edge and releases its interaction")
     func topOverlayBinding() throws {
         guard #available(iOS 26.0, *) else { return }

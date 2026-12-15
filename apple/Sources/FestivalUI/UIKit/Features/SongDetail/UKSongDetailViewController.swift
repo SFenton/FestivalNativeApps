@@ -170,12 +170,18 @@ final class UKSongDetailViewController:
             MainActor.assumeIsolated { self?.settingsChanged() }
         }
         quickLinks.onToolChange = { [weak self] in self?.ukPageToolsDidChange() }
-        quickLinks.attach(to: scrollView, rect: { [weak self] id in self?.rect(forSection: id) }, element: { [weak self] id in self?.element(forSection: id) })
+        quickLinks.attach(
+            to: scrollView,
+            rect: { [weak self] id in self?.rect(forSection: id) },
+            element: { [weak self] id in self?.element(forSection: id) },
+            viewportTopInset: { [weak self] in self?.scrolledBarTopInset ?? 0 }
+        )
         gateChanged()
     }
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        applyReclaimedTopInset()
         ukSetPageTitle(song.title, mode: .inline, keepsNavigationBarVisible: true)
         applyBarTitle(animated: false)
         ukInstallAccountItems()
@@ -192,6 +198,7 @@ final class UKSongDetailViewController:
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        applyReclaimedTopInset()
         let columns = previewColumns
         for grid in [cardGrid, bandGrid].compactMap({ $0 }) {
             if grid.columns != .fixed(columns) { grid.columns = .fixed(columns) }
@@ -205,6 +212,40 @@ final class UKSongDetailViewController:
         measureHeroTitle()
         quickLinks.scrollViewDidScroll()
         scrollView.ukScrollReflowLayoutDidFinish()
+    }
+
+    override func viewSafeAreaInsetsDidChange() {
+        super.viewSafeAreaInsetsDidChange()
+        applyReclaimedTopInset()
+    }
+
+    private var reclaimedTopInset: CGFloat {
+        UKScrollRevealHeaderTopInset.reclaimedInset(
+            sectionChrome: ukWindowLayout.sectionChrome,
+            hidesBarTitleAtRest: true,
+            splitPane: ukSplitPane,
+            pageSafeAreaTop: view.safeAreaInsets.top,
+            containerSafeAreaTop: navigationController?.view.safeAreaInsets.top
+                ?? view.window?.safeAreaInsets.top
+                ?? 0
+        )
+    }
+
+    private var scrolledBarTopInset: CGFloat {
+        UKScrollRevealHeaderTopInset.scrolledBarTopInset(
+            reclaimed: reclaimedTopInset,
+            pageSafeAreaTop: view.safeAreaInsets.top,
+            adjustedContentInsetTop: scrollView.adjustedContentInset.top
+        )
+    }
+
+    private func applyReclaimedTopInset() {
+        UKPageScrollViewport.applyReclaimedTopInset(reclaimedTopInset, to: scrollView)
+        updateTopScrollEdge()
+    }
+
+    private func updateTopScrollEdge() {
+        pageTopScrollEdge?.setHidden(reclaimedTopInset > 0 && !heroTitleHidden)
     }
 
     private func configureScroll() {
@@ -569,6 +610,7 @@ final class UKSongDetailViewController:
         scrollView.isUserInteractionEnabled = true
         scrollView.accessibilityElementsHidden = false
         pageTopScrollEdge = UKScrollEdge(scrollView: scrollView)
+        updateTopScrollEdge()
         if prepared {
             applyHistory()
             refreshShopError()
@@ -700,8 +742,9 @@ final class UKSongDetailViewController:
     }
 
     private func measureHeroTitle() {
-        guard let title = heroTitle, title.window != nil else { return }
-        let bottom = title.convert(title.bounds, to: scrollView).maxY
+        let measured: UIView? = reclaimedTopInset > 0 ? hero : heroTitle
+        guard let measured, measured.window != nil else { return }
+        let bottom = measured.convert(measured.bounds, to: scrollView).maxY
         if abs(bottom - heroTitleBottom) > 0.5 {
             heroTitleBottom = bottom
             updateHeroHidden()
@@ -714,6 +757,7 @@ final class UKSongDetailViewController:
         guard hidden != heroTitleHidden else { return }
         heroTitleHidden = hidden
         applyBarTitle(animated: !UKAccessibility.reduceMotion)
+        updateTopScrollEdge()
     }
 
     /// The pinned bar title: empty until the hero title scrolls away, then the song's
@@ -731,6 +775,7 @@ final class UKSongDetailViewController:
             let clear = UIView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
             clear.isAccessibilityElement = false
             clear.accessibilityElementsHidden = true
+            clear.isUserInteractionEnabled = false
             next = clear
         }
         if animated, let bar = navigationController?.navigationBar {

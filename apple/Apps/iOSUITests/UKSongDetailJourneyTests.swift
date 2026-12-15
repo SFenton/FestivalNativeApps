@@ -509,9 +509,19 @@ final class UKSongDetailJourneyTests: XCTestCase {
         XCTAssertTrue(probe.waitForExistence(timeout: 5), "The Song Detail safe-area probe is missing")
         let safeArea = try probe.snapshot().frame
         let heroFrame = try hero.snapshot().frame
+        let windowFrame = app.windows.firstMatch.frame
+        func section(_ label: String) -> XCUIElement {
+            app.buttons.matching(NSPredicate(format: "label == %@", label)).firstMatch
+        }
+        let songs = section("Songs")
+        let settings = section("Settings")
+        let usesVerticalBar = songs.exists && settings.exists
+            && abs(songs.frame.midX - settings.frame.midX) < 4
+            && abs(songs.frame.midY - settings.frame.midY) > 20
+        let referenceTop = usesVerticalBar ? windowFrame.minY : safeArea.minY
         XCTAssertFalse(safeArea.isEmpty || heroFrame.isEmpty, "Measure the loaded hero and current safe area")
         XCTAssertEqual(
-            heroFrame.minY - safeArea.minY, 16, accuracy: 2,
+            heroFrame.minY - referenceTop, 16, accuracy: 2,
             "The hero must follow the page safe area by one margin: \(heroFrame) vs \(safeArea)"
         )
     }
