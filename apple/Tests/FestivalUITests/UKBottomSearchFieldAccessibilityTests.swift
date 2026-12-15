@@ -281,6 +281,175 @@ struct UKBottomSearchFieldAccessibilityTests {
         assertBottomRow(field, actions, revealed: true)
     }
 
+    @Test("The Duo bottom row returns to 48 pt after a transient horizontal tab bar")
+    func songsBottomRowRecoversFromTransientTabBarHeight() throws {
+        let owner = UIViewController()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 466, height: 678))
+        window.rootViewController = owner
+        owner.traitOverrides.preferredContentSizeCategory = .large
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+
+        let folded = DeviceLayout.resolve(LayoutSignals(
+            size: CGSize(width: 466, height: 678), widthClass: .compact,
+            verticalBarEdge: .trailing, hinge: .closed
+        ))
+        let portrait = DeviceLayout.resolve(LayoutSignals(
+            size: CGSize(width: 669, height: 951), widthClass: .regular,
+            verticalBarEdge: nil, hinge: .fullyOpen
+        ))
+        let landscape = DeviceLayout.resolve(LayoutSignals(
+            size: CGSize(width: 951, height: 669), widthClass: .regular,
+            verticalBarEdge: .trailing, hinge: .fullyOpen
+        ))
+        var currentLayout = folded
+
+        let field = UKBottomSearchField(
+            prompt: "Filter Songs",
+            label: "Filter Songs",
+            identifier: "fst.test.filter-field",
+            clearIdentifier: "fst.test.filter-clear"
+        )
+        let actions = UKSongsFilterActions()
+        field.onControlHeightChange = { actions.setControlHeight($0) }
+        field.install(in: owner, layout: { currentLayout })
+        actions.install(beside: field, in: owner.view, split: false)
+        actions.update(
+            showLabels: false, canFilter: true,
+            sortValue: "Title, ascending", filterValue: "No filters",
+            sortActive: false, filterActive: false
+        )
+        owner.view.layoutIfNeeded()
+
+        #expect(abs(field.bounds.height - BottomSearchFieldPlacement.railSearchButtonSize) <= 0.5)
+        #expect(abs(actions.bounds.height - BottomSearchFieldPlacement.railSearchButtonSize) <= 0.5)
+        #expect(actions.intrinsicContentSize.height == UIView.noIntrinsicMetric)
+
+        currentLayout = portrait
+        window.frame = CGRect(x: 0, y: 0, width: 669, height: 951)
+        field.refreshPlacement()
+        owner.view.setNeedsLayout()
+        owner.view.layoutIfNeeded()
+        #expect(abs(field.bounds.height - BottomSearchFieldPlacement.tabBarSearchButtonSize) <= 0.5)
+        #expect(abs(actions.bounds.height - BottomSearchFieldPlacement.tabBarSearchButtonSize) <= 0.5)
+
+        currentLayout = landscape
+        window.frame = CGRect(x: 0, y: 0, width: 951, height: 669)
+        actions.update(
+            showLabels: true, canFilter: true,
+            sortValue: "Title, ascending", filterValue: "No filters",
+            sortActive: false, filterActive: false
+        )
+        field.refreshPlacement()
+        owner.view.setNeedsLayout()
+        owner.view.layoutIfNeeded()
+        #expect(abs(field.bounds.height - BottomSearchFieldPlacement.railSearchButtonSize) <= 0.5)
+        #expect(abs(actions.bounds.height - BottomSearchFieldPlacement.railSearchButtonSize) <= 0.5)
+
+        let standalone = UKSongsFilterActions()
+        standalone.setControlHeight(56)
+        standalone.update(
+            showLabels: false, canFilter: true,
+            sortValue: "Title, ascending", filterValue: "No filters",
+            sortActive: false, filterActive: false
+        )
+        #expect(abs(standalone.intrinsicContentSize.height - 56) <= 0.5)
+    }
+
+    @Test("Songs keeps the bottom row at 48 pt across unfolded portrait and landscape transitions")
+    func songsBottomRowSurvivesSystemPortraitRoundTrip() async throws {
+        let oldFades = UKFadeIn.isEnabled
+        UKFadeIn.isEnabled = false
+        defer { UKFadeIn.isEnabled = oldFades }
+        let (songs, shell, shellState, window) = makeSongsHost()
+        defer { window.isHidden = true }
+        songs.state = .loaded(try songsPayload())
+        songs.recompute()
+        try await waitForContent(songs)
+        let field = try #require(songs.bottomField)
+        let actions = try #require(songs.bottomFilterActions)
+        songs.view.layoutIfNeeded()
+        #expect(abs(field.bounds.height - BottomSearchFieldPlacement.railSearchButtonSize) <= 0.5)
+        #expect(abs(actions.bounds.height - BottomSearchFieldPlacement.railSearchButtonSize) <= 0.5)
+
+        let portrait = DeviceLayout.resolve(LayoutSignals(
+            size: CGSize(width: 669, height: 951), widthClass: .regular,
+            verticalBarEdge: nil, hinge: .fullyOpen
+        ))
+        window.frame = CGRect(x: 0, y: 0, width: 669, height: 951)
+        shell.layout = portrait
+        shellState.layout = portrait
+        songs.installFilterPlacement()
+        songs.view.setNeedsLayout()
+        songs.view.layoutIfNeeded()
+        #expect(field.isHidden)
+
+        let landscape = DeviceLayout.resolve(LayoutSignals(
+            size: CGSize(width: 951, height: 669), widthClass: .regular,
+            verticalBarEdge: .trailing, hinge: .fullyOpen
+        ))
+        window.frame = CGRect(x: 0, y: 0, width: 951, height: 669)
+        shell.layout = landscape
+        shellState.layout = landscape
+        songs.installFilterPlacement()
+        songs.view.setNeedsLayout()
+        songs.view.layoutIfNeeded()
+        #expect(!field.isHidden)
+        #expect(abs(field.bounds.height - BottomSearchFieldPlacement.railSearchButtonSize) <= 0.5)
+        #expect(abs(actions.bounds.height - BottomSearchFieldPlacement.railSearchButtonSize) <= 0.5)
+        #expect(field.frame.maxX <= actions.frame.minX)
+        for control in actions.orderedAccessibilityElements {
+            #expect(control.bounds.width >= 44 && control.bounds.height >= 44)
+        }
+    }
+
+    @Test("The Duo bottom row shrinks back to 48 pt when Dynamic Type decreases from AX5")
+    func bottomRowShrinksBackWhenDynamicTypeDecreases() throws {
+        let owner = UIViewController()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 951, height: 669))
+        window.rootViewController = owner
+        owner.traitOverrides.preferredContentSizeCategory = .large
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+
+        let landscape = DeviceLayout.resolve(LayoutSignals(
+            size: CGSize(width: 951, height: 669), widthClass: .regular,
+            verticalBarEdge: .trailing, hinge: .fullyOpen
+        ))
+        let field = UKBottomSearchField(
+            prompt: "Filter Songs",
+            label: "Filter Songs",
+            identifier: "fst.test.filter-field",
+            clearIdentifier: "fst.test.filter-clear"
+        )
+        let actions = UKSongsFilterActions()
+        field.onControlHeightChange = { actions.setControlHeight($0) }
+        field.install(in: owner, layout: { landscape })
+        actions.install(beside: field, in: owner.view, split: false)
+        actions.update(
+            showLabels: true, canFilter: true,
+            sortValue: "Title, ascending", filterValue: "No filters",
+            sortActive: false, filterActive: false
+        )
+        owner.view.layoutIfNeeded()
+        let baseHeight = field.bounds.height
+        #expect(abs(baseHeight - BottomSearchFieldPlacement.railSearchButtonSize) <= 0.5)
+
+        owner.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
+        owner.updateTraitsIfNeeded()
+        owner.view.setNeedsLayout()
+        owner.view.layoutIfNeeded()
+        #expect(field.bounds.height > baseHeight + 4)
+        #expect(abs(actions.bounds.height - field.bounds.height) <= 0.5)
+
+        owner.traitOverrides.preferredContentSizeCategory = .large
+        owner.updateTraitsIfNeeded()
+        owner.view.setNeedsLayout()
+        owner.view.layoutIfNeeded()
+        #expect(abs(field.bounds.height - BottomSearchFieldPlacement.railSearchButtonSize) <= 0.5)
+        #expect(abs(actions.bounds.height - BottomSearchFieldPlacement.railSearchButtonSize) <= 0.5)
+    }
+
     private func songsPayload() throws -> CatalogPayload {
         let catalogue = try JSONDecoder().decode(SongsResponse.self, from: Data("""
         {"count":2,"currentSeason":9,"songs":[
