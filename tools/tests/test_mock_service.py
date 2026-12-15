@@ -2269,6 +2269,64 @@ class MockServiceTests(unittest.TestCase):
         with self.assertRaises(URLError):
             urlopen(base + "/api/shop", timeout=2)
 
+    def test_optional_app_version_and_structured_action_errors(self):
+        """Every callable /api/* route accepts optional appVersion and emits key/action errors."""
+        with urlopen(self.base + "/api/songs?appVersion=2612.15.01") as response:
+            self.assertEqual(json.load(response)["count"], 2)
+        with urlopen(self.base + "/api/account/search?q=Fixture&limit=2&appVersion=2612.15.01") as response:
+            self.assertTrue(json.load(response)["results"])
+        with self.assertRaises(HTTPError) as bad_ver:
+            urlopen(self.base + "/api/songs?appVersion=not-a-version")
+        self.assertEqual(bad_ver.exception.code, 400)
+        self.assertEqual(json.load(bad_ver.exception), {
+            "errorCode": 1001,
+            "errorKey": "invalid_app_version",
+            "action": "show_unexpected_error",
+        })
+
+        try:
+            req = Request(
+                self.base + "/__fixture__/api-error?mode=update-app&minAppVersion=2612.20.01",
+                method="POST",
+            )
+            with urlopen(req) as response:
+                self.assertEqual(json.load(response)["mode"], "update-app")
+            # Callers omitting appVersion stay unaffected (backward compatibility).
+            with urlopen(self.base + "/api/songs") as response:
+                self.assertEqual(json.load(response)["count"], 2)
+            # Callers below minAppVersion receive 426 + update_app action payload.
+            with self.assertRaises(HTTPError) as outdated:
+                urlopen(self.base + "/api/songs?appVersion=2612.15.01")
+            self.assertEqual(outdated.exception.code, 426)
+            self.assertEqual(json.load(outdated.exception), {
+                "errorCode": 2001,
+                "errorKey": "app_update_required",
+                "action": "update_app",
+                "minAppVersion": "2612.20.01",
+            })
+
+            unexpected_req = Request(
+                self.base + "/__fixture__/api-error?mode=unexpected",
+                method="POST",
+            )
+            with urlopen(unexpected_req):
+                pass
+            with self.assertRaises(HTTPError) as unexpected:
+                urlopen(self.base + "/api/features?appVersion=2612.15.01")
+            self.assertEqual(unexpected.exception.code, 500)
+            self.assertEqual(json.load(unexpected.exception), {
+                "errorCode": 1000,
+                "errorKey": "unexpected_error",
+                "action": "show_unexpected_error",
+            })
+        finally:
+            reset_req = Request(
+                self.base + "/__fixture__/api-error?mode=none",
+                method="POST",
+            )
+            with urlopen(reset_req):
+                pass
+
 
 if __name__ == "__main__":
     unittest.main()

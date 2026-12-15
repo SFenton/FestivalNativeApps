@@ -32,6 +32,11 @@
 - A 404/400/426 upgrades to the six-hour `/api/ws` fallback; 429/503 uses poll mode with retry delay. The app never opens the Songs sync socket and `/api/ws` at the same time.
 - Explicit `songs` items are validated as `/api/songs` records. Client bytes remain server-projected lossless JSON; the digest uses the server's `(songId, sha256)` pairs and is never recomputed from re-serialized Song values.
 
+## Client version parameter and action errors
+
+- Every callable HTTP `/api/*` endpoint (excluding immutable `/api/sync/artwork/{sha256}` blobs) accepts an optional dotted numeric `appVersion` query parameter (`FestivalAPI.appVersion`, defaulting to the validated `CFBundleShortVersionString` in app builds). Existing callers omitting `appVersion` stay unaffected, and the service strips `appVersion` from response-cache keys and `OnlyQueryKeys`.
+- Actionable API error responses carry numeric `errorCode`, snake_case `errorKey`, and machine-readable `action` (`show_unexpected_error`, `update_app`, with optional `minAppVersion`) — never server-authored display copy. `FestivalAPI` decodes them into `FestivalAPIError.actionRequired` → `ServiceIssue.appUpdateRequired` / `ServiceIssue.unexpected` (and `FeedbackError.actionRequired`), so every screen renders native copy and recovery UI.
+
 ## Endpoint allowlist
 
 | Endpoint (keyless GET) | Status | Notes |

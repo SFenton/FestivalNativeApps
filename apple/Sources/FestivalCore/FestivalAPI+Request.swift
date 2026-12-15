@@ -105,13 +105,17 @@ extension FestivalAPI {
             return .success
         case 304:
             throw FestivalAPIError.unexpectedNotModified
-        case 503:
-            let retryAfter = response.header("Retry-After")
-            if let reason = response.header(ServiceFreezeReason.header), !reason.isEmpty {
-                throw FestivalAPIError.publicReadFrozen(reason: reason, retryAfter: retryAfter)
-            }
-            throw FestivalAPIError.unavailable(retryAfter: retryAfter)
         default:
+            if let actionError = ServiceActionError.decode(from: response.data) {
+                throw FestivalAPIError.actionRequired(actionError, httpStatus: response.status)
+            }
+            if response.status == 503 {
+                let retryAfter = response.header("Retry-After")
+                if let reason = response.header(ServiceFreezeReason.header), !reason.isEmpty {
+                    throw FestivalAPIError.publicReadFrozen(reason: reason, retryAfter: retryAfter)
+                }
+                throw FestivalAPIError.unavailable(retryAfter: retryAfter)
+            }
             throw FestivalAPIError.httpStatus(response.status)
         }
     }
@@ -146,7 +150,7 @@ extension FestivalAPI {
         acceptsSyncing: Bool = false,
         observesPublication: Bool = false
     ) async throws -> ServiceResponse<Data> {
-        let url = try endpoint.url(relativeTo: baseURL)
+        let url = versionedURL(try endpoint.url(relativeTo: baseURL))
         let observed = observesPublication ? try await publication().publicationId : nil
         let response = try await sendWithCommitRetry(Self.makeRequest(url))
         _ = try Self.mapStatus(response, acceptsSyncing: acceptsSyncing)

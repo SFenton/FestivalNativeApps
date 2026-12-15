@@ -553,6 +553,8 @@ public actor FestivalAPI {
     let baseURL: URL
     /// Validated origin used to partition durable sync state.
     public nonisolated var serviceOrigin: URL { baseURL }
+    /// Optional dotted client version attached to callable API requests.
+    public nonisolated let appVersion: String?
     let transport: any HTTPTransport
     private let cache: SessionResponseCache
     private let fixtureScenario: FixtureScenario?
@@ -566,13 +568,16 @@ public actor FestivalAPI {
     ///   - fixtureScenario: Optional loopback-only Songs state for UI automation.
     ///   - transport: Injected transport; defaults to URLSession.
     ///   - cache: Process-lifetime cache shared across warm app resumes.
+    ///   - fastRetryDelay: Delay before retrying a publication conflict.
+    ///   - appVersion: Optional dotted client version appended as `?appVersion=` on callable APIs.
     /// - Throws: `FestivalAPIError.insecureBaseURL` for other cleartext origins.
     public init(
         baseURL: URL = URL(string: "https://festivalscoretracker.com")!,
         fixtureScenario: FixtureScenario? = nil,
         transport: any HTTPTransport = URLSessionHTTPTransport(),
         cache: SessionResponseCache = SessionResponseCache(),
-        fastRetryDelay: Duration = .milliseconds(800)
+        fastRetryDelay: Duration = .milliseconds(800),
+        appVersion: String? = FestivalAPI.defaultAppVersion
     ) throws {
         let loopback = ["localhost", "127.0.0.1", "::1"].contains(baseURL.host ?? "")
         guard baseURL.scheme == "https" || (loopback && baseURL.scheme == "http") else {
@@ -582,6 +587,7 @@ public actor FestivalAPI {
             throw FestivalAPIError.invalidResource
         }
         self.baseURL = baseURL
+        self.appVersion = appVersion.flatMap { Self.isValidAppVersion($0) ? $0 : nil }
         self.fixtureScenario = fixtureScenario
         self.transport = transport
         self.cache = cache
@@ -599,9 +605,10 @@ public actor FestivalAPI {
         if !force, let current {
             return current
         }
-        let response = try await sendWithCommitRetry(Self.makeRequest(
+        let publicationURL = versionedURL(
             baseURL.appendingPathComponent("api").appendingPathComponent("publication")
-        ))
+        )
+        let response = try await sendWithCommitRetry(Self.makeRequest(publicationURL))
         ProductionEventSignposts.publicationReceived()
         guard try Self.mapStatus(response, acceptsSyncing: false) == .success,
               response.status == 200 else {
@@ -906,7 +913,7 @@ public actor FestivalAPI {
         for url: URL, publication: Publication, etag: String?,
         readClass: PublicReadClass
     ) -> URLRequest {
-        var request = Self.makeRequest(url)
+        var request = Self.makeRequest(versionedURL(url))
         if readClass == .publication,
            publication.readyForPinning && publication.pinningEnabled {
             request.setValue(

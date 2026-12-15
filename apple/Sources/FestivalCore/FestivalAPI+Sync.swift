@@ -120,6 +120,10 @@ extension FestivalAPI {
             throw FestivalAPIError.artworkNetworkBlocked
         }
         if response.status == 304 { return .notModified }
+        if let actionError = ServiceActionError.decode(from: response.data),
+           !(200...299).contains(response.status) {
+            throw FestivalAPIError.actionRequired(actionError, httpStatus: response.status)
+        }
         if response.status == 429 || response.status == 503 {
             throw ArtworkHTTPError(
                 status: response.status, retryAfter: response.header("Retry-After")

@@ -215,7 +215,9 @@ extension FestivalAPI {
             fields: submission.formFields, attachments: attachments, boundary: boundary,
             to: bodyURL
         )
-        let request = Self.makeFeedbackRequest(baseURL: baseURL, boundary: boundary)
+        let request = Self.makeFeedbackRequest(
+            baseURL: baseURL, boundary: boundary, appVersion: appVersion
+        )
         try Self.validateFeedbackRequest(request)
         try Task.checkCancellation()
         let response: HTTPResult
@@ -250,10 +252,21 @@ extension FestivalAPI {
     /// - Parameters:
     ///   - baseURL: Validated service origin.
     ///   - boundary: Multipart boundary.
+    ///   - appVersion: Optional validated dotted client version.
     /// - Returns: A POST to `/api/feedback` with only content-type and accept headers.
-    static func makeFeedbackRequest(baseURL: URL, boundary: String) -> URLRequest {
+    static func makeFeedbackRequest(
+        baseURL: URL, boundary: String, appVersion: String? = nil
+    ) -> URLRequest {
+        var url = baseURL.appendingPathComponent("api").appendingPathComponent("feedback")
+        if let appVersion, isValidAppVersion(appVersion),
+           var components = URLComponents(url: url, resolvingAgainstBaseURL: false) {
+            components.queryItems = [
+                URLQueryItem(name: Self.appVersionQueryParameter, value: appVersion)
+            ]
+            if let versioned = components.url { url = versioned }
+        }
         var request = URLRequest(
-            url: baseURL.appendingPathComponent("api").appendingPathComponent("feedback"),
+            url: url,
             cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: feedbackTimeout
         )
         request.httpMethod = "POST"
@@ -265,15 +278,24 @@ extension FestivalAPI {
         return request
     }
 
-    /// Refuse anything but a keyless POST to exactly `/api/feedback`.
+    /// Refuse anything but a keyless POST to exactly `/api/feedback` (optionally with `appVersion`).
     ///
     /// - Parameter request: Request about to be sent.
     /// - Throws: ``FeedbackError/forbiddenRequest`` for another method or path, a privileged
     ///   key or a selected-profile header.
     static func validateFeedbackRequest(_ request: URLRequest) throws {
-        guard request.httpMethod == "POST", request.url?.path == feedbackPath,
-              request.url?.query == nil
-        else { throw FeedbackError.forbiddenRequest }
+        guard request.httpMethod == "POST", request.url?.path == feedbackPath else {
+            throw FeedbackError.forbiddenRequest
+        }
+        if let url = request.url, url.query != nil {
+            guard let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
+                  items.count == 1,
+                  items[0].name == Self.appVersionQueryParameter,
+                  let version = items[0].value,
+                  isValidAppVersion(version) else {
+                throw FeedbackError.forbiddenRequest
+            }
+        }
         for name in (request.allHTTPHeaderFields ?? [:]).keys {
             let lowered = name.lowercased()
             if forbiddenHeaderNames.contains(lowered)

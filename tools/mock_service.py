@@ -1162,7 +1162,35 @@ class FixtureServer(ThreadingHTTPServer):
         self._path_hold_form: str | None = None
         self._path_hold_waiting = 0
         self._fault_reads: dict[str, int] = {}
+        self._api_error_mode = "none"
+        self._api_error_min_version = "99.0.0"
         super().__init__(address, handler)
+
+    def api_error_state(self) -> dict:
+        """Return the active structured action-error fault configuration."""
+        with self._lock:
+            return {
+                "mode": self._api_error_mode,
+                "minAppVersion": self._api_error_min_version,
+            }
+
+    def configure_api_error(self, query: dict[str, list[str]]) -> dict:
+        """Configure synthetic structured action errors for /api/* test runs."""
+        if set(query) - {"mode", "minAppVersion"}:
+            raise ValueError("api_error_query")
+        modes = query.get("mode", ["none"])
+        mins = query.get("minAppVersion", ["99.0.0"])
+        if len(modes) != 1 or modes[0] not in ("none", "update-app", "unexpected"):
+            raise ValueError("api_error_mode")
+        if len(mins) != 1 or not re.fullmatch(r"\d{1,9}(\.\d{1,9}){0,3}", mins[0]):
+            raise ValueError("api_error_min_version")
+        with self._lock:
+            self._api_error_mode = modes[0]
+            self._api_error_min_version = mins[0]
+            return {
+                "mode": self._api_error_mode,
+                "minAppVersion": self._api_error_min_version,
+            }
 
     def record_request(self, path: str, full_path: str | None = None) -> None:
         """Record a local request path and query for zero-network fixture assertions."""
@@ -2346,6 +2374,9 @@ class FixtureHandler(BaseHTTPRequestHandler):
         ):
             self._json(400, {"status": "forbidden_client_header"})
             return
+        if path.startswith("/api/") and not path.startswith("/api/sync/artwork/"):
+            if not self._check_optional_app_version(path, query):
+                return
         if path == "/api/sync/ws":
             self._sync_websocket(query)
             return
@@ -3936,7 +3967,19 @@ class FixtureHandler(BaseHTTPRequestHandler):
                 self._json(400, {"status": "invalid_fixture_scenario"})
             return
         if path == "/api/feedback":
+            query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+            if not self._check_optional_app_version(path, query):
+                return
             self._feedback()
+            return
+        if path == "/__fixture__/api-error":
+            query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+            try:
+                state = self.fixture.configure_api_error(query)
+            except ValueError:
+                self._json(400, {"status": "invalid_api_error"})
+            else:
+                self._json(200, state)
             return
         if path == "/__fixture__/sync-fault":
             query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
@@ -4013,6 +4056,64 @@ class FixtureHandler(BaseHTTPRequestHandler):
             pass
         finally:
             self.fixture.unregister_sync_ws(self.connection)
+
+    def _check_optional_app_version(
+        self, path: str, query: dict[str, list[str]]
+    ) -> bool:
+        """Validate optional appVersion on /api/* and inject configured action errors."""
+        is_sync = path == "/api/sync"
+        if "appVersion" in query:
+            versions = query["appVersion"]
+            if (
+                len(versions) != 1
+                or len(versions[0]) > 32
+                or not re.fullmatch(r"\d{1,9}(\.\d{1,9}){0,3}", versions[0])
+            ):
+                if not is_sync:
+                    self._json(400, {
+                        "errorCode": 1001,
+                        "errorKey": "invalid_app_version",
+                        "action": "show_unexpected_error",
+                    })
+                    return False
+            else:
+                if not is_sync:
+                    query.pop("appVersion", None)
+                error_state = self.fixture.api_error_state()
+                mode = error_state["mode"]
+                if mode == "update-app":
+                    client_parts = tuple(
+                        ([int(part) for part in versions[0].split(".")] + [0] * 4)[:4]
+                    )
+                    min_text = error_state["minAppVersion"]
+                    min_parts = tuple(
+                        ([int(part) for part in min_text.split(".")] + [0] * 4)[:4]
+                    )
+                    if client_parts < min_parts:
+                        self._json(426, {
+                            "errorCode": 2001,
+                            "errorKey": "app_update_required",
+                            "action": "update_app",
+                            "minAppVersion": min_text,
+                        })
+                        return False
+                elif mode == "unexpected":
+                    self._json(500, {
+                        "errorCode": 1000,
+                        "errorKey": "unexpected_error",
+                        "action": "show_unexpected_error",
+                    })
+                    return False
+        else:
+            error_state = self.fixture.api_error_state()
+            if error_state["mode"] == "unexpected":
+                self._json(500, {
+                    "errorCode": 1000,
+                    "errorKey": "unexpected_error",
+                    "action": "show_unexpected_error",
+                })
+                return False
+        return True
 
     def _sync_manifest(self, query: dict[str, list[str]]) -> None:
         """Serve the version-routed public sync envelope with strong ETags."""

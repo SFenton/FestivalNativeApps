@@ -49,6 +49,7 @@ public enum FestivalAPIError: LocalizedError, Equatable, Sendable {
     case invalidBandProfile
     case invalidBandSearchQuery
     case invalidBandSearch
+    case actionRequired(ServiceActionError, httpStatus: Int)
     case httpStatus(Int)
     case unexpectedNotModified
     case unavailable(retryAfter: String?)
@@ -106,6 +107,13 @@ public enum FestivalAPIError: LocalizedError, Equatable, Sendable {
             "Enter 2 to 200 characters to search bands."
         case .invalidBandSearch:
             "Band search returned unreadable data. Try again."
+        case let .actionRequired(actionError, _):
+            switch actionError.action {
+            case .updateApp:
+                "A newer version of Festival Score Tracker is required to use this feature. Update the app to continue."
+            case .showUnexpectedError:
+                "An unexpected error occurred (Error \(actionError.errorCode)). Try again later."
+            }
         case let .httpStatus(status):
             if status == 404 {
                 "That song or chart is no longer available."

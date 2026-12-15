@@ -49,6 +49,10 @@ public enum ServiceIssue: Equatable, Sendable {
     case syncing
     /// The resource does not exist (HTTP 404).
     case notFound
+    /// The client version is below the minimum supported by this API.
+    case appUpdateRequired(errorCode: Int, errorKey: String, minAppVersion: String?)
+    /// The service reported an unexpected structured action error.
+    case unexpected(errorCode: Int, errorKey: String)
     /// The device could not reach the service.
     case offline
     /// Any other failure, with a readable message that never exposes server text.
@@ -73,6 +77,20 @@ public enum ServiceIssue: Equatable, Sendable {
                 self = .syncing
             case .httpStatus(404):
                 self = .notFound
+            case let .actionRequired(actionError, _):
+                switch actionError.action {
+                case .updateApp:
+                    self = .appUpdateRequired(
+                        errorCode: actionError.errorCode,
+                        errorKey: actionError.errorKey,
+                        minAppVersion: actionError.minAppVersion
+                    )
+                case .showUnexpectedError:
+                    self = .unexpected(
+                        errorCode: actionError.errorCode,
+                        errorKey: actionError.errorKey
+                    )
+                }
             default:
                 self = .other(message: error.localizedDescription)
             }
@@ -118,6 +136,8 @@ public enum ServiceIssue: Equatable, Sendable {
     public var title: String? {
         switch self {
         case .scrapeInProgress: "Scores are updating"
+        case .appUpdateRequired: "Update Required"
+        case .unexpected: "Something Went Wrong"
         case .offline: "You're offline"
         case .syncing: "Still syncing"
         default: nil
@@ -139,6 +159,10 @@ public enum ServiceIssue: Equatable, Sendable {
             "This data is still being prepared. Try again shortly."
         case .notFound:
             "This content is no longer available."
+        case .appUpdateRequired:
+            "A newer version of Festival Score Tracker is required to use this feature. Update the app to continue."
+        case let .unexpected(errorCode, _):
+            "An unexpected error occurred (Error \(errorCode)). Try again later."
         case .offline:
             "Check your connection and try again."
         case let .other(message):
