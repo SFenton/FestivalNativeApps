@@ -22,7 +22,8 @@ final class UKRivalsJourneyTests: XCTestCase {
 
     @MainActor
     private func launch(
-        _ env: [String: String], contentSize: String? = nil, duoWindow: String? = nil
+        _ env: [String: String], contentSize: String? = nil, duoWindow: String? = nil,
+        reduceMotion: Bool = false
     ) -> XCUIApplication {
         var environment = [
             "FST_API_BASE_URL": ProcessInfo.processInfo.environment["FST_FIXTURE_URL"] ?? "http://127.0.0.1:8765",
@@ -38,6 +39,9 @@ final class UKRivalsJourneyTests: XCTestCase {
         if let contentSize {
             app.launchArguments += ["-UIPreferredContentSizeCategoryName", contentSize]
         }
+        if reduceMotion {
+            app.launchArguments += ["-fst.accessibility.reduceMotion", "YES"]
+        }
         for key in Self.instrumentKeys {
             app.launchArguments += ["-\(key)", Self.shownKeys.contains(key) ? "YES" : "NO"]
         }
@@ -46,6 +50,119 @@ final class UKRivalsJourneyTests: XCTestCase {
     }
 
     private static let ax5 = UIContentSizeCategory.accessibilityExtraExtraExtraLarge.rawValue
+
+    #if FST_UIKIT_PORT
+    /// Rival Detail's shell tools must leave the accessibility tree when returning to Lead Rivals.
+    @MainActor
+    func testRivalDetailBackClearsPageTools() throws {
+        try checkRivalDetailBackClearsPageTools(largeText: false)
+    }
+
+    /// The same navigation at AX5 and with the app's Reduce Motion preference enabled.
+    @MainActor
+    func testRivalDetailBackClearsPageToolsAtAX5ReduceMotion() throws {
+        try checkRivalDetailBackClearsPageTools(largeText: true)
+    }
+
+    /// Interactive edge-swipe back restores Rival Detail's tools when cancelled and clears
+    /// them when completed.
+    @MainActor
+    func testRivalDetailEdgeSwipeCancelAndComplete() throws {
+        let app = launch(["FST_DEBUG_ROUTE": "rivals"])
+        defer { app.terminate() }
+        let title = try openLeadRivalDetail(in: app)
+        let profile = app.buttons["fst.rival-detail.view-profile"]
+        let quickLinks = app.buttons["fst.quick-links.open"]
+        try assertRivalDetailToolsAccessible(profile: profile, quickLinks: quickLinks, in: app)
+
+        // Cancelled short edge swipe restores both buttons intact and >= 44 pt.
+        let leftEdge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.5))
+        let shortDrag = app.coordinate(withNormalizedOffset: CGVector(dx: 0.14, dy: 0.5))
+        leftEdge.press(forDuration: 0.05, thenDragTo: shortDrag, withVelocity: .slow, thenHoldForDuration: 0.05)
+        XCTAssertTrue(profile.waitForExistence(timeout: FestivalApp.budget(10)))
+        XCTAssertTrue(quickLinks.waitForExistence(timeout: FestivalApp.budget(10)))
+        try assertRivalDetailToolsAccessible(profile: profile, quickLinks: quickLinks, in: app)
+
+        // Completed edge swipe pops back to Lead Rivals and clears both tools cleanly.
+        let fullDrag = app.coordinate(withNormalizedOffset: CGVector(dx: 0.78, dy: 0.5))
+        leftEdge.press(forDuration: 0.05, thenDragTo: fullDrag, withVelocity: .default, thenHoldForDuration: 0)
+        XCTAssertTrue(title.waitForExistence(timeout: FestivalApp.budget(15)))
+        XCTAssertTrue(profile.waitForNonExistence(timeout: FestivalApp.budget(10)))
+        XCTAssertFalse(profile.isHittable)
+        XCTAssertFalse(quickLinks.exists)
+    }
+
+    @MainActor
+    private func openLeadRivalDetail(in app: XCUIApplication) throws -> XCUIElement {
+        let hubLinks = app.buttons["fst.quick-links.open"]
+        XCTAssertTrue(hubLinks.waitForExistence(timeout: FestivalApp.budget(25)))
+        hubLinks.tap()
+        let instrument = FestivalApp.quickLinkRow("instrument-rivals", label: "Instrument Rivals", in: app)
+        XCTAssertTrue(instrument.waitForExistence(timeout: FestivalApp.budget(10)))
+        instrument.tap()
+        let card = app.descendants(matching: .any)["fst.rivals.song-card.Solo_Guitar"]
+        XCTAssertTrue(card.waitForExistence(timeout: FestivalApp.budget(25)))
+        let viewAll = app.buttons["fst.rivals.song.Solo_Guitar.view-all"]
+        let scroll = app.collectionViews["fst.rivals.page.scroll"]
+        for _ in 0..<16 where !viewAll.isHittable {
+            let start = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: 0.65))
+            let end = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: 0.35))
+            start.press(forDuration: 0.1, thenDragTo: end)
+        }
+        XCTAssertTrue(viewAll.isHittable, "Lead Rivals' View All must be reachable")
+        viewAll.tap()
+        let title = app.descendants(matching: .any).matching(identifier: "fst.all-rivals.title").firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout: FestivalApp.budget(20)))
+        XCTAssertEqual(title.label, "Lead Rivals")
+        let row = app.buttons.matching(NSPredicate(
+            format: "identifier BEGINSWITH %@", "fst.all-rivals.row."
+        )).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: FestivalApp.budget(20)))
+        row.tap()
+        return title
+    }
+
+    @MainActor
+    private func assertRivalDetailToolsAccessible(
+        profile: XCUIElement, quickLinks: XCUIElement, in app: XCUIApplication
+    ) throws {
+        XCTAssertTrue(profile.waitForExistence(timeout: FestivalApp.budget(20)))
+        XCTAssertTrue(quickLinks.waitForExistence(timeout: FestivalApp.budget(20)))
+        for tool in [profile, quickLinks] {
+            XCTAssertTrue(tool.isHittable)
+            XCTAssertTrue(tool.isEnabled)
+            XCTAssertFalse(tool.label.isEmpty)
+            XCTAssertGreaterThanOrEqual(tool.frame.width, 44)
+            XCTAssertGreaterThanOrEqual(tool.frame.height, 44)
+        }
+        XCTAssertEqual(profile.label, "View Profile")
+        XCTAssertEqual(quickLinks.label, "Quick Links")
+        try app.performAccessibilityAudit(for: [.hitRegion, .sufficientElementDescription, .dynamicType, .textClipped]) {
+            issue in
+            !["fst.rival-detail.view-profile", "fst.quick-links.open"].contains(issue.element?.identifier ?? "")
+        }
+    }
+
+    @MainActor
+    private func checkRivalDetailBackClearsPageTools(largeText: Bool) throws {
+        let app = launch(
+            ["FST_DEBUG_ROUTE": "rivals"],
+            contentSize: largeText ? Self.ax5 : nil,
+            reduceMotion: largeText
+        )
+        defer { app.terminate() }
+        let title = try openLeadRivalDetail(in: app)
+        let profile = app.buttons["fst.rival-detail.view-profile"]
+        let quickLinks = app.buttons["fst.quick-links.open"]
+        try assertRivalDetailToolsAccessible(profile: profile, quickLinks: quickLinks, in: app)
+        let railBack = app.buttons["BackButton"]
+        (railBack.exists && railBack.isHittable ? railBack : app.navigationBars.buttons.firstMatch).tap()
+        XCTAssertTrue(title.waitForExistence(timeout: FestivalApp.budget(15)))
+        XCTAssertTrue(profile.waitForNonExistence(timeout: FestivalApp.budget(10)))
+        XCTAssertFalse(profile.isHittable)
+        XCTAssertFalse(quickLinks.exists)
+    }
+    #endif
 
     // MARK: - Hub
 

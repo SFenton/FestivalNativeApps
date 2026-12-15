@@ -373,8 +373,31 @@ extension UKRootViewController: UKSectionStackHost {
         if stack.section == selected {
             refreshBackground(incoming: controller, in: stack, navigation: navigation)
             updateEdgeSwipe()
-            navigation.transitionCoordinator?.animate(alongsideTransition: nil) { [weak self] _ in
-                self?.refreshBackground()
+            guard stacks[stack.section] === stack else { return }
+            if stack.isApplyingPath {
+                navigation.transitionCoordinator?.animate(alongsideTransition: nil) { [weak self] _ in
+                    self?.refreshBackground()
+                }
+            } else if let coordinator = navigation.transitionCoordinator {
+                let section = stack.section
+                pageToolsTransitionDepth[section, default: 0] += 1
+                updateFloatingTools()
+                coordinator.animate(alongsideTransition: nil) { [weak self] _ in
+                    guard let self else { return }
+                    let remaining = (self.pageToolsTransitionDepth[section] ?? 1) - 1
+                    if remaining > 0 {
+                        self.pageToolsTransitionDepth[section] = remaining
+                    } else {
+                        self.pageToolsTransitionDepth.removeValue(forKey: section)
+                    }
+                    self.updateFloatingTools()
+                    if !self.hasAnyFloatingToolsTransition {
+                        self.releaseDeferredTopReserves()
+                    }
+                    self.refreshBackground()
+                }
+            } else {
+                updateFloatingTools()
             }
         }
     }
