@@ -193,7 +193,7 @@ private actor FixedArtworkTransport: HTTPTransport {
     #expect(await disk.contains(url))
     let retained = try await cache.load(url, raw: "off.png", allowNetwork: false)
     #expect(retained.source == .memory || retained.source == .disk)
-    await cache.clearAllSyncedData()
+    await cache.clearSyncedArtwork()
     #expect(!(await disk.contains(url)))
 }
 

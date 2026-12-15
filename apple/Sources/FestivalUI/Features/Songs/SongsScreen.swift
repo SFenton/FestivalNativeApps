@@ -58,6 +58,7 @@ struct SongsScreen: View, Equatable {
     @State private var fadeLoadedAt: Date?
     /// The publication revision the list has been prepared for (``preparePublication(_:)``).
     @State private var shownRevision: Int
+    @State private var appliedCatalogRevision = 0
     @State private var quickLinks = QuickLinksController()
     /// Scroll-driven chrome state (scrolled away, passed section titles, section bar
     /// edge). Never read in `body`: only the section bar and row mask observe it, so
@@ -111,6 +112,15 @@ struct SongsScreen: View, Equatable {
     private struct CatalogueTaskKey: Equatable {
         let publicationRevision: Int
         let visible: Bool
+    }
+
+    /// Re-evaluate deferred quiet catalogue updates once visibility, load state, typing, and pull settle.
+    private struct QuietCatalogTaskKey: Equatable {
+        let catalogRevision: Int
+        let visible: Bool
+        let isLoaded: Bool
+        let searchSettled: Bool
+        let manualHeaderRefresh: Bool
     }
 
     private struct ShopTaskKey: Equatable {
@@ -557,6 +567,30 @@ struct SongsScreen: View, Equatable {
                     await reload()
                 }
             }
+        }
+        .task(id: QuietCatalogTaskKey(
+            catalogRevision: session.catalogRevision,
+            visible: isVisible,
+            isLoaded: {
+                if case .loaded = state { return true }
+                return false
+            }(),
+            searchSettled: searchText == settledSearch,
+            manualHeaderRefresh: manualHeaderRefresh
+        )) {
+            guard session.catalogRevision > appliedCatalogRevision, isVisible,
+                  !manualHeaderRefresh, searchText == settledSearch,
+                  case .loaded = state,
+                  let payload = session.committedCatalogPayload,
+                  !payload.isStale else {
+                return
+            }
+            while session.isCatalogLoading {
+                try? await Task.sleep(for: .milliseconds(50))
+                guard !Task.isCancelled else { return }
+            }
+            state = .loaded(payload)
+            appliedCatalogRevision = session.catalogRevision
         }
         .task(id: ShopTaskKey(
             publicationRevision: session.publicationRevision,
@@ -1494,6 +1528,10 @@ struct SongsScreen: View, Equatable {
     ///   spinner: prime the first rows' artwork (the publication cleared it) and swap
     ///   without animation.
     private func reload(publicationRefresh: Bool = false) async {
+        if !publicationRefresh,
+           ProcessInfo.processInfo.environment["FST_FIXTURE_SCENARIO"] == nil {
+            session.songsSyncEngine.sync(.pull)
+        }
         let prior: CatalogPayload?
         if case let .loaded(payload) = state {
             prior = payload

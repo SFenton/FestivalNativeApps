@@ -322,6 +322,33 @@ final class SyncCoordinator {
         scheduleEvaluation()
     }
 
+    /// React to an artwork hint only while the saved position is behind and the bulk gate allows requests.
+    func hint(_ hint: SyncHint, spreadMs: Int) {
+        guard preferenceProvider(), let target = hint.positions["artwork"] else { return }
+        Task { @MainActor [weak self] in
+            guard let self, let session = self.session else { return }
+            let current = await session.syncSnapshot().position
+                .flatMap { try? SyncPosition(rawValue: $0) }
+            guard current?.isBehind(target) ?? true else { return }
+            let delay = min(30_000, max(0, spreadMs))
+            if delay > 0 {
+                try? await Task.sleep(for: .milliseconds(
+                    Int(Double(delay) * Double.random(in: 0...1))
+                ))
+            }
+            guard !Task.isCancelled, self.preferenceProvider() else { return }
+            let latest = await session.syncSnapshot().position
+                .flatMap { try? SyncPosition(rawValue: $0) }
+            guard latest?.isBehind(target) ?? true else { return }
+            let inputs = self.inputProvider()
+            guard Self.pauseReason(
+                enabled: true, inputs: inputs, backoffActive: false
+            ) == nil else { return }
+            self.probedSyncThisLaunch = false
+            self.refresh()
+        }
+    }
+
     /// Invalidate every in-flight pass before an explicit synced-data clear.
     func cancelForClear() {
         runGeneration += 1
@@ -491,7 +518,7 @@ private extension ArtworkSyncEngine {
                 case .notModified:
                     state = await session.syncSnapshot()
                     artworkDomain = nil
-                case let .changed(manifest, etag):
+                case let .changed(manifest, etag, _):
                     if let domain = manifest.domains.artwork,
                        domain.status != .unavailable {
                         guard gen == runGeneration,

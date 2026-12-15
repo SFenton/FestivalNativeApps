@@ -136,9 +136,9 @@ final class SettingsJourneyTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(clearArt.frame.height, 44)
         SongsUITestSupport.reveal(clearAll, in: app, scrollingUp: false)
         clearAll.tap()
-        let cancel = app.buttons["fst.settings.sync.clear.cancel"].firstMatch
-        let confirm = app.buttons["fst.settings.sync.clear.confirm"].firstMatch
-        XCTAssertTrue(app.alerts["Clear Album Art?"].waitForExistence(timeout: 5))
+        let cancel = app.buttons["fst.settings.sync.clear-all.cancel"].firstMatch
+        let confirm = app.buttons["fst.settings.sync.clear-all.confirm"].firstMatch
+        XCTAssertTrue(app.alerts["Clear All Synced Data?"].waitForExistence(timeout: 5))
         XCTAssertTrue(cancel.exists && confirm.exists)
         cancel.tap()
         XCTAssertTrue(confirm.waitForNonExistence(timeout: 5))
@@ -153,7 +153,7 @@ final class SettingsJourneyTests: XCTestCase {
             }
         )
         XCTAssertEqual(toggle.value as? String, "1")
-        XCTAssertTrue(progress.waitForExistence(timeout: 10), "Clear with Sync ON re-syncs")
+        XCTAssertTrue(progress.waitForExistence(timeout: 10), "Clear with Sync ON re-syncs artwork")
     }
 
     /// Album Art on Cellular remains independently interactive while Sync is off.

@@ -49,6 +49,17 @@ struct MacRouteDestination: View {
         ) {
             refreshedScreen
         }
+        .task(id: session.catalogRevision) {
+            guard session.catalogRevision > 0,
+                  let songId = route.song?.songId,
+                  let payload = session.committedCatalogPayload,
+                  !payload.isStale else { return }
+            songRefresh = RouteSongRefresh.resolve(
+                songId: songId,
+                in: payload,
+                publicationId: session.publicationId
+            )
+        }
         .modifier(RouteFirstRun(page: firstRunPage, session: session))
     }
 

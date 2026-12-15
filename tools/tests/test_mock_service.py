@@ -65,6 +65,7 @@ class MockServiceTests(unittest.TestCase):
             "songLeaderboardJump": False,
             "denseSongDetail": False,
             "sync": "enabled",
+            "songsSync": False,
             "syncFault": "none",
             "scenario": None,
         })
@@ -135,6 +136,106 @@ class MockServiceTests(unittest.TestCase):
             changed = json.load(response)["item"]
         self.assertEqual(changed["raw"], first["raw"])
         self.assertNotEqual(changed["sha256"], first["sha256"])
+
+    def test_opt_in_songs_domain_digests_and_delta_mutation(self):
+        """Songs remain opt-in, use service item SHAs and advance independently."""
+        with FixtureServer(
+            ("127.0.0.1", 0), FixtureHandler, songs_sync=True
+        ) as server:
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            base = f"http://127.0.0.1:{server.server_port}"
+            try:
+                with urlopen(base + "/api/sync?appVersion=1.0") as response:
+                    self.assertNotIn("songs", json.load(response)["domains"])
+                with urlopen(
+                    base + "/api/sync?appVersion=1.0&domains=songs"
+                ) as response:
+                    first = json.load(response)
+                domain = first["domains"]["songs"]
+                self.assertTrue(domain["reset"])
+                self.assertEqual(domain["totalCount"], 2)
+                items = {
+                    item["songId"]: item["sha256"] for item in domain["items"]
+                }
+                lines = "".join(
+                    f"{song_id}\t{items[song_id]}\n"
+                    for song_id in sorted(items, key=lambda value: value.encode())
+                )
+                self.assertEqual(
+                    domain["manifestDigest"],
+                    hashlib.sha256(lines.encode()).hexdigest(),
+                )
+                with urlopen(Request(
+                    base + "/__fixture__/songs-sync-mutate",
+                    method="POST",
+                )) as response:
+                    changed = json.load(response)["item"]
+                path = (
+                    base + "/api/sync?appVersion=1.0&domains=songs&cursor="
+                    + first["cursor"]
+                )
+                with urlopen(path) as response:
+                    delta = json.load(response)["domains"]["songs"]
+                self.assertFalse(delta["reset"])
+                self.assertEqual(len(delta["items"]), 1)
+                self.assertEqual(
+                    delta["items"][0]["songId"], changed["songId"]
+                )
+            finally:
+                server.shutdown()
+                thread.join(timeout=2)
+
+    def test_sync_websocket_handshake_hello_and_receive_only_policy(self):
+        """The stdlib mock performs RFC 6455 upgrade and emits one bounded hint."""
+        with FixtureServer(
+            ("127.0.0.1", 0), FixtureHandler, songs_sync=True
+        ) as server:
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                with socket.create_connection(
+                    ("127.0.0.1", server.server_port), timeout=5
+                ) as client:
+                    key = base64.b64encode(b"fixture-websocket").decode()
+                    client.sendall((
+                        "GET /api/sync/ws?v=1 HTTP/1.1\r\n"
+                        "Host: fixture\r\n"
+                        "Upgrade: websocket\r\n"
+                        "Connection: Upgrade\r\n"
+                        f"Sec-WebSocket-Key: {key}\r\n"
+                        "Sec-WebSocket-Version: 13\r\n\r\n"
+                    ).encode())
+                    received = b""
+                    while b"\r\n\r\n" not in received:
+                        received += client.recv(4_096)
+                    headers, frame = received.split(b"\r\n\r\n", 1)
+                    self.assertIn(b"101 Switching Protocols", headers)
+                    while len(frame) < 2:
+                        frame += client.recv(4_096)
+                    length = frame[1] & 0x7f
+                    offset = 2
+                    if length == 126:
+                        while len(frame) < 4:
+                            frame += client.recv(4_096)
+                        length = int.from_bytes(frame[2:4], "big")
+                        offset = 4
+                    while len(frame) < offset + length:
+                        frame += client.recv(4_096)
+                    hello = json.loads(frame[offset:offset + length])
+                    self.assertEqual(hello["type"], "sync_hello")
+                    self.assertIn("songs", hello["domains"])
+                    self.assertLessEqual(len(frame[offset:offset + length]), 1_024)
+            finally:
+                server.shutdown()
+                thread.join(timeout=2)
+
+    def test_sync_domain_query_rejects_empty_and_oversized_tokens(self):
+        """Multi-domain selection is strict and opt-in."""
+        for query in ("domains=", "domains=a,,b", "domains=A", "domains=" + "a" * 33):
+            with self.subTest(query=query), self.assertRaises(HTTPError) as error:
+                urlopen(self.base + "/api/sync?appVersion=1.0&" + query)
+            self.assertEqual(error.exception.code, 400)
 
     def test_sync_rejects_invalid_version_and_sha(self):
         """Malformed client-built segments fail before any object access."""

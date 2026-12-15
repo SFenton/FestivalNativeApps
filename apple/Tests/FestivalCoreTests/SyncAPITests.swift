@@ -124,3 +124,69 @@ private actor SyncRecordingTransport: HTTPTransport {
         )
     }
 }
+
+@Test func songsSyncManifestUsesSongsPolicyAndDomainSelection() async throws {
+    let wire = Data("""
+    {
+      "syncVersion": 1,
+      "appVersion": "2612.13.01",
+      "cursor": "s1.e30",
+      "domains": {
+        "songs": {
+          "schemaVersion": 1,
+          "status": "unavailable",
+          "position": null,
+          "publicationId": null,
+          "currentSeason": null,
+          "totalCount": 0,
+          "manifestDigest": "",
+          "reset": false,
+          "items": [],
+          "removed": []
+        }
+      }
+    }
+    """.utf8)
+    let transport = SyncRecordingTransport(
+        status: 200, data: wire,
+        headers: [
+            "Content-Type": "application/json; charset=utf-8",
+            "Content-Length": "999",
+            "Content-Encoding": "br",
+            "ETag": "\"songs\"",
+        ]
+    )
+    let client = try FestivalAPI(transport: transport)
+    let result = try await client.syncManifest(
+        appVersion: "2612.13.01", cursor: nil, etag: "\"old\"",
+        domains: ["songs"], policy: .songs
+    )
+    guard case let .changed(manifest, etag, raw) = result else {
+        Issue.record("Expected changed manifest")
+        return
+    }
+    #expect(manifest.domains.songs?.status == .unavailable)
+    #expect(etag == "\"songs\"")
+    #expect(raw == wire)
+    let request = try #require(await transport.lastRequest())
+    #expect(request.url?.query?.contains("domains=songs") == true)
+    #expect(request.allowsExpensiveNetworkAccess)
+    #expect(request.allowsConstrainedNetworkAccess)
+    #expect(request.timeoutInterval == 20)
+}
+
+@Test func syncContentLengthUsesParameterizedBounds() {
+    let compressed = HTTPResult(
+        status: 200,
+        data: Data(repeating: 1, count: 11),
+        headers: ["Content-Length": "3", "Content-Encoding": "gzip"]
+    )
+    let plain = HTTPResult(
+        status: 200,
+        data: Data(repeating: 1, count: 11),
+        headers: ["Content-Length": "11"]
+    )
+
+    #expect(FestivalAPI.matchesExpectedContentLength(compressed, maxBytes: 10))
+    #expect(!FestivalAPI.matchesExpectedContentLength(plain, maxBytes: 10))
+}

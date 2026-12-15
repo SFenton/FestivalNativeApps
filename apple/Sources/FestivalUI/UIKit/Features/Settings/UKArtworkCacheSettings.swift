@@ -188,43 +188,80 @@ final class UKArtworkCacheSettingsRows {
     }
 
     /// Present the centred destructive clear alert from either storage action.
-    func confirmClear(from source: UIView, confirmFocus: UIView) {
+    func confirmClear(
+        from source: UIView, confirmFocus: UIView, clearsAll: Bool = false
+    ) {
         let host = presenter ?? owningViewController(of: source)
         guard let host, host.presentedViewController == nil,
               !session.isClearingSyncedArtwork else { return }
         let syncEnabled = UKSettings.bool("fst.settings.syncEnabled", default: true)
+        let title = clearsAll
+            ? ClearAllSyncedDataConfirmation.title
+            : ClearSyncedDataConfirmation.title
+        let message = clearsAll
+            ? ClearAllSyncedDataConfirmation.message(syncEnabled: syncEnabled)
+            : ClearSyncedDataConfirmation.message(syncEnabled: syncEnabled)
+        let cancelLabel = clearsAll
+            ? ClearAllSyncedDataConfirmation.cancelLabel
+            : ClearSyncedDataConfirmation.cancelLabel
+        let confirmLabel = clearsAll
+            ? ClearAllSyncedDataConfirmation.confirmLabel
+            : ClearSyncedDataConfirmation.confirmLabel
+        let cancelID = clearsAll
+            ? ClearAllSyncedDataConfirmation.cancelID
+            : ClearSyncedDataConfirmation.cancelID
+        let confirmID = clearsAll
+            ? ClearAllSyncedDataConfirmation.confirmID
+            : ClearSyncedDataConfirmation.confirmID
         let alert = UIAlertController(
-            title: ClearSyncedDataConfirmation.title,
-            message: ClearSyncedDataConfirmation.message(syncEnabled: syncEnabled),
+            title: title,
+            message: message,
             preferredStyle: .alert
         )
         alert.addAction(UIAlertAction(
-            title: ClearSyncedDataConfirmation.cancelLabel, style: .cancel
+            title: cancelLabel, style: .cancel
         ) { _ in
             UIAccessibility.post(notification: .layoutChanged, argument: source)
         })
         alert.addAction(UIAlertAction(
-            title: ClearSyncedDataConfirmation.confirmLabel, style: .destructive
+            title: confirmLabel, style: .destructive
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                await self.session.clearAllSyncedArtwork()
+                let cleared: Bool
+                if clearsAll {
+                    cleared = await self.session.clearAllSyncedData()
+                } else {
+                    cleared = await self.session.clearSyncedArtwork()
+                }
                 self.refresh()
                 UIAccessibility.post(
                     notification: .layoutChanged, argument: confirmFocus
                 )
+                let announcement: String
+                if !clearsAll {
+                    announcement = cleared
+                        ? (syncEnabled
+                            ? "Album art cleared. Re-syncing album art."
+                            : "Album art cleared.")
+                        : "Couldn’t clear album art. Try again."
+                } else if cleared {
+                    announcement = syncEnabled
+                        ? "Synced data cleared. Re-syncing song list and album art."
+                        : "Synced data cleared. Re-syncing song list."
+                } else {
+                    announcement = "Couldn’t clear all synced data. Try again."
+                }
                 UIAccessibility.post(
                     notification: .announcement,
-                    argument: syncEnabled
-                        ? "Album art cleared. Re-syncing album art."
-                        : "Album art cleared."
+                    argument: announcement
                 )
             }
         })
         host.present(alert, animated: true) {
             UKAlertIdentifiers.apply([
-                ClearSyncedDataConfirmation.cancelLabel: ClearSyncedDataConfirmation.cancelID,
-                ClearSyncedDataConfirmation.confirmLabel: ClearSyncedDataConfirmation.confirmID,
+                cancelLabel: cancelID,
+                confirmLabel: confirmID,
             ], in: alert.view)
         }
     }

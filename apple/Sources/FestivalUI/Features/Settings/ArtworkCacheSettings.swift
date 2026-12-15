@@ -110,6 +110,23 @@ enum ClearSyncedDataConfirmation {
     }
 }
 
+/// Shared copy and identifiers for clearing both always-on Songs and artwork data.
+enum ClearAllSyncedDataConfirmation {
+    static let title = "Clear All Synced Data?"
+    static let cancelLabel = "Cancel"
+    static let confirmLabel = "Clear"
+    static let cancelID = "fst.settings.sync.clear-all.cancel"
+    static let confirmID = "fst.settings.sync.clear-all.confirm"
+
+    static func message(syncEnabled: Bool) -> String {
+        syncEnabled
+            ? "This will clear your song list and album art from your local device and trigger a re-sync. "
+                + "Are you sure you want to continue?"
+            : "This will clear your song list and album art from your local device and re-sync your song list. "
+                + "Are you sure you want to continue?"
+    }
+}
+
 /// Shared copy and identifiers when disabling Album Art Sync.
 enum DisableAlbumArtSyncConfirmation {
     static let title = "Disable Album Art Sync?"
@@ -150,7 +167,7 @@ struct ArtworkCacheSettingsRows: View {
         )
     }
 
-    private enum ClearSource {
+    private enum ClearSource: Equatable {
         case storage
         case all
 
@@ -166,6 +183,42 @@ struct ArtworkCacheSettingsRows: View {
             case .storage: "fst.settings.sync-storage"
             case .all: "fst.settings.sync.clear-all"
             }
+        }
+
+        var title: String {
+            self == .storage
+                ? ClearSyncedDataConfirmation.title
+                : ClearAllSyncedDataConfirmation.title
+        }
+
+        var cancelLabel: String {
+            self == .storage
+                ? ClearSyncedDataConfirmation.cancelLabel
+                : ClearAllSyncedDataConfirmation.cancelLabel
+        }
+
+        var confirmLabel: String {
+            self == .storage
+                ? ClearSyncedDataConfirmation.confirmLabel
+                : ClearAllSyncedDataConfirmation.confirmLabel
+        }
+
+        var cancelID: String {
+            self == .storage
+                ? ClearSyncedDataConfirmation.cancelID
+                : ClearAllSyncedDataConfirmation.cancelID
+        }
+
+        var confirmID: String {
+            self == .storage
+                ? ClearSyncedDataConfirmation.confirmID
+                : ClearAllSyncedDataConfirmation.confirmID
+        }
+
+        func message(syncEnabled: Bool) -> String {
+            self == .storage
+                ? ClearSyncedDataConfirmation.message(syncEnabled: syncEnabled)
+                : ClearAllSyncedDataConfirmation.message(syncEnabled: syncEnabled)
         }
     }
 
@@ -222,7 +275,6 @@ struct ArtworkCacheSettingsRows: View {
                 buttonTitle: "Clear All Synced Data",
                 identifier: "fst.settings.sync.clear-all",
                 enabled: !session.isClearingSyncedArtwork
-                    && (session.syncStorage.bytes > 0 || syncEnabled)
             ) {
                 requestClear(from: .all)
             }
@@ -264,19 +316,19 @@ struct ArtworkCacheSettingsRows: View {
             Text(DisableAlbumArtSyncConfirmation.message)
         }
         .alert(
-            ClearSyncedDataConfirmation.title,
+            clearSource.title,
             isPresented: $showingClearConfirmation
         ) {
-            Button(ClearSyncedDataConfirmation.cancelLabel, role: .cancel) {
+            Button(clearSource.cancelLabel, role: .cancel) {
                 returnFocus(to: clearSource.openerID)
             }
-            .accessibilityIdentifier(ClearSyncedDataConfirmation.cancelID)
-            Button(ClearSyncedDataConfirmation.confirmLabel, role: .destructive) {
+            .accessibilityIdentifier(clearSource.cancelID)
+            Button(clearSource.confirmLabel, role: .destructive) {
                 clearSyncedData()
             }
-            .accessibilityIdentifier(ClearSyncedDataConfirmation.confirmID)
+            .accessibilityIdentifier(clearSource.confirmID)
         } message: {
-            Text(ClearSyncedDataConfirmation.message(syncEnabled: syncEnabled))
+            Text(clearSource.message(syncEnabled: syncEnabled))
         }
         .accessibilityFocusMove(focusReturn)
     }
@@ -322,13 +374,28 @@ struct ArtworkCacheSettingsRows: View {
         let source = clearSource
         let wasSyncEnabled = syncEnabled
         Task { @MainActor in
-            await session.clearAllSyncedArtwork()
+            let cleared: Bool
+            if source == .storage {
+                cleared = await session.clearSyncedArtwork()
+            } else {
+                cleared = await session.clearAllSyncedData()
+            }
             returnFocus(to: source.confirmedFocusID)
-            AccessibilityNotification.Announcement(
-                wasSyncEnabled
-                    ? "Album art cleared. Re-syncing album art."
-                    : "Album art cleared."
-            ).post()
+            let announcement: String
+            if source == .storage {
+                announcement = cleared
+                    ? (wasSyncEnabled
+                        ? "Album art cleared. Re-syncing album art."
+                        : "Album art cleared.")
+                    : "Couldn’t clear album art. Try again."
+            } else if cleared {
+                announcement = wasSyncEnabled
+                    ? "Synced data cleared. Re-syncing song list and album art."
+                    : "Synced data cleared. Re-syncing song list."
+            } else {
+                announcement = "Couldn’t clear all synced data. Try again."
+            }
+            AccessibilityNotification.Announcement(announcement).post()
         }
     }
 

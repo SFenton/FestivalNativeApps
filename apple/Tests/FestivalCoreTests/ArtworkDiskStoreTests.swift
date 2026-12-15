@@ -140,12 +140,21 @@ private func artworkV2Root() -> URL {
     try await store.store(
         data, sha256: artworkSHA(data), raw: "purge.png", contentType: "image/png"
     )
+    let songs = syncRoot.appendingPathComponent("Songs/v1/songs.json")
+    try FileManager.default.createDirectory(
+        at: songs.deletingLastPathComponent(), withIntermediateDirectories: true
+    )
+    try Data("songs".utf8).write(to: songs)
     await store.setWritesEnabled(false)
     #expect(FileManager.default.fileExists(atPath: syncRoot.path))
+    #expect(FileManager.default.fileExists(atPath: songs.path))
     #expect(await store.load(sha256: artworkSHA(data)) == data)
     #expect(await store.usage().bytes == Int64(data.count))
-    await store.clearAll()
-    #expect(!FileManager.default.fileExists(atPath: syncRoot.path))
+    await store.clearArtwork()
+    #expect(!FileManager.default.fileExists(
+        atPath: syncRoot.appendingPathComponent("Artwork").path
+    ))
+    #expect(FileManager.default.fileExists(atPath: syncRoot.path))
     #expect(await store.usage().bytes == 0)
 }
 
@@ -199,9 +208,10 @@ private func artworkV2Root() -> URL {
 
     #expect(await store.load(sha256: sha) == data)
     #expect(try Data(contentsOf: root.appendingPathComponent("manifest.json")) == manifest)
-    await store.clearAll()
-    await store.flush()
-    #expect(!FileManager.default.fileExists(atPath: syncRoot.path))
+    await store.clearArtwork()
+    #expect(!FileManager.default.fileExists(
+        atPath: syncRoot.appendingPathComponent("Artwork").path
+    ))
 }
 
 @Test func startingWithWritesOffDoesNotCreateTheSyncRoot() async {

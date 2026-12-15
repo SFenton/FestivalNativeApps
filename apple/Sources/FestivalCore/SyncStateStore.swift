@@ -8,6 +8,7 @@ public struct SyncState: Codable, Sendable, Equatable {
     public var appVersion = ""
     public var cursor: String?
     public var etag: String?
+    public var position: String?
     public var mode = Mode.legacyDirect
     public var itemsBySongId: [String: SyncArtworkItem] = [:]
     public var rawToSha256: [String: String] = [:]
@@ -71,6 +72,7 @@ public actor SyncStateStore {
             state.appVersion = appVersion
             state.cursor = nil
             state.etag = nil
+            state.position = nil
             persist()
         }
         return changed
@@ -116,6 +118,7 @@ public actor SyncStateStore {
         }
         state.cursor = cursor
         state.etag = etag
+        state.position = domain.position
         state.mode = domain.status == .unavailable ? .legacyDirect : .sync
         state.lastSyncProbe = .now
         persist()
@@ -131,6 +134,7 @@ public actor SyncStateStore {
         state.lastSyncProbe = .now
         state.cursor = nil
         state.etag = nil
+        state.position = nil
         persist()
     }
 
@@ -138,6 +142,7 @@ public actor SyncStateStore {
         guard writesEnabled, state.rawToSha256[raw] != nil else { return }
         state.rawToSha256[raw] = nil
         state.etag = nil
+        state.position = nil
         persist()
     }
 

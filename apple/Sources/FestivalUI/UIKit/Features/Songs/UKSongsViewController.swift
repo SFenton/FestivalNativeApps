@@ -94,6 +94,7 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
     var disclosures: [SongsDisclosure] = []
     var songsById: [String: Song] = [:]
     var songsByIdPayload: Int?
+    var songsByIdCatalogRevision = -1
     var effectiveMode = SongSortMode.title
     var lastReorderKey: [String] = []
     var lastSnapshotKey: [String] = []
@@ -167,6 +168,8 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
     var tasks: [Task<Void, Never>] = []
     var searchTask: Task<Void, Never>?
     var lastTaskKey: [Int] = []
+    var lastCatalogRevision = 0
+    var quietCatalogTask: Task<Void, Never>?
     let artworkPrefetchOwner = UUID()
     var artworkLookaheadIndex = SongsArtworkLookaheadIndex(entries: [])
     var artworkLookaheadHandles: [Int: ArtworkPrefetchHandle] = [:]
@@ -198,6 +201,7 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
         if let defaultsObserver { NotificationCenter.default.removeObserver(defaultsObserver) }
         if let presetObserver { NotificationCenter.default.removeObserver(presetObserver) }
         artworkPolicyObservers.forEach(NotificationCenter.default.removeObserver)
+        quietCatalogTask?.cancel()
     }
 
     // MARK: Lifecycle
@@ -386,6 +390,7 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
                 self.instrument = nil
             }
             self.observedSongSettingsResetRevision = resetRevision
+            self.catalogRevisionMayHaveChanged()
             let key = [self.session.publicationRevision, self.session.selectionRevision]
             if key != self.lastTaskKey {
                 self.cancelSongArtworkPrefetches()
@@ -505,6 +510,8 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
     func cancelTasks() {
         tasks.forEach { $0.cancel() }
         tasks = []
+        quietCatalogTask?.cancel()
+        quietCatalogTask = nil
     }
 
     /// Restarts the catalogue, Shop and selected-profile reads the SwiftUI page keys on
@@ -527,6 +534,7 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
         if !settings.hideShop {
             tasks.append(Task { @MainActor [weak self] in await self?.reloadShop() })
         }
+        catalogRevisionMayHaveChanged()
         tasks.append(Task { @MainActor [weak self] in
             guard let self else { return }
             let session = self.session
@@ -587,6 +595,10 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
 
     /// Refreshes the public catalogue, preserving the last-viewed process cache.
     func reloadCatalogue(publicationRefresh: Bool = false) async {
+        if !publicationRefresh,
+           ProcessInfo.processInfo.environment["FST_FIXTURE_SCENARIO"] == nil {
+            session.songsSyncEngine.sync(.pull)
+        }
         if !publicationRefresh, !state.isLoading {
             headerTransitionRevision = headerSubtitleController.begin(.refreshing)
             headerTransitionPending = true
@@ -599,6 +611,7 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
             state = .loading
             recompute()
         }
+
         do {
             let updated = try await session.catalog()
             try Task.checkCancellation()
@@ -622,6 +635,34 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
             }
         }
         recompute()
+    }
+
+    /// Apply same-publication deltas in place, waiting for active user input to stop.
+    private func catalogRevisionMayHaveChanged() {
+        let revision = session.catalogRevision
+        guard isVisible, revision != lastCatalogRevision else { return }
+        quietCatalogTask?.cancel()
+        quietCatalogTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            while !Task.isCancelled {
+                let busy = self.refreshing || self.searchText != self.settledSearch
+                    || self.collectionView.isTracking
+                    || self.collectionView.isDragging
+                    || self.collectionView.isDecelerating
+                    || self.collectionView.refreshControl?.isRefreshing == true
+                if !busy { break }
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            guard !Task.isCancelled, case .loaded = self.state,
+                  let payload = self.session.committedCatalogPayload,
+                  !payload.isStale,
+                  payload.observedPublicationId == self.session.publicationId else {
+                return
+            }
+            self.lastCatalogRevision = revision
+            self.state = .loaded(payload)
+            self.recompute()
+        }
     }
 
     private func reloadShop() async {

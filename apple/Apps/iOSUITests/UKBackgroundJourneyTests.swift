@@ -20,9 +20,16 @@ final class UKBackgroundJourneyTests: XCTestCase {
     // MARK: - Helpers
 
     @MainActor
+    private static var fixtureBaseURL: String {
+        ProcessInfo.processInfo.environment[
+            "TEST_RUNNER_FST_SONGS_SYNC_FIXTURE_URL"
+        ] ?? SongsUITestSupport.fixtureURL
+    }
+
+    @MainActor
     private func launch(_ env: [String: String] = [:]) -> XCUIApplication {
         var environment = [
-            "FST_API_BASE_URL": "http://127.0.0.1:8765",
+            "FST_API_BASE_URL": Self.fixtureBaseURL,
             "FST_UI_TEST_CLEAR_PROFILE": "1",
             "FST_DEBUG_BACKGROUND_PROBE": "1",
         ]
@@ -57,7 +64,7 @@ final class UKBackgroundJourneyTests: XCTestCase {
         failCount: Int = 1, retryAfter: Int = 1, delayMs: Int = 0
     ) async throws {
         var components = URLComponents(
-            url: URL(string: "http://127.0.0.1:8765/__fixture__/sync-fault")!,
+            url: URL(string: Self.fixtureBaseURL + "/__fixture__/sync-fault")!,
             resolvingAgainstBaseURL: false
         )!
         components.queryItems = [
@@ -71,6 +78,22 @@ final class UKBackgroundJourneyTests: XCTestCase {
         var request = URLRequest(url: try XCTUnwrap(components.url))
         request.httpMethod = "POST"
         _ = try await URLSession.shared.data(for: request)
+    }
+
+    @MainActor
+    private func requireSongsSync() async throws {
+        let base = Self.fixtureBaseURL
+        let (data, _) = try await URLSession.shared.data(
+            from: URL(string: base + "/__fixture__/health")!
+        )
+        let health = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: data) as? [String: Any]
+        )
+        let options = try XCTUnwrap(health["options"] as? [String: Any])
+        try XCTSkipUnless(
+            options["songsSync"] as? Bool == true,
+            "Run the fixture with --songs-sync for Songs live-delta journeys."
+        )
     }
 
     /// Waits until two reads half a second apart agree, so launch-time restarts (network path,
@@ -106,10 +129,10 @@ final class UKBackgroundJourneyTests: XCTestCase {
         XCTAssertEqual(state(probe)["mode"], "carousel")
     }
 
-    /// Album Art on Cellular defaults ON: visible cellular art caches, while the bulk mirror stays idle.
+    /// Album Art on Cellular defaults ON: visible cellular art caches and Songs always syncs, while the bulk artwork mirror stays idle.
     @MainActor
     func testCellularCachesImageArtButDoesNotStartSync() async throws {
-        let fixture = URL(string: "http://127.0.0.1:8765")!
+        let fixture = try XCTUnwrap(URL(string: Self.fixtureBaseURL))
         var reset = URLRequest(
             url: fixture.appendingPathComponent("__fixture__/requests/reset")
         )
@@ -138,15 +161,19 @@ final class UKBackgroundJourneyTests: XCTestCase {
             try JSONSerialization.jsonObject(with: artData)
                 as? [String: Any]
         )
-        XCTAssertEqual(sync["count"] as? Int, 0)
+        let syncURLs = (sync["urls"] as? [String]) ?? []
+        let artworkSyncURLs = syncURLs.filter { !$0.contains("domains=songs") }
+        let songsSyncURLs = syncURLs.filter { $0.contains("domains=songs") }
+        XCTAssertEqual(artworkSyncURLs.count, 0, "Bulk artwork sync must not run on cellular: \(artworkSyncURLs)")
+        XCTAssertGreaterThan(songsSyncURLs.count, 0, "Always-on Songs sync must run on cellular")
         XCTAssertGreaterThan(art["count"] as? Int ?? 0, 0)
         XCTAssertNotEqual(state(probe)["raw"], "none")
     }
 
-    /// Turning Album Art on Cellular off blocks both direct art and the full Sync mirror on cellular.
+    /// Turning Album Art on Cellular off blocks direct art and bulk artwork sync on cellular while Songs still syncs.
     @MainActor
     func testImageArtOffBlocksCellularArtworkAndSyncRequests() async throws {
-        let fixture = URL(string: "http://127.0.0.1:8765")!
+        let fixture = try XCTUnwrap(URL(string: Self.fixtureBaseURL))
         var reset = URLRequest(
             url: fixture.appendingPathComponent("__fixture__/requests/reset")
         )
@@ -154,7 +181,7 @@ final class UKBackgroundJourneyTests: XCTestCase {
         _ = try await URLSession.shared.data(for: reset)
 
         let app = FestivalApp.makeApp([
-            "FST_API_BASE_URL": "http://127.0.0.1:8765",
+            "FST_API_BASE_URL": Self.fixtureBaseURL,
             "FST_UI_TEST_CLEAR_PROFILE": "1",
             "FST_DEBUG_BACKGROUND_PROBE": "1",
             "FST_DEBUG_NETWORK_PATH": "cellular",
@@ -180,7 +207,11 @@ final class UKBackgroundJourneyTests: XCTestCase {
         let art = try XCTUnwrap(
             try JSONSerialization.jsonObject(with: artData) as? [String: Any]
         )
-        XCTAssertEqual(sync["count"] as? Int, 0)
+        let syncURLs = (sync["urls"] as? [String]) ?? []
+        let artworkSyncURLs = syncURLs.filter { !$0.contains("domains=songs") }
+        let songsSyncURLs = syncURLs.filter { $0.contains("domains=songs") }
+        XCTAssertEqual(artworkSyncURLs.count, 0, "Bulk artwork sync must not run on cellular: \(artworkSyncURLs)")
+        XCTAssertGreaterThan(songsSyncURLs.count, 0, "Always-on Songs sync must still run when Album Art on Cellular is OFF")
         XCTAssertEqual(art["count"] as? Int, 0)
         XCTAssertEqual(state(probe)["raw"], "none")
         XCTAssertEqual(state(probe)["tilePlaceholder"], "music.note")
@@ -316,8 +347,14 @@ final class UKBackgroundJourneyTests: XCTestCase {
                 "syncSettings", showing: toggle, in: app
             )
             SongsUITestSupport.reveal(toggle, in: app, scrollingUp: true)
-            // OFF preserves bytes; explicit Clear is the fresh-sync boundary.
+            // OFF prompts confirmation and preserves bytes; explicit Clear is the fresh-sync boundary.
             toggle.tap()
+            let disableAlert = app.alerts["Disable Album Art Sync?"]
+            if disableAlert.waitForExistence(timeout: 5) {
+                let turnOff = disableAlert.buttons["Turn Off"].firstMatch
+                XCTAssertTrue(turnOff.exists)
+                turnOff.tap()
+            }
             XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 5) {
                 (toggle.value as? String) == "0"
             })
@@ -326,9 +363,9 @@ final class UKBackgroundJourneyTests: XCTestCase {
             SongsUITestSupport.reveal(clearAll, in: app, scrollingUp: false)
             XCTAssertTrue(clearAll.isEnabled, "OFF preserves bytes, so Clear remains enabled")
             clearAll.tap()
-            let confirm = app.buttons["fst.settings.sync.clear.confirm"].firstMatch
-            XCTAssertTrue(app.alerts["Clear Album Art?"].waitForExistence(timeout: 5))
-            XCTAssertTrue(app.buttons["fst.settings.sync.clear.cancel"].exists)
+            let confirm = app.buttons["fst.settings.sync.clear-all.confirm"].firstMatch
+            XCTAssertTrue(app.alerts["Clear All Synced Data?"].waitForExistence(timeout: 5))
+            XCTAssertTrue(app.buttons["fst.settings.sync.clear-all.cancel"].exists)
             confirm.tap()
             let storage = app.descendants(matching: .any)[
                 "fst.settings.sync-storage"
@@ -338,7 +375,7 @@ final class UKBackgroundJourneyTests: XCTestCase {
                     (storage.value as? String) == "0 KB"
                 }
             )
-            XCTAssertFalse(clearAll.isEnabled, "Clear with Sync OFF remains empty")
+            XCTAssertTrue(clearAll.isEnabled, "Clear All remains available with Sync OFF and zero artwork")
             SongsUITestSupport.setSwitch(toggle, to: "1")
             let progress = app.descendants(matching: .any)[
                 "fst.settings.sync.progress"
@@ -353,6 +390,39 @@ final class UKBackgroundJourneyTests: XCTestCase {
             try? await configureSyncFault(mode: "none")
             app.terminate()
             throw error
+        }
+    }
+
+    /// A same-publication Songs hint changes rows without losing local search.
+    @MainActor
+    func testSongsSyncDeltaKeepsSearchAndRowIdentity() async throws {
+        try await requireSongsSync()
+        let base = Self.fixtureBaseURL
+        let app = launch([
+            "FST_API_BASE_URL": base,
+            "FST_LIVE_SYNC_HINTS": "1",
+            "FST_DEBUG_TAB": "songs",
+        ])
+        do {
+            let field = app.searchFields["fst.songs.filter-field"].firstMatch
+            XCTAssertTrue(field.waitForExistence(timeout: 20))
+            field.tap()
+            field.typeText("Pulse")
+            let row = app.buttons["fst.songs.row.fixture-pulse"].firstMatch
+            XCTAssertTrue(row.waitForExistence(timeout: 10))
+            let initialLabel = row.label
+            var request = URLRequest(url: URL(
+                string: base + "/__fixture__/songs-sync-mutate"
+            )!)
+            request.httpMethod = "POST"
+            _ = try await URLSession.shared.data(for: request)
+            XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 15) {
+                row.exists && row.label != initialLabel
+            })
+            XCTAssertEqual(field.value as? String, "Pulse")
+            XCTAssertTrue(row.exists)
+        } catch {
+            XCTFail(error.localizedDescription)
         }
     }
 

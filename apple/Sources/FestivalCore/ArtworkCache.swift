@@ -261,11 +261,14 @@ public actor ArtworkCache {
     }
 
     /// Explicitly clear all synced artwork while leaving the mounted layers alone.
-    public func clearAllSyncedData() async {
+    ///
+    /// - Returns: Whether the persisted artwork directory was absent or cleanly removed.
+    @discardableResult
+    public func clearSyncedArtwork() async -> Bool {
         generation += 1
         cancelDownloads()
         clearMemory()
-        await diskStore?.clearAll()
+        return await diskStore?.clearArtwork() ?? true
     }
 
     /// Flush manifest work after sync completion or app backgrounding.

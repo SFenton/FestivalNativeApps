@@ -73,6 +73,11 @@ public final class MacAppModel {
             rootDirectory: diskStore.syncRootDirectory,
             writesEnabled: syncWritesEnabled
         )
+        let songsStore = SongsSyncStore(
+            rootDirectory: diskStore.syncRootDirectory
+                .appendingPathComponent("Songs", isDirectory: true)
+                .appendingPathComponent("v1", isDirectory: true)
+        )
         let session = FestivalSession(
             factory: { try FestivalClientFactory.makeClient(environment: ProcessInfo.processInfo.environment) },
             artwork: ArtworkCache(
@@ -81,11 +86,13 @@ public final class MacAppModel {
                 writesEnabled: syncWritesEnabled
             ),
             syncStateStore: stateStore,
+            songsStore: songsStore,
             selectionStorage: selectionStorage, debugSelectedPlayer: debugPlayer,
             debugSelectedBand: debugBand,
             liveConnection: PublicationLiveConnection.isEnabled() ? PublicationLiveConnection() : nil
         )
         session.startArtworkSync()
+        session.startSongsSync()
         self.init(
             session: session, storage: initial == nil ? .standard : nil,
             initial: initial, initialRoute: initialRoute

@@ -105,7 +105,7 @@ class PatternGuardTests(unittest.TestCase):
             _write(
                 root,
                 "apple/Sources/FestivalCore/ArtworkDiskStore.swift",
-                'public func other() { let path = "Sync.trash-\\(UUID())" }\n',
+                'public func other() { let path = "Sync.trash-Artwork-\\(UUID())" }\n',
             )
             report = pg.Report()
             pg.check_sync_settings_v4_guards(root, report)
@@ -119,8 +119,8 @@ class PatternGuardTests(unittest.TestCase):
             _write(
                 root,
                 "apple/Sources/FestivalCore/ArtworkDiskStore.swift",
-                'public func clearAll() {\n'
-                '    let trash = "Sync.trash-\\(UUID().uuidString)"\n'
+                'public func clearArtwork() {\n'
+                '    let trash = "Sync.trash-Artwork-\\(UUID().uuidString)"\n'
                 '}\n',
             )
             _write(

@@ -96,6 +96,22 @@ private func syncItem(song: String = "song-1", sha: String, raw: String = "same.
     #expect(await store.snapshot().itemsBySongId.isEmpty)
 }
 
+@Test func artworkSyncStateClearDoesNotRemoveSongsSnapshot() async throws {
+    let root = FileManager.default.temporaryDirectory
+        .appendingPathComponent("fst-sync-state-siblings-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: root.deletingLastPathComponent()) }
+    let store = SyncStateStore(rootDirectory: root.appendingPathComponent("ArtworkState"))
+    let songs = root.appendingPathComponent("Songs/v1/snapshot.json")
+    try FileManager.default.createDirectory(
+        at: songs.deletingLastPathComponent(), withIntermediateDirectories: true
+    )
+    try Data("songs".utf8).write(to: songs)
+
+    await store.clearAll()
+
+    #expect(FileManager.default.fileExists(atPath: songs.path))
+}
+
 @Test func syncStateWithoutRootStaysInMemory() async {
     let store = SyncStateStore()
     let sha = String(repeating: "a", count: 64)

@@ -258,15 +258,13 @@ final class UKSettingsViewController: UKSettingsScrollPage {
             buttonTitle: "Clear All Synced Data",
             identifier: "fst.settings.sync.clear-all",
             enabled: !context.session.isClearingSyncedArtwork
-                && (context.session.syncStorage.bytes > 0
-                    || UKSettings.bool("fst.settings.syncEnabled", default: true))
         ) { [weak artworkCache] source in
-            artworkCache?.confirmClear(from: source, confirmFocus: source)
+            artworkCache?.confirmClear(
+                from: source, confirmFocus: source, clearsAll: true
+            )
         }
         let refreshClear = { [weak clearButton = clearBlock.button, weak session = context.session] in
             let enabled = !(session?.isClearingSyncedArtwork ?? false)
-                && ((session?.syncStorage.bytes ?? 0) > 0
-                    || UKSettings.bool("fst.settings.syncEnabled", default: true))
             if let clearButton {
                 clearButton.isEnabled = enabled
             }

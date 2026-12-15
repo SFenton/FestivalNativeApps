@@ -435,13 +435,92 @@ private actor SyncFallbackTransport: HTTPTransport {
         SongOverlay(raw: item.raw, image: prepared.image, start: .now)
     )
 
-    await session.clearAllSyncedArtwork()
+    await session.clearSyncedArtwork()
 
     #expect(session.cachedArtwork(raw: item.raw, maxPixels: 32) == nil)
     #expect(session.backgroundCoordinator.overlay != nil)
     #expect(await state.snapshot() == SyncState())
     #expect(await artwork.storageUsage().bytes == 0)
     #expect(session.syncStorage.bytes == 0)
+}
+
+@MainActor
+@Test func sessionLoadsStaleSongsWithoutObservingPublication() async throws {
+    let root = FileManager.default.temporaryDirectory
+        .appendingPathComponent("fst-session-stale-\(UUID().uuidString)")
+        .appendingPathComponent("Sync/Songs/v1")
+    defer { try? FileManager.default.removeItem(at: root.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()) }
+    let item = SyncSongsItem(
+        songId: "stale-song",
+        sha256: String(repeating: "a", count: 64),
+        songJSON: Data(
+            #"{"songId":"stale-song","title":"Stale","artist":"Fixture"}"#.utf8
+        )
+    )
+    let indexed = ["stale-song": item]
+    let domain = SyncSongsDomain(
+        status: .ready, position: "epoch.1", publicationId: 12,
+        currentSeason: 15, totalCount: 1,
+        manifestDigest: SongsSyncStore.manifestDigest(items: indexed),
+        reset: true, items: [item], removed: []
+    )
+    let writer = SongsSyncStore(rootDirectory: root)
+    _ = try await writer.apply(domain, cursor: "s1.stale", etag: nil)
+    let session = FestivalSession(
+        factory: {
+            try FestivalAPI(
+                baseURL: URL(string: "http://127.0.0.1:8765")!,
+                transport: SyncFallbackTransport(data: Data())
+            )
+        },
+        songsStore: SongsSyncStore(rootDirectory: root)
+    )
+
+    await session.loadSongsFromDisk()
+    let payload = try await session.catalog()
+
+    #expect(payload.isStale)
+    #expect(payload.publicationId == nil)
+    #expect(payload.observedPublicationId == 12)
+    #expect(session.publicationId == nil)
+    #expect(session.committedCatalogPayload?.catalog.songs.first?.songId == "stale-song")
+}
+
+@MainActor
+@Test func artworkClearLeavesSongsSnapshotAndAllClearKeepsVisibleCatalogue() async throws {
+    let item = SyncSongsItem(
+        songId: "kept-song",
+        sha256: String(repeating: "b", count: 64),
+        songJSON: Data(
+            #"{"songId":"kept-song","title":"Kept","artist":"Fixture"}"#.utf8
+        )
+    )
+    let songs = SongsSyncStore()
+    let indexed = ["kept-song": item]
+    let domain = SyncSongsDomain(
+        status: .ready, position: "epoch.1", publicationId: 12,
+        currentSeason: nil, totalCount: 1,
+        manifestDigest: SongsSyncStore.manifestDigest(items: indexed),
+        reset: true, items: [item], removed: []
+    )
+    let payload = try await songs.apply(domain, cursor: "s1.kept", etag: nil)
+    let session = FestivalSession(
+        factory: {
+            try FestivalAPI(
+                baseURL: URL(string: "http://127.0.0.1:8765")!,
+                transport: SyncFallbackTransport(data: Data())
+            )
+        },
+        songsStore: songs
+    )
+    #expect(await session.acceptSyncedCatalog(payload))
+
+    await session.clearSyncedArtwork()
+    #expect(await session.songsStore.snapshot().cursor == "s1.kept")
+
+    await session.clearAllSyncedData()
+    #expect(await session.songsStore.snapshot().cursor == nil)
+    #expect(session.committedCatalogPayload?.catalog.songs.first?.songId == "kept-song")
 }
 
 @MainActor

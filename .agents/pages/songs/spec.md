@@ -6,7 +6,7 @@ Source: `FortniteFestivalWeb/src/pages/songs/SongsPage.tsx:340-1380`, `src/hooks
 
 ## Inputs and flow
 
-- `GET /api/publication`, then conditional `GET /api/songs` (ETag/304 accepted only within that publication).
+- Apple first reads an optional stale `Sync/Songs/v1/snapshot.json`, then syncs the always-on Songs domain with `GET /api/publication` + `GET /api/sync?domains=songs`/`sync_changed` hints; ordinary `/api/songs` remains the rollout and unavailable fallback. ETag/304 is accepted only within the observed publication.
 - A selected **player** adds profile scores / FC / valid-score substitutions; a selected **band** adds band song rows, member intersections and band-combo assignments. Band detail and the bare team-ranking route are blocked ([service safety](../../platforms/service-safety.md)); the read-only `/api/rankings/bands/{type}/{teamKey}/song-rows` feeds Apple's band score card ([songs-profile-panel](../../patterns/songs-profile-panel.md)).
 - Shop data, nine visible instruments, eight metadata toggles and saved song-filter state affect rows and the Sort/Filter options.
 - Search debounces 250 ms. A row opens `/songs/:songId`, appending `?instrument=` when filtered. The invalid-score warning is a **separate accessible action** that explains fallback/over-threshold status and can navigate to Settings.
@@ -59,6 +59,8 @@ Header profile, search, notifications → page title → search, Sort, condition
 ## Test matrix
 
 Control-to-control propagation; modal draft confirm and focus restore; filtered-row deep link; screen-reader labels; narrow/regular widths; actual motion; publication change refreshing routes in place (no pop, no notice; issue #304) and clearing filters; retry of a failed list when the tab becomes visible again. Profile POSTs are fixture-only.
+
+A Songs sync delta for the same publication is quiet: keep search, filters, sort, scroll and focus, and rebuild row identities in place on `catalogRevision`. Defer the swap during drag, deceleration, active typing or refresh. A different publication keeps the shared R9 boundary; a stale disk snapshot cannot provide publication proof for Shop or score overlays.
 
 ## Open gaps (all platforms)
 

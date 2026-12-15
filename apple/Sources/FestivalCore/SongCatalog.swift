@@ -164,14 +164,22 @@ extension FestivalAPI {
     /// - Returns: Decoded wire catalogue and explicit freshness information.
     /// - Throws: Service, decoding or catalogue consistency errors.
     public func catalog() async throws -> CatalogPayload {
+        try await catalogWithRawJSON().payload
+    }
+
+    /// Fetch, validate and return both the decoded catalogue and its lossless wire JSON.
+    public func catalogWithRawJSON() async throws -> (payload: CatalogPayload, rawData: Data) {
         let payload = try await read(.songs)
         let catalog = try JSONDecoder().decode(SongsResponse.self, from: payload.data)
         try catalog.validate()
-        return CatalogPayload(
-            catalog: catalog,
-            publicationId: payload.publicationId,
-            observedPublicationId: payload.observedPublicationId,
-            isStale: payload.isStale
+        return (
+            CatalogPayload(
+                catalog: catalog,
+                publicationId: payload.publicationId,
+                observedPublicationId: payload.observedPublicationId,
+                isStale: payload.isStale
+            ),
+            payload.data
         )
     }
 }

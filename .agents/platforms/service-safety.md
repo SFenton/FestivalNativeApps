@@ -25,6 +25,13 @@
 - The user-controlled store is uncapped under `Caches/<bundleId>/Sync/Artwork/v2`, excludes backup, and is purged when `Sync` turns OFF by atomically renaming the complete `Sync/` root. `legacyDirect` alone retains 14-day orphan grace. Artwork remains decorative; never retain or project third-party art into distributed app assets.
 - Production requires the Cloudflare Cache Rule: `/api/sync/artwork/` → **Eligible for cache**, respecting origin immutable cache headers. Verify an origin deployment with `curl -I` and `cf-cache-status: HIT`.
 
+## Songs sync and operational hints
+
+- Songs use only the keyless operational `GET /api/sync?appVersion=&domains=songs[&cursor=]` read and may use expensive/constrained networks regardless of Album Art Sync, Low Data or Low Power. The 16 MiB response cap and 20/60 s request/resource bounds are client-side; never attach publication, player, band or privileged headers.
+- `wss://…/api/sync/ws?v=1` (`ws://` only on loopback) is anonymous and receive-only with a 64 KiB frame cap. Apple sends no frames, cookies, credentials or profile data. A hello still re-reads `/api/publication`; a changed hint only refreshes publication when its ID advances.
+- A 404/400/426 upgrades to the six-hour `/api/ws` fallback; 429/503 uses poll mode with retry delay. The app never opens the Songs sync socket and `/api/ws` at the same time.
+- Explicit `songs` items are validated as `/api/songs` records. Client bytes remain server-projected lossless JSON; the digest uses the server's `(songId, sha256)` pairs and is never recomputed from re-serialized Song values.
+
 ## Endpoint allowlist
 
 | Endpoint (keyless GET) | Status | Notes |
@@ -34,7 +41,8 @@
 | `/api/leaderboard/{song}/all?top=10` | allowed | Re-probed 2026-09-27: 200 keyless |
 | `/api/paths/{song}/{instrument}/{difficulty}` and `/data` | allowed (200) | PNG and schema-2 JSON |
 | `/api/shop` | allowed (200) | Validate outbound URLs are `https://www.fortnite.com/item-shop/jam-tracks/…` |
-| `/api/sync?appVersion=[&cursor=]` | allowed (keyless operational read) | Version-routed sync manifest; `304`, partial/unavailable and 404 fallback are explicit. Never send selected-profile headers |
+| `/api/sync?appVersion=[&cursor=][&domains=]` | allowed (keyless operational read) | Artwork keeps the existing wrapper; Songs opts into `domains=songs`. `304`, partial/unavailable and 404 fallback are explicit. Never send selected-profile headers |
+| `wss://…/api/sync/ws?v=1` | allowed (receive-only, opt-in on loopback) | Operational domain positions and publication hints; 64 KiB maximum; no selected-profile, key, cookie or outbound frame |
 | `/api/sync/artwork/{sha256}` | allowed (validated 64-hex only) | Immutable SHA-addressed image; verify body digest before commit. Extensionless production paths require the Cloudflare cache rule above |
 | `/api/rankings/*` | allowed (200, re-probed 2026-09-27) | Earlier Cloudflare 1010 denial no longer applies |
 | `/api/rankings/{instrument}/{accountId}/history?days=` | allowed (pure read; probed live 2026-09-28: 200) | `FSTService/Api/RankingsEndpoints.cs:392-413` → `InstrumentDatabase.GetRankHistory` (`FSTService/Persistence/InstrumentDatabase.cs:3143-3224`): one `SELECT` over `rank_history` ⋈ snapshot stats. `GetOrCreateInstrumentDb` only memoizes an in-process handle. No 404 for an unranked account (empty `history`). Player-profile rank-history chart |

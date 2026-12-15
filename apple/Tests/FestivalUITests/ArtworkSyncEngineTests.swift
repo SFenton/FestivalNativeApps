@@ -270,7 +270,7 @@ func explicitClearRefreshesSyncOnlyWhenEnabled(syncEnabled: Bool) async throws {
         syncStateStore: state
     )
     await session.setArtworkSyncWritesEnabled(syncEnabled)
-    await session.clearAllSyncedArtwork()
+    await session.clearSyncedArtwork()
     #expect(await artwork.storageUsage().bytes == 0)
     #expect(session.syncStorage.bytes == 0)
     #expect(session.artworkSyncWritesEnabled == syncEnabled)

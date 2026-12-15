@@ -8,7 +8,7 @@
       "title": "Artwork background",
       "status": "current",
       "doc": ".agents/patterns/artwork-background.md",
-      "summary": "One decorative dimmed carousel behind the shell, splits and native Duo rail, static focused song covers, reduced-motion still art and independent image-art/bulk Cellular gates. Launch/backdrop bases are pure black; reveals are bitmap-ready and recovery generations avoid foreground double-play. Apple stores uncapped SHA-addressed Sync artwork, reconciles on-demand and mirror bytes, quarantines corrupt sync items, preserves readable art while writes are OFF and purges only through explicit Clear.",
+      "summary": "One decorative dimmed carousel behind the shell, splits and native Duo rail, static focused song covers, reduced-motion still art and independent image-art/bulk Cellular gates. Launch/backdrop bases are pure black; reveals are bitmap-ready and recovery generations avoid foreground double-play. Apple stores uncapped SHA-addressed Sync artwork, reconciles on-demand and mirror bytes, quarantines corrupt sync items, preserves readable art while writes are OFF and clears only the Artwork root. Songs use an independent always-on Sync/Songs snapshot and quiet same-publication revisions.",
       "keywords": ["artwork", "backdrop", "carousel", "album art", "thumbnail", "prefetch", "background", "reduced motion", "data saver", "cover retry", "sync", "quarantine", "recovery"],
       "web": [
         {"path": "components/shell/AnimatedBackground.tsx", "symbol": "AnimatedBackground"},
@@ -19,7 +19,9 @@
           {"path": "apple/Sources/FestivalUI/Background/ArtworkBackground.swift", "symbol": "ArtworkCarouselEngine"},
           {"path": "apple/Sources/FestivalCore/ArtworkDiskStore.swift", "symbol": "ArtworkDiskStore"},
           {"path": "apple/Sources/FestivalCore/ArtworkCache.swift", "symbol": "ArtworkCache"},
+          {"path": "apple/Sources/FestivalCore/SongsSyncStore.swift", "symbol": "SongsSyncStore"},
           {"path": "apple/Sources/FestivalUI/App/ArtworkSyncEngine.swift", "symbol": "SyncCoordinator"},
+          {"path": "apple/Sources/FestivalUI/App/SongsSyncEngine.swift", "symbol": "SongsSyncEngine"},
           {"path": "apple/Sources/FestivalUI/Background/FestivalBackgroundCoordinator.swift", "symbol": "FestivalBackgroundCoordinator"},
           {"path": "apple/Sources/FestivalUI/UIKit/Background/UKBackgroundView.swift", "symbol": "UKBackgroundView"},
           {"path": "apple/Sources/FestivalUI/UIKit/App/UKRootViewController+Background.swift", "symbol": "refreshBackground"},

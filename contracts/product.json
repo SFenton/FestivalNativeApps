@@ -374,6 +374,8 @@
     "fst.settings.sync.section.network": "settings",
     "fst.settings.sync.section.storage": "settings",
     "fst.settings.sync.clear-all": "settings",
+    "fst.settings.sync.clear-all.cancel": "settings",
+    "fst.settings.sync.clear-all.confirm": "settings",
     "fst.settings.sync.clear.cancel": "settings",
     "fst.settings.sync.clear.confirm": "settings",
     "fst.settings.sync.turn-off.cancel": "settings",

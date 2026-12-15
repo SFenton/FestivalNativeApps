@@ -402,16 +402,24 @@ def check_sync_settings_v4_guards(root: Path, report: Report) -> None:
                         f"{rel}:{number}: Sync Settings v4 removed this v3 symbol or copy"
                     )
 
-    disk_rel = "apple/Sources/FestivalCore/ArtworkDiskStore.swift"
-    disk = root / disk_rel
-    if disk.is_file():
+    stores = (
+        ("apple/Sources/FestivalCore/ArtworkDiskStore.swift",
+         "clearArtwork", r"Sync\.trash-Artwork-\\\("),
+        ("apple/Sources/FestivalCore/SongsSyncStore.swift",
+         "clear", r"Sync\.trash-Songs-\\\("),
+    )
+    for disk_rel, function, trash_pattern in stores:
+        disk = root / disk_rel
+        if not disk.is_file():
+            continue
         lines = disk.read_text(encoding="utf-8", errors="replace").splitlines()
         in_clear = False
         depth = 0
         clear_lines: set[int] = set()
         trash_lines: list[int] = []
+        marker = f"func {function}("
         for number, line in enumerate(lines, 1):
-            if not in_clear and "func clearAll(" in line:
+            if not in_clear and marker in line:
                 in_clear = True
                 depth = line.count("{") - line.count("}")
                 clear_lines.add(number)
@@ -420,16 +428,16 @@ def check_sync_settings_v4_guards(root: Path, report: Report) -> None:
                 clear_lines.add(number)
                 if depth <= 0:
                     in_clear = False
-            if re.search(r"Sync\.trash-\\\(", line):
+            if re.search(trash_pattern, line):
                 trash_lines.append(number)
         if not trash_lines:
             report.errors.append(
-                f"{disk_rel}: clearAll must atomically target a Sync.trash-<UUID> path"
+                f"{disk_rel}: {function} must atomically target its Sync.trash-* path"
             )
         for number in trash_lines:
             if number not in clear_lines:
                 report.errors.append(
-                    f"{disk_rel}:{number}: Sync.trash-<UUID> is only allowed inside func clearAll()"
+                    f"{disk_rel}:{number}: domain trash rename is only allowed inside {marker}"
                 )
 
     confirmation_rel = (
@@ -443,7 +451,8 @@ def check_sync_settings_v4_guards(root: Path, report: Report) -> None:
                 f"{confirmation_rel}: Clear confirmation label must be Clear, not OK"
             )
         if not re.search(
-            r"ClearSyncedDataConfirmation\.confirmLabel,\s*role:\s*\.destructive",
+            r"(?:ClearSyncedDataConfirmation|ClearAllSyncedDataConfirmation|clearSource)"
+            r"\.confirmLabel,\s*role:\s*\.destructive",
             text,
         ):
             report.errors.append(
@@ -457,7 +466,8 @@ def check_sync_settings_v4_guards(root: Path, report: Report) -> None:
     if uikit.is_file():
         text = uikit.read_text(encoding="utf-8", errors="replace")
         if not re.search(
-            r"ClearSyncedDataConfirmation\.confirmLabel,\s*style:\s*\.destructive",
+            r"(?:ClearSyncedDataConfirmation|ClearAllSyncedDataConfirmation)\.confirmLabel"
+            r",\s*style:\s*\.destructive|confirmLabel,\s*style:\s*\.destructive",
             text,
         ):
             report.errors.append(

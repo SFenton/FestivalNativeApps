@@ -13,4 +13,15 @@ import Testing
     #expect(ClearSyncedDataConfirmation.message(syncEnabled: false) ==
         "This will clear your album art from your local device. "
             + "Are you sure you want to continue?")
+    #expect(ClearAllSyncedDataConfirmation.title == "Clear All Synced Data?")
+    #expect(ClearAllSyncedDataConfirmation.cancelID ==
+        "fst.settings.sync.clear-all.cancel")
+    #expect(ClearAllSyncedDataConfirmation.confirmID ==
+        "fst.settings.sync.clear-all.confirm")
+    #expect(ClearAllSyncedDataConfirmation.message(syncEnabled: true) ==
+        "This will clear your song list and album art from your local device and trigger a re-sync. "
+            + "Are you sure you want to continue?")
+    #expect(ClearAllSyncedDataConfirmation.message(syncEnabled: false) ==
+        "This will clear your song list and album art from your local device and re-sync your song list. "
+            + "Are you sure you want to continue?")
 }

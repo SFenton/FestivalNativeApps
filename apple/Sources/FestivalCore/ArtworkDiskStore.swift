@@ -10,7 +10,7 @@ public actor ArtworkDiskStore {
     nonisolated private static let log = Logger(
         subsystem: "com.sfenton.festivalscoretracker", category: "artwork-disk-store"
     )
-    nonisolated private static let activeTrashLock =
+    nonisolated static let activeTrashLock =
         OSAllocatedUnfairLock(initialState: Set<String>())
 
     public enum ManifestLoadState: Sendable, Equatable {
@@ -114,7 +114,7 @@ public actor ArtworkDiskStore {
     }
 
     /// Resolve the app-owned v2 root beneath `Caches/<bundleId>/Sync`.
-    public nonisolated static func defaultRoot(
+    public nonisolated static func resolveSyncRoot(
         for baseURL: URL, environment: [String: String] = ProcessInfo.processInfo.environment
     ) -> URL {
         let loopback = ["localhost", "127.0.0.1", "::1"].contains(baseURL.host ?? "")
@@ -132,6 +132,13 @@ public actor ArtworkDiskStore {
         syncRoot = appCachesRoot()
         #endif
         return syncRoot
+    }
+
+    /// Resolve the canonical artwork cache beneath the app-owned sync root.
+    public nonisolated static func defaultRoot(
+        for baseURL: URL, environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> URL {
+        resolveSyncRoot(for: baseURL, environment: environment)
             .appendingPathComponent("Artwork", isDirectory: true)
             .appendingPathComponent("v2", isDirectory: true)
     }
@@ -362,31 +369,45 @@ public actor ArtworkDiskStore {
         writesEnabled = value
     }
 
-    /// Atomically trash the whole `Sync/` root and synchronously reset usage.
-    public func clearAll() {
+    /// Atomically trash only `Sync/Artwork` and synchronously reset artwork usage.
+    ///
+    /// - Returns: Whether the persisted artwork directory was absent or cleanly removed.
+    @discardableResult
+    public func clearArtwork() -> Bool {
         generation += 1
         manifestTask?.cancel()
         manifestTask = nil
         manifest = Manifest()
         currentUsage = 0
         emitUsage()
-        let source = syncRootDirectory
-        let parent = source.deletingLastPathComponent()
-        guard fileManager.fileExists(atPath: source.path) else { return }
+        let source = Self.hasCanonicalArtworkLayout(rootDirectory)
+            ? rootDirectory.deletingLastPathComponent()
+            : rootDirectory
+        let parent = syncRootDirectory.deletingLastPathComponent()
+        guard fileManager.fileExists(atPath: source.path) else { return true }
         let trash = parent.appendingPathComponent(
-            "Sync.trash-\(UUID().uuidString)", isDirectory: true
+            "Sync.trash-Artwork-\(UUID().uuidString)", isDirectory: true
         )
         let trashPath = trash.standardizedFileURL.path
         _ = Self.activeTrashLock.withLock { $0.insert(trashPath) }
         do {
-            try fileManager.moveItem(at: source, to: trash)
+            try Self.atomicReplace(from: source, to: trash)
             Task.detached(priority: .utility) {
                 try? FileManager.default.removeItem(at: trash)
                 _ = Self.activeTrashLock.withLock { $0.remove(trashPath) }
             }
+            return true
         } catch {
             _ = Self.activeTrashLock.withLock { $0.remove(trashPath) }
-            try? fileManager.removeItem(at: source)
+            do {
+                try fileManager.removeItem(at: source)
+                return true
+            } catch let removeError {
+                Self.log.error(
+                    "Artwork clear failed: rename=\(error.localizedDescription) remove=\(removeError.localizedDescription)"
+                )
+                return false
+            }
         }
     }
 

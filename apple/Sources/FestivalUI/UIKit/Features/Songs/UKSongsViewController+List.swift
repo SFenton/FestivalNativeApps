@@ -355,9 +355,12 @@ extension UKSongsViewController: UKContentColumnProviding {
             if let error = pipeline.savedFilterError {
                 next = .savedFiltersInvalid(error.localizedDescription)
             } else {
-                if songsByIdPayload != payload.observedPublicationId || songsById.count != payload.catalog.songs.count {
+                if songsByIdPayload != payload.observedPublicationId
+                    || songsById.count != payload.catalog.songs.count
+                    || songsByIdCatalogRevision != session.catalogRevision {
                     songsById = Dictionary(payload.catalog.songs.map { ($0.songId, $0) }, uniquingKeysWith: { first, _ in first })
                     songsByIdPayload = payload.observedPublicationId
+                    songsByIdCatalogRevision = session.catalogRevision
                 }
                 mode = pipeline.effectiveSortMode
                 newDisclosures = pipeline.disclosures(refreshFailure: refreshFailure, shopRefreshFailure: shopRefreshFailure)

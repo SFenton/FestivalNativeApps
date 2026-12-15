@@ -91,6 +91,11 @@ struct FestivalLaunch {
                 rootDirectory: diskStore.syncRootDirectory,
                 writesEnabled: syncWritesEnabled
             )
+            let songsStore = SongsSyncStore(
+                rootDirectory: diskStore.syncRootDirectory
+                    .appendingPathComponent("Songs", isDirectory: true)
+                    .appendingPathComponent("v1", isDirectory: true)
+            )
             session = FestivalSession(
                 factory: factory,
                 artwork: ArtworkCache(
@@ -99,6 +104,7 @@ struct FestivalLaunch {
                     writesEnabled: syncWritesEnabled
                 ),
                 syncStateStore: stateStore,
+                songsStore: songsStore,
                 selectionStorage: selectionStorage,
                 debugSelectedPlayer: debugSelectedPlayer, debugSelectedBand: debugSelectedBand,
                 liveConnection: PublicationLiveConnection.isEnabled() ? PublicationLiveConnection() : nil
@@ -106,6 +112,7 @@ struct FestivalLaunch {
             processSession = session
         }
         session.startArtworkSync()
+        session.startSongsSync()
         if let windowRoute { initialSection = windowRoute.section }
         // A deep link or restored tab may name a section the stored profile hides. The
         // first geometry pass has not published a layout yet; the shell re-resolves

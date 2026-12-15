@@ -43,6 +43,7 @@ final class GlobalSearchModel {
     private var catalogue: [Song]?
     /// Publication the catalogue was read under; a new publication reloads it.
     private var catalogueRevision: Int?
+    private var catalogueSyncRevision = -1
     private var allowsNetworkSearch = true
 
     /// Create the state for one surface.
@@ -192,12 +193,20 @@ final class GlobalSearchModel {
 
     /// Filter the local catalogue, loading it once per surface and publication.
     private func searchSongs(_ query: String, session: FestivalSession) async {
-        if catalogue == nil || catalogueRevision != session.publicationRevision {
+        if catalogue == nil || catalogueRevision != session.publicationRevision
+            || catalogueSyncRevision != session.catalogRevision {
             songState = .loading
             do {
-                catalogue = try await session.catalog().catalog.songs
+                if let current = session.committedCatalogPayload,
+                   !current.isStale,
+                   current.observedPublicationId == session.publicationId {
+                    catalogue = current.catalog.songs
+                } else {
+                    catalogue = try await session.catalog().catalog.songs
+                }
                 // Read after the load: `catalog()` may itself observe a new publication.
                 catalogueRevision = session.publicationRevision
+                catalogueSyncRevision = session.catalogRevision
             } catch {
                 guard !Task.isCancelled else { return }
                 songs = []
@@ -205,6 +214,24 @@ final class GlobalSearchModel {
                 return
             }
         }
+        songs = GlobalSearch.songs(in: catalogue ?? [], matching: query)
+        songState = .ready
+    }
+
+    /// Reapply the current query to a same-publication catalogue delta without a
+    /// player/band network read or a loading-state swap.
+    func refreshSongsAfterCatalogueRevision(session: FestivalSession) async {
+        guard targets.searchesSongs, GlobalSearch.effectiveQuery(query) != nil else {
+            return
+        }
+        try? await Task.sleep(for: .milliseconds(250))
+        guard !Task.isCancelled,
+              let payload = session.committedCatalogPayload,
+              !payload.isStale,
+              payload.observedPublicationId == session.publicationId else { return }
+        catalogue = payload.catalog.songs
+        catalogueRevision = session.publicationRevision
+        catalogueSyncRevision = session.catalogRevision
         songs = GlobalSearch.songs(in: catalogue ?? [], matching: query)
         songState = .ready
     }
