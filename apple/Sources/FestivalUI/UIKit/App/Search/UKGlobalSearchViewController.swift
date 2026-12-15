@@ -144,6 +144,7 @@ final class UKGlobalSearchViewController:
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        bottomField?.refreshPlacement()
         let width = max(0, statusRegion.layoutFrame.width - 48)
         if hint.preferredMaxLayoutWidth != width { hint.preferredMaxLayoutWidth = width }
         let layout = layoutProvider()
