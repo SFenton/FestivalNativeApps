@@ -71,7 +71,6 @@ import com.festivalscoretracker.android.ui.songdetail.RowSeparator
 import com.festivalscoretracker.android.ui.design.InstrumentIcon
 import com.festivalscoretracker.android.ui.design.SeeAllButton
 import com.festivalscoretracker.android.ui.theme.BrandTokens
-import java.text.NumberFormat
 
 // region Colors
 
@@ -134,8 +133,8 @@ internal fun RivalPill(text: String, win: Boolean?, modifier: Modifier = Modifie
 
 /**
  * One rival as a bare row of its list's card (`rival-rows`, iOS `RivalRowContent`): a status
- * dot (green when you lead, red when the rival is ahead), the name and "songs ahead / songs
- * behind" pills, then a chevron. Anonymous rows are not tappable. Unlike the web, there is no
+ * dot (green when you lead, red when the rival is ahead), the name and "songs Ahead / songs
+ * Behind" pills, then a chevron. Anonymous rows are not tappable. Unlike the web, there is no
  * shared-song count (owner decision, issues #40/#67): it is always ahead + behind, so it only
  * repeated the pills. Place it in one [GlassCard] with its siblings ([RivalPreviewRows]) or a
  * [GlassCardSegment] (All Rivals), never in a card of its own (#603).
@@ -150,10 +149,10 @@ internal fun RivalPill(text: String, win: Boolean?, modifier: Modifier = Modifie
 fun RivalRow(entry: RivalEntry, onClick: (() -> Unit)?, modifier: Modifier = Modifier) {
     val rival = entry.rival
     val winning = entry.direction == RivalDirection.Below
-    val format = NumberFormat.getIntegerInstance()
-    val ahead = "${format.format(rival.behindCount)} songs ahead"
-    val behind = "${format.format(rival.aheadCount)} songs behind"
-    val description = "${rival.shownName}, ${if (winning) "you lead" else "ahead of you"}, $ahead, $behind"
+    val ahead = RivalText.aheadChip(rival.behindCount)
+    val behind = RivalText.behindChip(rival.aheadCount)
+    val description = "${rival.shownName}, ${if (winning) "you lead" else "ahead of you"}, " +
+        "${RivalText.aheadSpoken(rival.behindCount)}, ${RivalText.behindSpoken(rival.aheadCount)}"
     val open = onClick?.takeIf { rival.isNavigable }
     Row(
         modifier = modifier

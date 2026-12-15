@@ -134,7 +134,7 @@ struct RivalRowAccessibilityTests {
                 "no element reads a shared count")
         let sharedCounts = Set(Self.rows(response).map { "\($0.sharedSongCount)" })
         #expect(!elements.contains { sharedCounts.contains($0.spokenName) }, "no bare shared count")
-        let pills = Set(Self.rows(response).flatMap { ["\($0.behindCount) ahead", "\($0.aheadCount) behind"] })
+        let pills = Set(Self.rows(response).flatMap { ["\($0.behindCount) Ahead", "\($0.aheadCount) Behind"] })
         #expect(!elements.contains { pills.contains($0.spokenName) }, "pills are read with their row only")
         let decorations: Set<String> = ["chevron.forward", "Forward", "circle", "circle.fill"]
         #expect(!elements.contains { decorations.contains($0.spokenName) }, "dot and chevron stay hidden")

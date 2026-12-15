@@ -25,6 +25,29 @@ object RivalQuickLinks {
     /** Hub section ID of the Settings combo (web `combo`). */
     const val COMBO = "combo"
 
+    /** All Rivals Ahead section ID. */
+    const val AHEAD = "ahead"
+
+    /** All Rivals Behind section ID. */
+    const val BEHIND = "behind"
+
+    /**
+     * All Rivals direction links, shown only when both buckets are present.
+     *
+     * @param sections Populated Ahead/Behind buckets in page order.
+     * @return Arrow links when there are at least two sections; otherwise no inert chooser.
+     */
+    fun allRivals(sections: List<AllRivalsSection>): List<QuickLinkSection> {
+        if (sections.size < 2) return emptyList()
+        return sections.map {
+            QuickLinkSection(
+                it.id,
+                it.title,
+                icon = if (it.id == AHEAD) "arrow-up" else "arrow-down",
+            )
+        }
+    }
+
     /**
      * Compete's two groups (web `quickLinkItems`: Leaderboards with a trophy, Rivals with people).
      *

@@ -1,3 +1,4 @@
+using System.Collections;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 
@@ -159,6 +160,40 @@ public static class GroupedRows
         var index = args.ItemIndex;
         var items = list.Items;
         var slice = SliceFor(index, items.Count, args.Item, index > 0 && index - 1 < items.Count ? items[index - 1] : null);
+        if (args.ItemContainer.ContentTemplateRoot is UIElement root) Apply(root, slice);
+        args.ItemContainer.CornerRadius = Radius(slice);
+        args.ItemContainer.FocusVisualMargin = new Thickness(0);
+    }
+
+    /// <summary>
+    /// Slices a grouped <see cref="ListView"/> row inside its own bucket, so each collection group starts a
+    /// fresh rounded card and the separator/outline reset between groups.
+    /// </summary>
+    /// <param name="list">List.</param>
+    /// <param name="args">Realized row.</param>
+    /// <param name="groups">The grouped source in display order.</param>
+    public static void ApplyToGroupContainer(
+        ListViewBase list,
+        ContainerContentChangingEventArgs args,
+        IEnumerable<IList> groups
+    )
+    {
+        var found = false;
+        var index = 0;
+        var count = 0;
+        object? previous = null;
+        foreach (var group in groups)
+        {
+            var local = group.IndexOf(args.Item);
+            if (local < 0) continue;
+            found = true;
+            index = local;
+            count = group.Count;
+            previous = local > 0 ? group[local - 1] : null;
+            break;
+        }
+        if (!found) return;
+        var slice = SliceFor(index, count, args.Item, previous);
         if (args.ItemContainer.ContentTemplateRoot is UIElement root) Apply(root, slice);
         args.ItemContainer.CornerRadius = Radius(slice);
         args.ItemContainer.FocusVisualMargin = new Thickness(0);
