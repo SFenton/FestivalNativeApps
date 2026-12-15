@@ -9,9 +9,7 @@ and the drawer's Reduce Motion and closing journeys (#489, iPhone only); ``HISTO
 (iPad bundle, on the iPhone and the iPad) must keep the Score History AX5 journeys (#385, the region #302 changed);
 ``MENU_BAR_IPAD_JOURNEYS`` (iPad bundle, on the iPad, one per runner) must keep the menu-bar page-tool journeys (#633);
 ``PLAIN_JOURNEYS`` (iPhone bundle, on the iPhone in the plain-fixture step) must keep the Filter Invalid Scores score-check
-journey (#615) and the Songs deselect-reset accessibility journeys (#487, the region #359 changed); ``UNPINNED_JOURNEYS``
-(iPhone bundle, on its own unpinned listener) must keep the player profile's pause-notice AX5 journey (#446, the region
-#97 changed); ``RIVAL_JOURNEYS`` (iPhone bundle, on an iPad, an iPhone and a folded iPhone Duo) must keep the Rival
+journey (#615) and the Songs deselect-reset accessibility journeys (#487, the region #359 changed); ``RIVAL_JOURNEYS`` (iPhone bundle, on an iPad, an iPhone and a folded iPhone Duo) must keep the Rival
 Detail frozen-state journeys (#444, the region #95 changed). The Songs Filter journeys (#432) must run on the iPhone,
 the iPad and the folded iPhone Duo on release-branch dispatches, gated by the required ``apple-ci`` job.
 The scroll-edge fade journeys (#462: the sheet header and every R9 board on the iPhone and the iPad, the Duo windows
@@ -45,7 +43,6 @@ BLOCKS = {
     "HISTORY_JOURNEYS": IPAD_UITESTS,
     "HISTORY_IPAD_JOURNEYS": IPAD_UITESTS,
     "MENU_BAR_IPAD_JOURNEYS": IPAD_UITESTS,
-    "UNPINNED_JOURNEYS": UITESTS,
     "RIVAL_JOURNEYS": UITESTS,
     "SCROLL_EDGE_JOURNEYS": UITESTS,
     "SCROLL_EDGE_IPAD_JOURNEYS": UITESTS,
@@ -316,10 +313,10 @@ class AppleCIJourneysTests(unittest.TestCase):
         self.assertEqual(self.history["HISTORY_IPAD_JOURNEYS"], [page, split, board, band, cards, split_band])
         # Score History on the iPhone and the iPad, and #633's menu-bar journeys on the iPad.
         self.assertEqual(self.workflow.count("uitest --app ipad"), 3)
-        # iPhone journeys, the unpinned profile-notice run (#446), two Score History runs, the plain-fixture iPhone run
-        # (#615), the iPad menu-bar run (#633), the iPad journeys, the iPad keyboard batches (#473, #442), the Rival
-        # Detail device loop (#444), the Songs Filter legs (#432) and the scroll-edge job's iPhone and iPad runs (#462).
-        self.assertEqual(self.workflow.count("--fail-on-skip"), 13)
+        # iPhone journeys, two Score History runs, the plain-fixture iPhone run (#615), the iPad menu-bar run (#633),
+        # the iPad journeys, the iPad keyboard batches (#473, #442), the Rival Detail device loop (#444), the Songs
+        # Filter legs (#432) and the scroll-edge job's iPhone and iPad runs (#462).
+        self.assertEqual(self.workflow.count("--fail-on-skip"), 12)
 
     def test_menu_bar_journeys_run_on_the_ipad_one_per_runner(self) -> None:
         # #633: the iPadOS menu bar's page tools, through the Debug mirror (XCUITest cannot open the menu bar).
@@ -572,18 +569,6 @@ class AppleCIJourneysTests(unittest.TestCase):
         ):
             self.assertIn(f"DrawerAccessibilityJourneyTests/{method}", iphone)
             self.assertNotIn(f"DrawerAccessibilityJourneyTests/{method}", ipad)
-
-    def test_profile_notice_ax5_journey_runs_on_its_unpinned_listener(self) -> None:
-        # #446/#97: the only real Dynamic Type evidence for the profile's pause notice (macOS has none).
-        self.assertEqual(
-            ci_journey_blocks(self.workflow, "UNPINNED_JOURNEYS"), [["ProfileNoticeTextSizeJourneyTests/testUnverifiedNoticeGrowsAndStaysWholeAtLargestText"]]
-        )
-        step = self.workflow.split("- name: iPhone unpinned-fixture journeys", 1)[1].split("- name:", 1)[0]
-        self.assertIn("tools/mock_service.py --port 18446 --unpinned", step)
-        self.assertIn("TEST_RUNNER_FST_PROFILE_NOTICE_FIXTURE_URL: http://127.0.0.1:18446", step)
-        self.assertIn("--fail-on-skip", step)
-        source = (UITESTS / "ProfileNoticeTextSizeJourneyTests.swift").read_text(encoding="utf-8")
-        self.assertIn('?? "http://127.0.0.1:18446"', source)
 
 
 if __name__ == "__main__":

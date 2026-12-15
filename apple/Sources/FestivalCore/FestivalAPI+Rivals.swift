@@ -9,11 +9,10 @@ import Foundation
 /// side-effecting route in that file, `POST .../rivals/recompute`, is
 /// `RequireAuthorization()`-gated and is intentionally never called here.
 ///
-/// These stay unpinned (outside `FestivalAPI.read(_:)`, the Songs/Shop/Player
-/// publication-pinned pipeline) because Rivals data is not part of the
-/// catalogue/score publication contract that pipeline protects, but they share
-/// its transport, keyless header guard and status mapping via `fetchJSON`.
-enum RivalsEndpoint: Sendable {
+/// Rivals enter the shared `FestivalAPI.read(_:)` pipeline through
+/// `PublicEndpoint.rivals(_:)`, so publication observation, same-publication retained
+/// bytes and commit retry behavior cannot diverge from Songs and Profiles.
+public enum RivalsEndpoint: Sendable {
     /// Every combo's rivals with indexed song samples (`/rivals/all`).
     case all(accountId: String)
     case list(accountId: String, instrument: Instrument)
@@ -166,9 +165,7 @@ enum RivalsEndpoint: Sendable {
 extension RivalsEndpoint: ServiceEndpoint {}
 
 extension FestivalAPI {
-    /// Fetch and decode one keyless Rivals/Compete GET through the shared,
-    /// unpinned request helper (`FestivalAPI+Request.swift`), so Rivals shares
-    /// the transport, keyless header guard, timeout and status mapping.
+    /// Fetch and decode one Rivals/Compete GET through the publication-aware pipeline.
     ///
     /// - Parameters:
     ///   - endpoint: Allowlisted Rivals resource.
@@ -182,9 +179,12 @@ extension FestivalAPI {
         _ endpoint: RivalsEndpoint, emptyOn404 emptyValue: T?
     ) async throws -> T {
         do {
-            return try await fetchJSON(
-                endpoint, as: T.self, invalid: RivalsAPIError.invalidResponse
-            ).value
+            let payload = try await read(.rivals(endpoint))
+            do {
+                return try JSONDecoder().decode(T.self, from: payload.data)
+            } catch {
+                throw RivalsAPIError.invalidResponse
+            }
         } catch FestivalAPIError.httpStatus(404) where emptyValue != nil {
             return emptyValue!
         }
@@ -206,6 +206,16 @@ extension FestivalAPI {
     ///   `FestivalAPIError`/`URLError` for HTTP and network failures.
     public func rivalsAll(accountId: String) async throws -> RivalsAllResponse {
         try await fetchRivalsJSON(.all(accountId: accountId), emptyOn404: .empty(accountId: accountId))
+    }
+
+    /// Read the Rivals material consumed by Suggestions through the same publication-aware
+    /// endpoint and retained-response policy as ``rivalsAll(accountId:)``.
+    ///
+    /// - Parameter accountId: Selected player's account ID.
+    /// - Returns: The combined per-combo rivals and song-index samples.
+    /// - Throws: Invalid identity, mapped HTTP, transport or wire-shape failures.
+    public func rivalsSuggestions(accountId: String) async throws -> RivalsAllResponse {
+        try await rivalsAll(accountId: accountId)
     }
 
     /// Read per-instrument rivals (`GET /api/player/{accountId}/rivals/{instrument}`).

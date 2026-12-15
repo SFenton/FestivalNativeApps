@@ -51,11 +51,15 @@ private func extremes(_ client: FestivalAPI) async throws -> BandSongExtremesPay
 
 @Test(arguments: ["scrape", "post-process", "publish", "publication-commit", "PUBLICATION-COMMIT-DEFERRED"])
 func bandBestWorstSongsSurviveAScrapeFreezeAfterTheyLoaded(reason: String) async throws {
-    let transport = FixtureTransport([
+    var replies = [
         HTTPResult(status: 200, data: freezePublicationJSON),
         ok(extremesWire),
         frozen(reason, publication: "7"),
-    ])
+    ]
+    if ["publish", "publication-commit", "PUBLICATION-COMMIT-DEFERRED"].contains(reason) {
+        replies.append(frozen(reason, publication: "7"))
+    }
+    let transport = FixtureTransport(replies)
     let client = try FestivalAPI(transport: transport)
     let first = try await extremes(client)
     let during = try await extremes(client)
@@ -67,7 +71,7 @@ func bandBestWorstSongsSurviveAScrapeFreezeAfterTheyLoaded(reason: String) async
     #expect(during.observedPublicationId == 7)
     #expect(!during.isStale)
     let requests = await transport.recorded()
-    #expect(requests.count == 3)
+    #expect(requests.count == replies.count)
     #expect(requests.allSatisfy { request in
         request.value(forHTTPHeaderField: "X-API-Key") == nil
             && request.allHTTPHeaderFields?.keys.contains {
@@ -146,10 +150,10 @@ func bandBestWorstSongsSurviveAScrapeFreezeAfterTheyLoaded(reason: String) async
     }
 }
 
-@Test func personalAccountReadsStayOutOfTheFreezeFallback() {
+@Test func profileReadsStayOutOfTheFreezeFallbackWhileBoundedBandReadsAreKept() {
     #expect(!PublicEndpoint.player(accountId: "fixture-player-1").allowsSnapshotCache)
     #expect(!PublicEndpoint.playerHistory(accountId: "fixture-player-1").allowsSnapshotCache)
-    #expect(!PublicEndpoint.playerBandsByType(
+    #expect(PublicEndpoint.playerBandsByType(
         accountId: "fixture-player-1", bandType: "Band_Duets", combo: nil
     ).allowsSnapshotCache)
 }
@@ -176,6 +180,7 @@ func bandBestWorstSongsSurviveAScrapeFreezeAfterTheyLoaded(reason: String) async
     let transport = FixtureTransport([
         HTTPResult(status: 200, data: freezePublicationJSON),
         ok(rankingWire), frozen("publish", publication: "7"),
+        frozen("publish", publication: "7"),
         ok(historyWire), frozen(),
     ])
     let client = try FestivalAPI(transport: transport)
@@ -192,7 +197,7 @@ func bandBestWorstSongsSurviveAScrapeFreezeAfterTheyLoaded(reason: String) async
     let history = try await client.playerRankHistory(instrument: .lead, accountId: "fixture-player-1")
     let historyDuring = try await client.playerRankHistory(instrument: .lead, accountId: "fixture-player-1")
     #expect(historyDuring == history)
-    #expect(await transport.recorded().count == 5)
+    #expect(await transport.recorded().count == 6)
 }
 
 @Test func aPlayerRankingNeverLoadedStillShowsTheFreeze() async throws {

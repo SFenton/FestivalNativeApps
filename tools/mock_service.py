@@ -60,6 +60,16 @@ PATH_HOLD_LIMIT_SECONDS = 240
 # `FestivalAPI.requestTimeout`), and a held switch's checks and audit outlasted that on
 # the CI runner, so the sheet went offline mid-audit (#620).
 PATH_HOLD_KEEPALIVE_SECONDS = 5.0
+FAULT_SCENARIOS = (
+    "paths-operational-no-pub-header",
+    "backwards-pub-id-swr",
+    "transient-commit-503-then-200",
+    "scrape-freeze-rivals",
+    "scrape-freeze-bands",
+    "publication-rollover-staggered",
+    "player-syncing-202",
+    "service-down-503",
+)
 
 
 def load_fixture(name: str) -> tuple[dict, str]:
@@ -935,6 +945,7 @@ class FixtureServer(ThreadingHTTPServer):
         dense_song_detail: bool = False,
         sync: str = "enabled",
         sync_fault: str = "none",
+        scenario: str | None = None,
     ) -> None:
         """Create a deterministic, bounded service fixture.
 
@@ -970,7 +981,11 @@ class FixtureServer(ThreadingHTTPServer):
                 player on a delayed, successful page 4 and different column widths on page 1.
             dense_song_detail: Populate all nine charts and three band sizes on `fixture-pulse`.
             sync: Public sync fixture mode.
+            sync_fault: Initial sync fault-injection mode.
+            scenario: Optional runtime fault-injection scenario (also settable by POST).
         """
+        if scenario is not None and scenario not in FAULT_SCENARIOS:
+            raise ValueError(f"Unknown fixture scenario: {scenario}")
         if metadata_edge and (
             unpinned or rollover_on_read is not None or rollover_on_command
             or mismatched_shop_rollover
@@ -1009,6 +1024,7 @@ class FixtureServer(ThreadingHTTPServer):
             "failEvery": 0, "retryAfter": 60, "delayMs": 0, "itemIndex": 0,
             "matchedRequests": 0, "failedRequests": 0,
         }
+        self._scenario = scenario
         self.rollover_on_read = rollover_on_read
         self.rollover_on_command = rollover_on_command
         self.mismatched_shop_rollover = mismatched_shop_rollover
@@ -1036,9 +1052,14 @@ class FixtureServer(ThreadingHTTPServer):
             "denseSongDetail": dense_song_detail,
             "sync": sync,
             "syncFault": sync_fault,
+            "scenario": scenario,
         }
         self._publication_reads = 0
-        self._publication_id = 7
+        self._publication_id = (
+            8 if scenario in {
+                "backwards-pub-id-swr", "publication-rollover-staggered",
+            } else 7
+        )
         self._last_score_query: dict | None = None
         self._last_full_score_query: dict | None = None
         self._syncing_profile_reads = 0
@@ -1103,6 +1124,7 @@ class FixtureServer(ThreadingHTTPServer):
         self._path_hold_until = 0.0
         self._path_hold_form: str | None = None
         self._path_hold_waiting = 0
+        self._fault_reads: dict[str, int] = {}
         super().__init__(address, handler)
 
     def record_request(self, path: str) -> None:
@@ -1316,6 +1338,40 @@ class FixtureServer(ThreadingHTTPServer):
                 self._refresh_test_reads[key] += 1
             return self._refresh_test_reads.copy()
 
+    @property
+    def scenario(self) -> str | None:
+        """Return the active fault-injection scenario."""
+        with self._lock:
+            return self._scenario
+
+    def set_scenario(self, scenario: str | None) -> dict:
+        """Set one fault scenario and reset its per-path counters.
+
+        Args:
+            scenario: Allowlisted scenario, or None to restore normal fixture behavior.
+
+        Returns:
+            The coherent active scenario state.
+        """
+        if scenario is not None and scenario not in FAULT_SCENARIOS:
+            raise ValueError("unknown_scenario")
+        with self._lock:
+            self._scenario = scenario
+            self._fault_reads.clear()
+            if scenario == "publication-rollover-staggered":
+                self._publication_id = 8
+            elif scenario == "backwards-pub-id-swr":
+                self._publication_id = 8
+            self.options["scenario"] = scenario
+            return {"scenario": scenario, "publicationId": self._publication_id}
+
+    def consume_fault_read(self, path: str) -> int:
+        """Increment and return the request count for one scenario path."""
+        with self._lock:
+            count = self._fault_reads.get(path, 0) + 1
+            self._fault_reads[path] = count
+            return count
+
     def record_rivals_retry_read(self, scope: str) -> None:
         """Count one read in the failure fixture, independent of the hold."""
         with self._lock:
@@ -1429,8 +1485,8 @@ class FixtureServer(ThreadingHTTPServer):
             **PUBLICATION,
             "publicationId": identifier,
             "publishedScrapeId": 42 if identifier == 7 else 43,
-            "readyForPinning": not self.unpinned,
-            "pinningEnabled": not self.unpinned,
+            "readyForPinning": not self.unpinned and self._scenario != "backwards-pub-id-swr",
+            "pinningEnabled": not self.unpinned and self._scenario != "backwards-pub-id-swr",
         }
 
     def advance_publication(self) -> bool:
@@ -1796,8 +1852,18 @@ class FixtureHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
-        if not self.fixture.unpinned:
-            self.send_header("X-FST-Publication-Id", str(self.fixture.publication_id))
+        scenario = self.fixture.scenario
+        operational_path = urlsplit(self.path).path.startswith("/api/paths/")
+        if not self.fixture.unpinned and not (
+            scenario == "paths-operational-no-pub-header" and operational_path
+        ):
+            publication_id = (
+                max(1, self.fixture.publication_id - 1)
+                if scenario == "backwards-pub-id-swr"
+                   and urlsplit(self.path).path != "/api/publication"
+                else self.fixture.publication_id
+            )
+            self.send_header("X-FST-Publication-Id", str(publication_id))
         if etag:
             self.send_header("ETag", etag)
         self.end_headers()
@@ -1917,7 +1983,7 @@ class FixtureHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "image/png")
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
-        if not self.fixture.unpinned:
+        if not self.fixture.unpinned and self.fixture.scenario != "paths-operational-no-pub-header":
             self.send_header("X-FST-Publication-Id", str(self.fixture.publication_id))
         self.send_header("ETag", etag)
         self.end_headers()
@@ -1979,6 +2045,57 @@ class FixtureHandler(BaseHTTPRequestHandler):
             self.close_connection = True
 
     # region Public-only endpoint fixtures
+    def _freeze(self, status: int, reason: str | None = None) -> None:
+        """Write a bounded 503 with an optional public-read freeze reason."""
+        payload = b'{"status":' + str(status).encode() + b'}'
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(payload)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Retry-After", "30")
+        if reason:
+            self.send_header("X-FST-Public-Read-Freeze-Reason", reason)
+        self.end_headers()
+        self.wfile.write(payload)
+
+    def _inject_fault(self, path: str) -> bool:
+        """Apply the active scenario, returning whether it answered the request."""
+        scenario = self.fixture.scenario
+        if not path.startswith("/api/") or path == "/api/publication" or scenario is None:
+            return False
+        if scenario == "service-down-503":
+            self._freeze(503)
+            return True
+        if scenario == "transient-commit-503-then-200":
+            if self.fixture.consume_fault_read(path) == 1:
+                self._freeze(503, "publication-commit")
+                return True
+            return False
+        if scenario == "scrape-freeze-rivals" and (
+            "/rivals/" in path or "/leaderboard-rivals/" in path
+        ):
+            self._freeze(503, "scrape")
+            return True
+        if scenario == "scrape-freeze-bands" and "/bands/" in path:
+            self._freeze(503, "scrape")
+            return True
+        if scenario == "player-syncing-202" and (match := PLAYER.fullmatch(path)):
+            account_id = match.group(1)
+            self._json(202, {
+                "accountId": account_id, "displayName": "Syncing Player",
+                "status": "syncing", "notYetPublished": True,
+                "totalScores": 0, "scores": [],
+            })
+            return True
+        if scenario == "publication-rollover-staggered":
+            if path == "/api/songs":
+                time.sleep(0.15)
+            elif path == "/api/shop":
+                time.sleep(0.45)
+            elif PLAYER.fullmatch(path):
+                time.sleep(0.30)
+        return False
+
     def do_GET(self) -> None:
         """Serve public reads and explicitly allowlisted local-only test controls.
 
@@ -2000,6 +2117,8 @@ class FixtureHandler(BaseHTTPRequestHandler):
             self.fixture.refresh_test_reads("lead")
         elif path == "/api/rankings/bands/Band_Duets" and query.get("teamKey") == ["fixture-team-1"]:
             self.fixture.refresh_test_reads("bandDetail")
+        if self._inject_fault(path):
+            return
         if path == "/__fixture__/health":
             self._json(200, {
                 "ready": True, "sourceHashes": self.fixture.source_hashes,
@@ -2020,6 +2139,8 @@ class FixtureHandler(BaseHTTPRequestHandler):
                 self._json(400, {"status": "invalid_fixture_query"})
             else:
                 self._json(200, self.fixture.refresh_test_reads())
+        elif path == "/__fixture__/scenario":
+            self._json(200, {"scenario": self.fixture.scenario})
         elif path == "/__fixture__/advance-publication":
             if query:
                 self._json(400, {"status": "invalid_fixture_query"})
@@ -3551,6 +3672,20 @@ class FixtureHandler(BaseHTTPRequestHandler):
         """
         path = urlsplit(self.path).path
         self.fixture.record_request(path)
+        if path == "/__fixture__/scenario":
+            length = int(self.headers.get("Content-Length") or 0)
+            if length <= 0 or length > 4_096:
+                self._json(400, {"status": "invalid_fixture_scenario"})
+                return
+            try:
+                payload = json.loads(self.rfile.read(length))
+                scenario = payload.get("scenario")
+                if scenario is not None and not isinstance(scenario, str):
+                    raise ValueError("scenario")
+                self._json(200, self.fixture.set_scenario(scenario))
+            except (UnicodeDecodeError, json.JSONDecodeError, AttributeError, ValueError):
+                self._json(400, {"status": "invalid_fixture_scenario"})
+            return
         if path == "/api/feedback":
             self._feedback()
             return
@@ -3861,6 +3996,10 @@ def main() -> None:
         "--sync-fault", choices=SYNC_FAULT_MODES, default="none",
         help="fail the first Sync manifest/artwork request with the selected fault",
     )
+    parser.add_argument(
+        "--scenario", choices=FAULT_SCENARIOS,
+        help="start with one deterministic architectural fault scenario",
+    )
     board_modes = parser.add_mutually_exclusive_group()
     board_modes.add_argument(
         "--dense-song-detail", action="store_true",
@@ -3923,6 +4062,7 @@ def main() -> None:
         dense_song_detail=args.dense_song_detail,
         sync=args.sync,
         sync_fault=args.sync_fault,
+        scenario=args.scenario,
     ) as server:
         print(f"Local test fixture service on 127.0.0.1:{server.server_port}", flush=True)
         server.serve_forever()

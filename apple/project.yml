@@ -107,6 +107,26 @@ targets:
     platform: iOS
     deploymentTarget: "17.0"
     sources:
+      - path: Tests/FestivalUITests/FirstRunModalPolicyTests.swift
+      - path: Tests/FestivalUITests/FirstRunCenterSessionTests.swift
+      - path: Tests/FestivalUITests/FirstRunUIKitDemoTests.swift
+      - path: Tests/FestivalCoreTests/FirstRunDemoSongsTests.swift
+      - path: Tests/FestivalCoreTests/FirstRunDemoFitPolicyTests.swift
+      - path: Tests/FestivalCoreTests/FirstRunDemoRotationTests.swift
+      - path: Tests/FestivalUITests/FirstRunDemoRotationUITests.swift
+      - path: Tests/FestivalCoreTests/FirstRunRivalDemoPolicyTests.swift
+      - path: Tests/FestivalUITests/FirstRunRivalDemosUITests.swift
+      - path: Tests/FestivalCoreTests/FirstRunPathSampleTests.swift
+      - path: Tests/FestivalUITests/FirstRunSongInfoDemoPolicyTests.swift
+      - path: Tests/FestivalUITests/FirstRunStatisticsDemoPolicyTests.swift
+      - path: Tests/FestivalUITests/ProfileIdentityItemFactoryTests.swift
+      - path: Tests/FestivalUITests/UKSongInfoViewSizingTests.swift
+      - path: Tests/FestivalUITests/UKFirstRunNavigationTabFitTests.swift
+      - path: Tests/FestivalUITests/UKFirstRunShellTests.swift
+      - path: Tests/FestivalUITests/UKFirstRunPagerTests.swift
+      - path: Tests/FestivalUITests/UKFirstRunChromeTests.swift
+      - path: Tests/FestivalUITests/UKFirstRunNarrationCentringTests.swift
+      - path: Tests/FestivalUITests/UKFirstRunModalCardTests.swift
       - path: Tests/FestivalUITests/UIKitReloadGateTests.swift
       - path: Tests/FestivalUITests/UKChromeRevealGateTests.swift
       - path: Tests/FestivalUITests/UIKitNativeScrollEdgeTests.swift
@@ -128,6 +148,10 @@ targets:
       - path: Tests/FestivalUITests/UKGlobalSearchReuseTests.swift
       - path: Tests/FestivalUITests/UKLoadMoreFooterTests.swift
       - path: Tests/FestivalUITests/UIKitRootChromeInstallationTests.swift
+      - path: Tests/FestivalUITests/RootChromeRailPriorityTests.swift
+      - path: Tests/FestivalUITests/SongDetailShopParityTests.swift
+      - path: Tests/FestivalUITests/PercentilePillShapeTests.swift
+      - path: Tests/FestivalUITests/RivalSongRowTests.swift
       - path: Tests/FestivalUITests/UIKitSettingsLayoutTests.swift
       - path: Tests/FestivalUITests/UKWhatsNewCollectionTests.swift
       - path: Tests/FestivalUITests/UKScrollOverflowTests.swift
@@ -138,6 +162,9 @@ targets:
       - path: Tests/FestivalUITests/UKBackgroundOwnerTests.swift
       - path: Tests/FestivalUITests/UKRivalsSectionLayoutTests.swift
       - path: Tests/FestivalUITests/UKSongsSectionHeaderPaintTests.swift
+      - path: Tests/FestivalUITests/UKSongsHeaderSubtitleTests.swift
+      - path: Tests/FestivalCoreTests/SongsHeaderSubtitleTests.swift
+      - path: Tests/FestivalCoreTests/SongsHeaderSubtitleTransitionTests.swift
       - path: Tests/FestivalUITests/UKSortDirectionControlTests.swift
       - path: Tests/FestivalUITests/UKSplitSelectionAccessibilityTests.swift
     dependencies:

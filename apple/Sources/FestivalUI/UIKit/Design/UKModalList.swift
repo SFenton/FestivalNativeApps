@@ -320,6 +320,7 @@ class UKModalListViewController:
         super.viewDidLoad()
         overrideUserInterfaceStyle = .dark
         view.backgroundColor = .clear
+        navigationItem.backButtonDisplayMode = .minimal
         let layout = UICollectionViewCompositionalLayout { [weak self] index, environment in
             guard let self else { return nil }
             let sectionModel = index < visibleSections.count
@@ -658,7 +659,8 @@ class UKModalListViewController:
             page.title = title
             page.navigationItem.title = title
             page.loadViewIfNeeded()
-            navigationItem.backButtonTitle = navigationItem.title
+            navigationItem.backButtonDisplayMode = .minimal
+            navigationItem.backButtonTitle = nil
             lastPushedRow = row
             navigationController.pushViewController(page, animated: true)
         }, for: .touchUpInside)

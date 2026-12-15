@@ -62,6 +62,12 @@ private actor PublicationTransitionTransport: HTTPTransport {
                 """.utf8),
                 headers: pinned ? ["X-FST-Publication-Id": String(id)] : [:]
             )
+        case "/api/shop":
+            let id = publicationReads == 1 || !advances ? 7 : 8
+            return HTTPResult(
+                status: 200, data: Data(#"{"count":0,"songs":[]}"#.utf8),
+                headers: pinned ? ["X-FST-Publication-Id": String(id)] : [:]
+            )
         case "/api/leaderboard/fixture-8/Solo_Guitar":
             scoreQueries.append(request.url?.query ?? "")
             return HTTPResult(

@@ -314,6 +314,30 @@ struct ModalListShellTests {
         #expect(page.listIdentifier == nil)
     }
 
+    @Test("Modal sub-pages use a chevron-only system back button with no title text")
+    func navigationRowUsesMinimalSystemBackButton() throws {
+        let root = ListFixture(navigates: true)
+        let sheet = UKSheetNavigationController(
+            root: root, title: "Filter Songs", closeIdentifier: "fst.modal.close"
+        )
+        let window = host(sheet)
+        defer { window.isHidden = true }
+        #expect(root.navigationItem.title == "Filter Songs")
+        #expect(root.navigationItem.backButtonDisplayMode == .minimal)
+        #expect(root.navigationItem.backButtonTitle == nil)
+        #expect(root.navigationItem.backBarButtonItem == nil)
+
+        try #require(root.navRow as? UIControl).sendActions(for: .touchUpInside)
+        let page = try #require(sheet.topViewController as? UKModalListViewController)
+        #expect(root.navigationItem.backButtonDisplayMode == .minimal)
+        #expect(root.navigationItem.backButtonTitle == nil)
+        #expect(root.navigationItem.backBarButtonItem == nil)
+        #expect(page.navigationItem.backButtonDisplayMode == .minimal)
+        #expect(!page.navigationItem.hidesBackButton)
+        #expect(page.navigationItem.leftBarButtonItem == nil)
+        #expect(page.navigationItem.rightBarButtonItem == nil)
+    }
+
     @Test("A sub-page refresh propagates once to its owner")
     func subpageRefreshPropagates() throws {
         let root = ListFixture()

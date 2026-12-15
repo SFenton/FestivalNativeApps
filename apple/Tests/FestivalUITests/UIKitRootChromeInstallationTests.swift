@@ -307,22 +307,130 @@ struct UIKitRootChromeInstallationTests {
         #expect(!root.shellState.hasVerticalBottomTools)
     }
 
-    @Test("Duo unfolded portrait keeps its bottom row above the tab bar")
-    func duoUnfoldedPortraitBottomRow() {
+    @Test("Duo unfolded portrait moves page tools to the top row like slab iPhone, and landscape returns to bottom")
+    func duoUnfoldedPortraitTopRow() throws {
+        guard #available(iOS 26.0, *) else { return }
         let host = HostedFloatingToolsShell.make()
         defer { host.close() }
-        host.root.layout = DeviceLayout.resolve(LayoutSignals(
+        let root = host.root
+        let scroll = UIScrollView(frame: host.page.view.bounds)
+        scroll.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        host.page.view.addSubview(scroll)
+        host.page.setContentScrollView(scroll, for: .top)
+        host.window.layoutIfNeeded()
+
+        root.layout = DeviceLayout.resolve(LayoutSignals(
             size: CGSize(width: 669, height: 951), widthClass: .regular, hinge: .fullyOpen
         ))
-        host.root.tabsHidden = false
+        root.tabsHidden = false
         host.page.revealGate.revealIfReady(true, animated: false)
-        host.root.updateFloatingTools()
-        #expect(host.root.layout.pose == .unfolded)
-        #expect(host.root.pageToolsRowEdge == .bottom)
-        #expect(host.root.shellState.pageToolsRowEdge == .bottom)
-        #expect(!host.root.shellState.hasVerticalBottomTools)
-        #expect(host.root.topReservedPage == nil)
+        root.updateFloatingTools()
+        root.positionFloatingTools()
+        host.stack.view.layoutIfNeeded()
+
+        #expect(root.layout.pose == .unfolded)
+        #expect(root.layout.sectionChrome == .tabBar)
+        #expect(root.pageToolsRowEdge == .top)
+        #expect(root.shellState.pageToolsRowEdge == .top)
+        #expect(!root.shellState.hasVerticalBottomTools)
+        #expect(root.topReservedPage === host.page)
+        #expect(host.page.additionalSafeAreaInsets.top > 0)
+        #expect(host.stack.additionalSafeAreaInsets.bottom == 0)
+        #expect(root.floatingTop?.isActive == true)
+        #expect(root.floatingBottom?.isActive == false)
+        let overlayHost = try #require(root.floatingTools.superview)
+        let navBottom = host.stack.leading.navigationBar.convert(
+            host.stack.leading.navigationBar.bounds, to: overlayHost
+        ).maxY
+        #expect(abs(root.floatingTools.frame.minY - navBottom) <= 1)
+        let topEdge = try #require(root.floatingTools.interactions
+            .compactMap { $0 as? UIScrollEdgeElementContainerInteraction }.first)
+        #expect(topEdge.edge == .top)
+        #expect(topEdge.scrollView === scroll)
+        let filterButton = try #require(button(
+            identifiedBy: "fst.test.floating-tools.filter", in: root.floatingTools
+        ))
+        #expect(filterButton.accessibilityLabel == "Filter")
+        #expect(filterButton.accessibilityTraits.contains(.button))
+        #expect(filterButton.bounds.width >= 44 && filterButton.bounds.height >= 44)
+
+        // Rotating to Duo unfolded landscape (vertical rail) returns the row to the bottom.
+        root.layout = DeviceLayout.resolve(LayoutSignals(
+            size: CGSize(width: 951, height: 669), widthClass: .regular,
+            safeAreaInsets: EdgeInsets(top: 0, leading: 0, bottom: 34, trailing: 84),
+            verticalBarEdge: .trailing, hinge: .fullyOpen
+        ))
+        root.updateFloatingTools()
+        root.positionFloatingTools()
+        host.stack.view.layoutIfNeeded()
+        #expect(root.pageToolsRowEdge == .bottom)
+        #expect(root.shellState.pageToolsRowEdge == .bottom)
+        #expect(root.shellState.hasVerticalBottomTools)
+        #expect(root.topReservedPage == nil)
+        #expect(host.page.additionalSafeAreaInsets.top == 0)
         #expect(host.stack.additionalSafeAreaInsets.bottom > 0)
+        #expect(root.floatingTop?.isActive == false)
+        #expect(root.floatingBottom?.isActive == true)
+        let bottomEdge = try #require(root.floatingTools.interactions
+            .compactMap { $0 as? UIScrollEdgeElementContainerInteraction }.first)
+        #expect(bottomEdge.edge == .bottom)
+        #expect(bottomEdge.scrollView === scroll)
+    }
+
+    @Test("Duo unfolded portrait Songs uses top filter row and switches cleanly to bottom in landscape")
+    func duoUnfoldedPortraitSongsUsesTopFilterRow() throws {
+        let session = FestivalSession(factory: { throw FestivalAPIError.invalidResource })
+        let shell = UKShellState()
+        let portrait = DeviceLayout.resolve(LayoutSignals(
+            size: CGSize(width: 669, height: 951), widthClass: .regular, hinge: .fullyOpen
+        ))
+        shell.layout = portrait
+        shell.pageToolsRowEdge = PageToolsRowPolicy.rowEdge(
+            pose: portrait.pose, hasBottomTabBar: !portrait.sectionChrome.isVerticalBar
+        )
+        var context = UKContext(session: session)
+        context.shell = shell
+        let songs = UKSongsViewController(context: context)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 669, height: 951))
+        let nav = UINavigationController(rootViewController: songs)
+        window.rootViewController = nav
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+
+        songs.loadViewIfNeeded()
+        songs.chromeGate.revealIfReady(true, animated: false)
+        songs.installFilterPlacement()
+        window.layoutIfNeeded()
+
+        let topRow = try #require(songs.topFilterRow)
+        #expect(!topRow.isHidden)
+        #expect(songs.bottomField == nil || songs.bottomField?.isHidden == true)
+        #expect(songs.navigationItem.searchController == nil)
+        #expect(songs.pageTools().isEmpty)
+        #expect(songs.topSearchBar.searchTextField.accessibilityIdentifier == "fst.songs.filter-field")
+        #expect(songs.topSearchBar.searchTextField.accessibilityLabel == "Filter Songs")
+        #expect(topRow.actions.orderedAccessibilityElements.first?.accessibilityIdentifier == "fst.songs.sort")
+        #expect(topRow.frame.midY < window.bounds.midY)
+
+        // Rotating to Duo unfolded landscape switches to the bottom row and carries search text.
+        songs.searchText = "Pulse"
+        let landscape = DeviceLayout.resolve(LayoutSignals(
+            size: CGSize(width: 951, height: 669), widthClass: .regular,
+            safeAreaInsets: EdgeInsets(top: 0, leading: 0, bottom: 34, trailing: 84),
+            verticalBarEdge: .trailing, hinge: .fullyOpen
+        ))
+        shell.layout = landscape
+        shell.pageToolsRowEdge = PageToolsRowPolicy.rowEdge(
+            pose: landscape.pose, hasBottomTabBar: !landscape.sectionChrome.isVerticalBar
+        )
+        songs.installFilterPlacement()
+        window.layoutIfNeeded()
+
+        #expect(topRow.isHidden)
+        let bottomField = try #require(songs.bottomField)
+        #expect(!bottomField.isHidden)
+        #expect(bottomField.text == "Pulse")
+        #expect(songs.bottomFilterActions?.isHidden == false)
     }
 
     @Test("The reusable bottom page-tools row binds and releases the native bottom scroll edge")
@@ -336,7 +444,7 @@ struct UIKitRootChromeInstallationTests {
         host.page.revealGate.revealIfReady(true, animated: false)
         host.root.layout = Self.folded
         host.root.updateFloatingTools()
-        host.window.layoutIfNeeded()
+        host.stack.view.layoutIfNeeded()
 
         let interactions = host.root.floatingTools.interactions.compactMap {
             $0 as? UIScrollEdgeElementContainerInteraction
@@ -710,7 +818,7 @@ struct UIKitRootChromeInstallationTests {
         #expect(UKSectionSelection(previous: .songs, next: .songs).resetAfterSelection == nil)
     }
 
-    @Test("Pinned page actions occupy their own leading group at standard priority")
+    @Test("Pinned page actions occupy their own high-priority leading group")
     func pinnedActionsUseLeadingGroup() {
         let controller = UIViewController()
         let pinned = pageItem(identifier: "fst.player.select", label: "Select Player")
@@ -720,7 +828,7 @@ struct UIKitRootChromeInstallationTests {
         #expect(group?.representativeItem == nil)
         #expect(group?.barButtonItems.first === pinned)
         if #available(iOS 27.0, *) {
-            #expect(pinned.visibilityPriority == .standard)
+            #expect(pinned.visibilityPriority == .high)
         }
         #expect(controller.navigationItem.leftItemsSupplementBackButton)
 
@@ -751,6 +859,73 @@ struct UIKitRootChromeInstallationTests {
             if let match = button(identifiedBy: identifier, in: subview) { return match }
         }
         return nil
+    }
+}
+
+@MainActor
+@Suite("UIKit root chrome reconciliation")
+struct UKRootChromeReconcileTests {
+    private static let states: [UIControl.State] = [
+        .normal, .highlighted, .disabled, .selected, .focused,
+    ]
+
+    @Test("Split anchors retain every title-state attribute")
+    func splitScopeCopiesTitleAttributes() throws {
+        let source = styledItem(scope: "split")
+        let retained = UKRootChromeInstallation().reconcile([source], scope: "split")
+        let item = try #require(retained.first)
+        #expect(item !== source)
+        for state in Self.states {
+            let color = item.titleTextAttributes(for: state)?[.foregroundColor] as? UIColor
+            let sourceColor =
+                source.titleTextAttributes(for: state)?[.foregroundColor] as? UIColor
+            #expect(color == sourceColor)
+        }
+    }
+
+    @Test("Leading anchors retain style, priority, axis and platter separation")
+    func leadingScopeRetainsNativeBarState() throws {
+        let installation = UKRootChromeInstallation()
+        let original = styledItem(scope: "leading")
+        let retained = try #require(
+            installation.reconcile([original], scope: "leading").first
+        )
+        let replacement = styledItem(scope: "replacement")
+        replacement.accessibilityIdentifier = original.accessibilityIdentifier
+        let refreshed = try #require(
+            installation.reconcile([replacement], scope: "leading").first
+        )
+        #expect(refreshed === retained)
+        #expect(refreshed.style == replacement.style)
+        #expect(refreshed.accessibilityLabel == replacement.accessibilityLabel)
+        if #available(iOS 26.0, *) {
+            #expect(refreshed.sharesBackground == replacement.sharesBackground)
+        }
+        if #available(iOS 27.0, *) {
+            #expect(refreshed.visibilityPriority == replacement.visibilityPriority)
+        }
+        if #available(iOS 27.1, *) {
+            #expect(refreshed.axisBehavior == replacement.axisBehavior)
+        }
+    }
+
+    private func styledItem(scope: String) -> UIBarButtonItem {
+        let item = UIBarButtonItem(title: "Item Shop")
+        item.accessibilityIdentifier = "fst.song-detail.shop"
+        item.accessibilityLabel = "Item Shop \(scope)"
+        item.style = .done
+        for (index, state) in Self.states.enumerated() {
+            item.setTitleTextAttributes(
+                [.foregroundColor: UIColor(
+                    white: CGFloat(index + 1) / 10, alpha: 1
+                )],
+                for: state
+            )
+        }
+        if #available(iOS 26.0, *) { item.sharesBackground = false }
+        if #available(iOS 27.0, *) { item.visibilityPriority = .high }
+        if #available(iOS 27.1, *) { item.axisBehavior = .verticalPreferred }
+        return item
     }
 }
 

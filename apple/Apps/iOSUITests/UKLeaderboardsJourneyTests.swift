@@ -1011,8 +1011,8 @@ final class UKLeaderboardsJourneyTests: XCTestCase {
         XCTAssertTrue(row.label.hasPrefix("#1"), "Row label \(row.label)")
         let viewAll = app.buttons["fst.leaderboards.card.Solo_Guitar.view-all"]
         XCTAssertTrue(viewAll.exists)
-        assertTarget(viewAll, "View all rankings")
-        XCTAssertTrue(viewAll.label.hasPrefix("View all rankings"), "View all label \(viewAll.label)")
+        assertTarget(viewAll, "View All Rankings")
+        XCTAssertTrue(viewAll.label.hasPrefix("View All Rankings"), "View All label \(viewAll.label)")
     }
 
     // MARK: Full Rankings

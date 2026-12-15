@@ -40,11 +40,20 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <StackPanel Orientation="Horizontal" Spacing="12">
+        <StackPanel Spacing="2">
             <TextBlock Text="Songs" Style="{StaticResource FSTPageTitleStyle}" AutomationProperties.HeadingLevel="Level1" />
-            <TextBlock Text="{x:Bind ViewModel.CountText, Mode=OneWay}" VerticalAlignment="Bottom" Margin="0,0,0,4"
-                       Style="{StaticResource FSTSecondaryTextStyle}" Visibility="{x:Bind ViewModel.ShowList, Mode=OneWay}"
-                       AutomationProperties.AutomationId="fst.songs.count" />
+            <Grid x:Name="SubtitleHost" MinHeight="20" AutomationProperties.AutomationId="fst.songs.header-subtitle">
+                <TextBlock x:Name="CountSubtitle" Text="{x:Bind ViewModel.HeaderDisplayedSubtitle, Mode=OneWay}"
+                           Style="{StaticResource FSTSecondaryTextStyle}" TextWrapping="NoWrap" Opacity="0"
+                           AutomationProperties.AutomationId="fst.songs.count" />
+                <StackPanel x:Name="StatusSubtitle" Orientation="Horizontal" Spacing="6" Opacity="0">
+                    <ProgressRing x:Name="SubtitleSpinner" Width="14" Height="14" IsActive="False"
+                                  AutomationProperties.AccessibilityView="Raw" />
+                    <TextBlock x:Name="StatusSubtitleText" Text="{x:Bind ViewModel.HeaderStatusText, Mode=OneWay}"
+                               Style="{StaticResource FSTSecondaryTextStyle}" TextWrapping="NoWrap"
+                               AutomationProperties.AutomationId="fst.songs.count-status" />
+                </StackPanel>
+            </Grid>
         </StackPanel>
 
         <!-- Search, Sort, Filter and Jump (page actions). The search fills the row beside the tools (web SongsToolbar
@@ -89,7 +98,8 @@
                     <TextBlock x:Name="FilterLabel" Text="Filter" />
                 </StackPanel>
                 <DropDownButton.Flyout>
-                    <Flyout x:Name="FilterFlyout" Placement="BottomEdgeAlignedLeft" ShouldConstrainToRootBounds="True" Opening="OnFilterOpening">
+                    <Flyout x:Name="FilterFlyout" Placement="BottomEdgeAlignedLeft" ShouldConstrainToRootBounds="True"
+                            Opening="OnFilterOpening">
                         <Flyout.FlyoutPresenterStyle>
                             <Style TargetType="FlyoutPresenter">
                                 <Setter Property="MaxWidth" Value="520" />

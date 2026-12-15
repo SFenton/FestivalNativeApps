@@ -283,7 +283,7 @@ private func reply(_ status: Int, _ text: String = "", headers: [String: String]
     }
 }
 
-@Test func warmSessionOfflineResponseIsExplicitlyStale() async throws {
+@Test func warmSessionOfflineResponsePropagatesOffline() async throws {
     let transport = FixtureTransport(results: [
         .success(HTTPResult(status: 200, data: publicationJSON)),
         .success(reply(200, "remembered", headers: ["X-FST-Publication-Id": "7"])),
@@ -291,9 +291,9 @@ private func reply(_ status: Int, _ text: String = "", headers: [String: String]
     ])
     let client = try FestivalAPI(transport: transport)
     _ = try await client.read(.songs)
-    let offline = try await client.read(.songs)
-    #expect(offline.isStale)
-    #expect(String(decoding: offline.data, as: UTF8.self) == "remembered")
+    await #expect(throws: URLError.self) {
+        try await client.read(.songs)
+    }
     let coldClient = try FestivalAPI(transport: FixtureTransport(results: [
         .failure(URLError(.notConnectedToInternet))
     ]))
@@ -319,6 +319,66 @@ private func reply(_ status: Int, _ text: String = "", headers: [String: String]
     await #expect(throws: FestivalAPIError.invalidPublication) {
         try await mismatch.read(.songs)
     }
+}
+
+@Test func operationalPathsNeverSendOrRequirePublicationPinning() async throws {
+    let transport = FixtureTransport([
+        HTTPResult(status: 200, data: publicationJSON),
+        HTTPResult(status: 200, data: Data("path".utf8)),
+    ])
+    let client = try FestivalAPI(transport: transport, fastRetryDelay: .zero)
+    let payload = try await client.read(.path(
+        songId: "song", instrument: .lead, difficulty: .expert,
+        display: .text, generationId: nil
+    ))
+    #expect(payload.publicationId == nil && payload.observedPublicationId == 7)
+    let requests = await transport.recorded()
+    #expect(requests[1].url?.path == "/api/paths/song/Solo_Guitar/expert/data")
+    #expect(requests[1].value(forHTTPHeaderField: "X-FST-Publication-Id") == nil)
+    #expect(PublicEndpoint.path(
+        songId: "song", instrument: .lead, difficulty: .expert,
+        display: .image, generationId: nil
+    ).readClass == .operational)
+}
+
+@Test func unpinnedBackwardsPublicationResponseIsAcceptedButNotRetained() async throws {
+    let transport = FixtureTransport(results: [
+        .success(HTTPResult(status: 200, data: unpinnedPublicationJSON)),
+        .success(reply(200, "older", headers: ["X-FST-Publication-Id": "6"])),
+        .failure(URLError(.notConnectedToInternet)),
+    ])
+    let client = try FestivalAPI(transport: transport, fastRetryDelay: .zero)
+    let payload = try await client.read(.songs)
+    #expect(payload.publicationId == 6 && payload.observedPublicationId == 7)
+    #expect(!payload.isStale)
+    await #expect(throws: URLError.self) {
+        try await client.read(.songs)
+    }
+}
+
+@Test func oneFastRetryHandlesOnlyShortPublicationCommitFreezes() async throws {
+    let commit = FixtureTransport([
+        HTTPResult(status: 200, data: publicationJSON),
+        reply(503, headers: [
+            ServiceFreezeReason.header: "publication-commit", "Retry-After": "1",
+        ]),
+        reply(200, "committed", headers: ["X-FST-Publication-Id": "7"]),
+    ])
+    let client = try FestivalAPI(transport: commit, fastRetryDelay: .zero)
+    #expect(try await client.read(.songs).data == Data("committed".utf8))
+    #expect(await commit.recorded().count == 3)
+
+    let scrape = FixtureTransport([
+        HTTPResult(status: 200, data: publicationJSON),
+        reply(503, headers: [ServiceFreezeReason.header: "scrape", "Retry-After": "30"]),
+    ])
+    let frozen = try FestivalAPI(transport: scrape, fastRetryDelay: .zero)
+    await #expect(throws: FestivalAPIError.publicReadFrozen(
+        reason: "scrape", retryAfter: "30"
+    )) {
+        try await frozen.read(.songs)
+    }
+    #expect(await scrape.recorded().count == 2)
 }
 
 @Test func missingPublicationHeaderDoesNotCreateOfflineCache() async throws {
@@ -639,8 +699,8 @@ private func reply(_ status: Int, _ text: String = "", headers: [String: String]
     #expect(requests[2].value(forHTTPHeaderField: "If-None-Match") == nil)
 }
 
-/// Only decoded, validated headerless songs may survive a warm connectivity outage.
-@Test func validatedHeaderlessCatalogIsWarmOfflineButNeverGenerationVerified() async throws {
+/// Decoded, validated headerless songs are still online-only.
+@Test func validatedHeaderlessCatalogStillPropagatesOffline() async throws {
     let transport = FixtureTransport(results: [
         .success(HTTPResult(status: 200, data: unpinnedPublicationJSON)),
         .success(HTTPResult(
@@ -650,11 +710,10 @@ private func reply(_ status: Int, _ text: String = "", headers: [String: String]
     ])
     let client = try FestivalAPI(transport: transport)
     let live = try await client.catalog()
-    let offline = try await client.catalog()
     #expect(!live.isStale && live.publicationId == nil)
-    #expect(offline.isStale && offline.publicationId == nil)
-    #expect(offline.observedPublicationId == 7)
-    #expect(offline.catalog == live.catalog)
+    await #expect(throws: URLError.self) {
+        try await client.catalog()
+    }
     #expect((await transport.recorded())[2].value(forHTTPHeaderField: "If-None-Match") == nil)
 
     let cold = try FestivalAPI(transport: FixtureTransport(results: [
@@ -714,9 +773,10 @@ private func reply(_ status: Int, _ text: String = "", headers: [String: String]
     await #expect(throws: FestivalAPIError.invalidCatalogue) {
         try await client.catalog()
     }
-    let offline = try await client.catalog()
-    #expect(offline.isStale && offline.publicationId == nil)
-    #expect(offline.catalog == valid.catalog)
+    await #expect(throws: URLError.self) {
+        try await client.catalog()
+    }
+    #expect(valid.publicationId == nil)
 }
 
 /// Different page keys, known publication changes and cancellation never reuse old scores.
@@ -741,12 +801,12 @@ private func reply(_ status: Int, _ text: String = "", headers: [String: String]
     let live = try await client.leaderboard(
         songId: "fixture-one", instrument: .lead, page: 1
     )
-    let offline = try await client.leaderboard(
-        songId: "fixture-one", instrument: .lead, page: 1
-    )
     #expect(!live.isStale && live.publicationId == nil)
-    #expect(offline.isStale && offline.publicationId == nil)
-    #expect(offline.leaderboard == live.leaderboard)
+    await #expect(throws: URLError.self) {
+        try await client.leaderboard(
+            songId: "fixture-one", instrument: .lead, page: 1
+        )
+    }
     await #expect(throws: URLError.self) {
         try await client.leaderboard(songId: "fixture-one", instrument: .lead, page: 2)
     }

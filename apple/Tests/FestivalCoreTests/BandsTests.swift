@@ -302,7 +302,7 @@ private let selectedDuoJSON = """
         try selected.url(relativeTo: base).absoluteString
         == "https://example.com/api/leaderboard/fixture-pulse/bands/Band_Duets?top=25&offset=25&accountId=fixture-player-1"
     )
-    #expect(!selected.allowsSnapshotCache)
+    #expect(selected.allowsSnapshotCache)
     #expect(PublicEndpoint.songBandLeaderboard(
         songId: "fixture-pulse", bandType: "Band_Duets", top: 25, offset: 0, combo: nil
     ).allowsSnapshotCache)
@@ -356,18 +356,18 @@ private let selectedDuoJSON = """
     }
 }
 
-@Test func accountScopedBandEndpointsAreExcludedFromSnapshotCache() {
-    #expect(!PublicEndpoint.playerBands(
+@Test func accountScopedBandEndpointsUseBoundedDeselectionPurgedSnapshots() {
+    #expect(PublicEndpoint.playerBands(
         accountId: "a", group: "all", page: 1, pageSize: 25
     ).allowsSnapshotCache)
-    #expect(!PublicEndpoint.playerBandsByType(
+    #expect(PublicEndpoint.playerBandsByType(
         accountId: "a", bandType: "Band_Duets", combo: nil
     ).allowsSnapshotCache)
     #expect(PublicEndpoint.bandProfile(bandType: "Band_Duets", teamKey: "a:b", combo: nil).allowsSnapshotCache)
     #expect(PublicEndpoint.songBandLeaderboard(
         songId: "s", bandType: "Band_Duets", top: 25, offset: 0, combo: nil
     ).allowsSnapshotCache)
-    #expect(!PublicEndpoint.songBandLeaderboard(
+    #expect(PublicEndpoint.songBandLeaderboard(
         songId: "s", bandType: "Band_Duets", top: 25, offset: 0, combo: nil, accountId: "a"
     ).allowsSnapshotCache)
 }

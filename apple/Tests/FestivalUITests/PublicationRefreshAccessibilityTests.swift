@@ -147,6 +147,28 @@ struct PublicationRefreshAccessibilityTests {
         }
     }
 
+    /// Minimal transport so double-buffered publication staging commits cleanly in tests.
+    private actor StagingTransport: HTTPTransport {
+        func send(_ request: URLRequest) async throws -> HTTPResult {
+            switch request.url?.path {
+            case "/api/publication":
+                return HTTPResult(status: 200, data: Data("""
+                {"contractVersion":1,"publicationId":8,"publishedScrapeId":43,
+                 "readyForPinning":true,"pinningEnabled":true,"unreadySurfaces":[]}
+                """.utf8))
+            case "/api/songs":
+                return HTTPResult(status: 200, data: Data("""
+                {"count":1,"songs":[{"songId":"fixture-pulse","title":"Fixture","artist":"Fixture"}]}
+                """.utf8), headers: ["X-FST-Publication-Id": "8"])
+            case "/api/shop":
+                return HTTPResult(status: 200, data: Data(#"{"count":0,"songs":[]}"#.utf8),
+                                  headers: ["X-FST-Publication-Id": "8"])
+            default:
+                throw FestivalAPIError.invalidResource
+            }
+        }
+    }
+
     /// Host the fixture page on a phone-width window at publication 7.
     ///
     /// - Parameters:
@@ -159,7 +181,8 @@ struct PublicationRefreshAccessibilityTests {
         let suiteName = "fst-publication-refresh-a11y-\(UUID().uuidString)"
         let storage = try #require(UserDefaults(suiteName: suiteName))
         storage.set(motion == .appReduceMotion, forKey: "fst.accessibility.reduceMotion")
-        let session = FestivalSession(factory: { throw FestivalAPIError.invalidResource })
+        let client = try FestivalAPI(transport: StagingTransport())
+        let session = FestivalSession(factory: { client })
         try await session.observe(publicationId: 7)
         let size = CGSize(width: 390, height: 700)
         let host = nativeHostedView(

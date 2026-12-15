@@ -1,5 +1,6 @@
 import SwiftUI
 import FestivalAppSupport
+import FestivalCore
 import FestivalDesign
 
 // MARK: - Section header
@@ -58,13 +59,13 @@ struct SectionViewAllLink: View {
 
     var body: some View {
         NavigationLink(value: route) {
-            Text("View All")
+            Text(ViewAllCta.viewAll)
                 .font(.subheadline.weight(.semibold))
                 .frame(minWidth: 44, minHeight: 44)
                 .contentShape(Rectangle())
         }
         .tint(BrandTokens.accentBlue)
-        .accessibilityLabel("View All \(listName)")
+        .accessibilityLabel(ViewAllCta.viewAll(listName: listName))
         .accessibilityIdentifier(identifier)
     }
 }

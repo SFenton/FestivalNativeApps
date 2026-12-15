@@ -312,12 +312,10 @@ struct SongPathsSheet: View {
             .accessibilityIdentifier("fst.paths.error")
         case let .image(payload):
             VStack(spacing: 8) {
-                freshness(publicationId: payload.publicationId)
                 imageScroll(payload.image)
             }
         case let .text(payload):
             VStack(spacing: 8) {
-                freshness(publicationId: payload.publicationId)
                 ScrollView {
                     // Web mobile `PathDataTable`: one card per activation, no path text
                     // or max score above them (operator batch 6.27).
@@ -500,20 +498,6 @@ struct SongPathsSheet: View {
     /// - Parameter seconds: Nonnegative, validated time from CHOpt data.
     /// - Returns: `mm:ss:SSS` with normalized millisecond rollover.
     private static func time(_ seconds: Double) -> String { SongPathsActivation.time(seconds) }
-
-    /// Disclose whether this path is response-verified.
-    ///
-    /// - Parameter publicationId: Response-proven generation, if supplied.
-    /// - Returns: Optional provenance banner.
-    @ViewBuilder
-    private func freshness(publicationId: Int?) -> some View {
-        if publicationId == nil {
-            FreshnessDisclosure(
-                message: "Showing live path without publication verification",
-                symbol: "info.circle"
-            )
-        }
-    }
 
     /// Clamp the image scale and let the next pinch start from that new scale.
     ///

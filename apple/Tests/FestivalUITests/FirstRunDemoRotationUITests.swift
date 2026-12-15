@@ -74,6 +74,14 @@ struct FirstRunDemoTickerPolicyTests {
         #expect(!FirstRunDemoTickerPolicy.runs(
             active: true, enabled: true, constrained: false, reduceMotion: false, stillBackground: true
         ))
+        #expect(!FirstRunDemoTickerPolicy.runs(
+            active: true, enabled: true, constrained: false, reduceMotion: false,
+            stillBackground: false, opaque: true
+        ))
+        #expect(FirstRunDemoTickerPolicy.runs(
+            active: true, enabled: true, constrained: true, reduceMotion: false,
+            stillBackground: false, opaque: false
+        ) == false)
     }
 }
 
@@ -101,6 +109,15 @@ struct FirstRunRotatingDemoDataTests {
         #expect(FirstRunSuggestionsCategoryCardDemo.window(of: [], template: 2).isEmpty)
     }
 
+    @Test("A renderer can request a stride-five category window")
+    func categoryStrideWindow() {
+        let pool = FirstRunDemoSongs.placeholders(count: 12)
+        let window = FirstRunSuggestionsCategoryCardDemo.window(
+            of: pool, template: 2, songsPerCard: 5, stride: 5
+        )
+        #expect(window.map(\.songId) == [pool[10].songId, pool[11].songId, pool[0].songId, pool[1].songId, pool[2].songId])
+    }
+
     @Test("Template song details follow the web's songMeta")
     func categoryItems() {
         let songs = FirstRunDemoSongs.placeholders(count: 2)
@@ -111,13 +128,38 @@ struct FirstRunRotatingDemoDataTests {
         #expect(templates[3].category(songs).songs.map(\.instrument) == [.drums, .drums])
     }
 
-    @Test("Instrument rival slots walk their own above/below pools and wrap")
+    @Test("The scrolling window never repeats songs from a short pool")
+    func scrollingWindowsDoNotWrap() {
+        let pool = FirstRunDemoSongs.placeholders(count: 3)
+        #expect(FirstRunSuggestionsCategoryCardDemo.window(
+            of: pool, template: 0, songsPerCard: 2, stride: 2, wraps: false
+        ).count == 2)
+        #expect(FirstRunSuggestionsCategoryCardDemo.window(
+            of: pool, template: 1, songsPerCard: 2, stride: 2, wraps: false
+        ).count == 1)
+        #expect(FirstRunSuggestionsCategoryCardDemo.window(
+            of: pool, template: 2, songsPerCard: 2, stride: 2, wraps: false
+        ).isEmpty)
+    }
+
+    @Test("Instrument rival categories keep canonical above and below pools")
     func instrumentRivalSlots() {
-        let names = (0..<4).map { FirstRunRivalsInstrumentsDemo.rival(slot: 0, position: $0)?.name }
-        #expect(names == ["StageKnight", "FretPhenom", "NeonPick", "StageKnight"])
-        #expect(FirstRunRivalsInstrumentsDemo.rival(slot: 3, position: 1)?.name == "OffBeat")
-        #expect(FirstRunRivalsInstrumentsDemo.rival(slot: 5, position: 2)?.name == "KeyDrifter")
-        #expect(FirstRunRivalsInstrumentsDemo.rival(slot: 6, position: 0) == nil)
+        #expect(
+            FirstRunRivalsInstrumentsDemo.rival(instrument: .lead, side: 0)?.name
+                == "StageKnight"
+        )
+        #expect(
+            FirstRunRivalsInstrumentsDemo.rival(instrument: .drums, side: 1)?.name
+                == "RhythmEdge"
+        )
+        #expect(
+            FirstRunRivalsInstrumentsDemo.rival(instrument: .bass, side: 0)?.name
+                == "LowTide"
+        )
+        #expect(
+            FirstRunRivalsInstrumentsDemo.rival(instrument: .proDrums, side: 1)?.name
+                == "PedalPilot"
+        )
     }
 
     @Test("Rival overview pools match the web's six above and six below")
@@ -128,6 +170,28 @@ struct FirstRunRotatingDemoDataTests {
         #expect(FirstRunDemoPool.rivalsBelow.map(\.name) == [
             "DrumSurge", "ShredLord", "NoteCrush", "AxelStrike", "LowTide", "OffBeat",
         ])
+        #expect(FirstRunDemoPool.rivalsAbove[0].behindCount == 66)
+        #expect(FirstRunDemoPool.rivalsAbove[0].aheadCount == 82)
+        #expect(FirstRunDemoPool.rivalsBelow[0].behindCount == 84)
+        #expect(FirstRunDemoPool.rivalsBelow[0].aheadCount == 58)
+        #expect(FirstRunDemoPool.instrumentRivals[.lead]?.above[0].behindCount == 62)
+        #expect(FirstRunDemoPool.instrumentRivals[.lead]?.above[0].aheadCount == 78)
+        #expect(Set(FirstRunDemoPool.instrumentRivals.keys) == Set(Instrument.allCases))
+        #expect(Instrument.allCases.allSatisfy {
+            FirstRunDemoPool.instrumentRivals[$0]?.above.count == 3
+                && FirstRunDemoPool.instrumentRivals[$0]?.below.count == 3
+        })
+    }
+
+    @Test("All instruments have eight distinct rankings while Lead stays byte-identical")
+    func instrumentRankings() {
+        #expect(FirstRunDemoPool.rankings(for: .lead) == FirstRunDemoPool.rankings)
+        #expect(Instrument.allCases.allSatisfy {
+            FirstRunDemoPool.rankings(for: $0).count == 8
+        })
+        #expect(Set(Instrument.allCases.map {
+            FirstRunDemoPool.rankings(for: $0).map(\.name)
+        }).count == Instrument.allCases.count)
     }
 
     @Test("Rivals detail cycles the web's six categories, four rank rows each")
@@ -138,6 +202,17 @@ struct FirstRunRotatingDemoDataTests {
             "Dominating Them",
         ])
         #expect(categories.allSatisfy { $0.ranks.count == 4 })
+        #expect(categories.map(\.subtitle) == [
+            "Your tightest races with this rival.",
+            "Rankings where you're closing in fast.",
+            "Rankings where the gap keeps growing.",
+            "Your closest leads over this rival.",
+            "Leads you're extending.",
+            "Commanding leads over this rival.",
+        ])
+        #expect(categories.allSatisfy {
+            Set($0.ranks.map(\.instrument)) == [.lead, .bass, .drums, .vocals]
+        })
     }
 
     @Test("Metadata demo picks a web META_DATA record from the song's title")
@@ -150,6 +225,11 @@ struct FirstRunRotatingDemoDataTests {
         #expect(FirstRunSongMetadataExample.records.count == 10)
         let gold = FirstRunSongMetadataExample.records[0].pills
         #expect(gold.contains(.stars(count: 5, gold: true)))
+        #expect(gold.last == .intensity(4))
+        #expect(gold.allSatisfy {
+            if case .difficulty = $0 { return false }
+            return true
+        })
     }
 }
 

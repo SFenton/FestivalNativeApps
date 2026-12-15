@@ -128,6 +128,27 @@ public enum SuggestionRowLayout: Equatable, Sendable {
         return !regularWidth && !isCompact(showsStars: showsStars)
     }
 
+    /// Whether a guide row's metadata leaves enough room for a useful title column.
+    ///
+    /// The live Suggestions page still uses ``stacksMetadata(regularWidth:accessibilitySize:showsStars:)``.
+    /// First-run lessons additionally preserve the same 120 pt title-column floor the web uses.
+    ///
+    /// - Parameters:
+    ///   - rowWidth: Full measured row width.
+    ///   - badgeWidth: Measured trailing metadata width.
+    ///   - accessibilitySize: Whether the row uses an accessibility text size.
+    ///   - showsStars: Whether this single-instrument layout includes stars.
+    /// - Returns: True when the guide row should put metadata on its own line.
+    public func stacksGuideMetadata(
+        rowWidth: Double, badgeWidth: Double, accessibilitySize: Bool, showsStars: Bool
+    ) -> Bool {
+        guard self != .hidden else { return false }
+        if accessibilitySize { return true }
+        guard !isCompact(showsStars: showsStars) else { return false }
+        let titleWidth = rowWidth - 32 - 44 - 12 - 12 - max(0, badgeWidth)
+        return titleWidth < 120
+    }
+
     /// The instrument a single-instrument category is about (web `getCatInstrument`),
     /// drawn beside the category title.
     ///

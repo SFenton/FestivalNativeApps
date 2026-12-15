@@ -296,23 +296,25 @@ extension UKRootViewController: UKNavigating {
 
     /// Opens a route through its owning UIKit stack.
     ///
-    /// Phone-only pages with a hidden tab reset under their visible host: Item Shop under
-    /// Songs and Leaderboards/Rivals under Compete. Re-activating a destination replaces
-    /// the existing host trail, so Back reaches its host root; other tabs keep their paths.
+    /// Phone-only pages with a hidden tab open under their visible host: Leaderboards and
+    /// Rivals replace Compete's root directly without loading Compete underneath (re-tapping
+    /// Compete restores the Compete hub), cross-tab Song Detail replaces Songs' root directly
+    /// with a Back button returning to the originating tab (while Songs-local taps push
+    /// normally), and Item Shop resets under Songs so Back reaches Songs; other tabs keep
+    /// their paths.
     ///
     /// - Parameters:
     ///   - route: The route to show.
     ///   - animated: Whether an ownership reset animates.
     func openRoute(_ route: AppRoute, animated: Bool = true) {
-        if searchActive {
-            searchActive = false
-            syncTabSelection()
-        }
+        let wasSearching = searchActive
+        if wasSearching { searchActive = false }
         guard let owner = FestivalTabPolicy.ownership(
             for: route,
             visible: sections,
             selectedAccountId: session.selectedPlayer?.accountId
         ) else {
+            if wasSearching { syncTabSelection() }
             if animated {
                 stacks[selected]?.push(route)
             } else if let stack = stacks[selected] {
@@ -323,14 +325,21 @@ extension UKRootViewController: UKNavigating {
         let hidden = owner.route == .shop
             && UKSettings.bool("fst.settings.hideShop", default: false)
         var selection: UKSectionSelection?
+        let origin = selected
         guard let stack = stackFor(owner.host) else { return }
-        if !owner.resetsHostTrail, selected == owner.host {
+        if owner.presentation == .crossTabDirectDetail, origin != owner.host {
+            selection = selectSection(owner.host)
+            stack.replaceRoot(with: owner.route, returningTo: origin)
+        } else if !owner.resetsHostTrail, selected == owner.host {
             if stack.topRoute != owner.route { stack.push(owner.route) }
         } else if !owner.resetsHostTrail, stack.topRoute == owner.route {
             selection = selectSection(owner.host)
         } else {
             if selected != owner.host { selection = selectSection(owner.host) }
-            stack.setPath(hidden ? [] : [owner.route], animated: animated)
+            stack.setPath(
+                hidden ? [] : [owner.route],
+                animated: animated && owner.presentation != .replaceRoot
+            )
         }
         if hidden, let page = stack.root as? UKSongsViewController {
             page.showNavigationNotice(ShopScreen.hiddenNavigationNotice)
@@ -358,7 +367,7 @@ extension UKRootViewController: UKSectionStackHost {
 
     func stackWillShow(_ controller: UIViewController, in stack: UKSectionStack, navigation: UINavigationController) {
         let isRoot = controller === stack.leading.viewControllers.first && navigation === stack.leading
-        if isRoot, controller.ukRoute == nil {
+        if isRoot {
             installRootChrome(on: controller)
         }
         if stack.section == selected {
@@ -378,6 +387,24 @@ extension UKRootViewController: UKSectionStackHost {
             refreshBackground()
         }
         refreshChrome()
+    }
+
+    func stackReturn(_ stack: UKSectionStack, to origin: FestivalSection) {
+        let target = sections.contains(origin) ? origin : FestivalTabPolicy.resolve(origin, in: sections)
+        if target == stack.section {
+            stack.popToRoot(animated: false)
+            return
+        }
+        selected = target
+        shellState.selectedSection = target
+        syncTabSelection()
+        // Reset the cross-tab host stack only after the originating tab is visible so
+        // its canonical root (e.g. Songs) never flashes during the return.
+        stack.popToRoot(animated: false)
+        updateFloatingTools()
+        updateEdgeSwipe()
+        drawerReload()
+        refreshBackground()
     }
 }
 

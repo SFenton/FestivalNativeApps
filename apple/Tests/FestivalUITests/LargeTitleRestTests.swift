@@ -132,13 +132,16 @@ private final class WatchProbe {
     }
 }
 
-/// Wait up to `timeout` for `condition`.
+/// Wait up to `timeout` (and at least 20 main-actor turns so a parallel render stall
+/// cannot expire the deadline before the watch task gets scheduled) for `condition`.
 @MainActor
 private func eventually(_ timeout: Duration = .seconds(2), _ condition: () -> Bool) async -> Bool {
     let clock = ContinuousClock()
     let deadline = clock.now + timeout
-    while clock.now < deadline {
+    var attempts = 0
+    while attempts < 20 || clock.now < deadline {
         if condition() { return true }
+        attempts += 1
         try? await Task.sleep(for: .milliseconds(5))
     }
     return condition()

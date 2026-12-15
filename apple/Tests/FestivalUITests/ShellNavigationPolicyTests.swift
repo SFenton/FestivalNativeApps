@@ -70,13 +70,25 @@ import FestivalCore
     ) == nil)
     #expect(FestivalTabPolicy.ownership(
         for: .shop, visible: visible, selectedAccountId: nil
-    ) == RouteOwnership(host: .songs, route: .shop, resetsHostTrail: true))
+    ) == RouteOwnership(host: .songs, route: .shop, resetsHostTrail: true, presentation: .push))
     #expect(FestivalTabPolicy.ownership(
         for: .leaderboards, visible: visible, selectedAccountId: nil
-    ) == RouteOwnership(host: .compete, route: .leaderboards, resetsHostTrail: true))
+    ) == RouteOwnership(host: .compete, route: .leaderboards, resetsHostTrail: true, presentation: .replaceRoot))
     #expect(FestivalTabPolicy.ownership(
         for: .rivals, visible: visible, selectedAccountId: nil
-    ) == RouteOwnership(host: .compete, route: .rivals, resetsHostTrail: true))
+    ) == RouteOwnership(host: .compete, route: .rivals, resetsHostTrail: true, presentation: .replaceRoot))
+    let sampleSong = try! JSONDecoder().decode(Song.self, from: Data("""
+    {"songId":"fixture-pulse","title":"Fixture Pulse","artist":"Fixture Artist"}
+    """.utf8))
+    #expect(FestivalTabPolicy.ownership(
+        for: .songDetail(sampleSong), visible: visible, selectedAccountId: nil
+    ) == RouteOwnership(host: .songs, route: .songDetail(sampleSong), resetsHostTrail: false, presentation: .crossTabDirectDetail))
+    #expect(FestivalTabPolicy.replacesHostRoot(.leaderboards, on: .compete))
+    #expect(FestivalTabPolicy.replacesHostRoot(.rivals, on: .compete))
+    #expect(!FestivalTabPolicy.replacesHostRoot(.shop, on: .songs))
+    #expect(!FestivalTabPolicy.replacesHostRoot(.statistics, on: .songs))
+    #expect(!FestivalTabPolicy.replacesHostRoot(.songDetail(sampleSong), on: .songs))
+    #expect(!FestivalTabPolicy.replacesHostRoot(.leaderboards, on: .songs))
 }
 
 @Test func routeOwnershipKeepsVisibleAndUnavailableHomesInContext() {

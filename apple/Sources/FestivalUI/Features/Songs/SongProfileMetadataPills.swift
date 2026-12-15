@@ -218,7 +218,7 @@ struct SongMetadataFieldView: View {
                 .frame(width: percentWidth, height: badgeHeight)
                 .background {
                     if combo {
-                        GoldSkewBadgeShape(skewed: true).strokeBorder(BrandTokens.gold, lineWidth: 2)
+                        GoldSkewBadgeShape(skewed: true).strokeBorder(BrandTokens.goldStroke, lineWidth: 2)
                     } else {
                         RoundedRectangle(cornerRadius: 6)
                             .fill(accuracyBackground(combo: false, tint: tint))

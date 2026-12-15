@@ -147,7 +147,6 @@ extension FestivalAPI {
             throw FestivalAPIError.invalidShop
         }
         try shop.validate()
-        try await rememberUnverified(payload, for: .shop)
         return ShopPayload(
             shop: shop, sortedSongs: shop.sortedSongs(),
             publicationId: payload.publicationId,

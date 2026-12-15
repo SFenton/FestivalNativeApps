@@ -13,10 +13,8 @@ import Testing
 // selection-pause notice or a Select/Switch error applies. These hosted checks (macOS
 // host, `apple-ci`) pin what that region exposes to VoiceOver on every Apple platform,
 // since the page is the same SwiftUI on iPhone, iPad, iPhone Duo and Mac: the player's
-// name is read once (by the title), the content starts at its first heading, a pause
-// notice reads before it as plain text, and the notice wraps whole at the largest text
-// size in a narrow column. macOS has no Dynamic Type, so the notice's real `.footnote`
-// growth at AX5 is proved on iPhone by `ProfileNoticeTextSizeJourneyTests` (XCUITest).
+// name is read once (by the title) and the content starts at its first heading with no
+// spurious unverified-publication pause notice card.
 
 // MARK: - Fixture
 
@@ -161,57 +159,19 @@ struct PlayerProfileAccessibilityTests {
         #expect(macAccessibilityFindings(profileContentElements(nodes, namedOnly: false)) == [])
     }
 
-    /// A viewed player whose read proves no publication shows the pause notice first: one
-    /// static text with the whole message, nothing actionable in its card, then the Global
-    /// Statistics heading. The name is still not repeated under the title.
-    @Test func pauseNoticeReadsBeforeFirstHeading() async throws {
+    /// A viewed operationally unpinned player read starts directly at the first heading.
+    @Test func unpinnedProfileHasNoLegacyNotice() async throws {
         let session = try await profileA11ySession(selected: false, headerless: true)
-        let message = PlayerProfileIdentityNotice.unverified.message
-        let page = try await hostProfile(session, ready: [message, a11yFirstHeading])
+        let page = try await hostProfile(session, ready: [a11yFirstHeading])
         defer { page.window.orderOut(nil) }
         let nodes = macAccessibilityTree(page.host)
-        macAccessibilityDump(nodes, name: "profile-unverified")
+        macAccessibilityDump(nodes, name: "profile-unpinned")
         let content = profileContentElements(nodes)
-        try #require(content.count >= 2, "profile content is in the tree: \(nodes)")
-        #expect(content[0].identifier == PlayerProfileIdentityNotice.unverified.accessibilityIdentifier
-                && content[0].role == "AXStaticText" && content[0].spokenName == message,
-                "the notice reads first, as text: \(content.prefix(4))")
-        #expect(content[1].role == "AXHeading" && content[1].spokenName == a11yFirstHeading,
-                "then \(a11yFirstHeading): \(content.prefix(4))")
-        #expect(content.filter { $0.spokenName == message }.count == 1, "the notice is read once")
+        let first = try #require(content.first)
+        #expect(first.role == "AXHeading" && first.spokenName == a11yFirstHeading)
+        #expect(!content.contains { $0.identifier == "fst.player.unverified" })
         #expect(!content.contains { $0.spokenName == a11yPlayerName }, "no name card")
         #expect(macAccessibilityFindings(profileContentElements(nodes, namedOnly: false)) == [])
-    }
-
-    /// At AX5 in the narrowest column the notice wraps whole: its gold ink (the notice is
-    /// the only gold text above the first heading) covers as many lines as the message
-    /// needs at its width, inside the window, and ends above the heading, so a line limit
-    /// or a clipped card would fail.
-    @Test func pauseNoticeWrapsWholeAtLargestTextInNarrowColumn() async throws {
-        let session = try await profileA11ySession(selected: false, headerless: true)
-        let notice = PlayerProfileIdentityNotice.unverified
-        let width: CGFloat = 320
-        let page = try await hostProfile(
-            session, width: width, dynamicTypeSize: .accessibility5, ready: [notice.message, a11yFirstHeading]
-        )
-        defer { page.window.orderOut(nil) }
-        let frame = try #require(nativeHostedAccessibilityFrame(notice.accessibilityIdentifier, in: page.host))
-        let heading = try #require(nativeHostedAccessibilityElement(in: page.host) {
-            nativeHostedAccessibilityString($0, "accessibilityLabel") == a11yFirstHeading
-        })
-        let headingFrame = try #require(nativeHostedAccessibilityFrame(of: heading, in: page.host))
-        #expect(frame.minX >= 0 && frame.maxX <= width, "notice inside the window: \(frame)")
-        let font = NSFont.preferredFont(forTextStyle: .footnote)
-        let needed = (notice.message as NSString).boundingRect(
-            with: CGSize(width: frame.width, height: .greatestFiniteMagnitude),
-            options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: font]
-        ).height
-        let neededLines = Int((needed / (font.ascender - font.descender + font.leading)).rounded())
-        try #require(neededLines >= 2, "the message wraps at \(frame.width) pt")
-        let above = CGRect(x: 0, y: 0, width: width, height: headingFrame.minY)
-        let ink = try goldInkLines(page.host, in: above)
-        #expect(ink.lines == neededLines, "notice shows \(ink.lines) of \(neededLines) lines")
-        #expect(ink.bottom > 0 && ink.bottom <= headingFrame.minY, "notice ink ends above the heading")
     }
 }
 

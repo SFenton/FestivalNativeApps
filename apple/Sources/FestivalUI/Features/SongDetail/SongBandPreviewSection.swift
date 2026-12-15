@@ -11,7 +11,7 @@ import FestivalDesign
 enum SongBandPreviewState {
     case loading
     case loaded(SongBandLeaderboardsResponse)
-    case failed(String)
+    case failed(ServiceIssue)
 }
 
 // MARK: - Loader
@@ -36,7 +36,7 @@ enum SongBandPreviewLoader {
         } catch let error as URLError where error.code == .cancelled {
             return nil
         } catch {
-            return Task.isCancelled ? nil : .failed(error.localizedDescription)
+            return Task.isCancelled ? nil : .failed(ServiceIssue(error))
         }
     }
 }
@@ -60,21 +60,14 @@ struct SongBandPreviewSection: View {
             case .loading:
                 FestivalLoadingView(accessibilityLabel: "Loading \(bandType.label) scores")
                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-            case let .failed(message):
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Band scores unavailable: \(message)")
-                        .font(.body)
-                        .foregroundStyle(FestivalText.primary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Button("Retry \(bandType.label) scores", action: onRetry)
-                        .frame(minHeight: 44)
-                        // Readable accent text on the card (the fill tint is below 4.5:1).
-                        .tint(AccentText.blue)
-                        .accessibilityIdentifier("fst.song-detail.band-retry.\(bandType.rawValue)")
-                }
-                .padding(14)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .festivalCard(cornerRadius: 12)
+            case let .failed(issue):
+                ServiceStatusInline(
+                    issue,
+                    scope: "song-detail.band.\(bandType.rawValue)",
+                    retry: onRetry
+                )
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("fst.song-detail.band-error.\(bandType.rawValue)")
             case let .loaded(response):
                 rows(response.preview(for: bandType))
             }
@@ -154,10 +147,12 @@ struct SongBandPreviewSection: View {
                 // The full band board opens in the trailing pane where Song Detail can
                 // split, like the instrument boards (issue #367).
                 ListDetailLink(value: AppRoute.songBandLeaderboard(song, bandType: bandType.rawValue)) {
-                    PurpleActionLabel(title: "View Full Leaderboard")
+                    PurpleActionLabel(title: ViewAllCta.viewFullLeaderboard)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(PurpleActionName.spoken("View Full Leaderboard", card: bandType.label))
+                .accessibilityLabel(PurpleActionName.spoken(
+                    ViewAllCta.viewFullLeaderboard, card: bandType.label
+                ))
                 .accessibilityIdentifier("fst.song-detail.band-leaderboard.\(bandType.rawValue)")
             }
             .festivalFadeInOnAppear()
@@ -433,7 +428,7 @@ private struct SongBandAccuracyBadge: View {
             .frame(width: compact ? width : nil, height: compact ? height : nil)
             .background(fullCombo ? Color.clear : tint, in: shape)
             .overlay {
-                if fullCombo { shape.stroke(BrandTokens.gold, lineWidth: 2) }
+                if fullCombo { shape.stroke(BrandTokens.goldStroke, lineWidth: 2) }
             }
     }
 

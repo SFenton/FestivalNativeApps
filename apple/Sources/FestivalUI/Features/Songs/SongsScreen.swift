@@ -50,6 +50,9 @@ struct SongsScreen: View, Equatable {
     @State private var shopRetryRevision = 0
     @State private var sortPresented = false
     @State private var filterPresented = false
+    @State private var manualHeaderRefresh = false
+    @State private var liveFilterWork: SongsHeaderSubtitleTransition.Status?
+    @State private var headerRevealRevision = 0
     @State private var debugPushedSong: Song?
     /// When the catalogue first arrived; rows fade in only shortly after it.
     @State private var fadeLoadedAt: Date?
@@ -224,6 +227,25 @@ struct SongsScreen: View, Equatable {
 
     private var canPresentFilter: Bool { pipeline.canPresentFilter }
 
+    /// Settled count rendered in the navigation subtitle, or nil for blocked/error states.
+    private var resolvedHeaderSubtitle: String? {
+        guard case let .loaded(payload) = state, pipeline.savedFilterError == nil,
+              case let .success(visible) = pipeline.visibleSongs(in: payload, search: settledSearch)
+        else { return nil }
+        return SongsHeaderSubtitle.format(
+            filteredCount: visible.count,
+            totalCount: payload.catalog.songs.count
+        )
+    }
+
+    /// The active header work status, ordered by publication/manual/filter priority.
+    private var headerWorkStatus: SongsHeaderSubtitleTransition.Status? {
+        if manualHeaderRefresh { return .refreshing }
+        if session.publicationRevision != shownRevision { return .updating }
+        if searchText != settledSearch || liveFilterWork == .filtering { return .filtering }
+        return liveFilterWork
+    }
+
     /// Create a catalogue screen with a fixture state for hosted visual tests.
     ///
     /// - Parameters:
@@ -289,6 +311,14 @@ struct SongsScreen: View, Equatable {
         // bottom field always rebuilds the list's fade mask (issues #294, #333).
         let filterTop = bottomFilterTop
         let filterPlacement = self.filterPlacement
+        let currentPipeline = pipeline
+        let loadedVisible: Result<[Song], Error>? = {
+            guard case let .loaded(payload) = state, currentPipeline.savedFilterError == nil else {
+                return nil
+            }
+            return currentPipeline.visibleSongs(in: payload, search: settledSearch)
+        }()
+        let headerSubtitle = resolvedHeaderSubtitle
         VStack(spacing: 0) {
             let _ = MainThreadStallMonitor.count("songs.body")
             if let navigationNotice {
@@ -337,7 +367,7 @@ struct SongsScreen: View, Equatable {
                 } else {
                 let general = appliedGeneralFilter ?? SongGeneralFilter()
                 let effectiveMode = effectiveSortMode
-                let sorted = pipeline.visibleSongs(in: payload, search: settledSearch)
+                let sorted = loadedVisible ?? currentPipeline.visibleSongs(in: payload, search: settledSearch)
                 switch sorted {
                 case let .failure(error):
                     ServiceUnavailableView(
@@ -403,7 +433,11 @@ struct SongsScreen: View, Equatable {
         }
         .coordinateSpace(.named(Self.pageSpace))
         .festivalBackground(.carousel, session: session, visible: isVisible)
-        .navigationTitle("Songs")
+        .modifier(SongsNavigationSubtitle(
+            subtitle: headerSubtitle,
+            status: headerWorkStatus,
+            revealRevision: headerRevealRevision
+        ))
         .festivalTitleDisplayMode(.automatic)
         // Filter this list: an inline field pinned above it (issue #92; HIG Search
         // fields: "Use an inline field when adjacency clarifies that it filters one view
@@ -454,9 +488,16 @@ struct SongsScreen: View, Equatable {
                     availableSeasons: SongSeasonBucket.keys(in: playerScoreIndex(songs: catalogueSongs))
                 ) { general, player, instrumentChoice in
                     let playerData = try player.encoded()
+                    let generalData = try general.encoded()
+                    let changed = generalData != generalFilterData
+                        || playerData != playerScoreFilterData
+                        || instrumentChoice != instrument
                     try saveGeneralFilter(general)
                     playerScoreFilterData = playerData
                     instrument = instrumentChoice
+                    if changed {
+                        liveFilterWork = .filtering
+                    }
                 }
                 .macSheetFrame()
             } else {
@@ -575,7 +616,9 @@ struct SongsScreen: View, Equatable {
     /// everywhere but iPhone Duo, which has its own at the bottom of the page.
     private var filterPlacement: SongsFilterFieldPlacement {
         #if os(iOS)
-        SongsFilterFieldPlacement.resolve(pose: deviceLayout.pose)
+        SongsFilterFieldPlacement.resolve(
+            pose: deviceLayout.pose, chrome: deviceLayout.sectionChrome
+        )
         #else
         .system
         #endif
@@ -677,18 +720,9 @@ struct SongsScreen: View, Equatable {
     /// - Parameter payload: Catalogue state to check for visible disclosure.
     /// - Returns: True when at least one warning must appear above the rows.
     private func hasDisclosure(for payload: CatalogPayload) -> Bool {
-        refreshFailure != nil || payload.publicationId == nil
-            || session.publicationId.map { $0 != payload.observedPublicationId } == true
-            || profilePublicationMismatch
-            || session.playerError != nil
-            || (session.selectedPlayer != nil && session.playerLoadState != .available)
-            || (!hideShop && (
-                session.shopError != nil
-                    || (session.currentShop == nil && shopRefreshFailure != nil)
-            ))
-            || sortPausedMessage != nil || shopFilterPausedMessage != nil
-            || playerScoreFilterPausedMessage != nil
-            || hiddenPlayerScoreChecks
+        !pipeline.disclosures(
+            refreshFailure: refreshFailure, shopRefreshFailure: shopRefreshFailure
+        ).isEmpty
     }
 
     /// Show freshness and update errors even when search finds no matching rows.
@@ -699,27 +733,6 @@ struct SongsScreen: View, Equatable {
     private func disclosures(for payload: CatalogPayload) -> some View {
         if let refreshFailure {
             RefreshErrorBanner(message: refreshFailure)
-        }
-        if payload.publicationId == nil {
-            FreshnessDisclosure(
-                message: "Showing live songs without publication verification",
-                symbol: "info.circle"
-            )
-        }
-        if let current = session.publicationId,
-           payload.observedPublicationId != current {
-            FreshnessDisclosure(
-                message: "Publication changed - updating songs",
-                symbol: "arrow.clockwise"
-            )
-        }
-        if profilePublicationMismatch {
-            FreshnessDisclosure(
-                message: "Player scores paused until songs and player data share "
-                    + "the current observed publication. Showing songs without player scores.",
-                symbol: "pause.circle"
-            )
-            .accessibilityIdentifier("fst.songs.profile-paused")
         }
         if let playerScoreFilterPausedMessage {
             FreshnessDisclosure(
@@ -746,14 +759,10 @@ struct SongsScreen: View, Equatable {
             )
             .accessibilityIdentifier("fst.songs.filter-paused")
         }
-        if let selected = session.selectedPlayer {
+        if session.selectedPlayer != nil {
             switch session.playerLoadState {
             case .loading:
-                FreshnessDisclosure(
-                    message: "Loading public scores for \(selected.displayName)",
-                    symbol: "hourglass"
-                )
-                .accessibilityIdentifier("fst.songs.profile-status")
+                EmptyView()
             case .syncing:
                 FreshnessDisclosure(
                     message: "Player scores are syncing. No published score cards yet.",
@@ -1018,7 +1027,10 @@ struct SongsScreen: View, Equatable {
                 .safeAreaInset(edge: .trailing, spacing: 0) {
                     Color.clear.frame(width: showsIndex ? scrubberExtraInset : 0)
                 }
-                .festivalRefreshable { await reload() }
+                .festivalRefreshable {
+                    manualHeaderRefresh = true
+                    await reload()
+                }
                 .quickLinks(
                     quickLinks, title: "\(effectiveMode.label) Quick Links",
                     sections: showsIndex ? [] : (groups ?? []).compactMap(\.quickLink),
@@ -1458,6 +1470,9 @@ struct SongsScreen: View, Equatable {
     private func revealList() {
         fadeLoadedAt = .now
         scrollChrome.resetHeaders()
+        headerRevealRevision += 1
+        manualHeaderRefresh = false
+        liveFilterWork = nil
     }
 
     /// Ready the list for a new publication while the refresh boundary hides it (issue
@@ -1547,6 +1562,144 @@ struct SongsScreen: View, Equatable {
     }
 }
 
+/// The native stacked Songs title and animated subtitle used by macOS.
+private struct SongsHeaderSubtitleView: View {
+    let subtitle: String?
+    let status: SongsHeaderSubtitleTransition.Status?
+    let revealRevision: Int
+    @State private var transition = SongsHeaderSubtitleTransition()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Text("Songs").font(.headline)
+            BoxText(transition: transition, reduceMotion: reduceMotion)
+                .frame(minHeight: 16)
+                .accessibilityIdentifier("fst.songs.header-subtitle")
+        }
+        .onAppear { synchronize() }
+        .onChange(of: subtitle) { _, _ in synchronize() }
+        .onChange(of: status) { _, updated in
+            if let updated {
+                transition.begin(updated, pendingSubtitle: subtitle, now: now)
+            } else {
+                transition.finishWork(subtitle, revealReady: true, now: now)
+            }
+        }
+        .onChange(of: revealRevision) { _, _ in
+            transition.finishWork(subtitle, revealReady: true, now: now)
+        }
+        .task(id: "\(transition.phase.rawValue):\(transition.stateVersion):\(transition.isWorkPending)") {
+            guard let delay = transition.nextDelayMilliseconds(now: now, reduceMotion: reduceMotion) else {
+                return
+            }
+            if delay > 0 {
+                try? await Task.sleep(for: .milliseconds(delay))
+            }
+            guard !Task.isCancelled else { return }
+            transition.advance(now: now, reduceMotion: reduceMotion)
+        }
+    }
+
+    private var now: Duration { .seconds(ProcessInfo.processInfo.systemUptime) }
+
+    private func synchronize() {
+        guard transition.phase == .hidden else {
+            if subtitle == nil, status == nil {
+                transition.hide(now: now)
+                return
+            }
+            if transition.phase == .subtitle, transition.displayedSubtitle != subtitle {
+                transition.begin(.updating, pendingSubtitle: subtitle, now: now)
+            }
+            if status == nil { transition.finishWork(subtitle, revealReady: true, now: now) }
+            return
+        }
+        if let subtitle, status == nil {
+            transition.revealFirst(subtitle, now: now)
+        }
+    }
+
+    private struct BoxText: View {
+        let transition: SongsHeaderSubtitleTransition
+        let reduceMotion: Bool
+
+        private var phaseAnimation: Animation? {
+            guard !reduceMotion else { return nil }
+            switch transition.phase {
+            case .hidden:
+                return nil
+            case .subtitleOut:
+                return .easeOut(duration: Double(SongsHeaderSubtitleTransition.subtitleOutMilliseconds) / 1000)
+            case .spinner:
+                return .easeIn(duration: Double(SongsHeaderSubtitleTransition.spinnerInMilliseconds) / 1000)
+            case .spinnerOut:
+                return .easeOut(duration: Double(transition.spinnerOutMilliseconds) / 1000)
+            case .subtitle:
+                return .easeOut(duration: Double(transition.subtitleFadeMilliseconds) / 1000)
+            }
+        }
+
+        var body: some View {
+            ZStack(alignment: .leading) {
+                Text(transition.displayedSubtitle ?? "")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .opacity(transition.phase == .subtitle ? 1 : 0)
+                    .accessibilityHidden(transition.phase != .subtitle)
+                HStack(spacing: 6) {
+                    FestivalInlineArcSpinner()
+                    Text(transition.status?.text ?? "")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                .opacity(transition.phase == .spinner ? 1 : 0)
+                .accessibilityElement(children: .combine)
+                .accessibilityHidden(transition.phase != .spinner && transition.phase != .spinnerOut)
+            }
+            .animation(phaseAnimation, value: transition.phase)
+        }
+    }
+}
+
+/// Applies the Songs page header subtitle to the native navigation bar or macOS window titlebar.
+private struct SongsNavigationSubtitle: ViewModifier {
+    let subtitle: String?
+    let status: SongsHeaderSubtitleTransition.Status?
+    let revealRevision: Int
+
+    init(
+        subtitle: String?,
+        status: SongsHeaderSubtitleTransition.Status? = nil,
+        revealRevision: Int = 0
+    ) {
+        self.subtitle = subtitle
+        self.status = status
+        self.revealRevision = revealRevision
+    }
+
+    func body(content: Content) -> some View {
+        #if os(macOS)
+        content.toolbar {
+            ToolbarItem(placement: .navigation) {
+                SongsHeaderSubtitleView(
+                    subtitle: subtitle, status: status, revealRevision: revealRevision
+                )
+            }
+        }
+        #else
+        if #available(iOS 26.0, *) {
+            content
+                .navigationTitle("Songs")
+                .navigationSubtitle(subtitle ?? "")
+        } else {
+            content.navigationTitle("Songs")
+        }
+        #endif
+    }
+}
 
 /// Keep anonymous catalogue and Shop sorting as an Apply/Reset/Discard draft.
 

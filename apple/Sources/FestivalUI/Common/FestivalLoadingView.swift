@@ -111,6 +111,8 @@ enum FestivalArcMetrics {
 
     /// Web `SpinnerSize.SM`: status rows, artwork tiles and other small rows.
     static let small = Size(diameter: 24, lineWidth: 3)
+    /// Navigation subtitle status: one line-height-scaled inline arc.
+    static let inlineSubtitle = Size(diameter: 13, lineWidth: 1.75)
     /// Web `SpinnerSize.MD`: cards, rows and footers (Android's default).
     static let medium = Size(diameter: 36, lineWidth: 3)
     /// Web `SpinnerSize.LG`: page and result gates (web `LoadGate`, `Page`).
@@ -169,6 +171,52 @@ enum FestivalArcMetrics {
     /// - Returns: False only when the still override is on.
     static func turns(still: Bool) -> Bool {
         !still
+    }
+}
+
+// MARK: - Inline subtitle spinner
+
+/// A decorative arc spinner sized for a navigation subtitle status row.
+///
+/// The containing text supplies the accessibility label; this view is intentionally
+/// hidden from the accessibility tree. Its arc keeps turning under Reduce Motion.
+struct FestivalInlineArcSpinner: View {
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    var body: some View {
+        FestivalFixedArc(
+            size: FestivalArcMetrics.inlineSubtitle,
+            trackOpacity: FestivalArcMetrics.trackOpacity(contrast)
+        )
+        .accessibilityHidden(true)
+    }
+}
+
+/// Draws an arc at an explicit size instead of the environment control size.
+private struct FestivalFixedArc: View {
+    let size: FestivalArcMetrics.Size
+    let trackOpacity: Double
+
+    var body: some View {
+        TimelineView(.animation(
+            minimumInterval: nil,
+            paused: !FestivalArcMetrics.turns(still: DebugAnimationOverride.stillBackground)
+        )) { context in
+            let inset = size.lineWidth / 2
+            ZStack {
+                Circle()
+                    .inset(by: inset)
+                    .stroke(Color.white.opacity(trackOpacity), lineWidth: size.lineWidth)
+                Circle()
+                    .inset(by: inset)
+                    .trim(from: 0, to: FestivalArcMetrics.sweep)
+                    .stroke(Color.white, lineWidth: size.lineWidth)
+                    .rotationEffect(.degrees(-135 + FestivalArcMetrics.angle(
+                        at: context.date.timeIntervalSinceReferenceDate
+                    )))
+            }
+        }
+        .frame(width: size.diameter, height: size.diameter)
     }
 }
 

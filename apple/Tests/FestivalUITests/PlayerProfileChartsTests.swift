@@ -231,4 +231,52 @@ private func chartPixels<Content: View>(_ chart: Content) throws -> CGImage {
     #expect(RankHistoryCharts.accessibilityValue(page: [unranked, point])
         == "9/26/26: Rank 12, total score 1,000; 9/27/26: Rank 4 of 506, total score 89,400,000")
 }
+#elseif os(iOS)
+import Foundation
+import Testing
+import UIKit
+@testable import FestivalCore
+@testable import FestivalUI
+
+@Suite("PlayerProfileChartsTests")
+@MainActor
+struct PlayerProfileChartsTests {
+    @Test("Percentile table fitting heights ignore the currently hidden row prefix")
+    func percentileTableMeasuresEveryRowWhileOnlyOneIsVisible() {
+        let buckets = [
+            PlayerPercentileBucket(topPercent: 1, count: 3),
+            PlayerPercentileBucket(topPercent: 10, count: 5),
+            PlayerPercentileBucket(topPercent: 50, count: 2),
+        ]
+        let table = UKPlayerPercentileTableCardView(
+            buckets: buckets, instrument: .lead,
+            linkFilter: { $0 }, onSelect: { _ in }
+        )
+        table.traitOverrides.preferredContentSizeCategory =
+            .accessibilityExtraExtraExtraLarge
+        table.translatesAutoresizingMaskIntoConstraints = true
+        table.frame = CGRect(x: 0, y: 0, width: 456, height: 1_000)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 956, height: 1_200))
+        window.addSubview(table)
+        window.makeKeyAndVisible()
+        defer {
+            table.removeFromSuperview()
+            window.isHidden = true
+        }
+
+        table.setVisibleRowCount(nil)
+        window.layoutIfNeeded()
+        let allRows = table.fittingHeights(width: 456)
+        table.setVisibleRowCount(1)
+        window.layoutIfNeeded()
+        let oneVisible = table.fittingHeights(width: 456)
+
+        #expect(oneVisible.header == allRows.header)
+        #expect(oneVisible.separator == allRows.separator)
+        #expect(
+            oneVisible.rows == allRows.rows,
+            "hidden percentile rows measured \(oneVisible.rows), expected \(allRows.rows)"
+        )
+    }
+}
 #endif

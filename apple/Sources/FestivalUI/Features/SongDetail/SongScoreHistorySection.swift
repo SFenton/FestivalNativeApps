@@ -112,11 +112,13 @@ struct SongScoreHistorySection: View {
                     // Pushes the Score History page; opens it in the trailing pane
                     // where Song Detail can split (view-all-cta R4 label first).
                     ListDetailLink(value: AppRoute.playerHistory(song, current)) {
-                        PurpleActionLabel(title: "View All Scores")
+                        PurpleActionLabel(title: ViewAllCta.viewAllScores)
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(
-                        PurpleActionName.spoken("View All Scores", card: "\(current.label) Score History")
+                        PurpleActionName.spoken(
+                            ViewAllCta.viewAllScores, card: "\(current.label) Score History"
+                        )
                     )
                     .accessibilityIdentifier("fst.song-detail.history.view-all")
                     .opacity(contentOpacity)
@@ -590,7 +592,7 @@ struct ScoreHistoryListRow: View {
                 .background(fullCombo ? Color.clear : ScoreHistoryChart.accuracyColor(accuracy / 10_000).opacity(0.25),
                             in: GoldSkewBadgeShape(skewed: fullCombo))
                 .overlay {
-                    if fullCombo { GoldSkewBadgeShape(skewed: true).stroke(BrandTokens.gold, lineWidth: 2) }
+                    if fullCombo { GoldSkewBadgeShape(skewed: true).stroke(BrandTokens.goldStroke, lineWidth: 2) }
                 }
         } else if !stacked {
             // Keep the badge's column so the score lines up with rows that have one

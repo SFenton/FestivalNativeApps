@@ -488,7 +488,7 @@ final class FestivalMobileUITests: XCTestCase {
         let score = app.descendants(matching: .any)
             .matching(identifier: "fst.song-leaderboard.row.fixture-player-1").firstMatch
         XCTAssertTrue(score.waitForExistence(timeout: 10))
-        XCTAssertTrue(app.descendants(matching: .any).matching(
+        XCTAssertFalse(app.descendants(matching: .any).matching(
             NSPredicate(
                 format: "label == %@",
                 "Showing live scores without publication verification"

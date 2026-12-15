@@ -1,5 +1,13 @@
 import Foundation
 
+/// Whether a public endpoint participates in publication joining or is independent data.
+public enum PublicReadClass: Equatable, Sendable {
+    /// Scores and catalogue bytes require coherent publication provenance.
+    case publication
+    /// Derived artifacts and operational data do not carry a publication header.
+    case operational
+}
+
 /// A typed subset of service reads available without the privileged API key.
 public enum PublicEndpoint: Sendable {
     case songs
@@ -53,6 +61,9 @@ public enum PublicEndpoint: Sendable {
         songId: String, instrument: Instrument, difficulty: PathDifficulty,
         display: PathDisplayMode, generationId: String? = nil
     )
+    /// One of the pure Rivals/Compete reads, now publication-observed and cacheable like
+    /// every other score-dependent public endpoint.
+    case rivals(RivalsEndpoint)
 
     /// Build a URL from individually encoded path segments.
     ///
@@ -263,6 +274,8 @@ public enum PublicEndpoint: Sendable {
             if let generationId {
                 query = [URLQueryItem(name: "generationId", value: generationId)]
             }
+        case let .rivals(endpoint):
+            return try endpoint.url(relativeTo: baseURL)
         }
         let url = segments.reduce(baseURL) { url, segment in
             url.appendingPathComponent(segment)
@@ -286,6 +299,17 @@ public enum PublicEndpoint: Sendable {
         }
     }
 
+    /// Stable cache-key discriminator separate from the fully qualified URL.
+    var cacheEndpoint: String { String(reflecting: self) }
+
+    /// Public reads that require publication pinning versus operational reads that do not.
+    public var readClass: PublicReadClass {
+        switch self {
+        case .path: .operational
+        default: .publication
+        }
+    }
+
     /// Keep personal profile bytes out of the raw multi-resource cache.
     ///
     /// - Returns: False for account profiles, including HTTP 202 syncing envelopes,
@@ -297,12 +321,10 @@ public enum PublicEndpoint: Sendable {
     ///   board reads (issue #554).
     var allowsSnapshotCache: Bool {
         switch self {
-        case .player, .playerHistory, .playerNotifications, .playerBands, .playerBandsByType:
+        case .player, .playerHistory, .playerNotifications:
             false
-        case let .songBandLeaderboards(_, _, accountId),
-             let .songBandLeaderboard(_, _, _, _, _, accountId):
-            accountId == nil
-        default: true
+        default:
+            readClass == .publication
         }
     }
 
@@ -320,6 +342,8 @@ public enum PublicEndpoint: Sendable {
 /// Direct keyless reads without client publication pinning or an offline snapshot.
 public enum OperationalEndpoint: Sendable {
     case features
+    case serviceInfo
+    case version
     case accountSearch(query: String, limit: Int)
     /// `GET /api/bands/search?q=&page=1&pageSize=`: the web global search's band query
     /// (`useUnifiedSearch.ts`), first page only. Read-only since issue #320.
@@ -334,6 +358,10 @@ public enum OperationalEndpoint: Sendable {
         switch self {
         case .features:
             return baseURL.appendingPathComponent("api").appendingPathComponent("features")
+        case .serviceInfo:
+            return baseURL.appendingPathComponent("api").appendingPathComponent("service-info")
+        case .version:
+            return baseURL.appendingPathComponent("api").appendingPathComponent("version")
         case let .accountSearch(query, limit):
             guard (2...200).contains(query.count),
                   query == query.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -390,6 +418,9 @@ public enum OperationalEndpoint: Sendable {
             return url
         }
     }
+
+    /// Operational endpoints never require or interpret a publication response header.
+    var readClass: PublicReadClass { .operational }
 }
 
 /// Explicit synthetic public-read states restricted to loopback development.
@@ -525,6 +556,7 @@ public actor FestivalAPI {
     let transport: any HTTPTransport
     private let cache: SessionResponseCache
     private let fixtureScenario: FixtureScenario?
+    private let fastRetryDelay: Duration
     private var current: Publication?
 
     /// Create a service client without obtaining or retaining any privileged key.
@@ -539,7 +571,8 @@ public actor FestivalAPI {
         baseURL: URL = URL(string: "https://festivalscoretracker.com")!,
         fixtureScenario: FixtureScenario? = nil,
         transport: any HTTPTransport = URLSessionHTTPTransport(),
-        cache: SessionResponseCache = SessionResponseCache()
+        cache: SessionResponseCache = SessionResponseCache(),
+        fastRetryDelay: Duration = .milliseconds(800)
     ) throws {
         let loopback = ["localhost", "127.0.0.1", "::1"].contains(baseURL.host ?? "")
         guard baseURL.scheme == "https" || (loopback && baseURL.scheme == "http") else {
@@ -552,6 +585,7 @@ public actor FestivalAPI {
         self.fixtureScenario = fixtureScenario
         self.transport = transport
         self.cache = cache
+        self.fastRetryDelay = fastRetryDelay
     }
 
     // MARK: - Publication consistency
@@ -565,7 +599,7 @@ public actor FestivalAPI {
         if !force, let current {
             return current
         }
-        let response = try await send(Self.makeRequest(
+        let response = try await sendWithCommitRetry(Self.makeRequest(
             baseURL.appendingPathComponent("api").appendingPathComponent("publication")
         ))
         ProductionEventSignposts.publicationReceived()
@@ -576,7 +610,10 @@ public actor FestivalAPI {
         let new = try JSONDecoder().decode(Publication.self, from: response.data)
         try new.validate()
         if let current, new.publicationId < current.publicationId {
-            throw FestivalAPIError.invalidPublication
+            guard !new.readyForPinning || !new.pinningEnabled else {
+                throw FestivalAPIError.invalidPublication
+            }
+            return current
         }
         if current?.publicationId != new.publicationId {
             current = new
@@ -606,6 +643,10 @@ public actor FestivalAPI {
     /// - Throws: Network, HTTP and generation-consistency errors.
     public func read(_ endpoint: PublicEndpoint) async throws -> PublicPayload {
         let url = try resourceURL(for: endpoint)
+        if endpoint.readClass == .operational {
+            let generation = try await publication()
+            return try await readOnce(url, generation: generation, endpoint: endpoint)
+        }
         for attempt in 0..<2 {
             let generation = try await publication()
             do {
@@ -643,40 +684,11 @@ public actor FestivalAPI {
         return url
     }
 
-    /// Retain only a typed, validated headerless payload as explicitly unverified.
+    /// Remove identity-scoped retained bytes when a selected player or band is deselected.
     ///
-    /// - Parameters:
-    ///   - payload: Public bytes after the endpoint-specific wire model passed validation.
-    ///   - endpoint: Exact allowlisted resource including all cache-key query arguments.
-    /// - Throws: Cancellation or a publication changed while validation was completing.
-    func rememberUnverified(
-        _ payload: PublicPayload, for endpoint: PublicEndpoint
-    ) async throws {
-        guard endpoint.allowsSnapshotCache else {
-            throw FestivalAPIError.invalidResource
-        }
-        guard payload.publicationId == nil, !payload.isStale else { return }
-        try Task.checkCancellation()
-        guard let active = current,
-              active.publicationId == payload.observedPublicationId,
-              !(active.readyForPinning && active.pinningEnabled) else {
-            throw FestivalAPIError.invalidPublication
-        }
-        let resource = try resourceURL(for: endpoint).absoluteString
-        await cache.storeUnverified(
-            .init(data: payload.data, observedPublicationId: payload.observedPublicationId),
-            for: resource
-        )
-        guard let latest = current,
-              latest.publicationId == payload.observedPublicationId,
-              !(latest.readyForPinning && latest.pinningEnabled) else {
-            await cache.removeUnverified(
-                for: resource, observedPublicationId: payload.observedPublicationId
-            )
-            try Task.checkCancellation()
-            throw FestivalAPIError.invalidPublication
-        }
-        try Task.checkCancellation()
+    /// - Parameter fragment: Validated account or team key found in a canonical URL.
+    public func purgeSnapshots(containing fragment: String) async {
+        await cache.removeResources(containing: fragment)
     }
 
     /// Execute one bounded generation attempt without returning obsolete data.
@@ -692,58 +704,48 @@ public actor FestivalAPI {
     ) async throws -> PublicPayload {
         var publication = generation
         let identifier = url.absoluteString
+        let endpointKey = endpoint.cacheEndpoint
         var cached: SessionResponseCache.Entry?
         if endpoint.allowsSnapshotCache {
-            cached = await cache.entry(for: identifier, publicationId: publication.publicationId)
+            cached = await cache.entry(
+                for: identifier, endpoint: endpointKey,
+                publicationId: publication.publicationId
+            )
         }
         var response: HTTPResult
         do {
-            response = try await send(
-                request(for: url, publication: publication, etag: cached?.etag)
+            response = try await sendWithCommitRetry(
+                request(
+                    for: url, publication: publication, etag: cached?.etag,
+                    readClass: endpoint.readClass
+                )
             )
-        } catch let error as URLError {
+        } catch {
             try Task.checkCancellation()
-            if error.canUseOfflineCache,
-               current?.publicationId == publication.publicationId {
-                if let cached {
-                    return PublicPayload(
-                        data: cached.data, publicationId: publication.publicationId,
-                        observedPublicationId: publication.publicationId, isStale: true
-                    )
-                }
-                if let current, !(current.readyForPinning && current.pinningEnabled),
-                   let snapshot = await cache.unverifiedSnapshot(
-                    for: identifier, observedPublicationId: publication.publicationId
-                ) {
-                    try Task.checkCancellation()
-                    guard let active = self.current,
-                          active.publicationId == publication.publicationId,
-                          !(active.readyForPinning && active.pinningEnabled) else {
-                        throw FestivalAPIError.invalidPublication
-                    }
-                    return PublicPayload(
-                        data: snapshot.data, publicationId: nil,
-                        observedPublicationId: publication.publicationId, isStale: true
-                    )
-                }
-            }
             throw error
         }
-        guard current?.publicationId == publication.publicationId else {
-            throw FestivalAPIError.invalidPublication
+        if endpoint.readClass == .publication {
+            guard current?.publicationId == publication.publicationId else {
+                throw FestivalAPIError.invalidPublication
+            }
         }
 
         if response.status == 409,
            (try? JSONDecoder().decode(Conflict.self, from: response.data))?.status
                 == "publication_changed" {
+            try await fastRetryPause()
             publication = try await self.publication(force: true)
             if endpoint.allowsSnapshotCache {
                 cached = await cache.entry(
-                    for: identifier, publicationId: publication.publicationId
+                    for: identifier, endpoint: endpointKey,
+                    publicationId: publication.publicationId
                 )
             }
-            response = try await send(
-                request(for: url, publication: publication, etag: cached?.etag)
+            response = try await sendWithCommitRetry(
+                request(
+                    for: url, publication: publication, etag: cached?.etag,
+                    readClass: endpoint.readClass
+                )
             )
             guard current?.publicationId == publication.publicationId else {
                 throw FestivalAPIError.invalidPublication
@@ -762,7 +764,10 @@ public actor FestivalAPI {
                 )
             }
             response = try await send(
-                request(for: url, publication: publication, etag: nil)
+                request(
+                    for: url, publication: publication, etag: nil,
+                    readClass: endpoint.readClass
+                )
             )
             if response.status == 304 {
                 throw FestivalAPIError.unexpectedNotModified
@@ -791,20 +796,25 @@ public actor FestivalAPI {
         default:
             break
         }
-        let responseId = Int(response.header("X-FST-Publication-Id") ?? "")
+        let responseId = endpoint.readClass == .publication
+            ? Int(response.header("X-FST-Publication-Id") ?? "")
+            : nil
         if let responseId, responseId != publication.publicationId {
-            guard !publication.pinningEnabled, responseId > publication.publicationId else {
+            guard !publication.pinningEnabled else {
                 throw FestivalAPIError.invalidPublication
             }
-            let advanced = try await self.publication(force: true)
-            guard advanced.publicationId == responseId else {
-                throw FestivalAPIError.invalidPublication
+            if responseId > publication.publicationId {
+                let advanced = try await self.publication(force: true)
+                guard advanced.publicationId >= responseId else {
+                    throw FestivalAPIError.invalidPublication
+                }
+                publication = advanced
             }
-            publication = advanced
         }
-        guard current?.publicationId == publication.publicationId else {
+        guard let active = current, active.publicationId >= publication.publicationId else {
             throw FestivalAPIError.invalidPublication
         }
+        let canStoreResponse = responseId == active.publicationId
         if status == .syncing {
             try Task.checkCancellation()
             return PublicPayload(
@@ -813,7 +823,7 @@ public actor FestivalAPI {
                 isStale: false, httpStatus: 202
             )
         }
-        if responseId != nil {
+        if responseId != nil, canStoreResponse {
             try Task.checkCancellation()
             if endpoint.allowsSnapshotCache {
                 let entry = SessionResponseCache.Entry(
@@ -822,9 +832,13 @@ public actor FestivalAPI {
                     etag: response.header("ETag")
                 )
                 if case let .path(_, _, _, display, _) = endpoint, display == .image {
-                    try await cache.storePathImageIfActive(entry, for: identifier)
+                    try await cache.storePathImageIfActive(
+                        entry, endpoint: endpointKey, for: identifier
+                    )
                 } else {
-                    try await cache.storeIfActive(entry, for: identifier)
+                    try await cache.storeIfActive(
+                        entry, endpoint: endpointKey, for: identifier
+                    )
                 }
                 do {
                     try Task.checkCancellation()
@@ -832,17 +846,21 @@ public actor FestivalAPI {
                         throw FestivalAPIError.invalidPublication
                     }
                 } catch {
-                    await cache.removeVerifiedIfMatching(entry, for: identifier)
+                    await cache.removeVerifiedIfMatching(
+                        entry, endpoint: endpointKey, for: identifier
+                    )
                     throw error
                 }
             }
-        } else if publication.readyForPinning && publication.pinningEnabled {
+        } else if endpoint.readClass == .publication,
+                  publication.readyForPinning && publication.pinningEnabled,
+                  responseId == nil {
             throw FestivalAPIError.invalidPublication
         }
         try Task.checkCancellation()
         return PublicPayload(
             data: response.data, publicationId: responseId,
-            observedPublicationId: publication.publicationId,
+            observedPublicationId: active.publicationId,
             isStale: false, httpStatus: response.status
         )
     }
@@ -884,9 +902,13 @@ public actor FestivalAPI {
     ///   - publication: Generation observed before this request.
     ///   - etag: Optional entity tag for a matching cached generation.
     /// - Returns: Configured HTTP GET request.
-    private func request(for url: URL, publication: Publication, etag: String?) -> URLRequest {
+    private func request(
+        for url: URL, publication: Publication, etag: String?,
+        readClass: PublicReadClass
+    ) -> URLRequest {
         var request = Self.makeRequest(url)
-        if publication.readyForPinning && publication.pinningEnabled {
+        if readClass == .publication,
+           publication.readyForPinning && publication.pinningEnabled {
             request.setValue(
                 String(publication.publicationId), forHTTPHeaderField: "X-FST-Publication-Id"
             )
@@ -895,6 +917,25 @@ public actor FestivalAPI {
             request.setValue(etag, forHTTPHeaderField: "If-None-Match")
         }
         return request
+    }
+
+    /// Retry only the short commit/publish freeze once before normal status handling.
+    ///
+    /// - Parameter request: A validated keyless GET.
+    /// - Returns: The first successful/normal reply, or the second short-freeze reply.
+    func sendWithCommitRetry(_ request: URLRequest) async throws -> HTTPResult {
+        let response = try await send(request)
+        guard response.status == 503, ServiceReadOutcome.isFastRetryable(response) else {
+            return response
+        }
+        try await fastRetryPause()
+        return try await send(request)
+    }
+
+    /// Wait for the configured testable fast-retry interval.
+    func fastRetryPause() async throws {
+        guard fastRetryDelay > .zero else { return }
+        try await Task.sleep(for: fastRetryDelay)
     }
 }
 

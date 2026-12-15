@@ -14,18 +14,22 @@ extension EnvironmentValues {
 
 extension FestivalSession {
     /// - Parameters:
-    ///   - payload: The catalogue the guide uses.
     ///   - count: Maximum number of songs to return.
     ///   - prefersShop: Whether to prefer an already-loaded, matching Shop feed.
-    /// - Returns: Catalogue songs with artwork, without fetching a Shop feed.
-    func firstRunDemoSongs(from payload: CatalogPayload, count: Int, prefersShop: Bool) -> [Song] {
+    /// - Returns: Session-published catalogue songs with artwork, without starting a read.
+    func firstRunDemoSongs(count: Int, prefersShop: Bool) -> [Song] {
         let preferred: [String]
-        if prefersShop, let shop = currentShop, shop.observedPublicationId == payload.observedPublicationId {
+        if prefersShop, let shop = currentShop,
+           SongShopPublicationPolicy.matches(
+               catalogue: firstRunSongPoolObservation ?? -1,
+               shop: shop.observedPublicationId,
+               current: publicationId
+           ) {
             preferred = shop.sortedSongs.map(\.songId)
         } else {
             preferred = []
         }
-        return FirstRunDemoSongs.pick(from: payload.catalog.songs, count: count, preferring: preferred)
+        return FirstRunDemoSongs.pick(from: firstRunSongPool, count: count, preferring: preferred)
     }
 }
 
@@ -84,16 +88,17 @@ struct FirstRunCatalogueSongs<Content: View>: View {
         content(live?.rows ?? FirstRunDemoSongs.placeholders(count: count), live == nil ? nil : session)
             .environment(\.firstRunFadingRows, fading)
             .environment(\.firstRunSwapTick, swapTick)
-            .task { await load() }
+            .onAppear { load() }
+            .task(id: session?.firstRunSongPool.count) { load() }
             .firstRunDemoTicker(enabled: rotates && live?.canRotate == true, usesArtwork: true) {
                 await swap()
             }
     }
 
-    private func load() async {
-        guard live == nil, let session, let payload = try? await session.catalog() else { return }
+    private func load() {
+        guard live == nil, let session else { return }
         let poolSize = rotates ? max(count, FirstRunDemoSongs.rotationPoolSize) : count
-        let picked = session.firstRunDemoSongs(from: payload, count: poolSize, prefersShop: source == .itemShop)
+        let picked = session.firstRunDemoSongs(count: poolSize, prefersShop: source == .itemShop)
         guard !picked.isEmpty else { return }
         withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) {
             live = FirstRunRowRotation(pool: picked, visible: count)
@@ -488,14 +493,20 @@ enum FirstRunSongMetadataExample {
         let season: Int
         let difficulty: Int
 
-        @MainActor var pills: [SongMetadataField] {
+        @MainActor var pills: [SongMetadataField] { fields(currentSeason: nil) }
+
+        /// Builds the web field order with a catalogue-reported current season.
+        ///
+        /// - Parameter currentSeason: Positive season from the same observed catalogue.
+        /// - Returns: Score metadata in the guide's fixed order.
+        @MainActor func fields(currentSeason: Int?) -> [SongMetadataField] {
             [
                 .accuracy(accuracy, fullCombo: fullCombo, percentageVisible: true,
                           tint: try? ScoreFormatting.accuracyTint(accuracy)),
                 .stars(count: min(stars, 5), gold: stars >= 6),
                 .percentile(percentile, tier: SuggestionSongRowView.tier(percentile)),
-                .season(season, current: false),
-                .difficulty(difficulty),
+                .season(season, current: (currentSeason ?? 0) > 0 && season == currentSeason),
+                .intensity(Double(difficulty)),
             ]
         }
     }
@@ -528,13 +539,102 @@ struct FirstRunNativeShopDemo: View {
     let kind: FirstRunDemoSongs.ShopPreview
 
     var body: some View {
-        FirstRunCatalogueSongs { songs, session in
+        FirstRunCatalogueSongs(count: 3, source: .itemShop) { songs, session in
             VStack(spacing: 8) {
-                ForEach(Array(songs.enumerated()), id: \.element.id) { index, song in
-                    FirstRunSongRow(song: song, session: session, highlight: kind.highlight(at: index))
+                let result = liveSamples(session: session)
+                if let result {
+                    ForEach(
+                        Array(result.samples.enumerated()), id: \.element.song.id
+                    ) { index, sample in
+                        FirstRunSongRow(
+                            song: sample.song,
+                            session: session,
+                            highlight: sample.phase.highlight,
+                            inShop: session?.shopOffersById[sample.song.songId] != nil
+                        )
+                        .firstRunStagger(index, interval: FirstRunMotion.rowStaggerSeconds)
+                    }
+                    if result.isSimulated {
+                        Text("Some demo data may be simulated.")
+                            .font(.caption2.italic())
+                            .foregroundStyle(FestivalText.deemphasized)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                } else {
+                    ForEach(Array(songs.enumerated()), id: \.element.id) { index, song in
+                        let phase = session == nil
+                            ? FirstRunShopRowPhase.phase(
+                                at: index, highlight: fallbackHighlight
+                            )
+                            : .plain
+                        FirstRunSongRow(
+                            song: song,
+                            session: session,
+                            highlight: phase.highlight,
+                            inShop: session == nil && phase != .plain
+                        )
+                    }
                 }
             }
         }
         .firstRunInert()
+    }
+
+    /// Illustrative status used only while hosted previews have no live session.
+    private var fallbackHighlight: ShopHighlight? {
+        switch kind {
+        case .highlights: nil
+        case .new: .new
+        case .leaving: .leavingTomorrow
+        }
+    }
+
+    /// Samples truthful Songs-guide rows from one matching Shop publication.
+    ///
+    /// - Parameter session: The guide's catalogue and Shop owner.
+    /// - Returns: Three bounded rows and the simulation policy for their highlights.
+    private func liveSamples(session: FestivalSession?) -> FirstRunDemoSongs.ShopSampleSet? {
+        guard let session,
+              let shop = session.currentShop,
+              session.shopError == nil,
+              !shop.isStale,
+              !shop.shop.songs.isEmpty,
+              SongShopPublicationPolicy.matches(
+                  catalogue: session.firstRunSongPoolObservation ?? -1,
+                  shop: shop.observedPublicationId,
+                  current: session.publicationId
+              ) else { return nil }
+        switch kind {
+        case .highlights:
+            return FirstRunDemoSongs.shopHighlightSamples(
+                from: session.firstRunSongPool,
+                offers: session.shopOffersById,
+                capacity: 3
+            ).map {
+                FirstRunDemoSongs.ShopSampleSet(samples: $0, isSimulated: false)
+            }
+        case .new:
+            return FirstRunDemoSongs.newInShopSamples(
+                from: session.firstRunSongPool,
+                offers: session.shopOffersById,
+                capacity: 3
+            )
+        case .leaving:
+            let songs = FirstRunDemoSongs.songsLeavingPool(
+                from: session.firstRunSongPool,
+                offers: session.shopOffersById,
+                capacity: 3
+            )
+            guard !songs.isEmpty else { return nil }
+            let resolved = FirstRunDemoSongs.songsLeavingPhases(
+                for: songs, offers: session.shopOffersById, fittedCount: songs.count
+            )
+            return FirstRunDemoSongs.ShopSampleSet(
+                samples: zip(songs, resolved.phases).map {
+                    FirstRunDemoSongs.ShopSample(song: $0.0, phase: $0.1)
+                },
+                isSimulated: resolved.isSimulated
+            )
+        }
     }
 }

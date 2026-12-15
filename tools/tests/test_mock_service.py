@@ -66,6 +66,7 @@ class MockServiceTests(unittest.TestCase):
             "denseSongDetail": False,
             "sync": "enabled",
             "syncFault": "none",
+            "scenario": None,
         })
         self.assertEqual(set(identity["sourceHashes"]), {
             "tools/mock_service.py",

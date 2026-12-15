@@ -421,6 +421,32 @@ public struct PlayerOverallStats: Equatable, Sendable {
     public let bestRank: Int?
     public let bestRankSongId: String?
     public let bestRankInstrument: Instrument?
+
+    /// Creates an already-aggregated overall Statistics sample.
+    ///
+    /// - Parameters:
+    ///   - songsPlayed: Distinct songs with a visible-instrument score.
+    ///   - fullComboCount: Full-combo scores.
+    ///   - fullComboPercent: Full combos as a percentage of scores.
+    ///   - goldStarCount: Six-star scores.
+    ///   - averageAccuracy: Expanded accuracy, or nil when none is available.
+    ///   - bestRank: Best leaderboard rank, or nil.
+    ///   - bestRankSongId: Song carrying `bestRank`, or nil for a non-linking sample.
+    ///   - bestRankInstrument: Instrument carrying `bestRank`, or nil.
+    public init(
+        songsPlayed: Int, fullComboCount: Int, fullComboPercent: Double,
+        goldStarCount: Int, averageAccuracy: Double?, bestRank: Int?,
+        bestRankSongId: String? = nil, bestRankInstrument: Instrument? = nil
+    ) {
+        self.songsPlayed = songsPlayed
+        self.fullComboCount = fullComboCount
+        self.fullComboPercent = fullComboPercent
+        self.goldStarCount = goldStarCount
+        self.averageAccuracy = averageAccuracy
+        self.bestRank = bestRank
+        self.bestRankSongId = bestRankSongId
+        self.bestRankInstrument = bestRankInstrument
+    }
 }
 
 /// Per-instrument summary computed only from the compact `scores` array, mirroring

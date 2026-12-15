@@ -179,10 +179,12 @@ struct SongScorePreview: View {
     private var viewFullLink: some View {
         // The full board opens in the trailing pane where Song Detail can split.
         ListDetailLink(value: AppRoute.songLeaderboard(song, instrument, 1)) {
-            PurpleActionLabel(title: "View Full Leaderboard")
+            PurpleActionLabel(title: ViewAllCta.viewFullLeaderboard)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(PurpleActionName.spoken("View Full Leaderboard", card: instrument.label))
+        .accessibilityLabel(PurpleActionName.spoken(
+            ViewAllCta.viewFullLeaderboard, card: instrument.label
+        ))
         .accessibilityIdentifier(
             "fst.song-detail.leaderboard.\(instrument.rawValue)"
         )
@@ -194,12 +196,6 @@ struct SongScorePreview: View {
     /// - Returns: Empty, live or offline native row content.
     @ViewBuilder
     private func previewRows(_ payload: LeaderboardPayload) -> some View {
-        if payload.publicationId == nil {
-            FreshnessDisclosure(
-                message: "Showing live scores without publication verification",
-                symbol: "info.circle"
-            )
-        }
         let displayed = Array(payload.leaderboard.entries.prefix(10))
         // Web `filterPlayerScores`: with Filter Invalid Scores on, the selected player's
         // row shows their best valid score at the leeway, or nothing.

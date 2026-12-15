@@ -88,29 +88,40 @@ private struct FirstRunOptionalStagger: ViewModifier {
 // MARK: - rivals-instruments
 
 /// Ported from `pages/rivals/firstRun/demo/RivalsInstrumentsDemo.tsx`: a rival section per
-/// instrument. As on the web, each 5 s tick fades two of the six rows out (4 pt drop) and
-/// brings in the next rival from that instrument and direction's pool.
+/// instrument. The native owner choice rotates the complete visible category slice every 5 s
+/// across the Settings-visible charts.
 struct FirstRunRivalsInstrumentsDemo: View {
-    nonisolated static let instruments: [Instrument] = [.lead, .drums, .vocals]
-
+    private var visibleInstruments = VisibleInstrumentsReader()
     @FirstRunReduceMotion private var reduceMotion
-    /// Pool position per slot: instrument `i` above is slot `2i`, below is `2i + 1`.
-    @State private var positions = Array(repeating: 0, count: 6)
-    @State private var tick = 0
-    @State private var lastSwapped: Set<Int> = []
+    @State private var rotation = FirstRunInstrumentRotation(
+        visibleInstruments: Instrument.allCases
+    )
     @State private var fading: Set<Int> = []
+
+    private var displayedInstruments: [Instrument] {
+        let visible = visibleInstruments.instruments
+        guard !visible.isEmpty else { return [] }
+        let selected = rotation.currentInstrument.flatMap { visible.contains($0) ? $0 : nil }
+            ?? visible[0]
+        let current = visible.firstIndex(of: selected) ?? 0
+        let count = min(3, visible.count)
+        return (0..<count).map { visible[(current + $0) % visible.count] }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            ForEach(Array(Self.instruments.enumerated()), id: \.offset) { section, instrument in
+            ForEach(Array(displayedInstruments.enumerated()), id: \.offset) { section, instrument in
                 // The Rivals page's real section header; web `delay={(idx++) * 80}`.
                 VStack(alignment: .leading, spacing: 6) {
                     InstrumentSectionHeader(instrument, title: "\(instrument.label) Rivals")
+                        .firstRunSwapRow(section, rise: 4)
                         .firstRunStagger(section * 3, interval: FirstRunMotion.rowStaggerSeconds)
                     FestivalGlassSection(rows: .flush(separatorInset: 16)) {
-                        rivalRow(slot: section * 2, direction: .above)
+                        rivalRow(instrument: instrument, side: 0, slot: section * 2)
+                            .firstRunSwapRow(section, rise: 4)
                             .firstRunStagger(section * 3 + 1, interval: FirstRunMotion.rowStaggerSeconds)
-                        rivalRow(slot: section * 2 + 1, direction: .below)
+                        rivalRow(instrument: instrument, side: 1, slot: section * 2 + 1)
+                            .firstRunSwapRow(section, rise: 4)
                             .firstRunStagger(section * 3 + 2, interval: FirstRunMotion.rowStaggerSeconds)
                     }
                 }
@@ -118,33 +129,51 @@ struct FirstRunRivalsInstrumentsDemo: View {
         }
         .environment(\.firstRunFadingRows, fading)
         .firstRunDecorative()
-        .firstRunDemoTicker { await swap() }
+        .onAppear {
+            rotation.setVisibleInstruments(visibleInstruments.instruments)
+        }
+        .onChange(of: visibleInstruments.instruments) { _, visible in
+            rotation.setVisibleInstruments(visible)
+        }
+        .firstRunDemoTicker(
+            every: FirstRunDemoTiming.swapInterval,
+            enabled: visibleInstruments.instruments.count > displayedInstruments.count
+        ) { await swap() }
     }
 
     @ViewBuilder
-    private func rivalRow(slot: Int, direction: FirstRunRivalRow.Direction) -> some View {
-        if let rival = Self.rival(slot: slot, position: positions[slot]) {
-            FirstRunRivalRow(rival: rival, direction: direction)
-                .firstRunSwapRow(slot, rise: 4)
+    private func rivalRow(
+        instrument: Instrument, side: Int, slot: Int
+    ) -> some View {
+        if let rival = Self.rival(instrument: instrument, side: side) {
+            FirstRunRivalRow(
+                rival: rival, direction: side == 0 ? .above : .below
+            )
+            .accessibilityIdentifier(
+                "fst.first-run.demo.rivals-instruments.row.\(slot)"
+            )
         }
     }
 
-    /// The rival a slot shows at `position` in its pool.
-    static func rival(slot: Int, position: Int) -> FirstRunDemoPool.RivalEntry? {
-        guard instruments.indices.contains(slot / 2),
-              let pools = FirstRunDemoPool.instrumentRivals[instruments[slot / 2]] else { return nil }
-        let pool = slot.isMultiple(of: 2) ? pools.above : pools.below
-        return pool.isEmpty ? nil : pool[position % pool.count]
+    /// The primary rival for one chart category and direction.
+    ///
+    /// - Parameters:
+    ///   - instrument: Chart category being rendered.
+    ///   - side: Zero for Above, one for Below.
+    /// - Returns: The first canonical rival in that direction.
+    static func rival(
+        instrument: Instrument, side: Int
+    ) -> FirstRunDemoPool.RivalEntry? {
+        guard let pools = FirstRunDemoPool.instrumentRivals[instrument] else { return nil }
+        return side == 0 ? pools.above.first : pools.below.first
     }
 
+    /// Rotates the visible category slice as one 5-second unit.
     private func swap() async {
-        let slots = FirstRunDemoRotation.swapIndices(rowCount: positions.count, tick: tick, avoiding: lastSwapped)
-        tick += 1
-        lastSwapped = Set(slots)
         await FirstRunDemoSwap.run(
             reduceMotion: reduceMotion,
-            fadeOut: { fading = Set(slots) },
-            update: { for slot in slots { positions[slot] += 1 } },
+            fadeOut: { fading = Set(displayedInstruments.indices) },
+            update: { rotation.advance() },
             fadeIn: { fading = [] }
         )
     }
@@ -176,42 +205,124 @@ private struct FirstRunRivalsDetailCard: View {
     var body: some View {
         let categories = FirstRunDemoPool.rivalDetailCategories
         let category = categories[tick % categories.count]
-        VStack(alignment: .leading, spacing: 10) {
-            Text(category.title).font(.subheadline.weight(.bold)).foregroundStyle(FestivalText.primary)
-                .firstRunStagger(0)
-                .fixedSize(horizontal: false, vertical: true)
-                .layoutPriority(1)
+        FestivalGlassSection(category.title, subtitle: category.subtitle) {
             ForEach(Array(songs.enumerated()), id: \.offset) { index, song in
-                comparisonRow(song, session: session, ranks: category.ranks[index % category.ranks.count])
+                comparisonRow(
+                    song, session: session,
+                    ranks: category.ranks[index % category.ranks.count]
+                )
                     .firstRunStagger(index + 1, interval: FirstRunMotion.detailStaggerSeconds)
             }
+        } action: {
+            FirstRunViewAllRow(title: ViewAllCta.viewAll)
+                .firstRunStagger(songs.count + 1, interval: FirstRunMotion.detailStaggerSeconds)
         }
         // Rows remount after each swap so they restagger in, like the web's `staggerKey`.
         .id(tick)
         .firstRunSwapRow(0, rise: 4)
     }
 
-    private func comparisonRow(
+    @ViewBuilder private func comparisonRow(
         _ song: Song, session: FestivalSession?, ranks: FirstRunDemoPool.RivalComparison
     ) -> some View {
+        let comparison = FirstRunRivalsDetailComparison.make(song: song, ranks: ranks)
+        if let session {
+            RivalSongRowContent(
+                song: comparison,
+                albumArt: song.albumArt,
+                session: session,
+                playerName: "You",
+                rivalName: FirstRunRivalDemoCopy.headToHeadRival,
+                pillBenchmark: .firstRunHeadToHead
+            )
+        } else {
+            FirstRunRivalFallbackRow(song: song, comparison: comparison)
+        }
+    }
+}
+
+/// Stable adapter from a demo song and rank sample to the production comparison model.
+private enum FirstRunRivalsDetailComparison {
+    /// Builds one production comparison without substituting a synthetic song title.
+    ///
+    /// - Parameters:
+    ///   - song: Catalogue or placeholder song.
+    ///   - ranks: Category-specific rank and instrument sample.
+    /// - Returns: A canonical row model.
+    static func make(
+        song: Song, ranks: FirstRunDemoPool.RivalComparison
+    ) -> RivalSongComparison {
+        RivalSongComparison(
+            songId: song.songId,
+            title: song.isFirstRunPlaceholder ? nil : song.title,
+            artist: song.isFirstRunPlaceholder ? nil : song.artist,
+            instrument: ranks.instrument.rawValue,
+            userRank: ranks.userRank,
+            rivalRank: ranks.rivalRank,
+            rankDelta: ranks.rivalRank - ranks.userRank,
+            userScore: ranks.userScore,
+            rivalScore: ranks.rivalScore
+        )
+    }
+}
+
+/// Production-shaped fallback used only while the catalogue-backed session is unavailable.
+private struct FirstRunRivalFallbackRow: View {
+    let song: Song
+    let comparison: RivalSongComparison
+
+    var body: some View {
+        let deltaColor: Color = comparison.rankDelta == 0
+            ? FestivalText.primary
+            : (
+                comparison.rankDelta > 0
+                    ? BrandTokens.statusGreen
+                    : RivalStatusText.readable(BrandTokens.statusRed)
+            )
         HStack(spacing: 12) {
-            FirstRunSongArt(song: song, session: session)
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(spacing: 6) {
+                FirstRunSongArt(song: song, session: nil)
+                if let instrument = Instrument(rawValue: comparison.instrument) {
+                    InstrumentIcon(instrument, size: 22)
+                }
+            }
+            VStack(alignment: .leading, spacing: 4) {
                 MarqueeText(song.title).font(.subheadline.weight(.semibold))
                     .foregroundStyle(FestivalText.primary)
                     .lineLimit(1)
                     .firstRunRedacted(song)
-                HStack(spacing: 10) {
-                    Label("#\(ranks.userRank)", systemImage: "person.fill")
-                        .foregroundStyle(BrandTokens.accentBlue)
-                    Label("#\(ranks.rivalRank)", systemImage: "person.fill.badge.plus")
-                        .foregroundStyle(BrandTokens.statusRed)
-                }
-                .font(.caption2.weight(.semibold))
+                standingPills
             }
-            Spacer(minLength: 0)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Spacer(minLength: 8)
+            let magnitude = abs(comparison.rankDelta)
+            VStack(spacing: 0) {
+                Image(
+                    systemName: comparison.rankDelta == 0
+                        ? "equal"
+                        : (comparison.rankDelta > 0 ? "arrow.up" : "arrow.down")
+                )
+                    .font(.caption.weight(.bold))
+                Text("\(magnitude)")
+                    .font(.caption2.weight(.semibold))
+            }
+            .foregroundStyle(deltaColor)
+            .frame(minWidth: 28)
         }
-        .padding(10)
-        .festivalCard(cornerRadius: 12)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(
+            RivalSongRowContent.accessibilityLabel(
+                for: comparison, rivalName: FirstRunRivalDemoCopy.headToHeadRival
+            )
+        )
+    }
+
+    private var standingPills: some View {
+        RivalStandingPills(
+            playerText: "#\(comparison.userRank) You",
+            rivalText: "#\(comparison.rivalRank) \(FirstRunRivalDemoCopy.headToHeadRival)",
+            standing: RivalSongStanding(rankDelta: comparison.rankDelta),
+            benchmark: .firstRunHeadToHead
+        )
     }
 }

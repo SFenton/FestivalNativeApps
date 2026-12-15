@@ -296,6 +296,7 @@ struct MacAccessibilityTreeTests {
                 .frame(width: size.width, height: size.height))
             controller.sceneBridgingOptions = [.toolbars, .title]
             let window = NSWindow(contentViewController: controller)
+            window.isReleasedWhenClosed = false
             window.styleMask = [.titled, .closable, .resizable, .fullSizeContentView]
             window.setFrame(NSRect(x: -10_000, y: -10_000, width: size.width, height: size.height), display: false)
             window.orderOut(nil)
@@ -342,6 +343,7 @@ struct MacAccessibilityTreeTests {
         let controller = NSHostingController(rootView: MacRootView(model: model).frame(width: size.width, height: size.height))
         controller.sceneBridgingOptions = [.toolbars, .title]
         let window = NSWindow(contentViewController: controller)
+        window.isReleasedWhenClosed = false
         window.styleMask = [.titled, .closable, .resizable, .fullSizeContentView]
         window.setFrame(NSRect(x: -10_000, y: -10_000, width: size.width, height: size.height), display: false)
         window.orderOut(nil)
@@ -373,6 +375,7 @@ struct MacAccessibilityTreeTests {
         let controller = NSHostingController(rootView: MacRootView(model: model).frame(width: size.width, height: size.height))
         controller.sceneBridgingOptions = [.toolbars, .title]
         let window = NSWindow(contentViewController: controller)
+        window.isReleasedWhenClosed = false
         window.styleMask = [.titled, .closable, .resizable, .fullSizeContentView]
         window.setFrame(NSRect(x: -10_000, y: -10_000, width: size.width, height: size.height), display: false)
         window.orderOut(nil)
@@ -397,6 +400,7 @@ struct MacAccessibilityTreeTests {
         let controller = NSHostingController(rootView: MacRootView(model: model).frame(width: size.width, height: size.height))
         controller.sceneBridgingOptions = [.toolbars, .title]
         let window = NSWindow(contentViewController: controller)
+        window.isReleasedWhenClosed = false
         window.styleMask = [.titled, .closable, .resizable, .fullSizeContentView]
         window.setFrame(NSRect(x: -10_000, y: -10_000, width: size.width, height: size.height), display: false)
         window.orderOut(nil)
@@ -426,6 +430,7 @@ struct MacAccessibilityTreeTests {
         let controller = NSHostingController(rootView: MacRootView(model: model).frame(width: size.width, height: size.height))
         controller.sceneBridgingOptions = [.toolbars, .title]
         let window = NSWindow(contentViewController: controller)
+        window.isReleasedWhenClosed = false
         window.styleMask = [.titled, .closable, .resizable, .fullSizeContentView]
         window.setFrame(NSRect(x: -10_000, y: -10_000, width: size.width, height: size.height), display: false)
         window.orderOut(nil)

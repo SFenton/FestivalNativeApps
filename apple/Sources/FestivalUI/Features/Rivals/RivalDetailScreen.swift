@@ -190,17 +190,24 @@ struct RivalDetailScreen: View {
                         } action: { hidden in
                             titleHidden = hidden
                         }
+                        let rivalName = detail.rival.displayName ?? name ?? "Rival"
+                        let playerName = session.selectedPlayer?.displayName ?? "You"
+                        let pillBenchmark = RivalPillWidthBenchmark(
+                            playerName: playerName,
+                            rivalName: rivalName,
+                            songs: categories.flatMap { Array($0.songs.prefix(5)) }
+                        )
                         VStack(alignment: .leading, spacing: 20) {
                             ForEach(Array(categories.enumerated()), id: \.element.id) { index, category in
                                 // The card ends with its "View All" inside it, like the Rivals
                                 // hub's View All Rivals (view-all-cta R1; #321, #382).
                                 FestivalGlassSection(category.title, subtitle: category.subtitle) {
                                     ForEach(category.songs.prefix(5)) { song in
-                                        songRow(song, rivalName: detail.rival.displayName ?? name ?? "Rival")
+                                        songRow(song, playerName: playerName, rivalName: rivalName, pillBenchmark: pillBenchmark)
                                     }
                                 } action: {
                                     PurpleActionLink(
-                                        title: "View All",
+                                        title: ViewAllCta.viewAll,
                                         route: .rivalry(
                                             rivalId: rivalId, mode: category.key,
                                             name: detail.rival.displayName ?? name, scope: scope
@@ -226,11 +233,14 @@ struct RivalDetailScreen: View {
     }
 
     @ViewBuilder
-    private func songRow(_ song: RivalSongComparison, rivalName: String) -> some View {
+    private func songRow(
+        _ song: RivalSongComparison, playerName: String, rivalName: String,
+        pillBenchmark: RivalPillWidthBenchmark
+    ) -> some View {
         let match = songsById[song.songId]
         let row = RivalSongRowContent(
             song: song, albumArt: match?.albumArt, session: session,
-            playerName: session.selectedPlayer?.displayName ?? "You", rivalName: rivalName
+            playerName: playerName, rivalName: rivalName, pillBenchmark: pillBenchmark
         )
         if let match {
             NavigationLink(value: AppRoute.songDetail(match)) { row }

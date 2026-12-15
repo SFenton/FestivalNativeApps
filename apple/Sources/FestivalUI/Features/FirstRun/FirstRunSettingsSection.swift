@@ -17,6 +17,8 @@ struct FirstRunSettingsSection: View {
     @State private var replayPage: FirstRunPageKey?
     /// Page of the replay being shown (kept after `replayPage` clears, for `onDismiss`).
     @State private var lastReplayed: FirstRunPageKey?
+    /// Every slide offered by the active replay.
+    @State private var replaySlides: [FirstRunSlide] = []
     @State private var viewing = FirstRunViewing(slides: [])
 
     /// Create the section.
@@ -54,19 +56,11 @@ struct FirstRunSettingsSection: View {
             }
         }
         .sheet(item: $replayPage, onDismiss: finishReplay) { page in
-            FirstRunCarouselView(page: page, slides: Self.replaySlides(page), viewing: $viewing) {
+            FirstRunCarouselView(page: page, slides: replaySlides, viewing: $viewing) {
                 replayPage = nil
             }
             .environment(\.firstRunSession, session)
         }
-    }
-
-    /// Every slide for a page, ignoring gates and seen-state (`getAllSlides`).
-    ///
-    /// - Parameter page: Page to replay.
-    /// - Returns: The page's full catalog.
-    static func replaySlides(_ page: FirstRunPageKey) -> [FirstRunSlide] {
-        FirstRunSlideEvaluator.allSlides(FirstRunCatalog.slides(for: page))
     }
 
     /// Row order of the web Settings page (`SettingsPage.tsx:756-810`), which lists Statistics
@@ -85,22 +79,27 @@ struct FirstRunSettingsSection: View {
         page.guideTitle
     }
 
-    /// Reset the page's seen-state (matching the web's `open()` calling `resetPage` first) and
-    /// present its full, ungated slide catalog.
+    /// Claim the shared slot and present the page's full, ungated slide catalog without clearing
+    /// earlier seen-state.
     ///
     /// - Parameter page: Page to replay.
     private func openReplay(_ page: FirstRunPageKey) {
-        let slides = FirstRunCatalog.slides(for: page)
-        session.firstRunCenter.store.resetPage(slides.map(\.id))
-        viewing = FirstRunViewing(slides: Self.replaySlides(page))
+        guard let slides = session.firstRunCenter.beginReplay(page) else { return }
+        replaySlides = slides
+        viewing = FirstRunViewing(slides: slides)
         lastReplayed = page
         replayPage = page
     }
 
-    /// Mark only the replayed pages that were actually shown, however the sheet closed.
+    /// Mark only the replayed slides that were actually shown, however the sheet closed.
     private func finishReplay() {
         guard let page = lastReplayed else { return }
         lastReplayed = nil
-        session.firstRunCenter.store.markSeen(viewing.seenSlides(Self.replaySlides(page)))
+        session.firstRunCenter.close(
+            page: page,
+            offered: replaySlides,
+            viewed: viewing.seenSlides(replaySlides)
+        )
+        replaySlides = []
     }
 }

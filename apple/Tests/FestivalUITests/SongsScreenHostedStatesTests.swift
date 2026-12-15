@@ -181,8 +181,19 @@ private func hostedSongsState(
         size: scenario.size
     )
     let window = nativeHostedWindow(host, size: scenario.size)
+    defer { window.orderOut(nil) }
     #expect(!window.isVisible)
-    let image = try nativeHostedImage(host)
+    let image: CGImage
+    if scenario.restorePlayerLoading {
+        image = try nativeHostedImage(host)
+    } else {
+        func hasSpinner(_ view: NSView) -> Bool {
+            view is NSProgressIndicator || view.subviews.contains(where: hasSpinner)
+        }
+        image = try await nativeHostedSettle(host, animationGrace: .milliseconds(50)) {
+            !hasSpinner(host)
+        }
+    }
     let scale = CGFloat(image.width) / scenario.size.width
     #expect((1...3).contains(scale))
     #expect(abs(CGFloat(image.height) / scenario.size.height - scale) < 0.02)
@@ -193,13 +204,10 @@ private func hostedSongsState(
         host, image: image, minimumNonBackgroundFraction: 0.002, minimumInkFraction: 0.001
     )
     if scenario.restorePlayerLoading && scenario.generalFilter.shop.isActive {
-        // Removing Songs' own inline search bar for native `.searchable` moved
-        // every row up, invalidating the previous narrow band. The gold "Loading
-        // public scores" freshness banner now sits above the row within the
-        // first ~9% of the frame; skip it and keep only the first, red-bordered card
-        // (Available in Item Shop keeps the gold New row below it).
+        // Loading is silent while a coherent row remains. Check the first red-bordered
+        // card directly rather than reserving space for the retired provenance banner.
         let rowBand = try #require(image.cropping(to: CGRect(
-            x: 0, y: CGFloat(image.height) * 0.085,
+            x: 0, y: CGFloat(image.height) * 0.015,
             width: CGFloat(image.width), height: CGFloat(image.height) * 0.07
         ).integral))
         let accents = nativeHostedStatusPixels(rowBand)
@@ -387,7 +395,7 @@ private func hostedSongsState(
 
 /// New Shop and player data must not filter, sort or badge retained older Songs.
 @MainActor
-@Test func songsPauseShopDerivedRowsAcrossFailedPublicationRollover() async throws {
+@Test func songsRetainCoherentGenerationAcrossFailedPublicationRollover() async throws {
     let fixtures = try shopFixtureBytes()
     guard var oneOffer = try JSONSerialization.jsonObject(with: fixtures.offers)
             as? [String: Any],
@@ -420,18 +428,19 @@ private func hostedSongsState(
 
     await transport.advancePublication()
     #expect(try await session.refreshPublication().publicationId == 8)
-    #expect(session.currentShop == nil && session.playerLoadState == .loading)
+    #expect(session.publicationId == 7)
+    #expect(session.currentShop?.shop.count == 2 && session.playerLoadState == .available)
     let newShop = try await session.shop()
-    #expect(newShop.shop.count == 1 && newShop.observedPublicationId == 8)
+    #expect(newShop.shop.count == 2 && newShop.observedPublicationId == 7)
     await session.refreshSelectedPlayer()
     #expect(session.playerLoadState == .available)
-    #expect(session.selectedPlayerScoreObservation == 8)
-    #expect(session.selectedPlayerScores["fixture-pulse"]?[.lead]?.score == 99_850)
+    #expect(session.selectedPlayerScoreObservation == 7)
+    #expect(session.selectedPlayerScores["fixture-pulse"]?[.lead]?.score == 99_800)
     await #expect(throws: FestivalAPIError.unavailable(retryAfter: nil)) {
         try await session.catalog()
     }
-    #expect(oldSongs.observedPublicationId == 7 && session.publicationId == 8)
-    #expect(!session.hasCurrentPlayerScores(forCatalogue: oldSongs.observedPublicationId))
+    #expect(oldSongs.observedPublicationId == 7 && session.publicationId == 7)
+    #expect(session.hasCurrentPlayerScores(forCatalogue: oldSongs.observedPublicationId))
     let song = try #require(oldSongs.catalog.songs.first { $0.songId == "fixture-pulse" })
     var presentation = SongRowPresentation(
         song: song, instrument: .lead, session: session, profileChart: .lead,
@@ -439,16 +448,15 @@ private func hostedSongsState(
         invalidScoreLeeway: nil, overThresholdCharts: [], showInstrumentIcons: true,
         visibleInstruments: [.lead], currentSeason: nil, isShopRow: false, fieldOrder: [.score]
     )
-    guard case .pausedPlayer = presentation.profileContent else {
-        Issue.record("A real row on the retained catalogue must keep showing the pause.")
-        return
+    if case .none = presentation.profileContent {
+        Issue.record("The coherent retained row must keep its matched scores.")
     }
     presentation.showsProfile = false
     if case .none = presentation.profileContent {} else {
         Issue.record("A guide row must not show the selected player's profile status.")
     }
     #expect(presentation.structuredScore == nil)
-    #expect(!SongShopPublicationPolicy.matches(
+    #expect(SongShopPublicationPolicy.matches(
         catalogue: oldSongs.observedPublicationId,
         shop: newShop.observedPublicationId,
         current: session.publicationId

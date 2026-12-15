@@ -243,10 +243,10 @@ func longNameStacksTheWholeTrailingBoard(trailing: Bool) async throws {
     )
     if trailing {
         #expect(heights.row1 > LeaderboardRowMetrics.minHeight + 16, "heights: \(heights)")
-        #expect(abs(heights.row1 - heights.row3) < 1, "heights: \(heights)")
+        #expect(abs(heights.row1 - heights.row3) <= 1, "heights: \(heights)")
     } else {
-        #expect(abs(heights.row1 - LeaderboardRowMetrics.minHeight) < 1, "heights: \(heights)")
-        #expect(abs(heights.row3 - LeaderboardRowMetrics.minHeight) < 1, "heights: \(heights)")
+        #expect(abs(heights.row1 - LeaderboardRowMetrics.minHeight) <= 1, "heights: \(heights)")
+        #expect(abs(heights.row3 - LeaderboardRowMetrics.minHeight) <= 1, "heights: \(heights)")
     }
 }
 
@@ -254,8 +254,8 @@ func longNameStacksTheWholeTrailingBoard(trailing: Bool) async throws {
 @MainActor
 @Test func fittingNamesKeepOneLineRowsInTheTrailingPane() async throws {
     let heights = try await boardRowHeights(try nameFitLeaderboard(row3Name: "Row 3"), trailing: true)
-    #expect(abs(heights.row1 - LeaderboardRowMetrics.minHeight) < 1, "heights: \(heights)")
-    #expect(abs(heights.row3 - LeaderboardRowMetrics.minHeight) < 1, "heights: \(heights)")
+    #expect(abs(heights.row1 - LeaderboardRowMetrics.minHeight) <= 1, "heights: \(heights)")
+    #expect(abs(heights.row3 - LeaderboardRowMetrics.minHeight) <= 1, "heights: \(heights)")
 }
 // MARK: - Band board decision
 

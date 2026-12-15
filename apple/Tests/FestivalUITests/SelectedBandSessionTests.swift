@@ -89,7 +89,7 @@ func selectedBandSession(
 // MARK: - Band score index
 
 /// The band index loads from `/song-rows` only, applies to Songs from the same
-/// publication, and is cleared (back to loading) by a new publication (#340).
+/// publication, and atomically advances with a coherent new publication (#340).
 @MainActor
 @Test func selectedBandIndexLoadsAndGatesOnPublication() async throws {
     let transport = HostedBandSongRowsTransport()
@@ -110,9 +110,8 @@ func selectedBandSession(
         == ["/api/rankings/bands/Band_Duets/\(HostedBandSongRowsTransport.scoredTeam)/song-rows"])
 
     try await session.observe(publicationId: 8)
-    #expect(session.bandLoadState == .loading)
-    #expect(session.selectedBandScores.isEmpty)
-    #expect(!session.hasCurrentBandScores(forCatalogue: 8))
+    #expect(session.bandLoadState == .available)
+    #expect(session.selectedBandScores["fixture-pulse"]?.score == 1_234_567)
 }
 
 /// An unpublished projection (503) fails the band index rather than reading as "no
@@ -140,7 +139,8 @@ func selectedBandSession(
 }
 
 /// Band fields follow the player projection: score, accuracy, percentile bucket, gold
-/// stars, season and last played; no chart Intensity or game difficulty.
+/// stars and season by default, adding last played when sorted by Last Played; no chart
+/// Intensity or game difficulty.
 @Test func bandFieldsProjectLikeAPlayerScore() throws {
     let entry = try JSONDecoder().decode(BandSongPerformanceEntry.self, from: Data("""
     {"songId":"s","rank":1,"totalEntries":26,"percentile":0.04,"score":1234567,
@@ -149,10 +149,15 @@ func selectedBandSession(
     let fields = try SongProfileCardPolicy.bandFields(
         for: entry, currentSeason: 9, visibility: SongMetadataVisibility()
     )
-    #expect(fields.map(\.id) == [.score, .accuracy, .percentile, .stars, .season, .lastPlayed])
+    #expect(fields.map(\.id) == [.score, .accuracy, .percentile, .stars, .season])
     #expect(fields.first == .score(1_234_567))
     #expect(fields.contains(.stars(count: 5, gold: true)))
     #expect(fields.contains(.season(9, current: true)))
+    let lastPlayed = try SongProfileCardPolicy.bandFields(
+        for: entry, currentSeason: 9, visibility: SongMetadataVisibility(),
+        sortMode: .lastPlayed
+    )
+    #expect(lastPlayed.map(\.id) == [.score, .accuracy, .percentile, .stars, .season, .lastPlayed])
     var hidden = SongMetadataVisibility()
     hidden.percentage = false
     hidden.lastPlayed = false

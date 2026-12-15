@@ -880,6 +880,140 @@ struct UIKitLayoutReuseTests {
         #expect(!harness.hasTrailingNavigationResource)
     }
 
+    @Test("Side-panel Leaderboards and Rivals replace Compete's root directly without loading Compete")
+    func competeHostedDestinationsReplaceRootDirectly() async throws {
+        let harness = UKSectionStackLifecycleHarness(.phoneCompeteHosted)
+        harness.openHostedLeaderboards()
+        let window = harness.mount(size: CGSize(width: 402, height: 874))
+        defer { harness.unmount(window) }
+
+        #expect(!harness.canonicalRootViewLoaded)
+        #expect(harness.leadingCount == 1)
+        #expect(harness.leadingPageDiffersFromRoot)
+        #expect(harness.isAtRoot)
+        #expect(harness.showsDrawer)
+        #expect(harness.listBackIdentifier == "fst.shell.drawer.open")
+        #expect(harness.topRouteName == "Leaderboards")
+
+        // Back/pop at a root-replaced destination never reveals Compete.
+        harness.pop()
+        #expect(harness.leadingCount == 1)
+        #expect(!harness.canonicalRootViewLoaded)
+        #expect(harness.topRouteName == "Leaderboards")
+
+        // Pushing a child from Leaderboards and popping returns to Leaderboards, not Compete.
+        harness.openRootDetail()
+        #expect(harness.leadingCount == 2)
+        #expect(!harness.isAtRoot)
+        for _ in 0..<30 where harness.leadingTransitionIsActive {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        harness.pop()
+        for _ in 0..<30 where harness.leadingCount != 1 || harness.leadingTransitionIsActive {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        #expect(harness.leadingCount == 1)
+        #expect(harness.isAtRoot)
+        #expect(harness.showsDrawer)
+        #expect(harness.listBackIdentifier == "fst.shell.drawer.open")
+        #expect(!harness.canonicalRootViewLoaded)
+        #expect(harness.topRouteName == "Leaderboards")
+
+        // Switching directly to Rivals also avoids loading Compete.
+        harness.openHostedRivals()
+        #expect(harness.leadingCount == 1)
+        #expect(!harness.canonicalRootViewLoaded)
+        #expect(harness.showsDrawer)
+        #expect(harness.listBackIdentifier == "fst.shell.drawer.open")
+        #expect(harness.topRouteName == "Rivals")
+
+        // Re-tapping the Compete tab restores the Compete hub cleanly.
+        harness.popToRoot()
+        #expect(harness.leadingCount == 1)
+        #expect(harness.railOwnerIsRoot)
+        #expect(harness.showsDrawer)
+        #expect(harness.rootBackIdentifier == "fst.shell.drawer.open")
+        #expect(harness.topRouteName == nil)
+    }
+
+    @Test("Unfolding a root-replaced Leaderboards split keeps no leading Back and restores drawer on close")
+    func unfoldedRootReplacedLeaderboardsSplitKeepsRootChrome() async throws {
+        let harness = UKSectionStackLifecycleHarness(.phoneCompeteHosted)
+        harness.openHostedLeaderboards()
+        let window = harness.mount(size: CGSize(width: 402, height: 874))
+        defer { harness.unmount(window) }
+        harness.openRootDetail()
+        for _ in 0..<30 where harness.leadingTransitionIsActive {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+
+        harness.unfoldToSplit()
+        for _ in 0..<20 where !harness.railOwnerIsDetail {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        #expect(!harness.canonicalRootViewLoaded)
+        #expect(harness.leadingCount == 1)
+        #expect(harness.railOwnerIsDetail)
+        #expect(harness.detailBackIdentifier == "fst.split.close")
+        #expect(harness.listBackItemCount == 0)
+        #expect(harness.splitBackItemCount == 1)
+
+        #expect(harness.closeDetail())
+        for _ in 0..<30 where harness.hasTrailingPane {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        #expect(!harness.canonicalRootViewLoaded)
+        #expect(harness.leadingCount == 1)
+        #expect(harness.isAtRoot)
+        #expect(harness.showsDrawer)
+        #expect(harness.listBackIdentifier == "fst.shell.drawer.open")
+        #expect(harness.topRouteName == "Leaderboards")
+    }
+
+    @Test("Cross-tab Song Detail replaces Songs' root directly without loading Songs and Back returns to opener")
+    func crossTabSongDetailReplacesSongsRootAndReturnsToOrigin() async throws {
+        let harness = UKSectionStackLifecycleHarness(.phoneSongsCrossTab)
+        try harness.openCrossTabSongDetail()
+        let window = harness.mount(size: CGSize(width: 402, height: 874))
+        defer { harness.unmount(window) }
+
+        #expect(!harness.canonicalRootViewLoaded)
+        #expect(harness.leadingCount == 1)
+        #expect(harness.leadingPageDiffersFromRoot)
+        #expect(!harness.isAtRoot)
+        #expect(!harness.showsDrawer)
+        #expect(harness.listBackIdentifier == "fst.nav.return-back")
+        #expect(harness.topRouteName == "Fixture Pulse")
+
+        // Pushing a leaderboard on top and popping returns to Song Detail, never Songs.
+        try harness.pushSongLeaderboard()
+        #expect(harness.leadingCount == 2)
+        for _ in 0..<30 where harness.leadingTransitionIsActive {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        harness.pop()
+        for _ in 0..<30 where harness.leadingCount != 1 || harness.leadingTransitionIsActive {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        #expect(harness.leadingCount == 1)
+        #expect(!harness.canonicalRootViewLoaded)
+        #expect(harness.listBackIdentifier == "fst.nav.return-back")
+        #expect(harness.returnedToOriginName == nil)
+
+        // Popping from cross-tab Song Detail notifies the shell to return to Suggestions.
+        harness.pop()
+        #expect(harness.returnedToOriginName == "suggestions")
+        #expect(!harness.canonicalRootViewLoaded)
+
+        // Re-tapping the Songs tab restores the Songs catalogue root cleanly.
+        harness.popToRoot()
+        #expect(harness.leadingCount == 1)
+        #expect(harness.railOwnerIsRoot)
+        #expect(harness.showsDrawer)
+        #expect(harness.rootBackIdentifier == "fst.shell.drawer.open")
+        #expect(harness.topRouteName == nil)
+    }
+
     @Test("A fold refits the existing split without publishing a navigation or Back change")
     func foldRefitsButDoesNotNavigate() async throws {
         let harness = UKSectionStackLifecycleHarness(.unfoldedRoot)
@@ -2136,6 +2270,37 @@ struct UIKitLayoutReuseTests {
         #expect(row.debugIsStacked)
         #expect(row.debugWrappingNameLabel.numberOfLines == 0)
         #expect(row.debugWrappingNameLabel.lineBreakMode == .byWordWrapping)
+    }
+
+    @Test("Guide ranking rows omit songs and chevron space in both arrangements")
+    func guideRankingRowsOmitSongsColumn() {
+        let row = UKRankingRowView(frame: CGRect(x: 0, y: 0, width: 360, height: 56))
+        var model = rankingModel(columns: rankingColumns(rating: "9,999"))
+        model.showsSongsColumn = false
+        row.apply(model)
+        row.layoutIfNeeded()
+
+        #expect(!row.debugSongsSlotIsMounted)
+        #expect(!row.debugLineViews.contains(row.debugChevron))
+        #expect(row.accessibilityLabel?.contains("10 of 20 songs") == false)
+        #expect(row.accessibilityValue == nil)
+
+        let child = UIViewController()
+        child.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 294, height: 320))
+        window.rootViewController = child
+        child.view.addSubview(row)
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        child.updateTraitsIfNeeded()
+        row.frame = CGRect(x: 0, y: 0, width: 294, height: 180)
+        row.apply(model)
+        row.layoutIfNeeded()
+
+        #expect(row.debugIsStacked)
+        #expect(!row.debugSongsSlotIsMounted)
+        #expect(row.accessibilityLabel?.contains("10 of 20 songs") == false)
+        #expect(row.debugWrappingNameLabel.numberOfLines == 0)
     }
 
     @Test("The song header still owns overflowing marquees")

@@ -118,28 +118,6 @@ public struct ServiceInfoSnapshot: Sendable, Equatable {
     }
 }
 
-// MARK: - Endpoints
-
-/// Operational, unpinned reads used by Settings. Both are pure: `/api/service-info` runs one
-/// `SELECT` (`MetaDatabase.GetServiceRuntimeState`) plus in-process progress; `/api/version`
-/// reads assembly metadata. Neither is publication-bound, so neither answers a freeze 503.
-enum SettingsServiceEndpoint: ServiceEndpoint {
-    case serviceInfo
-    case version
-
-    /// Build the endpoint URL.
-    ///
-    /// - Parameter baseURL: Validated service origin.
-    /// - Returns: `/api/service-info` or `/api/version`.
-    func url(relativeTo baseURL: URL) throws -> URL {
-        let api = baseURL.appendingPathComponent("api")
-        switch self {
-        case .serviceInfo: return api.appendingPathComponent("service-info")
-        case .version: return api.appendingPathComponent("version")
-        }
-    }
-}
-
 /// `GET /api/version` body.
 private struct ServiceVersionBody: Decodable {
     let version: String
@@ -151,7 +129,7 @@ extension FestivalAPI {
     /// - Returns: Decoded state and any freeze header.
     /// - Throws: Transport, mapped status or `invalidResponse` for a malformed body.
     public func serviceInfo() async throws -> ServiceInfoSnapshot {
-        let response = try await fetchJSON(SettingsServiceEndpoint.serviceInfo, as: ServiceInfo.self)
+        let response = try await fetchJSON(OperationalEndpoint.serviceInfo, as: ServiceInfo.self)
         return ServiceInfoSnapshot(info: response.value, freezeReasonHeader: response.freezeReason)
     }
 
@@ -161,7 +139,7 @@ extension FestivalAPI {
     /// - Throws: Transport, mapped status or `invalidResponse` for an empty, oversized or
     ///   non-printable-ASCII value.
     public func serviceVersion() async throws -> String {
-        let response = try await fetchJSON(SettingsServiceEndpoint.version, as: ServiceVersionBody.self)
+        let response = try await fetchJSON(OperationalEndpoint.version, as: ServiceVersionBody.self)
         let value = response.value.version.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !value.isEmpty, value.count <= 64,
               value.unicodeScalars.allSatisfy({ (0x20..<0x7F).contains($0.value) })

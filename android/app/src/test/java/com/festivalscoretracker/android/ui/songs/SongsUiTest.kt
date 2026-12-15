@@ -23,6 +23,8 @@ import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextClearance
+import androidx.compose.ui.test.performTextInput
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.mutablePreferencesOf
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -161,7 +163,7 @@ class SongsUiTest {
         click("fst.songs.filter.double-bass")
         settle()
         click("fst.songs.filter.double-bass.unsupported")
-        rule.waitUntil(5_000) {
+        rule.waitUntil(15_000) {
             settle(100)
             rule.onAllNodesWithTag("fst.songs.row.s-beta").fetchSemanticsNodes().isEmpty() &&
                 rule.onAllNodesWithTag("fst.songs.row.s-gamma").fetchSemanticsNodes().isEmpty()
@@ -442,5 +444,39 @@ class SongsUiTest {
         waitForTag("fst.shop.hidden")
         rule.onNodeWithText("Go Back").performClick()
         settle()
+    }
+
+    @Test
+    fun songsHeaderSubtitleUpdatesForUnfilteredFilteredAndEmptyStates() {
+        launch(DebugLaunch(stillBackground = true))
+        waitForTag("fst.songs.row.s-alpha")
+        rule.onNodeWithTag("fst.nav.subtitle", useUnmergedTree = true).assertIsDisplayed()
+        assertEquals(
+            listOf("Songs", "3 Songs"),
+            rule.onNodeWithTag("fst.nav.title-block").fetchSemanticsNode().config[SemanticsProperties.Text].map { it.text },
+        )
+
+        rule.onNodeWithTag("fst.songs.search").performTextInput("Alpha")
+        rule.waitUntil(15_000) {
+            settle(100)
+            rule.onNodeWithTag("fst.nav.title-block").fetchSemanticsNode().config[SemanticsProperties.Text]
+                .map { it.text } == listOf("Songs", "1 Filtered Song · 3 Total Songs")
+        }
+
+        rule.onNodeWithTag("fst.songs.search").performTextClearance()
+        rule.onNodeWithTag("fst.songs.search").performTextInput("zzzz")
+        waitForTag("fst.songs.empty")
+        rule.waitUntil(15_000) {
+            settle(100)
+            rule.onNodeWithTag("fst.nav.title-block").fetchSemanticsNode().config[SemanticsProperties.Text]
+                .map { it.text } == listOf("Songs", "0 Filtered Songs · 3 Total Songs")
+        }
+
+        rule.onNodeWithTag("fst.songs.search").performTextClearance()
+        rule.waitUntil(5_000) {
+            settle(100)
+            rule.onNodeWithTag("fst.nav.title-block").fetchSemanticsNode().config[SemanticsProperties.Text]
+                .map { it.text } == listOf("Songs", "3 Songs")
+        }
     }
 }

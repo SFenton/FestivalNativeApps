@@ -879,9 +879,6 @@ final class UKShopViewController:
             let result = displayedOffers(loaded)
             offers = result.offers
             if result.paused { disclosureItems.append((ShopScreen.sortPausedMessage, "arrow.up.arrow.down", "fst.shop.sort-paused")) }
-            if loaded.payload.publicationId == nil {
-                disclosureItems.append(("Showing live shop without publication verification", "info.circle", nil))
-            }
             if let error = loaded.songDetailsError {
                 disclosureItems.append(("Song details unavailable: \(error)", "exclamationmark.triangle", "fst.shop.song-details-error"))
             }

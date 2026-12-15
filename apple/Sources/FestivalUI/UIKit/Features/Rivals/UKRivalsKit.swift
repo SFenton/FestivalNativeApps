@@ -336,23 +336,33 @@ final class UKProminentButton: UIButton {
 /// The red or green capsule every Rivals card draws its standing in (``RivalStatusPill``):
 /// the text always carries the meaning, red text uses the lighter readable red.
 final class UKRivalStatusPill: UIView {
-    private let label = UKRowLabel()
+    private(set) var label = UKRowLabel()
 
     /// Creates a pill.
     ///
     /// - Parameters:
     ///   - text: Visible label.
     ///   - tint: Status tint for the fill, stroke and (readable) text.
-    ///   - singleLine: Keep the label on one line (the song rows' pills outside accessibility sizes).
+    ///   - singleLine: Keep the label on one line with tail ellipsis at every text size.
     init(_ text: String, tint: UIColor, singleLine: Bool = false) {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         label.wrapsAtAccessibilitySizes = !singleLine
         label.tracksLayoutWidth = false
         label.text = text
-        label.font = UKFont.font(.caption2, weight: .semibold)
+        label.font = UKFont.font(
+            .caption2, weight: .semibold, monospacedDigit: true
+        )
         label.textColor = Self.readable(tint)
         label.translatesAutoresizingMaskIntoConstraints = false
+        if singleLine {
+            label.keepsVerticalSize = true
+            label.setContentHuggingPriority(.defaultLow, for: .horizontal)
+            label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            label.setContentHuggingPriority(.required, for: .vertical)
+            setContentHuggingPriority(.required, for: .vertical)
+            setContentCompressionResistancePriority(.required, for: .vertical)
+        }
         addSubview(label)
         backgroundColor = tint.withAlphaComponent(0.16)
         layer.borderColor = tint.withAlphaComponent(0.4).cgColor
@@ -377,6 +387,31 @@ final class UKRivalStatusPill: UIView {
         layer.cornerRadius = bounds.height / 2
     }
 
+    /// Unconstrained single-line width needed to show this pill's label without truncation.
+    ///
+    /// - Parameter traits: Current Dynamic Type traits.
+    /// - Returns: Pill width in points including horizontal padding.
+    func naturalSingleLineWidth(traits: UITraitCollection) -> CGFloat {
+        Self.naturalSingleLineWidth(for: label.text ?? "", traits: traits)
+    }
+
+    /// Unconstrained single-line width needed for a pill displaying `text` under `traits`.
+    ///
+    /// - Parameters:
+    ///   - text: Complete pill string.
+    ///   - traits: Current Dynamic Type traits.
+    /// - Returns: Pill width in points including horizontal padding and rounding headroom.
+    static func naturalSingleLineWidth(for text: String, traits: UITraitCollection) -> CGFloat {
+        var textWidth: CGFloat = 0
+        traits.performAsCurrent {
+            let font = UKFont.font(.caption2, weight: .semibold, monospacedDigit: true)
+            textWidth = ceil((text as NSString).size(withAttributes: [.font: font]).width)
+        }
+        // 8 pt leading + 8 pt trailing padding + 1 pt subpixel rounding margin so UILabel
+        // never truncates a string that fits at its natural width.
+        return textWidth + 17
+    }
+
     /// The readable text colour for a status tint: the lighter red for `statusRed`
     /// (``RivalStatusText/red``), else the tint.
     ///
@@ -387,26 +422,157 @@ final class UKRivalStatusPill: UIView {
     }
 }
 
-/// Lays its arranged subviews out in a row when they fit the width and one per line when
-/// they do not (`ViewThatFits(in: .horizontal)`), re-deciding whenever the width changes.
+/// Lays its arranged subviews out in one row when they fit the available width and stacked
+/// one per line otherwise, re-deciding whenever the width or Dynamic Type size changes.
 final class UKFittingStack: UIStackView {
+    /// How the stack sizes its arranged pills.
+    enum WidthMode {
+        /// Keep each view at its natural width.
+        case natural
+        /// Give every pill the same needed width (capped at available width when stacked).
+        case equal
+    }
+
     private static let horizontalSpacing: CGFloat = 6
+    private static let verticalSpacing: CGFloat = 4
+    private let widthMode: WidthMode
+    private let pillBenchmark: RivalPillWidthBenchmark?
+    private let contentViews: [UIView]
+    private let trailingSpacer = UIView()
+    private var pillWidthConstraints: [NSLayoutConstraint] = []
     private var settledWidth: CGFloat = 0
+
+    /// Creates a width-fitting stack.
+    ///
+    /// - Parameters:
+    ///   - views: Views to fit into one row or stack.
+    ///   - widthMode: Natural widths or equal fitted pill widths.
+    ///   - pillBenchmark: Optional cross-row/cross-card sample benchmark for `.equal` mode.
+    init(
+        arrangedSubviews views: [UIView],
+        widthMode: WidthMode = .natural,
+        pillBenchmark: RivalPillWidthBenchmark? = nil
+    ) {
+        self.widthMode = widthMode
+        self.pillBenchmark = pillBenchmark
+        self.contentViews = views
+        super.init(frame: .zero)
+        for view in views { addArrangedSubview(view) }
+        if widthMode == .equal {
+            trailingSpacer.isUserInteractionEnabled = false
+            trailingSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+            trailingSpacer.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            addArrangedSubview(trailingSpacer)
+            if let last = views.last {
+                setCustomSpacing(0, after: last)
+            }
+            pillWidthConstraints = views.map { view in
+                let constraint = view.widthAnchor.constraint(equalToConstant: 0)
+                constraint.priority = UILayoutPriority(999)
+                return constraint
+            }
+        }
+        registerForTraitChanges(
+            [UITraitPreferredContentSizeCategory.self]
+        ) { (stack: UKFittingStack, _) in
+            stack.settledWidth = 0
+            stack.setNeedsLayout()
+        }
+    }
+
+    @available(*, unavailable)
+    required init(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
     override func layoutSubviews() {
         let width = bounds.width
-        if width > 0, width != settledWidth {
+        if width > 0, abs(width - settledWidth) > 0.25 {
             settledWidth = width
-            let natural = arrangedSubviews.map { $0.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize).width }
-            let needed = natural.reduce(0, +) + Self.horizontalSpacing * CGFloat(max(0, natural.count - 1))
-            let wanted: NSLayoutConstraint.Axis = needed <= width ? .horizontal : .vertical
-            if wanted != axis {
-                axis = wanted
-                alignment = .leading
-                spacing = wanted == .horizontal ? Self.horizontalSpacing : 4
+            switch widthMode {
+            case .equal:
+                applyEqualLayout(for: width)
+            case .natural:
+                applyNaturalLayout(for: width)
             }
         }
         super.layoutSubviews()
+    }
+
+    private func applyEqualLayout(for width: CGFloat) {
+        guard !contentViews.isEmpty else { return }
+        let ownMax = contentViews.map { view -> CGFloat in
+            if let pill = view as? UKRivalStatusPill {
+                return pill.naturalSingleLineWidth(traits: traitCollection)
+            }
+            return ceil(view.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize).width)
+        }.max() ?? 0
+        let benchmarkMax: CGFloat
+        if let pillBenchmark {
+            benchmarkMax = max(
+                UKRivalStatusPill.naturalSingleLineWidth(for: pillBenchmark.playerSample, traits: traitCollection),
+                UKRivalStatusPill.naturalSingleLineWidth(for: pillBenchmark.rivalSample, traits: traitCollection)
+            )
+        } else {
+            benchmarkMax = 0
+        }
+        let needed = max(ownMax, benchmarkMax)
+        let gaps = Self.horizontalSpacing * CGFloat(max(0, contentViews.count - 1))
+        let fitsOneRow = (CGFloat(contentViews.count) * needed + gaps) <= width + 0.5
+        let wantedAxis: NSLayoutConstraint.Axis = fitsOneRow ? .horizontal : .vertical
+        let wantedPillWidth = fitsOneRow ? needed : min(needed, width)
+        let wantedAlignment: UIStackView.Alignment = fitsOneRow ? .center : .leading
+        let wantedSpacing = fitsOneRow ? Self.horizontalSpacing : Self.verticalSpacing
+        let axisChanged = axis != wantedAxis
+        let widthChanged = pillWidthConstraints.contains {
+            !$0.isActive || abs($0.constant - wantedPillWidth) > 0.25
+        }
+        if axisChanged || distribution != .fill || alignment != wantedAlignment
+            || self.spacing != wantedSpacing || trailingSpacer.isHidden != !fitsOneRow
+            || widthChanged
+        {
+            axis = wantedAxis
+            distribution = .fill
+            alignment = wantedAlignment
+            self.spacing = wantedSpacing
+            trailingSpacer.isHidden = !fitsOneRow
+            if let last = contentViews.last {
+                setCustomSpacing(0, after: last)
+            }
+            for constraint in pillWidthConstraints {
+                constraint.constant = wantedPillWidth
+                constraint.isActive = true
+            }
+            if axisChanged {
+                invalidateIntrinsicContentSize()
+                notifyAncestorsForAxisChange()
+            }
+        }
+    }
+
+    private func applyNaturalLayout(for width: CGFloat) {
+        let natural = contentViews.map {
+            $0.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize).width
+        }
+        let spacing = Self.horizontalSpacing * CGFloat(max(0, natural.count - 1))
+        let needed = natural.reduce(0, +) + spacing
+        let wanted: NSLayoutConstraint.Axis = needed <= width ? .horizontal : .vertical
+        let wantedAlignment: UIStackView.Alignment = wanted == .horizontal ? .leading : .fill
+        if wanted != axis || distribution != .fill || alignment != wantedAlignment {
+            axis = wanted
+            distribution = .fill
+            alignment = wantedAlignment
+            self.spacing = wanted == .horizontal ? Self.horizontalSpacing : Self.verticalSpacing
+            notifyAncestorsForAxisChange()
+        }
+    }
+
+    private func notifyAncestorsForAxisChange() {
+        // Ancestors that size from fitting heights (frame-laid group cards) measured
+        // the old axis; ask them to measure again.
+        var ancestor = superview
+        while let view = ancestor {
+            view.setNeedsLayout()
+            ancestor = view.superview
+        }
     }
 }
 
@@ -510,6 +676,14 @@ final class UKRivalRowView: UIControl {
 final class UKRivalSongRowView: UIControl {
     /// Album art edge, the native song rows' 44 pt.
     static let artSize: CGFloat = 44
+    /// The equal-width standing pills, exposed for hosted layout tests.
+    private(set) var playerPill: UKRivalStatusPill?
+    /// The rival's equal-width standing pill.
+    private(set) var rivalPill: UKRivalStatusPill?
+    /// The fitting container that chooses horizontal or stacked pill placement.
+    private(set) var pillsStack: UKFittingStack?
+    /// The fixed-width trailing rank-delta column.
+    private(set) var deltaColumn: UIView?
 
     /// Called when the row is pressed (only when the song is in the catalogue).
     var onSelect: (() -> Void)?
@@ -523,7 +697,14 @@ final class UKRivalSongRowView: UIControl {
     ///   - playerName: The player's display name.
     ///   - rivalName: The rival's display name.
     ///   - opensSong: Whether the row opens the song.
-    init(song: RivalSongComparison, albumArt: String?, session: FestivalSession, playerName: String, rivalName: String, opensSong: Bool) {
+    ///   - redactsSongText: Replace unavailable catalogue words with real-row-size placeholders.
+    ///   - pillBenchmark: Shared chip-width benchmark across sibling rows/cards, or nil for this row only.
+    init(
+        song: RivalSongComparison, albumArt: String?, session: FestivalSession,
+        playerName: String, rivalName: String, opensSong: Bool,
+        redactsSongText: Bool = false,
+        pillBenchmark: RivalPillWidthBenchmark? = nil
+    ) {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         let standing = RivalSongStanding(rankDelta: song.rankDelta)
@@ -537,31 +718,59 @@ final class UKRivalSongRowView: UIControl {
             leading.addArrangedSubview(UKInstrumentIconView(instrument, size: 22, hidesFromAccessibility: true))
         }
         leading.widthAnchor.constraint(equalToConstant: Self.artSize).isActive = true
-        let title = UKRowLabel(
-            song.title ?? song.songId, font: UKFont.font(.body, weight: .semibold)
-        )
+        let title: UIView
+        if redactsSongText {
+            title = UKRivalSongTextRedaction(width: 154, height: 12)
+        } else {
+            title = UKRowLabel(
+                song.title ?? song.songId, font: UKFont.font(.body, weight: .semibold)
+            )
+        }
         let column = UIStackView(arrangedSubviews: [title])
         column.axis = .vertical
         column.spacing = 4
         column.alignment = .fill
-        if let artist = song.artist {
+        if redactsSongText {
+            column.addArrangedSubview(UKRivalSongTextRedaction(width: 108, height: 10))
+        } else if let artist = song.artist {
             column.addArrangedSubview(UKRowLabel(artist, font: UKFont.font(.caption1)))
         }
-        let accessibilitySize = UKFont.isAccessibilitySize(traitCollection)
         let player = UKRivalStatusPill(
-            "#\(song.userRank) \(playerName)", tint: Self.tint(standing, player: true), singleLine: !accessibilitySize
+            "#\(song.userRank) \(playerName)",
+            tint: Self.tint(standing, player: true),
+            singleLine: true
         )
         let rival = UKRivalStatusPill(
-            "#\(song.rivalRank) \(rivalName)", tint: Self.tint(standing, player: false), singleLine: !accessibilitySize
+            "#\(song.rivalRank) \(rivalName)",
+            tint: Self.tint(standing, player: false),
+            singleLine: true
         )
-        let pills = UKFittingStack(arrangedSubviews: [player, rival])
-        pills.axis = accessibilitySize ? .vertical : .horizontal
-        pills.spacing = accessibilitySize ? 4 : 6
-        pills.alignment = .leading
+        let effectiveBenchmark = pillBenchmark ?? RivalPillWidthBenchmark(
+            playerName: playerName,
+            rivalName: rivalName,
+            maxUserRank: song.userRank,
+            maxRivalRank: song.rivalRank
+        )
+        let pills = UKFittingStack(
+            arrangedSubviews: [player, rival],
+            widthMode: .equal,
+            pillBenchmark: effectiveBenchmark
+        )
+        pills.axis = .horizontal
+        pills.distribution = .fill
+        pills.spacing = 6
+        pills.alignment = .center
         column.addArrangedSubview(pills)
-        let spacer = UIView()
-        spacer.widthAnchor.constraint(greaterThanOrEqualToConstant: 8).isActive = true
-        let row = UIStackView(arrangedSubviews: [leading, column, spacer, Self.deltaBadge(song.rankDelta)])
+        playerPill = player
+        rivalPill = rival
+        pillsStack = pills
+        column.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        column.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let delta = Self.deltaBadge(
+            song.rankDelta, traits: traitCollection
+        )
+        deltaColumn = delta
+        let row = UIStackView(arrangedSubviews: [leading, column, delta])
         row.axis = .horizontal
         row.spacing = 12
         row.alignment = .center
@@ -599,7 +808,9 @@ final class UKRivalSongRowView: UIControl {
         }
     }
 
-    private static func deltaBadge(_ delta: Int) -> UIView {
+    private static func deltaBadge(
+        _ delta: Int, traits: UITraitCollection
+    ) -> UIView {
         let color: UIColor = delta == 0 ? BrandUIColors.textPrimary : (delta > 0 ? BrandUIColors.statusGreen : BrandUIColors.statusRed)
         let readable = UKRivalStatusPill.readable(color)
         let symbol = UIImageView(image: UIImage(systemName: delta == 0 ? "equal" : (delta > 0 ? "arrow.up" : "arrow.down")))
@@ -607,15 +818,75 @@ final class UKRivalSongRowView: UIControl {
         symbol.tintColor = readable
         symbol.contentMode = .scaleAspectFit
         let magnitude = UKLabel("\(abs(delta))", style: .caption2, weight: .semibold, color: readable, lines: 1, alignment: .center)
+        let font = Self.deltaFont(traits: traits)
+        magnitude.font = font
         let stack = UIStackView(arrangedSubviews: [symbol, magnitude])
         stack.axis = .vertical
         stack.alignment = .center
         stack.isUserInteractionEnabled = false
-        stack.widthAnchor.constraint(greaterThanOrEqualToConstant: 28).isActive = true
+        let width = stack.widthAnchor.constraint(
+            equalToConstant: Self.deltaColumnWidth(traits: traits)
+        )
+        width.isActive = true
+        stack.registerForTraitChanges(
+            [UITraitPreferredContentSizeCategory.self]
+        ) { (stack: UIStackView, _) in
+            width.constant = Self.deltaColumnWidth(traits: stack.traitCollection)
+            magnitude.font = Self.deltaFont(traits: stack.traitCollection)
+        }
         stack.setContentHuggingPriority(.required, for: .horizontal)
         stack.setContentCompressionResistancePriority(.required, for: .horizontal)
         return stack
     }
+
+    /// Fixed benchmark width for the row's trailing delta column.
+    ///
+    /// - Parameter traits: Current Dynamic Type traits.
+    /// - Returns: Width of the longest supported rank-delta string.
+    static func deltaColumnWidth(traits: UITraitCollection) -> CGFloat {
+        var width: CGFloat = 0
+        traits.performAsCurrent {
+            width = ("▲ 9999" as NSString).size(withAttributes: [
+                .font: deltaFont(traits: traits),
+            ]).width
+        }
+        return ceil(width)
+    }
+
+    private static func deltaFont(traits: UITraitCollection) -> UIFont {
+        let base = UIFont.preferredFont(
+            forTextStyle: .caption1, compatibleWith: traits
+        )
+        return UIFont.monospacedDigitSystemFont(
+            ofSize: base.pointSize, weight: .bold
+        )
+    }
+}
+
+private final class UKRivalSongTextRedaction: UIView {
+    init(width: CGFloat, height: CGFloat) {
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        let bar = UIView()
+        bar.backgroundColor = BrandUIColors.surfaceMuted
+        bar.layer.cornerRadius = 4
+        bar.layer.cornerCurve = .continuous
+        bar.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(bar)
+        let preferredWidth = bar.widthAnchor.constraint(equalToConstant: width)
+        preferredWidth.priority = .defaultHigh
+        NSLayoutConstraint.activate([
+            bar.leadingAnchor.constraint(equalTo: leadingAnchor),
+            bar.topAnchor.constraint(equalTo: topAnchor),
+            bar.bottomAnchor.constraint(equalTo: bottomAnchor),
+            preferredWidth,
+            bar.widthAnchor.constraint(lessThanOrEqualToConstant: width),
+            heightAnchor.constraint(equalToConstant: max(1, height)),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 }
 
 // MARK: - Instrument section header
@@ -624,41 +895,95 @@ final class UKRivalSongRowView: UIControl {
 /// small size): a 36 pt icon beside a bold subheadline, or for a combo its icons in a row
 /// above the label.
 final class UKInstrumentSectionHeaderView: UIView {
+    /// Production density for the page/card chrome above a leaderboard.
+    enum Variant {
+        /// Compete and Rivals' compact card header.
+        case compact
+        /// Leaderboards' full card header, also used by its first-run lesson.
+        case leaderboard
+    }
+
+    /// Space from a leaderboard header to its grouped card.
+    static let spacingToCard: CGFloat = 6
+
     /// Creates a header.
     ///
     /// - Parameters:
     ///   - scope: The board: one instrument or a combo.
     ///   - title: Label override, defaulting to the scope's name.
-    init(scope: RankingScope, title: String? = nil) {
+    init(scope: RankingScope, title: String? = nil, variant: Variant = .compact) {
         super.init(frame: .zero)
+        configure(title: title ?? scope.label, instrument: {
+            if case let .instrument(instrument) = scope { return instrument }
+            return nil
+        }(), combo: {
+            if case let .combo(combo) = scope { return combo }
+            return nil
+        }(), variant: variant)
+    }
+
+    /// Creates a leaderboard card header without requiring a Compete ranking scope.
+    ///
+    /// - Parameters:
+    ///   - title: Visible card title.
+    ///   - instrument: Optional icon before the title.
+    ///   - variant: Header density.
+    init(title: String, instrument: Instrument?, variant: Variant = .leaderboard) {
+        super.init(frame: .zero)
+        configure(title: title, instrument: instrument, combo: nil, variant: variant)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    private func configure(
+        title: String, instrument: Instrument?, combo: RankingCombo?, variant: Variant
+    ) {
         translatesAutoresizingMaskIntoConstraints = false
-        let label = UKLabel(title ?? scope.label, style: .subheadline, weight: .bold).asHeader()
+        let leaderboard = variant == .leaderboard
+        let label = UKLabel(
+            title, style: leaderboard ? .title3 : .subheadline, weight: .bold
+        ).asHeader()
         let content: UIView
-        switch scope {
-        case let .instrument(instrument):
-            let row = UIStackView(arrangedSubviews: [UKInstrumentIconView(instrument, size: 36, hidesFromAccessibility: true), label])
+        if let instrument {
+            let row = UIStackView(arrangedSubviews: [
+                UKInstrumentIconView(
+                    instrument,
+                    size: leaderboard ? UKFont.scaled(36, relativeTo: .title3) : 36,
+                    hidesFromAccessibility: true
+                ),
+                label,
+            ] + (leaderboard ? [UIView()] : []))
             row.axis = .horizontal
-            row.spacing = 8
+            row.spacing = leaderboard ? 10 : 8
             row.alignment = .center
             content = row
-        case let .combo(combo):
+        } else if let combo {
             let column = UIStackView(arrangedSubviews: [UKInstrumentIconRow(instruments: combo.instruments, side: 36), label])
             column.axis = .vertical
             column.spacing = 2
             column.alignment = .leading
             content = column
+        } else {
+            let row = UIStackView(arrangedSubviews: [label, UIView()])
+            row.axis = .horizontal
+            row.alignment = .center
+            content = row
         }
         content.translatesAutoresizingMaskIntoConstraints = false
         addSubview(content)
+        let inset: CGFloat = leaderboard ? 0 : 4
+        let bottomInset: CGFloat = leaderboard ? 2 : 0
         NSLayoutConstraint.activate([
-            content.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
-            content.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -4),
-            content.topAnchor.constraint(equalTo: topAnchor), content.bottomAnchor.constraint(equalTo: bottomAnchor),
+            content.leadingAnchor.constraint(equalTo: leadingAnchor, constant: inset),
+            leaderboard
+                ? content.trailingAnchor.constraint(equalTo: trailingAnchor)
+                : content.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -inset),
+            content.topAnchor.constraint(equalTo: topAnchor),
+            content.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -bottomInset),
+            heightAnchor.constraint(greaterThanOrEqualToConstant: leaderboard ? 36 : 0),
         ])
     }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 }
 
 // MARK: - Layout helpers

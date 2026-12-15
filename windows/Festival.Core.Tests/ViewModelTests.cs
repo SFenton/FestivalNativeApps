@@ -200,9 +200,11 @@ public class SongsViewModelTests
         await vm.AppearCommand.ExecuteAsync(null);
         Assert.Equal(LoadState.Loaded, vm.State);
         Assert.True(vm.ShowList);
+        Assert.True(vm.ShowCount);
         Assert.False(vm.IsLoading || vm.ShowEmpty || vm.ShowError);
         Assert.Equal(3, vm.ResultCount);
-        Assert.Equal("3 songs", vm.CountText);
+        Assert.Equal(3, vm.TotalCount);
+        Assert.Equal("3 Songs", vm.CountText);
         Assert.Equal(["A", "B", "E"], vm.Sections.Select(s => s.Label));
         Assert.False(vm.IsSortChanged);
         Assert.False(vm.IsFilterActive);
@@ -242,10 +244,13 @@ public class SongsViewModelTests
         Assert.Equal(3, vm.ResultCount);
         time.Advance(SongsViewModel.SearchDebounce);
         await Async.Until(() => vm.ResultCount == 1);
+        Assert.Equal("1 Filtered Song · 3 Total Songs", vm.CountText);
+        Assert.True(vm.ShowCount);
         vm.SearchText = "zzzz";
         vm.SubmitSearchCommand.Execute(null);
         Assert.True(vm.ShowEmpty);
-        Assert.Equal("0 songs", vm.CountText);
+        Assert.True(vm.ShowCount);
+        Assert.Equal("0 Filtered Songs · 3 Total Songs", vm.CountText);
         Assert.Equal("No songs match your search.", vm.EmptyMessage);
         time.Advance(SongsViewModel.SearchDebounce);
         await Async.Settle();
@@ -311,6 +316,8 @@ public class SongsViewModelTests
         duration.ClearAllCommand.Execute(null);
         Assert.True(duration.Rows.All(r => !r.IsOn));
         Assert.True(vm.ShowEmpty);
+        Assert.Equal("Filtering Songs…", vm.HeaderStatusText);
+        Assert.Equal(SongsHeaderSubtitleTransition.Phase.SubtitleOut, vm.HeaderSubtitlePhase);
         duration.SelectAllCommand.Execute(null);
         Assert.True(duration.Rows.All(r => r.IsOn));
         Assert.Equal(["s1", "s2", "s3"], vm.Sections.SelectMany(s => s.Rows).Select(r => r.Song.SongId));
@@ -336,9 +343,25 @@ public class SongsViewModelTests
         var session = new FakeService().Session(settings: new AppSettings { SongFilter = new SongFilter(Instrument.Karaoke) });
         var vm = new SongsViewModel(session);
         await vm.AppearCommand.ExecuteAsync(null);
-        Assert.Equal("3 songs", vm.CountText);
+        Assert.Equal("3 Songs", vm.CountText);
         vm.FilterDraft.Begin();
         Assert.Equal(Instrument.Karaoke, vm.FilterDraft.SelectedInstrument);
+    }
+
+    [Fact]
+    public void SongHeaderSubtitle_FormatsUnfilteredFilteredAndClampedCounts()
+    {
+        var us = System.Globalization.CultureInfo.GetCultureInfo("en-US");
+        Assert.Equal("0 Songs", SongHeaderSubtitle.Format(0, 0, us));
+        Assert.Equal("1 Song", SongHeaderSubtitle.Format(1, 1, us));
+        Assert.Equal("728 Songs", SongHeaderSubtitle.Format(728, 728, us));
+        Assert.Equal("1,234 Songs", SongHeaderSubtitle.Format(1234, 1234, us));
+        Assert.Equal("42 Filtered Songs · 728 Total Songs", SongHeaderSubtitle.Format(42, 728, us));
+        Assert.Equal("1 Filtered Song · 728 Total Songs", SongHeaderSubtitle.Format(1, 728, us));
+        Assert.Equal("0 Filtered Songs · 728 Total Songs", SongHeaderSubtitle.Format(0, 728, us));
+        Assert.Equal("0 Filtered Songs · 1 Total Song", SongHeaderSubtitle.Format(0, 1, us));
+        Assert.Equal("1,005 Filtered Songs · 1,234 Total Songs", SongHeaderSubtitle.Format(1005, 1234, us));
+        Assert.Equal("0 Filtered Songs · 10 Total Songs", SongHeaderSubtitle.Format(-3, 10, us));
     }
 }
 

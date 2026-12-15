@@ -164,7 +164,7 @@ final class UKSongScoreHistoryView: UIView {
         section.setRows([graphRow] + listViews)
         if rows.count > SongScoreHistoryModel.listLimit {
             let action = UKPurpleActionButton(
-                title: "View All Scores", card: "\(instrument.label) Score History",
+                title: ViewAllCta.viewAllScores, card: "\(instrument.label) Score History",
                 identifier: "fst.song-detail.history.view-all", detail: .playerHistory(song, displayed), context: context
             )
             actionView = action

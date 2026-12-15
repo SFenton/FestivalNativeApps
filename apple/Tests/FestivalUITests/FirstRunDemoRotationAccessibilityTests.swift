@@ -18,7 +18,7 @@ import FestivalDesign
 ///   after a swap (HIG VoiceOver: "Exclude purely decorative images that convey no useful or
 ///   actionable information");
 /// - in the carousel, a swap leaves the slide's name, role and frame, the reading order and
-///   the Next and Skip targets unchanged at Large and AX5, so nothing moves under the
+///   the Next target unchanged at Large and AX5, so nothing moves under the
 ///   VoiceOver cursor;
 /// - system or in-app Reduce Motion holds every rotating demo on its first state past its swap
 ///   interval (HIG Accessibility: "When Reduce Motion is on, reduce automatic and repetitive
@@ -74,6 +74,32 @@ struct FirstRunDemoRotationAccessibilityTests {
         return try JSONSerialization.data(withJSONObject: ["count": songs.count, "currentSeason": 9, "songs": songs])
     }
 
+    /// Tiny valid 1×1 PNG served for `/__fixture__/art/*` so `ArtworkTile` draws from the
+    /// pre-warmed cache immediately instead of racing an async 404 transition under `--parallel`.
+    private nonisolated static let fixtureArtworkPNG = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=")!
+
+    /// Wraps ``HostedShopTransport`` to answer `/__fixture__/art/*` with ``fixtureArtworkPNG``.
+    private struct RotationArtworkTransport: HTTPTransport {
+        let base: HostedShopTransport
+
+        func send(_ request: URLRequest) async throws -> HTTPResult {
+            if request.url?.path.hasPrefix("/__fixture__/art/") == true {
+                return HTTPResult(
+                    status: 200,
+                    data: FirstRunDemoRotationAccessibilityTests.fixtureArtworkPNG,
+                    headers: ["Content-Type": "image/png"]
+                )
+            }
+            return try await base.send(request)
+        }
+    }
+
+    /// True while any `NSProgressIndicator` (an `ArtworkTile` loading spinner) is mounted.
+    private static func hasProgressIndicator(in view: NSView) -> Bool {
+        if view is NSProgressIndicator { return true }
+        return view.subviews.contains { hasProgressIndicator(in: $0) }
+    }
+
     /// A session whose catalogue is the synthetic rotation catalogue, already loaded, so demos
     /// read it from the session's cache the moment they mount.
     ///
@@ -81,11 +107,24 @@ struct FirstRunDemoRotationAccessibilityTests {
     /// - Throws: Missing fixture or a failed fixture read.
     static func rotationSession() async throws -> FestivalSession {
         let bytes = try shopFixtureBytes()
-        let transport = HostedShopTransport(scenario: .populated, offers: bytes.offers, catalogue: try rotationCatalogue())
-        let client = try FestivalAPI(transport: transport)
-        let session = FestivalSession(factory: { client })
+        let transport = RotationArtworkTransport(
+            base: HostedShopTransport(scenario: .populated, offers: bytes.offers, catalogue: try rotationCatalogue())
+        )
+        let client = try FestivalAPI(
+            baseURL: URL(string: "http://127.0.0.1")!,
+            transport: transport
+        )
+        let session = FestivalSession(
+            factory: { client },
+            artwork: ArtworkCache(transport: transport)
+        )
         let payload = try await session.catalog()
         #expect(payload.catalog.songs.count == rotationSongCount)
+        for song in payload.catalog.songs {
+            if let raw = song.albumArt, !raw.isEmpty {
+                _ = try await session.preparedArtwork(raw: raw, maxPixels: ArtworkTile.decodedEdge(for: 44))
+            }
+        }
         return session
     }
 
@@ -258,7 +297,9 @@ struct FirstRunDemoRotationAccessibilityTests {
         defer { storage.removePersistentDomain(forName: name) }
         let (host, window) = try Self.hostDemo(rotating, session: session, storage: storage, systemReduceMotion: setting.system)
         defer { window.orderOut(nil) }
-        let before = try await nativeHostedSettle(host, animationGrace: .milliseconds(600))
+        let before = try await nativeHostedSettle(host, animationGrace: .milliseconds(600)) {
+            !Self.hasProgressIndicator(in: host)
+        }
         try await Task.sleep(for: Self.pastOneSwap(rotating.interval))
         let after = try nativeHostedImage(host)
         #expect(
@@ -276,7 +317,7 @@ struct FirstRunDemoRotationAccessibilityTests {
         let order: [String]
         /// The slide element's name and role.
         let slide: String
-        /// Frames of the slide and the guide's own controls (page dots, Next, Skip), whole points.
+        /// Frames of the slide and the guide's own controls (page dots and Next), whole points.
         let frames: [String: CGRect]
 
         var description: String { "\(order) | \(slide) | \(frames)" }
@@ -302,8 +343,8 @@ struct FirstRunDemoRotationAccessibilityTests {
     /// The carousel on a rotating song demo (Statistics Top Songs, two rows per swap), with
     /// motion allowed, at Large and AX5: across at least one swap the slide stays one static
     /// text element named by its title and description only, the reading order (slide, page
-    /// dots, Next, Skip) and every frame stay put, no demo text reaches VoiceOver, and Next and
-    /// Skip keep full-size on-screen targets (``FirstRunDemoSongsAccessibilityTests/assertTargets(in:)``).
+    /// dots and Next) and every frame stay put, no demo text reaches VoiceOver, and Next keeps a
+    /// full-size on-screen target (``FirstRunDemoSongsAccessibilityTests/assertTargets(in:)``).
     @Test(arguments: [DynamicTypeSize.large, .accessibility5])
     func carouselSlideReadsTheSameAcrossASwap(_ typeSize: DynamicTypeSize) async throws {
         let session = try await Self.rotationSession()
@@ -330,7 +371,7 @@ struct FirstRunDemoRotationAccessibilityTests {
         )
         let window = nativeHostedWindow(host, size: size)
         defer { window.orderOut(nil) }
-        try await nativeHostedSettle(host, untilText: [slides[0].title, "Page", "Next", "Skip"])
+        try await nativeHostedSettle(host, untilText: [slides[0].title, "Page", "Next"])
         let entrance = FirstRunMotion.textDelays(slideId: slides[0].id).description + FirstRunDemoTiming.fadeSeconds + 0.3
         try await Task.sleep(for: .seconds(entrance))
         let first = try await nativeHostedSettle(host, animationGrace: .milliseconds(600))
@@ -339,13 +380,13 @@ struct FirstRunDemoRotationAccessibilityTests {
             baseline.slide == "AXStaticText '\(slides[0].title). \(FirstRunCopy.mac(slides[0].description))'",
             "\(baseline)"
         )
-        let ordered = ["fst.first-run.dots", "fst.first-run.next", "fst.first-run.skip"].compactMap {
+        let ordered = ["fst.first-run.dots", "fst.first-run.next"].compactMap {
             baseline.order.firstIndex(of: "#\($0)")
         }
         let slideIndex = baseline.order.firstIndex { $0.hasPrefix("\(slides[0].title). ") }
-        #expect(ordered.count == 3 && ordered == ordered.sorted(), "dots, Next, Skip in order: \(baseline.order)")
+        #expect(ordered.count == 2 && ordered == ordered.sorted(), "dots and Next in order: \(baseline.order)")
         #expect(slideIndex.map { $0 < (ordered.first ?? 0) } == true, "the slide reads first: \(baseline.order)")
-        let framed = ["slide", "fst.first-run.dots", "fst.first-run.next", "fst.first-run.skip"]
+        let framed = ["slide", "fst.first-run.dots", "fst.first-run.next"]
         #expect(framed.allSatisfy { baseline.frames[$0].map { !$0.isEmpty } == true }, "\(baseline.frames)")
 
         let clock = ContinuousClock()

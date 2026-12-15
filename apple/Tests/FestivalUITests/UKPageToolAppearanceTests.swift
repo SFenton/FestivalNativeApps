@@ -22,12 +22,15 @@ struct UKPageToolAppearanceTests {
         #expect(horizontal.surface == .floating)
     }
 
-    @Test("Unified row metrics preserve Duo and use clear row glass on standard devices")
+    @Test("Unified row metrics preserve Duo vertical bar and use clear top-row glass on standard and Duo portrait tab bars")
     func edgeAwareRowStyle() {
         let cases: [(DeviceLayout.SectionChrome, PageToolsRowEdge, DeviceLayout.Pose, CGFloat, CGFloat, Bool, UKPageToolSurface)] = [
             (.tabBar, .top, .standard, 44, 8, false, .bottomRow),
+            (.tabBar, .top, .unfolded, 44, 8, false, .bottomRow),
+            (.tabBar, .top, .partiallyFolded, 44, 8, false, .bottomRow),
             (.tabBar, .bottom, .standard, 44, 8, false, .bottomRow),
             (.verticalBar(.trailing), .bottom, .folded, 48, 8, true, .bottomRow),
+            (.verticalBar(.trailing), .bottom, .unfolded, 48, 8, true, .bottomRow),
             (.tabBar, .bottom, .unfolded, 44, 10, false, .floating),
         ]
         for (chrome, edge, pose, height, spacing, sharesSearch, surface) in cases {

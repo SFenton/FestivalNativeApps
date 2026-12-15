@@ -10,6 +10,9 @@ public enum FestivalLaunchResets {
     /// Clears the settings each requested reset names. Debug builds only.
     public static func applyIfRequested() {
         #if DEBUG
+        if ProcessInfo.processInfo.environment["FST_UI_TEST_RESET_FIRST_RUN"] == "1" {
+            FirstRunSeenStore().resetAll()
+        }
         if ProcessInfo.processInfo.environment["FST_UI_TEST_RESET_PAGE_PREFERENCES"] == "1" {
             PagePreferenceStore().resetAll()
         }
@@ -66,7 +69,10 @@ public enum FestivalLaunchResets {
         PagePreferenceStore().primeAtLaunch(visibleInstruments: visibleInstruments())
     }
 
-    private static func visibleInstruments() -> Set<Instrument> {
+    /// The Settings-visible instrument set shared by launch priming and First Run demos.
+    ///
+    /// - Returns: Instruments whose `fst.settings.show*` toggle is enabled.
+    public static func visibleInstruments() -> Set<Instrument> {
         let toggles: [(Instrument, String)] = [
             (.lead, "fst.settings.showLead"), (.bass, "fst.settings.showBass"),
             (.drums, "fst.settings.showDrums"), (.vocals, "fst.settings.showVocals"),

@@ -735,5 +735,27 @@ enum UKSelfSizing {
         ).height
         return ceil(height * scale) / scale
     }
+
+    /// Temporarily exposes a stack's arranged subviews at their unconstrained heights.
+    ///
+    /// - Parameters:
+    ///   - stack: Stack whose hidden arranged subviews need measurement.
+    ///   - measure: Measurements to perform after `UIStackView` clears its hiding constraints.
+    /// - Returns: The measurement result, after the original visibility is restored.
+    @MainActor
+    static func withUnhiddenArrangedSubviews<Result>(
+        in stack: UIStackView, _ measure: () -> Result
+    ) -> Result {
+        let hidden = stack.arrangedSubviews.map(\.isHidden)
+        for view in stack.arrangedSubviews { view.isHidden = false }
+        stack.updateConstraintsIfNeeded()
+        defer {
+            for (view, wasHidden) in zip(stack.arrangedSubviews, hidden) {
+                view.isHidden = wasHidden
+            }
+            stack.updateConstraintsIfNeeded()
+        }
+        return measure()
+    }
 }
 #endif

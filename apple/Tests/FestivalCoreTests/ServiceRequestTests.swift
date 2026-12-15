@@ -155,7 +155,10 @@ private func repoFixture(_ name: String) throws -> Data {
 
 @Test func fetchJSONMapsUndecodableBodiesToTheCallersError() async throws {
     let path = "/api/player/\(accountA)/rivals/all"
-    let transport = RoutedTransport([path: [ok("not json"), ok("not json")]])
+    let transport = RoutedTransport([
+        "/api/publication": [.success(HTTPResult(status: 200, data: publication7))],
+        path: [ok("not json"), ok("not json")],
+    ])
     let client = try FestivalAPI(transport: transport)
     await #expect(throws: FestivalAPIError.invalidResponse) {
         _ = try await client.fetchJSON(RivalsEndpoint.all(accountId: accountA), as: RivalsAllResponse.self)
@@ -206,6 +209,7 @@ private func repoFixture(_ name: String) throws -> Data {
     let listPath = "/api/player/\(accountA)/rivals/Solo_Guitar"
     let lbPath = "/api/player/\(accountA)/leaderboard-rivals/Solo_Guitar"
     let transport = RoutedTransport([
+        "/api/publication": [.success(HTTPResult(status: 200, data: publication7))],
         listPath: [ok(#"{"combo":"01","above":[],"below":[]}"#), status(404), status(503, headers: frozen)],
         lbPath: [status(404)],
     ])
@@ -220,7 +224,7 @@ private func repoFixture(_ name: String) throws -> Data {
         _ = try await client.leaderboardRivals(accountId: accountA, instrument: .lead)
     }
     let sent = await transport.requests
-    #expect(sent.count == 4)
+    #expect(sent.count == 5)
     #expect(sent.allSatisfy { $0.value(forHTTPHeaderField: "Cache-Control") == "no-cache" })
 }
 
@@ -228,6 +232,7 @@ private func repoFixture(_ name: String) throws -> Data {
 
 @Test func rivalsAllDecodesThePrecomputedShape() async throws {
     let transport = RoutedTransport([
+        "/api/publication": [.success(HTTPResult(status: 200, data: publication7))],
         "/api/player/\(accountA)/rivals/all": [.success(HTTPResult(status: 200, data: try repoFixture("rivals-all-demo")))],
     ])
     let client = try FestivalAPI(transport: transport)
@@ -257,7 +262,10 @@ private func repoFixture(_ name: String) throws -> Data {
     "displayName":"Demo","rivalScore":1.5,"sharedSongCount":3,"aheadCount":1,"behindCount":2,
     "avgSignedDelta":-0.5}],"below":[]}]}
     """
-    let transport = RoutedTransport(["/api/player/\(accountA)/rivals/all": [ok(fallback), status(404)]])
+    let transport = RoutedTransport([
+        "/api/publication": [.success(HTTPResult(status: 200, data: publication7))],
+        "/api/player/\(accountA)/rivals/all": [ok(fallback), status(404)],
+    ])
     let client = try FestivalAPI(transport: transport)
     let response = try await client.rivalsAll(accountId: accountA)
     #expect(response.songs.isEmpty)
@@ -378,6 +386,7 @@ private func repoFixture(_ name: String) throws -> Data {
 @Test func everyRivalsWrapperNormalizesNotFoundThroughTheSharedHelper() async throws {
     let base = "/api/player/\(accountA)"
     let transport = RoutedTransport([
+        "/api/publication": [.success(HTTPResult(status: 200, data: publication7))],
         "\(base)/rivals/0f": [status(404)],
         "\(base)/rivals/Solo_Guitar/\(rivalB)": [status(404)],
         "\(base)/rivals/pro_drums/\(rivalB)": [status(404)],

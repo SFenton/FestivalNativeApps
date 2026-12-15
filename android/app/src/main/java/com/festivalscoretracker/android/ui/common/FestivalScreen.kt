@@ -190,6 +190,7 @@ fun FestivalScreen(
     titleIcon: (@Composable (size: Dp) -> Unit)? = null,
     subtitle: String? = null,
     subtitleIcon: (@Composable (size: Dp) -> Unit)? = null,
+    subtitleContent: (@Composable () -> Unit)? = null,
     fadeInWindow: FadeInWindow? = null,
     content: @Composable (PaddingValues) -> Unit,
 ) {
@@ -267,14 +268,18 @@ fun FestivalScreen(
             // `song-header` R4 (issue #580): with a subtitle the pinned title stacks over it as in
             // Material 3's small top app bar with subtitle (Title Large over Label Medium; that
             // overload is not public in Material3 1.4), read by TalkBack as one stop.
-            val titleSlot: @Composable () -> Unit = if (subtitle == null) titleRow else {
+            val hasSubtitle = subtitle != null || subtitleContent != null
+            val titleSlot: @Composable () -> Unit = if (!hasSubtitle) titleRow else {
                 {
                     // Merged only while it has text: an empty merged node is an unlabelled TalkBack stop.
                     val block = if (title.isNotEmpty()) Modifier.semantics(mergeDescendants = true) {} else Modifier
                     Column(block.testTag("fst.nav.title-block")) {
                         titleRow()
                         if (title.isNotEmpty()) {
-                            ProvideTextStyle(MaterialTheme.typography.labelMedium) { PinnedTitleSubtitle(subtitle, subtitleIcon) }
+                            ProvideTextStyle(MaterialTheme.typography.labelMedium) {
+                                if (subtitleContent != null) subtitleContent()
+                                else PinnedTitleSubtitle(subtitle.orEmpty(), subtitleIcon)
+                            }
                         }
                     }
                 }
@@ -326,7 +331,7 @@ fun FestivalScreen(
             )
             // Grown only when large text needs room for both lines; one height on the page either way.
             val typography = MaterialTheme.typography
-            val barHeight = if (subtitle == null) TopAppBarDefaults.TopAppBarExpandedHeight else with(LocalDensity.current) {
+            val barHeight = if (subtitle == null && subtitleContent == null) TopAppBarDefaults.TopAppBarExpandedHeight else with(LocalDensity.current) {
                 PinnedTitleBar.height(typography.titleLarge.lineHeight.toDp(), typography.labelMedium.lineHeight.toDp())
             }
             TopAppBar(

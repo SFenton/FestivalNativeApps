@@ -5,25 +5,56 @@
 
 ## UIKit live previews
 
-- The Song List slide reuses the native Songs card and row, with the shared bounded
-  catalogue selection and row-swap timing. Without usable catalogue songs it shows
-  redacted rows, never invented titles. It does not expose preview rows as actions;
-  the slide's narration is one static-text element.
+- Every song-using guide reads the session-published `firstRunSongPool`, populated only
+  when an app-owned catalogue request succeeds. A guide never calls `session.catalog()`
+  or `session.shop()`: while the pool is absent it shows wordless redacted rows at the
+  real measured height, then binds in place without a second entrance. The picker applies
+  the shared Epic-first policy once; the Icons lesson is Epic-only with no fallback.
+  HIG [Onboarding](https://developer.apple.com/design/human-interface-guidelines/onboarding)
+  recommends teaching through the real interface, while [Loading](https://developer.apple.com/design/human-interface-guidelines/loading)
+  permits placeholder graphics during unavailable content.
+- The Song List, Instrument Icons and Metadata lessons use the canonical `UKSongRowView`
+  guide examples, `UKCardView` and measured whole-row fit. They never scale, clamp type,
+  crop a resting row or add a guide-only row style. Instrument Icons follows the visible
+  Settings chart set; Metadata uses the structured row and the intensity meter (or
+  "Intensity N of 7" when that meter cannot fit at AX text).
+  [HIG Typography](https://developer.apple.com/design/human-interface-guidelines/typography)
+  says to keep legibility and let content adapt as text grows.
 - Only an active, visible slide can rotate, and decorative artwork stops under Low Data
   Mode or opaque presentation. Reduce Motion freezes rotation. HIG
   [Onboarding](https://developer.apple.com/design/human-interface-guidelines/onboarding)
   recommends onboarding that is optional and focused on the app's actual experience.
-- The three Songs Shop slides explain sample statuses on catalogue rows, without looking
-  up Shop membership or exposing purchase actions. They use the shared
-  [Shop offer status](../../patterns/shop-offer-status.md) components; inactive previews
-  and Reduce Motion keep the outline still ([HIG Motion](https://developer.apple.com/design/human-interface-guidelines/motion)).
-- The Item Shop guide shows a three-column artwork overview and native catalogue rows
-  for the three highlight lessons. A loaded Shop feed from the catalogue's observed
-  publication can put Shop songs first; the guide does not fetch offers. The green,
-  gold, and red phases are examples, not a report of the displayed songs' offer states.
-  Use the shared 60 ms tile and 80 ms row entrance intervals. The narration is the only
-  slide element exposed to VoiceOver; demos never open the store
-  ([HIG Onboarding](https://developer.apple.com/design/human-interface-guidelines/onboarding)).
+- The three Songs Shop slides share one truthful Shop row family on `UKSongRowView`:
+  live rows use the production `GuideExample` bag and, for Leaving Tomorrow, the red
+  clock. A named row and a green/gold/red tone exist only after a publication-matched,
+  non-empty Shop snapshot is loaded. Without that proof the guide keeps wordless,
+  redacted slots (or its load gate), never a fabricated Shop claim. Once valid Shop data
+  exists, an empty New or Leaving cohort follows the web fallback from the other loaded
+  rows and marks the result simulated in `"Some demo data may be simulated."`
+  (`dataState == .live && isSimulated`). Highlighting-off uses plain redacted rows (the
+  Highlights replay instead shows the preference-status card). One live bind owns the
+  pulse epoch across reflow and resume. `UKRowPulseBorderView.configure(color:)` keeps
+  the canonical outset geometry and a two-second CSS ease-in-out cycle; production
+  rows retain their shared-clock style. Low Data suppresses artwork only, while
+  inactive/opaque presentation holds the stroke at peak and Reduce Motion settles it
+  still ([HIG Motion](https://developer.apple.com/design/human-interface-guidelines/motion);
+  [shop-offer-status](../../patterns/shop-offer-status.md)).
+- The Item Shop overview uses the modal's measured stage to solve a 2–5-column grid of
+  whole `UKArtworkTileView` squares with the canonical 12 pt corners, 4 pt gap and
+  loading arc. A publication-matched loaded Shop pool is shown without padding;
+  otherwise the bounded catalogue pool is shuffled. Pose changes reuse and resize the
+  mounted tiles, keeping the painted image while the exact-size cache entry re-decodes.
+  The guide never fetches the catalogue or Shop feed.
+- The three Item Shop row lessons share `UKFirstRunSongsPreview` with Songs 7–9:
+  measured `UKSongRowView` cards, 4 pt gaps, truthful publication-matched New/Leaving/
+  membership tones and the same one-epoch outset `UKRowPulseBorderView` style. Highlight
+  uses 125 ms steps; New and Leaving use 80 ms. Preference-off replay is redacted and
+  untoned, while missing matching data is redacted with static lesson rings. No named row
+  claims a status the session cannot prove.
+  HIG [Motion](https://developer.apple.com/design/human-interface-guidelines/motion)
+  favours optional motion, while
+  [VoiceOver](https://developer.apple.com/design/human-interface-guidelines/voiceover)
+  supports hiding the inert demonstration while the narration carries the lesson.
 - The Songs Instrument Icons and Song Metadata slides render the shared sample chips and
   score fields on catalogue rows. Their examples do not read the user's scores or apply
   the saved visual order. They rotate on the same clock as Song List. Both renderers
@@ -36,100 +67,193 @@
 - The Score History overview uses the [shared Score History row](../../patterns/leaderboard-row.md)
   with the same illustrative scores as SwiftUI. Rows cascade before the text and are
   visible immediately under Reduce Motion ([HIG Motion](https://developer.apple.com/design/human-interface-guidelines/motion)).
-- Song Info's two chart lessons draw the same three sample accuracy bars, with
-  score annotations or a selection outline and detail strip. They share the
-  [UIKit chart date axis](../../patterns/chart-date-axis.md), not the live chart's
-  score axis or loader. Only the active selection lesson rotates: it uses the
-  shared 2.5 s wait and 300 ms detail fades, and rests on the first bar under
-  Reduce Motion. The narration is the only accessible element in the slide
+- Song Info's two chart lessons use one opt-in `.demo` configuration of the
+  production `UKScoreHistoryChartView`: the same score domain, marks, colours,
+  dates and axes, with no grid, no pager or gestures, a measured visible suffix
+  and the [shared date axis](../../patterns/chart-date-axis.md). The detail
+  lesson adds the production score row and a 3 pt purple bar stroke; it advances
+  on a 2.5 s start-to-start clock with 150 ms fades around a 300 ms swap. Both
+  hosts are inert and the narration is the only accessible element
   ([HIG Charts](https://developer.apple.com/design/human-interface-guidelines/charts):
   "Hide visible axis and tick text labels from assistive technologies").
-- Optimal Paths reuses the viewer's collapsed selector labels with a local placeholder.
-  It creates no native menus and never requests a path. The selectors enter before
-  the placeholder; both are decorative, including at accessibility text sizes
+  The demo reserves the legend's fitted wrapped height and the tallest visible
+  production detail row, not fixed estimates. The demo's tick font grows with
+  Dynamic Type only while it leaves at least 45% of the chart, or 96 pt, for the
+  plot; measurement and Core Graphics drawing use the same resolved font. The Bar Select
+  lesson exposes a tap-to-select interaction and `.adjustable` VoiceOver element. A tap
+  permanently stops that visit's 2.5 s auto-selection clock; `.demo` disables the chart's
+  horizontal swipe recognizers so a page swipe cannot compete with bar selection. Tight
+  and accessibility layouts use the heading titles instead of spending two
+  columns on rotated axis titles. The demo legend pins every wrapped label inside
+  its fitted width. The selection lesson declares an honest 360 pt split minimum
+  so the canonical chart uses its compact title chrome; its legend keeps the
+  three full labels with a 4 pt row gap at standard text and stacks the accuracy
+  items at accessibility sizes. The chart receives its host traits during
+  construction, so an AX5 body-scroll layout cannot first measure the
+  standard-text legend. The complete date, score and badge remain in the
+  production row; a date that cannot fit one line chooses the compact chart date
+  or explicitly reflows the full medium date.
+  Reflow preserves a still-visible selection, otherwise it selects the newest
+  visible score; inactive and opaque pauses retain the remaining ticker deadline
+  (PR #897; [HIG Typography](https://developer.apple.com/design/human-interface-guidelines/typography)).
+- Song Info score and ranking samples expose only the largest whole prefix whose
+  measured card, heading and CTA fit the stage. A failed candidate never becomes
+  the mounted card: the card restores the chosen row count and its fitted height
+  before layout (PR #897).
+- Optimal Paths uses the production Instrument and Difficulty pop-up-button row
+  with local `FirstRunPathSample` paper art. The menu state is local, survives
+  geometry changes and resets on remount. The scoped View menu is enabled for
+  `.image` and `.text` only, so `.sideBySide` never appears in the guide; no mode
+  auto-toggles, and changing modes performs no path request or spinner. A 300 ms
+  CSS-ease fade out/in changes only the selection
+  label and staves, while the menus and paper stay fixed. Instrument, Difficulty
+  and one labelled chart image are exposed in that reading order. Note centres
+  carry their glyph radius of clearance inside the staff, and a selector change
+  applies the new label and staves only after the old content has faded out;
+  re-selection during that fade retargets the pending commit (PR #897)
   ([HIG Menus](https://developer.apple.com/design/human-interface-guidelines/menus),
   [HIG VoiceOver](https://developer.apple.com/design/human-interface-guidelines/voiceover)).
-- Song Info's three Item Shop lessons use one bounded catalogue example and the
-  real action's presentation policy: a green, gold or red disc in horizontal
-  chrome, a plain labelled capsule on the folded rail or with highlighting off.
-  In a narrow preview the capsule wraps its two words before compressing the
-  song header. In a wide preview the label stays on one line.
-  They redact song content without a catalogue, never fetch Shop offers or open
-  the store, and use the shared three-second pulse only while active and motion
-  is allowed. The narration describes the sample state without relying on colour
-  or exposing the decorative button ([HIG Motion](https://developer.apple.com/design/human-interface-guidelines/motion)).
-- Suggestions' category and scrolling lessons use the native category card with sample
-  templates and bounded catalogue songs, never the selected player's recommendation feed.
-  Rows cannot open songs and stay out of the narration; unavailable catalogue titles and
-  artists are redacted. SwiftUI removes the decorative nodes from the pager's underlying
-  accessibility tree instead of relying on a hidden ancestor. In short UIKit viewports,
-  the rotating card keeps its heading at the top if it cannot fit centered.
-  The single category swaps on the shared five-second clock using
-  400 ms fades. The scrolling track uses the shared 100 ms wait, 30 pt/s glide and
-  [scroll edge fades](../../patterns/scroll-edge.md). Keep both illustrations still
-  under Reduce Motion, and stop decorative motion and artwork when the slide or scene
-  is inactive, the network is constrained, or cards use opaque accessibility presentation
-  ([HIG Motion](https://developer.apple.com/design/human-interface-guidelines/motion)).
-- Song Info's View Player Scores and Top Scores Per Instrument lessons use the shared
-  [score rows](../../patterns/leaderboard-row.md) and [View All button](../../patterns/view-all-cta.md)
-  in one card with synthetic data. The history illustration mutes its last row;
-  the leaderboard illustration introduces the Lead heading before its rows.
-  Cascades use the 125 ms guide step. The CTA is inert and its pulse stays still
-  off-slide and under Reduce Motion. These examples add no stops or sample data to
-  the narration ([HIG VoiceOver](https://developer.apple.com/design/human-interface-guidelines/voiceover),
+- Song Info's three Item Shop lessons use `UKFirstRunBarSpecimen` around the real
+  `UKSongDetailShopItemFactory` item in a transparent toolbar. The canonical Shop
+  action, `.link` trait, tone and pulse are therefore identical to production and
+  cannot invent a guide-only pill. The specimen is hidden from VoiceOver and the
+  narration names the native **Item Shop button in the toolbar**
+  ([HIG Motion](https://developer.apple.com/design/human-interface-guidelines/motion),
+  [HIG Toolbars](https://developer.apple.com/design/human-interface-guidelines/toolbars)).
+- Suggestions' category lesson uses the production `UKSuggestionCardView` heading above one
+  flush group, and fits the largest whole one-to-five-row sample into the published stage.
+  It keeps the five-song template stride, production-format category keys, native pills and
+  the shared 120 pt title-column guard; no guide scales, crops or substitutes a parallel
+  card. The rotating card is centred and swaps on the monotonic five-second clock with a
+  400 ms ease fade and an eight-point rise. Low Data stops artwork but keeps the non-artwork
+  swap; an inactive scene or opaque card holds the committed template. Reduce Motion or the
+  still override settles the Lead template
+  ([HIG Motion](https://developer.apple.com/design/human-interface-guidelines/motion),
+  [section headers](../../patterns/section-headers.md)).
+- Suggestions' scrolling lesson uses the same native cards in one six-card track with
+  24 pt gaps, or fewer complete two-song cards when the published session pool is short.
+  It never calls `catalog()`. The viewport owns 36 pt
+  [scroll-edge fades](../../patterns/scroll-edge.md), a 100 ms start, and a raw-display-clock
+  30 pt/s glide at the display's preferred maximum cadence (including 120 Hz screens).
+  Activation is retained until layout publishes overflow, so the display link starts after
+  the track is measurable. Low Data continues text motion while suppressing artwork; Reduce Motion,
+  still and opaque presentation hold at the top with artwork where allowed
+  ([HIG Accessibility](https://developer.apple.com/design/human-interface-guidelines/accessibility):
+  "reduce automatic and repetitive animation"). An inactive scene pauses in place and
+  resumes from the same offset ([HIG Multitasking](https://developer.apple.com/design/human-interface-guidelines/multitasking):
+  "resume as if uninterrupted").
+  Category and scrolling demo
+  nodes remain outside the accessibility tree and never open a song
+  ([HIG VoiceOver](https://developer.apple.com/design/human-interface-guidelines/voiceover)).
+- Song Info's View Player Scores and Top Scores Per Instrument lessons use the
+  production [score rows](../../patterns/leaderboard-row.md),
+  [View All button](../../patterns/view-all-cta.md) and shared group card. They
+  fit the largest whole prefix plus CTA, use the production Lead heading builder,
+  and centre as one unit without scaling. Neither score card clips itself with a
+  `surfaceTopFade`; `groupTop` remains the authoritative top edge, while Top Scores
+  always keeps the Lead heading. The CTA's canonical
+  `UKRowPulseBorderView` is 2 pt outset 1, peaks at 0.70, and keeps one 2 s guide
+  epoch. Both demos refit their canonical rows on the measured stage width and
+  current content size: Score History selects the full date, the chart's compact
+  `M/D/YY` date, then a complete two-line row; Top Scores uses the production
+  one-line-name fitter and stacks names, then drops the optional accuracy column
+  if the remaining numeric line still cannot fit, before any rank or score can
+  truncate. Their metrics reserve the measured heading/one-row/CTA minimum, so
+  AX sizes enter the modal's body-overflow path instead of clipping the sample
+  ([HIG Typography](https://developer.apple.com/design/human-interface-guidelines/typography):
+  "Keep text truncation to a minimum as font size increases"). The examples are
+  hidden and the narration adds no sample data
+  ([HIG VoiceOver](https://developer.apple.com/design/human-interface-guidelines/voiceover),
   [HIG Motion](https://developer.apple.com/design/human-interface-guidelines/motion)).
-- Global Rankings and Compete's Leaderboards slide share one illustrative Lead card;
-  Your Rank uses the same native [ranking rows](../../patterns/leaderboard-row.md)
-  with the sample player's purple band. All three use the grouped
-  [View All surface](../../patterns/view-all-cta.md), the 80 ms ranking cascade,
-  and the shared pulse, which stays still under Reduce Motion or when the slide
-  or scene is inactive. The rows and View All are decorative, not live scores or
-  actions; the slide has one narration before the pager.
+- Global Rankings and Compete's Leaderboards slide share one measured Lead header and
+  R9 grouped card of the production `UKRankingRowView`, with the songs slot omitted
+  and no View All action. Whole rows are fitted at 1× from the published stage. The
+  Lead header and first row are one minimum sample; if that sample does not fit, the
+  modal's accessible body overflow takes over rather than showing a row-only card.
+  Your Rank uses the same rows around #42, with the player's full purple band, the
+  bare in-card [View All surface](../../patterns/view-all-cta.md), and the canonical
+  outset `UKRowPulseBorderView` sharing one guide epoch. All decorative rows remain
+  VoiceOver-hidden and inert; Global Rankings and Your Rank have one narration stop
+  before the pager. The 80 ms row cascade never replays on a resize or fold.
   [HIG Onboarding](https://developer.apple.com/design/human-interface-guidelines/onboarding)
   recommends focusing lessons on the actual experience;
   [HIG Motion](https://developer.apple.com/design/human-interface-guidelines/motion)
   calls for making motion optional.
 - The automatic Experimental Ranking Metrics lesson follows the same Settings gate as the
-  Rank By menu; Settings can still replay the full guide. It illustrates the four choices
-  without opening a menu or changing the selected metric. At standard heights, center the
-  illustration in the space left by narration, allowing the rim to crop instead of crowding
-  the pager. Short previews prioritize the first choices. Compete Hub alternates between
-  sample rankings and Above You/Below You cards. Compete Rivals and Your Rivals alternate the group that changes;
-  Per-Instrument Rivals changes two rows without replacing their headers. These previews
-  use the shared ranking and rival rows, five-second swap clock and 80 ms entrance steps
-  where applicable. Head-to-Head uses sample rank pairs and three bounded catalogue
-  songs, redacts missing titles, and restaggers rows as its example category changes.
-  The compact preview clips rows after the category heading, not the heading itself.
-  These lessons do not query rivals or scores. Only narration and pager controls are
-  interactive or spoken; Reduce Motion keeps each sample still
+  Rank By menu; Settings can still replay the full guide. It is one flat interactive
+  `UKSectionHeaderView` plus the production compact `UKRadioRow` list: tapping selects only
+  local demo state, never Settings or a production metric. The complete heading, hint and
+  four rows fit at Large; smaller stages keep a whole-row prefix, dropping the hint before
+  rows. On short standard-size layouts the shell gets a measured three-row minimum so it
+  never collapses the interactive lesson to a single choice; the live fit may then keep all
+  four rows without the hint and scroll the narration. AX keeps the one-row floor.
+  Selection advances every 5 s across only the visible rows, re-arms on a tap or
+  visible-count change, and holds at the current selection while inactive, pressed,
+  VoiceOver/Switch Control/Full Keyboard Access focused, or opaque. Re-entry resets to
+  Adjusted. There is no card, ring-dot fork, row hint, scale or crop. The composition keeps
+  8 pt clear of each side of the stage so the stage's 20 pt corner clip never cuts the
+  heading's first letter or a row edge ([modal-shell R24](../../patterns/modal-shell.md)).
+  Global Rankings' separators enter with their rows (same delay and rise). Compete Hub
+  alternates complete ranking and canonical Above/Below groups on the fixed five-second
+  clock, with the canonical Lead instrument header above the ranking phase; the
+  complete phase is capped at 472 pt and centred inside a wider stage. Compete
+  Leaderboards reuses Global Rankings' measured R9 specimen at full stage width. Compete
+  Rivals and Your Rivals reuse the canonical `UKRivalRowView` group: the largest complete
+  split fits first, then a labelled one-row compact sample, then modal overflow.
+  Per-Instrument Rivals uses the same row group for complete instrument sections.
+  Geometry-only reflow preserves committed windows and absolute deadlines; only a
+  row-count or pool change re-arms. Head-to-Head uses `UKRivalSongRowView` in one grouped
+  category card and only the session-published `firstRunSongPool`; unavailable songs are
+  wordless redactions at the measured row height, never a raw song id. These previews
+  do not query rivals, scores, catalogue or Shop state. Decorative samples stay hidden
+  from VoiceOver; Rank By exposes its controls after narration. Reduce Motion holds at
+  rest, while Low Data affects Head-to-Head artwork only
   ([HIG Onboarding](https://developer.apple.com/design/human-interface-guidelines/onboarding),
   [HIG Motion](https://developer.apple.com/design/human-interface-guidelines/motion),
+  [HIG Accessibility](https://developer.apple.com/design/human-interface-guidelines/accessibility),
   [HIG VoiceOver](https://developer.apple.com/design/human-interface-guidelines/voiceover)).
-- Global Statistics, Per-Instrument Stats and Percentile Rankings use the same sample
-  data in both renderers. The UIKit previews reuse the native Statistics tiles,
-  instrument header and percentile table without linking to Songs or reading the
-  selected player's scores. The instrument header and table enter before the narration
-  with motion on. The SwiftUI grid and table replace their accessibility representation
-  so their stat links cannot appear inside the narration; the UIKit examples likewise
-  expose no sample actions
+- Global Statistics and Per-Instrument Stats use production tile builders over shared
+  session-free samples. UIKit's `UKStatGridView.maxRows` admits only complete rows
+  chosen by `StatGridColumns.fittedRows`; the canonical tile, `.stat` columns, chevrons,
+  instrument header, material and value formatting stay unchanged. Percentile Rankings
+  uses the production table with links off and a measured header-plus-row prefix. The
+  instrument header, tiles and table enter before narration and no sample action or
+  identifier reaches VoiceOver
   ([HIG Onboarding](https://developer.apple.com/design/human-interface-guidelines/onboarding),
+  [HIG Typography](https://developer.apple.com/design/human-interface-guidelines/typography),
   [HIG VoiceOver](https://developer.apple.com/design/human-interface-guidelines/voiceover)).
-- Select Player Profile draws a decorative Select button for the shared example player;
-  Drill Into Your Data draws the actual Statistics tiles with sample values and the
-  production chevrons. They do not change selection or apply a filter. Both reuse the
-  guide's two-second outline pulse, stationary when the slide or scene is inactive
-  or Reduce Motion is on ([HIG Motion](https://developer.apple.com/design/human-interface-guidelines/motion)).
-- Highest and Lowest Rank Breakdown centers four catalogue cards in the clipped preview.
-  The artist and optional year accompany each title, and the gold sample percentage stays
-  with its slot as two songs rotate on the shared catalogue clock. A missing catalogue
-  redacts art and song text, not the illustrative percentages. The preview is decorative;
-  only the narration reaches VoiceOver, and Reduce Motion keeps the rows still
+- Select Player Profile and the immediately following Apple-only Switch Player Profile
+  slide use `UKFirstRunBarSpecimen` with the native `ProfileIdentityItemFactory`
+  **Select** / **Switch** actions and their `person.crop.circle.badge.plus` /
+  `arrow.left.arrow.right` symbols. Drill Into Your Data uses actual Statistics tiles and
+  the canonical outset 2 pt row pulse only on linked tiles. Neither specimen changes
+  selection or applies a filter
+  ([HIG Motion](https://developer.apple.com/design/human-interface-guidelines/motion)).
+- Highest and Lowest Rank Breakdown reuses the extracted Band
+  `UKPercentileSongRowContent`: a separate 12 pt card per row, 44 pt art, artist/year
+  text and the canonical percentile field. The largest measured whole-row prefix fills
+  the stage. A 5 s start-to-start deadline swaps distinct session-published songs without
+  calling `catalog()`; Low Data hides artwork only. No pool means wordless redacted row
+  content with the lesson's sample percentile pill. The preview is decorative, so only
+  narration reaches VoiceOver, and Reduce Motion, inactive scenes and opaque presentation
+  keep the rows still
   ([HIG VoiceOver](https://developer.apple.com/design/human-interface-guidelines/voiceover),
   [HIG Motion](https://developer.apple.com/design/human-interface-guidelines/motion)).
 - The UIKit pager starts an incoming slide's fade as soon as its movement is committed,
   not after the movement settles. Only the settled slide is readable and recorded as seen.
   Reduce Motion displays slides fully drawn with no entrance
   ([HIG Motion](https://developer.apple.com/design/human-interface-guidelines/motion)).
+- Navigation's bottom/rail/flyout specimen is inert and derives its destinations from the
+  production root tab definitions. The bottom specimen uses the system `UITabBar`; Duo
+  rail and iPad flyout use the narrowly allowlisted `UKGlassView(.control)` fallback.
+  The selected tab cycles every 2.5 s under `FirstRunDemoPausableDeadline`, stops
+  permanently at the first tap, and pauses for Reduce Motion, VoiceOver, Switch Control,
+  opaque presentation, a still backdrop or an inactive scene. The specimen never
+  navigates, and its inert system tab bar is hidden from the accessibility tree (DD-02).
+- Instrument rotation uses `FirstRunInstrumentRotation`: non-interactive P12/P23 demos
+  cycle visible instruments every 5 s. Interactive P4/P21 filters stop permanently on the
+  first touch, keep `required: false` and let `UKInstrumentSelectorView(compact: nil)`
+  select its native compact form (DD-05).
 - Settings' Show buttons keep their blue fill through the guide sheet's native backdrop
   dimming, like the explicitly tinted SwiftUI buttons. The backdrop stays noninteractive
   until the guide closes ([HIG Sheets](https://developer.apple.com/design/human-interface-guidelines/sheets)).
@@ -138,19 +262,62 @@
 - Back keeps the guide's accent tint on both the horizontal navigation bar and the
   folded Duo rail. It stays a single native, named button, absent on the first
   lesson ([HIG Toolbars](https://developer.apple.com/design/human-interface-guidelines/toolbars)).
-- At standard text sizes the preview takes the space left by the narration and its bottom
-  gap, bounded to 170–320 pt as in SwiftUI. On a short viewport the decorative insets yield
-  to the narration before it needs to scroll. Compact height and accessibility sizes keep
-  the 120 pt preview and scrollable narration
-  ([HIG Typography](https://developer.apple.com/design/human-interface-guidelines/typography)).
-  For Songs and Shop row previews taller than the available space, crop the lower rows
-  rather than cutting off both the first and last examples.
-- Songs Sort and Filter, Player History Sort, and the two Suggestions Filter slides embed
-  their native forms, cropped to the preview viewport without sheet navigation. The forms
-  are inert and do not read or write the user's settings. The slide, not its preview rows,
-  is the accessible element.
-- The Songs Navigation slide uses a native tab controller with the same sample sections as
-  SwiftUI, but no routes, accessory or exposed actions ([HIG Tab bars](https://developer.apple.com/design/human-interface-guidelines/tab-bars)).
+- Every UIKit demo publishes stage requirements through `UKFirstRunDemoHosting`; the
+  modal's measured ladder consumes them instead of applying a 170–320 pt type or a fixed
+  preview crop. At standard and accessibility sizes, whole content reflows to fewer
+  rows, a compact teaching minimum, narration/body scroll or the split-column branch.
+  A resting card is never clipped ([HIG Typography](https://developer.apple.com/design/human-interface-guidelines/typography),
+  [HIG Layout](https://developer.apple.com/design/human-interface-guidelines/layout)).
+- Songs Sort, Navigation and Filter and both Suggestions filter lessons are deliberately
+  interactive local demonstrations. They
+  use `UKRadioRow`, `UKSortDirectionControl`, the shell's applied tab/rail/flyout set,
+  `UKInstrumentSelectorView` and `UKToggleRow`—never a scaled child controller or a
+  route. State resets on remount, survives a fold/rotation/reflow, and never writes
+  `UKSettings` or production sort/filter state. The demo controls follow narration in
+  the reading order and remain named, selected-state buttons/switches at full
+  Dynamic Type. `UKFirstRunInstrumentFilterDemo` is also the Suggestions instrument
+  lesson, configured with 13 category switches, a fixed "Per-Instrument Types" heading
+  and the selected instrument's spoken announcement. Suggestions' global lesson fits the
+  maximal whole switch-row prefix and keeps fitted-out values in its visit-local state.
+  [HIG Onboarding](https://developer.apple.com/design/human-interface-guidelines/onboarding)
+  supports learning through interaction; [HIG Tab bars](https://developer.apple.com/design/human-interface-guidelines/tab-bars)
+  and   [HIG Toggles](https://developer.apple.com/design/human-interface-guidelines/toggles)
+  supply the native semantics.
+- `UKFirstRunDemoMetrics` publishes non-optional `minimumHeight`, `minimumWidth`,
+  `preferredHeight` and `.reflow`/interactive behavior through the one stage API.
+  The modal uses the active slide's metrics for split/stack sizing and the fitting
+  sheet height, keeps title-to-description spacing at 10 pt and supplies
+  pixel-rounded stages. When the measured ladder reaches combined body scrolling,
+  `UKFirstRunDemoHosting.firstRunDemoBodyHeight(width:)` may raise the stage above
+  its standard metrics to the height of the demo's smallest whole compact sample
+  at the actual width and live traits. The modal runs that pure measurement after
+  either a split or stacked candidate. A split whose measured sample does not fit
+  re-solves to stacked body overflow rather than mounting a blank or clipped
+  column; a plan whose published stage fits the sample stays unchanged. Body-height
+  measurement must use detached views and never mutate mounted hierarchy, frames
+  or layout. This keeps canonical rows, menus, headings and CTAs at 1× instead of
+  cropping a fixed-size stage
+  ([HIG Layout](https://developer.apple.com/design/human-interface-guidelines/layout);
+  [HIG Typography](https://developer.apple.com/design/human-interface-guidelines/typography)
+  says to let content reflow as text grows). Geometry-only re-applies keep demo
+  state, pulse epoch and rotation deadlines; the carousel still pins Back, dots
+  and Next/Done.
+- Player History Score History is the canonical `UKBoardScoreHistoryRowView` in a measured
+  prefix of the five relative-date samples. It never crops or shrinks a row: the fit admits
+  the largest whole prefix with 4 pt gaps and 12 pt entrance clearance, and AX uses the
+  complete 32 pt compact specimen when no row fits.
+- Player History Sort uses the same interactive `UKFirstRunSortDemo` as Songs.
+  It recomposes `UKRadioRow` and
+  `UKSortDirectionControl` at the published stage size, keeps selection local, and
+  resets it on remount. A horizontal press that moves more than 12 pt cancels the
+  control, allowing the modal's 50 pt swipe to page. The form never reads or writes
+  `PagePreferences.scoreHistorySort`.
+- The Songs Navigation slide uses a native tab controller with the same sample
+  sections as SwiftUI, but no routes, accessory or exposed actions ([HIG Tab bars](https://developer.apple.com/design/human-interface-guidelines/tab-bars)).
+  Below accessibility sizes the tab/rail labels stay one line and shrink to their slot (minimum
+  scale 0.6), like a compact system tab bar, with the full label in the Large Content Viewer.
+  At accessibility sizes its labelled rows grow to the wrapped title (48 pt minimum) instead of
+  overlapping; the stack scrolls when taller than the stage.
 
 ## Architecture
 
@@ -182,12 +349,16 @@
     `FestivalSession+Artwork.swift`'s `backgroundCoordinator`, so no edit to
     `FestivalSession.swift` itself was needed). Owns the `FirstRunSeenStore` and arbitrates the
     single `activeKey` ("one carousel at a time") via `claim`/`release`. Also resolves
-    `FirstRunDebugMode` from `FST_DEBUG_FIRST_RUN` once at session start.
+    `FirstRunDebugMode` from `FST_DEBUG_FIRST_RUN` once at session start. Its process-scoped
+    `closedThisSession` set receives every offered slide id when a guide closes, so navigation,
+    rotation, resizing and unrelated settings changes cannot re-present that guide; newly
+    gate-passing slides remain eligible immediately. Force debug mode intentionally bypasses
+    this set. `close` persists only viewed slides.
   - `.firstRun(page:session:)` (`FirstRunModifier.swift`) — the one seam every page needs.
     Evaluates gates from live `@AppStorage` settings + `session.selectedPlayer` on appear and on
     every relevant setting/profile change, presents a `.sheet` when unseen gate-passing slides
     exist and the shared slot can be claimed, and marks them seen (releasing the slot) in the
-    sheet's `onDismiss` — so a swipe-to-dismiss is handled identically to tapping Skip/Done.
+    sheet's `onDismiss` — so a swipe-to-dismiss is handled identically to Close/Done.
   - `FirstRunCarouselView.swift` — the paged carousel (operator batches 6–7): `TabView(.page)`
     with the system dots hidden and white `FirstRunPageDots` (current solid, others 35 %; one
     adjustable "Page, n of m" element); the system toolbar **Close** from the shared
@@ -196,18 +367,18 @@
     the page the guide explains (`FirstRunPageKey.guideTitle`, issue #24: the Settings row label,
     e.g. "Songs", "Score History"; all under 15 characters per HIG Toolbars), on launch and on a
     Settings replay alike. Controls follow Apple's onboarding layout (issue #25): a system
-    toolbar **Back** chevron at the top leading edge (`fst.first-run.back`, label "Back", HIG
-    Toolbars: "Leading: back/previous-document … controls, then the view title"; only after
-    page one, never disabled); one large **Next/Done** drawn with the app's prominent action,
+    toolbar **Back** chevron at the top leading edge (`fst.first-run.back`, label "Back");
+    UIKit instead keeps symmetric 44×44 pt footer/rail **Previous** and **Next** controls
+    around the dots (`fst.first-run.back` / `fst.first-run.next`). `Previous` hides on page zero
+    and `Next` hides on the last page (`alpha = 0`, `scale = 0.8` in the footer while reserving
+    each slot so the dots never shift; `isHidden = true` on the folded Duo rail), with no Done
+    button or checkmark — Close finishes the guide. One large **Next/Done** is drawn with the app's prominent action,
     `festivalProminentButton()` (`.borderedProminent` on `AccentText.prominentFill` with its
-    Increase Contrast pair; `.controlSize(.large)`, ≈48 pt on screen; #626); then a
-    full-width `.borderless` accent-tinted **Skip** beneath it (body text, ≥48 pt row; issue
-    #380, see [Native controls and web motion](#native-controls-and-web-motion-issue-380)) until
-    the last page. The Skip row stays reserved on the last page so Done doesn't move; a one-page
-    guide shows only Done (`FirstRunControls` in `FestivalCore/FirstRunViewing.swift`:
-    `showsBack`, `showsSkip`, `reservesSkipRow`, `minimumHeight`). iOS 26 draws the 86 % sheet
-    about 0.96× scaled, so 48 pt layouts read ≈46 pt in XCUITest frames; the toolbar Back/Close
-    report 34.6 pt frames but take system-expanded hit regions (near-miss taps at ±20 pt land).
+    Increase Contrast pair; `.controlSize(.large)`, ≈48 pt on screen; #626). Apple has no
+    **Skip** action or reserved Skip row: Close is the only early dismissal, and it records
+    every displayed slide exactly as the removed Skip action did. A one-page guide shows only
+    Done (`FirstRunControls` in `FestivalCore/FirstRunViewing.swift` has only
+    `primaryTitle`, `primaryFinishes` and `showsBack`).
     Embedded real sheets in demos (Sort/Filter) set `festivalModalPreview`, so `FestivalModal`
     renders only their content: a nested `NavigationStack` would otherwise merge its title
     ("Sort By") and a second, working Close into the guide's bar. Presented at an 86 % detent
@@ -218,9 +389,10 @@
     `FirstRunJourneyTests.testGuideTitleIsReadFirstAtLargestText`, Songs and Leaderboards guides,
     in `apple-ci`'s simulator journeys), each guide launched at the default size and at AX5: the
     title is a heading named by its page; across the whole app snapshot (not just the bar) the
-    guide reads title → Close → first slide, and nothing of the page behind the sheet is in the
-    tree except the system "Sheet Grabber" button, which UIKit orders ahead of every grabber
-    sheet's content (sheet chrome, not body: `modal-shell` R2 holds); the title's ink grows
+    guide reads title → Close → first slide in a horizontal bar; on folded Duo UIKit may put
+    system Close in the vertical rail ahead of the title in the raw snapshot, matching the
+    shared [modal shell](../../patterns/modal-shell.md) R24. Nothing of the page behind the
+    sheet is in the tree; the title's ink grows
     ≥ 1.15× from default to AX5 (measured 1.22× "Leaderboards", 1.23× "Songs"; UIKit caps the
     inline bar title, `system-bar-title-size` in [accessibility](../../testing/apple/accessibility.md))
     and reads back whole at both sizes, wholly on screen beside a hittable Close; the AX5 bar
@@ -228,22 +400,69 @@
     cannot reproduce (a hosted `NavigationStack` bridges no window title), so a simulator journey,
     not a hosted test, is its evidence. Animations skip under Reduce Motion. Each slide's
     title and description fade up after its demo cascade (`FirstRunMotion.textDelays`).
+  - **UIKit modal shell:** `UKFirstRunPresentation` presents one standard `UKSheet` `.large`
+    controller and keeps it through fold, unfold and rotation. UIKit owns the single detent,
+    default form/page sizing and compact-height full-screen adaptation; the guide sets no
+    grabber, `preferredContentSize`, page-sizing override or custom detent. The presented frame
+    on SE 667×375 and Pro Max 956×440 equals the window bounds, verified by
+    `testSlabLandscapePresentedFrameEqualsWindowBounds`.
+  - **Duo chrome:** the sheet's native `UKSystemClose.barButton` remains untouched and Back is
+    one accent-blue symbol `UIBarButtonItem`. Both keep automatic axis behavior, so folded Duo
+    moves them to the system vertical rail without a custom visual, target wrapper or competing
+    glass platter. `UITraitVerticalBarEdge` reflows the measured stage on rail-side changes.
+    Folded portrait and both folded-landscape rotations use
+    `testDuoGuideHeaderStaysClearOfFoldedRails` to verify placement, distinct controls,
+    hittability and dismissal ([HIG Designing for iPhone
+    Duo](https://developer.apple.com/design/human-interface-guidelines/designing-for-iphone-duo)).
+  - **Demo stage:** a demo adopts `UKFirstRunDemoHosting` to receive a pixel-rounded
+    `FirstRunStage(size:isSplit:reduceMotion:)`. The active slide alone is mounted.
+    `UKFirstRunDemoSlot` publishes a nonzero size, hides decorative demos from VoiceOver and
+    scales only non-interactive legacy fixed compositions with uncropped uniform fit (a 520 pt-wide
+    design grown to the tallest measured content, minimum 300 pt, so tall stacks never clip). Interactive
+    demos opt in through `FirstRunDemoMetrics.interactive`; they reflow at native control sizes,
+    never receive a transform, and expose their own named controls after the narration in
+    accessibility order.
+  - **Motion and input:** page requests fade the committed demo/narration group over 200 ms
+    `ease-in`, drop while busy, then remount the target and play 400 ms ease-out entrances
+    (+12 pt, title at `125·N` ms and description at `125·(N+1)` ms). The rise and fade are
+    presentation-only Core Animation (backwards fill); the model transform stays identity, so a
+    demo or the narration that sets a frame mid-entrance never lands 12 pt high (sweep
+    2026-12-10: clipped first-slide titles and the Statistics Lead icon). Before the presentation
+    completes, every layout pass holds `UKFirstRunSlideView` in `.pending`: the entire demo stage
+    is a zero-alpha curtain and dynamic entrance items are re-hidden after fitting. Activation
+    changes the slide to `.entered` and lifts the curtain in the same transaction as the
+    backwards-filled child entrances; once entered, later layout, fold and pose changes never
+    re-hide or restart it. Demo playback settles only its own animations, preserving
+    `fst.first-run.entrance.*`. A 50 pt body swipe and
+    arrow keys feed the same state machine. Close remains active from every phase. System
+    Reduce Motion settles instantly; app-only Reduce Motion and the Debug still override also
+    present/dismiss without animation.
   - **Seen pages only**: the carousel records every page shown in a `FirstRunViewing` binding;
     the presenter's `onDismiss` marks only those seen (however it closed), so unviewed pages
-    show next time (web new-info rule). Settings replays do the same after resetting the page.
+    show next time (operator batch 6.7). Every offered slide is added to
+    `FirstRunCenter.closedThisSession`, preventing same-session replay through an automatic page
+    check. Settings replay uses the same viewed-only close path without resetting earlier
+    seen-state; closing it early therefore cannot resurrect previously-seen slides.
   - `FirstRunDemoContent.swift` / `Demo/FirstRunSongsDemos.swift` — see the parity table below.
   - `FirstRunSettingsSection.swift` — the Settings "First Run Guides" section (web title): one
     "Show" row per `FirstRunPageKey` in the web's order (`settingsOrder`; Player History labelled
     "Score History" like the web's `history.title`), opening a carousel over `FirstRunSlideEvaluator.allSlides(...)` (gates and
-    seen-state both ignored, matching `getAllSlides`), resetting that page's seen-state first
-    (matching `useFirstRunReplay.open`'s `resetPage` call) and re-marking everything seen on
-    dismiss. No "reset all" control — the web doesn't have one either.
+    seen-state both ignored, matching `getAllSlides`). No "reset all" control — the web doesn't
+    have one either. Apple deliberately diverges from the web in replay persistence (issue
+    #608): `beginReplay` claims the slot and returns every slide without calling `resetPage`;
+    dismissal persists only viewed slides into the existing store and suppresses the full offered
+    set for the rest of the session.
 - **Debug:** `FST_DEBUG_FIRST_RUN` — unset/anything else → `.off` in DEBUG (default, so other
   lanes' `ios_sim.py shot`/`drive` scripts aren't blocked by an unexpected sheet); `force` → shows
   every gate-passing slide on every page regardless of seen-state; `on` → real seen-state
   behavior in DEBUG. Release always behaves as `.normal` (real behavior), ignoring the env var
   entirely. No `FST_DEBUG_FIRST_RUN` handling existed anywhere on `master` at the time this landed
   (checked via `git log`/`grep` before starting), so there was nothing to reconcile with Lane X.
+  `FST_DEBUG_ORIENTATIONS=all` is read only in a Debug build so the slab compact-height
+  acceptance journey can rotate; Release and the Info.plist declaration remain unchanged.
+  `FST_DEBUG_FIRST_RUN_DATE=YYYY-MM-DD` fixes the Player History sample anchor at local
+  noon for captures; Release ignores the value, while ordinary presentations freeze one
+  current-date anchor for their complete lifetime.
 
 - **Slot sharing:** the launch What's New sheet claims `FirstRunCenter` slot `whats-new`, so a
   carousel and the changelog never present together ([whats-new](../whats-new/ios.md)).
@@ -273,8 +492,8 @@
 
 `Demo/FirstRunNativeSongsDemos.swift`. The presenter injects `\.firstRunSession`; demos show
 three live catalogue songs with art (the cached keyless `/api/songs`, as the web demos switch to
-catalogue songs once loaded). Demos are inert (no hit testing, hidden from VoiceOver; the slide's
-title/description is the accessible content).
+catalogue songs once loaded). Existing demos remain decorative (no hit testing and hidden
+from VoiceOver); follow-up demo agents may opt into the stage protocol above for real controls.
 
 ### Demo songs come from the catalogue (issue #26)
 
@@ -293,15 +512,21 @@ Every song-using demo (Songs, `statistics-top-songs`, `rivals-detail`,
   static `FirstRunDemoPool` numbers (Top Songs uses the web's `DEMO_PERCENTILES`).
 - Song demos are decorative (HIG VoiceOver: "Exclude purely decorative images that convey no
   useful or actionable information"): placeholders and catalogue songs alike stay hidden, and
-  the slide reads only "title. description", then dots, Next, Skip. Pinned per song demo in both
+  the slide reads only "title. description", then dots and Next/Done. Pinned per song demo in both
   states, at Large and AX5, by `FirstRunDemoSongsAccessibilityTests` (#401), and on iOS at AX5
   with `performAccessibilityAudit` by `FirstRunJourneyTests.testSongDemoSlideAccessibleAtLargestText`
   (in `apple-ci`'s simulator journeys).
-- At accessibility text sizes (`dynamicTypeSize.isAccessibilitySize`) the slide takes the
-  compact-height path: a 120 pt demo and the text in a `ScrollView` (#401: at AX5 the full layout
-  cut the Song List description off after "Tap a song to see" under the dots). HIG Typography:
-  "Keep text truncation to a minimum as font size increases." The combined slide keeps
-  `.isStaticText` so the scroll path still reads as text.
+- At accessibility text sizes (`dynamicTypeSize.isAccessibilitySize`) the measured layout
+  reserves the full Dynamic Type primary target, then scrolls narration (beside the demo when the
+  body is wide enough to split, as on slab landscape; stacked otherwise); if the demo and one
+  complete narration line cannot fit, the combined demo/narration body scrolls. Header and
+  footer controls stay reachable. Grouped preview cards measure every candidate row prefix at
+  its unconstrained height, without first hiding that prefix in a `UIStackView`: UIKit's
+  `UISV-hiding` zero-height constraints may remain until the next constraint pass. UIKit score
+  demos therefore use `UKGroupSectionView.fittedHeight(at:visibleRowCount:)` and commit exactly
+  one final visibility prefix; every admitted row keeps its fitted label height at AX5. HIG
+  Layout: "rows/containers may grow to avoid clipping/overlap and allow multiple lines." HIG
+  Typography: "Keep text truncation to a minimum as font size increases."
 
 | Slide id | Demo | Real UI used |
 |---|---|---|
@@ -322,6 +547,25 @@ Owner: "every single FRE needs a deep pass … to actually use platform UX that 
 match web behaviors for animations, fades, infinite scrolls … and iOS needs a pass on
 Next/Skip/Back". HIG Onboarding: "make onboarding fast, fun, and optional" and teach through the
 app's own interface.
+
+### Agent decision (FRE modal, 2026-12-11): standard native rail chrome
+
+Question: should First Run retain its custom horizontal 44 pt targets and custom sheet sizing,
+or return to the standard `UKSheet` contract?
+
+| Option | What you'd see | HIG guidance and strength | Trade-off |
+|---|---|---|---|
+| **A (chosen)** | Standard native Close/Back items and the system large sheet; on folded Duo UIKit may move the items to the vertical rail | Designing for iPhone Duo: "in general, don't override the default bar placement" (guidance); Sheets: prefer standard presentation and components (guidance) | Matches every other `UKSheet`; the system owns rail placement and hit expansion. |
+| B | Keep custom-view targets horizontal and hide the outer bar-button surface | Accessibility recommends 44×44 pt controls (recommended) | Keeps the double-platter visual defect, custom sizing and one divergent sheet. |
+| C | Draw an inset card and complete header inside the sheet body | Duo reserved-region APIs permit custom components (guidance) | Broad modal treatment without an owner choice; unnecessary. |
+
+**Chose A.** It supersedes the 2026-12-09 target-frame decision recorded in the
+[modal shell](../../patterns/modal-shell.md): a custom `UIBarButtonItem(customView:)` produced
+two glass platters, and forcing `.horizontalOnly` defeated the platform rail. Standard symbol
+items keep their native names and functional hit regions across poses, while the unmodified
+`.large` sheet removes the non-resizable grabber and custom detent. The source files are
+`apple-hig/references/hig/designing-for-iphone-duo.md`, `sheets.md`, `toolbars.md`,
+`accessibility.md` and `motion.md`.
 
 - **Rule: a demo shows the real control.** When the page has a reusable view for what the slide
   teaches, the demo embeds it inert (`firstRunInert()`), and sheets go in a
@@ -349,20 +593,21 @@ app's own interface.
   - rotating demos never tick: they rest on their first state with no fade or transition.
   - Every First Run motion reads the one `@FirstRunReduceMotion` value (system or app).
     Never read `accessibilityReduceMotion` alone in `FirstRun/`.
-- **Pulses** reuse the Item Shop row pulse (`ShopPulseLayer`, `ShopRowPulseBorder`; see
-  [Apple architecture](../../platforms/apple/architecture.md)). Accent blue marks a CTA. Song rows and the
-  Song Details action pulse in their own Item Shop tone.
-- **Skip (agent decision, #380; the owner may override with `/choose`).**
-  - Skip is now a full-width `.borderless` button: body text tinted `AccentText.blue`, ≥48 pt.
-    It replaces the white plain text, which read as a web link.
-  - Next/Done keep a prominent style (`festivalProminentButton()` since #626). HIG Buttons: "use a prominent style
-    (accent-color background) for the most likely action" and "Distinguish the preferred choice
-    by style, not size". This prominent primary with a tinted borderless secondary is the
-    layout of Apple's own setup screens.
-  - Back stays the system toolbar chevron (HIG Toolbars), and the white page dots stay (an
-    operator decision).
-  - Rejected: a bordered Skip, which competes with Next; and Skip in the toolbar, where Close
-    already dismisses.
+- **Pulses** reuse the Item Shop row pulse (`ShopPulseLayer`, `ShopRowPulseBorder`;
+  `UKRowPulseBorderView`; see [Apple architecture](../../platforms/apple/architecture.md)).
+  Accent blue marks a CTA. Your Rank supplies the guide's 2 s ease-in-out keyframes,
+  0/.7/0 peak and one slide epoch to the canonical 2 pt/1 pt-outset border; a reflow,
+  fold or resume keeps that phase. Song rows and the Song Details action pulse in their
+  own Item Shop tone.
+- **Skip removed (agent decision, FRE modal 2026-12-09; the owner may override).**
+  - Close is the only early dismissal. It follows the same `closed()` bookkeeping path as the
+    old Skip, so only committed/displayed slides are recorded.
+  - `FirstRunControls` no longer exposes `showsSkip` or `reservesSkipRow`; the 48 pt row and its
+    spacing are gone on the last slide as well as earlier slides.
+  - Next/Done keep the app's prominent action and Back remains the leading native chevron.
+    The white page dots stay (owner decision).
+  - Rejected: retaining a no-op hidden row, or moving Skip into the toolbar where it would
+    duplicate Close.
 - **Next/Done use the app's prominent action (agent decision, #626; the owner may override with
   `/choose`).** The brand-blue `.glassProminent` Next failed `performAccessibilityAudit` contrast
   at AX5 on iOS 27 (iPhone and Duo folded), although its rendered fill measured about 4.95:1
@@ -381,25 +626,22 @@ app's own interface.
 - **Accessibility (#380, backfilled by #498).** HIG VoiceOver: "Exclude purely decorative images
   that convey no useful or actionable information".
   - Hosted (`FirstRunNativeDemosAccessibilityTests`, the shared SwiftUI of every Apple platform):
-    - All 42 catalogue demos are checked, active with motion on and past their entrance. None
+    - All 43 catalogue demos are checked, active with motion on and past their entrance. None
       exposes an element through `accessibilityChildren`.
-    - The 10 real-control slides (Sort, Navigation, Filter, View All, Paths, Item Shop button,
-      Player History sort, Select Player, both Suggestions filters) each read as one
-      `AXStaticText` "title. description" with no custom actions. They are read before the dots,
-      Next and Skip, with nothing else reachable.
+    - The macOS real-control slides remain decorative, including Player History Sort, and
+      read as one `AXStaticText` with no custom actions.
     - System and app Reduce Motion show the title and description at rest from the first frame;
       with motion allowed they fade in. Reduce Motion also holds the infinite scroll still.
     - Reduce Transparency, Less Transparency, Increase Contrast and More Contrast each remove
       its bottom fade while leaving the top unchanged ([scroll-edge](../../patterns/scroll-edge.md) R7).
-    - Skip's `AccentText.blue` keeps ≥ 4.5:1 on the sheet.
   - iPhone and the simulated folded Duo at AX5
     (`FirstRunJourneyTests/testSongsGuideRealControlDemosAccessibleAtLargestText[DuoFolded]`,
     `apple-ci` journeys). The test walks all six Songs pages:
     - each slide's exact name;
     - no button, tab, toggle, cell or text from the real Sort sheet, tab bar or rows inside the
       slide;
-    - reading order slide → dots → Next/Done → Skip;
-    - named 44 pt Next, Done and Skip, and Back from page two;
+    - reading order slide → dots → Next/Done;
+    - named 44 pt Next and Done, and Back from page two;
     - `performAccessibilityAudit` on Sort, Navigation and the last page (clipped text, hit
       regions, descriptions, element detection, contrast), with no issue accepted.
   - **Rule: a real control's UIKit views need UIKit hiding.** `accessibilityHidden` is a SwiftUI
@@ -412,6 +654,30 @@ app's own interface.
     never marks its own ancestors (the carousel pager, the slide's AX5 scroll view). Every demo
     that shows a real control uses `firstRunInert()`, never a bare `accessibilityHidden`.
     Hosted macOS tests can't see this leak; only the XCUITest journey does.
+  - **UIKit interactive sort exception.** Player History Sort opts into the modal demo stage's
+    live-control contract. VoiceOver reads the narration, Mode, the optional hint, only the
+    visible mode window, one "Sort Direction, …" copy element, both direction buttons, then
+    Page and Done. The selected row and arrow carry `.selected`; every target is at least
+    44×44 pt and the AX stacked direction keeps complete wrapping text. The score-list demo
+    remains hidden from VoiceOver. HIG Onboarding (consider): "let people safely perform the
+    action"; HIG Accessibility (recommended): 44×44 pt controls and state conveyed beyond
+    colour; HIG VoiceOver (should): "inform VoiceOver of visible content or layout changes."
+
+### Agent decision (Player History FRE, 2026-12-09): teach Sort with native local controls
+
+Question: should the Player History lesson keep the cropped read-only production sheet, show
+a slide-only lookalike, or recompose the production controls for local interaction?
+
+| Option | What you'd see | Guidance (strength) | Web / native precedent | Trade-off |
+|---|---|---|---|---|
+| A | Cropped, inert production sheet | HIG Motion: make motion optional (should) | Existing baseline | Loses selected row and Direction in short stages; cannot teach safely |
+| **B (chosen)** | Flat `UKRadioRow` / `UKSortDirectionControl` specimen with local state | HIG Onboarding: "teach interactively" (consider); Accessibility: recommended 44×44 pt (recommended); VoiceOver: expose meaningful controls (should) | Web `SortControlsDemo`; catalogue-sort R1 | More fit and accessibility states to test |
+| C | First-run-only lookalike | No new native guidance | No canonical native precedent | Duplicates the shared row/direction treatment and can drift |
+
+Chose **B** because web interaction and the canonical native controls agree, while measured
+recomposition satisfies Dynamic Type without scale or clipping. HIG files:
+`onboarding.md`, `accessibility.md`, `layout.md`, `voiceover.md` and `designing-for-iphone-duo.md`.
+Owner may override with `/choose A` or `/choose C`.
   - **Rule:** `firstRunInert()` collapses the preview (`.accessibilityElement(children: .ignore)`)
     before `accessibilityHidden`. On macOS a menu-style `Picker`'s title label escaped
     `accessibilityHidden` alone: the Paths demo read "Instrument", "Difficulty" and "View"
@@ -428,8 +694,8 @@ One shared implementation serves every Apple form factor. Every slide was checke
 |---|---|---|
 | Songs (9) | song-list, sort, navigation, filter, icons, metadata, shop-highlight, new-in-shop, leaving-tomorrow | Already the real Songs UI (batch 7). The text cascade was added; Item Shop rows use the real pulse |
 | Song Info (8) | chart, bar-select, view-all, top-scores, paths, shop-button, new-in-shop, leaving-tomorrow | Real score rows, `PurpleActionLabel`, the Paths sheet's real menus (`SongPathsSelectorRow`) and the real Item Shop action; web cascade |
-| Player History (2) | score-list, sort | Real rows and the real sort sheet |
-| Statistics (6) | select-profile, drill-down, overview, instrument-breakdown, percentiles, top-songs | Real Select Player button, section header and percentile table; the stat grids already use the page's cards |
+| Player History (2) | score-list, sort | Five relative-date canonical rows; the live local-only `UKFirstRunSortDemo` |
+| Statistics (7) | select-profile, switch-profile, drill-down, overview, instrument-breakdown, percentiles, top-songs | Real Select/Switch Profile actions, section header and percentile table; the stat grids use the page's cards |
 | Suggestions (4) | category-card, global-filter, instrument-filter, infinite-scroll | Real filter sheet; the infinite scroll is ported |
 | Leaderboards (3) | overview, experimental-metrics, your-rank | Web cascade (80 ms rows) |
 | Compete (3) | hub, leaderboards, rivals | Web cascade |
@@ -439,13 +705,13 @@ One shared implementation serves every Apple form factor. Every slide was checke
 What's New has no demos, so it's not applicable. Android and Windows follow in their own
 platform notes.
 
-## Other pages (31 slides) — live native demos (Lane D2, 2026-09-28)
+## Other pages (34 slides) — live native demos
 
-Every remaining registered slide across Song Info (8), Player History (2), Statistics (6),
+Every remaining registered slide across Song Info (8), Player History (2), Statistics (7),
 Suggestions (4), Leaderboards (3), Compete (3), Rivals (3) and Item Shop (4, `shop-views`
 intentionally omitted — this lane's Shop screen has no grid/list view toggle yet) now renders a
 live native mini-demo, ported from `pages/<page>/firstRun/demo/*.tsx` and the shared
-`firstRun/demoData.ts`. All 42 catalog slides (9 Songs + 33 registered here) now resolve to a
+`firstRun/demoData.ts`. All 43 catalog slides (9 Songs + 34 registered here) now resolve to a
 live demo; `FirstRunDemoContent.hasLiveDemo(id:)` is unit-tested
 (`FirstRunDemoCoverageTests.everyCatalogSlideHasALiveDemo`) against the full catalog so a future
 slide added without a demo fails the build instead of silently falling back to
@@ -535,15 +801,16 @@ rotation on the web either.
 |---|---|---|
 | `songinfo-chart` | `FirstRunSongInfoChartDemo` | Swift Charts `BarMark` (accuracy, gold when FC) with score annotated per bar |
 | `songinfo-bar-select` | `FirstRunSongInfoBarSelectDemo` | Same chart; the selection stroke and detail card cycle bars like the web (see rotation table) |
-| `songinfo-view-all` | `FirstRunSongInfoViewAllDemo` | Real `ScoreHistoryListRow`s (last one faded) + pulsing `PurpleActionLabel` "View All Scores" |
-| `songinfo-top-scores` | `FirstRunSongInfoTopScoresDemo` | Instrument header + top leaderboard rows + pulsing "View full leaderboard" |
+| `songinfo-view-all` | `UKFirstRunSongScoresPreview` / `FirstRunSongInfoViewAllDemo` | Real `ScoreHistoryListRow`s (last one faded) + pulsing `PurpleActionLabel` "View All Scores" |
+| `songinfo-top-scores` | `UKFirstRunSongScoresPreview` / `FirstRunSongInfoTopScoresDemo` | Instrument header + top leaderboard rows + pulsing "View full leaderboard" |
 | `songinfo-paths` | `FirstRunSongInfoPathsDemo` | The Paths sheet's real Instrument/Difficulty/View menus (`SongPathsSelectorRow`, inert) below a still path-area placeholder (no network image fetch); selectors fade in first, as on the web |
 | `songinfo-shop-button` | `FirstRunSongInfoShopPillDemo(tone: .shop)` | Song header card with the real Song Details Item Shop action (`SongDetailShopActionStyle`: breathing bag, or the titled `festivalCardCapsule` on a vertical section bar — a demo replica is a custom control, so never shipping glass (surface-materials `apple-glass-consumers`)); green |
 | `songinfo-new-in-shop` | `FirstRunSongInfoShopPillDemo(tone: .new)` | Same, gold |
 | `songinfo-leaving-tomorrow` | `FirstRunSongInfoShopPillDemo(tone: .leaving)` | Same, red |
-| `playerhistory-score-list` | `FirstRunPlayerHistoryScoreListDemo` | Real `ScoreHistoryListRow`s, personal best highlighted |
-| `playerhistory-sort` | `FirstRunPlayerHistorySortDemo` | The real `PlayerHistorySortSheet` in a sheet preview |
-| `statistics-select-profile` | `FirstRunStatsSelectProfileDemo` | Player card with the real Profile `ProfileIdentityButton` (Select Player), pulsing |
+| `playerhistory-score-list` | `FirstRunPlayerHistoryScoreListDemo` | macOS keeps its real `ScoreHistoryListRow`s; UIKit uses `UKFirstRunScoreListDemo` with the same five-entry pool |
+| `playerhistory-sort` | `FirstRunPlayerHistorySortDemo` | macOS keeps the sheet preview; UIKit uses the live, local-only `UKFirstRunSortDemo` |
+| `statistics-select-profile` | `FirstRunStatsSelectProfileDemo` / `UKFirstRunBarSpecimen` | Player card with the production Select Profile action |
+| `statistics-switch-profile` | `FirstRunStatsSwitchProfileDemo` / `UKFirstRunBarSpecimen` | The production Switch Profile action on the second Statistics slide |
 | `statistics-drill-down` | `FirstRunStatsDrillDownDemo` | 2-col stat grid; drillable cards pulse |
 | `statistics-overview` | `FirstRunStatsOverviewDemo` | 2-col global summary stat grid |
 | `statistics-instrument-breakdown` | `FirstRunStatsInstrumentBreakdownDemo` | Real `InstrumentSectionHeader` + 2-col stat grid |
@@ -553,24 +820,24 @@ rotation on the web either.
 | `suggestions-global-filter` | `FirstRunSuggestionsGlobalFilterDemo` | The real `SuggestionsFilterSheet` in a sheet preview |
 | `suggestions-instrument-filter` | `FirstRunSuggestionsInstrumentFilterDemo` | The same sheet with its per-instrument sections |
 | `suggestions-infinite-scroll` | `FirstRunSuggestionsInfiniteScrollDemo` | The web's 6 category cards glide up at 30 pt/s and loop, with 36 pt edge fades only on edges hiding cards (`FirstRunAutoScroll`); still under Reduce Motion |
-| `leaderboards-overview` | `FirstRunLeaderboardsOverviewDemo` | Instrument header + top rankings |
-| `leaderboards-experimental-metrics` | `FirstRunLeaderboardsExperimentalMetricsDemo` | Metric radio list with hints |
-| `leaderboards-your-rank` | `FirstRunLeaderboardsYourRankDemo` | Rank neighborhood, player row highlighted, pulsing "View all rankings" |
+| `leaderboards-overview` | `UKFirstRunRankingsPreview` / `FirstRunLeaderboardsOverviewDemo` | Shared instrument header + measured grouped native rows, no CTA |
+| `leaderboards-experimental-metrics` | `UKFirstRunRankByPreview` / `FirstRunLeaderboardsExperimentalMetricsDemo` | Interactive production radio rows, local-only visible-row rotation, no card or row hints |
+| `leaderboards-your-rank` | `UKFirstRunRankingsPreview` / `FirstRunLeaderboardsYourRankDemo` | Measured rank window, player band, bare canonical CTA and guide-epoch pulse |
 | `compete-hub` | `FirstRunCompeteHubDemo` | Alternates compact rankings and rivals above/below, like the web |
 | `compete-leaderboards` | `FirstRunCompeteLeaderboardsDemo` | Reuses `FirstRunLeaderboardsOverviewDemo` |
 | `compete-rivals` | `FirstRunCompeteRivalsDemo` | Above/Below rival rows (2 each), rotating |
 | `rivals-overview` | `FirstRunRivalsOverviewDemo` | Above/Below rival rows (3 each), staggered and rotating |
 | `rivals-instruments` | `FirstRunRivalsInstrumentsDemo` | Per-instrument rival sections under the real `InstrumentSectionHeader`, rotating 2 slots per tick |
 | `rivals-detail` | `FirstRunRivalsDetailDemo` | Category card ("Closest Battles" first) of 3 catalogue songs with demo rank comparisons; cycles the web's 6 categories |
-| `shop-overview` | `FirstRunShopOverviewDemo` | 3-column grid of 6 Item Shop/catalogue song art tiles |
-| `shop-highlighting` | `FirstRunShopHighlightingDemo` | Real Songs rows (`SongRowView`) alternate the green Item Shop pulse and none |
-| `shop-new-items` | `FirstRunShopNewItemsDemo` | Real Songs rows cycle gold/green/none by index (`FirstRunShopRowPhase`, no timer) |
-| `shop-leaving-tomorrow` | `FirstRunShopLeavingTomorrowDemo` | Real Songs rows cycle red/green/none by index |
+| `shop-overview` | `UKFirstRunSongListPreview(.itemShopOverview)` | Measured 2–5-column grid of whole `UKArtworkTileView` tiles |
+| `shop-highlighting` | `UKFirstRunSongsPreview(.itemShopRows(nil))` | Truthful membership alternates green and plain guide rows |
+| `shop-new-items` | `UKFirstRunSongsPreview(.itemShopRows(.new))` | Truthful gold/green/plain guide rows, without the Songs caption |
+| `shop-leaving-tomorrow` | `UKFirstRunSongsPreview(.itemShopRows(.leavingTomorrow))` | Truthful red/green/plain guide rows plus the simulation caption |
 
 Simplified vs. the web on every demo: song-using demos show catalogue songs and their art, but
 ranks, scores and percentiles are static demo numbers rather than the player's session data
-(matching the web's own first-run pools), and there are no interactive taps (the carousel demos are
-inert previews, same as Songs').
+(matching the web's own first-run pools). Player History Sort is the first UIKit demo opt-in to accessible interaction and native
+recomposition; other offered demos remain inert until their own control's design record opts in.
 
 ## Known gaps / follow-ups
 
@@ -579,14 +846,15 @@ inert previews, same as Songs').
 - `ready` is always `true`: `FestivalSession` resolves the selected-player identity synchronously
   from storage at init, so there's no async gap where gates could evaluate against stale data on
   this platform. Revisit if a future async gate dependency is added.
-- XCUITest: `FirstRunJourneyTests.swift` (Next first with Skip beneath and Back in the bar
-  before the title (`testNextFirstThenBackAppears`), Done on the last page, ≥44 pt Next/Skip
-  frames and near-miss taps on Back/Next/Skip/Close read as buttons
+- XCUITest: `FirstRunJourneyTests.swift` (Next first and Back in the bar
+  before the title (`testNextFirstThenBackAppears`), Done on the last page, ≥44 pt Next/Done
+  frames and near-miss taps on Back/Next/Close read as buttons
   (`testControlsAcceptNearMissesAndReadAsButtons`), one Close and the guide title on every
   slide (`testEmbeddedSheetDemosKeepOneCloseAndTheGuideTitle`), native navigation-bar
   Close labelled "Close" (`testCloseIsNativeToolbarButton`), the page's navigation title on launch
-  and on a Settings replay (`testGuideShowsPageTitleInNavigationBar`), swipe-down and tap-outside dismissal, viewed-pages-only across a relaunch; needs `mock_service.py --port 8765`).
-  Tap-outside must land below the status bar (a status-bar tap is scroll-to-top).
+  and on a Settings replay (`testGuideShowsPageTitleInNavigationBar`), slab and Duo rail
+  geometry gates, swipe-down dismissal, viewed-pages-only across a relaunch; needs
+  `mock_service.py --port 8765`).
 - `contracts/product.json` has no `first-run` control entry yet (orchestrator-owned file, not
   edited by this lane) — `check_docs.py` reports the same pending "topic not in contracts"
   warning that `songs-section-index` already has on `master`.

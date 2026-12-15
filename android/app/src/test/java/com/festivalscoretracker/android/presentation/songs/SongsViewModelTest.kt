@@ -83,6 +83,7 @@ class SongsViewModelTest {
         assertEquals(listOf("a", "b", "c"), state.rows.map { it.song.songId })
         assertEquals(listOf("A", "B", "G"), state.sections.map { it.label })
         assertEquals(3, state.totalSongs)
+        assertEquals("3 Songs", state.headerSubtitle)
         assertFalse(state.sortChanged)
         assertFalse(state.hasPlayer)
 
@@ -92,11 +93,14 @@ class SongsViewModelTest {
         assertEquals(3, vm.uiState.value.rows.size)
         advanceUntilIdle()
         assertEquals(listOf("c"), vm.uiState.value.rows.map { it.song.songId })
+        assertEquals("1 Filtered Song · 3 Total Songs", vm.uiState.value.headerSubtitle)
         vm.onSearchChange("zzz")
         advanceUntilIdle()
         assertEquals("No songs match your search.", vm.uiState.value.emptyMessage)
+        assertEquals("0 Filtered Songs · 3 Total Songs", vm.uiState.value.headerSubtitle)
         vm.onSearchChange("")
         advanceUntilIdle()
+        assertEquals("3 Songs", vm.uiState.value.headerSubtitle)
 
         inputs.settings.value = AppSettings(songSort = SongSortMode.Year, songSortAscending = false)
         advanceUntilIdle()

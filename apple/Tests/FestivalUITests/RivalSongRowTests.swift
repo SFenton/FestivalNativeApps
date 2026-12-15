@@ -1,6 +1,9 @@
 #if os(macOS)
 import AppKit
 #endif
+#if os(iOS)
+import UIKit
+#endif
 import Foundation
 import SwiftUI
 import Testing
@@ -14,13 +17,16 @@ import FestivalDesign
 ///
 /// - Parameters:
 ///   - instrument: Chart instrument; an unknown value hides the instrument icon.
+///   - userRank: Player's leaderboard rank.
 ///   - delta: `rankDelta`, positive when the player leads.
 /// - Returns: The comparison.
-private func songComparison(instrument: String = "Solo_Guitar", delta: Int) -> RivalSongComparison {
+private func songComparison(
+    instrument: String = "Solo_Guitar", userRank: Int = 12, delta: Int
+) -> RivalSongComparison {
     let json = """
     {"songId":"fixture-pulse","title":"Pulse","artist":"Fixture Band","instrument":"\(instrument)",
      "userInstrument":null,"rivalInstrument":null,
-     "userRank":12,"rivalRank":\(12 + delta),"rankDelta":\(delta),"userScore":100,"rivalScore":90}
+     "userRank":\(userRank),"rivalRank":\(userRank + delta),"rankDelta":\(delta),"userScore":100,"rivalScore":90}
     """
     return try! JSONDecoder().decode(RivalSongComparison.self, from: Data(json.utf8))
 }
@@ -60,6 +66,21 @@ private func songComparison(instrument: String = "Solo_Guitar", delta: Int) -> R
             == "Pulse, you rank 12, Ava ranks 13, you lead",
         "an unknown chart is left out"
     )
+}
+
+@Test func rivalPillWidthBenchmarkTracksWidestRanksAcrossCards() {
+    let benchmark = RivalPillWidthBenchmark(
+        playerName: "SFentonX",
+        rivalName: "Ava",
+        songs: [
+            songComparison(userRank: 5, delta: 2),
+            songComparison(userRank: 1_240, delta: 10_000),
+        ]
+    )
+    #expect(benchmark.playerSample == "#8888 SFentonX")
+    #expect(benchmark.rivalSample == "#88888 Ava")
+    #expect(RivalPillWidthBenchmark.firstRunHeadToHead.playerSample == "#88 You")
+    #expect(RivalPillWidthBenchmark.firstRunHeadToHead.rivalSample == "#88 \(FirstRunRivalDemoCopy.headToHeadRival)")
 }
 
 #if os(macOS)
@@ -175,29 +196,189 @@ private func rowElement(in host: NSView) -> (label: String, frame: CGRect)? {
 }
 
 /// One element reads the song, both ranks and the leader; the art is hidden and the row
-/// keeps a 44 pt target. At accessibility sizes the pills take a line each (and wrap), so
-/// the row grows instead of truncating (HIG Typography). macOS does not scale fonts with
-/// Dynamic Type, so the growth measured here is the stacking alone.
+/// keeps a 44 pt target. When both equal-width chips fit on one line, the row stays compact;
+/// when a longer rival name cannot fit on one line, the pills stack into two single-line rows.
 @MainActor
-@Test func rivalSongRowIsOneLabelledElementAndGrowsAtAccessibilitySizes() async throws {
+@Test func rivalSongRowIsOneLabelledElementAndStacksToTwoRowsWhenNeeded() async throws {
     // No instrument icon, so the text column (not the 72 pt art + icon column) sets the height.
     let song = songComparison(instrument: "Unknown", delta: -2)
-    let name = "Ava"
-    let regularHost = hostedRow(song, rivalName: name, height: 400)
-    let regularWindow = nativeHostedWindow(regularHost, size: CGSize(width: 390, height: 400))
-    defer { regularWindow.contentView = nil }
-    try await nativeHostedSettle(regularHost, untilText: ["you rank 12"])
-    let regular = try #require(rowElement(in: regularHost))
-    #expect(regular.label == RivalSongRowContent.accessibilityLabel(for: song, rivalName: name))
-    #expect(regular.frame.height >= 44)
-    #expect(!nativeHostedAccessibility(regularHost).texts.contains { $0 == "#12 SFentonX" })
+    let shortName = "Ava"
+    let oneRowHost = hostedRow(song, rivalName: shortName, height: 400)
+    let oneRowWindow = nativeHostedWindow(oneRowHost, size: CGSize(width: 390, height: 400))
+    defer { oneRowWindow.contentView = nil }
+    try await nativeHostedSettle(oneRowHost, untilText: ["you rank 12"])
+    let oneRow = try #require(rowElement(in: oneRowHost))
+    #expect(oneRow.label == RivalSongRowContent.accessibilityLabel(for: song, rivalName: shortName))
+    #expect(oneRow.frame.height >= 44)
+    #expect(!nativeHostedAccessibility(oneRowHost).texts.contains { $0 == "#12 SFentonX" })
 
-    let largeHost = hostedRow(song, rivalName: name, height: 400, typeSize: .accessibility5)
-    let largeWindow = nativeHostedWindow(largeHost, size: CGSize(width: 390, height: 400))
-    defer { largeWindow.contentView = nil }
-    try await nativeHostedSettle(largeHost, untilText: ["you rank 12"])
-    let large = try #require(rowElement(in: largeHost))
-    #expect(large.label == regular.label)
-    #expect(large.frame.height > regular.frame.height + 8)
+    let longName = "VeryLongRivalDisplayName"
+    let twoRowHost = hostedRow(song, rivalName: longName, height: 400)
+    let twoRowWindow = nativeHostedWindow(twoRowHost, size: CGSize(width: 390, height: 400))
+    defer { twoRowWindow.contentView = nil }
+    try await nativeHostedSettle(twoRowHost, untilText: ["you rank 12"])
+    let twoRow = try #require(rowElement(in: twoRowHost))
+    #expect(twoRow.label == RivalSongRowContent.accessibilityLabel(for: song, rivalName: longName))
+    #expect(twoRow.frame.height > oneRow.frame.height + 8)
+}
+#endif
+
+#if os(iOS)
+@MainActor
+@Suite("UIKit rival song row")
+struct UIKitRivalSongRowTests {
+    @Test("Short names fit in one row with equal needed pill widths")
+    func oneRowEqualNeededWidths() throws {
+        let row = makeRow(playerName: "Me", rivalName: "KeyDrifter", delta: 1, width: 330)
+        let pills = try #require(row.pillsStack)
+        let player = try #require(row.playerPill)
+        let rival = try #require(row.rivalPill)
+        #expect(pills.axis == .horizontal)
+        #expect(pills.distribution == .fill)
+        #expect(abs(player.bounds.width - rival.bounds.width) < 0.5)
+        // Sized to what the wider chip needs, not stretched to half the card width.
+        #expect(player.bounds.width < (pills.bounds.width - 6) / 2 - 1)
+        #expect(player.label.numberOfLines == 1)
+        #expect(rival.label.numberOfLines == 1)
+        #expect(player.label.lineBreakMode == .byTruncatingTail)
+        #expect(rival.label.lineBreakMode == .byTruncatingTail)
+    }
+
+    @Test("Longer names stack into two equal-width rows sized to fit the wider chip")
+    func twoRowEqualNeededWidths() throws {
+        let row = makeRow(playerName: "SFentonX", rivalName: "Fixture Rival Golf", delta: 1, width: 330)
+        let pills = try #require(row.pillsStack)
+        let player = try #require(row.playerPill)
+        let rival = try #require(row.rivalPill)
+        #expect(pills.axis == .vertical)
+        #expect(pills.distribution == .fill)
+        #expect(abs(player.bounds.width - rival.bounds.width) < 0.5)
+        // Not stretched across unused column width when the wider name fits cleanly.
+        #expect(player.bounds.width < pills.bounds.width - 1)
+        #expect(abs(player.bounds.height - rival.bounds.height) < 0.5)
+    }
+
+    @Test("Ultra-long rival name caps both chips to the card column and ellipsizes on one line")
+    func ultraLongNameCapsAndNeverWraps() throws {
+        let row = makeRow(
+            playerName: "SFentonX",
+            rivalName: "UltraLongCompetitiveFestivalPlayerNameThatMustEllipsize",
+            delta: 1,
+            width: 390
+        )
+        let pills = try #require(row.pillsStack)
+        let player = try #require(row.playerPill)
+        let rival = try #require(row.rivalPill)
+        #expect(pills.axis == .vertical)
+        #expect(abs(player.bounds.width - rival.bounds.width) < 0.5)
+        #expect(abs(player.bounds.width - pills.bounds.width) < 0.5)
+        #expect(rival.label.numberOfLines == 1)
+        #expect(rival.label.lineBreakMode == .byTruncatingTail)
+        #expect(abs(player.bounds.height - rival.bounds.height) < 0.5)
+    }
+
+    @Test("Shared benchmark keeps chip widths and row count identical across cards")
+    func sharedBenchmarkAlignsWidthsAcrossCards() throws {
+        let narrowRankSong = songComparison(userRank: 5, delta: 1)
+        let wideRankSong = songComparison(userRank: 1_240, delta: 10_000)
+        let benchmark = RivalPillWidthBenchmark(
+            playerName: "SFentonX",
+            rivalName: "Ava",
+            songs: [narrowRankSong, wideRankSong]
+        )
+        let cardOneRow = makeRow(
+            song: narrowRankSong, playerName: "SFentonX", rivalName: "Ava",
+            width: 390, pillBenchmark: benchmark
+        )
+        let cardTwoRow = makeRow(
+            song: wideRankSong, playerName: "SFentonX", rivalName: "Ava",
+            width: 390, pillBenchmark: benchmark
+        )
+        let p1 = try #require(cardOneRow.playerPill)
+        let r1 = try #require(cardOneRow.rivalPill)
+        let p2 = try #require(cardTwoRow.playerPill)
+        let r2 = try #require(cardTwoRow.rivalPill)
+        #expect(try #require(cardOneRow.pillsStack).axis == (try #require(cardTwoRow.pillsStack)).axis)
+        #expect(abs(p1.bounds.width - r1.bounds.width) < 0.5)
+        #expect(abs(p2.bounds.width - r2.bounds.width) < 0.5)
+        #expect(abs(p1.bounds.width - p2.bounds.width) < 0.5)
+    }
+
+    @Test("Every row's delta column shares the same trailing edge")
+    func deltaColumnsAlign() throws {
+        let first = makeRow(delta: 1, width: 390)
+        let second = makeRow(delta: 9_999, width: 390)
+        let firstDelta = try #require(first.deltaColumn)
+        let secondDelta = try #require(second.deltaColumn)
+        let firstFrame = first.convert(firstDelta.bounds, from: firstDelta)
+        let secondFrame = second.convert(secondDelta.bounds, from: secondDelta)
+        #expect(abs(firstFrame.maxX - secondFrame.maxX) < 0.5)
+        #expect(abs(firstDelta.bounds.width - secondDelta.bounds.width) < 0.5)
+    }
+
+    @Test("AX5 stacks single-line equal-width pills without wrapping or splitting VoiceOver")
+    func accessibilityTextStacksWithoutWrappingOrSplittingVoiceOver() throws {
+        let row = makeRow(
+            delta: -2,
+            width: 390,
+            contentSize: .accessibilityExtraExtraExtraLarge
+        )
+        let pills = try #require(row.pillsStack)
+        let player = try #require(row.playerPill)
+        let rival = try #require(row.rivalPill)
+        #expect(pills.axis == .vertical)
+        #expect(pills.distribution == .fill)
+        #expect(abs(player.bounds.width - rival.bounds.width) < 0.5)
+        #expect(player.label.numberOfLines == 1)
+        #expect(rival.label.numberOfLines == 1)
+        #expect(abs(player.bounds.height - rival.bounds.height) < 0.5)
+        #expect(row.isAccessibilityElement)
+        #expect(row.accessibilityLabel ==
+            "Pulse, Lead, you rank 12, KeyDrifter ranks 10, KeyDrifter leads"
+        )
+    }
+
+    private func makeRow(
+        song: RivalSongComparison? = nil,
+        playerName: String = "Me",
+        rivalName: String = "KeyDrifter",
+        delta: Int = 1,
+        width: CGFloat,
+        contentSize: UIContentSizeCategory = .large,
+        pillBenchmark: RivalPillWidthBenchmark? = nil
+    ) -> UKRivalSongRowView {
+        let session = FestivalSession(
+            factory: { throw FestivalAPIError.invalidResource }
+        )
+        let row = UKRivalSongRowView(
+            song: song ?? songComparison(delta: delta),
+            albumArt: nil,
+            session: session,
+            playerName: playerName,
+            rivalName: rivalName,
+            opensSong: true,
+            pillBenchmark: pillBenchmark
+        )
+        row.translatesAutoresizingMaskIntoConstraints = true
+        row.traitOverrides.preferredContentSizeCategory = contentSize
+        row.frame = CGRect(
+            x: 0, y: 0, width: width,
+            height: contentSize.isAccessibilityCategory ? 420 : 140
+        )
+        row.updateTraitsIfNeeded()
+        row.pillsStack?.updateTraitsIfNeeded()
+        row.setNeedsLayout()
+        row.layoutIfNeeded()
+        row.layoutIfNeeded()
+        let fitted = row.systemLayoutSizeFitting(
+            CGSize(width: width, height: UIView.layoutFittingCompressedSize.height),
+            withHorizontalFittingPriority: .required,
+            verticalFittingPriority: .fittingSizeLevel
+        )
+        row.frame = CGRect(x: 0, y: 0, width: width, height: ceil(fitted.height))
+        row.setNeedsLayout()
+        row.layoutIfNeeded()
+        return row
+    }
 }
 #endif

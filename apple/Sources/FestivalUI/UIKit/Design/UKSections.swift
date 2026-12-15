@@ -1,4 +1,5 @@
 #if os(iOS)
+import FestivalCore
 import FestivalDesign
 import UIKit
 
@@ -11,6 +12,9 @@ import UIKit
 final class UKSectionHeaderView: UIView, UKWidthDependent {
     private let hingeProvider: (() -> CGRect?)?
     private var textTrailing: NSLayoutConstraint?
+    private let subtitleLabel: UKLabel
+    private let subtitleText: String?
+    private let textStack = UIStackView()
 
     /// Creates a section header.
     ///
@@ -18,31 +22,36 @@ final class UKSectionHeaderView: UIView, UKWidthDependent {
     ///   - title: Title Case heading text.
     ///   - subtitle: Optional supporting line (white).
     ///   - identifier: Optional test identifier for the heading itself.
+    ///   - subtitleIdentifier: Optional identifier for the supporting line.
     ///   - usesSwiftUILeading: Match the SwiftUI line spacing when the subtitle wraps.
     ///   - hingeProvider: Active fold in window coordinates for a full-width section.
     init(
-        _ title: String, subtitle: String? = nil, identifier: String? = nil, usesSwiftUILeading: Bool = false,
+        _ title: String, subtitle: String? = nil, identifier: String? = nil,
+        subtitleIdentifier: String? = nil, usesSwiftUILeading: Bool = false,
         hingeProvider: (() -> CGRect?)? = nil
     ) {
         self.hingeProvider = hingeProvider
+        subtitleText = subtitle
+        subtitleLabel = UKLabel(subtitle, style: .subheadline, usesSwiftUILeading: usesSwiftUILeading)
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         let titleLabel = UKLabel(title, style: .headline).asHeader()
         titleLabel.setContentCompressionResistancePriority(.required, for: .vertical)
         titleLabel.accessibilityIdentifier = identifier
-        let subtitleLabel = UKLabel(subtitle, style: .subheadline, usesSwiftUILeading: usesSwiftUILeading)
+        subtitleLabel.accessibilityIdentifier = subtitleIdentifier
         subtitleLabel.setContentCompressionResistancePriority(.required, for: .vertical)
         subtitleLabel.isHidden = subtitle == nil
-        let stack = UIStackView(arrangedSubviews: [titleLabel, subtitleLabel])
-        stack.axis = .vertical
-        stack.spacing = 2
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(stack)
-        let trailing = stack.trailingAnchor.constraint(equalTo: trailingAnchor)
+        textStack.addArrangedSubview(titleLabel)
+        textStack.addArrangedSubview(subtitleLabel)
+        textStack.axis = .vertical
+        textStack.spacing = 2
+        textStack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(textStack)
+        let trailing = textStack.trailingAnchor.constraint(equalTo: trailingAnchor)
         textTrailing = trailing
         NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor), trailing,
-            stack.topAnchor.constraint(equalTo: topAnchor), stack.bottomAnchor.constraint(equalTo: bottomAnchor),
+            textStack.leadingAnchor.constraint(equalTo: leadingAnchor), trailing,
+            textStack.topAnchor.constraint(equalTo: topAnchor), textStack.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
     }
 
@@ -67,6 +76,28 @@ final class UKSectionHeaderView: UIView, UKWidthDependent {
     override func layoutSubviews() {
         super.layoutSubviews()
         prepare(width: bounds.width)
+    }
+
+    /// Shows or hides the optional support line without replacing the heading.
+    ///
+    /// - Parameter visible: Whether the subtitle participates in layout and accessibility.
+    func setSubtitleVisible(_ visible: Bool) {
+        let shouldShow = visible && subtitleText != nil
+        // Re-applying the same state from a parent's layout pass must not dirty layout again.
+        let showing = subtitleLabel.superview != nil
+        if shouldShow == showing, !shouldShow || subtitleLabel.text == subtitleText { return }
+        if shouldShow {
+            if subtitleLabel.superview == nil {
+                textStack.addArrangedSubview(subtitleLabel)
+            }
+            subtitleLabel.text = subtitleText
+            subtitleLabel.accessibilityElementsHidden = false
+        } else {
+            subtitleLabel.text = nil
+            subtitleLabel.accessibilityElementsHidden = true
+            subtitleLabel.removeFromSuperview()
+        }
+        setNeedsLayout()
     }
 }
 
@@ -195,7 +226,7 @@ final class UKViewAllButton: UIButton {
         self.onTap = onTap
         super.init(frame: .zero)
         var configuration = UIButton.Configuration.plain()
-        configuration.title = "View All"
+        configuration.title = ViewAllCta.viewAll
         configuration.baseForegroundColor = BrandUIColors.accentBlue
         configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
             var attributes = attributes
@@ -205,7 +236,7 @@ final class UKViewAllButton: UIButton {
         self.configuration = configuration
         titleLabel?.adjustsFontForContentSizeCategory = true
         translatesAutoresizingMaskIntoConstraints = false
-        accessibilityLabel = "View All \(listName)"
+        accessibilityLabel = ViewAllCta.viewAll(listName: listName)
         accessibilityIdentifier = identifier
         addAction(UIAction { [weak self] _ in self?.onTap?() }, for: .primaryActionTriggered)
         NSLayoutConstraint.activate([
@@ -264,6 +295,12 @@ final class UKGroupSectionView: UIView {
 
     /// Corner radius of the card (the Rivals and Settings group card).
     static let cornerRadius = FestivalGroupCardMetrics.cornerRadius
+    /// Corner radius of the opaque grouped-list form surface.
+    static var formCornerRadius: CGFloat {
+        if #available(iOS 26.0, *) { 26 } else { 10 }
+    }
+    /// Default opaque fill of the grouped-list form surface.
+    static var formFill: UIColor { .secondarySystemGroupedBackground }
     /// Minimum height of a padded row.
     static let minimumRowHeight: CGFloat = 44
     /// Default horizontal inset on each side of a padded content row.
@@ -273,12 +310,20 @@ final class UKGroupSectionView: UIView {
     private let actionHolder = UIView()
     private let rowStyle: FestivalGroupRows
     private let surface: Surface
-    private var headerView: UIView?
+    /// Visible header holder, exposed so guide motion can stagger it independently.
+    private(set) var headerView: UIView?
+    private var contentCard: UKCardView?
+    /// Material or form card, exposed so guide motion never multiplies a parent fade.
+    private(set) var cardView: UIView = .init()
     private var onWidthChange: ((CGFloat, UITraitCollection) -> Void)?
     private var measuredWidth: CGFloat?
     private var measuredTextSize: UIContentSizeCategory?
+    private var rowViews: [UIView] = []
+    private var arrangedRowViews: [UIView] = []
+    private var separators: [UKHairlineView] = []
 
-    private static let formInset: CGFloat = 20
+    /// Horizontal inset shared by form cards and their visible headers.
+    static let formInset: CGFloat = 20
     private static let formDisclosureHeaderInset: CGFloat = 15
     /// The part of the native 15 pt text inset inside a form's 4 pt padded row.
     static let formTextPadding: CGFloat = 11
@@ -330,19 +375,17 @@ final class UKGroupSectionView: UIView {
             let material = UKCardView(cornerRadius: Self.cornerRadius)
             material.embed(cardContent)
             if case .flush = rows { material.clipsContent = true }
+            contentCard = material
             card = material
         case .form:
             let group = Self.inset(cardContent, horizontal: 0)
-            group.backgroundColor = formFill ?? .secondarySystemGroupedBackground
+            group.backgroundColor = formFill ?? Self.formFill
             group.layer.cornerCurve = .continuous
-            if #available(iOS 26.0, *) {
-                group.layer.cornerRadius = 26
-            } else {
-                group.layer.cornerRadius = 10
-            }
+            group.layer.cornerRadius = Self.formCornerRadius
             group.clipsToBounds = true
             card = group
         }
+        cardView = card
         let headerView = header.map { Self.inset($0, horizontal: surface == .form ? Self.formInset : 4) }
         self.headerView = headerView
         let outer = UIStackView(arrangedSubviews: [headerView, card].compactMap { $0 })
@@ -401,8 +444,13 @@ final class UKGroupSectionView: UIView {
     /// - Parameter rows: The row views.
     func setRows(_ rows: [UIView]) {
         rowStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        rowViews = []
+        arrangedRowViews = []
+        separators = []
         if surface == .form, case .padded = rowStyle {
-            Self.formRows(rows).forEach(rowStack.addArrangedSubview)
+            rowViews = Self.formRows(rows)
+            arrangedRowViews = rowViews
+            arrangedRowViews.forEach(rowStack.addArrangedSubview)
             return
         }
         for (index, row) in rows.enumerated() {
@@ -411,12 +459,55 @@ final class UKGroupSectionView: UIView {
                     ? UKHairlineView(leadingInset: Self.formInset, trailingInset: Self.formInset, color: .separator)
                     : UKHairlineView(leadingInset: rowStyle.separatorInset)
                 rowStack.addArrangedSubview(separator)
+                separators.append(separator)
             }
+            let arrangedRow: UIView
             switch rowStyle {
-            case .padded: rowStack.addArrangedSubview(Self.paddedRow(row))
-            case .flush: rowStack.addArrangedSubview(row)
+            case .padded: arrangedRow = Self.paddedRow(row)
+            case .flush: arrangedRow = row
             }
+            rowStack.addArrangedSubview(arrangedRow)
+            rowViews.append(row)
+            arrangedRowViews.append(arrangedRow)
         }
+    }
+
+    /// The material surface, for consumers that fade the card independently of its rows.
+    var cardSurface: UKCardView? { contentCard }
+
+    /// The hairline immediately above a row, if it is not the first row.
+    ///
+    /// - Parameter row: Row passed to ``setRows(_:)``.
+    /// - Returns: The separator to animate or hide with that row.
+    func separator(above row: UIView) -> UKHairlineView? {
+        rowViews.firstIndex { $0 === row }.flatMap(separator(aboveRow:))
+    }
+
+    /// Shows a whole prefix of rows, including the separator only above a shown row.
+    ///
+    /// - Parameter count: Number of source rows to leave visible.
+    func setVisibleRowCount(_ count: Int) {
+        let visible = min(max(0, count), rowViews.count)
+        for (index, row) in rowViews.enumerated() { row.isHidden = index >= visible }
+        for (index, separator) in separators.enumerated() {
+            separator.isHidden = index + 1 >= visible
+        }
+        rowStack.updateConstraintsIfNeeded()
+    }
+
+    /// Separator above a source row, or nil for the first row.
+    ///
+    /// - Parameter index: Index of the row passed to ``setRows(_:)``.
+    /// - Returns: The hairline above that row.
+    func separator(aboveRow index: Int) -> UKHairlineView? {
+        guard index > 0, index - 1 < separators.count else { return nil }
+        return separators[index - 1]
+    }
+
+    /// Fade distance applied to the material only; row text and actions remain opaque.
+    var surfaceTopFade: CGFloat? {
+        get { contentCard?.surfaceTopFade }
+        set { contentCard?.surfaceTopFade = newValue }
     }
 
     /// Builds padded form rows with the dividers inside their height. Disclosure children
@@ -525,8 +616,28 @@ final class UKGroupSectionView: UIView {
 
     /// The exact card height at `width`, including all padded rows and the in-card action.
     func fittedHeight(at width: CGFloat) -> CGFloat {
-        let rowsHeight = rowStack.arrangedSubviews.reduce(CGFloat(0)) {
-            $0 + UKSelfSizing.fittingHeight(of: $1, width: width)
+        let visible = rowStack.arrangedSubviews.filter { !$0.isHidden }
+        return fittedHeight(at: width, rowStackViews: visible)
+    }
+
+    /// Measures one complete source-row prefix without changing the displayed prefix.
+    ///
+    /// - Parameters:
+    ///   - width: Card width in points.
+    ///   - visibleRowCount: Number of source rows to measure.
+    /// - Returns: The exact card height for that prefix, including the action and header.
+    func fittedHeight(at width: CGFloat, visibleRowCount: Int) -> CGFloat {
+        let count = min(max(0, visibleRowCount), arrangedRowViews.count)
+        let rows = Array(arrangedRowViews.prefix(count))
+        let rowSeparators = Array(separators.prefix(max(0, count - 1)))
+        return fittedHeight(at: width, rowStackViews: rows + rowSeparators)
+    }
+
+    private func fittedHeight(at width: CGFloat, rowStackViews: [UIView]) -> CGFloat {
+        let rowsHeight = UKSelfSizing.withUnhiddenArrangedSubviews(in: rowStack) {
+            rowStackViews.reduce(CGFloat(0)) {
+                $0 + UKSelfSizing.fittingHeight(of: $1, width: width)
+            }
         }
         var cardHeight = rowsHeight
         if !actionHolder.isHidden, let action = actionHolder.subviews.first {

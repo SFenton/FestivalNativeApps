@@ -28,4 +28,5 @@ public enum BrandTokens {
     public static let textMuted = Color(.sRGB, red: 136.0 / 255, green: 153.0 / 255, blue: 170.0 / 255, opacity: 255.0 / 255)
     public static let textPrimary = Color(.sRGB, red: 255.0 / 255, green: 255.0 / 255, blue: 255.0 / 255, opacity: 255.0 / 255)
     public static let textSecondary = Color(.sRGB, red: 215.0 / 255, green: 222.0 / 255, blue: 232.0 / 255, opacity: 255.0 / 255)
+    public static let textTertiary = Color(.sRGB, red: 154.0 / 255, green: 166.0 / 255, blue: 178.0 / 255, opacity: 255.0 / 255)
 }

@@ -25,11 +25,21 @@ private actor FrozenRivalDetailTransport: HTTPTransport {
              "readyForPinning":true,"pinningEnabled":true,"unreadySurfaces":[]}
             """.utf8))
         case "/api/player/player1/rivals/all":
-            return rivalsAll
+            return rivalsAll.status == 200
+                ? HTTPResult(
+                    status: 200, data: rivalsAll.data,
+                    headers: ["X-FST-Publication-Id": "7"]
+                )
+                : rivalsAll
         case let path where path.hasPrefix("/api/player/player1/rivals/"):
             return HTTPResult(
                 status: 503, data: Data(),
                 headers: ["Retry-After": "30", ServiceFreezeReason.header: "post-process"]
+            )
+        case let path where path.hasPrefix("/api/player/player1/leaderboard-rivals/"):
+            return HTTPResult(
+                status: 503, data: Data(),
+                headers: ["Retry-After": "30", ServiceFreezeReason.header: "publish"]
             )
         default:
             return HTTPResult(status: 503, data: Data())
@@ -110,4 +120,82 @@ private let rivalsAllBody = Data("""
         if case FestivalAPIError.publicReadFrozen(reason: "post-process", retryAfter: "30") = error { return true }
         return false
     }
+}
+
+@MainActor
+@Test func frozenLeaderboardRivalDetailFallsBackToRivalsAllWhenInstrumentHasSamples() async throws {
+    let transport = FrozenRivalDetailTransport(rivalsAll: HTTPResult(status: 200, data: rivalsAllBody))
+    let (session, storage, suite) = try frozenSession(transport)
+    defer { storage.removePersistentDomain(forName: suite) }
+
+    let detail = try await session.rivalDetail(
+        forScope: .leaderboard(instrument: "Solo_PeripheralGuitar", rankBy: .totalscore),
+        rivalId: "rival9", visibleInstruments: Instrument.allCases
+    )
+    #expect(detail.source == RivalDetailFallback.source)
+    #expect(detail.songs.map(\.songId) == ["s1"])
+}
+
+@MainActor
+@Test func frozenLeaderboardRivalDetailKeepsFreezeErrorInsteadOfShowingEmptyWhenRivalsAllLacksInstrument() async throws {
+    let transport = FrozenRivalDetailTransport(rivalsAll: HTTPResult(status: 200, data: rivalsAllBody))
+    let (session, storage, suite) = try frozenSession(transport)
+    defer { storage.removePersistentDomain(forName: suite) }
+
+    await #expect {
+        _ = try await session.rivalDetail(
+            forScope: .leaderboard(instrument: "Solo_Drums", rankBy: .totalscore),
+            rivalId: "rival9", visibleInstruments: Instrument.allCases
+        )
+    } throws: { error in
+        if case FestivalAPIError.publicReadFrozen(reason: "publish", retryAfter: "30") = error { return true }
+        return false
+    }
+}
+
+@MainActor
+@Test func partialEmptyPlusFreezeTriggersRivalsAllFallbackInsteadOfShowingNoSharedSongs() async throws {
+    actor MixedTransport: HTTPTransport {
+        func send(_ request: URLRequest) async throws -> HTTPResult {
+            guard let path = request.url?.path else { return HTTPResult(status: 400, data: Data()) }
+            switch path {
+            case "/api/publication":
+                return HTTPResult(status: 200, data: Data("""
+                {"contractVersion":1,"publicationId":7,"publishedScrapeId":42,
+                 "readyForPinning":true,"pinningEnabled":true,"unreadySurfaces":[]}
+                """.utf8))
+            case "/api/player/player1/rivals/all":
+                return HTTPResult(status: 200, data: rivalsAllBody, headers: ["X-FST-Publication-Id": "7"])
+            case "/api/player/player1/rivals/03/rival9":
+                // First scope has no shared songs (404 -> empty response).
+                return HTTPResult(status: 404, data: Data())
+            case "/api/player/player1/rivals/30/rival9":
+                // Second scope is frozen (503).
+                return HTTPResult(
+                    status: 503, data: Data(),
+                    headers: ["Retry-After": "30", ServiceFreezeReason.header: "publish"]
+                )
+            default:
+                return HTTPResult(status: 404, data: Data())
+            }
+        }
+    }
+    let client = try FestivalAPI(transport: MixedTransport())
+    let suite = "fst.tests.rival-mixed.\(UUID().uuidString)"
+    let storage = try #require(UserDefaults(suiteName: suite))
+    defer { storage.removePersistentDomain(forName: suite) }
+    let identity = ["accountId": "player1", "displayName": "Player"]
+    storage.set(try JSONSerialization.data(withJSONObject: identity), forKey: SelectedPlayerIdentity.storageKey)
+    let session = FestivalSession(factory: { client }, selectionStorage: storage)
+
+    let detail = try await session.rivalDetail(
+        forScope: .song(instruments: [
+            Instrument.lead.rawValue, Instrument.bass.rawValue,
+            Instrument.proLead.rawValue, Instrument.proBass.rawValue,
+        ]),
+        rivalId: "rival9",
+        visibleInstruments: [.lead, .bass, .proLead, .proBass]
+    )
+    #expect(detail.source == RivalDetailFallback.source)
+    #expect(detail.songs.map(\.songId) == ["s1", "s0"])
 }

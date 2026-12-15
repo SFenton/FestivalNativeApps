@@ -52,8 +52,9 @@ struct FirstRunDemoContent: View {
         case "playerhistory-score-list": FirstRunPlayerHistoryScoreListDemo()
         case "playerhistory-sort": FirstRunPlayerHistorySortDemo()
 
-        // Statistics (6)
+        // Statistics (7)
         case "statistics-select-profile": FirstRunStatsSelectProfileDemo()
+        case "statistics-switch-profile": FirstRunStatsSwitchProfileDemo()
         case "statistics-drill-down": FirstRunStatsDrillDownDemo()
         case "statistics-overview": FirstRunStatsOverviewDemo()
         case "statistics-instrument-breakdown": FirstRunStatsInstrumentBreakdownDemo()
@@ -106,7 +107,8 @@ struct FirstRunDemoContent: View {
         "songinfo-paths", "songinfo-shop-button", "songinfo-new-in-shop",
         "songinfo-leaving-tomorrow",
         "playerhistory-score-list", "playerhistory-sort",
-        "statistics-select-profile", "statistics-drill-down", "statistics-overview",
+        "statistics-select-profile", "statistics-switch-profile",
+        "statistics-drill-down", "statistics-overview",
         "statistics-instrument-breakdown", "statistics-percentiles", "statistics-top-songs",
         "suggestions-category-card", "suggestions-global-filter",
         "suggestions-instrument-filter", "suggestions-infinite-scroll",

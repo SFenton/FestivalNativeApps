@@ -227,11 +227,23 @@ def run_guards(pattern: dict[str, Any], root: Path, report: Report,
             if matches(rel, allow):
                 continue
             try:
-                lines = (root / rel).read_text(encoding="utf-8", errors="replace").splitlines()
+                text = (root / rel).read_text(encoding="utf-8", errors="replace")
+                lines = text.splitlines()
             except OSError:
                 continue
-            for number, line in enumerate(lines, 1):
-                if COMMENT.match(line) or not regex.search(line):
+            if guard.get("multiline"):
+                candidates = (
+                    (text.count("\n", 0, match.start()) + 1, match.group(0))
+                    for match in regex.finditer(text)
+                )
+            else:
+                candidates = (
+                    (number, line)
+                    for number, line in enumerate(lines, 1)
+                    if regex.search(line)
+                )
+            for number, matched in candidates:
+                if COMMENT.match(lines[number - 1]):
                     continue
                 if rel in debt:
                     seen_debt.add(rel)

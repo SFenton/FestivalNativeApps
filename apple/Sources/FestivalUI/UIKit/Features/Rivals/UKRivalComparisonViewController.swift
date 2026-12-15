@@ -110,12 +110,19 @@ class UKRivalComparisonViewController: UKRivalsPageViewController, UKPageMenuPro
     /// - Parameters:
     ///   - song: The comparison.
     ///   - rivalName: The rival's display name.
+    ///   - pillBenchmark: Shared chip-width benchmark across sibling rows and cards.
     /// - Returns: The row.
-    func songRow(_ song: RivalSongComparison, rivalName: String) -> UIView {
+    func songRow(
+        _ song: RivalSongComparison,
+        rivalName: String,
+        pillBenchmark: RivalPillWidthBenchmark
+    ) -> UIView {
         let match = songsById[song.songId]
         let row = UKRivalSongRowView(
             song: song, albumArt: match?.albumArt, session: session,
-            playerName: session.selectedPlayer?.displayName ?? "You", rivalName: rivalName, opensSong: match != nil
+            playerName: session.selectedPlayer?.displayName ?? "You",
+            rivalName: rivalName, opensSong: match != nil,
+            pillBenchmark: pillBenchmark
         )
         if let match {
             row.onSelect = { [weak navigator = context.navigator] in navigator?.push(.songDetail(match)) }
@@ -178,6 +185,12 @@ final class UKRivalDetailViewController: UKRivalComparisonViewController {
         ukSetPageTitle(pageTitle, mode: .inline)
         let scope = scope
         let rivalName = detail.rival.displayName ?? routeName ?? "Rival"
+        let playerName = session.selectedPlayer?.displayName ?? "You"
+        let pillBenchmark = RivalPillWidthBenchmark(
+            playerName: playerName,
+            rivalName: rivalName,
+            songs: categories.flatMap { Array($0.songs.prefix(5)) }
+        )
         let hero = makeHeroTitle(
             instrument: nil, title: pageTitle, subtitle: RivalDetailScreen.subtitle(for: scope),
             subtitleInstrument: RivalDetailScreen.subtitleInstrument(for: scope),
@@ -191,8 +204,10 @@ final class UKRivalDetailViewController: UKRivalComparisonViewController {
         add(cards)
         for (index, category) in categories.enumerated() {
             let group = UKGroupSectionView(category.title, subtitle: category.subtitle)
-            group.setRows(category.songs.prefix(5).map { songRow($0, rivalName: rivalName) })
-            group.setAction(UKPurpleActionButton(title: "View All", card: category.title
+            group.setRows(category.songs.prefix(5).map {
+                songRow($0, rivalName: rivalName, pillBenchmark: pillBenchmark)
+            })
+            group.setAction(UKPurpleActionButton(title: ViewAllCta.viewAll, card: category.title
             , identifier: "fst.rival-detail.category.\(category.key).view-all") { [weak self] in
                 guard let self else { return }
                 self.context.navigator?.push(.rivalry(rivalId: self.rivalId, mode: category.key, name: detail.rival.displayName ?? self.routeName, scope: scope))
@@ -259,8 +274,16 @@ final class UKRivalryViewController: UKRivalComparisonViewController {
         add(hero)
         UKFadeIn.fadeIn(hero)
         let rivalName = detail.rival.displayName ?? routeName ?? "Rival"
+        let playerName = session.selectedPlayer?.displayName ?? "You"
+        let pillBenchmark = RivalPillWidthBenchmark(
+            playerName: playerName,
+            rivalName: rivalName,
+            songs: category.songs
+        )
         let group = UKGroupSectionView()
-        group.setRows(category.songs.map { songRow($0, rivalName: rivalName) })
+        group.setRows(category.songs.map {
+            songRow($0, rivalName: rivalName, pillBenchmark: pillBenchmark)
+        })
         let padded = group.ukPadded()
         add(padded)
         UKFadeIn.fadeIn(padded)

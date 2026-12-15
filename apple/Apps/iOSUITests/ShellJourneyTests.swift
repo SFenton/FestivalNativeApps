@@ -155,10 +155,66 @@ final class ShellJourneyTests: XCTestCase {
             let compete = SongsUITestSupport.rootControl("Compete", app: app)
             XCTAssertTrue(compete.isSelected, "\(title) must belong to Compete")
             XCTAssertFalse(songs.isSelected)
+            XCTAssertTrue(app.buttons["fst.shell.drawer.open"].waitForExistence(timeout: 10),
+                          "\(title) opened from the drawer must show root navigation chrome")
+            XCTAssertFalse(app.buttons["BackButton"].exists,
+                           "\(title) opened from the drawer must not expose a Back button to Compete")
+            compete.tap()
+            XCTAssertTrue(app.navigationBars["Compete"].waitForExistence(timeout: 15),
+                          "Re-tapping the Compete tab must return to the Compete hub")
             songs.tap()
             XCTAssertTrue(app.navigationBars["Songs"].waitForExistence(timeout: 10))
             XCTAssertTrue(songs.isSelected)
         }
+    }
+
+    /// Tapping a song in Suggestions switches directly to the Songs tab on Song Detail
+    /// without going through the Songs page, Back returns to Suggestions, and re-tapping
+    /// Songs reveals the Songs catalogue.
+    @MainActor
+    func testSuggestionSongOpensUnderSongsAndBackReturnsToSuggestions() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone, "Phone tab hosting")
+        continueAfterFailure = false
+        let app = fixtureApp(profile: true)
+        app.launchEnvironment["FST_DEBUG_TAB"] = "suggestions"
+        app.launch()
+        defer { app.terminate() }
+
+        let suggestionsTab = SongsUITestSupport.rootControl("Suggestions", app: app)
+        let songsTab = SongsUITestSupport.rootControl("Songs", app: app)
+        XCTAssertTrue(suggestionsTab.waitForExistence(timeout: 15))
+        XCTAssertTrue(suggestionsTab.isSelected)
+
+        let songButton = app.buttons.matching(
+            NSPredicate(format: "identifier BEGINSWITH %@", "fst.suggestions.row.")
+        ).firstMatch
+        XCTAssertTrue(songButton.waitForExistence(timeout: 20), "Suggestions did not load a song row")
+        songButton.tap()
+
+        let heroTitle = app.descendants(matching: .any)["fst.song-detail.hero-title"]
+        XCTAssertTrue(heroTitle.waitForExistence(timeout: 15), "Song Detail did not open")
+        XCTAssertTrue(songsTab.isSelected, "Song Detail from Suggestions must highlight the Songs tab")
+        XCTAssertFalse(suggestionsTab.isSelected)
+        let returnBack = app.buttons["fst.nav.return-back"]
+        XCTAssertTrue(returnBack.waitForExistence(timeout: 10),
+                      "Cross-tab Song Detail must expose a Back button returning to Suggestions")
+        XCTAssertFalse(app.buttons["fst.shell.drawer.open"].exists,
+                       "Cross-tab Song Detail must not expose a drawer button")
+
+        returnBack.tap()
+        XCTAssertTrue(app.navigationBars["Suggestions"].waitForExistence(timeout: 15),
+                      "Back on cross-tab Song Detail must return straight to Suggestions")
+        XCTAssertTrue(suggestionsTab.isSelected)
+        XCTAssertFalse(app.navigationBars["Songs"].exists)
+
+        // Open again and verify re-tapping the Songs tab opens the Songs catalogue.
+        XCTAssertTrue(songButton.waitForExistence(timeout: 10))
+        songButton.tap()
+        XCTAssertTrue(heroTitle.waitForExistence(timeout: 15))
+        XCTAssertTrue(songsTab.isSelected)
+        songsTab.tap()
+        XCTAssertTrue(app.navigationBars["Songs"].waitForExistence(timeout: 15),
+                      "Re-tapping the Songs tab must open the Songs catalogue")
     }
 
     /// Re-tapping the already-selected Leaderboards tab pops a pushed Full Rankings

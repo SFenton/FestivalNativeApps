@@ -10,8 +10,18 @@ import Foundation
 /// stagger steps and the description one step later. The counts are the web catalogue's
 /// per-slide `contentStaggerCount`; a slide without one has no text delay.
 public enum FirstRunMotion {
+    /// Web shell presentation and dismissal duration.
+    public static let presentationSeconds: Double = 0.3
+    /// Delay of the second entrance group in a two-part demo.
+    public static let secondGroupSeconds: Double = 0.3
+    /// Web shell's opening scale.
+    public static let presentationScale: Double = 0.95
+    /// Web shell's opening vertical offset, in points.
+    public static let presentationRise: Double = 10
     /// The web's `STAGGER_INTERVAL` between cascade steps, in seconds.
     public static let staggerSeconds: Double = 0.125
+    /// Delay before the second group in Filter/Sort-style demos enters.
+    public static let demoGroupDelaySeconds: Double = 0.3
     /// Row cascade of leaderboard, rival and Item Shop row demos (web `delay={i * 80}`).
     public static let rowStaggerSeconds: Double = 0.08
     /// Album-art cascade of the Item Shop overview grid (web `delay={i * 60}`).
@@ -20,6 +30,22 @@ public enum FirstRunMotion {
     public static let detailStaggerSeconds: Double = 0.1
     /// Fade-out of a slide's content as it leaves (web `FAST_FADE_MS` 200 ms ease-in).
     public static let exitSeconds: Double = 0.2
+    /// Incoming slide entrance (web `FadeIn`).
+    public static let entranceSeconds: Double = 0.4
+    /// Vertical rise of an incoming slide element, in points.
+    public static let entranceRise: Double = 12
+    /// Position-dot colour and scale transition.
+    public static let dotSeconds: Double = 0.2
+    /// Scale of the active position dot.
+    public static let activeDotScale: Double = 1.25
+
+    /// Delay of one demo-group entrance step after a slide commits.
+    ///
+    /// - Parameter step: Zero-based entrance step.
+    /// - Returns: Delay in seconds.
+    public static func entranceDelay(for step: Int) -> Double {
+        Double(max(0, step)) * staggerSeconds
+    }
 
     /// Whether entrances animate.
     ///
@@ -41,7 +67,8 @@ public enum FirstRunMotion {
         "songinfo-top-scores": 6, "songinfo-paths": 3, "songinfo-shop-button": 3,
         "songinfo-new-in-shop": 3, "songinfo-leaving-tomorrow": 3,
         "playerhistory-score-list": 5, "playerhistory-sort": 3,
-        "statistics-select-profile": 1, "statistics-drill-down": 2, "statistics-overview": 3,
+        "statistics-select-profile": 1, "statistics-switch-profile": 1,
+        "statistics-drill-down": 2, "statistics-overview": 3,
         "statistics-instrument-breakdown": 3, "statistics-percentiles": 2,
         "statistics-top-songs": 3,
         "suggestions-category-card": 2, "suggestions-global-filter": 3,
@@ -61,8 +88,8 @@ public enum FirstRunMotion {
     /// - Returns: Title and description delays in seconds; 0 and one step for a slide
     ///   without a count, as the web's `0 * STAGGER_INTERVAL`.
     public static func textDelays(slideId: String) -> (title: Double, description: Double) {
-        let count = Double(contentStaggerCounts[slideId] ?? 0)
-        return (count * staggerSeconds, (count + 1) * staggerSeconds)
+        let count = contentStaggerCounts[slideId] ?? 0
+        return (entranceDelay(for: count), entranceDelay(for: count + 1))
     }
 }
 
@@ -109,6 +136,21 @@ public enum FirstRunAutoScroll {
         return travelled.truncatingRemainder(dividingBy: maxOffset)
     }
 
+    /// Advances one display frame without clamping real elapsed time.
+    ///
+    /// A suspension reseeds the display clock; background time must never enter `dt`.
+    ///
+    /// - Parameters:
+    ///   - offset: Current track offset.
+    ///   - dt: Raw positive elapsed time since the preceding display frame.
+    ///   - maxOffset: Track height minus viewport height.
+    /// - Returns: The next offset, or exactly zero on a completed leg.
+    public static func advance(offset: Double, dt: Double, maxOffset: Double) -> Double {
+        guard maxOffset > 0 else { return 0 }
+        let next = min(maxOffset - 0.000_001, max(0, offset)) + max(0, dt) * pointsPerSecond
+        return next >= maxOffset ? 0 : next
+    }
+
     /// The edge fades for a track position (web `atTop = offset <= 0`,
     /// `atBottom = offset >= maxOffset - 1`).
     ///
@@ -119,5 +161,48 @@ public enum FirstRunAutoScroll {
     public static func edges(offset: Double, maxOffset: Double) -> Edges {
         guard maxOffset > 0 else { return Edges(top: false, bottom: false) }
         return Edges(top: offset > 0, bottom: offset < maxOffset - 1)
+    }
+}
+
+/// Lifecycle and accessibility gates for the Suggestions infinite-scroll lesson.
+public struct InfiniteScrollPlayback: Equatable, Sendable {
+    /// Whether this is the active guide slide.
+    public let isActiveSlide: Bool
+    /// Whether system or app Reduce Motion holds the track.
+    public let reduceMotion: Bool
+    /// Whether the Debug still-background override holds the track.
+    public let stillBackground: Bool
+    /// Whether an opaque accessibility presentation disables decorative work.
+    public let opaqueCard: Bool
+    /// Whether the owning scene is foreground active.
+    public let sceneActive: Bool
+    /// Whether Low Data Mode has disabled artwork.
+    public let lowData: Bool
+    /// Current positive overflow of the track.
+    public let maxOffset: Double
+
+    /// Creates a playback state for the current frame.
+    public init(
+        isActiveSlide: Bool, reduceMotion: Bool, stillBackground: Bool,
+        opaqueCard: Bool, sceneActive: Bool, lowData: Bool, maxOffset: Double
+    ) {
+        self.isActiveSlide = isActiveSlide
+        self.reduceMotion = reduceMotion
+        self.stillBackground = stillBackground
+        self.opaqueCard = opaqueCard
+        self.sceneActive = sceneActive
+        self.lowData = lowData
+        self.maxOffset = max(0, maxOffset)
+    }
+
+    /// Whether display-linked text motion is allowed.
+    public var glides: Bool {
+        isActiveSlide && sceneActive && !reduceMotion && !stillBackground
+            && !opaqueCard && maxOffset > 0
+    }
+
+    /// Whether decorative artwork loads may run.
+    public var showsArtwork: Bool {
+        isActiveSlide && sceneActive && !lowData && !opaqueCard
     }
 }

@@ -200,10 +200,6 @@ struct SongsPipeline {
         }
         // Both categories off hides every song without classifying (web parity).
         guard appliedShopFilter.needsShopFeed else { return nil }
-        if shopPublicationMismatch {
-            return "Item Shop filters paused while songs and Shop publications differ. "
-                + "Showing songs without Shop filters; your choices are saved."
-        }
         if shopOffersForCurrentSongs == nil {
             return "Item Shop filters paused until public Shop data loads. "
                 + "Showing all songs; retry Item Shop status if unavailable."
@@ -223,15 +219,12 @@ struct SongsPipeline {
             return "Player score filters paused while their charts are hidden in Settings. "
                 + "Your choices are saved."
         }
-        if !scoreFilterAvailable {
-            return "Player score filters paused until selected scores and songs "
-                + "share the current publication. Showing songs without score filters."
-        }
         return nil
     }
 
     var effectivePlayerScoreFilter: SongPlayerScoreFilter {
-        guard session.selectedPlayer != nil, playerScoreFilterPausedMessage == nil else {
+        guard session.selectedPlayer != nil, playerScoreFilterPausedMessage == nil,
+              scoreFilterAvailable else {
             return SongPlayerScoreFilter()
         }
         let scoped = appliedPlayerScoreFilter?.scoped(to: visibleInstruments) ?? SongPlayerScoreFilter()
@@ -308,10 +301,6 @@ struct SongsPipeline {
             return "Item Shop sort paused while Shop is hidden. Showing title order; "
                 + "your preference is saved."
         }
-        if shopPublicationMismatch {
-            return "Item Shop sort paused while songs and Shop publications differ. "
-                + "Showing title order; your preference is saved."
-        }
         if shopOffersForCurrentSongs == nil {
             return "Item Shop sort paused until public Shop data loads. "
                 + "Showing title order; retry Item Shop status if unavailable."
@@ -332,10 +321,6 @@ struct SongsPipeline {
             return "\(name) sort paused until a Songs instrument is visible in Settings. "
                 + "Showing title order; your preference is saved."
         }
-        if !scoreFilterAvailable {
-            return "\(name) sort paused until selected scores and songs share the current "
-                + "publication. Showing title order; your preference is saved."
-        }
         return nil
     }
 
@@ -343,7 +328,7 @@ struct SongsPipeline {
     /// sort has no instrument or no player to order by.
     var effectiveSortMode: SongSortMode {
         if sortPausedMessage != nil { return .title }
-        if settings.sortMode.needsScores && session.selectedPlayer == nil { return .title }
+        if settings.sortMode.needsScores && (!scoreFilterAvailable || session.selectedPlayer == nil) { return .title }
         if settings.sortMode.needsChart && instrument == nil { return .title }
         return settings.sortMode
     }
@@ -555,21 +540,6 @@ struct SongsPipeline {
         guard let payload else { return [] }
         var items: [SongsDisclosure] = []
         if let refreshFailure { items.append(.refreshError(refreshFailure)) }
-        if payload.publicationId == nil {
-            items.append(.freshness(
-                message: "Showing live songs without publication verification", symbol: "info.circle", identifier: nil
-            ))
-        }
-        if let current = session.publicationId, payload.observedPublicationId != current {
-            items.append(.freshness(message: "Publication changed - updating songs", symbol: "arrow.clockwise", identifier: nil))
-        }
-        if profilePublicationMismatch {
-            items.append(.freshness(
-                message: "Player scores paused until songs and player data share "
-                    + "the current observed publication. Showing songs without player scores.",
-                symbol: "pause.circle", identifier: "fst.songs.profile-paused"
-            ))
-        }
         if let message = playerScoreFilterPausedMessage {
             items.append(.freshness(message: message, symbol: "line.3.horizontal.decrease.circle", identifier: "fst.songs.score-filter-paused"))
         } else if hiddenPlayerScoreChecks {
@@ -587,10 +557,7 @@ struct SongsPipeline {
         if let selected = session.selectedPlayer {
             switch session.playerLoadState {
             case .loading:
-                items.append(.freshness(
-                    message: "Loading public scores for \(selected.displayName)", symbol: "hourglass",
-                    identifier: "fst.songs.profile-status"
-                ))
+                break
             case .syncing:
                 items.append(.freshness(
                     message: "Player scores are syncing. No published score cards yet.",

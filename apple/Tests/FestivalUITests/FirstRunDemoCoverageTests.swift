@@ -6,6 +6,12 @@ import FestivalCore
 /// static SF Symbol fallback — the follow-up this lane was created to close. Pure logic only (no
 /// view rendering), so it runs on every platform `swift test` targets.
 @Suite struct FirstRunDemoCoverageTests {
+    private static let poolBackedSlideIDs: Set<String> = [
+        "songs-song-list", "songs-icons", "songs-metadata", "songs-shop-highlight",
+        "songs-new-in-shop", "songs-leaving-tomorrow", "shop-overview", "shop-highlighting",
+        "shop-new-items", "shop-leaving-tomorrow", "suggestions-category-card",
+        "suggestions-infinite-scroll", "statistics-top-songs", "rivals-detail",
+    ]
     @Test func everyCatalogSlideHasALiveDemo() {
         for page in FirstRunPageKey.allCases {
             for slide in FirstRunCatalog.slides(for: page) {
@@ -19,6 +25,18 @@ import FestivalCore
 
     @Test func unknownSlideIDFallsBackToStaticIllustration() {
         #expect(!FirstRunDemoContent.hasLiveDemo(id: "not-a-real-slide"))
+    }
+
+    @Test func sessionPoolDependencyIsExactlyFourteenSlides() {
+        let allIDs = FirstRunPageKey.allCases
+            .flatMap { FirstRunCatalog.slides(for: $0) }
+            .map(\.id)
+        let localIDs = Set(allIDs).subtracting(Self.poolBackedSlideIDs)
+        #expect(Self.poolBackedSlideIDs.count == 14)
+        #expect(localIDs.count == 29)
+        #expect(Self.poolBackedSlideIDs.isSubset(of: Set(allIDs)))
+        #expect(!Self.poolBackedSlideIDs.contains("songinfo-bar-select"))
+        #expect(!Self.poolBackedSlideIDs.contains("statistics-switch-profile"))
     }
 
     /// Item Shop demo rows cycle like the web: the highlighting slide alternates green and
@@ -35,7 +53,12 @@ import FestivalCore
     /// The infinite-scroll demo shows the web's six category templates in its order.
     @Test func infiniteScrollUsesTheWebsSixTemplates() {
         #expect(FirstRunSuggestionsCategoryCardDemo.scrollTemplates.map(\.key) == [
-            "unfc_guitar", "pct_push_bass", "stale_vocals_1", "near_fc_any", "unplayed_drums", "variety_pack",
+            "unfc_Solo_Guitar", "pct_push_Solo_Bass", "stale_Solo_Vocals_1",
+            "near_fc_any", "unplayed_Solo_Drums", "variety_pack",
         ])
+        let instruments = FirstRunSuggestionsCategoryCardDemo.scrollTemplates.map {
+            SuggestionRowLayout.categoryInstrument($0.key)
+        }
+        #expect(instruments == [.lead, .bass, .vocals, nil, .drums, nil])
     }
 }
