@@ -353,6 +353,14 @@ struct UIKitRootChromeInstallationTests {
         #expect(filterButton.accessibilityLabel == "Filter")
         #expect(filterButton.accessibilityTraits.contains(.button))
         #expect(filterButton.bounds.width >= 44 && filterButton.bounds.height >= 44)
+        let edgeAnchor = try #require(root.floatingTools.subviews.compactMap { $0 as? UIImageView }.first)
+        #expect(abs(edgeAnchor.frame.width - root.floatingTools.bounds.width) <= 0.5)
+        #expect(abs(edgeAnchor.frame.height - root.floatingTools.bounds.height) <= 0.5)
+        #expect(!edgeAnchor.isUserInteractionEnabled)
+        #expect(!edgeAnchor.isAccessibilityElement)
+        #expect(edgeAnchor.accessibilityElementsHidden)
+        // Empty leading space remains pass-through for scrolling (scroll-edge R11).
+        #expect(!root.floatingTools.point(inside: CGPoint(x: 4, y: root.floatingTools.bounds.midY), with: nil))
 
         // Rotating to Duo unfolded landscape (vertical rail) returns the row to the bottom.
         root.layout = DeviceLayout.resolve(LayoutSignals(
