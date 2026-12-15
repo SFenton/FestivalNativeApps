@@ -70,8 +70,8 @@ struct FirstRunRivalDemosUITests {
         #expect(descendants(in: above).contains { $0 is UKRivalRowView })
         #expect(descendants(in: below).contains { $0 is UKRivalRowView })
         let labels = descendants(in: above).compactMap { ($0 as? UILabel)?.text }
-        #expect(labels.contains("66 ahead"))
-        #expect(labels.contains("82 behind"))
+        #expect(labels.contains("66 Ahead"))
+        #expect(labels.contains("82 Behind"))
         try assertInsideStage([above, below], demo: demo)
     }
 
@@ -392,8 +392,8 @@ struct FirstRunCompeteDemosUITests {
         _ = try identified("fst.first-run.demo.compete-hub.leaderboard.you", in: demo)
         _ = try identified("fst.first-run.demo.compete-hub.rivals.above.row.1", in: demo)
         let labels = descendants(in: above).compactMap { ($0 as? UILabel)?.text }
-        #expect(labels.contains("66 ahead"))
-        #expect(labels.contains("82 behind"))
+        #expect(labels.contains("66 Ahead"))
+        #expect(labels.contains("82 Behind"))
         for view in [board, header, card, above, below] {
             let frame = view.convert(view.bounds, to: demo)
             #expect(frame.minY >= -0.5 && frame.maxY <= demo.bounds.maxY + 0.5)

@@ -40,6 +40,8 @@ import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.outlined.ShoppingBag
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.ArrowDownward
+import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -531,6 +533,8 @@ fun quickLinkIcon(token: String?): ImageVector = when (token) {
     "finish-flag" -> Icons.Outlined.SportsScore
     "fast-forward" -> Icons.Outlined.FastForward
     "medal" -> Icons.Outlined.MilitaryTech
+    "arrow-up" -> Icons.Outlined.ArrowUpward
+    "arrow-down" -> Icons.Outlined.ArrowDownward
     else -> Icons.AutoMirrored.Outlined.Toc
 }
 

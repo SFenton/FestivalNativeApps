@@ -47,6 +47,59 @@ final class UKRivalsJourneyTests: XCTestCase {
 
     private static let ax5 = UIContentSizeCategory.accessibilityExtraExtraExtraLarge.rawValue
 
+    // MARK: - All Rivals
+
+    /// Both direction buckets share one collection cell each, and their Quick Links
+    /// navigate between headings without changing the rows' spoken descriptions.
+    @MainActor
+    func testAllRivalsBucketsQuickLinksAndRowCopy() throws {
+        let app = launch(["FST_DEBUG_ROUTE": "allRivals:song:Solo_Guitar"])
+        let scroll = app.collectionViews["fst.rivals.page.scroll"]
+        XCTAssertTrue(scroll.waitForExistence(timeout: FestivalApp.budget(20)))
+        let navTitle = app.navigationBars.descendants(matching: .any)["fst.all-rivals.title"]
+        XCTAssertTrue(navTitle.waitForExistence(timeout: FestivalApp.budget(10)), "All Rivals title sits in the navigation bar")
+        XCTAssertFalse(scroll.descendants(matching: .any)["fst.all-rivals.title"].exists, "No duplicate in-page title header")
+        let aheadHeading = scroll.descendants(matching: .any)["fst.all-rivals.section.ahead"]
+        XCTAssertTrue(aheadHeading.waitForExistence(timeout: FestivalApp.budget(20)))
+        XCTAssertEqual(aheadHeading.label, "Ahead")
+        let golfID = "fst.all-rivals.row.f1c749eb07c32578cfa3e59ec38c03a8"
+        let echoID = "fst.all-rivals.row.f1c7f9da2f4c13b52437fac7ae3f9120"
+        let golf = app.buttons[golfID]
+        XCTAssertTrue(golf.waitForExistence(timeout: FestivalApp.budget(20)))
+        XCTAssertEqual(golf.label, "Fixture Rival Golf, 128 songs ahead, 243 songs behind")
+        let cell = scroll.cells.containing(.button, identifier: golfID).firstMatch
+        XCTAssertTrue(cell.exists, "Ahead rows are hosted in one collection cell")
+        XCTAssertTrue(cell.buttons[echoID].exists, "Multiple Ahead rows share that cell")
+
+        let painted = RecognizedText.recognize(golf, label: "128 Ahead", frame: golf.frame).text ?? ""
+        XCTAssertTrue(painted.contains("128 Ahead"), "Ahead chip: \(painted)")
+        XCTAssertTrue(painted.contains("243 Behind"), "Behind chip: \(painted)")
+
+        let open = app.buttons["fst.quick-links.open"]
+        XCTAssertTrue(open.waitForExistence(timeout: FestivalApp.budget(10)))
+        open.tap()
+        let aheadLink = FestivalApp.quickLinkRow("ahead", label: "Ahead", in: app)
+        let behindLink = FestivalApp.quickLinkRow("behind", label: "Behind", in: app)
+        XCTAssertTrue(aheadLink.waitForExistence(timeout: FestivalApp.budget(10)))
+        XCTAssertTrue(behindLink.exists)
+        XCTAssertLessThan(aheadLink.frame.minY, behindLink.frame.minY)
+        behindLink.tap()
+        let behindHeading = scroll.descendants(matching: .any)["fst.all-rivals.section.behind"]
+        XCTAssertTrue(behindHeading.waitForExistence(timeout: FestivalApp.budget(10)))
+        XCTAssertEqual(behindHeading.label, "Behind")
+        XCTAssertTrue(behindHeading.isHittable, "Behind is visible after its Quick Link")
+        let charlieID = "fst.all-rivals.row.f1c725ca7ae938ccd4c504e849839509"
+        let bravoID = "fst.all-rivals.row.f1c71052e0052ae7143f3b3c750f2f49"
+        let behindCell = scroll.cells.containing(.button, identifier: charlieID).firstMatch
+        XCTAssertTrue(behindCell.waitForExistence(timeout: FestivalApp.budget(10)))
+        XCTAssertTrue(behindCell.buttons[bravoID].exists, "Multiple Behind rows share that cell")
+        open.tap()
+        XCTAssertTrue(aheadLink.waitForExistence(timeout: FestivalApp.budget(10)))
+        aheadLink.tap()
+        XCTAssertTrue(aheadHeading.waitForExistence(timeout: FestivalApp.budget(10)))
+        XCTAssertTrue(aheadHeading.isHittable, "Ahead is visible after its Quick Link")
+    }
+
     // MARK: - Hub
 
     /// Every rival row is one button of at least 44 pt that speaks its name and both

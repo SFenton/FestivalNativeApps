@@ -600,7 +600,7 @@
       "title": "Section headers",
       "status": "current",
       "doc": ".agents/patterns/section-headers.md",
-      "summary": "Section titles are white Title Case level-two headings above material cards; pinned Songs titles and the Rivals hub's native collection supplementaries block row bleed at the live pin edge, reveal decorative artwork when allowed and become opaque for accessibility settings, take over without a jump and push one-for-one without overlap, the list end lets the last push finish, Songs titles its sections in every sort, A–Z included, and side-by-side card headers share their row's height so titles and cards start on one line.",
+      "summary": "Section titles are white Title Case level-two headings above material cards; pinned Songs titles and native Rivals collection/list supplementaries block row bleed at the live pin edge and push one-for-one. All Rivals uses populated Ahead/Behind direction headings, each outside one grouped card, while its page title is not repeated as a section. The list end lets the last push finish, Songs titles every sort including A–Z, and side-by-side card headers share their row's height.",
       "keywords": [
         "section header",
         "section title",
@@ -740,7 +740,8 @@
             "apple/Sources/FestivalUI/UIKit/Features/Songs/UKSongsViewController.swift",
             "apple/Sources/FestivalUI/UIKit/Features/Songs/UKSongsViewController+Chrome.swift",
             "apple/Sources/FestivalUI/UIKit/Design/UKSections.swift",
-            "apple/Sources/FestivalUI/UIKit/Features/Rivals/UKRivalsViewController.swift"
+            "apple/Sources/FestivalUI/UIKit/Features/Rivals/UKRivalsViewController.swift",
+            "apple/Sources/FestivalUI/UIKit/Features/Rivals/UKAllRivalsViewController.swift"
           ],
           "debt": [],
           "message": "Pinned Songs header rendering belongs to SongsSectionBar (UIKit port: UKSongsSectionBar, owned by UKSongsViewController) (section-headers R4)."
@@ -752,7 +753,8 @@
           "allow": [
             "apple/Sources/FestivalUI/UIKit/Design/UKSections.swift",
             "apple/Sources/FestivalUI/UIKit/Features/Rivals/UKRivalsViewController.swift",
-            "apple/Tests/FestivalUITests/UKRivalsSectionLayoutTests.swift"
+            "apple/Tests/FestivalUITests/UKRivalsSectionLayoutTests.swift",
+            "apple/Sources/FestivalUI/UIKit/Features/Rivals/UKAllRivalsViewController.swift"
           ],
           "debt": [],
           "message": "Rivals sticky headings use the shared UKPinnedSectionHeaderView; UKRivalsSectionLayoutTests owns its accessible-heading guard (section-headers R7, R6.5)."
@@ -766,6 +768,7 @@
             "apple/Sources/FestivalUI/UIKit/Features/Songs/UKSongsSupportViews.swift",
             "apple/Sources/FestivalUI/UIKit/Features/Songs/UKSongsViewController+Chrome.swift",
             "apple/Sources/FestivalUI/UIKit/Features/Rivals/UKRivalsViewController.swift",
+            "apple/Sources/FestivalUI/UIKit/Features/Rivals/UKAllRivalsViewController.swift",
             "apple/Sources/FestivalUI/UIKit/Features/Settings/UKNotifications.swift"
           ],
           "debt": [],
@@ -776,7 +779,8 @@
           "glob": "android/app/src/main/**/*.kt",
           "regex": "stickyHeader\\s*\\(",
           "allow": [
-            "android/app/src/main/java/com/festivalscoretracker/android/ui/songs/SongsScreen.kt"
+            "android/app/src/main/java/com/festivalscoretracker/android/ui/songs/SongsScreen.kt",
+            "android/app/src/main/java/com/festivalscoretracker/android/ui/rivals/RivalPages.kt"
           ],
           "debt": [],
           "message": "Pinned section headers belong to the canonical Songs list (section-headers R4)."
@@ -817,7 +821,8 @@
           "glob": "windows/**/*.xaml",
           "regex": "x:Name=\"(StickyHeader|IncomingHeader)\"",
           "allow": [
-            "windows/Festival.App/Pages/SongsPage.xaml"
+            "windows/Festival.App/Pages/SongsPage.xaml",
+            "windows/Festival.App/Pages/AllRivalsPage.xaml"
           ],
           "debt": [],
           "message": "Windows pinned-header copies belong to SongsPage (section-headers R4, R6)."
@@ -3614,7 +3619,7 @@
       "title": "Quick Links",
       "status": "current",
       "doc": ".agents/patterns/quick-links.md",
-      "summary": "One native Quick Links controller per page preserves web section order, uses a 32-unit shared landing/current line, and exposes an accessible current section through the platform chooser; a nested section can be a card inside its parent row, landing at its measured offset (Profile Rank History and Percentiles, #590).",
+      "summary": "One native Quick Links controller per page preserves web section order, uses a 32-unit shared landing/current line, and exposes an accessible current section. All Rivals offers populated Ahead/Behind links with native up/down icons only when both groups exist; nested sections can be cards inside a parent row and land at measured offsets.",
       "keywords": [
         "quick links",
         "jump to section",
@@ -6165,7 +6170,7 @@
       "title": "Rival rows",
       "status": "current",
       "doc": ".agents/patterns/rival-rows.md",
-      "summary": "Rows inside Rivals cards: the hub's rival rows and the song comparison rows on Rival Detail, Rivalry and the Duo category cards. One row component per kind on every surface, one shared red/green status capsule with text (readable red text), album art leading every song row through the shared ArtworkTile (art vertically centred alone, above the instrument icon when both, owner #558), one spoken element per row that names who leads, and pills that stack and wrap at accessibility sizes. Apple, Android and Windows song rows show '#rank Name' pills for both sides, the leader green and the trailer red, with a rank-delta badge and no scores (agent decisions #558, #603, owner may override). Each rival list is one card of rows with hairlines, never a card per row (R6, owner #603): the hub and Compete rivals cards with View All inside, each Rival Detail category, and All Rivals and Rivalry (Android lazy card segments, Windows grouped ListView slices). UIKit hub cards fade under their pinned Song/Instrument/Leaderboard headings through UKPinnedRowFade with section-relative landing depth and the shared covered-card accessibility policy.",
+      "summary": "Rows inside Rivals cards share one red/green status capsule and one spoken row element on every platform. Visible hub chips use Title Case Ahead/Behind while spoken and summary prose stays lowercase. Each undifferentiated rival list is one card with internal hairlines; All Rivals instead creates one card per non-empty semantic Ahead/Behind bucket, with Android lazy segments and Windows grouped-list slices restarting at each bucket. UIKit cards fade under their pinned headings through UKPinnedRowFade.",
       "keywords": [
         "rival",
         "rivals",
