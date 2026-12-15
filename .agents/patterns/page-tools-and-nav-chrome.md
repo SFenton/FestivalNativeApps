@@ -218,25 +218,26 @@ follows the normal floating or rail placement (R28).
 
 Agent decision (#604, 2026-10-11; owner may override with `/choose`). The owner asked for a subtitle ("subtitle {Icon} {Instrument Name} Rivals") but Apple's bar has no subtitle with an icon before iOS 26, and the operator found the system `navigationSubtitle` too small. Options: (A) system `navigationTitle` + `navigationSubtitle` — rejected: iOS 26+ only, text only (no icon), too small; (B) R18's `InstrumentPageTitle` heading with a subtitle line, pinned title-over-caption in the bar after scrolling — chosen: the shipped All Rivals / Full Rankings precedent, holds the icon, keeps both lines in view; (C) system large title plus a separate content subtitle — rejected: the bar loses the subtitle once it collapses. HIG Toolbars: "Use a large title to help people stay oriented" (consider) and "Give each window a useful title to confirm location" (should).
 
+**Owner decision: unified UIKit navigation title (2026-12-15; supersedes the UIKit in-content portions of R18, R23 and R14's ordinary-page rule above).** Rival Detail, Rivalry, All Rivals, Full Rankings and split song boards use `ukSetPageTitle` as the one UIKit owner. An optional instrument icon is left of the title, and an optional subtitle is directly below it; the page never repeats that identity in its scroll content. Vertical-bar panes use `UKPaneTitleView`; floating-tools horizontal bars and regular iPad use `UKInstrumentPageTitleView(.pinned)` directly in the navigation item. A horizontal split's trailing pane always gets its identified heading, even when a band board has neither icon nor subtitle, so VoiceOver can move to its top heading when the pane opens. Only standalone pushed song boards and Song Detail retain controller-owned scroll-away `titleView`s through `managesCustomTitleView`; macOS SwiftUI continues to render its own `InstrumentPageTitle`. HIG `references/hig/toolbars.md`: "Give each window a useful title to confirm location" (should). HIG `references/hig/typography.md` and `references/hig/accessibility.md`: adapt to Dynamic Type and keep the compact title inside the fixed bar without clipping (must); secondary text keeps at least 4.5:1 contrast.
+
 ### Agent decision: Android combo Full Rankings title (#602)
 
 Agent decision (#602, 2026-10-10; owner may override with `/choose`). R18 keeps a plain title on lists spanning several charts, but the combo Full Rankings board is the exception the web draws: `FullRankingsPage` `renderPageTitle` shows the combo's instrument icons in a row as its title. Options: **A.** a plain "Lead + Bass + Drums + Tap Vocals Leaderboards" title (R18's multi-chart rule, least churn); **B. (chosen)** the combo's charts as one decorative icon row in `FestivalScreen(titleIcon = …)` before the bar title, each icon the title line's size, like a single chart's icon (#294); **C.** the icon row as a content heading above the rows (Apple's `InstrumentPageTitle(instruments:)` layout), which would add a second title to Android's one-bar-title rule. **Chose B:** web behavior beats an undocumented native copy and matches Apple's combo board, while staying in native chrome (one M3 small top app bar title; Material 3 top app bar: "Use when: Every screen needs a title and optional actions", should). The row is decorative, so TalkBack reads the title once, and since #597 an overflowing title marquees beside it (R21). Test tag `fst.full-rankings.title-icon.<comboHex>`; tests `CompeteUiTest.competeHasNoOverviewButtonAndEachBoardOpensItsFullRankings`, `journeys/CompeteComboBoardAccessibilityJourneyTest`.
 
 ### Agent decision: Full Rankings under the native rail
 
-On vertical bars, non-root pages use `UKPaneTitleView`: the current instrument's
-icon before the title (owner, R6.3), centred on the pane's visible span (owner,
-R6.2). Centre the *painted* icon and text: fit the content at its compressed
-width, because fitting it to the bar width stretched it to the 260 pt cap and
-drew the title left of the board. It is the one title element across loading, success and error; the combo
-board stays text only, with its decorative icon row in content. A title view
-that replaces, rather than duplicates, the system title is allowed by R14 and
-R30. Root pages are exempt and stay in native leading chrome under R38. Horizontal chrome keeps the instrument heading and its compact scrolled
-copy. [HIG Toolbars](https://developer.apple.com/design/human-interface-guidelines/toolbars)
-recommends a useful title to confirm location; [HIG Designing for iPhone
-Duo](https://developer.apple.com/design/human-interface-guidelines/designing-for-iphone-duo)
-recommends preserving hierarchy and access without overriding default bar
-placement.
+Owner decision (2026-12-15; supersedes the prior horizontal-scroll-copy variant): UIKit
+Full Rankings always puts the board title in the navigation bar through
+`ukSetPageTitle`. Single-instrument boards add the leading instrument icon; combo
+boards use plain `"Lead + Bass Rankings"` text. The scrolling body has no title for a
+single instrument and only the decorative `.artwork` instrument row for a combo —
+never duplicate title text. On vertical bars `UKPaneTitleView` centres the painted
+icon and text on the pane's visible span and caps its width at 260 pt. Horizontal
+bars use the same one-line/two-line compact view directly in the navigation item.
+The view is the one heading across loading, success and error. Root pages stay in
+native leading chrome under R38. HIG Toolbars (should) recommends a useful title to
+confirm location; HIG Designing for iPhone Duo (should) recommends preserving
+hierarchy and access without overriding default bar placement.
 
 ### Agent decision: Android drawer pages open under their tab (#610)
 

@@ -7,8 +7,8 @@ import UIKit
 // MARK: - All Rivals
 
 /// `/rivals/all`: the full rival list for one scope (``AllRivalsScreen``): a leading
-/// in-list title (pinned to the bar once it scrolls away) over one material card of every
-/// rival, with the page's loading, failure, empty and unknown-category states.
+/// navigation-bar title over one material card of every rival, with the page's loading,
+/// failure, empty and unknown-category states.
 final class UKAllRivalsViewController: UKRivalsPageViewController {
     private struct Row {
         let accountId: String
@@ -48,10 +48,11 @@ final class UKAllRivalsViewController: UKRivalsPageViewController {
     override func build() {
         let scope = scope
         let title = AllRivalsScreen.title(for: scope)
-        ukSetPageTitle(title, mode: .inline)
-        setPinnedTitle(
-            instrument: AllRivalsScreen.titleInstrument(for: scope), title: title,
-            pinnedIdentifier: "fst.all-rivals.pinned-title"
+        ukSetPageTitle(
+            title,
+            mode: .inline,
+            titleIcon: AllRivalsScreen.titleInstrument(for: scope),
+            titleIdentifier: "fst.all-rivals.title"
         )
         if session.selectedPlayer == nil {
             showChooseProfile()
@@ -118,12 +119,6 @@ final class UKAllRivalsViewController: UKRivalsPageViewController {
         showScroll()
         column.arrangedSubviews.forEach { $0.removeFromSuperview() }
         column.spacing = 12
-        let hero = makeHeroTitle(
-            instrument: AllRivalsScreen.titleInstrument(for: scope), title: title,
-            identifier: "fst.all-rivals.title", pinnedIdentifier: "fst.all-rivals.pinned-title"
-        )
-        add(hero)
-        UKFadeIn.fadeIn(hero)
         let context = context
         let cards = rows.map { row in
             let view = UKRivalRowView(

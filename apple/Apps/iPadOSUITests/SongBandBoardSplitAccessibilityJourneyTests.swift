@@ -144,6 +144,7 @@ final class SongBandBoardSplitAccessibilityJourneyTests: XCTestCase {
 
         // Order: Song Detail's button, then the pane's heading, then its rows.
         let nodes = IPadAuditPageEvidence.flatten(root)
+        XCTAssertEqual(nodes.filter { $0.identifier == Self.titleID }.count, 1, "\(name): one board title")
         let ctaIndex = nodes.firstIndex { $0.identifier == Self.ctaID }
         let titleIndex = nodes.firstIndex { $0.identifier == Self.titleID }
         let rows = nodes.indices.filter { nodes[$0].identifier.hasPrefix(rowPrefix) }

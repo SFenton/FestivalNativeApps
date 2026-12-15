@@ -65,9 +65,14 @@ final class UKSongBandLeaderboardViewController: UKSongBoardViewController, UKPa
     override var rowGap: CGFloat { 6 }
     override var rowInset: CGFloat { 0 }
     override var headerBottomInset: CGFloat { SongBoardHeaderLayout.bandBottomGap }
-    override var boardTitle: String { bandType.label }
     override var captionText: String? { bandType.label }
     override var captionInstrument: Instrument? { nil }
+    override var boardSubtitle: String? {
+        SongLeaderboardBoardLine.totalText(
+            totalEntries: chromePayload?.leaderboard.totalEntries,
+            showsTotals: chromePayload?.leaderboard.showLeaderboardEntryTotals
+        )
+    }
 
     private var chromePayload: SongBandLeaderboardPayload? {
         guard let shown, shown.key.bandType == requestKey.bandType, shown.key.accountId == requestKey.accountId else { return nil }
@@ -242,14 +247,15 @@ final class UKSongBandLeaderboardViewController: UKSongBoardViewController, UKPa
         var rows: [(id: String, row: UKLeaderboardRow)] = []
         var tails: [(id: String, view: UIView)] = []
         let loaded = shown.flatMap { $0.key.bandType == bandType ? $0.payload.leaderboard : nil }
-        heads.append(("header", makeHeader(
+        if let header = makeHeader(
             instrument: nil,
             text: SongLeaderboardBoardLine.text(
                 name: bandType.label, totalEntries: loaded?.totalEntries, showsTotals: loaded?.showLeaderboardEntryTotals
             ),
-            identifier: "fst.song-band-leaderboard.header", boardIdentifier: "fst.song-band-leaderboard.board-title",
-            subtitle: SongLeaderboardBoardLine.totalText(totalEntries: loaded?.totalEntries, showsTotals: loaded?.showLeaderboardEntryTotals)
-        )))
+            identifier: "fst.song-band-leaderboard.header"
+        ) {
+            heads.append(("header", header))
+        }
         var shownPayload: SongBandLeaderboardPayload?
         switch state {
         case .loading:
