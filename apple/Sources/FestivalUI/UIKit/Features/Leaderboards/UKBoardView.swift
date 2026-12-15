@@ -222,7 +222,10 @@ final class UKBoardView: UIView, UICollectionViewDelegate, UKScrollReflowSource 
     private var rowOrder: [String] = []
     private var rowIndex: [String: Int] = [:]
     private var blockSize = 1
-    private var pendingBlockLanding: (id: String, position: UICollectionView.ScrollPosition)?
+    private var pendingBlockLanding: (
+        id: String, position: UICollectionView.ScrollPosition,
+        scrolledBarTopInset: CGFloat, clearingHeader: String?
+    )?
     private var lastChromeHeight: CGFloat = -1
     private var lastViewportSize: CGSize = .zero
     private var windowLayout: DeviceLayout = .standardPhone
@@ -727,11 +730,35 @@ final class UKBoardView: UIView, UICollectionViewDelegate, UKScrollReflowSource 
     ///   - id: The row's id.
     ///   - animated: Animate the scroll (not under Reduce Motion).
     ///   - position: The row's alignment in the viewport.
-    func scrollToRow(_ id: String, animated: Bool, position: UICollectionView.ScrollPosition = .centeredVertically) {
+    ///   - scrolledBarTopInset: Extra obstruction line below the revealed navigation title.
+    ///   - clearingHeader: A preceding header that must remain above the viewport.
+    func scrollToRow(
+        _ id: String, animated: Bool,
+        position: UICollectionView.ScrollPosition = .centeredVertically,
+        scrolledBarTopInset: CGFloat = 0, clearingHeader: String? = nil
+    ) {
         collectionView.ukScrollReflowIntentDidChange()
+        if scrolledBarTopInset > 0 || clearingHeader != nil {
+            guard position.contains(.top), let frame = rowFrame(id) else {
+                scrollToTop(animated: false)
+                return
+            }
+            if blockSize > 1 {
+                pendingBlockLanding = (id, position, scrolledBarTopInset, clearingHeader)
+            }
+            align(
+                frame, at: position, animated: animated,
+                scrolledBarTopInset: scrolledBarTopInset, clearingHeader: clearingHeader
+            )
+            if blockSize > 1, !animated {
+                collectionView.layoutIfNeeded()
+                finishBlockLanding()
+            }
+            return
+        }
         if blockSize > 1 {
             guard let frame = rowFrame(id) else { return }
-            pendingBlockLanding = (id, position)
+            pendingBlockLanding = (id, position, 0, nil)
             align(frame, at: position, animated: animated)
             if !animated {
                 collectionView.layoutIfNeeded()
@@ -744,15 +771,26 @@ final class UKBoardView: UIView, UICollectionViewDelegate, UKScrollReflowSource 
         collectionView.scrollToItem(at: path, at: position, animated: animated)
     }
 
-    private func align(_ frame: CGRect, at position: UICollectionView.ScrollPosition, animated: Bool) {
+    private func align(
+        _ frame: CGRect, at position: UICollectionView.ScrollPosition, animated: Bool,
+        scrolledBarTopInset: CGFloat = 0, clearingHeader: String? = nil
+    ) {
         let list = collectionView
         let insets = list.adjustedContentInset
         let usable = list.bounds.height - insets.top - insets.bottom
-        let desired: CGFloat
-        if position.contains(.centeredVertically) { desired = frame.midY - usable / 2 }
-        else if position.contains(.bottom) { desired = frame.maxY - usable }
-        else { desired = frame.minY }
-        let y = max(-insets.top, min(endOffset, desired - insets.top))
+        let topAnchor = position.contains(.top) && scrolledBarTopInset > 0 ? scrolledBarTopInset : insets.top
+        if position.contains(.top), scrolledBarTopInset > 0,
+           let clearingHeader,
+           let header = headFrame(clearingHeader),
+           frame.minY - topAnchor < header.maxY {
+            scrollToTop(animated: false)
+            return
+        }
+        let targetY: CGFloat
+        if position.contains(.centeredVertically) { targetY = frame.midY - usable / 2 - insets.top }
+        else if position.contains(.bottom) { targetY = frame.maxY - usable - insets.top }
+        else { targetY = frame.minY - topAnchor }
+        let y = max(-insets.top, min(endOffset, targetY))
         if abs(list.contentOffset.y - y) > 0.5 {
             list.setContentOffset(CGPoint(x: list.contentOffset.x, y: y), animated: animated)
         }
@@ -761,7 +799,13 @@ final class UKBoardView: UIView, UICollectionViewDelegate, UKScrollReflowSource 
     private func finishBlockLanding() {
         guard let landing = pendingBlockLanding else { return }
         pendingBlockLanding = nil
-        if let frame = rowFrame(landing.id) { align(frame, at: landing.position, animated: false) }
+        if let frame = rowFrame(landing.id) {
+            align(
+                frame, at: landing.position, animated: false,
+                scrolledBarTopInset: landing.scrolledBarTopInset,
+                clearingHeader: landing.clearingHeader
+            )
+        }
     }
 
     func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) { finishBlockLanding() }
@@ -772,10 +816,28 @@ final class UKBoardView: UIView, UICollectionViewDelegate, UKScrollReflowSource 
     /// - Parameters:
     ///   - id: The id of the header that stays out of view.
     ///   - onlyIfVisible: Restore the offset only if the header has scrolled back into view.
-    func scrollPastHead(_ id: String, onlyIfVisible: Bool = false) {
+    func scrollPastHead(
+        _ id: String, onlyIfVisible: Bool = false, scrolledBarTopInset: CGFloat = 0
+    ) {
         guard let frame = headFrame(id) else { return }
         let hiddenOffset = frame.maxY - collectionView.adjustedContentInset.top
         guard !onlyIfVisible || collectionView.contentOffset.y < hiddenOffset else { return }
+        if scrolledBarTopInset > 0 {
+            guard let firstRow = rowOrder.first, let row = rowFrame(firstRow) else {
+                scrollToTop(animated: false)
+                return
+            }
+            if row.minY - scrolledBarTopInset < frame.maxY {
+                scrollToTop(animated: false)
+                return
+            }
+            let targetY = max(
+                -collectionView.adjustedContentInset.top,
+                min(endOffset, row.minY - scrolledBarTopInset)
+            )
+            collectionView.setContentOffset(CGPoint(x: 0, y: targetY), animated: false)
+            return
+        }
         collectionView.setContentOffset(
             CGPoint(x: 0, y: hiddenOffset + headInsets.bottom), animated: false
         )

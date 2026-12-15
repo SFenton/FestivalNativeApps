@@ -52,7 +52,10 @@ final class DuoSongTitleJourneyTests: XCTestCase {
 
     @MainActor
     func testSongLeaderboardTitleWaitsForTheHeader() throws {
-        let app = try launch(["FST_DEBUG_SONG_INSTRUMENT": "Solo_Guitar"])
+        let app = try launch(
+            ["FST_DEBUG_SONG_INSTRUMENT": "Solo_Guitar"],
+            arguments: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        )
         try assertTitleFollowsTheHeader(
             in: app, header: "fst.song-leaderboard.header", pinned: "fst.song-leaderboard.pinned-title"
         )
@@ -891,7 +894,16 @@ final class DuoSongTitleJourneyTests: XCTestCase {
         XCTAssertTrue(visibleBarTitles(in: app).isEmpty,
                       "A title shows above the song header: \(visibleBarTitles(in: app))")
         XCTAssertFalse(element(pinned, in: app).exists, "The pinned title shows with the header")
+        let window = app.windows.firstMatch.frame
+        let expectedTop = pinned == "fst.song-detail.pinned-title" ? 16.0 : 20.0
+        XCTAssertEqual(
+            headerElement.frame.minY - window.minY, expectedTop, accuracy: 3,
+            "The resting header did not reclaim the empty bar: \(headerElement.frame) in \(window)"
+        )
         SongsUITestSupport.record(app, name: "\(pinned)-rest")
+        try app.performAccessibilityAudit(
+            for: [.hitRegion, .textClipped, .sufficientElementDescription]
+        ) { $0.element == nil }
 
         let title = element(pinned, in: app)
         var attempts = 0
@@ -906,16 +918,28 @@ final class DuoSongTitleJourneyTests: XCTestCase {
             XCTAssertTrue(title.label.hasSuffix(", Synthetic Quartet · 2026"), title.label)
         }
         #endif
-        let window = app.windows.firstMatch.frame
         XCTAssertLessThan(title.frame.minY, window.minY + window.height / 4, "The title is not at the top: \(title.frame)")
         XCTAssertTrue(window.contains(title.frame), "The title leaves the window: \(title.frame)")
         SongsUITestSupport.record(app, name: "\(pinned)-scrolled")
+        try app.performAccessibilityAudit(
+            for: [.hitRegion, .textClipped, .sufficientElementDescription]
+        ) { $0.element == nil }
 
-        for _ in 0..<8 where !(headerElement.exists && headerElement.isHittable) { app.swipeDown() }
-        app.swipeDown()
+        for _ in 0..<16 {
+            if headerElement.exists,
+               abs(headerElement.frame.minY - window.minY - expectedTop) <= 3 {
+                break
+            }
+            app.swipeDown()
+        }
+        XCTAssertTrue(headerElement.waitForExistence(timeout: 5), "The resting header did not return")
         let gone = NSPredicate(format: "exists == false")
         XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: gone, evaluatedWith: title)], timeout: 5),
                        .completed, "The title stayed with the header back on screen")
         XCTAssertTrue(visibleBarTitles(in: app).isEmpty, "A bar title stayed: \(visibleBarTitles(in: app))")
+        XCTAssertEqual(
+            headerElement.frame.minY - window.minY, expectedTop, accuracy: 3,
+            "The header did not return to the reclaimed resting line"
+        )
     }
 }
