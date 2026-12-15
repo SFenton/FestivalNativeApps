@@ -24,6 +24,58 @@ struct UKPageTitleMode {
     let titleIdentifier: String?
 }
 
+/// The top inset left by an empty navigation title while Duo uses a vertical section bar.
+enum UKScrollRevealHeaderTopInset {
+    /// Whether a page may reclaim the empty horizontal navigation-bar reserve.
+    ///
+    /// - Parameters:
+    ///   - sectionChrome: The window's current section chrome.
+    ///   - hidesBarTitleAtRest: The page intentionally leaves its navigation title hidden until scroll.
+    ///   - splitPane: The page's split-pane role, if any.
+    /// - Returns: Whether the resting page should fill the otherwise empty top reserve.
+    static func reclaimsEmptyTopBar(
+        sectionChrome: DeviceLayout.SectionChrome, hidesBarTitleAtRest: Bool,
+        splitPane: SplitPaneRole?
+    ) -> Bool {
+        sectionChrome.isVerticalBar && hidesBarTitleAtRest && splitPane == nil
+    }
+
+    /// The page-only safe-area reserve that can be removed from the scroller.
+    ///
+    /// - Parameters:
+    ///   - sectionChrome: The window's current section chrome.
+    ///   - hidesBarTitleAtRest: The page intentionally leaves its navigation title hidden until scroll.
+    ///   - splitPane: The page's split-pane role, if any.
+    ///   - pageSafeAreaTop: The page view's resolved top safe-area inset.
+    ///   - containerSafeAreaTop: The navigation controller or window's own top inset.
+    /// - Returns: The empty reserve to reclaim, or zero.
+    static func reclaimedInset(
+        sectionChrome: DeviceLayout.SectionChrome, hidesBarTitleAtRest: Bool,
+        splitPane: SplitPaneRole?, pageSafeAreaTop: CGFloat, containerSafeAreaTop: CGFloat
+    ) -> CGFloat {
+        guard reclaimsEmptyTopBar(
+            sectionChrome: sectionChrome, hidesBarTitleAtRest: hidesBarTitleAtRest,
+            splitPane: splitPane
+        ) else { return 0 }
+        return max(0, pageSafeAreaTop - containerSafeAreaTop)
+    }
+
+    /// The obstruction line used after the page has revealed its pinned title.
+    ///
+    /// - Parameters:
+    ///   - reclaimed: The scroller's reclaimed empty-bar inset.
+    ///   - pageSafeAreaTop: The page view's original top safe-area inset.
+    ///   - adjustedContentInsetTop: The scroller's adjusted inset after reclamation.
+    /// - Returns: The visible top obstruction line in the scroll view's viewport.
+    static func scrolledBarTopInset(
+        reclaimed: CGFloat, pageSafeAreaTop: CGFloat, adjustedContentInsetTop: CGFloat
+    ) -> CGFloat {
+        reclaimed > 0
+            ? max(pageSafeAreaTop, adjustedContentInsetTop)
+            : adjustedContentInsetTop
+    }
+}
+
 /// UIKit's chrome-specific title mode. A system vertical bar hides a large title while
 /// scrolling, so its persistent compact title is native navigation chrome instead.
 enum UKPageTitlePolicy {
@@ -135,6 +187,27 @@ enum UKPageTitlePolicy {
 /// Shared geometry for page scrollers that sit behind native bars.
 @MainActor
 enum UKPageScrollViewport {
+    /// Reclaims an empty native-bar reserve from a page scroller without changing its
+    /// left, bottom or right inset.
+    ///
+    /// - Parameters:
+    ///   - reclaimed: The positive reserve to remove, or zero to restore the default.
+    ///   - scrollView: The page's actual scroller.
+    @discardableResult
+    static func applyReclaimedTopInset(_ reclaimed: CGFloat, to scrollView: UIScrollView) -> Bool {
+        let previousAdjustedTop = scrollView.adjustedContentInset.top
+        let wasAtTop = abs(scrollView.contentOffset.y + previousAdjustedTop) <= 1.5
+        var inset = scrollView.contentInset
+        let nextTop = -max(0, reclaimed)
+        guard abs(inset.top - nextTop) > 0.5 else { return false }
+        inset.top = nextTop
+        scrollView.contentInset = inset
+        if wasAtTop && !scrollView.ukScrollReflowIsActive {
+            scrollView.contentOffset.y = -scrollView.adjustedContentInset.top
+        }
+        return true
+    }
+
     /// Places a newly revealed page at its content's true top, compensating once for
     /// UIKit's adjusted top inset.
     ///

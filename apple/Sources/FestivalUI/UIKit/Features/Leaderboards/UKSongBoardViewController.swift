@@ -121,6 +121,21 @@ class UKSongBoardViewController: UIViewController, UKPageToolsProviding, UKBackg
         boardDidLoad()
     }
 
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        applyReclaimedTopInset()
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        applyReclaimedTopInset()
+    }
+
+    override func viewSafeAreaInsetsDidChange() {
+        super.viewSafeAreaInsetsDidChange()
+        applyReclaimedTopInset()
+    }
+
     /// Proves the visible board has bound song rows without scanning nested block-cell trees.
     ///
     /// - Parameter scroll: The proposed native scroll owner.
@@ -170,6 +185,7 @@ class UKSongBoardViewController: UIViewController, UKPageToolsProviding, UKBackg
             headerHidden = hidden
             titleSlot.setShown(hidden, animated: true)
         }
+        updateTopScrollEdge()
     }
 
     /// Move to the reload's scroll anchor before the list replaces its old rows.
@@ -180,7 +196,10 @@ class UKSongBoardViewController: UIViewController, UKPageToolsProviding, UKBackg
         case .top:
             boardView.scrollToTop(animated: false)
         case .firstRow:
-            boardView.scrollPastHead("header")
+            boardView.scrollPastHead(
+                "header",
+                scrolledBarTopInset: reclaimedTopInset > 0 ? scrolledBarTopInset : 0
+            )
         }
     }
 
@@ -189,7 +208,14 @@ class UKSongBoardViewController: UIViewController, UKPageToolsProviding, UKBackg
     /// - Parameter firstRowID: The first row of the resolved page, if it has any.
     func landOnPage(firstRowID: String?) {
         if headerHidden, let firstRowID {
-            boardView.scrollToRow(firstRowID, animated: false, position: .top)
+            if reclaimedTopInset > 0 {
+                boardView.scrollToRow(
+                    firstRowID, animated: false, position: .top,
+                    scrolledBarTopInset: scrolledBarTopInset, clearingHeader: "header"
+                )
+            } else {
+                boardView.scrollToRow(firstRowID, animated: false, position: .top)
+            }
         } else if !headerHidden {
             boardView.scrollToTop(animated: false)
         }
@@ -216,6 +242,7 @@ class UKSongBoardViewController: UIViewController, UKPageToolsProviding, UKBackg
             keepsNavigationBarVisible: showsSongHeader
         )
         titleSlot.setShown(headerHidden, animated: true)
+        applyReclaimedTopInset()
     }
 
     private var lastLayoutKey = ""
@@ -228,6 +255,37 @@ class UKSongBoardViewController: UIViewController, UKPageToolsProviding, UKBackg
     }
 
     // MARK: Chrome
+
+    private var reclaimedTopInset: CGFloat {
+        UKScrollRevealHeaderTopInset.reclaimedInset(
+            sectionChrome: ukWindowLayout.sectionChrome,
+            hidesBarTitleAtRest: showsSongHeader,
+            splitPane: ukSplitPane,
+            pageSafeAreaTop: view.safeAreaInsets.top,
+            containerSafeAreaTop: navigationController?.view.safeAreaInsets.top
+                ?? view.window?.safeAreaInsets.top
+                ?? 0
+        )
+    }
+
+    private var scrolledBarTopInset: CGFloat {
+        UKScrollRevealHeaderTopInset.scrolledBarTopInset(
+            reclaimed: reclaimedTopInset,
+            pageSafeAreaTop: view.safeAreaInsets.top,
+            adjustedContentInsetTop: boardView.collectionView.adjustedContentInset.top
+        )
+    }
+
+    private func applyReclaimedTopInset() {
+        UKPageScrollViewport.applyReclaimedTopInset(
+            reclaimedTopInset, to: boardView.collectionView
+        )
+        updateTopScrollEdge()
+    }
+
+    private func updateTopScrollEdge() {
+        pageTopScrollEdge?.setHidden(reclaimedTopInset > 0 && !headerHidden)
+    }
 
     private var splitRowWidth: CGFloat {
         boardView.safeAreaLayoutGuide.layoutFrame.width - WideColumns.rowMargins

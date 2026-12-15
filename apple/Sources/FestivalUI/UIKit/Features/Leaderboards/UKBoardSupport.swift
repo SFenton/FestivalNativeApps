@@ -143,6 +143,7 @@ final class UKPinnedTitleSlot {
         self.item = item
         placeholder.isAccessibilityElement = false
         placeholder.accessibilityElementsHidden = true
+        placeholder.isUserInteractionEnabled = false
         item.titleView = placeholder
     }
 
