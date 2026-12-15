@@ -192,8 +192,11 @@ final class UKSongDetailViewController:
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        if let cardGrid, cardGrid.bounds.width > 0 { cardGrid.prepare(width: cardGrid.bounds.width) }
-        if let bandGrid, bandGrid.bounds.width > 0 { bandGrid.prepare(width: bandGrid.bounds.width) }
+        let columns = previewColumns
+        for grid in [cardGrid, bandGrid].compactMap({ $0 }) {
+            if grid.columns != .fixed(columns) { grid.columns = .fixed(columns) }
+            if grid.bounds.width > 0 { grid.prepare(width: grid.bounds.width) }
+        }
         locatePreviewBodies()
         if needsInitialOffset, !scrollView.ukScrollReflowIsActive,
            UKPageScrollViewport.placeAtInitialTop(scrollView) {
@@ -643,7 +646,7 @@ final class UKSongDetailViewController:
     /// one accessibility container, read in catalogue order.
     private func makePreviewGrid(_ cards: [UIView]) -> UKProfileColumnGrid {
         let grid = UKProfileColumnGrid(
-            columns: .adaptive(minimum: SongDetailCardColumns.minimumWidth),
+            columns: .fixed(previewColumns),
             spacing: SongDetailCardColumns.spacing, rowSpacing: SongDetailCardColumns.rowSpacing
         )
         grid.layoutProvider = { [weak self] in self?.ukLayout ?? .standardPhone }
@@ -652,6 +655,17 @@ final class UKSongDetailViewController:
         grid.setCells(cards)
         grid.accessibilityElements = cards
         return grid
+    }
+
+    /// The instrument and band preview grids share one two-column, split- and AX-aware rule.
+    private var previewColumns: Int {
+        guard !ukIsNarrowedBySplit,
+              !traitCollection.preferredContentSizeCategory.isAccessibilityCategory else { return 1 }
+        let width = contentStack.layoutMarginsGuide.layoutFrame.width + WideColumns.rowMargins
+        return WideColumns.count(
+            layout: ukLayout,
+            width: width > WideColumns.rowMargins ? width : nil
+        )
     }
 
     // MARK: Hero

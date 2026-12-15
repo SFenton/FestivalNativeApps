@@ -191,6 +191,7 @@ targets:
       - path: Apps/iOSUITests/FestivalApp.swift
       - path: Apps/iOSUITests/DriverTests.swift
       - path: Apps/iOSUITests/HomeScreenNameJourneyTests.swift
+      - path: Apps/iOSUITests/LayoutParityJourneyTests.swift
       - path: Apps/iOSUITests/WindowResize.swift
       # Issue #362 drawer open/close sequence, run on the iPad flyout too.
       - path: Apps/iOSUITests/DrawerMotionJourneyTests.swift

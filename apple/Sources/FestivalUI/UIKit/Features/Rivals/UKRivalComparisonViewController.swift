@@ -198,10 +198,7 @@ final class UKRivalDetailViewController: UKRivalComparisonViewController {
         )
         add(hero)
         UKFadeIn.fadeIn(hero)
-        let cards = UIStackView()
-        cards.axis = .vertical
-        cards.spacing = 20
-        add(cards)
+        var cards: [UIView] = []
         for (index, category) in categories.enumerated() {
             let group = UKGroupSectionView(category.title, subtitle: category.subtitle)
             group.setRows(category.songs.prefix(5).map {
@@ -213,10 +210,11 @@ final class UKRivalDetailViewController: UKRivalComparisonViewController {
                 self.context.navigator?.push(.rivalry(rivalId: self.rivalId, mode: category.key, name: detail.rival.displayName ?? self.routeName, scope: scope))
             })
             let padded = group.ukPadded()
-            cards.addArrangedSubview(padded)
+            cards.append(padded)
             registerQuickLink(category.quickLinkSection, view: padded)
             UKFadeIn.fadeIn(padded, staggerIndex: index)
         }
+        add(pairedCardGrid(cards, rowSpacing: 20))
         chromeGate.revealIfReady(self.detail != nil)
     }
 }
@@ -280,13 +278,14 @@ final class UKRivalryViewController: UKRivalComparisonViewController {
             rivalName: rivalName,
             songs: category.songs
         )
-        let group = UKGroupSectionView()
-        group.setRows(category.songs.map {
-            songRow($0, rivalName: rivalName, pillBenchmark: pillBenchmark)
-        })
-        let padded = group.ukPadded()
-        add(padded)
-        UKFadeIn.fadeIn(padded)
+        let cards = category.songs.map {
+            UKRivalCards.section(rows: [
+                songRow($0, rivalName: rivalName, pillBenchmark: pillBenchmark)
+            ])
+        }
+        let grid = pairedCardGrid(cards)
+        add(grid)
+        UKFadeIn.fadeIn(grid)
         chromeGate.revealIfReady(self.detail != nil)
     }
 }

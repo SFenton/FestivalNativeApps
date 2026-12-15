@@ -35,6 +35,7 @@ final class UKSettingsViewController: UKSettingsScrollPage {
     private var feedbackTask: Task<Void, Never>?
     private var feedbackSent = FeedbackSentPresentation()
     private var feedbackRows: [FeedbackKind: UIView] = [:]
+    private weak var rootTopicGrid: UKProfileColumnGrid?
 
     /// Creates the page.
     ///
@@ -54,6 +55,11 @@ final class UKSettingsViewController: UKSettingsScrollPage {
     }
 
     private var hasPlayer: Bool { context.session.selectedPlayer != nil }
+
+    /// The two-column root can use the shared readable width cap; topics stay single-column.
+    override var settingsMaximumColumnWidth: CGFloat {
+        rootTopicColumns == 2 ? ReadableWidthContainer.maxWidth(columns: 2) : Self.columnWidth
+    }
 
     // MARK: Lifecycle
 
@@ -104,6 +110,14 @@ final class UKSettingsViewController: UKSettingsScrollPage {
         serviceInfo?.stopPolling()
     }
 
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        guard let rootTopicGrid else { return }
+        let columns = rootTopicColumns
+        if rootTopicGrid.columns != .fixed(columns) { rootTopicGrid.columns = .fixed(columns) }
+        if rootTopicGrid.bounds.width > 0 { rootTopicGrid.prepare(width: rootTopicGrid.bounds.width) }
+    }
+
     // MARK: Building
 
     private func build() {
@@ -128,14 +142,34 @@ final class UKSettingsViewController: UKSettingsScrollPage {
             add("first-run", topicRow(.firstRun))
             add("licenses", licensesRow())
             add("privacy-policy", topicRow(.privacyPolicy))
-            add("reset", resetBlock())
         }
-        setCards(cards)
+        if topic == nil {
+            let grid = UKProfileColumnGrid(
+                columns: .fixed(rootTopicColumns), spacing: WideColumns.spacing,
+                rowSpacing: Self.cardSpacing
+            )
+            grid.layoutProvider = { [weak self] in self?.ukLayout ?? .standardPhone }
+            grid.setCells(cards)
+            grid.accessibilityIdentifier = "fst.settings.root.grid"
+            rootTopicGrid = grid
+            let reset = resetBlock()
+            cardsByID["reset"] = reset
+            setCards([grid, reset])
+        } else {
+            setCards(cards)
+        }
         didBuild = true
         lastIcons = UKSettings.bool("fst.settings.showInstrumentIcons", default: true)
         lastHasPlayer = hasPlayer
         syncAll()
         updateOpenDetail()
+    }
+
+    /// Settings' root topics pair only as a full-width regular page at non-accessibility text.
+    var rootTopicColumns: Int {
+        guard topic == nil, !ukIsNarrowedBySplit,
+              !traitCollection.preferredContentSizeCategory.isAccessibilityCategory else { return 1 }
+        return WideColumns.count(layout: ukLayout, width: scrollView.bounds.width)
     }
 
     // MARK: Following settings

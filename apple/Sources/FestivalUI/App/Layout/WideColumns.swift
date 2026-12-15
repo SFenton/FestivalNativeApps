@@ -2,11 +2,10 @@ import SwiftUI
 
 // MARK: - WideColumns
 
-/// The app-wide rule for page content in wide landscape (pattern `wide-columns`,
-/// issue #350): two columns of rows when the window is landscape and regular in both
-/// dimensions (iPad landscape, iPhone Duo inner display in landscape, a wide Mac sheet
-/// or window), one column otherwise (iPhone, any portrait window, folded Duo, compact
-/// Split View or Stage Manager windows).
+/// The app-wide rule for page content in regular windows (pattern `wide-columns`):
+/// two columns when the page is regular in both dimensions and wide enough (iPad and the
+/// iPhone Duo inner display in either orientation, plus a wide Mac sheet or window), one
+/// column otherwise (iPhone, folded Duo, compact Split View or Stage Manager windows).
 ///
 /// Rows flow row-major (left then right, then down) under full-width section headers;
 /// a short last row keeps its card at column width. Rows draw through ``HingeRow``,
@@ -15,15 +14,15 @@ import SwiftUI
 /// `.agents/patterns/wide-columns.md`).
 ///
 /// HIG Layout: "Choose layout from size classes, not device type/idiom or orientation"
-/// (the size classes and measured width gate it; landscape-only is the owner's explicit
-/// choice, #350). HIG Designing for iPhone Duo: "Expand the existing layout with space".
+/// (the size classes and measured width gate it). HIG Designing for iPhone Duo:
+/// "Expand the existing layout with space".
 enum WideColumns {
     /// Gap between the two cards of a row (the Songs grid's gutter).
     static let spacing: CGFloat = 12
 
     /// Narrowest column worth splitting into: a result or song card keeps its title,
     /// subtitle and trailing chips at this width.
-    static let minimumColumnWidth: CGFloat = 320
+    static let minimumColumnWidth: CGFloat = 300
 
     /// Leading plus trailing row margin (the 16 pt list-row insets).
     static let rowMargins: CGFloat = 32
@@ -33,18 +32,13 @@ enum WideColumns {
 
     /// Columns for a page in a device window (iOS, iPadOS, iPhone Duo).
     ///
-    /// Landscape comes from the window (``DeviceLayout/orientation``), never from the
-    /// page's own frame: the iPad keyboard shortens a portrait page into a wide box, and
-    /// that must not flip it to two columns.
-    ///
     /// - Parameters:
     ///   - layout: The page's device layout.
     ///   - width: The page's measured width in points (row margins included), or nil to
     ///     use the window's width inside its safe area.
     /// - Returns: 1 or 2.
     static func count(layout: DeviceLayout, width: CGFloat? = nil) -> Int {
-        guard layout.orientation == .landscape, layout.windowWidthClass == .regular,
-              layout.heightClass == .regular else { return 1 }
+        guard layout.widthClass == .regular, layout.heightClass == .regular else { return 1 }
         let available = width ?? (layout.size.width - layout.safeAreaInsets.leading - layout.safeAreaInsets.trailing)
         return fits(width: available) ? 2 : 1
     }

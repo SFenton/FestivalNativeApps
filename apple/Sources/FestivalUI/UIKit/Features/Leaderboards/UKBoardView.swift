@@ -552,6 +552,29 @@ final class UKBoardView: UIView, UICollectionViewDelegate, UKScrollReflowSource 
         return max(0, frame.width - WideColumns.spacing * CGFloat(columns - 1)) / CGFloat(columns)
     }
 
+    #if DEBUG
+    /// Rendered board-grid geometry for the opt-in layout-parity probe.
+    var ukLayoutParityGridMetrics: UKLayoutParitySnapshot.PairedGridMetrics {
+        let frame = rowContentFrame(width: safeAreaLayoutGuide.layoutFrame.width)
+        let widths: [CGFloat]
+        let gap: CGFloat
+        if columns == 2, let band = UKHinge.band(
+            in: self, layout: windowLayout, gutter: WideColumns.spacing, contentFrame: frame
+        ) {
+            widths = [band.leadingWidth, band.trailingWidth]
+            gap = band.gap
+        } else {
+            let width = max(0, frame.width - WideColumns.spacing * CGFloat(columns - 1)) / CGFloat(max(1, columns))
+            widths = Array(repeating: width, count: max(1, columns))
+            gap = columns > 1 ? WideColumns.spacing : 0
+        }
+        return UKLayoutParitySnapshot.PairedGridMetrics(
+            columnCount: max(1, columns), columnWidths: widths.map(Double.init),
+            gap: Double(gap), containerWidth: Double(frame.width)
+        )
+    }
+    #endif
+
     private func makeSection(_ index: Int, environment: NSCollectionLayoutEnvironment) -> NSCollectionLayoutSection? {
         let isRows = index == 1
         let count = isRows ? columns : 1

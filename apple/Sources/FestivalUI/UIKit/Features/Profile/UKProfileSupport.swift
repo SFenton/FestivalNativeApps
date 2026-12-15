@@ -268,6 +268,25 @@ final class UKProfileColumnGrid: UIView, UKWidthDependent {
     /// The cells in reading order.
     var cellViews: [UIView] { cells }
 
+    #if DEBUG
+    /// The applied column count for the layout-parity accessibility probe.
+    var ukLayoutParityColumnCount: Int { plan?.widths.count ?? max(1, appliedColumnCount) }
+
+    /// Actual paired-grid geometry for the layout-parity accessibility probe.
+    var ukLayoutParityGridMetrics: UKLayoutParitySnapshot.PairedGridMetrics {
+        let widths = plan?.widths.map(Double.init) ?? [Double(width)]
+        let count = max(1, widths.count)
+        let offsets = plan?.offsets ?? [0]
+        let gap = count > 1 && offsets.count > 1
+            ? Double(max(0, offsets[1] - offsets[0] - (plan?.widths[0] ?? 0)))
+            : 0
+        return UKLayoutParitySnapshot.PairedGridMetrics(
+            columnCount: count, columnWidths: widths, gap: gap,
+            containerWidth: Double(bounds.width > 0 ? bounds.width : width)
+        )
+    }
+    #endif
+
     func prepare(width: CGFloat) {
         self.width = width
         replan(force: false)

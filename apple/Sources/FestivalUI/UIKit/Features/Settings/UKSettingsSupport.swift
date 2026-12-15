@@ -74,7 +74,11 @@ class UKSettingsScrollPage: UIViewController, UKModalScrollProviding, UKScrollRe
     let context: UKContext
 
     private var settledWidth: CGFloat = 0
+    private var columnWidthConstraint: NSLayoutConstraint?
     var ukModalScrollView: UIScrollView? { scrollView }
+
+    /// Maximum width of this Settings surface's content column.
+    var settingsMaximumColumnWidth: CGFloat { Self.columnWidth }
 
     /// Creates the page.
     ///
@@ -106,7 +110,10 @@ class UKSettingsScrollPage: UIViewController, UKModalScrollProviding, UKScrollRe
             scrollView.topAnchor.constraint(equalTo: view.topAnchor),
             scrollView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
-        Self.install(column, in: scrollView, side: 16, top: 8, bottom: 32)
+        columnWidthConstraint = Self.install(
+            column, in: scrollView, side: 16, top: 8, bottom: 32,
+            maximumWidth: settingsMaximumColumnWidth
+        )
         ukRegisterScrollReflow(scrollView, source: self)
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (self: UKSettingsScrollPage, _) in
             self.settledWidth = 0
@@ -125,10 +132,13 @@ class UKSettingsScrollPage: UIViewController, UKModalScrollProviding, UKScrollRe
     ///   - top: Distance below the top.
     ///   - bottom: Distance above the bottom.
     ///   - readableWidth: Width the column can use; defaults to the scroll frame's width.
+    ///   - maximumWidth: Maximum centred column width.
+    /// - Returns: The active maximum-width constraint, so the page can reflow it.
+    @discardableResult
     static func install(
         _ content: UIView, in scrollView: UIScrollView, side: CGFloat, top: CGFloat, bottom: CGFloat,
-        readableWidth: NSLayoutDimension? = nil
-    ) {
+        readableWidth: NSLayoutDimension? = nil, maximumWidth: CGFloat = columnWidth
+    ) -> NSLayoutConstraint {
         content.translatesAutoresizingMaskIntoConstraints = false
         let holder = UIView()
         holder.translatesAutoresizingMaskIntoConstraints = false
@@ -137,6 +147,7 @@ class UKSettingsScrollPage: UIViewController, UKModalScrollProviding, UKScrollRe
         let guide = scrollView.contentLayoutGuide
         let fill = content.widthAnchor.constraint(equalTo: holder.widthAnchor, constant: -2 * side)
         fill.priority = UILayoutPriority(999)
+        let cap = content.widthAnchor.constraint(lessThanOrEqualToConstant: maximumWidth)
         NSLayoutConstraint.activate([
             holder.leadingAnchor.constraint(equalTo: guide.leadingAnchor),
             holder.trailingAnchor.constraint(equalTo: guide.trailingAnchor),
@@ -146,13 +157,15 @@ class UKSettingsScrollPage: UIViewController, UKModalScrollProviding, UKScrollRe
             content.topAnchor.constraint(equalTo: holder.topAnchor, constant: top),
             content.bottomAnchor.constraint(equalTo: holder.bottomAnchor, constant: -bottom),
             content.centerXAnchor.constraint(equalTo: holder.centerXAnchor),
-            content.widthAnchor.constraint(lessThanOrEqualToConstant: columnWidth),
+            cap,
             fill,
         ])
+        return cap
     }
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        columnWidthConstraint?.constant = settingsMaximumColumnWidth
         let width = scrollView.bounds.width
         if abs(width - settledWidth) > 0.5 {
             settledWidth = width

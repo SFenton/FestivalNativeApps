@@ -147,7 +147,9 @@ final class UKGlobalSearchViewController:
         let width = max(0, statusRegion.layoutFrame.width - 48)
         if hint.preferredMaxLayoutWidth != width { hint.preferredMaxLayoutWidth = width }
         let layout = layoutProvider()
-        let columnCount = WideColumns.count(layout: layout, width: resultsHost.safeAreaLayoutGuide.layoutFrame.width)
+        let columnCount = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+            ? 1
+            : WideColumns.count(layout: layout, width: resultsHost.safeAreaLayoutGuide.layoutFrame.width)
         let hinge = columnCount > 1 ? layout.splitHinge : nil
         if columnCount != resultColumns || hinge != lastResultHinge {
             resultColumns = columnCount

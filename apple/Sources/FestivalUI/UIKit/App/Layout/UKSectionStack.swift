@@ -308,6 +308,12 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
     /// Whether the trailing pane shows an open item.
     var isDetailOpen: Bool { openDetailRoute != nil }
 
+    /// Whether a side-by-side split is visibly mounted on screen (an open detail route or
+    /// Settings' placeholder beside the leading pane, and not covered by a full-width profile).
+    var isSplitVisible: Bool {
+        geometry != nil && trailing != nil && cut?.cover != .overSplit
+    }
+
     /// The one native navigation item that can own the system display-edge rail.
     var chromeOwner: UIViewController? {
         if transitionRailOwner == .leading { return leading.topViewController }

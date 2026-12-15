@@ -150,7 +150,10 @@ final class UKSuggestionsViewController:
     private var reflowPending = false
     private var lastGridBand: HingeBand?
     private var desiredGroupSize: Int {
-        collection.traitCollection.preferredContentSizeCategory.isAccessibilityCategory || ukLayout.widthClass == .regular ? 1 : SuggestionsViewModel.pageSize
+        collection.traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+            || ukLayout.widthClass == .regular
+            ? 1
+            : SuggestionsViewModel.pageSize
     }
 
     private var renderedCategories: [String: SuggestionCategory] = [:]
@@ -1114,8 +1117,12 @@ final class UKSuggestionsViewController:
     }
 
     private func makeLayout() -> UICollectionViewLayout {
-        UICollectionViewCompositionalLayout { [weak self] sectionIndex, _ in
-            let grid = sectionIndex == 0 && (self?.ukLayout.widthClass == .regular)
+        UICollectionViewCompositionalLayout { [weak self] sectionIndex, environment in
+            let width = environment.container.effectiveContentSize.width
+            let isAX = environment.traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+            let grid = sectionIndex == 0
+                && !isAX
+                && (self.map { WideColumns.count(layout: $0.ukLayout, width: width) == 2 } ?? false)
             let columns = grid ? 2 : 1
             let height = NSCollectionLayoutDimension.estimated(320)
             let groupSize = NSCollectionLayoutSize(
@@ -1156,7 +1163,10 @@ final class UKSuggestionsViewController:
     }
 
     private var suggestionsGridBand: HingeBand? {
-        guard ukLayout.widthClass == .regular else { return nil }
+        guard !traitCollection.preferredContentSizeCategory.isAccessibilityCategory,
+              WideColumns.count(layout: ukLayout, width: collection.safeAreaLayoutGuide.layoutFrame.width) == 2 else {
+            return nil
+        }
         let content = collection.safeAreaLayoutGuide.layoutFrame.insetBy(dx: 16, dy: 0)
         return UKHinge.band(
             in: collection, layout: ukLayout, gutter: 20, contentFrame: content
