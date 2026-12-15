@@ -33,8 +33,7 @@ Superseded 2026-10-04 by [split-view.md](split-view.md): no persistent sidebar (
 | Page | iPad behavior | HIG |
 |---|---|---|
 | Shop | Adaptive art grid (`.adaptive(minimum: 210)`), List/Grid toggle; list at accessibility sizes | collections.md "Prefer the familiar standard horizontal row or grid" |
-| Leaderboards, Profile/Statistics instrument cards | Two flexible columns when their column is ≥ 600 pt (column layout above); Leaderboards also keeps each card ≥ 340 pt at the default text size (`LeaderboardsScreen.usesTwoColumns`, scaled with Dynamic Type; Android's 340 dp minimum), so a landscape split's leading pane shows one column (#352) | layout.md (adapt to size classes) |
-| Song Detail instrument cards and band previews (#366) | `.adaptive(minimum: 360)`: two columns when the page is ≥ ~730 pt (full-width detail); one in a list/detail detail column | collections.md "make dynamic layout changes sensible and easy to track" |
+| Leaderboards, Profile/Statistics instrument cards, Song Detail previews | Two columns from `WideColumns` in full-width regular portrait and landscape; measured Profile chart fit may stack. Split sub-pages and accessibility text stay one column; Song Detail keeps hero, Intensity, Shop error and Score History full-width | [wide-columns](../../patterns/wide-columns.md) R1/R10; layout.md and collections.md |
 | Sheets | `festivalSheet` applies `presentationSizing(.form)` (or `.page`) at regular width, centered; compact windows get the phone sheets | sheets.md "Prefer page or form sheet styles in an iPadOS app" |
 | Popovers | Not used for page content; menus (Quick Links, metric pickers) are system menus | popovers.md "Avoid popovers in compact views" |
 
@@ -57,7 +56,7 @@ Exact tiles from the window-controls menu (long-press Zoom; driver `tile:`), FST
 
 | Tile | Landscape | Portrait | Shell |
 |---|---|---|---|
-| Full | 1210 pt | 834 pt | Flyout shell; list pages split on demand in landscape only |
+| Full | 1194 pt | 834 pt | Flyout shell; list pages split on demand in landscape only |
 | ½ (Left/Right) | 600 pt | 412 pt | Compact → phone tabs |
 | ⅓ (Arrange thirds) | 396.5 pt | 375 pt (minimum) | Compact → phone tabs |
 | Drag-resized | 375 pt minimum … full; ~830 pt after growing from the minimum (regular) | same | By size class |
@@ -68,11 +67,11 @@ iPadOS decides the size class; the app never checks a width for the shell (layou
 
 | Page | Landscape (1194 pt) | Portrait (834 pt) | ⅓ / ½ tiles (compact) |
 |---|---|---|---|
-| Songs → Song Detail | Full width, two cards per row under each header; Song Detail pushes full width, its full boards and score history open in the trailing half | One card per row; everything pushes | iPhone tabs, drawer |
-| Leaderboards → Full/Band Rankings → Player/Band | Overview and rankings full width; a player or band opens in the trailing half | Push | iPhone (Compete slot) |
+| Songs → Song Detail | Full width, two ordinary cards per row under each header; Song Detail preview grids use the same rule and boards open in the trailing half | The same two-card rules; Song Detail's full-width sections stay full width | iPhone tabs, drawer |
+| Leaderboards → Full/Band Rankings → Player/Band | Overview and full rankings use two columns; a board in a trailing half becomes one column, and a player/band covers full width | Two-column overview/rankings; pushed player/band is a full page | iPhone (Compete slot) |
 | Rivals → Rival Detail | Rivals full width; a rival opens in the trailing half (Rivalry pushes inside it) | Push | iPhone (Compete) |
-| Settings → topic or Licenses | The list stays on the left; with nothing selected, the right half shows the Settings placeholder. A chevron row opens its topic or Licenses there ([split-panes](../../patterns/split-panes.md) R6, #371) | Push | iPhone |
-| Statistics, Item Shop, Suggestions, Compete | Full width, existing adaptive grids | Same | iPhone |
+| Settings → topic or Licenses | The list stays on the left; with nothing selected, the right half shows the Settings placeholder ([split-panes](../../patterns/split-panes.md) R6, #371) | Root topic cards pair in two columns, with Reset full-width; a topic pushes | iPhone |
+| Statistics, Item Shop, Suggestions, Compete, Rivals, Player History/Bands | Full width with `WideColumns` and hinge-aware grids; AX and split sub-pages stack | The same full-width pairing rule | iPhone |
 
 ## Menu bar
 

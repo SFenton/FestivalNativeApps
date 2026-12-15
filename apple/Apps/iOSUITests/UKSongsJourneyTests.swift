@@ -890,7 +890,7 @@ final class UKSongsJourneyTests: XCTestCase {
         XCTAssertTrue(done.waitForNonExistence(timeout: 5))
     }
 
-    /// The inner portrait display stacks ordinary cards and keeps selected scores inline.
+    /// The inner portrait display pairs ordinary cards and keeps selected scores inline.
     @MainActor
     func testPhysicalDuoPortraitSongsKeepSelectedBandScoreInline() throws {
         let environment = ProcessInfo.processInfo.environment
@@ -930,7 +930,8 @@ final class UKSongsJourneyTests: XCTestCase {
         XCTAssertTrue(settled, "The selected score did not settle")
         XCTAssertTrue(pulse.label.contains(score) && pulse.label.contains("Full combo, accuracy 97 percent"))
         XCTAssertFalse(card.exists, "Portrait must not move the score to a separate accessibility stop")
-        XCTAssertLessThanOrEqual(orbit.frame.maxY, pulse.frame.minY, "Portrait Songs must not reuse the landscape pair")
+        XCTAssertEqual(orbit.frame.minY, pulse.frame.minY, accuracy: 2)
+        XCTAssertLessThan(orbit.frame.maxX, pulse.frame.minX, "Portrait Songs must use the ordinary pair")
         XCTAssertEqual(orbit.frame.width, pulse.frame.width, accuracy: 1)
         assertTarget(pulse, "Fixture Pulse")
         let paint = RecognizedText.recognize(pulse, label: "1,234,567", frame: pulse.frame)
@@ -1074,10 +1075,9 @@ final class UKSongsJourneyTests: XCTestCase {
     }
     #endif
 
-    /// Standard iPad landscape keeps the selected band's wide score card; the Duo
-    /// exception does not remove the registered profile-panel behavior elsewhere.
+    /// Standard iPad and Duo UIKit windows use the same ordinary paired Songs cards.
     @MainActor
-    func testIPadSongsKeepSelectedBandScorePanel() throws {
+    func testIPadSongsKeepSelectedBandScoreInline() throws {
         continueAfterFailure = false
         try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .pad, "The score-panel control runs on iPad")
         #if !FST_UIKIT_PORT
@@ -1096,18 +1096,18 @@ final class UKSongsJourneyTests: XCTestCase {
         defer { app.terminate() }
         XCTAssertTrue(WindowResize.fill(app), "Songs score cards need a filled iPad window: \(app.windows.firstMatch.frame)")
         let song = app.buttons["fst.songs.row.fixture-pulse"]
+        let previous = app.buttons["fst.songs.row.fixture-orbit"]
         XCTAssertTrue(song.waitForExistence(timeout: FestivalApp.budget(12)))
         let card = app.staticTexts["fst.songs.profile-panel.fixture-pulse.band"]
-        XCTAssertTrue(card.waitForExistence(timeout: FestivalApp.budget(12)))
-        XCTAssertEqual(card.label, "Fixture Band, Duos band: Score 1,234,567, Full combo, accuracy 97 percent")
-        XCTAssertFalse(song.label.contains("Score 1,234,567"))
-        XCTAssertGreaterThan(card.frame.minX, song.frame.midX)
-        XCTAssertLessThanOrEqual(card.frame.maxX, song.frame.maxX)
+        XCTAssertFalse(card.exists)
+        XCTAssertTrue(song.label.contains("Score 1,234,567"))
+        XCTAssertEqual(previous.frame.minY, song.frame.minY, accuracy: 2)
+        XCTAssertLessThan(previous.frame.maxX, song.frame.minX)
         assertTarget(song, "Fixture Pulse")
-        SongsUITestSupport.record(app, name: "ipad-songs-band-profile-card")
+        SongsUITestSupport.record(app, name: "ipad-songs-band-two-card-row")
     }
 
-    /// Book pose retains a readable two-up list at AX5 without a score-panel strip.
+    /// Book pose stacks at AX5 without a score-panel strip.
     @MainActor
     func testWideSongsKeepBandScoreInlineAtAX5() throws {
         continueAfterFailure = false
@@ -1131,8 +1131,7 @@ final class UKSongsJourneyTests: XCTestCase {
         )
         XCTAssertEqual(XCTWaiter.wait(for: [inline], timeout: FestivalApp.budget(8)), .completed)
         XCTAssertFalse(app.staticTexts["fst.songs.profile-panel.fixture-pulse.band"].exists)
-        XCTAssertEqual(first.frame.minY, song.frame.minY, accuracy: 2)
-        XCTAssertLessThan(first.frame.maxX, song.frame.minX)
+        XCTAssertNotEqual(first.frame.minY, song.frame.minY, "AX5 Songs should use one readable column")
         assertTarget(song, "Fixture Pulse")
         SongsUITestSupport.record(app, name: "book-songs-band-inline-ax5")
     }

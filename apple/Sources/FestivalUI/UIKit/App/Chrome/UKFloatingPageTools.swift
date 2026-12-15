@@ -81,6 +81,19 @@ final class UKFloatingPageToolsView: UIView {
     }
 
     private let stack = UIStackView()
+    /// Invisible full-width anchor so UIKit's native `UIScrollEdgeElementContainerInteraction`
+    /// extends the soft top scroll-edge blur across the whole row, not just behind the
+    /// trailing-aligned buttons (scroll-edge R1/R6/R11).
+    private let scrollEdgeAnchor: UIImageView = {
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 1, height: 1))
+        let clear = renderer.image { _ in }
+        let view = UIImageView(image: clear)
+        view.isUserInteractionEnabled = false
+        view.isAccessibilityElement = false
+        view.accessibilityElementsHidden = true
+        view.translatesAutoresizingMaskIntoConstraints = false
+        return view
+    }()
     private var shownIDs: [String] = []
     private var shownTools: [UKPageTool] = []
     private var revealedScopes = Set<ObjectIdentifier>()
@@ -115,8 +128,13 @@ final class UKFloatingPageToolsView: UIView {
         stack.spacing = FloatingPageToolsFit.spacing
         stack.alignment = .center
         stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(scrollEdgeAnchor)
         addSubview(stack)
         NSLayoutConstraint.activate([
+            scrollEdgeAnchor.leadingAnchor.constraint(equalTo: leadingAnchor),
+            scrollEdgeAnchor.trailingAnchor.constraint(equalTo: trailingAnchor),
+            scrollEdgeAnchor.topAnchor.constraint(equalTo: topAnchor),
+            scrollEdgeAnchor.bottomAnchor.constraint(equalTo: bottomAnchor),
             stack.topAnchor.constraint(equalTo: topAnchor, constant: FloatingPageToolsFit.verticalPadding),
             stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -FloatingPageToolsFit.verticalPadding),
             stack.trailingAnchor.constraint(equalTo: trailingAnchor),

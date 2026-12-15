@@ -61,7 +61,15 @@ final class UKPlayerHistoryViewController: UKSongBoardViewController {
     override func boardDidLoad() {
         boardView.separateCards = true
         boardView.rowSpacing = 2 * rowInset
-        boardView.columnsProvider = nil
+        boardView.columnsProvider = { [weak self, weak boardView] width in
+            guard let self else { return 1 }
+            if traitCollection.preferredContentSizeCategory.isAccessibilityCategory { return 1 }
+            return WideColumns.count(
+                layout: ukLayout,
+                size: CGSize(width: width, height: boardView?.bounds.height ?? 0),
+                subPage: ukIsSplitSubPage
+            )
+        }
         boardView.gate.update(key: 0, isLoading: false)
         boardView.collectionView.accessibilityIdentifier = idPrefix
         updatePinnedTitle()

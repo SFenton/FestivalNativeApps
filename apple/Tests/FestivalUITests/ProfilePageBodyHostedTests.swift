@@ -54,7 +54,17 @@ struct ProfilePageBodyHostedTests {
     }
 
     private func portrait() -> DeviceLayout {
-        flat(size: CGSize(width: 669, height: 951))
+        DeviceLayout.resolve(LayoutSignals(
+            size: CGSize(width: 669, height: 951), widthClass: .regular,
+            heightClass: .regular, hinge: .fullyOpen
+        ))
+    }
+
+    private func iPadPortrait() -> DeviceLayout {
+        DeviceLayout.resolve(LayoutSignals(
+            size: CGSize(width: 834, height: 1194), widthClass: .regular,
+            heightClass: .regular, usesSidebarShell: true
+        ))
     }
 
     private func host(layout: DeviceLayout) -> Host {
@@ -102,8 +112,8 @@ struct ProfilePageBodyHostedTests {
         view.convert(view.bounds, to: window)
     }
 
-    @Test("A six-card body pairs only on a wide landscape page")
-    func bodyPairsCardsAtWideLandscapeOnly() {
+    @Test("A six-card body pairs across Duo and iPad portrait and landscape")
+    func bodyPairsCardsAtRegularSizes() {
         let flatHost = host(layout: flat())
         defer { flatHost.close() }
         let flatCards = cards()
@@ -114,15 +124,46 @@ struct ProfilePageBodyHostedTests {
         #expect(flatFrames[1].minX > flatFrames[0].maxX)
         #expect(abs(flatFrames[0].width - flatFrames[1].width) <= 1)
 
-        for layout in [portrait(), folded()] {
+        for layout in [portrait(), iPadPortrait()] {
             let narrowHost = host(layout: layout)
             defer { narrowHost.close() }
             let narrowCards = cards()
             let grid = install(narrowCards, in: narrowHost.page)
             let frames = narrowCards.map { frame($0, in: narrowHost.window) }
-            #expect(frames.allSatisfy { abs($0.minX - frames[0].minX) <= 0.5 })
-            #expect(frames.allSatisfy { abs($0.width - grid.bounds.width) <= 0.5 })
+            #expect(abs(frames[0].minY - frames[1].minY) <= 0.5)
+            #expect(frames[1].minX > frames[0].maxX)
+            let expected = (grid.bounds.width - UKProfileMetrics.sectionSpacing) / 2
+            #expect(abs(frames[0].width - expected) <= 0.5)
         }
+
+        let foldedHost = host(layout: folded())
+        defer { foldedHost.close() }
+        let foldedCards = cards()
+        let foldedGrid = install(foldedCards, in: foldedHost.page)
+        let foldedFrames = foldedCards.map { frame($0, in: foldedHost.window) }
+        #expect(foldedFrames.allSatisfy { abs($0.minX - foldedFrames[0].minX) <= 0.5 })
+        #expect(foldedFrames.allSatisfy { abs($0.width - foldedGrid.bounds.width) <= 0.5 })
+    }
+
+    @Test("Two-bar rank history fits the Duo and iPad portrait readable pairs")
+    func rankHistoryFitsPortraitColumnWidths() {
+        let points = [
+            RankHistoryCharts.Point(
+                id: "2026-12-12", index: 0, label: "Dec 12", rank: 12,
+                value: 1_234_567, rankedAccountCount: 8_000
+            ),
+            RankHistoryCharts.Point(
+                id: "2026-12-13", index: 1, label: "Dec 13", rank: 11,
+                value: 1_345_678, rankedAccountCount: 8_000
+            ),
+        ]
+        let chart = UKRankHistoryChartView(
+            points: points, valueKind: .playerTotalScore,
+            title: "Lead rank history", identifierPrefix: "fst.test.rank-history"
+        )
+        let traits = UITraitCollection(preferredContentSizeCategory: .large)
+        #expect(chart.fitsColumn(cardWidth: 308.5, traits: traits))
+        #expect(chart.fitsColumn(cardWidth: 391, traits: traits))
     }
 
     @Test("Book-pose columns end and begin outside the reserved fold")

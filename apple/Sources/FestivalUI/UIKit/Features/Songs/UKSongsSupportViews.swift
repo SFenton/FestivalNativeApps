@@ -232,6 +232,7 @@ final class UKSongsFilterActions: UIView {
         quickLinks.accessibilityHint = "Jumps to a section of this page"
         quickLinks.isHidden = true
         refreshSymbolSizes()
+        refreshAppearance()
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) {
             (actions: UKSongsFilterActions, _) in actions.refreshSymbolSizes()
         }
@@ -523,6 +524,7 @@ final class UKSongsFilterActions: UIView {
     override func didMoveToWindow() {
         super.didMoveToWindow()
         if window != nil {
+            refreshAppearance()
             maintainPresentation()
         }
     }

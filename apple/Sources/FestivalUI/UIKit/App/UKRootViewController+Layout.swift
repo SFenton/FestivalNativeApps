@@ -137,6 +137,9 @@ extension UKRootViewController {
         updateEdgeSwipe()
         refreshBackground()
         drawer?.view.setNeedsLayout()
+        #if DEBUG
+        layoutParityProbe?.refresh()
+        #endif
     }
 
     /// Only the pages actually visible in the selected section participate in a

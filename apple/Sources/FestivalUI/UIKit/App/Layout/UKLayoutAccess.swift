@@ -33,12 +33,23 @@ extension UIViewController {
         return nil
     }
 
+    /// Whether this page is currently narrowed into one half of a visible side-by-side split
+    /// (either pane while a trailing detail or Settings placeholder is mounted beside the
+    /// leading pane and not covered by a full-width profile). False when a list page fills the
+    /// whole window with no trailing pane open.
+    var ukIsNarrowedBySplit: Bool {
+        guard let stack = ukSectionStack, stack.isSplitVisible, ukSplitPane != nil else {
+            return false
+        }
+        return true
+    }
+
     /// The layout this page should adapt to: the window layout, re-classified by the pane's
-    /// own width while it sits in one half of an on-demand split (`SplitPaneContext`), so a
+    /// own width while it sits in one half of an open on-demand split (`SplitPaneContext`), so a
     /// ~400 pt pane never picks two card columns from the window's regular size class.
     var ukLayout: DeviceLayout {
         let layout = ukWindowLayout
-        guard ukSplitPane != nil, let navigation = navigationController, navigation.view.bounds.width > 0 else {
+        guard ukIsNarrowedBySplit, let navigation = navigationController, navigation.view.bounds.width > 0 else {
             return layout
         }
         return layout.column(width: navigation.view.bounds.width)

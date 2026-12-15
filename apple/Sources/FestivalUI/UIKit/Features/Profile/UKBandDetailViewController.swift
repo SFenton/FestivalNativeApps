@@ -313,9 +313,18 @@ final class UKBandDetailViewController: UKProfileScrollViewController, UKPageMen
         historyHost.subviews.forEach { $0.removeFromSuperview() }
         let history: BandRankHistoryResponse?
         if case let .loaded(response) = historyState { history = response } else { history = nil }
-        let section = UKGroupSectionView(header: UKSectionHeaderView(
-            "Band Rank History", subtitle: historySubtitle(history), usesSwiftUILeading: true
-        ))
+        let flushChart: Bool
+        if case let .loaded(history) = historyState {
+            flushChart = !history.rankedChronological(for: rankBy).isEmpty
+        } else {
+            flushChart = false
+        }
+        let section = UKGroupSectionView(
+            header: UKSectionHeaderView(
+                "Band Rank History", subtitle: historySubtitle(history), usesSwiftUILeading: true
+            ),
+            rows: flushChart ? .flush(separatorInset: 0) : .padded
+        )
         switch historyState {
         case .loading:
             let loading = UKLoadingView(accessibilityLabel: "Loading band rank history")

@@ -367,4 +367,13 @@ class UKSongBoardViewController: UIViewController, UKPageToolsProviding, UKBackg
         return holder
     }
 }
+
+#if DEBUG
+extension UKSongBoardViewController: UKLayoutParityReporting {
+    /// Reports song leaderboards, band leaderboards and player history from actual mounted geometry.
+    var ukLayoutParityReport: UKLayoutParityReport {
+        UKLayoutParityPageReport.make(for: self, activeColumns: boardView.columns)
+    }
+}
+#endif
 #endif

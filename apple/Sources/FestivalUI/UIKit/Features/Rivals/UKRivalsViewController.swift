@@ -177,13 +177,14 @@ final class UKRivalsViewController:
 
     static func makeCollectionLayout(
         layoutProvider: @escaping () -> DeviceLayout = { .standardPhone },
-        hingeBand: @escaping (CGFloat) -> HingeBand? = { _ in nil }
+        hingeBand: @escaping (CGFloat) -> HingeBand? = { _ in nil },
+        forcesSingleColumn: @escaping () -> Bool = { false }
     ) -> UICollectionViewCompositionalLayout {
         UICollectionViewCompositionalLayout { index, environment in
             let width = environment.container.effectiveContentSize.width
             let traits = environment.traitCollection
             let layout = layoutProvider()
-            let columns = traits.preferredContentSizeCategory.isAccessibilityCategory
+            let columns = traits.preferredContentSizeCategory.isAccessibilityCategory || forcesSingleColumn()
                 ? 1
                 : WideColumns.count(layout: layout, width: width + WideColumns.rowMargins)
             let height = NSCollectionLayoutDimension.estimated(UKLeaderboardMetrics.minHeight)
@@ -255,7 +256,10 @@ final class UKRivalsViewController:
         collectionView.setCollectionViewLayout(
             Self.makeCollectionLayout(
                 layoutProvider: { [weak self] in self?.ukLayout ?? .standardPhone },
-                hingeBand: { [weak self] width in self?.rivalsCardBand(width: width) }
+                hingeBand: { [weak self] width in self?.rivalsCardBand(width: width) },
+                forcesSingleColumn: { [weak self] in
+                    self?.ukIsNarrowedBySplit ?? false
+                }
             ),
             animated: false
         )

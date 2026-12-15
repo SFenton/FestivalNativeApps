@@ -83,6 +83,8 @@ final class UKRootViewController: UIViewController {
     var tabsSearchAsTab = false
     #if DEBUG
     lazy var pageMenuMirror = UKPageMenuMirror.install(on: self)
+    /// Opt-in accessibility JSON probe for layout-parity journeys.
+    var layoutParityProbe: UKLayoutParityProbe?
     #endif
 
     // MARK: Background lane
@@ -152,6 +154,7 @@ final class UKRootViewController: UIViewController {
         session.acquireLiveUpdates(liveToken)
         #if DEBUG
         installDebugDuoWindow()
+        layoutParityProbe = UKLayoutParityProbe.install(on: self)
         #endif
     }
 
@@ -217,6 +220,9 @@ final class UKRootViewController: UIViewController {
         placeFloatingToolsInSelectedStack()
         refreshLayout(initial: false)
         positionFloatingTools()
+        #if DEBUG
+        layoutParityProbe?.refresh()
+        #endif
     }
 
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {

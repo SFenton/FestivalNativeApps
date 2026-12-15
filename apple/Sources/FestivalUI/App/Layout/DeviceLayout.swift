@@ -169,9 +169,8 @@ struct DeviceLayout: Sendable, Equatable {
         sectionChrome == .sidebar
     }
 
-    /// Narrowest column that pages treat as regular width (two-column dashboards,
-    /// readable-width containers) inside the iPad sidebar shell and the iPhone Duo
-    /// inner display's list/detail columns.
+    /// Split-column boundary: a pane at this width stays compact; only a wider pane
+    /// is regular enough for two-column dashboards and readable-width containers.
     static let regularColumnWidth: CGFloat = 600
 
     /// This layout re-classified for one column of the iPad sidebar shell or an
@@ -187,7 +186,7 @@ struct DeviceLayout: Sendable, Equatable {
     func column(width: CGFloat) -> DeviceLayout {
         DeviceLayout(
             pose: pose, orientation: orientation,
-            widthClass: width >= Self.regularColumnWidth ? .regular : .compact,
+            widthClass: width > Self.regularColumnWidth ? .regular : .compact,
             sectionChrome: sectionChrome, contentArrangement: .stack,
             overlayInsets: overlayInsets, foldFrame: foldFrame, hingeFrame: hingeFrame,
             safeAreaInsets: safeAreaInsets, size: size, heightClass: heightClass,

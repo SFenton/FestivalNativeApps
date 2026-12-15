@@ -338,4 +338,16 @@ final class UKProfileColumnStack: UIStackView {
         onLayout?()
     }
 }
+
+#if DEBUG
+extension UKProfileScrollViewController: UKLayoutParityReporting {
+    /// Reports the profile-family body's actual readable-pair plan and measured full-width elements.
+    var ukLayoutParityReport: UKLayoutParityReport {
+        UKLayoutParityPageReport.make(
+            for: self,
+            activeColumns: profileCardGrid?.ukLayoutParityColumnCount ?? 1
+        )
+    }
+}
+#endif
 #endif

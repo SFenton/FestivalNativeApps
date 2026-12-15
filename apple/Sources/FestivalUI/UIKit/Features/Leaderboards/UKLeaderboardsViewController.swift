@@ -411,11 +411,9 @@ final class UKLeaderboardsViewController:
     private var overviewWidth: CGFloat { view.bounds.width }
 
     private var columnsCount: Int {
-        if ukSplitPane == .leading, ukOpenDetail != nil { return 1 }
-        return LeaderboardsScreen.usesTwoColumns(
-            widthClass: ukLayout.widthClass, contentWidth: overviewWidth,
-            minimumCardWidth: UKFont.scaled(Self.minimumCardWidth, relativeTo: .body, traits: traitCollection)
-        ) ? 2 : 1
+        if ukIsNarrowedBySplit { return 1 }
+        if traitCollection.preferredContentSizeCategory.isAccessibilityCategory { return 1 }
+        return WideColumns.count(layout: ukLayout, width: overviewWidth)
     }
 
     private struct Grid {
@@ -449,11 +447,12 @@ final class UKLeaderboardsViewController:
                 : bandCard(grid.bands[index - grid.instruments.count], width: grid.cardWidth)
         }
         if grid.columns == 2 {
-            let row = UIStackView(arrangedSubviews: rowCards + (rowCards.count == 1 ? [UIView()] : []))
-            row.axis = .horizontal
-            row.spacing = LeaderboardsScreen.cardSpacing
-            row.alignment = .top
-            row.distribution = .fillEqually
+            let row = UKProfileColumnGrid(
+                columns: .fixed(2), spacing: LeaderboardsScreen.cardSpacing
+            )
+            row.layoutProvider = { [weak self] in self?.ukLayout ?? .standardPhone }
+            row.setCells(rowCards)
+            row.prepare(width: overviewWidth - 2 * LeaderboardsScreen.pagePadding)
             content.addArrangedSubview(row)
         } else {
             content.addArrangedSubview(rowCards[0])
@@ -489,11 +488,12 @@ final class UKLeaderboardsViewController:
             let rowCards = identifiers[start..<min(start + grid.columns, identifiers.count)]
                 .compactMap { cards[$0] }
             if grid.columns == 2 {
-                let row = UIStackView(arrangedSubviews: rowCards + (rowCards.count == 1 ? [UIView()] : []))
-                row.axis = .horizontal
-                row.spacing = LeaderboardsScreen.cardSpacing
-                row.alignment = .top
-                row.distribution = .fillEqually
+                let row = UKProfileColumnGrid(
+                    columns: .fixed(2), spacing: LeaderboardsScreen.cardSpacing
+                )
+                row.layoutProvider = { [weak self] in self?.ukLayout ?? .standardPhone }
+                row.setCells(Array(rowCards))
+                row.prepare(width: overviewWidth - 2 * LeaderboardsScreen.pagePadding)
                 content.addArrangedSubview(row)
             } else if let card = rowCards.first {
                 content.addArrangedSubview(card)

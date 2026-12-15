@@ -29,6 +29,8 @@ final class UKRankHistoryPlotView: UKHistoryChartViewport {
     private let trailingAxis: UIAccessibilityElement
     private let bottomAxis: UIAccessibilityElement
     private static let dateGap: CGFloat = 4
+    /// Two points remain 96 pt-wide in a 308.5 pt readable card without abbreviating dates.
+    private static let compactAxisLabelGap: CGFloat = 2
     private var measuredFont: UIFont?
     private var measuredLabels: (leading: CGFloat, trailing: CGFloat, dates: [CGFloat]) = (0, 0, [])
     private var heightConstraint: NSLayoutConstraint?
@@ -142,11 +144,13 @@ final class UKRankHistoryPlotView: UKHistoryChartViewport {
 
     private func plotFrame(in bounds: CGRect, font: UIFont) -> CGRect {
         let labels = labelWidths(font: font)
-        return Self.axisPlotFrame(
-            in: bounds,
-            leadingLabelWidth: labels.leading,
-            trailingLabelWidth: labels.trailing,
-            font: font
+        let leading = labels.leading + Self.compactAxisLabelGap
+        let trailing = labels.trailing + Self.compactAxisLabelGap
+        let dateBand = ceil(font.lineHeight) + Self.axisLabelGap
+        return CGRect(
+            x: leading, y: 0,
+            width: max(0, bounds.width - leading - trailing),
+            height: max(0, bounds.height - dateBand)
         )
     }
 
@@ -475,7 +479,9 @@ final class UKRoundGlyphButton: UIControl {
 /// web's four pagination buttons. One chart for every rank history (pattern `chart-date-axis`):
 /// the Player profile plots an instrument's Total Score, Band Detail its Rank By metric.
 final class UKRankHistoryChartView: UIView {
-    private static let axisSpacing: CGFloat = 2
+    /// Horizontal chrome kept inside a flush history card so two 96 pt bars fit at 308.5 pt.
+    static let rowInset: CGFloat = 11
+    private static let axisSpacing: CGFloat = 0
     private let points: [RankHistoryCharts.Point]
     private let valueKind: RankHistoryValueKind
     private let identifierPrefix: String
@@ -534,7 +540,14 @@ final class UKRankHistoryChartView: UIView {
         column.addArrangedSubview(plotRow)
         column.addArrangedSubview(makeLegend())
         column.addArrangedSubview(makePager())
-        ukPin(column)
+        column.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(column)
+        NSLayoutConstraint.activate([
+            column.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.rowInset),
+            column.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.rowInset),
+            column.topAnchor.constraint(equalTo: topAnchor),
+            column.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
         plot.onAdjust = { [weak self] direction in
             guard let self else { return }
             let paging = self.paging
@@ -693,7 +706,7 @@ final class UKRankHistoryChartView: UIView {
     }
 
     private func proposedPlotWidth(cardWidth: CGFloat, traits: UITraitCollection) -> CGFloat {
-        max(0, cardWidth - 2 * (UKGroupSectionView.paddedRowInset + Self.axisSpacing + UKRotatedAxisTitle.width(for: traits)))
+        max(0, cardWidth - 2 * (Self.rowInset + Self.axisSpacing + UKRotatedAxisTitle.width(for: traits)))
     }
 
     /// Updates the page capacity before the padded card row lays out.
@@ -821,7 +834,10 @@ final class UKPlayerRankHistoryCardView: UIView, UKWidthDependent {
         case let .loaded(snapshots) where snapshots.isEmpty:
             isHidden = true
         case let .loaded(snapshots):
-            let section = UKGroupSectionView("Rank History", subtitle: "Ranking progression over the past 30 days.")
+            let section = UKGroupSectionView(
+                "Rank History", subtitle: "Ranking progression over the past 30 days.",
+                rows: .flush(separatorInset: 0)
+            )
             let chart = UKRankHistoryChartView(
                 points: RankHistoryCharts.points(snapshots), valueKind: .playerTotalScore,
                 title: "\(instrument.label) rank history", identifierPrefix: "fst.player.rank-history.\(instrument.rawValue)",

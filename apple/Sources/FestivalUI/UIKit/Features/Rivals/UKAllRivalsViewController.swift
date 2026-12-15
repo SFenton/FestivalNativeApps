@@ -124,9 +124,8 @@ final class UKAllRivalsViewController: UKRivalsPageViewController {
         )
         add(hero)
         UKFadeIn.fadeIn(hero)
-        let group = UKGroupSectionView()
         let context = context
-        group.setRows(rows.map { row in
+        let cards = rows.map { row in
             let view = UKRivalRowView(
                 displayName: row.displayName, behindCount: row.behindCount, aheadCount: row.aheadCount,
                 direction: row.direction, identifier: "fst.all-rivals.row.\(row.accountId)"
@@ -140,11 +139,11 @@ final class UKAllRivalsViewController: UKRivalsPageViewController {
                     navigator?.selectDetail(route)
                 }
             }
-            return view
-        })
-        let padded = group.ukPadded()
-        add(padded)
-        UKFadeIn.fadeIn(padded)
+            return UKRivalCards.section(rows: [view])
+        }
+        let grid = pairedCardGrid(cards)
+        add(grid)
+        UKFadeIn.fadeIn(grid)
     }
 
     override var columnInsets: (top: CGFloat, bottom: CGFloat) { (12, 12) }

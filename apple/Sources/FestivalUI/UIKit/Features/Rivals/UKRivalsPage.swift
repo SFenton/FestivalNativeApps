@@ -44,6 +44,7 @@ class UKRivalsPageViewController:
     private nonisolated(unsafe) var settingsObserver: NSObjectProtocol?
     private weak var registeredContentScrollView: UIScrollView?
     private var pageTopScrollEdge: UKScrollEdge?
+    private var pairedCardGrids: [UKProfileColumnGrid] = []
 
     /// The session the page reads.
     var session: FestivalSession { context.session }
@@ -142,6 +143,7 @@ class UKRivalsPageViewController:
         }
         quickLinks?.scrollViewDidScroll()
         updateTitleHidden()
+        updatePairedCardGrids()
         registeredContentScrollView?.ukScrollReflowLayoutDidFinish()
     }
 
@@ -155,6 +157,39 @@ class UKRivalsPageViewController:
     /// The safe width the page assigns its scroll view, including the first
     /// layout of a resized pane before its nested content column has refitted.
     var pageColumnWidth: CGFloat { view.safeAreaLayoutGuide.layoutFrame.width }
+
+    /// Places individually materialized cards in one or two hinge-aware columns.
+    ///
+    /// - Parameters:
+    ///   - cells: Cards in reading order.
+    ///   - rowSpacing: Vertical gap between rows.
+    /// - Returns: The shared grid, ready to be inserted as a full-width page section.
+    func pairedCardGrid(_ cells: [UIView], rowSpacing: CGFloat = 12) -> UKProfileColumnGrid {
+        let grid = UKProfileColumnGrid(
+            columns: .fixed(pairedCardColumns), spacing: WideColumns.spacing,
+            rowSpacing: rowSpacing
+        )
+        grid.layoutProvider = { [weak self] in self?.ukLayout ?? .standardPhone }
+        grid.setCells(cells)
+        pairedCardGrids.append(grid)
+        return grid
+    }
+
+    /// The count for paired card sections; split panes and accessibility text always stack.
+    private var pairedCardColumns: Int {
+        guard !ukIsNarrowedBySplit,
+              !traitCollection.preferredContentSizeCategory.isAccessibilityCategory else { return 1 }
+        return WideColumns.count(layout: ukLayout, width: pageColumnWidth)
+    }
+
+    /// Replans each retained paired grid after a width, pose or Dynamic Type change.
+    private func updatePairedCardGrids() {
+        let columns = pairedCardColumns
+        for grid in pairedCardGrids {
+            if grid.columns != .fixed(columns) { grid.columns = .fixed(columns) }
+            if grid.bounds.width > 0 { grid.prepare(width: grid.bounds.width) }
+        }
+    }
 
     /// Rebuilds the page's content for the current state. Called on load and after an
     /// account change; the base has already cancelled ``tasks`` and emptied the column.
@@ -196,6 +231,7 @@ class UKRivalsPageViewController:
         column.arrangedSubviews.forEach { $0.removeFromSuperview() }
         quickLinkEntries = []
         quickLinks?.discover([])
+        pairedCardGrids = []
         hasInListTitle = false
         inListTitle = nil
         titleHidden = false
