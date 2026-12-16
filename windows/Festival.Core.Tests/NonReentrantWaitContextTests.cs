@@ -83,12 +83,14 @@ public class NonReentrantWaitContextTests
         // The #680 crash path: CsWinRT's EventSourceCache write lock contended by the finalizer thread.
         using var gate = new ReaderWriterLockSlim();
         var calls = 0;
-        var held = new ManualResetEventSlim();
+        using var held = new ManualResetEventSlim();
+        using var waiting = new ManualResetEventSlim();
         var holder = new Thread(() =>
         {
             gate.EnterWriteLock();
             held.Set();
-            Thread.Sleep(200);
+            // Hold until the contender actually blocks; a fixed sleep races thread start-up under coverage or CI load (#717).
+            waiting.Wait(TimeSpan.FromSeconds(30));
             gate.ExitWriteLock();
         });
         holder.Start();
@@ -99,6 +101,7 @@ public class NonReentrantWaitContextTests
             SynchronizationContext.SetSynchronizationContext(new NonReentrantWaitContext(new SynchronizationContext(), (handles, all, timeout) =>
             {
                 Interlocked.Increment(ref calls);
+                waiting.Set();
                 return NonReentrantWaitContext.WaitWithoutPumping(handles, all, timeout);
             }));
             gate.EnterWriteLock();
