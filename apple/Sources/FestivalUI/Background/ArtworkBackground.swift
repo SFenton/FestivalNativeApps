@@ -296,8 +296,9 @@ struct ArtworkBackdropState: Equatable {
         }
         if fading {
             releaseHidden()
-        } else {
+        } else if layers[1 - active].image != nil {
             layers[active].fadeStart = nil
+            layers[active].fadeFraction = 1
         }
     }
 
@@ -545,6 +546,7 @@ final class ArtworkCarouselEngine {
         }
         wasLoading = policy.mayLoad
         guard policy.mayDisplay else {
+            session.markVisibleArtworkSettled()
             if paths.isEmpty || policy.reduceTransparency {
                 state.clear()
             } else if !policy.activeScene {
@@ -582,6 +584,7 @@ final class ArtworkCarouselEngine {
                 }
             }
             guard !Task.isCancelled else { return }
+            session.markVisibleArtworkSettled()
         }
         state.resumeFades()
         guard policy.mayAnimate else {

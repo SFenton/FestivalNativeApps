@@ -117,6 +117,7 @@ private func songsDomain(
     )
     let store = SongsSyncStore(rootDirectory: root)
     try await store.persistLegacy(rawData: raw, payload: payload)
+    await store.flushPersistence()
 
     let reopened = SongsSyncStore(rootDirectory: root)
     let disk = try #require(try await reopened.loadFromDisk())
@@ -146,5 +147,42 @@ private func songsDomain(
     #expect(FileManager.default.fileExists(
         atPath: songs.appendingPathComponent("snapshot.json").path
     ))
+}
+
+@Test func songsSyncStoreLegacyWriteCannotOverwriteNewerApply() async throws {
+    let syncRoot = FileManager.default.temporaryDirectory
+        .appendingPathComponent("fst-songs-race-\(UUID().uuidString)")
+        .appendingPathComponent("Sync", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: syncRoot.deletingLastPathComponent()) }
+    let root = syncRoot
+        .appendingPathComponent("Songs", isDirectory: true)
+        .appendingPathComponent("v1", isDirectory: true)
+    let raw = Data("""
+    {
+      "count": 1,
+      "currentSeason": 11,
+      "songs": [{
+        "songId": "older-legacy",
+        "title": "Older Legacy",
+        "artist": "Fixture"
+      }]
+    }
+    """.utf8)
+    let decoded = try JSONDecoder().decode(SongsResponse.self, from: raw)
+    let legacy = CatalogPayload(
+        catalog: decoded, publicationId: 10, observedPublicationId: 10, isStale: false
+    )
+    let store = SongsSyncStore(rootDirectory: root)
+    try await store.persistLegacy(rawData: raw, payload: legacy)
+    _ = try await store.apply(
+        songsDomain([songsSyncItem("newer-synced")], publicationId: 11),
+        cursor: "s1.newer", etag: "\"newer\""
+    )
+    await store.flushPersistence()
+
+    let reopened = SongsSyncStore(rootDirectory: root)
+    let disk = try #require(try await reopened.loadFromDisk())
+    #expect(disk.observedPublicationId == 11)
+    #expect(disk.catalog.songs.map(\.songId) == ["newer-synced"])
 }
 

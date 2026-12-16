@@ -67,6 +67,8 @@ public final class ArtworkNetworkGate: @unchecked Sendable {
     private var currentRecoveryGeneration = 0
     private var lastRecoveryNotification: Date = .distantPast
     private var continuations: [UUID: AsyncStream<Int>.Continuation] = [:]
+    private var pendingLocalCacheUpdate = false
+    private var localCacheUpdateTask: Task<Void, Never>?
 
     public init(open: Bool = false) {
         if open {
@@ -158,21 +160,24 @@ public final class ArtworkNetworkGate: @unchecked Sendable {
     ///   - sceneActive: Whether the app is foreground-active.
     public func update(
         pathKnown: Bool, pathSatisfied: Bool, constrained: Bool,
-        expensive: Bool, lowPower: Bool, sceneActive: Bool
+        expensive: Bool, lowPower: Bool, sceneActive: Bool,
+        notify: Bool = true
     ) {
-        updatePolicy { value in
+        updatePolicy({ value in
             value.pathKnown = pathKnown
             value.pathSatisfied = pathSatisfied
             value.isConstrained = constrained
             value.isExpensive = expensive
             value.isLowPower = lowPower
             value.sceneActive = sceneActive
-        }
+        }, notify: notify)
     }
 
     /// Re-read every user-controlled artwork network preference.
-    public func syncDefaults(_ defaults: UserDefaults = .standard) {
-        updatePolicy { value in
+    public func syncDefaults(
+        _ defaults: UserDefaults = .standard, notify: Bool = true
+    ) {
+        updatePolicy({ value in
             value.syncEnabled = ArtworkSettingsKey.bool(
                 .syncEnabled, default: true, in: defaults
             )
@@ -182,7 +187,7 @@ public final class ArtworkNetworkGate: @unchecked Sendable {
             value.imageArtOnCellular = ArtworkSettingsKey.bool(
                 .imageArtOnCellular, default: true, in: defaults
             )
-        }
+        }, notify: notify)
     }
 
     /// Resume failed artwork at most once per five-second recovery window.
@@ -198,7 +203,29 @@ public final class ArtworkNetworkGate: @unchecked Sendable {
 
     /// Resume paused artwork after a bulk write fills the local store.
     public func notifyLocalCacheUpdated() {
-        _ = bumpRecovery(onlyIf: { true }, now: nil)
+        lock.lock()
+        pendingLocalCacheUpdate = true
+        guard localCacheUpdateTask == nil else {
+            lock.unlock()
+            return
+        }
+        localCacheUpdateTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(500))
+            self?.flushLocalCacheUpdates()
+        }
+        lock.unlock()
+    }
+
+    /// Publish one pending local-cache recovery and cancel its trailing wait.
+    public func flushLocalCacheUpdates() {
+        lock.lock()
+        let shouldNotify = pendingLocalCacheUpdate
+        pendingLocalCacheUpdate = false
+        localCacheUpdateTask?.cancel()
+        localCacheUpdateTask = nil
+        if shouldNotify { currentRecoveryGeneration += 1 }
+        lock.unlock()
+        guard shouldNotify else { return }
         NotificationCenter.default.post(
             name: Self.generationNotification, object: self
         )
@@ -228,7 +255,9 @@ public final class ArtworkNetworkGate: @unchecked Sendable {
         }
     }
 
-    private func updatePolicy(_ change: (inout ArtworkNetworkPolicy) -> Void) {
+    private func updatePolicy(
+        _ change: (inout ArtworkNetworkPolicy) -> Void, notify: Bool = true
+    ) {
         var generation = 0
         var listeners: [AsyncStream<Int>.Continuation] = []
         var changed = false
@@ -245,7 +274,11 @@ public final class ArtworkNetworkGate: @unchecked Sendable {
         lock.unlock()
         guard changed else { return }
         listeners.forEach { $0.yield(generation) }
-        NotificationCenter.default.post(name: Self.generationNotification, object: self)
+        if notify {
+            NotificationCenter.default.post(
+                name: Self.generationNotification, object: self
+            )
+        }
     }
 
     private func removeContinuation(_ identifier: UUID) {

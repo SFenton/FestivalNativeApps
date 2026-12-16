@@ -92,6 +92,7 @@ struct FestivalBackgroundHost: View {
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+        .onAppear { session.markVisibleArtworkDemanded() }
         .task(id: session.publicationRevision) {
             await session.loadArtworkCatalogIfNeeded()
         }

@@ -375,6 +375,10 @@ final class UKBackgroundJourneyTests: XCTestCase {
                     (storage.value as? String) == "0 KB"
                 }
             )
+            XCTAssertFalse(
+                storage.label.contains("cover"),
+                "Zero artwork storage should omit cover count, got: \(storage.label)"
+            )
             XCTAssertTrue(clearAll.isEnabled, "Clear All remains available with Sync OFF and zero artwork")
             SongsUITestSupport.setSwitch(toggle, to: "1")
             let progress = app.descendants(matching: .any)[
@@ -384,6 +388,9 @@ final class UKBackgroundJourneyTests: XCTestCase {
             XCTAssertTrue(FeedbackJourney.waitUntil(timeout: FestivalApp.budget(15)) {
                 (progress.value as? String)?.contains("1 cover couldn’t be downloaded") == true
             }, "Expected incomplete cover copy, got: \(String(describing: progress.value))")
+            XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 5) {
+                storage.label.contains("cover") && (storage.value as? String) != "0 KB"
+            }, "Expected nonzero cover count supporting text, got label=\(storage.label) value=\(String(describing: storage.value))")
             try await configureSyncFault(mode: "none")
             app.terminate()
         } catch {

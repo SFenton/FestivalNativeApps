@@ -62,9 +62,9 @@ final class SyncCoordinator {
     @ObservationIgnored
     private weak var session: FestivalSession?
     @ObservationIgnored
-    private var syncTask: Task<Void, Never>?
+    private var activePassTask: Task<Void, Never>?
     @ObservationIgnored
-    private var evaluationTask: Task<Void, Never>?
+    private var rerunRequested = false
     @ObservationIgnored
     private var backoffTask: Task<Void, Never>?
     @ObservationIgnored
@@ -102,7 +102,20 @@ final class SyncCoordinator {
     @ObservationIgnored
     private var consecutiveTimeouts = 0
     @ObservationIgnored
-    private var runGeneration = 0
+    private(set) var passGeneration = 0
+    @ObservationIgnored
+    private var observedSyncEnabled = ArtworkSettingsKey.bool(
+        .syncEnabled, default: true
+    )
+    @ObservationIgnored
+    private var observedSyncOnCellular = ArtworkSettingsKey.bool(
+        .syncOnCellular, default: false
+    )
+    @ObservationIgnored
+    private var observedImageArtOnCellular = ArtworkSettingsKey.bool(
+        .imageArtOnCellular, default: true
+    )
+    private(set) var syncStartedAt: ContinuousClock.Instant?
     private(set) var progress = ArtworkSyncProgress(phase: .disabled)
     /// Debug journeys can seed a stable Settings snapshot without a live sync pass.
     var settingsProgress: ArtworkSyncProgress {
@@ -157,8 +170,7 @@ final class SyncCoordinator {
 
     deinit {
         observations.forEach(NotificationCenter.default.removeObserver)
-        syncTask?.cancel()
-        evaluationTask?.cancel()
+        activePassTask?.cancel()
         backoffTask?.cancel()
     }
 
@@ -187,16 +199,48 @@ final class SyncCoordinator {
             observations.append(center.addObserver(
                 forName: name, object: nil, queue: .main
             ) { [weak self] note in
-                #if os(iOS)
-                let background = note.name == UIScene.didEnterBackgroundNotification
-                #elseif os(macOS)
-                let background = note.name == NSApplication.didResignActiveNotification
-                #endif
+                let noteName = note.name
                 MainActor.assumeIsolated {
-                    if background {
-                        self?.cancelForBackground()
+                    guard let self else { return }
+                    #if os(iOS)
+                    let backgroundEvent =
+                        noteName == UIScene.didEnterBackgroundNotification
+                    #elseif os(macOS)
+                    let backgroundEvent =
+                        noteName == NSApplication.didResignActiveNotification
+                    #endif
+                    if noteName == UserDefaults.didChangeNotification {
+                        let syncEnabled = ArtworkSettingsKey.bool(
+                            .syncEnabled, default: true
+                        )
+                        let syncOnCellular = ArtworkSettingsKey.bool(
+                            .syncOnCellular, default: false
+                        )
+                        let imageArtOnCellular = ArtworkSettingsKey.bool(
+                            .imageArtOnCellular, default: true
+                        )
+                        guard syncEnabled != self.observedSyncEnabled
+                            || syncOnCellular != self.observedSyncOnCellular
+                            || imageArtOnCellular != self.observedImageArtOnCellular else {
+                            return
+                        }
+                        self.observedSyncEnabled = syncEnabled
+                        self.observedSyncOnCellular = syncOnCellular
+                        self.observedImageArtOnCellular = imageArtOnCellular
+                        self.cancelActivePassForPolicyChange()
+                        self.scheduleEvaluation()
+                    } else if backgroundEvent {
+                        #if os(iOS)
+                        if Self.shouldCancelForBackground(
+                            sceneActive: self.inputProvider().sceneActive
+                        ) {
+                            self.cancelForBackground()
+                        }
+                        #else
+                        self.cancelForBackground()
+                        #endif
                     } else {
-                        self?.scheduleEvaluation()
+                        self.scheduleEvaluation()
                     }
                 }
             })
@@ -283,6 +327,11 @@ final class SyncCoordinator {
         urlFailureCount >= 3
     }
 
+    /// Cancel on background entry only when no app scene remains foreground-active.
+    nonisolated static func shouldCancelForBackground(sceneActive: Bool) -> Bool {
+        !sceneActive
+    }
+
     /// Exponential partial-poll delay (`30 s` to `300 s`), capped without stopping.
     nonisolated static func partialPollDelay(attempt: Int) -> TimeInterval {
         let exponent = max(0, min(attempt - 1, 4))
@@ -319,6 +368,11 @@ final class SyncCoordinator {
 
     /// Test-observable refresh entry point.
     func refresh() {
+        requestRerun()
+    }
+
+    /// Request one follow-up pass while preserving the current pass as the owner.
+    func requestRerun() {
         scheduleEvaluation()
     }
 
@@ -351,13 +405,12 @@ final class SyncCoordinator {
 
     /// Invalidate every in-flight pass before an explicit synced-data clear.
     func cancelForClear() {
-        runGeneration += 1
+        passGeneration &+= 1
+        rerunRequested = false
         defaultsCoalescing?.cancel()
         defaultsCoalescing = nil
-        syncTask?.cancel()
-        syncTask = nil
-        evaluationTask?.cancel()
-        evaluationTask = nil
+        activePassTask?.cancel()
+        activePassTask = nil
         backoffTask?.cancel()
         backoffTask = nil
         pool = []
@@ -394,6 +447,12 @@ private extension ArtworkSyncEngine {
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.observing = false
+                let inputs = self.inputProvider()
+                if inputs.sceneActive == false || !inputs.pathSatisfied
+                    || (inputs.expensive && !inputs.syncOnCellular)
+                    || inputs.constrained || inputs.lowPower {
+                    self.cancelActivePassForPolicyChange()
+                }
                 self.scheduleEvaluation()
                 self.observeInputs()
             }
@@ -401,28 +460,56 @@ private extension ArtworkSyncEngine {
     }
 
     func scheduleEvaluation() {
+        if activePassTask != nil {
+            rerunRequested = true
+            return
+        }
         defaultsCoalescing?.cancel()
         defaultsCoalescing = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(25))
             guard !Task.isCancelled, let self else { return }
-            let task = Task<Void, Never> { [weak self] in
-                guard let self else { return }
-                await self.evaluate()
-            }
-            self.evaluationTask = task
-            await task.value
+            self.beginPass()
         }
     }
 
-    func evaluate() async {
-        let gen = runGeneration
+    func beginPass() {
+        guard activePassTask == nil else {
+            rerunRequested = true
+            return
+        }
+        defaultsCoalescing = nil
+        passGeneration &+= 1
+        let generation = passGeneration
+        activePassTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.evaluate(generation: generation)
+            guard generation == self.passGeneration else { return }
+            self.activePassTask = nil
+            if self.rerunRequested {
+                self.rerunRequested = false
+                self.beginPass()
+            }
+        }
+    }
+
+    func cancelActivePassForPolicyChange() {
+        passGeneration &+= 1
+        activePassTask?.cancel()
+        activePassTask = nil
+        rerunRequested = false
+        if let session {
+            session.cancelSyncObjectLoads()
+            Task { await session.artwork.cancelBulkDownloads() }
+        }
+    }
+
+    func evaluate(generation gen: Int) async {
         guard let session else { return }
         let enabled = preferenceProvider()
         guard !session.isClearingSyncedArtwork else { return }
         await session.setArtworkSyncWritesEnabled(enabled)
-        guard gen == runGeneration, !session.isClearingSyncedArtwork else { return }
+        guard gen == passGeneration, !session.isClearingSyncedArtwork else { return }
         guard enabled else {
-            syncTask?.cancel()
             backoffTask?.cancel()
             partialPollAttempts = 0
             publish(.init(phase: .disabled), force: true, generation: gen)
@@ -438,25 +525,35 @@ private extension ArtworkSyncEngine {
         }
         #endif
         let references = await session.artworkSyncReferences()
-        guard gen == runGeneration, !session.isClearingSyncedArtwork else { return }
+        guard gen == passGeneration, !session.isClearingSyncedArtwork else { return }
         updatePoolWithoutEvaluation(references)
+        let storage = await session.artwork.storageSnapshot()
+        let currentlyCached = await cachedCount()
+        if storage.count == 0 || (pool.count > 0 && currentlyCached < pool.count) {
+            publish(
+                .init(
+                    phase: .syncing, cached: currentlyCached, total: pool.count
+                ),
+                force: true,
+                generation: gen
+            )
+        }
         var inputs = inputProvider()
         if !inputs.pathKnown {
             publish(.init(phase: .idle), force: true, generation: gen)
             _ = await ArtworkNetworkGate.shared.waitForInitialPath()
-            guard gen == runGeneration, !session.isClearingSyncedArtwork else { return }
+            guard gen == passGeneration, !session.isClearingSyncedArtwork else { return }
             inputs = inputProvider()
         }
         let currentBackoff = backoffUntil.map { $0 > .now } ?? false
         if let reason = Self.pauseReason(
             enabled: enabled, inputs: inputs, backoffActive: currentBackoff
         ) {
-            syncTask?.cancel()
             await publishPaused(reason, total: pool.count, generation: gen)
             scheduleBackoffResume()
             return
         }
-        guard gen == runGeneration else { return }
+        guard gen == passGeneration else { return }
         await runPrimarySync(session: session)
     }
 
@@ -469,7 +566,7 @@ private extension ArtworkSyncEngine {
     }
 
     func runPrimarySync(session: FestivalSession) async {
-            let gen = runGeneration
+            let gen = passGeneration
             let appVersion = Self.currentAppVersion
             let client: FestivalAPI
             do {
@@ -485,7 +582,7 @@ private extension ArtworkSyncEngine {
             await session.prepareSyncState(
                 origin: client.serviceOrigin, appVersion: appVersion
             )
-            guard gen == runGeneration, !session.isClearingSyncedArtwork else { return }
+            guard gen == passGeneration, !session.isClearingSyncedArtwork else { return }
             let saved = await session.syncSnapshot()
             let catalogueChanged = probedCatalogueRevision != session.artworkCatalogRevision
             probedCatalogueRevision = session.artworkCatalogRevision
@@ -505,7 +602,7 @@ private extension ArtworkSyncEngine {
                     appVersion: appVersion, cursor: saved.cursor, etag: saved.etag,
                     allowsCellular: allowsCellular
                 )
-                guard gen == runGeneration,
+                guard gen == passGeneration,
                       !session.isClearingSyncedArtwork else {
                     return
                 }
@@ -521,22 +618,23 @@ private extension ArtworkSyncEngine {
                 case let .changed(manifest, etag, _):
                     if let domain = manifest.domains.artwork,
                        domain.status != .unavailable {
-                        guard gen == runGeneration,
+                        guard gen == passGeneration,
                               !session.isClearingSyncedArtwork else {
                             return
                         }
                         await session.applySyncDomain(
                             domain, cursor: manifest.cursor, etag: etag
                         )
-                        guard gen == runGeneration,
+                        guard gen == passGeneration,
                               !session.isClearingSyncedArtwork else {
                             return
                         }
                         artworkDomain = domain
-                        syncTotalCount = domain.totalCount
+                        syncTotalCount = domain.status == .partial
+                            ? domain.totalCount : domain.items.count
                         state = await session.syncSnapshot()
                     } else {
-                        guard gen == runGeneration,
+                        guard gen == passGeneration,
                               !session.isClearingSyncedArtwork else {
                             return
                         }
@@ -551,13 +649,14 @@ private extension ArtworkSyncEngine {
                 }
                 let items = state.itemsBySongId.values.sorted { $0.songId < $1.songId }
                 let missing = await missingSyncItems(items, session: session)
-                let total = max(syncTotalCount, items.count)
-                let cached = items.count - missing.count
                 let isPartial = artworkDomain?.status == .partial
                     || (artworkDomain == nil && partialPollAttempts > 0)
+                let total = isPartial
+                    ? max(syncTotalCount, items.count) : items.count
+                let cached = items.count - missing.count
                 publish(
                     .init(
-                        phase: missing.isEmpty && !isPartial ? .complete : .syncing,
+                        phase: .syncing,
                         cached: cached, total: total
                     ),
                     force: true,
@@ -572,14 +671,30 @@ private extension ArtworkSyncEngine {
                     partialPollAttempts = 0
                 } else if isPartial {
                     schedulePartialPoll()
+                    return
                 }
+                await session.flushArtworkPersistence()
+                await session.syncStorage.refresh(artwork: session.artwork)
+                session.artwork.networkGate.flushLocalCacheUpdates()
+                let remaining = await missingSyncItems(items, session: session)
+                guard gen == passGeneration, !Task.isCancelled,
+                      !session.isClearingSyncedArtwork,
+                      remaining.isEmpty,
+                      quarantinedShas.isEmpty else {
+                    return
+                }
+                publish(
+                    .init(phase: .complete, cached: items.count, total: total),
+                    force: true,
+                    generation: gen
+                )
             } catch FestivalAPIError.httpStatus(404) {
-                guard gen == runGeneration,
+                guard gen == passGeneration,
                       !session.isClearingSyncedArtwork else { return }
                 await session.enterLegacySyncMode()
                 await runLegacySync(session: session, generation: gen)
             } catch {
-                guard gen == runGeneration,
+                guard gen == passGeneration,
                       !session.isClearingSyncedArtwork else { return }
                 await pauseForSyncFailure(
                     error, session: session,
@@ -591,51 +706,47 @@ private extension ArtworkSyncEngine {
         }
 
         func runLegacySync(session: FestivalSession, generation: Int) async {
-            guard generation == runGeneration,
+            guard generation == passGeneration,
                   !session.isClearingSyncedArtwork else { return }
+            if backoffUntil.map({ $0 <= .now }) == true {
+                skipped.removeAll()
+            }
             guard !pool.isEmpty else {
                 publish(.init(phase: .idle), force: true, generation: generation)
                 return
             }
             let pending = await pendingReferences()
-            guard generation == runGeneration,
+            guard generation == passGeneration,
                   !session.isClearingSyncedArtwork else { return }
             let cached = await cachedCount()
-            guard generation == runGeneration,
+            guard generation == passGeneration,
                   !session.isClearingSyncedArtwork else { return }
             guard !pending.isEmpty else {
-                publish(.init(
-                    phase: .complete, cached: pool.count, total: pool.count
-                ), force: true, generation: generation)
-                await session.flushArtworkPersistence()
+                await finishLegacyCompletion(session: session, generation: generation)
                 return
             }
             publish(.init(
                 phase: .syncing, cached: cached, total: pool.count
             ), force: true, generation: generation)
-            syncTask?.cancel()
-            syncTask = Task { [weak self] in
-                await self?.run(
-                    pending: pending, cached: cached, generation: generation
-                )
-            }
+            await run(
+                pending: pending, cached: cached, generation: generation
+            )
         }
 
         func missingSyncItems(
             _ items: [SyncArtworkItem], session: FestivalSession
         ) async -> [SyncArtworkItem] {
-            var result: [SyncArtworkItem] = []
-            for item in items where !(await session.artwork.isCached(sha256: item.sha256)) {
-                result.append(item)
-            }
-            return result
+            let cached = await session.artwork.cachedSHAs(
+                in: Set(items.map(\.sha256))
+            )
+            return items.filter { !cached.contains($0.sha256) }
         }
 
         func downloadSyncItems(
             _ pending: [SyncArtworkItem], all total: Int, cachedInitially: Int,
             partial: Bool, session: FestivalSession, allowsCellular: Bool
         ) async -> Bool {
-            let gen = runGeneration
+            let gen = passGeneration
             guard !pending.isEmpty else { return true }
             let queue = pending
             var next = 0
@@ -703,7 +814,7 @@ private extension ArtworkSyncEngine {
                 add()
                 for await result in group {
                     active -= 1
-                    guard gen == runGeneration, !session.isClearingSyncedArtwork else {
+                    guard gen == passGeneration, !session.isClearingSyncedArtwork else {
                         group.cancelAll()
                         return
                     }
@@ -775,11 +886,10 @@ private extension ArtworkSyncEngine {
                     add()
                 }
             }
-            guard !Task.isCancelled, gen == runGeneration,
+            guard !Task.isCancelled, gen == passGeneration,
                   !session.isClearingSyncedArtwork else {
                 return false
             }
-            await session.flushArtworkPersistence()
             if let error = failedError {
                 await pauseForSyncFailure(
                     error, session: session, cached: completed, total: total,
@@ -808,14 +918,6 @@ private extension ArtworkSyncEngine {
 
             backoffUntil = nil
             consecutiveFailures = 0
-            publish(
-                .init(
-                    phase: completed >= total && !partial ? .complete : .syncing,
-                    cached: completed, total: total
-                ),
-                force: true,
-                generation: gen
-            )
             return true
         }
 
@@ -823,10 +925,10 @@ private extension ArtworkSyncEngine {
         _ error: any Error, session: FestivalSession, cached: Int, total: Int,
         generation: Int
     ) async {
-        guard generation == runGeneration,
+        guard generation == passGeneration,
               !session.isClearingSyncedArtwork else { return }
         let state = await session.syncSnapshot()
-        guard generation == runGeneration,
+        guard generation == passGeneration,
               !session.isClearingSyncedArtwork else { return }
         let stateItems = state.itemsBySongId.values.sorted { $0.songId < $1.songId }
         let preservedCached: Int
@@ -880,7 +982,7 @@ private extension ArtworkSyncEngine {
         publish(.init(
             phase: .paused(reason), cached: preservedCached, total: preservedTotal
         ), force: true, generation: generation)
-        if generation == runGeneration { scheduleRetry(in: delay) }
+        if generation == passGeneration { scheduleRetry(in: delay) }
     }
 
     func scheduleRetry(in delay: TimeInterval) {
@@ -917,33 +1019,22 @@ private extension ArtworkSyncEngine {
 
     func pendingReferences() async -> [ArtworkSyncReference] {
         guard let session else { return [] }
-        var pending: [ArtworkSyncReference] = []
-        for item in pool where !skipped.contains(item.url) {
-            if !(await session.artwork.isCached(item.url)) {
-                pending.append(item)
-            }
-        }
-        return pending
+        let cached = await session.artwork.cachedURLs(in: pool.map(\.url))
+        return pool.filter { !skipped.contains($0.url) && !cached.contains($0.url) }
     }
 
     func cachedCount() async -> Int {
         guard let session else { return 0 }
-        var count = 0
-        for item in pool {
-            if await session.artwork.isCached(item.url) {
-                count += 1
-            }
-        }
-        return count
+        return await session.artwork.cachedURLs(in: pool.map(\.url)).count
     }
 
     func publishPaused(
         _ reason: ArtworkSyncPauseReason, total: Int, generation: Int
     ) async {
-        guard let session, generation == runGeneration,
+        guard let session, generation == passGeneration,
               !session.isClearingSyncedArtwork else { return }
         let state = await session.syncSnapshot()
-        guard generation == runGeneration,
+        guard generation == passGeneration,
               !session.isClearingSyncedArtwork else { return }
         let items = state.itemsBySongId.values
         if state.mode == .sync, !items.isEmpty {
@@ -973,7 +1064,7 @@ private extension ArtworkSyncEngine {
         pending initial: [ArtworkSyncReference], cached initialCached: Int,
         generation: Int
     ) async {
-        guard let session, generation == runGeneration,
+        guard let session, generation == passGeneration,
               !session.isClearingSyncedArtwork else { return }
         let queue = initial
         var index = 0
@@ -999,7 +1090,7 @@ private extension ArtworkSyncEngine {
             addWorkers()
             for await result in group {
                 activeWorkers -= 1
-                guard generation == runGeneration,
+                guard generation == passGeneration,
                       !session.isClearingSyncedArtwork else {
                     group.cancelAll()
                     return
@@ -1042,20 +1133,49 @@ private extension ArtworkSyncEngine {
                 addWorkers()
             }
         }
-        guard !Task.isCancelled, generation == runGeneration,
+        guard !Task.isCancelled, generation == passGeneration,
               session.isClearingSyncedArtwork == false else { return }
         if backoffUntil.map({ $0 > .now }) == true
             || Self.shouldPauseAfter(consecutiveFailures: consecutiveFailures) {
-            syncTask = nil
             scheduleBackoffResume()
             return
         }
+        await finishLegacyCompletion(session: session, generation: generation)
+    }
+
+    func finishLegacyCompletion(
+        session: FestivalSession, generation: Int
+    ) async {
+        guard generation == passGeneration,
+              !Task.isCancelled,
+              !session.isClearingSyncedArtwork else { return }
+        await session.flushArtworkPersistence()
+        await session.syncStorage.refresh(artwork: session.artwork)
+        session.artwork.networkGate.flushLocalCacheUpdates()
+        let cached = await session.artwork.cachedURLs(in: pool.map(\.url))
+        guard generation == passGeneration, !Task.isCancelled,
+              !session.isClearingSyncedArtwork else { return }
+        guard cached.count == pool.count, skipped.isEmpty else {
+            publish(
+                .init(
+                    phase: .paused(.backoff),
+                    cached: cached.count, total: pool.count
+                ),
+                force: true,
+                generation: generation
+            )
+            backoffUntil = .now.addingTimeInterval(Self.retryDelay(
+                retryAfter: nil, failureCount: max(1, failures.values.max() ?? 1)
+            ))
+            scheduleBackoffResume()
+            return
+        }
+        backoffUntil = nil
         publish(
-            .init(phase: .complete, cached: cached, total: pool.count),
+            .init(phase: .complete, cached: pool.count, total: pool.count),
             force: true,
             generation: generation
         )
-        await session.flushArtworkPersistence()
     }
 
     func scheduleBackoffResume() {
@@ -1069,20 +1189,26 @@ private extension ArtworkSyncEngine {
     }
 
     func cancelForBackground() {
-        syncTask?.cancel()
+        cancelActivePassForPolicyChange()
         if let session {
             Task { await session.flushArtworkPersistence() }
         }
-        scheduleEvaluation()
     }
 
     func publish(
         _ value: ArtworkSyncProgress, force: Bool = false, generation: Int? = nil
     ) {
-        if let generation, generation != runGeneration { return }
+        if let generation, generation != passGeneration { return }
         let now = Date()
         guard force || now.timeIntervalSince(lastProgressUpdate) >= 0.25 else { return }
         lastProgressUpdate = now
+        if case .syncing = value.phase {
+            if case .syncing = progress.phase {} else {
+                syncStartedAt = .now
+            }
+        } else {
+            syncStartedAt = nil
+        }
         progress = value
     }
 }

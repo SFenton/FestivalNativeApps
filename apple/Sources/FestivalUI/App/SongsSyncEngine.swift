@@ -52,19 +52,25 @@ final class SongsSyncEngine {
     @ObservationIgnored
     private var pendingTrigger: Trigger?
     @ObservationIgnored
+    private var coalescingTrigger: Trigger?
+    @ObservationIgnored
     private var runGeneration = 0
     @ObservationIgnored
     private var lastRun: Date = .distantPast
     @ObservationIgnored
     private var mode = Mode.sync
     @ObservationIgnored
-    private var lastPathSatisfied = false
+    private var lastPathSatisfied: Bool? = nil
     @ObservationIgnored
     private var fixtureScenario: Bool
     @ObservationIgnored
     private var behindTarget: SyncPosition?
     @ObservationIgnored
     private var behindTargetAttempt = 0
+    @ObservationIgnored
+    private var initialAttemptStarted = false
+    @ObservationIgnored
+    private var initialAttemptSettled = false
 
     init(
         session: FestivalSession,
@@ -95,6 +101,7 @@ final class SongsSyncEngine {
     func start() {
         guard !fixtureScenario else { return }
         guard pathMonitor == nil else { return }
+        initialAttemptStarted = true
         Task { @MainActor [weak self] in
             await self?.session?.loadSongsFromDisk()
             self?.sync(.launch)
@@ -106,22 +113,44 @@ final class SongsSyncEngine {
     /// Trigger a coalesced sync, without consulting any artwork network gate.
     func sync(_ trigger: Trigger) {
         guard !fixtureScenario, session?.isClearingSongs != true else { return }
+        if trigger == .launch { initialAttemptStarted = true }
         if trigger == .foreground {
             let elapsed = Date().timeIntervalSince(lastRun)
             guard elapsed >= 15 else { return }
         }
         if runTask != nil {
-            pendingTrigger = Self.priority(pendingTrigger ?? trigger)
+            pendingTrigger = Self.priority(pendingTrigger, trigger)
             return
         }
+        if let coalescingTrigger {
+            let selected = Self.priority(coalescingTrigger, trigger)
+            guard selected != coalescingTrigger else { return }
+            self.coalescingTrigger = selected
+        } else {
+            coalescingTrigger = trigger
+        }
         coalescingTask?.cancel()
+        let scheduledTrigger = coalescingTrigger ?? trigger
         coalescingTask = Task { @MainActor [weak self] in
-            if trigger != .launch, trigger != .clearAll, trigger != .pull {
+            if scheduledTrigger != .launch,
+               scheduledTrigger != .clearAll,
+               scheduledTrigger != .pull {
                 try? await self?.sleep(.milliseconds(250))
             }
             guard !Task.isCancelled, let self,
                   self.session?.isClearingSongs != true else { return }
-            self.beginRun(trigger)
+            self.coalescingTrigger = nil
+            self.beginRun(scheduledTrigger)
+        }
+    }
+
+    /// Wait for the launch attempt without gating sessions that never started it.
+    func waitForInitialAttempt(timeout: Duration) async {
+        guard initialAttemptStarted, !initialAttemptSettled else { return }
+        let deadline = ContinuousClock.now.advanced(by: timeout)
+        while initialAttemptStarted, !initialAttemptSettled,
+              ContinuousClock.now < deadline, !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(10))
         }
     }
 
@@ -136,6 +165,10 @@ final class SongsSyncEngine {
             guard current?.isBehind(target) ?? true else { return }
             self.behindTarget = target
             self.behindTargetAttempt = 0
+            if let coalescingTrigger = self.coalescingTrigger {
+                self.coalescingTrigger = Self.priority(coalescingTrigger, .hint)
+                return
+            }
             let base = self.sleep
             self.coalescingTask?.cancel()
             self.coalescingTask = Task { @MainActor [weak self] in
@@ -159,6 +192,7 @@ final class SongsSyncEngine {
         runTask = nil
         coalescingTask?.cancel()
         coalescingTask = nil
+        coalescingTrigger = nil
         retryTask?.cancel()
         retryTask = nil
         pendingTrigger = nil
@@ -168,7 +202,7 @@ final class SongsSyncEngine {
 
     private func beginRun(_ trigger: Trigger) {
         guard runTask == nil else {
-            pendingTrigger = Self.priority(pendingTrigger ?? trigger)
+            pendingTrigger = Self.priority(pendingTrigger, trigger)
             return
         }
         let generation = runGeneration
@@ -177,6 +211,7 @@ final class SongsSyncEngine {
             await self?.run(trigger, generation: generation)
             guard let self, generation == self.runGeneration else { return }
             self.runTask = nil
+            if trigger == .launch { self.initialAttemptSettled = true }
             if let pending = self.pendingTrigger {
                 self.pendingTrigger = nil
                 self.sync(pending)
@@ -189,9 +224,22 @@ final class SongsSyncEngine {
         if case let .legacySongs(lastProbe) = mode,
            Date().timeIntervalSince(lastProbe) < 21_600,
            trigger != .pull, trigger != .clearAll, trigger != .publication {
-            await loadLegacySongs(
-                session: session, enterLegacyMode: false, persist: true
-            )
+            if let committed = session.committedCatalogPayload, !committed.isStale {
+                do {
+                    let publication = try await session.client().publication(force: true)
+                    if publication.publicationId == committed.observedPublicationId {
+                        return
+                    }
+                } catch {
+                    // The bounded legacy read below is the recovery path.
+                }
+            }
+            await loadLegacySongs(session: session, enterLegacyMode: false, persist: true)
+            return
+        }
+        if case let .legacySongs(lastProbe) = mode,
+           trigger == .pull,
+           Date().timeIntervalSince(lastProbe) < 600 {
             return
         }
         do {
@@ -301,8 +349,14 @@ final class SongsSyncEngine {
             guard index < delays.count - 1 else { break }
         }
         do {
-            let fallback = try await session.client().catalog()
-            return await session.applyLegacySongsPayload(fallback)
+            let fallback = try await session.legacyCatalogRead()
+            let applied = await session.applyLegacySongsPayload(fallback.payload)
+            if applied {
+                try await session.songsStore.persistLegacy(
+                    rawData: fallback.rawData, payload: fallback.payload
+                )
+            }
+            return applied
         } catch {
             return false
         }
@@ -351,7 +405,8 @@ final class SongsSyncEngine {
         session: FestivalSession, enterLegacyMode: Bool, persist: Bool
     ) async {
         do {
-            let (payload, rawData) = try await session.client().catalogWithRawJSON()
+            let (payload, rawData) = try await session.legacyCatalogRead()
+            _ = await session.applyLegacySongsPayload(payload)
             if persist {
                 do {
                     try await session.songsStore.persistLegacy(
@@ -363,7 +418,6 @@ final class SongsSyncEngine {
                     )
                 }
             }
-            _ = await session.applyLegacySongsPayload(payload)
             if enterLegacyMode {
                 mode = .legacySongs(lastProbe: .now)
             }
@@ -433,7 +487,7 @@ final class SongsSyncEngine {
             let satisfied = path.status == .satisfied
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                let recovered = satisfied && !self.lastPathSatisfied
+                let recovered = satisfied && self.lastPathSatisfied == false
                 self.lastPathSatisfied = satisfied
                 if recovered { self.sync(.connectivity) }
             }
@@ -442,11 +496,23 @@ final class SongsSyncEngine {
         pathMonitor = monitor
     }
 
-    private static func priority(
-        _ trigger: Trigger?
+    nonisolated static func priority(
+        _ pending: Trigger?, _ incoming: Trigger
     ) -> Trigger {
-        guard let trigger else { return .hint }
-        return trigger
+        guard let pending else { return incoming }
+        func rank(_ trigger: Trigger) -> Int {
+            switch trigger {
+            case .clearAll: 8
+            case .pull: 7
+            case .publication: 6
+            case .launch: 5
+            case .hint: 4
+            case .connectivity: 3
+            case .poll: 2
+            case .foreground: 1
+            }
+        }
+        return rank(incoming) > rank(pending) ? incoming : pending
     }
 
     static var currentAppVersion: String {

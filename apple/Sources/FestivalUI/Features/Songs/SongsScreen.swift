@@ -106,6 +106,11 @@ struct SongsScreen: View, Equatable {
             if case .loading = self { return true }
             return false
         }
+
+        var isFailed: Bool {
+            if case .failed = self { return true }
+            return false
+        }
     }
 
     /// Restart a single catalogue task on publication or tab/route visibility changes.
@@ -369,7 +374,7 @@ struct SongsScreen: View, Equatable {
                 EmptyView()
             case let .failed(issue):
                 ServiceStatusView(issue, title: "Songs unavailable") {
-                    Task { await reload() }
+                    Task { await reload(userInitiated: true) }
                 }
             case let .loaded(payload):
                 if let error = savedFilterError {
@@ -571,16 +576,13 @@ struct SongsScreen: View, Equatable {
         .task(id: QuietCatalogTaskKey(
             catalogRevision: session.catalogRevision,
             visible: isVisible,
-            isLoaded: {
-                if case .loaded = state { return true }
-                return false
-            }(),
+            isLoaded: !state.isFailed,
             searchSettled: searchText == settledSearch,
             manualHeaderRefresh: manualHeaderRefresh
         )) {
             guard session.catalogRevision > appliedCatalogRevision, isVisible,
                   !manualHeaderRefresh, searchText == settledSearch,
-                  case .loaded = state,
+                  !state.isFailed,
                   let payload = session.committedCatalogPayload,
                   !payload.isStale else {
                 return
@@ -1063,7 +1065,7 @@ struct SongsScreen: View, Equatable {
                 }
                 .festivalRefreshable {
                     manualHeaderRefresh = true
-                    await reload()
+                    await reload(userInitiated: true)
                 }
                 .quickLinks(
                     quickLinks, title: "\(effectiveMode.label) Quick Links",
@@ -1527,11 +1529,9 @@ struct SongsScreen: View, Equatable {
     /// - Parameter publicationRefresh: The list is hidden behind the publication refresh
     ///   spinner: prime the first rows' artwork (the publication cleared it) and swap
     ///   without animation.
-    private func reload(publicationRefresh: Bool = false) async {
-        if !publicationRefresh,
-           ProcessInfo.processInfo.environment["FST_FIXTURE_SCENARIO"] == nil {
-            session.songsSyncEngine.sync(.pull)
-        }
+    private func reload(
+        publicationRefresh: Bool = false, userInitiated: Bool = false
+    ) async {
         let prior: CatalogPayload?
         if case let .loaded(payload) = state {
             prior = payload
@@ -1540,7 +1540,18 @@ struct SongsScreen: View, Equatable {
             state = .loading
         }
         do {
-            let updated = try await session.catalog()
+            let updated: CatalogPayload
+            if prior == nil, !publicationRefresh, !userInitiated {
+                updated = try await session.currentCatalog()
+            } else {
+                if userInitiated,
+                   ProcessInfo.processInfo.environment["FST_FIXTURE_SCENARIO"] == nil {
+                    session.songsSyncEngine.sync(.pull)
+                }
+                updated = try await session.catalog(
+                    preferCommitted: false, forceLive: userInitiated
+                )
+            }
             try Task.checkCancellation()
             if prior == nil || publicationRefresh {
                 await primeFirstArtwork(for: updated)

@@ -182,7 +182,9 @@ extension FestivalAPI {
         request.allowsConstrainedNetworkAccess = false
         let response: HTTPResult
         do {
-            response = try await sendWithWallTimeout(request, timeout: timeouts.wall)
+            response = try await sendWithWallTimeout(
+                request, timeout: timeouts.wall, using: bulkTransport
+            )
         } catch let error as URLError
             where error.networkUnavailableReason == .expensive
             || error.networkUnavailableReason == .constrained {
@@ -211,7 +213,7 @@ extension FestivalAPI {
     }
 
     /// Build a validated immutable object URL for the shared artwork cache path.
-    public func syncArtworkURL(sha256: String) throws -> URL {
+    public nonisolated func syncArtworkURL(sha256: String) throws -> URL {
         guard SyncArtworkItem.isValidSHA256(sha256) else {
             throw FestivalAPIError.invalidResource
         }
@@ -283,10 +285,18 @@ extension FestivalAPI {
     }
 
     func sendWithWallTimeout(
-        _ request: URLRequest, timeout: TimeInterval
+        _ request: URLRequest, timeout: TimeInterval,
+        using selectedTransport: (any HTTPTransport)? = nil
     ) async throws -> HTTPResult {
-        try await withThrowingTaskGroup(of: HTTPResult.self) { group in
-            group.addTask { try await self.send(request) }
+        let selectedTransport = selectedTransport ?? transport
+        return try await withThrowingTaskGroup(of: HTTPResult.self) { group in
+            group.addTask {
+                try Self.validateKeyless(request)
+                try Task.checkCancellation()
+                let response = try await selectedTransport.send(request)
+                try Task.checkCancellation()
+                return response
+            }
             group.addTask {
                 try await Task.sleep(for: .seconds(timeout))
                 throw URLError(.timedOut)

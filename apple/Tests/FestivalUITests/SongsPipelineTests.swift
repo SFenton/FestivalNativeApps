@@ -3,11 +3,57 @@ import Testing
 @testable import FestivalCore
 @testable import FestivalUI
 
+private actor PrimeArtworkCountingTransport: HTTPTransport {
+    private(set) var requests = 0
+
+    func send(_ request: URLRequest) async throws -> HTTPResult {
+        requests += 1
+        throw FestivalAPIError.invalidResource
+    }
+
+    func requestCount() -> Int { requests }
+}
+
 /// The Songs decisions shared by the SwiftUI page and the UIKit port (``SongsPipeline``,
 /// ``SongProfileSummaryText``): saved-settings defaults and the profile summary's words.
 @MainActor
 @Suite
 struct SongsPipelineTests {
+    @Test func primeFirstArtworkUsesOnlyLocalBytesWithinTheCap() async throws {
+        let transport = PrimeArtworkCountingTransport()
+        let client = try FestivalAPI(
+            baseURL: URL(string: "http://127.0.0.1:8765")!,
+            transport: transport
+        )
+        let artwork = ArtworkCache(transport: transport)
+        let session = FestivalSession(factory: { client }, artwork: artwork)
+        let data = Data("""
+        {
+          "count": 1,
+          "songs": [{
+            "songId": "prime",
+            "title": "Prime",
+            "artist": "Fixture",
+            "albumArt": "https://cdn2.unrealengine.com/prime.png"
+          }]
+        }
+        """.utf8)
+        let payload = CatalogPayload(
+            catalog: try JSONDecoder().decode(SongsResponse.self, from: data),
+            publicationId: 1,
+            observedPublicationId: 1,
+            isStale: false
+        )
+        let started = ContinuousClock.now
+        await SongsPipeline.primeFirstArtwork(
+            for: payload, session: session, instrument: nil,
+            settings: SongsSettings()
+        )
+
+        #expect(ContinuousClock.now - started <= .milliseconds(150))
+        #expect(await transport.requestCount() == 0)
+    }
+
     /// A private defaults store, emptied for each test.
     private func store() -> UserDefaults {
         let name = "fst.tests.songs-pipeline.\(UUID().uuidString)"

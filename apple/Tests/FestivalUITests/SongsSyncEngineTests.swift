@@ -15,6 +15,10 @@ import Testing
     ) == 30_000)
     #expect(SongsSyncEngine.ledgerLagDelays == [0, 2, 3, 5])
     #expect(SongsSyncEngine.behindTargetRetryDelays == [5, 15, 30])
+    #expect(SongsSyncEngine.priority(nil, .connectivity) == .connectivity)
+    #expect(SongsSyncEngine.priority(.launch, .pull) == .pull)
+    #expect(SongsSyncEngine.priority(.connectivity, .poll) == .connectivity)
+    #expect(SongsSyncEngine.priority(.publication, .clearAll) == .clearAll)
 }
 
 private actor SongsFallbackTransport: HTTPTransport {
@@ -90,6 +94,22 @@ private actor SongsFallbackTransport: HTTPTransport {
         == "fallback-song")
     #expect(await session.songsStore.snapshot().totalCount == 1)
     #expect(await session.songsStore.snapshot().itemsBySongId["fallback-song"] != nil)
+}
+
+@Test @MainActor func coldSongsConsumersShareOneLegacyCatalogueRead() async throws {
+    let transport = SongsFallbackTransport()
+    let session = FestivalSession(factory: {
+        try FestivalAPI(
+            baseURL: URL(string: "http://127.0.0.1:8765")!,
+            transport: transport
+        )
+    })
+
+    session.songsSyncEngine.sync(.launch)
+    async let catalogue = session.currentCatalog()
+    let payload = try await catalogue
+    #expect(payload.catalog.songs.first?.songId == "fallback-song")
+    #expect(await transport.readCount() == 1)
 }
 
 private actor Cold304AndUnavailableTransport: HTTPTransport {
@@ -234,6 +254,169 @@ private actor Cold304AndUnavailableTransport: HTTPTransport {
     }
 
     func counts() -> (sync: Int, songs: Int) { (syncCalls, songsCalls) }
+}
+
+private actor HeldSongsLaunchTransport: HTTPTransport {
+    private var songsContinuation: CheckedContinuation<HTTPResult, Error>?
+    private var waiting: CheckedContinuation<Void, Never>?
+    private(set) var artworkManifestRequests = 0
+
+    func send(_ request: URLRequest) async throws -> HTTPResult {
+        switch request.url?.path {
+        case "/api/publication":
+            return HTTPResult(
+                status: 200,
+                data: Data("""
+                {
+                  "contractVersion": 1,
+                  "publicationId": 21,
+                  "publishedScrapeId": 7,
+                  "readyForPinning": true,
+                  "pinningEnabled": true,
+                  "unreadySurfaces": []
+                }
+                """.utf8),
+                headers: [
+                    "Content-Type": "application/json",
+                    "X-FST-Publication-Id": "21",
+                ]
+            )
+        case "/api/sync":
+            let domains = URLComponents(
+                url: request.url!, resolvingAgainstBaseURL: false
+            )?.queryItems?.first(where: { $0.name == "domains" })?.value
+            if domains == "songs" {
+                return try await withCheckedThrowingContinuation { continuation in
+                    songsContinuation = continuation
+                    waiting?.resume()
+                    waiting = nil
+                }
+            }
+            artworkManifestRequests += 1
+            return HTTPResult(status: 404, data: Data())
+        case "/api/songs":
+            return HTTPResult(
+                status: 200,
+                data: Data("""
+                {"count":0,"songs":[]}
+                """.utf8),
+                headers: [
+                    "Content-Type": "application/json",
+                    "X-FST-Publication-Id": "21",
+                ]
+            )
+        default:
+            return HTTPResult(status: 404, data: Data())
+        }
+    }
+
+    func waitForSongs() async {
+        if songsContinuation != nil { return }
+        await withCheckedContinuation { waiting = $0 }
+    }
+
+    func releaseSongs() {
+        songsContinuation?.resume(returning: HTTPResult(status: 404, data: Data()))
+        songsContinuation = nil
+    }
+
+    func artworkRequests() -> Int { artworkManifestRequests }
+}
+
+private actor LiveSongsLaunchTransport: HTTPTransport {
+    private(set) var syncCalls = 0
+    private(set) var songsCalls = 0
+
+    func send(_ request: URLRequest) async throws -> HTTPResult {
+        switch request.url?.path {
+        case "/api/sync":
+            syncCalls += 1
+            let item = SyncSongsItem(
+                songId: "live-first",
+                sha256: String(repeating: "b", count: 64),
+                songJSON: Data("""
+                {"artist":"Fixture","songId":"live-first","title":"Live First"}
+                """.utf8)
+            )
+            let digest = SongsSyncStore.manifestDigest(items: ["live-first": item])
+            return HTTPResult(
+                status: 200,
+                data: Data("""
+                {
+                  "syncVersion": 1,
+                  "appVersion": "0.1.0",
+                  "cursor": "s1.live",
+                  "domains": {
+                    "songs": {
+                      "schemaVersion": 1,
+                      "status": "ready",
+                      "position": "epoch.1",
+                      "publicationId": 21,
+                      "currentSeason": 9,
+                      "totalCount": 1,
+                      "manifestDigest": "\(digest)",
+                      "reset": true,
+                      "items": [{
+                        "songId": "live-first",
+                        "sha256": "\(item.sha256)",
+                        "song": {
+                          "artist": "Fixture",
+                          "songId": "live-first",
+                          "title": "Live First"
+                        }
+                      }],
+                      "removed": []
+                    }
+                  }
+                }
+                """.utf8),
+                headers: ["Content-Type": "application/json"]
+            )
+        case "/api/songs":
+            songsCalls += 1
+            return HTTPResult(status: 500, data: Data())
+        default:
+            return HTTPResult(status: 404, data: Data())
+        }
+    }
+
+    func counts() -> (sync: Int, songs: Int) { (syncCalls, songsCalls) }
+}
+
+@Test @MainActor func artworkLaunchAdmissionWaitsForSongsInitialAttempt() async throws {
+    let transport = HeldSongsLaunchTransport()
+    let api = try FestivalAPI(
+        baseURL: URL(string: "http://127.0.0.1:8765")!,
+        transport: transport
+    )
+    let session = FestivalSession(factory: { api })
+    session.songsSyncEngine.sync(.launch)
+    await transport.waitForSongs()
+    session.startArtworkSync()
+    try await Task.sleep(for: .milliseconds(50))
+
+    #expect(!session.artworkSyncLaunchAdmitted)
+    #expect(await transport.artworkRequests() == 0)
+
+    await transport.releaseSongs()
+    for _ in 0..<200 {
+        if session.artworkSyncLaunchAdmitted { break }
+        try? await Task.sleep(for: .milliseconds(10))
+    }
+    #expect(session.artworkSyncLaunchAdmitted)
+}
+
+@Test @MainActor func liveSongsFirstConsumerUsesTheLaunchDeltaOnly() async throws {
+    let transport = LiveSongsLaunchTransport()
+    let session = FestivalSession(factory: {
+        try FestivalAPI(transport: transport)
+    })
+    session.songsSyncEngine.sync(.launch)
+    async let catalogue = session.currentCatalog()
+    let payload = try await catalogue
+
+    #expect(payload.catalog.songs.first?.songId == "live-first")
+    #expect(await transport.counts() == (sync: 1, songs: 0))
 }
 
 @Test @MainActor func songsSync304PromotesStaleColdDiskCatalog() async throws {
@@ -499,5 +682,89 @@ private actor LedgerLagCatchupTransport: HTTPTransport {
 
     let cleared = await session.clearAllSyncedData()
     #expect(!cleared)
+}
+
+@Test @MainActor func forceLiveCatalogPullBypassesStaleColdDiskSnapshot() async throws {
+    let syncRoot = FileManager.default.temporaryDirectory
+        .appendingPathComponent("fst-force-live-\(UUID().uuidString)")
+        .appendingPathComponent("Sync", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: syncRoot.deletingLastPathComponent()) }
+    let songsRoot = syncRoot.appendingPathComponent("Songs/v1", isDirectory: true)
+    let staleItem = SyncSongsItem(
+        songId: "stale-song",
+        sha256: String(repeating: "a", count: 64),
+        songJSON: Data(#"{"artist":"Fixture","songId":"stale-song","title":"Stale"}"#.utf8)
+    )
+    let writer = SongsSyncStore(rootDirectory: songsRoot)
+    _ = try await writer.apply(
+        SyncSongsDomain(
+            status: .ready, position: "epoch.1", publicationId: 20,
+            currentSeason: 9, totalCount: 1,
+            manifestDigest: SongsSyncStore.manifestDigest(items: ["stale-song": staleItem]),
+            reset: true, items: [staleItem], removed: []
+        ),
+        cursor: "s1.stale", etag: nil
+    )
+
+    let transport = Cold304AndUnavailableTransport(mode: .notModified)
+    let session = FestivalSession(
+        factory: {
+            try FestivalAPI(
+                baseURL: URL(string: "http://127.0.0.1:8765")!,
+                transport: transport
+            )
+        },
+        songsStore: SongsSyncStore(rootDirectory: songsRoot)
+    )
+    await session.loadSongsFromDisk()
+    #expect(session.committedCatalogPayload?.isStale == true)
+
+    let refreshed = try await session.catalog(preferCommitted: false, forceLive: true)
+    #expect(!refreshed.isStale)
+    #expect(refreshed.catalog.songs.map(\.songId) == ["cached-song"])
+    #expect(session.publicationId == 21)
+    #expect(await transport.counts().songs == 1)
+}
+
+@Test @MainActor func forceLiveCatalogPullDoesNotBypassCoherentStagingWhenShopFails() async throws {
+    let syncRoot = FileManager.default.temporaryDirectory
+        .appendingPathComponent("fst-force-live-fail-\(UUID().uuidString)")
+        .appendingPathComponent("Sync", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: syncRoot.deletingLastPathComponent()) }
+    let songsRoot = syncRoot.appendingPathComponent("Songs/v1", isDirectory: true)
+    let staleItem = SyncSongsItem(
+        songId: "stale-song",
+        sha256: String(repeating: "a", count: 64),
+        songJSON: Data(#"{"artist":"Fixture","songId":"stale-song","title":"Stale"}"#.utf8)
+    )
+    let writer = SongsSyncStore(rootDirectory: songsRoot)
+    _ = try await writer.apply(
+        SyncSongsDomain(
+            status: .ready, position: "epoch.1", publicationId: 20,
+            currentSeason: 9, totalCount: 1,
+            manifestDigest: SongsSyncStore.manifestDigest(items: ["stale-song": staleItem]),
+            reset: true, items: [staleItem], removed: []
+        ),
+        cursor: "s1.stale", etag: nil
+    )
+
+    let transport = SongsFallbackTransport()
+    let session = FestivalSession(
+        factory: {
+            try FestivalAPI(
+                baseURL: URL(string: "http://127.0.0.1:8765")!,
+                transport: transport
+            )
+        },
+        songsStore: SongsSyncStore(rootDirectory: songsRoot)
+    )
+    await session.loadSongsFromDisk()
+    #expect(session.committedCatalogPayload?.isStale == true)
+
+    await #expect(throws: FestivalAPIError.invalidPublication) {
+        try await session.catalog(preferCommitted: false, forceLive: true)
+    }
+    #expect(session.publicationId == nil)
+    #expect(session.committedCatalogPayload?.isStale == true)
 }
 

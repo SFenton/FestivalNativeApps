@@ -275,6 +275,7 @@ final class FestivalBackgroundCoordinator {
                     ).error("Song backdrop unavailable: \(error.localizedDescription)")
                 }
             }
+            await session.markVisibleArtworkSettled()
             guard !Task.isCancelled else { return }
             showOverlay(SongOverlay(raw: raw, image: image, start: .now))
         }

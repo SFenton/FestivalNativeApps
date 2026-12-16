@@ -49,6 +49,8 @@ public actor SongsSyncStore {
     private var snapshotState = SongsSyncSnapshot()
     private var loadedFromDisk = false
     private var generation = 0
+    private let persistenceGeneration = OSAllocatedUnfairLock(initialState: 0)
+    private var persistenceTask: Task<Void, Never>?
 
     /// Create a durable store, or an in-memory store when no root is supplied.
     ///
@@ -142,10 +144,14 @@ public actor SongsSyncStore {
         )
         let catalog = try Self.catalog(from: next)
         try catalog.validate()
-        try persist(next)
+        generation += 1
+        let saveGeneration = generation
+        persistenceTask?.cancel()
+        persistenceTask = nil
+        persistenceGeneration.withLock { $0 = saveGeneration }
+        try persist(next, expectedGeneration: saveGeneration)
         snapshotState = next
         loadedFromDisk = false
-        generation += 1
         return CatalogPayload(
             catalog: catalog, publicationId: publicationId,
             observedPublicationId: publicationId, isStale: false
@@ -197,10 +203,35 @@ public actor SongsSyncStore {
         )
         let validated = try Self.catalog(from: next)
         try validated.validate()
-        try persist(next)
         snapshotState = next
         loadedFromDisk = false
         generation += 1
+        let saveGeneration = generation
+        persistenceGeneration.withLock { $0 = saveGeneration }
+        if let root = rootDirectory {
+            let guardValue = persistenceGeneration
+            persistenceTask?.cancel()
+            persistenceTask = Task.detached(priority: .utility) {
+                guard guardValue.withLock({ $0 == saveGeneration }) else { return }
+                do {
+                    try Self.persist(
+                        next,
+                        at: root,
+                        expectedGeneration: saveGeneration,
+                        generationLock: guardValue
+                    )
+                } catch {
+                    Self.log.error(
+                        "Legacy songs snapshot persistence failed: \(error.localizedDescription)"
+                    )
+                }
+            }
+        }
+    }
+
+    /// Wait for the latest decoupled legacy disk write.
+    public func flushPersistence() async {
+        await persistenceTask?.value
     }
 
     /// Atomically hide only `Sync/Songs`, leaving artwork state untouched.
@@ -209,6 +240,10 @@ public actor SongsSyncStore {
     @discardableResult
     public func clear() -> Bool {
         generation += 1
+        let clearedGeneration = generation
+        persistenceGeneration.withLock { $0 = clearedGeneration }
+        persistenceTask?.cancel()
+        persistenceTask = nil
         guard let root = rootDirectory else {
             snapshotState = SongsSyncSnapshot()
             loadedFromDisk = false
@@ -252,7 +287,10 @@ public actor SongsSyncStore {
         let trashPath = trash.standardizedFileURL.path
         _ = ArtworkDiskStore.activeTrashLock.withLock { $0.insert(trashPath) }
         do {
-            try Self.atomicRename(from: source, to: trash)
+            try persistenceGeneration.withLock { current in
+                current = clearedGeneration
+                try Self.atomicRename(from: source, to: trash)
+            }
             snapshotState = SongsSyncSnapshot()
             loadedFromDisk = false
             Task.detached(priority: .utility) {
@@ -322,7 +360,7 @@ private extension SongsSyncStore {
         return response
     }
 
-    func persist(_ next: SongsSyncSnapshot) throws {
+    func persist(_ next: SongsSyncSnapshot, expectedGeneration: Int) throws {
         guard let root = rootDirectory else { return }
         try prepareDirectories()
         guard let syncRoot = Self.canonicalSyncRoot(for: root) else {
@@ -339,9 +377,62 @@ private extension SongsSyncStore {
             .appendingPathComponent("snapshot-\(UUID().uuidString).json.tmp")
         do {
             try JSONEncoder().encode(next).write(to: temporary, options: [])
-            try Self.atomicRename(
-                from: temporary, to: root.appendingPathComponent("snapshot.json")
-            )
+            let committed = try persistenceGeneration.withLock { current -> Bool in
+                guard current == expectedGeneration else { return false }
+                try Self.atomicRename(
+                    from: temporary, to: root.appendingPathComponent("snapshot.json")
+                )
+                return true
+            }
+            if !committed {
+                try? fileManager.removeItem(at: temporary)
+            }
+        } catch {
+            try? fileManager.removeItem(at: temporary)
+            throw error
+        }
+    }
+
+    nonisolated static func persist(
+        _ next: SongsSyncSnapshot,
+        at root: URL,
+        expectedGeneration: Int,
+        generationLock: OSAllocatedUnfairLock<Int>
+    ) throws {
+        let fileManager = FileManager.default
+        try fileManager.createDirectory(
+            at: root.appendingPathComponent("tmp", isDirectory: true),
+            withIntermediateDirectories: true
+        )
+        var rootValues = URLResourceValues()
+        rootValues.isExcludedFromBackup = true
+        var writableRoot = root
+        try writableRoot.setResourceValues(rootValues)
+        #if os(iOS)
+        try fileManager.setAttributes(
+            [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
+            ofItemAtPath: root.path
+        )
+        #endif
+        guard let syncRoot = canonicalSyncRoot(for: root),
+              let lease = SyncRootLease.open(directory: syncRoot.deletingLastPathComponent()),
+              lease.tryShared() else {
+            throw POSIXError(.EACCES)
+        }
+        _ = lease
+        let temporary = root
+            .appendingPathComponent("tmp", isDirectory: true)
+            .appendingPathComponent("snapshot-\(UUID().uuidString).json.tmp")
+        do {
+            try JSONEncoder().encode(next).write(to: temporary, options: [])
+            let committed = try generationLock.withLock { current -> Bool in
+                guard current == expectedGeneration else { return false }
+                try atomicRename(from: temporary, to: root.appendingPathComponent("snapshot.json"))
+                return true
+            }
+            if !committed {
+                try? fileManager.removeItem(at: temporary)
+            }
         } catch {
             try? fileManager.removeItem(at: temporary)
             throw error

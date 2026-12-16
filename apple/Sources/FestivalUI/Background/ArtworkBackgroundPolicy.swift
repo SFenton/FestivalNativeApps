@@ -61,7 +61,7 @@ final class ArtworkNetworkStatus {
                 MainActor.assumeIsolated { self?.refreshGate() }
             }
         }
-        refreshGate()
+        refreshGate(notify: false)
     }
 
     deinit {
@@ -78,7 +78,7 @@ final class ArtworkNetworkStatus {
         known && satisfied
     }
 
-    private func refreshGate() {
+    private func refreshGate(notify: Bool = true) {
         #if os(iOS)
         let active = UIApplication.shared.connectedScenes.contains {
             $0.activationState == .foregroundActive
@@ -115,9 +115,9 @@ final class ArtworkNetworkStatus {
             pathKnown: pathKnown, pathSatisfied: satisfied,
             constrained: constrained, expensive: expensive,
             lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled,
-            sceneActive: active
+            sceneActive: active, notify: notify
         )
-        ArtworkNetworkGate.shared.syncDefaults()
+        ArtworkNetworkGate.shared.syncDefaults(notify: notify)
     }
 }
 

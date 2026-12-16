@@ -391,7 +391,16 @@ struct SettingsScreen: View {
     }
 
     private var syncSettings: some View {
-        ArtworkCacheSettingsRows(session: session, isVisible: isVisible)
+        VStack(spacing: 28) {
+            if topic == nil {
+                FestivalSectionHeader(
+                    "Sync Settings",
+                    subtitle: "Change how and when Festival Score Tracker syncs its data."
+                )
+                .padding(.horizontal, 4)
+            }
+            ArtworkCacheSettingsRows(session: session, isVisible: isVisible)
+        }
     }
 
     private var instrumentIconsRow: some View {

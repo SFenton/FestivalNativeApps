@@ -8,7 +8,7 @@
       "title": "Artwork background",
       "status": "current",
       "doc": ".agents/patterns/artwork-background.md",
-      "summary": "One decorative dimmed carousel behind the shell, splits and native Duo rail, static focused song covers, reduced-motion still art and independent image-art/bulk Cellular gates. Launch/backdrop bases are pure black; reveals are bitmap-ready and recovery generations avoid foreground double-play. Apple stores uncapped SHA-addressed Sync artwork, reconciles on-demand and mirror bytes, quarantines corrupt sync items, preserves readable art while writes are OFF and clears only the Artwork root. Songs use an independent always-on Sync/Songs snapshot and quiet same-publication revisions.",
+      "summary": "One decorative dimmed carousel behind the shell, splits and native Duo rail, static focused song covers, reduced-motion still art and independent image-art/bulk Cellular gates. Launch/backdrop bases are pure black; reveals are bitmap-ready and recovery generations avoid foreground double-play. Apple prioritizes Songs, then visible art, then bulk sync; dedupes canonical URLs with scope-aware cancellation; and publishes completion only after persistence and storage settle. Apple stores uncapped SHA-addressed Sync artwork, reconciles on-demand and mirror bytes, quarantines corrupt sync items, preserves readable art while writes are OFF and clears only the Artwork root. Songs use an independent always-on Sync/Songs snapshot and quiet same-publication revisions.",
       "keywords": ["artwork", "backdrop", "carousel", "album art", "thumbnail", "prefetch", "background", "reduced motion", "data saver", "cover retry", "sync", "quarantine", "recovery"],
       "web": [
         {"path": "components/shell/AnimatedBackground.tsx", "symbol": "AnimatedBackground"},
@@ -4566,7 +4566,7 @@
       "title": "Settings value row",
       "status": "current",
       "doc": ".agents/patterns/settings-value-row.md",
-      "summary": "A read-only Settings title/value row keeps the value beside the title only when the measured width fits; otherwise the value stacks. It is one non-interactive accessibility item. Album Art Storage composes this canonical row with a sibling audited-destructive Clear Album Art button and always reports explicit bytes including 0 KB.",
+      "summary": "A read-only Settings title/value row keeps the value beside the title only when the measured width fits; otherwise the value stacks. It is one non-interactive accessibility item. Album Art Storage composes this canonical row with a sibling audited-destructive Clear Album Art button, always reports explicit bytes including 0 KB in the trailing value and places its nonzero cover count in supporting text.",
       "keywords": [
         "value row",
         "version row",

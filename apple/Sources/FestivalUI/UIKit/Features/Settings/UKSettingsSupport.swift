@@ -755,6 +755,7 @@ final class UKSettingsAccordionRow: UIView {
     ///
     /// - Parameter open: The wanted state.
     func follow(_ open: Bool) {
+        guard (accordion.state.target != nil) != open else { return }
         if open { hairline.isHidden = false }
         accordion.follow(open ? true : nil)
     }

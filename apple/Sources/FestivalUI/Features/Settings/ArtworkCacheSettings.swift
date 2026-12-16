@@ -56,6 +56,37 @@ struct ArtworkSyncPresentation: Equatable {
             spokenValue: spoken, footnote: footnote
         )
     }
+
+    /// Delay exposing a newly active sync row without hiding first-sync or bulk work.
+    static func revealDelay(
+        for progress: ArtworkSyncProgress,
+        syncStartedAt: ContinuousClock.Instant?,
+        now: ContinuousClock.Instant = .now,
+        cachedStorageCount: Int,
+        isDebugOverride: Bool = false
+    ) -> Duration? {
+        switch progress.phase {
+        case .disabled, .idle, .complete:
+            return nil
+        case .paused:
+            return .zero
+        case .syncing:
+            break
+        }
+        if isDebugOverride { return .zero }
+        if let syncStartedAt, now - syncStartedAt >= .seconds(1) {
+            return .zero
+        }
+        let remaining = progress.total - progress.cached
+        if progress.total == 0, cachedStorageCount == 0 {
+            return .zero
+        }
+        if progress.total > 0, remaining >= 10 {
+            return .zero
+        }
+        guard let syncStartedAt else { return .seconds(1) }
+        return max(.zero, syncStartedAt.advanced(by: .seconds(1)) - now)
+    }
 }
 
 extension ArtworkSyncPauseReason {
@@ -284,8 +315,16 @@ struct ArtworkCacheSettingsRows: View {
                 showsProgress = false
                 return
             }
-            if progress.phase == .syncing, !showsProgress {
-                try? await Task.sleep(for: .seconds(1))
+            if !showsProgress,
+               let delay = ArtworkSyncPresentation.revealDelay(
+                    for: progress,
+                    syncStartedAt: session.artworkSyncEngine.syncStartedAt,
+                    cachedStorageCount: session.syncStorage.count,
+                    isDebugOverride: isDebugArtworkProgress
+               ) {
+                if delay > .zero {
+                    try? await Task.sleep(for: delay)
+                }
                 guard !Task.isCancelled, syncEnabled,
                       ArtworkSyncPresentation.content(
                         for: progress, imageArtOnCellular: imageArtOnCellular
@@ -412,6 +451,15 @@ struct ArtworkCacheSettingsRows: View {
         session.artworkSyncEngine.settingsProgress
     }
 
+    private var isDebugArtworkProgress: Bool {
+        #if DEBUG
+        ProcessInfo.processInfo.environment["FST_DEBUG_SYNC_PROGRESS"] != nil
+            || ProcessInfo.processInfo.environment["FST_DEBUG_ARTWORK_SYNC_PROGRESS"] != nil
+        #else
+        false
+        #endif
+    }
+
     private var presentation: ArtworkSyncPresentation? {
         syncEnabled ? ArtworkSyncPresentation.content(
             for: progress, imageArtOnCellular: imageArtOnCellular
@@ -421,7 +469,14 @@ struct ArtworkCacheSettingsRows: View {
     private var appearanceKey: String {
         guard syncEnabled else { return "disabled" }
         switch progress.phase {
-        case .syncing: return "syncing"
+        case .syncing:
+            let immediate = ArtworkSyncPresentation.revealDelay(
+                for: progress,
+                syncStartedAt: session.artworkSyncEngine.syncStartedAt,
+                cachedStorageCount: session.syncStorage.count,
+                isDebugOverride: isDebugArtworkProgress
+            ) == .zero
+            return immediate ? "syncing-immediate" : "syncing-delayed"
         case let .paused(reason): return "paused-\(reason.rawValue)"
         default: return "hidden"
         }
@@ -458,6 +513,7 @@ struct SettingsStorageRow: View {
         HStack(alignment: .center, spacing: 12) {
             SettingsValueRow(
                 "Album Art Storage",
+                detail: session.syncStorage.coverCountText,
                 spokenValue: session.syncStorage.formatted,
                 identifier: "fst.settings.sync-storage"
             ) {

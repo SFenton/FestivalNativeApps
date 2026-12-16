@@ -104,5 +104,8 @@ import Testing
     gate.notifyConnectivityRecovered(now: now.addingTimeInterval(1))
     #expect(gate.recoveryGeneration == recovery + 1)
     gate.notifyLocalCacheUpdated()
+    gate.notifyLocalCacheUpdated()
+    #expect(gate.recoveryGeneration == recovery + 1)
+    gate.flushLocalCacheUpdates()
     #expect(gate.recoveryGeneration == recovery + 2)
 }

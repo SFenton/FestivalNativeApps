@@ -111,8 +111,8 @@ struct FestivalLaunch {
             )
             processSession = session
         }
-        session.startArtworkSync()
         session.startSongsSync()
+        session.startArtworkSync()
         if let windowRoute { initialSection = windowRoute.section }
         // A deep link or restored tab may name a section the stored profile hides. The
         // first geometry pass has not published a layout yet; the shell re-resolves

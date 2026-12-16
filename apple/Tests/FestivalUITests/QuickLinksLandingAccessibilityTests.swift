@@ -46,7 +46,7 @@ private let settingsSections: [(id: String, title: String, role: String, name: S
 private func hostSettings() async throws -> (NSView, NSWindow) {
     let storage = UserDefaults(suiteName: "fst.tests.quick-links-a11y.\(UUID().uuidString)")!
     let session = FestivalSession(factory: { throw FestivalAPIError.invalidResource })
-    let size = CGSize(width: 402, height: 844)
+    let size = CGSize(width: 402, height: 2_600)
     let host = nativeHostedView(
         NavigationStack { SettingsScreen(session: session) }
             .defaultAppStorage(storage)

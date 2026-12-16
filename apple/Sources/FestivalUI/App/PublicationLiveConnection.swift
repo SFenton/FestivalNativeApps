@@ -73,6 +73,8 @@ final class PublicationLiveConnection {
         let randomUnit = randomUnit
         let legacyOnly = legacyOnly
         task = Task { @MainActor in
+            await session.songsSyncEngine.waitForInitialAttempt(timeout: .seconds(2))
+            guard !Task.isCancelled else { return }
             await Self.run(
                 session: session,
                 socket: socket,
@@ -223,6 +225,8 @@ final class PublicationLiveConnection {
                 try? await sleep(duration)
             }
             group.addTask {
+                try? await sleep(.seconds(600))
+                guard !Task.isCancelled else { return }
                 await poll(session: session, sleep: sleep)
             }
             await group.next()
@@ -248,10 +252,16 @@ final class PublicationLiveConnection {
         sleep: @escaping @Sendable (Duration) async throws -> Void
     ) async {
         while !Task.isCancelled {
+            let previous = await MainActor.run { session.publicationId }
             _ = try? await session.refreshPublication()
+            let changed = await MainActor.run {
+                previous != session.publicationId
+            }
             await MainActor.run {
                 session.songsSyncEngine.sync(.poll)
-                session.artworkSyncEngine.refresh()
+                if changed {
+                    session.artworkSyncEngine.requestRerun()
+                }
             }
             do { try await sleep(.seconds(600)) } catch { return }
         }

@@ -5,6 +5,19 @@ import ImageIO
 import OSLog
 import os
 
+/// Atomic durable artwork byte, object and generation observation.
+public struct ArtworkStorageSnapshot: Hashable, Sendable {
+    public let bytes: Int64
+    public let count: Int
+    public let generation: Int
+
+    public init(bytes: Int64, count: Int, generation: Int) {
+        self.bytes = bytes
+        self.count = count
+        self.generation = generation
+    }
+}
+
 /// Uncapped, SHA-addressed persistent artwork storage under `Caches/.../Sync`.
 public actor ArtworkDiskStore {
     nonisolated private static let log = Logger(
@@ -63,6 +76,8 @@ public actor ArtworkDiskStore {
     public let rootDirectory: URL
     public let usageUpdates: AsyncStream<Int64>
     private let usageContinuation: AsyncStream<Int64>.Continuation
+    public let snapshotUpdates: AsyncStream<ArtworkStorageSnapshot>
+    private let snapshotContinuation: AsyncStream<ArtworkStorageSnapshot>.Continuation
     private let fileManager: FileManager
     private let startupHygiene: StartupHygiene
     public let manifestLoadState: ManifestLoadState
@@ -101,11 +116,21 @@ public actor ArtworkDiskStore {
         diskTrusted = preparation.diskTrusted
         writesPermanentlyBlocked = !preparation.diskTrusted
         self.writesEnabled = preparation.writesEnabled
-        let stream = AsyncStream<Int64>.makeStream()
-        usageUpdates = stream.stream
-        usageContinuation = stream.continuation
+        let usageStream = AsyncStream<Int64>.makeStream(
+            bufferingPolicy: .bufferingNewest(1)
+        )
+        usageUpdates = usageStream.stream
+        usageContinuation = usageStream.continuation
+        let snapshotStream = AsyncStream<ArtworkStorageSnapshot>.makeStream(
+            bufferingPolicy: .bufferingNewest(1)
+        )
+        snapshotUpdates = snapshotStream.stream
+        snapshotContinuation = snapshotStream.continuation
         currentUsage = manifest.entries.values.reduce(0) { $0 + Int64($1.bytes) }
         usageContinuation.yield(currentUsage)
+        snapshotContinuation.yield(ArtworkStorageSnapshot(
+            bytes: currentUsage, count: manifest.entries.count, generation: generation
+        ))
         if startupHygiene == .automatic {
             Task(priority: .utility) { [weak self] in
                 _ = await self?.runStartupHygieneIfNeeded()
@@ -158,6 +183,13 @@ public actor ArtworkDiskStore {
         (currentUsage, manifest.entries.count)
     }
 
+    /// Atomic durable usage, including the clear/write generation.
+    public func storageSnapshot() -> ArtworkStorageSnapshot {
+        ArtworkStorageSnapshot(
+            bytes: currentUsage, count: manifest.entries.count, generation: generation
+        )
+    }
+
     /// Whether a direct legacy URL is represented by an object.
     public func contains(_ url: URL) -> Bool {
         guard let sha = manifest.urlToSha256[key(for: url)] else { return false }
@@ -176,6 +208,35 @@ public actor ArtworkDiskStore {
             return false
         }
         return true
+    }
+
+    /// Check several direct URL entries with one actor hop.
+    public func cachedURLs(in urls: [URL]) -> Set<URL> {
+        var cached: Set<URL> = []
+        for url in urls {
+            guard let sha = manifest.urlToSha256[key(for: url)],
+                  let entry = manifest.entries[sha] else { continue }
+            if fileSize(at: objectURL(sha)) == entry.bytes {
+                cached.insert(url)
+            } else {
+                removeEntry(sha)
+            }
+        }
+        return cached
+    }
+
+    /// Check several SHA objects with one actor hop.
+    public func cachedSHAs(in shas: Set<String>) -> Set<String> {
+        var cached: Set<String> = []
+        for sha in shas {
+            guard let entry = manifest.entries[sha] else { continue }
+            if fileSize(at: objectURL(sha)) == entry.bytes {
+                cached.insert(sha)
+            } else {
+                removeEntry(sha)
+            }
+        }
+        return cached
     }
 
     public func load(_ url: URL) -> Data? {
@@ -212,6 +273,7 @@ public actor ArtworkDiskStore {
     public func store(
         _ data: Data, sha256: String, raw: String, contentType: String
     ) throws {
+        try Task.checkCancellation()
         guard writesEnabled else { return }
         guard !data.isEmpty, data.count <= 8_388_608,
               SyncArtworkItem.isValidSHA256(sha256),
@@ -230,6 +292,7 @@ public actor ArtworkDiskStore {
             .appendingPathComponent("\(UUID().uuidString).img.tmp")
         do {
             try data.write(to: temporary, options: [])
+            try Task.checkCancellation()
             guard writesEnabled, generation == startGeneration else {
                 try? fileManager.removeItem(at: temporary)
                 return
@@ -252,7 +315,8 @@ public actor ArtworkDiskStore {
     /// Reconcile direct fallback URLs with 14-day orphan grace.
     public func retain(urls: [URL], rawByURL: [URL: String] = [:]) {
         guard writesEnabled else { return }
-        let wanted = Set(urls.map(key(for:)))
+        let urlsByKey = Dictionary(urls.map { (key(for: $0), $0) }, uniquingKeysWith: { first, _ in first })
+        let wanted = Set(urlsByKey.keys)
         let today = Self.today
         var changed = false
         for (key, sha) in manifest.urlToSha256 {
@@ -262,7 +326,7 @@ public actor ArtworkDiskStore {
                 continue
             }
             if wanted.contains(key) {
-                if let url = urls.first(where: { self.key(for: $0) == key }),
+                if let url = urlsByKey[key],
                    let raw = rawByURL[url], raw != entry.raw {
                     entry.raw = raw
                     manifest.entries[sha] = entry
@@ -657,7 +721,10 @@ private extension ArtworkDiskStore {
         }
     }
 
-    func emitUsage() { usageContinuation.yield(currentUsage) }
+    func emitUsage() {
+        usageContinuation.yield(currentUsage)
+        snapshotContinuation.yield(storageSnapshot())
+    }
 
     func scheduleManifest() {
         guard writesEnabled else { return }

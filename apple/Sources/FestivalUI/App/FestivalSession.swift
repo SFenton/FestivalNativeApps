@@ -67,6 +67,19 @@ final class FestivalSession {
     private var artworkPrefetchQueue: [ArtworkPrefetchHandle] = []
     @ObservationIgnored
     private var artworkPrefetchTasks: [ArtworkPrefetchHandle: Task<Void, Never>] = [:]
+    @MainActor
+    private final class SyncObjectLoad {
+        let token = UUID()
+        let task: Task<Void, Error>
+        var waiters: Set<UUID> = []
+
+        init(task: Task<Void, Error>) {
+            self.task = task
+        }
+    }
+
+    @ObservationIgnored
+    private var syncObjectLoads: [String: SyncObjectLoad] = [:]
     @ObservationIgnored
     var sourceArtworkPaths: [String] = []
     @ObservationIgnored
@@ -89,6 +102,11 @@ final class FestivalSession {
     var catalogRevision = 0
     private(set) var artworkCatalogRevision = 0
     @ObservationIgnored
+    private(set) var visibleArtworkSettled = false
+    @ObservationIgnored
+    private(set) var visibleArtworkDemanded = false
+    private(set) var artworkSyncLaunchAdmitted = false
+    @ObservationIgnored
     var publicationStageTask: Task<Void, Never>?
     @ObservationIgnored
     var committedCatalog: CatalogPayload?
@@ -108,6 +126,8 @@ final class FestivalSession {
     private(set) var isClearingSongs = false
     @ObservationIgnored
     lazy var artworkSyncEngine = ArtworkSyncEngine(session: self)
+    @ObservationIgnored
+    private var artworkSyncStartTask: Task<Void, Never>?
     @ObservationIgnored
     lazy var songsSyncEngine = SongsSyncEngine(session: self)
     @ObservationIgnored
@@ -215,7 +235,7 @@ final class FestivalSession {
             guard let self else { return }
             await self.setArtworkSyncWritesEnabled(observedArtworkPreference)
             await self.seedDiskArtworkPaths()
-            let stream = await self.artwork.storageUsageUpdates()
+            let stream = await self.artwork.storageSnapshotUpdates()
             self.syncStorage.observe(stream, artwork: self.artwork)
         }
     }
@@ -240,12 +260,12 @@ final class FestivalSession {
     /// One in-flight read for this session revision, never a cache of completed catalogues.
     @MainActor private final class CatalogLoad {
         let revision: Int
-        let task: Task<CatalogPayload, Error>
+        let task: Task<(payload: CatalogPayload, rawData: Data), Error>
         var waiters: Set<UUID> = []
 
         init(revision: Int, client: FestivalAPI) {
             self.revision = revision
-            task = Task { try await client.catalog() }
+            task = Task { try await client.catalogWithRawJSON() }
         }
     }
 
@@ -255,14 +275,89 @@ final class FestivalSession {
     /// - Returns: Catalog data with explicit freshness and publication provenance.
     /// - Throws: Client configuration, transport, decoding or validation failures.
     func catalog() async throws -> CatalogPayload {
-        if let committedCatalog, committedCatalog.isStale {
+        try await catalog(preferCommitted: false)
+    }
+
+    /// Return a fresh committed catalogue when one already exists, otherwise join the
+    /// active Songs launch read or the session's one in-flight public catalogue load.
+    func currentCatalog() async throws -> CatalogPayload {
+        try await catalog(preferCommitted: true)
+    }
+
+    /// Load with an explicit completed-read cache policy.
+    ///
+    /// The default preserves ``catalog()``'s "a completed read is not a cache"
+    /// contract; `preferCommitted` is reserved for first-paint consumers, and
+    /// `forceLive` bypasses a cold stale disk snapshot for explicit user refreshes.
+    func catalog(
+        preferCommitted: Bool, forceLive: Bool = false
+    ) async throws -> CatalogPayload {
+        if preferCommitted {
+            if isFreshCommittedCatalog { return committedCatalog! }
+            await songsSyncEngine.waitForInitialAttempt(timeout: .seconds(3))
+            if isFreshCommittedCatalog { return committedCatalog! }
+        } else if !forceLive, let committedCatalog, committedCatalog.isStale {
             return committedCatalog
         }
-        if let atomicCatalogToConsume,
+        if !forceLive,
+           let atomicCatalogToConsume,
            atomicCatalogToConsume.observedPublicationId == publicationId {
             self.atomicCatalogToConsume = nil
             return atomicCatalogToConsume
         }
+        try Task.checkCancellation()
+        let (payload, _) = try await sharedCatalogRead()
+        try await observe(publicationId: payload.observedPublicationId, catalog: payload)
+        if publicationId == payload.observedPublicationId,
+           (forceLive || committedCatalog?.observedPublicationId != payload.observedPublicationId) {
+            committedCatalog = payload
+            applyCatalogPresentation(payload)
+            let candidates = payload.catalog.songs.compactMap(\.albumArt).filter { !$0.isEmpty }
+            reconcileArtworkPaths(candidates)
+        }
+        if payload.observedPublicationId != publicationId || pendingPublicationId != nil {
+            if let committedCatalog, !committedCatalog.isStale { return committedCatalog }
+            if let publicationStageTask {
+                await publicationStageTask.value
+            }
+            if let atomicCatalogToConsume,
+               atomicCatalogToConsume.observedPublicationId == publicationId {
+                self.atomicCatalogToConsume = nil
+                return atomicCatalogToConsume
+            }
+            if let committedCatalog, !committedCatalog.isStale { return committedCatalog }
+            if committedCatalog == nil, payload.observedPublicationId >= (publicationId ?? 0) {
+                committedCatalog = payload
+                applyCatalogPresentation(payload)
+                let candidates = payload.catalog.songs.compactMap(\.albumArt).filter { !$0.isEmpty }
+                reconcileArtworkPaths(candidates)
+                return payload
+            }
+            if !forceLive, let committedCatalog { return committedCatalog }
+            throw FestivalAPIError.invalidPublication
+        }
+        firstRunSongPool = FirstRunDemoSongs.sessionPool(from: payload.catalog.songs)
+        firstRunSongPoolObservation = payload.observedPublicationId
+        return payload
+    }
+
+    /// Join the same public catalogue read used by Songs first paint and legacy sync.
+    func legacyCatalogRead() async throws -> (
+        payload: CatalogPayload, rawData: Data
+    ) {
+        try await sharedCatalogRead()
+    }
+
+    private var isFreshCommittedCatalog: Bool {
+        guard let committedCatalog, !committedCatalog.isStale,
+              pendingPublicationId == nil else { return false }
+        return publicationId == nil
+            || committedCatalog.observedPublicationId == publicationId
+    }
+
+    private func sharedCatalogRead() async throws -> (
+        payload: CatalogPayload, rawData: Data
+    ) {
         try Task.checkCancellation()
         let load: CatalogLoad
         if let current = catalogLoad, current.revision == publicationRevision {
@@ -274,7 +369,7 @@ final class FestivalSession {
         }
         let waiter = UUID()
         load.waiters.insert(waiter)
-        let payload = try await withTaskCancellationHandler {
+        return try await withTaskCancellationHandler {
             defer { releaseCatalogWaiter(waiter, from: load) }
             let value = try await load.task.value
             try Task.checkCancellation()
@@ -282,37 +377,6 @@ final class FestivalSession {
         } onCancel: {
             Task { @MainActor in self.releaseCatalogWaiter(waiter, from: load) }
         }
-        try await observe(publicationId: payload.observedPublicationId)
-        if publicationId == payload.observedPublicationId,
-           committedCatalog?.observedPublicationId != payload.observedPublicationId {
-            committedCatalog = payload
-            applyCatalogPresentation(payload)
-            let candidates = payload.catalog.songs.compactMap(\.albumArt).filter { !$0.isEmpty }
-            await reconcileArtworkPaths(candidates)
-        }
-        if payload.observedPublicationId != publicationId || pendingPublicationId != nil {
-            if let committedCatalog { return committedCatalog }
-            if let publicationStageTask {
-                await publicationStageTask.value
-            }
-            if let atomicCatalogToConsume,
-               atomicCatalogToConsume.observedPublicationId == publicationId {
-                self.atomicCatalogToConsume = nil
-                return atomicCatalogToConsume
-            }
-            if let committedCatalog { return committedCatalog }
-            if payload.observedPublicationId >= (publicationId ?? 0) {
-                committedCatalog = payload
-                applyCatalogPresentation(payload)
-                let candidates = payload.catalog.songs.compactMap(\.albumArt).filter { !$0.isEmpty }
-                await reconcileArtworkPaths(candidates)
-                return payload
-            }
-            throw FestivalAPIError.invalidPublication
-        }
-        firstRunSongPool = FirstRunDemoSongs.sessionPool(from: payload.catalog.songs)
-        firstRunSongPoolObservation = payload.observedPublicationId
-        return payload
     }
 
     /// A departing page cannot cancel the transfer another page still needs.
@@ -328,7 +392,7 @@ final class FestivalSession {
     /// Reconcile a validated catalogue without resetting artwork that kept the same URL.
     ///
     /// - Parameter candidates: Exact album-art strings from the latest songs response.
-    func reconcileArtworkPaths(_ candidates: [String]) async {
+    func reconcileArtworkPaths(_ candidates: [String]) {
         let catalogueChanged = candidates != sourceArtworkPaths
         let client: FestivalAPI
         do {
@@ -340,16 +404,16 @@ final class FestivalSession {
             ? previousSourceArtworkPaths : sourceArtworkPaths
         var oldIdentities: [String: String] = [:]
         for raw in previousPaths {
-            oldIdentities[raw] = await artworkIdentity(raw: raw, client: client)
+            oldIdentities[raw] = artworkIdentity(raw: raw, client: client)
         }
         var newIdentities: [String: String] = [:]
         for raw in candidates {
-            newIdentities[raw] = await artworkIdentity(raw: raw, client: client)
+            newIdentities[raw] = artworkIdentity(raw: raw, client: client)
         }
         let validIdentities = Set(newIdentities.values)
         var artworkIdentities = oldIdentities
         for raw in artworkPaths where artworkIdentities[raw] == nil {
-            artworkIdentities[raw] = await artworkIdentity(raw: raw, client: client)
+            artworkIdentities[raw] = artworkIdentity(raw: raw, client: client)
         }
         let kept = artworkPaths.filter { raw in
             artworkIdentities[raw].map(validIdentities.contains) ?? false
@@ -372,7 +436,7 @@ final class FestivalSession {
                 + artworkPrefetchRequests.values.map(\.key.raw)
         )
         for raw in touchedRaws where !removedRaws.contains(raw) {
-            if !validIdentities.contains(await artworkIdentity(raw: raw, client: client)) {
+            if !validIdentities.contains(artworkIdentity(raw: raw, client: client)) {
                 removedRaws.insert(raw)
             }
         }
@@ -382,13 +446,15 @@ final class FestivalSession {
         if catalogueChanged {
             artworkCatalogRevision += 1
         }
-        await retainCachedArtworkReferences()
+        Task(priority: .utility) { @MainActor [weak self] in
+            await self?.retainCachedArtworkReferences()
+        }
         evictRemovedArtwork(raws: removedRaws)
     }
 
     /// Compare valid canonical URLs while retaining fixture compatibility for bare clients.
-    private func artworkIdentity(raw: String, client: FestivalAPI) async -> String {
-        if let url = try? await client.artworkURL(raw) {
+    private func artworkIdentity(raw: String, client: FestivalAPI) -> String {
+        if let url = try? client.artworkURL(raw) {
             return url.absoluteString
         }
         return "raw:\(raw)"
@@ -408,7 +474,7 @@ final class FestivalSession {
         var urls: [URL] = []
         var rawByURL: [URL: String] = [:]
         for raw in raws {
-            if let url = try? await client.artworkURL(raw) {
+            if let url = try? client.artworkURL(raw) {
                 urls.append(url)
                 rawByURL[url] = raw
             }
@@ -844,14 +910,16 @@ final class FestivalSession {
         isClearingSyncedArtwork = true
         defer { isClearingSyncedArtwork = false }
         artworkSyncEngine.cancelForClear()
+        cancelSyncObjectLoads()
         cancelAllArtworkPrefetches()
         cancelThumbnailLoads()
         thumbnails.removeAllObjects()
         decodedThumbnailKeys.removeAll()
         decodedArtworkSources.removeAll()
-        syncStorage.reset()
         await syncStateStore.clearAll()
         let artworkCleared = await artwork.clearSyncedArtwork()
+        let snapshot = await artwork.storageSnapshot()
+        syncStorage.reset(minimumGeneration: snapshot.generation)
         artworkSyncEngine.refresh()
         return artworkCleared
     }
@@ -866,14 +934,17 @@ final class FestivalSession {
         isClearingSongs = true
         artworkSyncEngine.cancelForClear()
         songsSyncEngine.cancelForClear()
+        cancelSyncObjectLoads()
         cancelAllArtworkPrefetches()
         cancelThumbnailLoads()
         thumbnails.removeAllObjects()
         decodedThumbnailKeys.removeAll()
         decodedArtworkSources.removeAll()
-        syncStorage.reset()
         await syncStateStore.clearAll()
         let artworkCleared = await artwork.clearSyncedArtwork()
+        let snapshot = await artwork.storageSnapshot()
+        syncStorage.reset(minimumGeneration: snapshot.generation)
+        await songsStore.flushPersistence()
         let songsCleared = await songsStore.clear()
         isClearingSongs = false
         isClearingSyncedArtwork = false
@@ -910,24 +981,81 @@ final class FestivalSession {
         }
     }
 
+    /// Cancel all active SHA-addressed bulk mirror downloads.
+    func cancelSyncObjectLoads() {
+        syncObjectLoads.values.forEach { $0.task.cancel() }
+        syncObjectLoads.removeAll()
+    }
+
     /// Download, verify and persist one ready mirror object.
     func ensureSyncObject(_ item: SyncArtworkItem, allowsCellular: Bool) async throws {
+        let waiter = UUID()
+        let sha = item.sha256
+        let load: SyncObjectLoad
+        if let existing = syncObjectLoads[sha] {
+            load = existing
+        } else {
+            let task = Task { @MainActor [weak self] in
+                guard let self else { throw CancellationError() }
+                defer { self.finishSyncObjectLoad(sha256: sha) }
+                try await self.ensureSyncObjectDownload(
+                    item, allowsCellular: allowsCellular
+                )
+            }
+            load = SyncObjectLoad(task: task)
+            syncObjectLoads[sha] = load
+        }
+        let token = load.token
+        load.waiters.insert(waiter)
+        return try await withTaskCancellationHandler {
+            defer { releaseSyncObjectWaiter(waiter, sha256: sha, token: token) }
+            try await load.task.value
+            try Task.checkCancellation()
+        } onCancel: {
+            Task { @MainActor [weak self] in
+                self?.releaseSyncObjectWaiter(waiter, sha256: sha, token: token)
+            }
+        }
+    }
+
+    private func releaseSyncObjectWaiter(
+        _ waiter: UUID, sha256: String, token: UUID
+    ) {
+        guard let load = syncObjectLoads[sha256], load.token == token,
+              load.waiters.remove(waiter) != nil,
+              load.waiters.isEmpty else { return }
+        load.task.cancel()
+        syncObjectLoads[sha256] = nil
+    }
+
+    private func finishSyncObjectLoad(sha256: String) {
+        if syncObjectLoads[sha256]?.waiters.isEmpty == true {
+            syncObjectLoads[sha256] = nil
+        }
+    }
+
+    private func ensureSyncObjectDownload(
+        _ item: SyncArtworkItem, allowsCellular: Bool
+    ) async throws {
+        try Task.checkCancellation()
         guard !(await artwork.isCached(sha256: item.sha256)) else { return }
         let client = try client()
         do {
             let result = try await client.syncArtwork(
                 sha256: item.sha256, raw: item.raw, allowsCellular: allowsCellular
             )
+            try Task.checkCancellation()
             try await artwork.storeSyncObject(
                 result.data, item: item, contentType: result.contentType
             )
-            if let legacy = try? await client.artworkURL(item.raw) {
+            if let legacy = try? client.artworkURL(item.raw) {
                 await artwork.removeLegacyURL(legacy)
             }
         } catch FestivalAPIError.httpStatus(404) {
+            try Task.checkCancellation()
             await syncStateStore.removeMapping(raw: item.raw)
-            artworkSyncEngine.refresh()
-            guard let legacy = try await client.artworkURL(item.raw) else {
+            artworkSyncEngine.requestRerun()
+            guard let legacy = try client.artworkURL(item.raw) else {
                 throw FestivalAPIError.invalidArtwork
             }
             try await artwork.ensureCached(legacy, raw: item.raw)
@@ -948,7 +1076,38 @@ final class FestivalSession {
 
     /// Start the app-owned bulk sync only from process composition roots.
     func startArtworkSync() {
-        artworkSyncEngine.start()
+        guard artworkSyncStartTask == nil else { return }
+        artworkSyncStartTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.songsSyncEngine.waitForInitialAttempt(timeout: .seconds(3))
+            await Task.yield()
+            await self.waitForVisibleArtwork(timeout: .milliseconds(1_500))
+            guard !Task.isCancelled else { return }
+            self.artworkSyncLaunchAdmitted = true
+            self.artworkSyncEngine.start()
+        }
+    }
+
+    /// Signal that visible background art has either painted or been intentionally
+    /// omitted, allowing launch to admit lower-priority bulk downloads.
+    func markVisibleArtworkSettled() {
+        visibleArtworkSettled = true
+    }
+
+    /// Register that the launch has a mounted backdrop consumer.
+    func markVisibleArtworkDemanded() {
+        visibleArtworkDemanded = true
+    }
+
+    private func waitForVisibleArtwork(timeout: Duration) async {
+        guard visibleArtworkDemanded else { return }
+        let deadline = ContinuousClock.now.advanced(by: timeout)
+        while !visibleArtworkSettled,
+              !artworkPaths.isEmpty,
+              ContinuousClock.now < deadline,
+              !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(25))
+        }
     }
 
     /// Coalesce UserDefaults notifications and ignore writes to unrelated dotted keys.
@@ -977,7 +1136,7 @@ final class FestivalSession {
         let raws = sourceArtworkPaths
             + (currentShop?.shop.songs.compactMap(\.albumArt) ?? [])
         for raw in raws {
-            guard let url = try? await client.artworkURL(raw) else { continue }
+            guard let url = try? client.artworkURL(raw) else { continue }
             unique[url] = ArtworkSyncReference(url: url, raw: raw)
         }
         return Array(unique.values)
@@ -1122,20 +1281,20 @@ final class FestivalSession {
     ///
     /// - Parameter publicationId: Validated service generation, even for unpinned bytes.
     /// - Throws: Cancellation while staging is scheduled.
-    func observe(publicationId: Int) async throws {
+    func observe(publicationId: Int, catalog: CatalogPayload? = nil) async throws {
         if let previous = self.publicationId {
             guard publicationId > previous else { return }
             pendingPublicationId = max(publicationId, pendingPublicationId ?? publicationId)
             guard publicationStageTask == nil else { return }
             guard let target = pendingPublicationId else { return }
-            beginPublicationStaging(target: target)
+            beginPublicationStaging(target: target, catalog: catalog)
             return
         }
         if committedCatalog?.isStale == true {
             if let pending = pendingPublicationId, publicationId <= pending { return }
             pendingPublicationId = max(publicationId, pendingPublicationId ?? publicationId)
             guard publicationStageTask == nil, let target = pendingPublicationId else { return }
-            beginPublicationStaging(target: target)
+            beginPublicationStaging(target: target, catalog: catalog)
             return
         }
         self.publicationId = publicationId
@@ -1221,7 +1380,7 @@ final class FestivalSession {
                 target, catalog: catalog, shop: shop, player: player, band: band
             )
             let candidates = catalog.catalog.songs.compactMap(\.albumArt).filter { !$0.isEmpty }
-            await reconcileArtworkPaths(candidates)
+            reconcileArtworkPaths(candidates)
         } catch {
             if pendingPublicationId == target { pendingPublicationId = nil }
             // Keep the coherent current generation visible. A later read retries staging.
@@ -1416,9 +1575,9 @@ extension FestivalSession {
             }
             let resolvedURL: URL
             if useSyncSHA, let mappedSHA,
-               let mirrorURL = try? await client.syncArtworkURL(sha256: mappedSHA) {
+               let mirrorURL = try? client.syncArtworkURL(sha256: mappedSHA) {
                 resolvedURL = mirrorURL
-            } else if let directURL = try? await client.artworkURL(key.raw) {
+            } else if let directURL = try? client.artworkURL(key.raw) {
                 resolvedURL = directURL
             } else {
                 throw FestivalAPIError.invalidArtwork
@@ -1433,8 +1592,8 @@ extension FestivalSession {
             } catch let error as ArtworkHTTPError
                 where error.status == 404 && useSyncSHA {
                 await self.syncStateStore.removeMapping(raw: key.raw)
-                self.artworkSyncEngine.refresh()
-                guard let direct = try await client.artworkURL(key.raw) else {
+                self.artworkSyncEngine.requestRerun()
+                guard let direct = try client.artworkURL(key.raw) else {
                     throw FestivalAPIError.invalidArtwork
                 }
                 payload = try await self.artwork.load(
@@ -1467,6 +1626,12 @@ extension FestivalSession {
         _ waiter: UUID, key: ThumbnailKey, load: ThumbnailLoad
     ) {
         guard load.waiters.remove(waiter) != nil else { return }
+        if !key.allowNetwork, load.waiters.isEmpty {
+            load.task.cancel()
+            if thumbnailLoads[key] === load {
+                thumbnailLoads[key] = nil
+            }
+        }
     }
 
     private func finishThumbnailLoad(_ key: ThumbnailKey, token: UUID) {

@@ -211,6 +211,7 @@ final class UKBackgroundHost {
     /// Re-read every input and restart whichever task's key changed.
     func evaluate() {
         defer { didEvaluate?() }
+        session.markVisibleArtworkDemanded()
         let coordinator = session.backgroundCoordinator
         let maxPixels = ArtworkBackdropCanvas.maxPixels(for: size, displayScale: scale)
         let revision = session.publicationRevision

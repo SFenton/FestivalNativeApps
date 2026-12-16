@@ -590,8 +590,8 @@ struct SongsPipeline {
     // MARK: Artwork
 
     /// Rows primed before the very first reveal, and how long priming may block it.
-    static let artworkPrimeCount = 12
-    static let artworkPrimeTimeout = Duration.milliseconds(900)
+    static let artworkPrimeCount = 10
+    static let artworkPrimeTimeout = Duration.milliseconds(150)
 
     /// Decodes the first visible rows' artwork before the very first reveal, so those rows
     /// hit the in-memory cache instantly once shown (no spinner flash). Bounded by
@@ -614,24 +614,57 @@ struct SongsPipeline {
         let artworkPaths = ordered.prefix(artworkPrimeCount)
             .compactMap { $0.albumArt?.isEmpty == false ? $0.albumArt : nil }
         guard !artworkPaths.isEmpty else { return }
-        await withTaskGroup(of: Void.self) { group in
-            group.addTask {
-                await withTaskGroup(of: Void.self) { downloads in
-                    for raw in artworkPaths {
-                        downloads.addTask {
-                            _ = try? await session.preparedArtwork(
-                                raw: raw, maxPixels: 132, scope: .backdrop
-                            )
+        let state = PrimeWaitState()
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                state.arm(continuation: continuation)
+                state.workerTask = Task { @MainActor in
+                    await withTaskGroup(of: Void.self) { downloads in
+                        for raw in artworkPaths {
+                            downloads.addTask {
+                                _ = try? await session.preparedArtwork(
+                                    raw: raw, maxPixels: 132, allowNetwork: false,
+                                    scope: .backdrop
+                                )
+                            }
                         }
+                        await downloads.waitForAll()
                     }
-                    await downloads.waitForAll()
+                    state.finish()
+                }
+                state.timerTask = Task { @MainActor in
+                    try? await Task.sleep(for: artworkPrimeTimeout)
+                    state.finish()
                 }
             }
-            group.addTask {
-                try? await Task.sleep(for: artworkPrimeTimeout)
-            }
-            await group.next()
-            group.cancelAll()
+        } onCancel: {
+            Task { @MainActor in state.finish() }
         }
+    }
+}
+
+@MainActor
+private final class PrimeWaitState {
+    private var continuation: CheckedContinuation<Void, Never>?
+    private var finished = false
+    var workerTask: Task<Void, Never>?
+    var timerTask: Task<Void, Never>?
+
+    func arm(continuation: CheckedContinuation<Void, Never>) {
+        if finished {
+            continuation.resume()
+        } else {
+            self.continuation = continuation
+        }
+    }
+
+    func finish() {
+        guard !finished else { return }
+        finished = true
+        workerTask?.cancel()
+        timerTask?.cancel()
+        let pending = continuation
+        continuation = nil
+        pending?.resume()
     }
 }

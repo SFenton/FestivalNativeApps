@@ -91,8 +91,8 @@ public final class MacAppModel {
             debugSelectedBand: debugBand,
             liveConnection: PublicationLiveConnection.isEnabled() ? PublicationLiveConnection() : nil
         )
-        session.startArtworkSync()
         session.startSongsSync()
+        session.startArtworkSync()
         self.init(
             session: session, storage: initial == nil ? .standard : nil,
             initial: initial, initialRoute: initialRoute

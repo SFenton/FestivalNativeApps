@@ -87,6 +87,43 @@ private actor FixedArtworkTransport: HTTPTransport {
     }
 }
 
+private actor HeldArtworkTransport: HTTPTransport {
+    private let data: Data
+    private var continuation: CheckedContinuation<HTTPResult, Error>?
+    private var waiting: CheckedContinuation<Void, Never>?
+    private(set) var sends = 0
+
+    init(data: Data) {
+        self.data = data
+    }
+
+    func send(_ request: URLRequest) async throws -> HTTPResult {
+        sends += 1
+        return try await withCheckedThrowingContinuation { continuation in
+            self.continuation = continuation
+            waiting?.resume()
+            waiting = nil
+        }
+    }
+
+    func waitForRequest() async {
+        if continuation != nil { return }
+        await withCheckedContinuation { waiting = $0 }
+    }
+
+    func release() {
+        continuation?.resume(returning: HTTPResult(
+            status: 200, data: data, headers: [
+                "Content-Type": "image/png",
+                "Content-Length": "\(data.count)",
+            ]
+        ))
+        continuation = nil
+    }
+
+    func requestCount() -> Int { sends }
+}
+
 /// Clearing generation seven rejects an old in-flight response, not just NSCache.
 @Test func publicationAdvanceRejectsLateArtworkAndCachesReplacement() async throws {
     let transport = DelayedArtworkTransport()
@@ -169,6 +206,51 @@ private actor FixedArtworkTransport: HTTPTransport {
     #expect(loaded.source == .disk)
     #expect(!loaded.fromMemory)
     #expect(await transport.requestCount() == 1)
+}
+
+@Test func interactiveArtworkJoinsBulkDownloadAndUpgradesMemoryCaching() async throws {
+    let data = try artworkFixture()
+    let root = FileManager.default.temporaryDirectory
+        .appendingPathComponent("fst-cache-dedupe-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let disk = ArtworkDiskStore(rootDirectory: root)
+    let transport = HeldArtworkTransport(data: data)
+    let cache = ArtworkCache(transport: transport, diskStore: disk)
+    let url = URL(string: "https://cdn2.unrealengine.com/dedupe.png")!
+    let bulk = Task { try await cache.ensureCached(url, raw: "dedupe.png") }
+    await transport.waitForRequest()
+    let visible = Task { try await cache.load(url, raw: "dedupe.png") }
+    await transport.release()
+    try await bulk.value
+    let payload = try await visible.value
+
+    #expect(await transport.requestCount() == 1)
+    #expect(payload.data == data)
+    #expect((try await cache.load(url, allowNetwork: false)).source == .memory)
+}
+
+@Test func cancellingBulkOnlyWaiterCancelsBeforePersistence() async throws {
+    let data = try artworkFixture()
+    let root = FileManager.default.temporaryDirectory
+        .appendingPathComponent("fst-cache-bulk-cancel-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let disk = ArtworkDiskStore(rootDirectory: root)
+    let transport = HeldArtworkTransport(data: data)
+    let cache = ArtworkCache(transport: transport, diskStore: disk)
+    let url = URL(string: "https://cdn2.unrealengine.com/cancelled.png")!
+    let bulk = Task { try await cache.ensureCached(url, raw: "cancelled.png") }
+    await transport.waitForRequest()
+    bulk.cancel()
+    try? await Task.sleep(for: .milliseconds(10))
+    await transport.release()
+
+    do {
+        try await bulk.value
+        Issue.record("Cancelled bulk waiter unexpectedly completed")
+    } catch {
+        #expect(error is CancellationError)
+    }
+    #expect(!(await cache.isCached(url)))
 }
 
 /// Network-free lookup and persistence OFF never leak HTTP or durable bytes.

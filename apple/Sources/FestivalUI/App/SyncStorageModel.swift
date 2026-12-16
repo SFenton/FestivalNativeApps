@@ -11,11 +11,15 @@ final class SyncStorageModel {
     @ObservationIgnored
     private var updateTask: Task<Void, Never>?
     @ObservationIgnored
-    private var lastUpdate = Date.distantPast
+    private var trailingTask: Task<Void, Never>?
     @ObservationIgnored
-    private var pending: Int64 = 0
+    private var pendingSnapshot: ArtworkStorageSnapshot?
     @ObservationIgnored
     private var epoch = 0
+    @ObservationIgnored
+    private var minimumGeneration = 0
+    @ObservationIgnored
+    private var lastPublishedAt: ContinuousClock.Instant?
 
     var formatted: String {
         let formatter = ByteCountFormatter()
@@ -25,57 +29,107 @@ final class SyncStorageModel {
         return formatter.string(fromByteCount: bytes)
     }
 
-    /// Observe incremental usage while throttling active-sync UI publication.
-    func observe(_ stream: AsyncStream<Int64>?, artwork: ArtworkCache) {
+    var coverCountText: String? {
+        guard count > 0 else { return nil }
+        return count == 1 ? "1 cover" : "\(count.formatted()) covers"
+    }
+
+    /// Observe atomic usage snapshots with leading/trailing 250 ms coalescing.
+    func observe(_ stream: AsyncStream<ArtworkStorageSnapshot>?, artwork: ArtworkCache) {
         updateTask?.cancel()
-        epoch += 1
-        let observedEpoch = epoch
+        trailingTask?.cancel()
+        trailingTask = nil
+        epoch &+= 1
+        startObservation(stream, artwork: artwork, observerEpoch: epoch)
+    }
+
+    /// Immediately publish the exact latest durable snapshot.
+    func refresh(artwork: ArtworkCache) async {
+        trailingTask?.cancel()
+        trailingTask = nil
+        pendingSnapshot = nil
+        let snapshot = await artwork.storageSnapshot()
+        publishNow(snapshot)
+    }
+
+    /// Publish a completed snapshot without waiting for the display throttle.
+    func publishNow(_ snapshot: ArtworkStorageSnapshot) {
+        trailingTask?.cancel()
+        trailingTask = nil
+        pendingSnapshot = nil
+        guard snapshot.generation >= minimumGeneration else { return }
+        publish(snapshot)
+    }
+
+    /// Synchronously reset the displayed state and reject earlier disk generations.
+    func reset(minimumGeneration: Int? = nil) {
+        trailingTask?.cancel()
+        trailingTask = nil
+        pendingSnapshot = nil
+        epoch &+= 1
+        bytes = 0
+        count = 0
+        lastPublishedAt = nil
+        if let minimumGeneration {
+            self.minimumGeneration = max(self.minimumGeneration, minimumGeneration)
+        }
+    }
+
+    private func startObservation(
+        _ stream: AsyncStream<ArtworkStorageSnapshot>?,
+        artwork: ArtworkCache,
+        observerEpoch: Int
+    ) {
         updateTask = Task { [weak self, artwork] in
             guard let self else { return }
-            let initial = await artwork.storageUsage()
+            let initial = await artwork.storageSnapshot()
             guard !Task.isCancelled else { return }
-            if observedEpoch == epoch {
-                publish(bytes: initial.bytes, count: initial.count)
+            if observerEpoch == epoch {
+                enqueue(initial, observerEpoch: observerEpoch)
             }
             guard let stream else { return }
-            for await value in stream {
+            for await snapshot in stream {
                 guard !Task.isCancelled else { return }
-                let updateEpoch = epoch
-                let usage = await artwork.storageUsage()
-                pending = value
-                let elapsed = Date().timeIntervalSince(lastUpdate)
-                if elapsed >= 0.25 {
-                    if updateEpoch == epoch {
-                        publish(bytes: value, count: usage.count)
-                    }
-                } else {
-                    try? await Task.sleep(for: .milliseconds(
-                        Int((0.25 - elapsed) * 1_000)
-                    ))
-                    guard !Task.isCancelled else { return }
-                    if updateEpoch == epoch {
-                        publish(
-                            bytes: pending,
-                            count: (await artwork.storageUsage()).count
-                        )
-                    }
+                let currentEpoch = epoch
+                if currentEpoch != observerEpoch {
+                    guard snapshot.generation >= minimumGeneration else { continue }
                 }
+                enqueue(snapshot, observerEpoch: currentEpoch)
             }
         }
     }
 
-    /// Synchronously expose a completed purge.
-    func reset() {
-        epoch += 1
-        bytes = 0
-        count = 0
-        pending = 0
-        lastUpdate = .now
+    private func enqueue(
+        _ snapshot: ArtworkStorageSnapshot, observerEpoch: Int
+    ) {
+        guard snapshot.generation >= minimumGeneration else { return }
+        pendingSnapshot = snapshot
+        guard let lastPublishedAt else {
+            publishNow(snapshot)
+            return
+        }
+        let elapsed = ContinuousClock.now - lastPublishedAt
+        if elapsed >= .milliseconds(250) {
+            publishNow(snapshot)
+            return
+        }
+        guard trailingTask == nil else { return }
+        trailingTask = Task { [weak self] in
+            let remaining = .milliseconds(250) - elapsed
+            try? await Task.sleep(for: max(.zero, remaining))
+            guard !Task.isCancelled, let self,
+                  self.epoch == observerEpoch,
+                  let pending = self.pendingSnapshot else { return }
+            self.trailingTask = nil
+            self.pendingSnapshot = nil
+            self.publish(pending)
+        }
     }
 
-    private func publish(bytes: Int64, count: Int) {
-        self.bytes = bytes
-        self.count = count
-        lastUpdate = .now
+    private func publish(_ snapshot: ArtworkStorageSnapshot) {
+        guard snapshot.generation >= minimumGeneration else { return }
+        bytes = snapshot.bytes
+        count = snapshot.count
+        lastPublishedAt = .now
     }
 }

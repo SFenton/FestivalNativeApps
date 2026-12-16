@@ -483,19 +483,30 @@ public struct URLSessionHTTPTransport: HTTPTransport {
 
     /// Create a transport with neither a disk nor an in-memory HTTP cache.
     public init() {
-        self.init(protocolClasses: [])
+        self.init(protocolClasses: [], maximumConnectionsPerHost: 6)
+    }
+
+    /// Create one production pool with an explicit per-origin connection bound.
+    public init(maximumConnectionsPerHost: Int) {
+        self.init(
+            protocolClasses: [],
+            maximumConnectionsPerHost: maximumConnectionsPerHost
+        )
     }
 
     /// Allow test-only URL protocols without changing production cache policy.
     ///
     /// - Parameter protocolClasses: Custom URLProtocol implementations for fixture tests.
-    init(protocolClasses: [AnyClass]) {
+    init(protocolClasses: [AnyClass], maximumConnectionsPerHost: Int = 6) {
         let configuration = URLSessionConfiguration.ephemeral
         if !protocolClasses.isEmpty {
             configuration.protocolClasses = protocolClasses
         }
         configuration.urlCache = nil
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        configuration.httpMaximumConnectionsPerHost = max(
+            1, maximumConnectionsPerHost
+        )
         session = URLSession(configuration: configuration)
     }
 
@@ -550,12 +561,13 @@ public struct PublicPayload: Sendable {
 
 /// Publication-aware, read-only API client for distributable native apps.
 public actor FestivalAPI {
-    let baseURL: URL
+    nonisolated let baseURL: URL
     /// Validated origin used to partition durable sync state.
     public nonisolated var serviceOrigin: URL { baseURL }
     /// Optional dotted client version attached to callable API requests.
     public nonisolated let appVersion: String?
     let transport: any HTTPTransport
+    let bulkTransport: any HTTPTransport
     private let cache: SessionResponseCache
     private let fixtureScenario: FixtureScenario?
     private let fastRetryDelay: Duration
@@ -574,7 +586,8 @@ public actor FestivalAPI {
     public init(
         baseURL: URL = URL(string: "https://festivalscoretracker.com")!,
         fixtureScenario: FixtureScenario? = nil,
-        transport: any HTTPTransport = URLSessionHTTPTransport(),
+        transport: (any HTTPTransport)? = nil,
+        bulkTransport: (any HTTPTransport)? = nil,
         cache: SessionResponseCache = SessionResponseCache(),
         fastRetryDelay: Duration = .milliseconds(800),
         appVersion: String? = FestivalAPI.defaultAppVersion
@@ -590,6 +603,9 @@ public actor FestivalAPI {
         self.appVersion = appVersion.flatMap { Self.isValidAppVersion($0) ? $0 : nil }
         self.fixtureScenario = fixtureScenario
         self.transport = transport
+            ?? URLSessionHTTPTransport(maximumConnectionsPerHost: 6)
+        self.bulkTransport = bulkTransport ?? transport
+            ?? URLSessionHTTPTransport(maximumConnectionsPerHost: 4)
         self.cache = cache
         self.fastRetryDelay = fastRetryDelay
     }

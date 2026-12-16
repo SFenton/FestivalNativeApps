@@ -39,6 +39,11 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
             if case .loading = self { return true }
             return false
         }
+
+        var isLoaded: Bool {
+            if case .loaded = self { return true }
+            return false
+        }
     }
 
     /// What the content region shows.
@@ -260,7 +265,9 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
         isVisible = true
         observeVisibleList()
         publicationMayHaveChanged()
-        UKRefreshCommands.shared.register(self) { [weak self] in await self?.reloadCatalogue() }
+        UKRefreshCommands.shared.register(self) { [weak self] in
+            await self?.reloadCatalogue(userInitiated: true)
+        }
         quickLinks?.didAppear()
         artworkPolicyMayHaveChanged()
         restartTasks()
@@ -359,7 +366,7 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
         let refresh = UIRefreshControl()
         refresh.addAction(UIAction { [weak self, weak refresh] _ in
             Task { @MainActor in
-                await self?.reloadCatalogue()
+                await self?.reloadCatalogue(userInitiated: true)
                 refresh?.endRefreshing()
             }
         }, for: .valueChanged)
@@ -559,6 +566,15 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
     private func publicationMayHaveChanged() {
         let revision = session.publicationRevision
         guard isVisible, revision != shownRevision, !refreshing else { return }
+        if case let .loaded(displayed) = state,
+           let committed = session.committedCatalogPayload,
+           !committed.isStale,
+           displayed.observedPublicationId == committed.observedPublicationId {
+            state = .loaded(committed)
+            shownRevision = revision
+            recompute()
+            return
+        }
         refreshing = true
         headerTransitionRevision = headerSubtitleController.begin(.updating, publication: true)
         headerTransitionPending = true
@@ -595,11 +611,9 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
     }
 
     /// Refreshes the public catalogue, preserving the last-viewed process cache.
-    func reloadCatalogue(publicationRefresh: Bool = false) async {
-        if !publicationRefresh,
-           ProcessInfo.processInfo.environment["FST_FIXTURE_SCENARIO"] == nil {
-            session.songsSyncEngine.sync(.pull)
-        }
+    func reloadCatalogue(
+        publicationRefresh: Bool = false, userInitiated: Bool = false
+    ) async {
         if !publicationRefresh, !state.isLoading {
             headerTransitionRevision = headerSubtitleController.begin(.refreshing)
             headerTransitionPending = true
@@ -614,7 +628,18 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
         }
 
         do {
-            let updated = try await session.catalog()
+            let updated: CatalogPayload
+            if prior == nil, !publicationRefresh, !userInitiated {
+                updated = try await session.currentCatalog()
+            } else {
+                if userInitiated,
+                   ProcessInfo.processInfo.environment["FST_FIXTURE_SCENARIO"] == nil {
+                    session.songsSyncEngine.sync(.pull)
+                }
+                updated = try await session.catalog(
+                    preferCommitted: false, forceLive: userInitiated
+                )
+            }
             try Task.checkCancellation()
             if prior == nil || publicationRefresh {
                 await SongsPipeline.primeFirstArtwork(for: updated, session: session, instrument: instrument, settings: settings)
@@ -654,7 +679,8 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
                 if !busy { break }
                 try? await Task.sleep(for: .milliseconds(50))
             }
-            guard !Task.isCancelled, case .loaded = self.state,
+            guard !Task.isCancelled,
+                  self.state.isLoading || self.state.isLoaded,
                   let payload = self.session.committedCatalogPayload,
                   !payload.isStale,
                   payload.observedPublicationId == self.session.publicationId else {

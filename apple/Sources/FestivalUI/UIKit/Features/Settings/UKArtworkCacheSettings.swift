@@ -90,7 +90,9 @@ final class UKArtworkCacheSettingsRows {
         toggle.sync()
         cellularToggle.sync()
         imageArtCellularToggle.sync()
-        storageRow.setValue(session.syncStorage.formatted)
+        storageRow.setValue(
+            session.syncStorage.formatted, detail: session.syncStorage.coverCountText
+        )
         storageRow.setEnabled(
             session.syncStorage.bytes > 0 && !session.isClearingSyncedArtwork
         )
@@ -113,9 +115,22 @@ final class UKArtworkCacheSettingsRows {
         progressView.apply(presentation)
         switch progress.phase {
         case .syncing where !showsProgress:
+            let delay = ArtworkSyncPresentation.revealDelay(
+                for: progress,
+                syncStartedAt: session.artworkSyncEngine.syncStartedAt,
+                cachedStorageCount: session.syncStorage.count,
+                isDebugOverride: isDebugArtworkProgress
+            ) ?? .zero
+            if delay == .zero {
+                showTask?.cancel()
+                showTask = nil
+                showsProgress = true
+                accordion.follow(true)
+                return
+            }
             guard showTask == nil else { return }
-            showTask = Task { [weak self] in
-                try? await Task.sleep(for: .seconds(1))
+            showTask = Task { [weak self, delay] in
+                try? await Task.sleep(for: delay)
                 guard !Task.isCancelled, let self else { return }
                 guard UKSettings.bool("fst.settings.syncEnabled", default: true),
                       ArtworkSyncPresentation.content(
@@ -293,6 +308,15 @@ final class UKArtworkCacheSettingsRows {
             argument: "Sync complete."
         )
     }
+
+    private var isDebugArtworkProgress: Bool {
+        #if DEBUG
+        ProcessInfo.processInfo.environment["FST_DEBUG_SYNC_PROGRESS"] != nil
+            || ProcessInfo.processInfo.environment["FST_DEBUG_ARTWORK_SYNC_PROGRESS"] != nil
+        #else
+        false
+        #endif
+    }
 }
 
 /// A canonical value row with one sibling, explicitly destructive clear action.
@@ -344,8 +368,9 @@ final class UKSettingsStorageRow: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-    func setValue(_ value: String) {
+    func setValue(_ value: String, detail: String? = nil) {
         valueRow.setValue(value)
+        valueRow.setDetail(detail)
     }
 
     func setEnabled(_ enabled: Bool) {
@@ -358,14 +383,19 @@ final class UKSettingsStorageRow: UIView {
 /// One combined accessible progress row using the canonical service bar.
 @MainActor
 final class UKArtworkCacheProgressView: UIView {
-    private let headerHost = UIView()
+    private let header = UKSettingsValueRow(
+        "", spokenValue: "", identifier: "fst.settings.sync.progress.header",
+        value: UKLabel(style: .subheadline, lines: 0)
+    )
     private let bar = UKServiceProgressBar()
     private let footnote = UKLabel(style: .subheadline, lines: 0)
 
     init() {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
-        let stack = UIStackView(arrangedSubviews: [headerHost, bar, footnote])
+        header.isAccessibilityElement = false
+        header.accessibilityElementsHidden = true
+        let stack = UIStackView(arrangedSubviews: [header, bar, footnote])
         stack.axis = .vertical
         stack.spacing = 4
         stack.translatesAutoresizingMaskIntoConstraints = false
@@ -380,8 +410,6 @@ final class UKArtworkCacheProgressView: UIView {
         accessibilityTraits = [.staticText, .updatesFrequently]
         accessibilityIdentifier = "fst.settings.sync.progress"
         footnote.isAccessibilityElement = false
-        headerHost.isAccessibilityElement = false
-        headerHost.translatesAutoresizingMaskIntoConstraints = false
     }
 
     @available(*, unavailable)
@@ -391,27 +419,8 @@ final class UKArtworkCacheProgressView: UIView {
     ///
     /// - Parameter presentation: Current display and spoken values.
     func apply(_ presentation: ArtworkSyncPresentation) {
-        headerHost.subviews.forEach { $0.removeFromSuperview() }
-        let count = UKLabel(
-            presentation.count, style: .subheadline, color: BrandUIColors.textPrimary,
-            lines: 0
-        )
-        let header = UKSettingsValueRow(
-            presentation.title,
-            spokenValue: presentation.count,
-            identifier: "fst.settings.sync.progress.header",
-            value: count
-        )
-        header.translatesAutoresizingMaskIntoConstraints = false
-        header.isAccessibilityElement = false
-        header.accessibilityElementsHidden = true
-        headerHost.addSubview(header)
-        NSLayoutConstraint.activate([
-            header.leadingAnchor.constraint(equalTo: headerHost.leadingAnchor),
-            header.trailingAnchor.constraint(equalTo: headerHost.trailingAnchor),
-            header.topAnchor.constraint(equalTo: headerHost.topAnchor),
-            header.bottomAnchor.constraint(equalTo: headerHost.bottomAnchor),
-        ])
+        header.setTitle(presentation.title)
+        header.setValue(presentation.count, spoken: presentation.count)
         bar.setPercent(presentation.percent)
         footnote.text = presentation.footnote
         footnote.isHidden = presentation.footnote == nil
