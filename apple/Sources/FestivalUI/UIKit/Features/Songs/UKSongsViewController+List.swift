@@ -6,29 +6,17 @@ import UIKit
 // MARK: - Layout and data source
 
 extension UKSongsViewController: UKContentColumnProviding {
-    private var usesDuoInnerDisplay: Bool {
-        ukLayout.pose == .unfolded || ukLayout.pose == .partiallyFolded
-    }
-
-    /// Two ordinary cards in an unfolded iPhone Duo landscape row, even with a selected
-    /// profile. Other surfaces retain the shared profile-panel grid policy.
-    var usesDuoLandscapeGrid: Bool {
-        usesDuoInnerDisplay && ukLayout.orientation == .landscape
-    }
-
-    /// Cards per list row: two side by side in a landscape regular window, else one.
+    /// Cards per list row: UIKit regular windows use the same ordinary two-card grid.
     var songColumns: Int {
-        if usesDuoLandscapeGrid { return SongGridPolicy.columns(layout: ukLayout) }
-        return SongProfilePanelPolicy.gridColumns(
-            layout: ukLayout, hasSelectedProfile: session.selectedPlayer != nil || session.selectedBand != nil
-        )
+        traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+            ? 1
+            : WideColumns.count(layout: ukLayout)
     }
 
-    /// Split profile panels need a regular window and are not used on the Duo inner display.
+    /// UIKit Songs keeps ordinary catalogue cards on every device; profile data remains
+    /// in the cards' shared score fields and never becomes a per-row split panel.
     var allowsProfilePanel: Bool {
-        guard !usesDuoInnerDisplay else { return false }
-        let layout = ukLayout
-        return layout.widthClass == .regular && layout.heightClass == .regular
+        false
     }
 
     /// Whether the current presentation, or projected sort during loading, needs
@@ -76,7 +64,7 @@ extension UKSongsViewController: UKContentColumnProviding {
 
     /// The active book-pose band, expressed across the list row margins and scrubber reserve.
     var songGridFoldBand: HingeBand? {
-        guard songColumns == 2, usesDuoLandscapeGrid else { return nil }
+        guard songColumns == 2, ukLayout.splitHinge != nil else { return nil }
         return UKHinge.band(
             in: collectionView, layout: ukLayout, gutter: SongGridPolicy.spacing,
             contentFrame: songRowFrame
@@ -547,7 +535,7 @@ extension UKSongsViewController: UKContentColumnProviding {
         }
         let animates = hadLayout && animated && !UKAccessibility.reduceMotion
             && !UIAccessibility.isReduceMotionEnabled
-        if let previous, usesDuoLandscapeGrid, fit.columns == 2, previous.columns == fit.columns,
+        if let previous, fit.columns == 2, previous.columns == fit.columns,
            previous.index == fit.index, previous.grouped == fit.grouped, previous.band != fit.band {
             #if DEBUG
             let trace = songsReflowTrace

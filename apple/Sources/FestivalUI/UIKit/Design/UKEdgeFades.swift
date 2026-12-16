@@ -13,6 +13,7 @@ final class UKScrollEdge {
     private var settingsObserver: UKAccessibilityObserver?
     private let passiveDragRate: AnyObject?
     private let isTopEdge: Bool
+    private var isHidden = false
 
     /// Binds a navigation edge to the scroll view.
     init?(scrollView: UIScrollView) {
@@ -83,13 +84,25 @@ final class UKScrollEdge {
     var debugPassiveDragRateOwner: ObjectIdentifier? {
         passiveDragRate.map(ObjectIdentifier.init)
     }
+
+    var debugIsHidden: Bool { isHidden }
     #endif
+
+    /// Shows or hides the native edge without changing its soft or hard accessibility style.
+    ///
+    /// - Parameter hidden: Whether the effect should be absent.
+    func setHidden(_ hidden: Bool) {
+        guard hidden != isHidden else { return }
+        isHidden = hidden
+        update()
+    }
 
     private func update() {
         guard #available(iOS 26.0, *), let scrollView else { return }
         let effect = isTopEdge ? scrollView.topEdgeEffect : scrollView.bottomEdgeEffect
         let style: UIScrollEdgeEffect.Style = UKAccessibility.hardEdge(scrollView.traitCollection) ? .hard : .soft
         if effect.style != style { effect.style = style }
+        if effect.isHidden != isHidden { effect.isHidden = isHidden }
     }
 }
 

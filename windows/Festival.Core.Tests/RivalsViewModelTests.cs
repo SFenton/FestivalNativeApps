@@ -347,8 +347,8 @@ public class RivalsViewModelTests
         var row = RivalRowItem.From(new RivalSummary("a1", null, 1, 1234, 7, 3, 0), RivalDirection.Below, null);
         Assert.Equal(RivalRowItem.UnknownName, row.Name);
         Assert.True(row.IsWinning);
-        Assert.Equal("3 songs ahead", row.AheadText);
-        Assert.Equal("7 songs behind", row.BehindText);
+        Assert.Equal("3 songs Ahead", row.AheadText);
+        Assert.Equal("7 songs Behind", row.BehindText);
         Assert.Equal("", row.RankText);
         Assert.Contains("behind you", row.AccessibleName);
         Assert.Equal("fst.rivals.row.a1", row.AutomationId);
@@ -496,6 +496,9 @@ public class RivalsViewModelTests
         Assert.Equal("Lead Rivals", lead.Title);
         Assert.True(lead.HasIcon);
         Assert.Equal(6, lead.Rows.Count);
+        Assert.Equal(["ahead", "behind"], lead.Sections.Select(section => section.Id));
+        Assert.Equal(["ahead", "behind"], lead.QuickLinkSections.Select(section => section.Id));
+        Assert.Equal(["\uE74A", "\uE74B"], lead.QuickLinkSections.Select(section => section.Glyph));
         Assert.Equal("", lead.Subtitle);
         Assert.False(lead.HasSubtitle);
 
@@ -520,6 +523,30 @@ public class RivalsViewModelTests
         Assert.True(unknown.ShowEmpty);
         Assert.StartsWith("This rivals list", unknown.EmptyTitle);
         Assert.Equal("Combined Rivals", unknown.Title);
+    }
+
+    [Fact]
+    public void AllRivals_GroupsByDirectionAndOmitsEmptyBuckets()
+    {
+        var ahead = RivalRowItem.From(
+            new RivalSummary("ahead", "Ahead", 1, 1, 1, 0, 0),
+            RivalDirection.Above,
+            null
+        );
+        var behind = RivalRowItem.From(
+            new RivalSummary("behind", "Behind", 1, 1, 0, 1, 0),
+            RivalDirection.Below,
+            null
+        );
+
+        Assert.Equal(["ahead", "behind"], AllRivalsSection.Group([behind, ahead]).Select(section => section.Id));
+        var behindOnly = AllRivalsSection.Group([behind]);
+        Assert.Equal(["behind"], behindOnly.Select(section => section.Id));
+        Assert.Empty(AllRivalsSection.QuickLinks(behindOnly));
+        Assert.Equal(["ahead", "behind"], AllRivalsSection.QuickLinks(
+            AllRivalsSection.Group([behind, ahead])
+        ).Select(section => section.Id));
+        Assert.Empty(AllRivalsSection.Group([]));
     }
 
     [Fact]

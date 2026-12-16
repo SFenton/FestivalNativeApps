@@ -64,7 +64,22 @@ Windows consumers: `Pages/LeaderboardsSongPage` (instrument + icon), `Pages/Band
   - Score History: "Lead" over "Score History";
   - the R2 total is the title's second line ("N entries").
 
-  Once the title scrolls away the bar shows the pinned copy (`InstrumentPageTitleToolbarItem`; icon + `.headline` name), not `SongBarTitle`. The iPhone Duo vertical bar skips that principal item, as Full Rankings does. `navigationTitle` is the board name, so the Duo rail, the back menu of pages pushed in that pane and the Mac window read "Lead" rather than the song.
+  **UIKit (owner decision, 2026-12-15; supersedes the in-scroll placement above for
+  UIKit only):** `UKSongBoardViewController` writes the same board title to the
+  navigation bar with `ukSetPageTitle` and does not add `"header"` to the board
+  collection. `captionInstrument`, `boardSubtitle` and `boardTitleIdentifier`
+  produce one heading for Solo ("Lead", optional "N entries"), Band ("Duos",
+  optional "N entries") and History ("Lead", "Score History"). A trailing horizontal
+  pane installs the identified compact title even with no icon or total, so the
+  existing `AccessibilityFocusAnchor.topHeading` request moves to it after opening.
+  Standalone pushed boards still own the full song header and scroll-away
+  `UKSongBarTitleView`; `managesCustomTitleView` prevents shell refreshes from
+  replacing that title. The macOS SwiftUI split keeps `InstrumentPageTitle` in its
+  content. HIG `references/hig/toolbars.md` (should): "Give each window a useful
+  title"; `references/hig/typography.md` and `references/hig/accessibility.md`
+  (must): keep the title legible at every supported Dynamic Type size.
+
+  SwiftUI may show the compact copy once the in-content title scrolls away; UIKit's split title is already in the bar from the first frame and never gets a second content title. `navigationTitle` is the board name, so the Duo rail, the back menu of pages pushed in that pane and the Mac window read "Lead" rather than the song.
 
   Everything else keeps R1–R5: R4 backdrop, R5 reload and scroll rules, measured from the new title's height.
   - **Scope:** only the trailing pane's root, signalled by `SplitPaneContext.besideList` and `EnvironmentValues.splitDetailBesideList`. iOS `OnDemandSplit.trailingStack` sets it on the detail root and clears it with `pushedPage` for pushes; the Mac `MacListDetailStack.trailingPane` sets it only while `cut.detail.count == 1`. Pushed (full-width) boards on every device, and a board pushed deeper inside the trailing pane, keep the full song header.

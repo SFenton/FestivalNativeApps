@@ -50,10 +50,10 @@ public sealed record RivalRowItem(
     /// <summary>Whether the player leads this rival overall (green tint).</summary>
     public bool IsWinning => Direction == RivalDirection.Below;
 
-    /// <summary><c>{n} songs ahead</c>.</summary>
+    /// <summary><c>{n} songs Ahead</c>.</summary>
     public string AheadText => RivalRowText.Ahead(SongsAhead);
 
-    /// <summary><c>{n} songs behind</c>.</summary>
+    /// <summary><c>{n} songs Behind</c>.</summary>
     public string BehindText => RivalRowText.Behind(SongsBehind);
 
     /// <summary><c>#rank</c> for leaderboard rivals, else empty.</summary>
@@ -64,7 +64,8 @@ public sealed record RivalRowItem(
 
     /// <summary>Screen-reader name.</summary>
     public string AccessibleName =>
-        $"{Name}{(HasRank ? ", rank " + RankText[1..] : "")}, {(IsWinning ? "behind you" : "ahead of you")}, {AheadText}, {BehindText}";
+        $"{Name}{(HasRank ? ", rank " + RankText[1..] : "")}, {(IsWinning ? "behind you" : "ahead of you")}, " +
+        $"{RivalRowText.AheadSpoken(SongsAhead)}, {RivalRowText.BehindSpoken(SongsBehind)}";
 
     /// <summary>
     /// Whether the row has a rival to open. Production serves anonymous rows with an empty account ID (issues #200,

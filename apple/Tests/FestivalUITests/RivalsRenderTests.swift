@@ -151,7 +151,7 @@ private let routableRivalId = "f1c749eb07c32578cfa3e59ec38c03a8"
     )
     assertRendersContent(
         host, image: image,
-        containing: ["Common Rivals", "Combo Rivals", "Fixture Rival Golf", "ahead", "behind"],
+        containing: ["Common Rivals", "Combo Rivals", "Fixture Rival Golf", "songs ahead", "songs behind"],
         notContaining: ["shared"]
     )
     // #41: every loaded section ends with the shared purple "View All Rivals" button.
@@ -193,7 +193,7 @@ private let routableRivalId = "f1c749eb07c32578cfa3e59ec38c03a8"
     _ = try nativeHostedPNG(image, filename: "rivals-leaderboard-tab.png", environment: "FST_RIVALS_RENDER_OUT")
     assertRendersContent(
         host, image: image,
-        containing: ["Fixture Rival Bravo", "View All Rivals", "ahead", "behind"],
+        containing: ["Fixture Rival Bravo", "View All Rivals", "songs ahead", "songs behind"],
         notContaining: ["shared"]
     )
     #expect(nativeHostedAccessibility(host).identifiers.contains(
@@ -352,7 +352,7 @@ private func rivalsSegmentedControls(in view: NSView) -> [NSSegmentedControl] {
     _ = try nativeHostedPNG(image, filename: "all-rivals-loaded.png", environment: "FST_RIVALS_RENDER_OUT")
     assertRendersContent(
         host, image: image,
-        containing: ["Lead Rivals", "Fixture Rival Golf", "ahead", "behind"],
+        containing: ["Lead Rivals", "Fixture Rival Golf", "Ahead", "Behind"],
         notContaining: ["shared"]
     )
 }
@@ -458,9 +458,11 @@ func allRivalsTitleIsOneHeadingAboveTheRows(scope: RivalScope, title: String, ri
             "the icon adds nothing to the spoken title")
     let tree = nativeHostedAccessibility(host)
     #expect(!tree.identifiers.contains("fst.all-rivals.pinned-title"), "no bar copy while the title is in view")
-    // The title is spoken once: no section header repeats it above the card.
+    // The title is spoken once, followed by the non-empty direction headings.
     let headings = rivalsAccessibilityNodes(in: host).filter { $0.role == "AXHeading" }
-    #expect(headings.map(\.label) == [title], "headings: \(headings)")
+    let directions = scope == .leaderboard(instrument: "Solo_Guitar", rankBy: .totalscore)
+        ? ["Behind"] : ["Ahead", "Behind"]
+    #expect(headings.map(\.label) == [title] + directions, "headings: \(headings)")
 
     let titleFrame = try #require(nativeHostedAccessibilityFrame(of: heading, in: host))
     let firstRow = try #require(nativeHostedAccessibilityElement(in: host) {

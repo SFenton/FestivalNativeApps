@@ -81,6 +81,7 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
     private var leading: NSLayoutConstraint?
     private var trailing: NSLayoutConstraint?
     private var height: NSLayoutConstraint?
+    private var preferredHeight: NSLayoutConstraint?
     private var bottom: NSLayoutConstraint?
     private var contentTrailing: NSLayoutConstraint?
     private var clearWidth: NSLayoutConstraint?
@@ -264,13 +265,20 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
             equalTo: safeArea.trailingAnchor,
             constant: -contentColumn.trailing
         )
-        let height = heightAnchor.constraint(greaterThanOrEqualToConstant: 48)
+        let height = heightAnchor.constraint(
+            greaterThanOrEqualToConstant: BottomSearchFieldPlacement.railSearchButtonSize
+        )
+        let preferredHeight = heightAnchor.constraint(
+            equalToConstant: BottomSearchFieldPlacement.railSearchButtonSize
+        )
+        preferredHeight.priority = UILayoutPriority(251)
         self.leading = leading
         self.trailing = trailing
         self.height = height
+        self.preferredHeight = preferredHeight
         let bottom = bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor, constant: -BottomSearchFieldPlacement.rowPadding)
         self.bottom = bottom
-        NSLayoutConstraint.activate([leading, trailing, height, bottom])
+        NSLayoutConstraint.activate([leading, trailing, height, preferredHeight, bottom])
         refreshPlacement()
     }
 
@@ -316,12 +324,13 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
     }
 
     private func refreshPlacement(keyboardActive: Bool) {
-        guard let host, let layout = layoutProvider?() else { return }
+        guard !isHidden, let host, let layout = layoutProvider?() else { return }
         let view = host.view!
         guard let window = view.window else { return }
         let chrome = Self.placementChrome(layout.sectionChrome, tabBar: host.tabBarController?.tabBar)
         let minimumHeight = BottomSearchFieldPlacement.fieldHeight(for: chrome)
         if height?.constant != minimumHeight { height?.constant = minimumHeight }
+        if preferredHeight?.constant != minimumHeight { preferredHeight?.constant = minimumHeight }
         reportControlHeight(max(minimumHeight, bounds.height))
         let safeFrame = view.convert(view.safeAreaLayoutGuide.layoutFrame, to: window)
         let hinge = BottomSearchFieldPlacement.pageHinge(for: layout)
@@ -383,6 +392,7 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        guard !isHidden else { return }
         refreshPlacement()
         guard window != nil else { return }
         reportControlHeight(controlHeight)

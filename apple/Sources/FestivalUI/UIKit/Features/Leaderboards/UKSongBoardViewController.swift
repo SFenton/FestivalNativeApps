@@ -20,7 +20,7 @@ class UKSongBoardViewController: UIViewController, UKPageToolsProviding, UKBackg
     let idPrefix: String
     /// The list scaffold; the gate retains its frame while a page reloads.
     let boardView: UKBoardView
-    private var titleSlot: UKPinnedTitleSlot!
+    private var titleSlot: UKPinnedTitleSlot?
     private var pinnedKey: String?
     /// The header has scrolled under the bar.
     private(set) var headerHidden = false
@@ -67,12 +67,14 @@ class UKSongBoardViewController: UIViewController, UKPageToolsProviding, UKBackg
 
     // MARK: Subclass hooks
 
-    /// The board's navigation title when the song header is shown.
-    var boardTitle: String { "" }
     /// The caption under the pinned title (instrument label or band size).
     var captionText: String? { nil }
     /// The instrument whose artwork leads the caption.
     var captionInstrument: Instrument? { nil }
+    /// The supporting line in a split-pane board's navigation title.
+    var boardSubtitle: String? { nil }
+    /// The split-pane board title's accessibility identifier.
+    var boardTitleIdentifier: String { "\(idPrefix).board-title" }
     /// Called when the gate's reveal state changes.
     func revealChanged() {}
     /// Called when a setting the page follows changes.
@@ -99,8 +101,7 @@ class UKSongBoardViewController: UIViewController, UKPageToolsProviding, UKBackg
         setContentScrollView(boardView.collectionView, for: .top)
         pageTopScrollEdge = UKScrollEdge(scrollView: boardView.collectionView)
         ukInstallAccountItems()
-        ukSetPageTitle(showsSongHeader ? song.title : boardTitle, mode: .inline)
-        titleSlot = UKPinnedTitleSlot(item: navigationItem)
+        updatePinnedTitle()
         boardView.columnsProvider = { [weak self] width in
             guard let self else { return 1 }
             return WideColumns.count(layout: ukLayout, size: CGSize(width: width, height: boardView.bounds.height), subPage: ukIsSplitSubPage)
@@ -121,6 +122,21 @@ class UKSongBoardViewController: UIViewController, UKPageToolsProviding, UKBackg
         boardDidLoad()
     }
 
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        applyReclaimedTopInset()
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        applyReclaimedTopInset()
+    }
+
+    override func viewSafeAreaInsetsDidChange() {
+        super.viewSafeAreaInsetsDidChange()
+        applyReclaimedTopInset()
+    }
+
     /// Proves the visible board has bound song rows without scanning nested block-cell trees.
     ///
     /// - Parameter scroll: The proposed native scroll owner.
@@ -135,7 +151,7 @@ class UKSongBoardViewController: UIViewController, UKPageToolsProviding, UKBackg
     /// Whether the song header leads the board: not in a split beside Song Detail.
     var showsSongHeader: Bool {
         guard ukSplitPane == .trailing, let stack = ukSectionStack,
-              let leading = (stack.leading as? UINavigationController)?.topViewController?.ukRoute,
+              let leading = stack.leading.topViewController?.ukRoute,
               case .songDetail = leading else { return true }
         return false
     }
@@ -146,15 +162,9 @@ class UKSongBoardViewController: UIViewController, UKPageToolsProviding, UKBackg
     ///   - instrument: The board line's instrument, nil for a band size.
     ///   - text: The board line.
     ///   - identifier: Header identifier.
-    ///   - boardIdentifier: Identifier of the board's own title beside Song Detail.
-    ///   - subtitle: The entry total shown under the board title beside Song Detail.
-    func makeHeader(instrument: Instrument?, text: String, identifier: String, boardIdentifier: String, subtitle: String?) -> UIView {
-        if showsSongHeader {
-            return UKSongBoardSeam.makeHeader(song, session, instrument, text, identifier)
-        }
-        return UKInstrumentPageTitleView(
-            instrument: instrument, title: captionTitle, subtitle: subtitle, style: .header, identifier: boardIdentifier
-        )
+    func makeHeader(instrument: Instrument?, text: String, identifier: String) -> UIView? {
+        guard showsSongHeader else { return nil }
+        return UKSongBoardSeam.makeHeader(song, session, instrument, text, identifier)
     }
 
     /// The board's own title beside Song Detail (instrument label or band size).
@@ -163,13 +173,15 @@ class UKSongBoardViewController: UIViewController, UKPageToolsProviding, UKBackg
     // MARK: Scrolling
 
     private func scrolled(_ scroll: UIScrollView) {
-        guard let frame = boardView.headFrame("header") else { return }
+        guard showsSongHeader, let titleSlot,
+              let frame = boardView.headFrame("header") else { return }
         let offset = scroll.contentOffset.y + scroll.adjustedContentInset.top
         let hidden = SongHeaderScrollAway.isHidden(offset: offset, headerBottom: frame.maxY)
         if hidden != headerHidden {
             headerHidden = hidden
             titleSlot.setShown(hidden, animated: true)
         }
+        updateTopScrollEdge()
     }
 
     /// Move to the reload's scroll anchor before the list replaces its old rows.
@@ -180,7 +192,10 @@ class UKSongBoardViewController: UIViewController, UKPageToolsProviding, UKBackg
         case .top:
             boardView.scrollToTop(animated: false)
         case .firstRow:
-            boardView.scrollPastHead("header")
+            boardView.scrollPastHead(
+                "header",
+                scrolledBarTopInset: reclaimedTopInset > 0 ? scrolledBarTopInset : 0
+            )
         }
     }
 
@@ -189,7 +204,14 @@ class UKSongBoardViewController: UIViewController, UKPageToolsProviding, UKBackg
     /// - Parameter firstRowID: The first row of the resolved page, if it has any.
     func landOnPage(firstRowID: String?) {
         if headerHidden, let firstRowID {
-            boardView.scrollToRow(firstRowID, animated: false, position: .top)
+            if reclaimedTopInset > 0 {
+                boardView.scrollToRow(
+                    firstRowID, animated: false, position: .top,
+                    scrolledBarTopInset: scrolledBarTopInset, clearingHeader: "header"
+                )
+            } else {
+                boardView.scrollToRow(firstRowID, animated: false, position: .top)
+            }
         } else if !headerHidden {
             boardView.scrollToTop(animated: false)
         }
@@ -198,24 +220,42 @@ class UKSongBoardViewController: UIViewController, UKPageToolsProviding, UKBackg
     /// Refreshes the bar title for the current header-hidden state.
     func updatePinnedTitle() {
         let showsSongHeader = self.showsSongHeader
-        let key = "\(showsSongHeader)|\(song.songId)|\(captionText ?? "")|\(boardTitle)"
-        if key != pinnedKey {
-            pinnedKey = key
-            if showsSongHeader {
-                titleSlot.setTitle(UKSongBoardSeam.makePinnedTitle(song, session, captionText, captionInstrument, "\(idPrefix).pinned-title"))
-            } else if !ukWindowLayout.sectionChrome.isVerticalBar {
-                titleSlot.setTitle(UKInstrumentPageTitleView(
-                    instrument: captionInstrument, title: captionTitle, style: .pinned, identifier: "\(idPrefix).pinned-title"
-                ))
-            } else {
-                titleSlot.setTitle(nil)
-            }
+        if !showsSongHeader {
+            headerHidden = false
+            titleSlot = nil
+            pinnedKey = nil
+            ukSetPageTitle(
+                captionTitle,
+                mode: .inline,
+                titleIcon: captionInstrument,
+                titleSubtitle: boardSubtitle,
+                titleIdentifier: boardTitleIdentifier
+            )
+            applyReclaimedTopInset()
+            return
         }
         ukSetPageTitle(
-            showsSongHeader ? song.title : boardTitle, mode: .inline,
-            keepsNavigationBarVisible: showsSongHeader
+            song.title,
+            mode: .inline,
+            keepsNavigationBarVisible: true,
+            managesCustomTitleView: true
         )
-        titleSlot.setShown(headerHidden, animated: true)
+        let slot: UKPinnedTitleSlot
+        if let titleSlot {
+            slot = titleSlot
+        } else {
+            slot = UKPinnedTitleSlot(item: navigationItem)
+            titleSlot = slot
+        }
+        let key = "\(song.songId)|\(captionText ?? "")"
+        if key != pinnedKey {
+            pinnedKey = key
+            slot.setTitle(UKSongBoardSeam.makePinnedTitle(
+                song, session, captionText, captionInstrument, "\(idPrefix).pinned-title"
+            ))
+        }
+        slot.setShown(headerHidden, animated: true)
+        applyReclaimedTopInset()
     }
 
     private var lastLayoutKey = ""
@@ -228,6 +268,37 @@ class UKSongBoardViewController: UIViewController, UKPageToolsProviding, UKBackg
     }
 
     // MARK: Chrome
+
+    private var reclaimedTopInset: CGFloat {
+        UKScrollRevealHeaderTopInset.reclaimedInset(
+            sectionChrome: ukWindowLayout.sectionChrome,
+            hidesBarTitleAtRest: showsSongHeader,
+            splitPane: ukSplitPane,
+            pageSafeAreaTop: view.safeAreaInsets.top,
+            containerSafeAreaTop: navigationController?.view.safeAreaInsets.top
+                ?? view.window?.safeAreaInsets.top
+                ?? 0
+        )
+    }
+
+    private var scrolledBarTopInset: CGFloat {
+        UKScrollRevealHeaderTopInset.scrolledBarTopInset(
+            reclaimed: reclaimedTopInset,
+            pageSafeAreaTop: view.safeAreaInsets.top,
+            adjustedContentInsetTop: boardView.collectionView.adjustedContentInset.top
+        )
+    }
+
+    private func applyReclaimedTopInset() {
+        UKPageScrollViewport.applyReclaimedTopInset(
+            reclaimedTopInset, to: boardView.collectionView
+        )
+        updateTopScrollEdge()
+    }
+
+    private func updateTopScrollEdge() {
+        pageTopScrollEdge?.setHidden(reclaimedTopInset > 0 && !headerHidden)
+    }
 
     private var splitRowWidth: CGFloat {
         boardView.safeAreaLayoutGuide.layoutFrame.width - WideColumns.rowMargins
@@ -367,4 +438,13 @@ class UKSongBoardViewController: UIViewController, UKPageToolsProviding, UKBackg
         return holder
     }
 }
+
+#if DEBUG
+extension UKSongBoardViewController: UKLayoutParityReporting {
+    /// Reports song leaderboards, band leaderboards and player history from actual mounted geometry.
+    var ukLayoutParityReport: UKLayoutParityReport {
+        UKLayoutParityPageReport.make(for: self, activeColumns: boardView.columns)
+    }
+}
+#endif
 #endif

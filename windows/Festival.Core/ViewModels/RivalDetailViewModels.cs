@@ -306,6 +306,80 @@ public abstract partial class RivalPageViewModel : ObservableObject
 #endregion
 
 #region All rivals
+/// <summary>One populated Ahead or Behind bucket in the All Rivals grouped list.</summary>
+public sealed class AllRivalsSection : List<RivalRowItem>
+{
+    /// <summary>Creates one semantic direction bucket.</summary>
+    /// <param name="id">Stable <c>ahead</c> or <c>behind</c> ID.</param>
+    /// <param name="title">Title Case heading.</param>
+    /// <param name="glyph">Segoe Fluent Quick Links glyph.</param>
+    /// <param name="rows">Rows in this direction.</param>
+    /// <param name="isFirst">Whether the sticky bar owns this section's visible heading.</param>
+    public AllRivalsSection(
+        string id, string title, string glyph, IEnumerable<RivalRowItem> rows, bool isFirst = false
+    ) : base(rows)
+    {
+        Id = id;
+        Title = title;
+        Glyph = glyph;
+        ShowInlineHeader = !isFirst;
+    }
+
+    /// <summary>Stable semantic section ID.</summary>
+    public string Id { get; }
+
+    /// <summary>Visible and Narrator section title.</summary>
+    public string Title { get; }
+
+    /// <summary>Segoe Fluent Quick Links glyph.</summary>
+    public string Glyph { get; }
+
+    /// <summary>WinUI group header automation ID.</summary>
+    public string AutomationId => $"fst.all-rivals.section.{Id}";
+
+    /// <summary>Whether the in-list copy shows (the sticky bar owns the first heading).</summary>
+    public bool ShowInlineHeader { get; }
+
+    /// <summary>One point for a hidden first anchor so Quick Links can still measure it.</summary>
+    public double QuickLinkAnchorMinHeight => ShowInlineHeader ? 0 : 1;
+
+    /// <summary>Quick Links model for this bucket.</summary>
+    public QuickLinkSection QuickLink => new(Id, Title, Glyph);
+
+    /// <summary>Groups rows into non-empty Ahead, then Behind buckets.</summary>
+    /// <param name="rows">Loaded rows in any order.</param>
+    /// <returns>Populated semantic buckets.</returns>
+    public static List<AllRivalsSection> Group(IEnumerable<RivalRowItem> rows)
+    {
+        var materialized = rows.ToList();
+        var buckets = new[]
+        {
+            ("ahead", "Ahead", "\uE74A", materialized.Where(row => row.Direction == RivalDirection.Above).ToList()),
+            ("behind", "Behind", "\uE74B", materialized.Where(row => row.Direction == RivalDirection.Below).ToList()),
+        }.Where(bucket => bucket.Item4.Count > 0).ToList();
+        return buckets
+            .Select((bucket, index) => new AllRivalsSection(
+                bucket.Item1, bucket.Item2, bucket.Item3, bucket.Item4, isFirst: index == 0
+            ))
+            .ToList();
+    }
+
+    /// <summary>Quick Links only make a useful chooser with both direction sections.</summary>
+    /// <param name="sections">Populated buckets.</param>
+    /// <returns>Ordered links, or an empty list for fewer than two sections.</returns>
+    public static List<QuickLinkSection> QuickLinks(IEnumerable<AllRivalsSection> sections)
+    {
+        var materialized = sections.ToList();
+        return materialized.Count >= 2
+            ? materialized.Select(section => section.QuickLink).ToList()
+            : [];
+    }
+
+    /// <summary>Group text used by WinUI Narrator.</summary>
+    /// <returns>The heading.</returns>
+    public override string ToString() => Title;
+}
+
 /// <summary><c>/rivals/all</c>: every rival for one scope, above then below.</summary>
 public sealed partial class AllRivalsViewModel : RivalPageViewModel
 {
@@ -332,7 +406,18 @@ public sealed partial class AllRivalsViewModel : RivalPageViewModel
 
     /// <summary>Rows (above, then below).</summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(Sections))]
+    [NotifyPropertyChangedFor(nameof(QuickLinkSections))]
     private List<RivalRowItem> rows = [];
+
+    /// <summary>Non-empty Ahead, then Behind grouped buckets.</summary>
+    public List<AllRivalsSection> Sections => AllRivalsSection.Group(Rows);
+
+    /// <summary>Ahead/Behind Quick Links, only when both groups exist.</summary>
+    public List<QuickLinkSection> QuickLinkSections => AllRivalsSection.QuickLinks(Sections);
+
+    /// <summary>Quick Links model shared by the compact menu and wide pane.</summary>
+    public QuickLinksViewModel QuickLinks { get; } = new("Quick Links", contentShown: false);
 
     /// <summary>Secondary line: leaderboard metric and rank, or the Common Rivals charts.</summary>
     [ObservableProperty]
@@ -356,6 +441,7 @@ public sealed partial class AllRivalsViewModel : RivalPageViewModel
         OnPropertyChanged(nameof(Title));
         OnPropertyChanged(nameof(IconFile));
         OnPropertyChanged(nameof(HasIcon));
+        QuickLinks.IsContentShown = false;
         switch (Scope)
         {
             case RivalScope.Leaderboard l:
@@ -380,8 +466,11 @@ public sealed partial class AllRivalsViewModel : RivalPageViewModel
                 break;
             default:
                 Rows = [];
+                QuickLinks.SetSections([]);
                 return RivalPageState.Unknown;
         }
+        QuickLinks.SetSections(QuickLinkSections);
+        QuickLinks.IsContentShown = Rows.Count > 0;
         return Rows.Count == 0 ? RivalPageState.Empty : RivalPageState.Loaded;
     }
 

@@ -83,7 +83,7 @@ extension UKRootViewController {
             occlusions: occlusions, divisions: divisions, hinges: hinges, usesSidebarShell: usesSidebarShell
         )
         HingePresence.shared.record(hinge: signals.hinge, verticalBarEdge: signals.verticalBarEdge)
-        let next = DeviceLayout.resolve(signals.applyingDebugOverrides())
+        let next = layoutOverride ?? DeviceLayout.resolve(signals.applyingDebugOverrides())
         if next != layout {
             scrollReflow.begin(
                 visiblePages: scrollReflowPages(), from: layout, to: next,
@@ -137,6 +137,9 @@ extension UKRootViewController {
         updateEdgeSwipe()
         refreshBackground()
         drawer?.view.setNeedsLayout()
+        #if DEBUG
+        layoutParityProbe?.refresh()
+        #endif
     }
 
     /// Only the pages actually visible in the selected section participate in a

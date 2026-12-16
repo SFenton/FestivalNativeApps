@@ -272,26 +272,46 @@ class AllRivalsUiTest {
     // region Layout
 
     /**
-     * #603: the list is one card (like iOS `AllRivalsScreen`'s one `FestivalGlassSection`), so even
-     * an expanded window stacks the rows in one column of touching card segments, a hairline apart.
+     * All Rivals groups rivals into Ahead and Behind buckets, composing each bucket into one
+     * single-column card of touching segments separated by its sticky section header, with Quick
+     * Links shown when both buckets are present.
      */
     @Test
     @Config(qualifiers = "w1280dp-h800dp-mdpi")
     fun expandedWindowKeepsOneCardOfRows() {
+        transport.on("$listPath/Solo_Guitar") {
+            RivalsFixtures.list(
+                "Solo_Guitar",
+                above = listOf(
+                    RivalsFixtures.rival(ids[0], "Synthetic Alpha"),
+                    RivalsFixtures.rival(ids[1], "Synthetic Bravo"),
+                ),
+                below = listOf(
+                    RivalsFixtures.rival(ids[2], "Synthetic Charlie"),
+                    RivalsFixtures.rival(ids[3], "Synthetic Delta"),
+                ),
+            )
+        }
         launch(RivalScopes.song(listOf(Instrument.Lead)))
-        waitForTag("fst.rivals.row.${ids[1]}")
+        waitForTag("fst.rivals.row.${ids[3]}")
+        rule.onNodeWithTag("fst.all-rivals.section.ahead").assertIsDisplayed()
+        rule.onNodeWithTag("fst.all-rivals.section.behind").assertIsDisplayed()
         val segments = rule.onAllNodesWithTag(RIVALS_CARD_SEGMENT_TAG).fetchSemanticsNodes().map { it.boundsInRoot }.sortedBy { it.top }
-        assertTrue("one segment per row", segments.size >= 2)
-        segments.zipWithNext().forEach { (above, below) ->
-            assertEquals("segments touch: no gap between the card's rows", above.bottom, below.top, 0.5f)
+        assertEquals("two segments per bucket", 4, segments.size)
+        // Within each bucket, segments touch with no gap and share one column width.
+        listOf(segments[0] to segments[1], segments[2] to segments[3]).forEach { (above, below) ->
+            assertEquals("segments touch within a bucket card", above.bottom, below.top, 0.5f)
             assertEquals(above.left, below.left, 0.5f)
             assertEquals(above.width, below.width, 0.5f)
         }
+        // The Behind sticky section header separates the Ahead and Behind bucket cards.
+        val behindHeader = rule.onNodeWithTag("fst.all-rivals.section.behind").fetchSemanticsNode().boundsInRoot
+        assertTrue("Behind header sits between the two bucket cards", behindHeader.top >= segments[1].bottom && segments[2].top >= behindHeader.bottom)
         val first = rule.onNodeWithTag("fst.rivals.row.${ids[0]}").getBoundsInRoot()
         val second = rule.onNodeWithTag("fst.rivals.row.${ids[1]}").getBoundsInRoot()
         assertEquals(first.left, second.left)
         assertTrue(second.top >= first.bottom)
-        assertTrue("only a hairline between rows", second.top - first.bottom <= 2.dp)
+        assertTrue("only a hairline between rows in one bucket", second.top - first.bottom <= 2.dp)
     }
 
     // endregion

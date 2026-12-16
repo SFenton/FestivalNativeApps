@@ -8,9 +8,8 @@ import UIKit
 /// What every Rivals, Compete and Suggestions page shares: a transparent page over the
 /// shared artwork background, a vertical column in a scroll view, full-page states
 /// (spinner, status, empty) swapped in place of it, the "no player selected" state, Quick
-/// Links over the column's sections, the pinned bar title for pages that lead with an
-/// in-list title, and a rebuild when the selected account changes (the SwiftUI pages key
-/// their state by account).
+/// Links over the column's sections, and a rebuild when the selected account changes
+/// (the SwiftUI pages key their state by account).
 ///
 /// Subclasses build their content in ``build()`` and call ``reloadPage()`` to start over.
 class UKRivalsPageViewController:
@@ -33,10 +32,6 @@ class UKRivalsPageViewController:
     private var shownAccountId: String??
     private var accountChromeInstalled = false
     private var quickLinkEntries: [(section: QuickLinkSection, view: UIView)] = []
-    private var pinnedTitle: UKInstrumentPageTitleView?
-    private var inListTitle: UIView?
-    private var titleHidden = false
-    private var hasInListTitle = false
     private var scrollReflowAnchors: [(String, UIView)] = []
     /// Set when the column was rebuilt: the next layout scrolls to the top under the bars.
     var needsInitialOffset = true
@@ -44,6 +39,7 @@ class UKRivalsPageViewController:
     private nonisolated(unsafe) var settingsObserver: NSObjectProtocol?
     private weak var registeredContentScrollView: UIScrollView?
     private var pageTopScrollEdge: UKScrollEdge?
+    private var pairedCardGrids: [UKProfileColumnGrid] = []
 
     /// The session the page reads.
     var session: FestivalSession { context.session }
@@ -141,7 +137,7 @@ class UKRivalsPageViewController:
             needsInitialOffset = false
         }
         quickLinks?.scrollViewDidScroll()
-        updateTitleHidden()
+        updatePairedCardGrids()
         registeredContentScrollView?.ukScrollReflowLayoutDidFinish()
     }
 
@@ -155,6 +151,39 @@ class UKRivalsPageViewController:
     /// The safe width the page assigns its scroll view, including the first
     /// layout of a resized pane before its nested content column has refitted.
     var pageColumnWidth: CGFloat { view.safeAreaLayoutGuide.layoutFrame.width }
+
+    /// Places individually materialized cards in one or two hinge-aware columns.
+    ///
+    /// - Parameters:
+    ///   - cells: Cards in reading order.
+    ///   - rowSpacing: Vertical gap between rows.
+    /// - Returns: The shared grid, ready to be inserted as a full-width page section.
+    func pairedCardGrid(_ cells: [UIView], rowSpacing: CGFloat = 12) -> UKProfileColumnGrid {
+        let grid = UKProfileColumnGrid(
+            columns: .fixed(pairedCardColumns), spacing: WideColumns.spacing,
+            rowSpacing: rowSpacing
+        )
+        grid.layoutProvider = { [weak self] in self?.ukLayout ?? .standardPhone }
+        grid.setCells(cells)
+        pairedCardGrids.append(grid)
+        return grid
+    }
+
+    /// The count for paired card sections; split panes and accessibility text always stack.
+    private var pairedCardColumns: Int {
+        guard !ukIsNarrowedBySplit,
+              !traitCollection.preferredContentSizeCategory.isAccessibilityCategory else { return 1 }
+        return WideColumns.count(layout: ukLayout, width: pageColumnWidth)
+    }
+
+    /// Replans each retained paired grid after a width, pose or Dynamic Type change.
+    private func updatePairedCardGrids() {
+        let columns = pairedCardColumns
+        for grid in pairedCardGrids {
+            if grid.columns != .fixed(columns) { grid.columns = .fixed(columns) }
+            if grid.bounds.width > 0 { grid.prepare(width: grid.bounds.width) }
+        }
+    }
 
     /// Rebuilds the page's content for the current state. Called on load and after an
     /// account change; the base has already cancelled ``tasks`` and emptied the column.
@@ -196,10 +225,7 @@ class UKRivalsPageViewController:
         column.arrangedSubviews.forEach { $0.removeFromSuperview() }
         quickLinkEntries = []
         quickLinks?.discover([])
-        hasInListTitle = false
-        inListTitle = nil
-        titleHidden = false
-        updatePinnedTitle()
+        pairedCardGrids = []
         showScroll()
         build()
     }
@@ -254,8 +280,6 @@ class UKRivalsPageViewController:
         if edgeToEdge {
             state.ukPin(to: view)
             stateView = state
-            hasInListTitle = false
-            updatePinnedTitle()
             return
         }
         let guide = view.safeAreaLayoutGuide
@@ -264,8 +288,6 @@ class UKRivalsPageViewController:
             state.topAnchor.constraint(equalTo: guide.topAnchor), state.bottomAnchor.constraint(equalTo: guide.bottomAnchor),
         ])
         stateView = state
-        hasInListTitle = false
-        updatePinnedTitle()
     }
 
     /// Shows the column again.
@@ -494,97 +516,10 @@ class UKRivalsPageViewController:
         UKScrollReflowStack.frame(for: anchor, in: scrollView)
     }
 
-    // MARK: Pinned title
-
-    /// Leads the page with an in-list title that pins to the bar once it scrolls away
-    /// (`InstrumentPageTitle` + `InstrumentPageTitleToolbarItem`).
-    ///
-    /// - Parameters:
-    ///   - instrument: The leading icon.
-    ///   - title: Title text.
-    ///   - subtitle: Supporting line.
-    ///   - subtitleInstrument: Icon before the subtitle.
-    ///   - identifier: Header identifier.
-    ///   - pinnedIdentifier: Pinned bar title identifier.
-    /// - Returns: The in-list title to add to the column.
-    func makeHeroTitle(
-        instrument: Instrument?, title: String, subtitle: String? = nil, subtitleInstrument: Instrument? = nil,
-        identifier: String, pinnedIdentifier: String
-    ) -> UIView {
-        let hero = UKInstrumentPageTitleView(
-            instrument: instrument, title: title, subtitle: subtitle, subtitleInstrument: subtitleInstrument,
-            style: .header, identifier: identifier
-        )
-        pinnedTitle = UKInstrumentPageTitleView(
-            instrument: instrument, title: title, subtitle: subtitle, subtitleInstrument: subtitleInstrument,
-            style: .pinned, identifier: pinnedIdentifier
-        )
-        inListTitle = hero
-        hasInListTitle = true
-        titleHidden = false
-        updatePinnedTitle()
-        return hero.ukPadded()
-    }
-
-    /// Sets the pinned title's identity for a state without an in-list title (always shown).
-    ///
-    /// - Parameters:
-    ///   - instrument: Leading icon.
-    ///   - title: Title text.
-    ///   - subtitle: Supporting line.
-    ///   - subtitleInstrument: Icon before the subtitle.
-    ///   - pinnedIdentifier: Identifier.
-    func setPinnedTitle(
-        instrument: Instrument?, title: String, subtitle: String? = nil, subtitleInstrument: Instrument? = nil,
-        pinnedIdentifier: String
-    ) {
-        pinnedTitle = UKInstrumentPageTitleView(
-            instrument: instrument, title: title, subtitle: subtitle, subtitleInstrument: subtitleInstrument,
-            style: .pinned, identifier: pinnedIdentifier
-        )
-        updatePinnedTitle()
-    }
-
-    private func updateTitleHidden() {
-        guard hasInListTitle, let inListTitle, inListTitle.window != nil else { return }
-        let frame = inListTitle.convert(inListTitle.bounds, to: view)
-        let hidden = SongDetailPinnedTitlePolicy.isHeroHidden(titleMaxY: frame.maxY - view.safeAreaInsets.top)
-        guard hidden != titleHidden else { return }
-        titleHidden = hidden
-        updatePinnedTitle()
-    }
-
-    private func updatePinnedTitle() {
-        guard let pinnedTitle, InstrumentPageTitleToolbarItem.pinsTitle(in: ukLayout.sectionChrome) else {
-            navigationItem.titleView = nil
-            return
-        }
-        let shown = !hasInListTitle || titleHidden
-        let target: UIView
-        if shown {
-            target = pinnedTitle
-        } else {
-            // Holds the slot so the bar does not fall back to the navigation title above the
-            // in-list title (issue #93).
-            let placeholder = UIView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
-            placeholder.isAccessibilityElement = false
-            target = placeholder
-        }
-        guard navigationItem.titleView !== target else { return }
-        if UKAccessibility.reduceMotion || !isViewLoaded || view.window == nil {
-            navigationItem.titleView = target
-        } else {
-            UIView.transition(with: navigationController?.navigationBar ?? view, duration: 0.2, options: .transitionCrossDissolve) {
-                self.navigationItem.titleView = target
-            }
-        }
-    }
-
     // MARK: Scrolling
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         quickLinks?.scrollViewDidScroll()
-        updateTitleHidden()
     }
 }
 

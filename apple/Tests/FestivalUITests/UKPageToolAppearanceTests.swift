@@ -306,6 +306,40 @@ struct UKPageToolAppearanceTests {
         }
     }
 
+    @Test("Songs top filter row Sort and Filter buttons start in glass without waiting for install or state change")
+    func songsTopFilterRowStartsInGlass() throws {
+        let searchBar = UISearchBar()
+        let actions = UKSongsFilterActions()
+        let row = UKSongsTopFilterRow(searchBar: searchBar, actions: actions)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 669, height: 951))
+        let host = UIViewController()
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        host.view.addSubview(row)
+        NSLayoutConstraint.activate([
+            row.leadingAnchor.constraint(equalTo: host.view.leadingAnchor),
+            row.trailingAnchor.constraint(equalTo: host.view.trailingAnchor),
+            row.topAnchor.constraint(equalTo: host.view.safeAreaLayoutGuide.topAnchor),
+        ])
+        defer { window.isHidden = true }
+
+        actions.update(
+            showLabels: false, canFilter: true,
+            sortValue: "Title, ascending", filterValue: "No filters",
+            sortActive: false, filterActive: false
+        )
+        window.layoutIfNeeded()
+
+        let plainBackground = UIButton.Configuration.plain().background
+        for id in ["fst.songs.sort", "fst.songs.filter"] {
+            let control = try #require(button(identifier: id, in: row))
+            let configuration = try #require(control.configuration)
+            #expect(configuration.cornerStyle == .capsule)
+            #expect(configuration.baseForegroundColor == BrandUIColors.textPrimary)
+            #expect(configuration.background != plainBackground)
+        }
+    }
+
     private func button(identifier: String?, in root: UIView) -> UIButton? {
         if let button = root as? UIButton, button.accessibilityIdentifier == identifier {
             return button

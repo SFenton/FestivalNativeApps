@@ -234,6 +234,9 @@ extension UKRootViewController {
         let covered = searchActive || (drawer != nil && hostedOutsideTabs)
         floatingTools.update(tools: tools, scope: page, covered: covered)
         floatingTools.isHidden = tools.isEmpty
+        let locked = covered || isFloatingToolsTransitioning
+        floatingTools.isUserInteractionEnabled = !locked
+        floatingTools.accessibilityElementsHidden = locked || tools.isEmpty
         let reserve = !tools.isEmpty
             ? controlHeight + FloatingPageToolsFit.verticalPadding * 2 : 0
         if edge == .top {
@@ -449,12 +452,24 @@ extension UKRootViewController {
     ///   - reserve: Extra safe-area space required by the row.
     ///   - page: The front page that should reserve the space.
     private func applyTopReserve(_ reserve: CGFloat, to page: UIViewController?) {
-        if topReservedPage !== page {
-            topReservedPage?.additionalSafeAreaInsets.top = 0
+        if let previous = topReservedPage, previous !== page {
+            let coordinator = previous.navigationController?.transitionCoordinator
+            if hasAnyFloatingToolsTransition || coordinator != nil {
+                deferredTopReserveRelease.add(previous)
+                if !hasAnyFloatingToolsTransition, let coordinator {
+                    coordinator.animate(alongsideTransition: nil) { [weak self] _ in
+                        guard let self, !self.hasAnyFloatingToolsTransition else { return }
+                        self.releaseDeferredTopReserves()
+                    }
+                }
+            } else {
+                previous.additionalSafeAreaInsets.top = 0
+            }
             topReservedPage = nil
         }
         guard let page else { return }
-        if abs(page.additionalSafeAreaInsets.top - reserve) > 0.5 {
+        let oldReserve = page.additionalSafeAreaInsets.top
+        if abs(oldReserve - reserve) > 0.5 {
             let scroller = page.contentScrollView(for: .top)
                 ?? page.contentScrollView(for: .bottom)
             let wasAtTop = scroller.map {
@@ -464,11 +479,21 @@ extension UKRootViewController {
             if wasAtTop, let scroller {
                 if page.isViewLoaded, page.view.window != nil {
                     page.view.layoutIfNeeded()
+                    scroller.contentOffset.y = -scroller.adjustedContentInset.top
+                } else {
+                    scroller.contentOffset.y -= reserve - oldReserve
                 }
-                scroller.contentOffset.y = -scroller.adjustedContentInset.top
             }
         }
         topReservedPage = reserve > 0 ? page : nil
+    }
+
+    /// Releases outgoing pages retained to avoid changing their top safe area mid-slide.
+    func releaseDeferredTopReserves() {
+        for page in deferredTopReserveRelease.allObjects where page !== topReservedPage {
+            page.additionalSafeAreaInsets.top = 0
+        }
+        deferredTopReserveRelease.removeAllObjects()
     }
 
     /// Updates only the vertical reserve on a shell stack or pane.

@@ -21,7 +21,81 @@ struct UKPageTitleMode {
     let keepsNativeModeOnOpenDuo: Bool
     let keepsNavigationBarVisible: Bool
     let titleIcon: Instrument?
+    let titleSubtitle: String?
+    let managesCustomTitleView: Bool
     let titleIdentifier: String?
+
+    init(
+        mode: FestivalTitlePlacement.PageMode,
+        role: UKPageRole,
+        keepsNativeModeOnOpenDuo: Bool,
+        keepsNavigationBarVisible: Bool,
+        titleIcon: Instrument?,
+        titleSubtitle: String? = nil,
+        managesCustomTitleView: Bool = false,
+        titleIdentifier: String?
+    ) {
+        self.mode = mode
+        self.role = role
+        self.keepsNativeModeOnOpenDuo = keepsNativeModeOnOpenDuo
+        self.keepsNavigationBarVisible = keepsNavigationBarVisible
+        self.titleIcon = titleIcon
+        self.titleSubtitle = titleSubtitle
+        self.managesCustomTitleView = managesCustomTitleView
+        self.titleIdentifier = titleIdentifier
+    }
+}
+
+/// The top inset left by an empty navigation title while Duo uses a vertical section bar.
+enum UKScrollRevealHeaderTopInset {
+    /// Whether a page may reclaim the empty horizontal navigation-bar reserve.
+    ///
+    /// - Parameters:
+    ///   - sectionChrome: The window's current section chrome.
+    ///   - hidesBarTitleAtRest: The page intentionally leaves its navigation title hidden until scroll.
+    ///   - splitPane: The page's split-pane role, if any.
+    /// - Returns: Whether the resting page should fill the otherwise empty top reserve.
+    static func reclaimsEmptyTopBar(
+        sectionChrome: DeviceLayout.SectionChrome, hidesBarTitleAtRest: Bool,
+        splitPane: SplitPaneRole?
+    ) -> Bool {
+        sectionChrome.isVerticalBar && hidesBarTitleAtRest && splitPane == nil
+    }
+
+    /// The page-only safe-area reserve that can be removed from the scroller.
+    ///
+    /// - Parameters:
+    ///   - sectionChrome: The window's current section chrome.
+    ///   - hidesBarTitleAtRest: The page intentionally leaves its navigation title hidden until scroll.
+    ///   - splitPane: The page's split-pane role, if any.
+    ///   - pageSafeAreaTop: The page view's resolved top safe-area inset.
+    ///   - containerSafeAreaTop: The navigation controller or window's own top inset.
+    /// - Returns: The empty reserve to reclaim, or zero.
+    static func reclaimedInset(
+        sectionChrome: DeviceLayout.SectionChrome, hidesBarTitleAtRest: Bool,
+        splitPane: SplitPaneRole?, pageSafeAreaTop: CGFloat, containerSafeAreaTop: CGFloat
+    ) -> CGFloat {
+        guard reclaimsEmptyTopBar(
+            sectionChrome: sectionChrome, hidesBarTitleAtRest: hidesBarTitleAtRest,
+            splitPane: splitPane
+        ) else { return 0 }
+        return max(0, pageSafeAreaTop - containerSafeAreaTop)
+    }
+
+    /// The obstruction line used after the page has revealed its pinned title.
+    ///
+    /// - Parameters:
+    ///   - reclaimed: The scroller's reclaimed empty-bar inset.
+    ///   - pageSafeAreaTop: The page view's original top safe-area inset.
+    ///   - adjustedContentInsetTop: The scroller's adjusted inset after reclamation.
+    /// - Returns: The visible top obstruction line in the scroll view's viewport.
+    static func scrolledBarTopInset(
+        reclaimed: CGFloat, pageSafeAreaTop: CGFloat, adjustedContentInsetTop: CGFloat
+    ) -> CGFloat {
+        reclaimed > 0
+            ? max(pageSafeAreaTop, adjustedContentInsetTop)
+            : adjustedContentInsetTop
+    }
 }
 
 /// UIKit's chrome-specific title mode. A system vertical bar hides a large title while
@@ -31,7 +105,22 @@ enum UKPageTitlePolicy {
         let largeTitle: UINavigationItem.LargeTitleDisplayMode
         let style: UINavigationItem.ItemStyle
         let paneTitle: Bool
+        let inlineCustomTitle: Bool
         let keepsBarVisible: Bool
+
+        init(
+            largeTitle: UINavigationItem.LargeTitleDisplayMode,
+            style: UINavigationItem.ItemStyle,
+            paneTitle: Bool,
+            inlineCustomTitle: Bool = false,
+            keepsBarVisible: Bool
+        ) {
+            self.largeTitle = largeTitle
+            self.style = style
+            self.paneTitle = paneTitle
+            self.inlineCustomTitle = inlineCustomTitle
+            self.keepsBarVisible = keepsBarVisible
+        }
     }
 
     /// Resolves a title's native mode, role and pane treatment.
@@ -52,6 +141,7 @@ enum UKPageTitlePolicy {
                     largeTitle: .never,
                     style: .editor,
                     paneTitle: false,
+                    inlineCustomTitle: false,
                     keepsBarVisible: keepsNavigationBarVisible(
                         requested: preference.keepsNavigationBarVisible,
                         chrome: layout.sectionChrome
@@ -63,6 +153,7 @@ enum UKPageTitlePolicy {
                     largeTitle: .never,
                     style: .editor,
                     paneTitle: false,
+                    inlineCustomTitle: false,
                     keepsBarVisible: true
                 )
             }
@@ -70,6 +161,7 @@ enum UKPageTitlePolicy {
                 largeTitle: .inline,
                 style: .navigator,
                 paneTitle: false,
+                inlineCustomTitle: false,
                 keepsBarVisible: preference.keepsNavigationBarVisible
             )
         }
@@ -86,17 +178,33 @@ enum UKPageTitlePolicy {
         case .inline: .never
         case .large: .always
         }
+        let keepsBarVisible = keepsNavigationBarVisible(
+            requested: preference.keepsNavigationBarVisible,
+            chrome: layout.sectionChrome
+        )
+        if preference.managesCustomTitleView {
+            return Resolved(
+                largeTitle: largeTitle,
+                style: FestivalTitlePlacement.resolve(
+                    floatsPageTools: floatsPageTools && !keepNative
+                ).usesEditorRole ? .editor : .navigator,
+                paneTitle: false,
+                inlineCustomTitle: false,
+                keepsBarVisible: keepsBarVisible
+            )
+        }
+        let hasCustomContent = preference.titleIcon != nil || preference.titleSubtitle != nil
+        let identifiedTrailingPane = splitPane == .trailing && preference.titleIdentifier != nil
         return Resolved(
             largeTitle: largeTitle,
             style: FestivalTitlePlacement.resolve(
                 floatsPageTools: floatsPageTools && !keepNative
             ).usesEditorRole ? .editor : .navigator,
             paneTitle: layout.sectionChrome.isVerticalBar
-                && (splitPane != nil || preference.titleIcon != nil),
-            keepsBarVisible: keepsNavigationBarVisible(
-                requested: preference.keepsNavigationBarVisible,
-                chrome: layout.sectionChrome
-            )
+                && (splitPane != nil || hasCustomContent),
+            inlineCustomTitle: !layout.sectionChrome.isVerticalBar
+                && (hasCustomContent || identifiedTrailingPane),
+            keepsBarVisible: keepsBarVisible
         )
     }
 
@@ -135,6 +243,27 @@ enum UKPageTitlePolicy {
 /// Shared geometry for page scrollers that sit behind native bars.
 @MainActor
 enum UKPageScrollViewport {
+    /// Reclaims an empty native-bar reserve from a page scroller without changing its
+    /// left, bottom or right inset.
+    ///
+    /// - Parameters:
+    ///   - reclaimed: The positive reserve to remove, or zero to restore the default.
+    ///   - scrollView: The page's actual scroller.
+    @discardableResult
+    static func applyReclaimedTopInset(_ reclaimed: CGFloat, to scrollView: UIScrollView) -> Bool {
+        let previousAdjustedTop = scrollView.adjustedContentInset.top
+        let wasAtTop = abs(scrollView.contentOffset.y + previousAdjustedTop) <= 1.5
+        var inset = scrollView.contentInset
+        let nextTop = -max(0, reclaimed)
+        guard abs(inset.top - nextTop) > 0.5 else { return false }
+        inset.top = nextTop
+        scrollView.contentInset = inset
+        if wasAtTop && !scrollView.ukScrollReflowIsActive {
+            scrollView.contentOffset.y = -scrollView.adjustedContentInset.top
+        }
+        return true
+    }
+
     /// Places a newly revealed page at its content's true top, compensating once for
     /// UIKit's adjusted top inset.
     ///
@@ -180,14 +309,16 @@ extension UIViewController {
     ///   - outerMode: The enclosing page's mode, inherited by an `automatic` child.
     ///   - keepsNativeModeOnOpenDuo: Preserve the native title's scroll behavior on the flat inner display.
     ///   - keepsNavigationBarVisible: Keep the compact navigation title visible while its page scrolls.
-    ///   - titleIcon: Instrument shown before the title on a persistent vertical bar.
-    ///   - titleIdentifier: Accessibility identifier for the custom pane title.
+    ///   - titleIcon: Optional instrument shown to the left of the title.
+    ///   - titleSubtitle: Optional line shown under the title.
+    ///   - titleIdentifier: Accessibility identifier for a custom navigation title.
+    ///   - managesCustomTitleView: Leave a controller-owned `navigationItem.titleView` untouched.
     func ukSetPageTitle(
         _ title: String, mode: FestivalTitlePlacement.PageMode = .automatic,
         role: UKPageRole = .page,
         outerMode: FestivalTitlePlacement.PageMode? = nil, keepsNativeModeOnOpenDuo: Bool = false,
-        keepsNavigationBarVisible: Bool = false, titleIcon: Instrument? = nil,
-        titleIdentifier: String? = nil
+        keepsNavigationBarVisible: Bool = false, titleIcon: Instrument? = nil, titleSubtitle: String? = nil,
+        titleIdentifier: String? = nil, managesCustomTitleView: Bool = false
     ) {
         self.title = title
         navigationItem.title = title
@@ -195,7 +326,8 @@ extension UIViewController {
         let preference = UKPageTitleMode(
             mode: effective, role: role, keepsNativeModeOnOpenDuo: keepsNativeModeOnOpenDuo,
             keepsNavigationBarVisible: keepsNavigationBarVisible,
-            titleIcon: titleIcon, titleIdentifier: titleIdentifier
+            titleIcon: titleIcon, titleSubtitle: titleSubtitle,
+            managesCustomTitleView: managesCustomTitleView, titleIdentifier: titleIdentifier
         )
         objc_setAssociatedObject(navigationItem, &pageTitleModeKey, preference, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         ukRefreshPageTitlePlacement(floatsPageTools: ukSectionStack?.ukShell?.floatsPageTools == true)
@@ -221,10 +353,18 @@ extension UIViewController {
                 resolved.keepsBarVisible ? .never : .automatic
         }
         navigationItem.style = resolved.style
+        if preference.managesCustomTitleView {
+            return
+        }
         if resolved.paneTitle {
             let identifier = preference.titleIdentifier ?? "fst.navigation.pane-title"
             if let paneTitle = navigationItem.titleView as? UKPaneTitleView,
-               paneTitle.matches(instrument: preference.titleIcon, title: navigationItem.title ?? "", identifier: identifier) {
+               paneTitle.matches(
+                   instrument: preference.titleIcon,
+                   title: navigationItem.title ?? "",
+                   subtitle: preference.titleSubtitle,
+                   identifier: identifier
+               ) {
                 paneTitle.visibleSpanProvider = { [weak self] titleView in
                     self?.ukVisiblePaneSpan(in: titleView)
                 }
@@ -232,14 +372,40 @@ extension UIViewController {
             } else {
                 let paneTitle = UKPaneTitleView(
                     instrument: preference.titleIcon,
-                    title: navigationItem.title ?? "", identifier: identifier
+                    title: navigationItem.title ?? "",
+                    subtitle: preference.titleSubtitle,
+                    identifier: identifier
                 )
                 paneTitle.visibleSpanProvider = { [weak self] titleView in
                     self?.ukVisiblePaneSpan(in: titleView)
                 }
                 navigationItem.titleView = paneTitle
             }
-        } else if navigationItem.titleView is UKPaneTitleView {
+        } else if resolved.inlineCustomTitle {
+            let identifier = preference.titleIdentifier ?? "fst.navigation.inline-title"
+            let alignment: UKInstrumentPageTitleView.HorizontalAlignment =
+                floatsPageTools ? .leading : .automatic
+            if let titleView = navigationItem.titleView as? UKInstrumentPageTitleView,
+               titleView.matches(
+                   instrument: preference.titleIcon,
+                   title: navigationItem.title ?? "",
+                   subtitle: preference.titleSubtitle,
+                   alignment: alignment,
+                   identifier: identifier
+               ) {
+                titleView.setNeedsLayout()
+            } else {
+                navigationItem.titleView = UKInstrumentPageTitleView(
+                    instrument: preference.titleIcon,
+                    title: navigationItem.title ?? "",
+                    subtitle: preference.titleSubtitle,
+                    style: .pinned,
+                    alignment: alignment,
+                    identifier: identifier
+                )
+            }
+        } else if navigationItem.titleView is UKPaneTitleView
+                    || navigationItem.titleView is UKInstrumentPageTitleView {
             navigationItem.titleView = nil
         }
     }
@@ -287,6 +453,7 @@ final class UKPaneTitleView: UIView {
     private let content: UKInstrumentPageTitleView
     private let instrument: Instrument?
     private let titleText: String
+    private let subtitleText: String?
     private let identity: String
 
     /// Creates a visible-span-aware bar title.
@@ -294,26 +461,28 @@ final class UKPaneTitleView: UIView {
     /// - Parameters:
     ///   - instrument: Optional leading instrument icon.
     ///   - title: Page title.
+    ///   - subtitle: Optional supporting line.
     ///   - identifier: Accessibility identifier.
-    init(instrument: Instrument?, title: String, identifier: String) {
+    init(instrument: Instrument?, title: String, subtitle: String? = nil, identifier: String) {
         self.instrument = instrument
         titleText = title
+        subtitleText = subtitle
         identity = identifier
         content = UKInstrumentPageTitleView(
-            instrument: instrument, title: title, style: .pinned,
+            instrument: instrument, title: title, subtitle: subtitle, style: .pinned,
             identifier: identifier
         )
         super.init(frame: .zero)
         content.translatesAutoresizingMaskIntoConstraints = true
         addSubview(content)
         isAccessibilityElement = true
-        accessibilityLabel = title
+        accessibilityLabel = [title, subtitle].compactMap { $0 }.joined(separator: ", ")
         accessibilityIdentifier = identifier
         accessibilityTraits = .header
         content.isAccessibilityElement = false
         content.accessibilityElementsHidden = true
         showsLargeContentViewer = true
-        largeContentTitle = title
+        largeContentTitle = accessibilityLabel
         addInteraction(UILargeContentViewerInteraction())
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (self: UKPaneTitleView, _) in
             self.invalidateIntrinsicContentSize()
@@ -358,10 +527,12 @@ final class UKPaneTitleView: UIView {
     /// - Parameters:
     ///   - instrument: Leading instrument icon.
     ///   - title: Page title.
+    ///   - subtitle: Optional supporting line.
     ///   - identifier: Accessibility identifier.
     /// - Returns: Whether the title can be retained.
-    func matches(instrument: Instrument?, title: String, identifier: String) -> Bool {
-        self.instrument == instrument && titleText == title && identity == identifier
+    func matches(instrument: Instrument?, title: String, subtitle: String?, identifier: String) -> Bool {
+        self.instrument == instrument && titleText == title
+            && subtitleText == subtitle && identity == identifier
     }
 
     #if DEBUG
@@ -376,6 +547,12 @@ final class UKPaneTitleView: UIView {
 /// the large in-page title with the icon(s) beside or above it; `pinned` is the compact
 /// bar title with contained text. One heading element (title and subtitle combined).
 final class UKInstrumentPageTitleView: UIView {
+    /// Horizontal alignment of the compact title's text column.
+    enum HorizontalAlignment: Equatable {
+        case automatic
+        case leading
+    }
+
     /// ``InstrumentPageTitle/Style``.
     enum Style {
         /// Large in-page title.
@@ -391,6 +568,8 @@ final class UKInstrumentPageTitleView: UIView {
     private let subtitleText: String?
     private let subtitleInstrument: Instrument?
     private let style: Style
+    private let alignment: HorizontalAlignment
+    private let identity: String
     private var content: UIView?
 
     /// Creates the title.
@@ -401,16 +580,19 @@ final class UKInstrumentPageTitleView: UIView {
     ///   - subtitle: Optional supporting line.
     ///   - subtitleInstrument: Icon before the subtitle.
     ///   - style: `header` or `pinned`.
+    ///   - alignment: Horizontal text alignment for a pinned title.
     ///   - identifier: Accessibility identifier.
     init(
         instruments: [Instrument], title: String, subtitle: String? = nil, subtitleInstrument: Instrument? = nil,
-        style: Style, identifier: String
+        style: Style, alignment: HorizontalAlignment = .automatic, identifier: String
     ) {
         self.instruments = instruments
         self.titleText = title
         self.subtitleText = subtitle
         self.subtitleInstrument = subtitleInstrument
         self.style = style
+        self.alignment = alignment
+        identity = identifier
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         isAccessibilityElement = style != .artwork
@@ -418,6 +600,11 @@ final class UKInstrumentPageTitleView: UIView {
         accessibilityLabel = [title, subtitle].compactMap { $0 }.joined(separator: ", ")
         accessibilityTraits = .header
         accessibilityIdentifier = identifier
+        if style == .pinned {
+            showsLargeContentViewer = true
+            largeContentTitle = accessibilityLabel
+            addInteraction(UILargeContentViewerInteraction())
+        }
         rebuild()
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (self: UKInstrumentPageTitleView, _) in self.rebuild() }
     }
@@ -425,11 +612,12 @@ final class UKInstrumentPageTitleView: UIView {
     /// Convenience for a single optional instrument.
     convenience init(
         instrument: Instrument?, title: String, subtitle: String? = nil, subtitleInstrument: Instrument? = nil,
-        style: Style, identifier: String
+        style: Style, alignment: HorizontalAlignment = .automatic, identifier: String
     ) {
         self.init(
             instruments: instrument.map { [$0] } ?? [], title: title, subtitle: subtitle,
-            subtitleInstrument: subtitleInstrument, style: style, identifier: identifier
+            subtitleInstrument: subtitleInstrument, style: style, alignment: alignment,
+            identifier: identifier
         )
     }
 
@@ -439,7 +627,13 @@ final class UKInstrumentPageTitleView: UIView {
     private func rebuild() {
         content?.removeFromSuperview()
         let header = style != .pinned
-        let iconSide = UKFont.scaled(header ? 36 : 24, relativeTo: header ? .largeTitle : .headline, traits: traitCollection)
+        let iconSide = if header {
+            UKFont.scaled(36, relativeTo: .largeTitle, traits: traitCollection)
+        } else if subtitleText != nil {
+            min(30, UKFont.scaled(28, relativeTo: .headline, traits: traitCollection))
+        } else {
+            min(30, UKFont.scaled(24, relativeTo: .headline, traits: traitCollection))
+        }
         let subtitleSide = UKFont.scaled(header ? 18 : 14, relativeTo: header ? .subheadline : .caption1, traits: traitCollection)
         let outer = UIStackView()
         outer.axis = .horizontal
@@ -451,7 +645,13 @@ final class UKInstrumentPageTitleView: UIView {
         let column = UIStackView()
         column.axis = .vertical
         column.spacing = header ? 2 : 0
-        column.alignment = header ? .leading : (instruments.count == 1 ? .leading : .center)
+        column.alignment = if header {
+            .leading
+        } else if alignment == .leading {
+            .leading
+        } else {
+            instruments.count == 1 ? .leading : .center
+        }
         if header {
             if instruments.count > 1 {
                 let row = UKInstrumentIconRow(instruments: instruments, side: iconSide, spacing: 8)
@@ -462,8 +662,12 @@ final class UKInstrumentPageTitleView: UIView {
                 column.addArrangedSubview(UKLabel(titleText, style: .largeTitle, weight: .bold))
             }
         } else {
+            let font = UIFontMetrics(forTextStyle: .headline).scaledFont(
+                for: UIFont.systemFont(ofSize: 17, weight: .semibold),
+                maximumPointSize: subtitleText == nil ? 24 : 20
+            )
             let title = UKRowLabel(
-                titleText, font: UKFont.font(.headline), wrapsAtAccessibilitySizes: false
+                titleText, font: font, wrapsAtAccessibilitySizes: false
             )
             column.addArrangedSubview(title)
         }
@@ -475,7 +679,20 @@ final class UKInstrumentPageTitleView: UIView {
             if let subtitleInstrument {
                 line.addArrangedSubview(UKInstrumentIconView(subtitleInstrument, size: subtitleSide, hidesFromAccessibility: true))
             }
-            line.addArrangedSubview(UKLabel(subtitleText, style: header ? .subheadline : .caption1, lines: header ? 0 : 1))
+            if header {
+                line.addArrangedSubview(UKLabel(subtitleText, style: .subheadline))
+            } else {
+                let label = UKRowLabel(
+                    subtitleText,
+                    font: UIFontMetrics(forTextStyle: .caption1).scaledFont(
+                        for: UIFont.systemFont(ofSize: 12, weight: .regular),
+                        maximumPointSize: 15
+                    ),
+                    color: BrandUIColors.textSecondary,
+                    wrapsAtAccessibilitySizes: false
+                )
+                line.addArrangedSubview(label)
+            }
             column.addArrangedSubview(line)
         }
         outer.addArrangedSubview(column)
@@ -488,6 +705,24 @@ final class UKInstrumentPageTitleView: UIView {
             widthAnchor.constraint(lessThanOrEqualToConstant: header ? 10_000 : 260),
         ])
         content = outer
+    }
+
+    /// Whether an installed compact title already has this identity.
+    ///
+    /// - Parameters:
+    ///   - instrument: Optional leading instrument.
+    ///   - title: Title text.
+    ///   - subtitle: Optional supporting line.
+    ///   - alignment: Horizontal text alignment.
+    ///   - identifier: Accessibility identifier.
+    /// - Returns: Whether the title can be retained.
+    func matches(
+        instrument: Instrument?, title: String, subtitle: String?,
+        alignment: HorizontalAlignment, identifier: String
+    ) -> Bool {
+        instruments == instrument.map { [$0] } ?? []
+            && titleText == title && subtitleText == subtitle
+            && self.alignment == alignment && identity == identifier
     }
 }
 

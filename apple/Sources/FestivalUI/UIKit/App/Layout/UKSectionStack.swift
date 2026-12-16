@@ -214,6 +214,9 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
     /// The page on top of the stack, if any.
     var topRoute: AppRoute? { path.last }
 
+    /// Whether the stack is currently applying a programmatic path reshape.
+    var isApplyingPath: Bool { applyingPath }
+
     /// Whether the stack is showing only its active root screen, with no Back action.
     var isAtRoot: Bool {
         leading.viewControllers.count <= 1 && !isDetailOpen && returnSection == nil
@@ -307,6 +310,12 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
 
     /// Whether the trailing pane shows an open item.
     var isDetailOpen: Bool { openDetailRoute != nil }
+
+    /// Whether a side-by-side split is visibly mounted on screen (an open detail route or
+    /// Settings' placeholder beside the leading pane, and not covered by a full-width profile).
+    var isSplitVisible: Bool {
+        geometry != nil && trailing != nil && cut?.cover != .overSplit
+    }
 
     /// The one native navigation item that can own the system display-edge rail.
     var chromeOwner: UIViewController? {

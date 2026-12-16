@@ -158,6 +158,88 @@ final class DuoFilterFieldAccessibilityJourneyTests: XCTestCase {
         }
     }
 
+    /// Unfolding from a cold folded launch or rotating into unfolded landscape keeps the
+    /// bottom Filter Songs field, Sort and Filter controls matched to the 48 pt vertical-rail
+    /// Search button without latching at the 62 pt horizontal tab-bar height.
+    @MainActor
+    func testDuoFoldAndRotationPreserveFilterRowHeight() throws {
+        try XCTSkipUnless(
+            (ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] ?? "").contains("Duo"),
+            "Needs the iPhone Duo hinge and vertical tab bar"
+        )
+        guard #available(iOS 27.3, *), let hinge = XCUIDevice.shared.hinge else {
+            throw XCTSkip("Needs the Duo hinge API")
+        }
+        continueAfterFailure = false
+        let device = XCUIDevice.shared
+        let originalOrientation = device.orientation
+        let originalAngle = hinge.angle
+        defer {
+            device.orientation = originalOrientation
+            hinge.angle = originalAngle
+            RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+        }
+        let env = [
+            "FST_API_BASE_URL": Self.fixtureURL,
+            "FST_DEBUG_ANONYMOUS": "1",
+            "FST_DEBUG_TAB": "songs",
+        ]
+
+        // 1. Cold folded -> unfold after Songs and the filter row are loaded.
+        device.orientation = .portrait
+        hinge.angle = 0
+        RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+        let foldedApp = FestivalApp.makeApp(env)
+        foldedApp.launch()
+        XCTAssertTrue(field(in: foldedApp).waitForExistence(timeout: FestivalApp.budget(20)))
+        XCTAssertTrue(foldedApp.buttons[Self.filterAction].waitForExistence(timeout: FestivalApp.budget(10)))
+        hinge.angle = .pi
+        RunLoop.current.run(until: Date().addingTimeInterval(1.2))
+        assertUnfoldedLandscapeRow(in: foldedApp, context: "cold folded -> unfolded")
+        foldedApp.terminate()
+
+        // 2. Cold unfolded portrait -> rotate to unfolded landscape -> portrait -> landscape.
+        device.orientation = .landscapeLeft
+        hinge.angle = .pi
+        RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+        let rotatedApp = FestivalApp.makeApp(env)
+        rotatedApp.launch()
+        defer { rotatedApp.terminate() }
+        XCTAssertTrue(field(in: rotatedApp).waitForExistence(timeout: FestivalApp.budget(20)))
+        XCTAssertTrue(rotatedApp.buttons[Self.filterAction].waitForExistence(timeout: FestivalApp.budget(10)))
+        device.orientation = .portrait
+        RunLoop.current.run(until: Date().addingTimeInterval(1.2))
+        assertUnfoldedLandscapeRow(in: rotatedApp, context: "unfolded portrait -> landscape")
+
+        device.orientation = .landscapeLeft
+        RunLoop.current.run(until: Date().addingTimeInterval(1.0))
+        device.orientation = .portrait
+        RunLoop.current.run(until: Date().addingTimeInterval(1.2))
+        assertUnfoldedLandscapeRow(in: rotatedApp, context: "landscape -> portrait -> landscape")
+    }
+
+    @MainActor
+    private func assertUnfoldedLandscapeRow(in app: XCUIApplication, context: String) {
+        let field = field(in: app)
+        let sort = app.buttons[Self.sort]
+        let filter = app.buttons[Self.filterAction]
+        let search = app.buttons.matching(NSPredicate(format: "label == %@", "Search")).firstMatch
+        for element in [field, sort, filter, search] {
+            XCTAssertTrue(element.waitForExistence(timeout: FestivalApp.budget(10)), "\(context): missing \(element)")
+        }
+        XCTAssertTrue(field.isHittable, "\(context): Filter Songs must be hittable")
+        XCTAssertTrue(sort.isHittable, "\(context): Sort must be hittable")
+        XCTAssertTrue(filter.isHittable, "\(context): Filter must be hittable")
+        XCTAssertGreaterThanOrEqual(field.frame.height, Self.minimumTarget, "\(context): field min target")
+        XCTAssertEqual(field.frame.height, search.frame.height, accuracy: 1, "\(context): field vs search height")
+        XCTAssertEqual(sort.frame.height, field.frame.height, accuracy: 1, "\(context): sort vs field height")
+        XCTAssertEqual(filter.frame.height, field.frame.height, accuracy: 1, "\(context): filter vs field height")
+        XCTAssertEqual(field.frame.midY, search.frame.midY, accuracy: 3, "\(context): field vs search alignment")
+        XCTAssertLessThanOrEqual(field.frame.maxX, sort.frame.minX, "\(context): field before sort")
+        XCTAssertLessThanOrEqual(sort.frame.maxX, filter.frame.minX, "\(context): sort before filter")
+        XCTAssertLessThanOrEqual(filter.frame.maxX, search.frame.minX, "\(context): filter clear of search rail")
+    }
+
     /// With the A–Z section index shown, the folded Duo tool row ends at the same
     /// content-column edge as the song card instead of borrowing the scrubber reserve.
     @MainActor

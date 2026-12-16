@@ -3,6 +3,7 @@ package com.festivalscoretracker.android.core.rivals
 import com.festivalscoretracker.android.core.model.FestivalApiException
 import com.festivalscoretracker.android.core.model.Instrument
 import com.festivalscoretracker.android.core.model.ProfileSearchText
+import java.text.NumberFormat
 import kotlinx.serialization.Serializable
 
 // region Ranking metric
@@ -189,6 +190,23 @@ data class RivalEntry(val rival: RivalRowData, val direction: RivalDirection) {
 }
 
 /**
+ * One non-empty direction bucket on All Rivals.
+ *
+ * @property id Stable semantic ID (`ahead` or `behind`).
+ * @property title Title Case sticky-heading text.
+ * @property entries Rows in the service's order.
+ */
+data class AllRivalsSection(val id: String, val title: String, val entries: List<RivalEntry>) {
+    companion object {
+        /** Splits entries into non-empty Ahead, then Behind buckets. */
+        fun group(entries: List<RivalEntry>): List<AllRivalsSection> = listOf(
+            AllRivalsSection("ahead", "Ahead", entries.filter { it.direction == RivalDirection.Above }),
+            AllRivalsSection("behind", "Behind", entries.filter { it.direction == RivalDirection.Below }),
+        ).filter { it.entries.isNotEmpty() }
+    }
+}
+
+/**
  * Above rows first, then below rows (web order).
  *
  * @param above Rivals ahead.
@@ -321,6 +339,18 @@ object RivalText {
     const val LEADERBOARD_TAB = "Leaderboard Rivals"
     const val FIND_RIVAL = "Find Rival"
     const val VIEW_ALL_RIVALS = "View All Rivals"
+
+    /** Visible chip copy; spoken row prose deliberately keeps lowercase. */
+    fun aheadChip(songs: Int): String = "${NumberFormat.getIntegerInstance().format(songs)} songs Ahead"
+
+    /** Visible chip copy; spoken row prose deliberately keeps lowercase. */
+    fun behindChip(songs: Int): String = "${NumberFormat.getIntegerInstance().format(songs)} songs Behind"
+
+    /** Lowercase copy used in one-row accessibility prose. */
+    fun aheadSpoken(songs: Int): String = "${NumberFormat.getIntegerInstance().format(songs)} songs ahead"
+
+    /** Lowercase copy used in one-row accessibility prose. */
+    fun behindSpoken(songs: Int): String = "${NumberFormat.getIntegerInstance().format(songs)} songs behind"
 
     /** Rival Detail's bar subtitle for a scope that is not one chart (owner, #604). */
     const val RIVALS = "Rivals"

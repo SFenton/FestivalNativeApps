@@ -116,7 +116,8 @@ import FestivalAppSupport
     ))
     #expect(iPad.widthClass == .regular)
     #expect(iPad.column(width: 504).widthClass == .compact)
-    #expect(iPad.column(width: 600).widthClass == .regular)
+    #expect(iPad.column(width: 600).widthClass == .compact)
+    #expect(iPad.column(width: 600.5).widthClass == .regular)
     #expect(iPad.column(width: 874).contentArrangement == .stack)
     #expect(iPad.column(width: 874).sectionChrome == .sidebar)
     let duo = DeviceLayout.resolve(LayoutSignals(

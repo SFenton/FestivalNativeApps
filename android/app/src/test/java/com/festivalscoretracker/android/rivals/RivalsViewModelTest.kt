@@ -14,6 +14,9 @@ import com.festivalscoretracker.android.data.HttpResult
 import com.festivalscoretracker.android.data.rivals.RivalsRepository
 import com.festivalscoretracker.android.presentation.LoadState
 import com.festivalscoretracker.android.presentation.rivals.AllRivalsViewModel
+import com.festivalscoretracker.android.core.rivals.AllRivalsSection
+import com.festivalscoretracker.android.core.rivals.RivalSummary
+import com.festivalscoretracker.android.core.rivals.rivalEntries
 import com.festivalscoretracker.android.presentation.rivals.RivalDetailViewModel
 import com.festivalscoretracker.android.presentation.rivals.RivalsHubTab
 import com.festivalscoretracker.android.presentation.rivals.RivalsHubViewModel
@@ -188,12 +191,14 @@ class RivalsViewModelTest {
         advanceUntilIdle()
         assertEquals("Common Rivals", common.title)
         assertEquals(listOf(ids[0], ids[1]), common.state.value.valueOrNull!!.entries.map { it.rival.accountId })
+        assertEquals(listOf("ahead"), common.state.value.valueOrNull!!.sections.map { it.id })
         assertEquals("Lead · Bass", common.state.value.valueOrNull!!.subtitle)
 
         val lead = AllRivalsViewModel(player, RivalScopes.song(listOf(Instrument.Lead)), leadBass, repo, ServiceRetryBackoff())
         advanceUntilIdle()
         assertEquals("Lead Rivals", lead.title)
         assertEquals(4, lead.state.value.valueOrNull!!.entries.size)
+        assertEquals(listOf("ahead", "behind"), lead.state.value.valueOrNull!!.sections.map { it.id })
         assertNull(lead.state.value.valueOrNull!!.subtitle)
 
         val board = AllRivalsViewModel(player, RivalScope.Leaderboard(Instrument.Lead), leadBass, repo, ServiceRetryBackoff())
@@ -214,6 +219,22 @@ class RivalsViewModelTest {
         unresolved.retry()
         combo.retry()
         advanceUntilIdle()
+    }
+
+    @Test
+    fun allRivalsSectionsOmitEmptyDirections() {
+        val ahead = rivalEntries(
+            listOf(RivalSummary(accountId = ids[0], displayName = "Ahead")),
+            emptyList(),
+        )
+        val behind = rivalEntries(
+            emptyList(),
+            listOf(RivalSummary(accountId = ids[1], displayName = "Behind")),
+        )
+
+        assertEquals(listOf("ahead"), AllRivalsSection.group(ahead).map { it.id })
+        assertEquals(listOf("behind"), AllRivalsSection.group(behind).map { it.id })
+        assertTrue(AllRivalsSection.group(emptyList()).isEmpty())
     }
 
     @Test

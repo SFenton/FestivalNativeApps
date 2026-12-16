@@ -39,10 +39,10 @@ final class UKPlayerHistoryViewController: UKSongBoardViewController {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
     override var rowInset: CGFloat { PlayerHistoryScreen.rowVerticalInset }
-    override var boardTitle: String { caption }
     override var captionText: String? { caption }
     override var captionTitle: String { instrument.label }
     override var captionInstrument: Instrument? { instrument }
+    override var boardSubtitle: String? { "Score History" }
     private var caption: String { "\(instrument.label) · Score History" }
 
     private var requestKey: String? {
@@ -61,7 +61,15 @@ final class UKPlayerHistoryViewController: UKSongBoardViewController {
     override func boardDidLoad() {
         boardView.separateCards = true
         boardView.rowSpacing = 2 * rowInset
-        boardView.columnsProvider = nil
+        boardView.columnsProvider = { [weak self, weak boardView] width in
+            guard let self else { return 1 }
+            if traitCollection.preferredContentSizeCategory.isAccessibilityCategory { return 1 }
+            return WideColumns.count(
+                layout: ukLayout,
+                size: CGSize(width: width, height: boardView?.bounds.height ?? 0),
+                subPage: ukIsSplitSubPage
+            )
+        }
         boardView.gate.update(key: 0, isLoading: false)
         boardView.collectionView.accessibilityIdentifier = idPrefix
         updatePinnedTitle()
@@ -208,10 +216,13 @@ final class UKPlayerHistoryViewController: UKSongBoardViewController {
         updatePinnedTitle()
         var heads: [(id: String, view: UIView)] = []
         var rows: [(id: String, row: UKLeaderboardRow)] = []
-        heads.append(("header", makeHeader(
-            instrument: instrument, text: caption, identifier: "fst.history.header", boardIdentifier: "fst.history.board-title",
-            subtitle: "Score History"
-        )))
+        if let header = makeHeader(
+            instrument: instrument,
+            text: caption,
+            identifier: "fst.history.header"
+        ) {
+            heads.append(("header", header))
+        }
         if let entries, !entries.isEmpty {
             let sorted = PlayerScoreHistorySort.sorted(entries, mode: sortMode, ascending: sortAscending)
             let best = PlayerScoreHistorySort.highScoreIndex(in: sorted)

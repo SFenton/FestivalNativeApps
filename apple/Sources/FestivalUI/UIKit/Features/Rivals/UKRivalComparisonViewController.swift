@@ -158,10 +158,12 @@ final class UKRivalDetailViewController: UKRivalComparisonViewController {
     private var pageTitle: String { displayName ?? "Rival" }
 
     override func build() {
-        ukSetPageTitle(pageTitle, mode: .inline)
-        setPinnedTitle(
-            instrument: nil, title: pageTitle, subtitle: RivalDetailScreen.subtitle(for: scope),
-            subtitleInstrument: RivalDetailScreen.subtitleInstrument(for: scope), pinnedIdentifier: "fst.rival-detail.pinned-title"
+        ukSetPageTitle(
+            pageTitle,
+            mode: .inline,
+            titleIcon: RivalDetailScreen.subtitleInstrument(for: scope),
+            titleSubtitle: RivalDetailScreen.subtitle(for: scope),
+            titleIdentifier: "fst.rival-detail.title"
         )
         guard session.selectedPlayer != nil else {
             showChooseProfile()
@@ -182,7 +184,13 @@ final class UKRivalDetailViewController: UKRivalComparisonViewController {
         column.arrangedSubviews.forEach { $0.removeFromSuperview() }
         clearQuickLinks()
         column.spacing = 12
-        ukSetPageTitle(pageTitle, mode: .inline)
+        ukSetPageTitle(
+            pageTitle,
+            mode: .inline,
+            titleIcon: RivalDetailScreen.subtitleInstrument(for: scope),
+            titleSubtitle: RivalDetailScreen.subtitle(for: scope),
+            titleIdentifier: "fst.rival-detail.title"
+        )
         let scope = scope
         let rivalName = detail.rival.displayName ?? routeName ?? "Rival"
         let playerName = session.selectedPlayer?.displayName ?? "You"
@@ -191,17 +199,7 @@ final class UKRivalDetailViewController: UKRivalComparisonViewController {
             rivalName: rivalName,
             songs: categories.flatMap { Array($0.songs.prefix(5)) }
         )
-        let hero = makeHeroTitle(
-            instrument: nil, title: pageTitle, subtitle: RivalDetailScreen.subtitle(for: scope),
-            subtitleInstrument: RivalDetailScreen.subtitleInstrument(for: scope),
-            identifier: "fst.rival-detail.title", pinnedIdentifier: "fst.rival-detail.pinned-title"
-        )
-        add(hero)
-        UKFadeIn.fadeIn(hero)
-        let cards = UIStackView()
-        cards.axis = .vertical
-        cards.spacing = 20
-        add(cards)
+        var cards: [UIView] = []
         for (index, category) in categories.enumerated() {
             let group = UKGroupSectionView(category.title, subtitle: category.subtitle)
             group.setRows(category.songs.prefix(5).map {
@@ -213,10 +211,11 @@ final class UKRivalDetailViewController: UKRivalComparisonViewController {
                 self.context.navigator?.push(.rivalry(rivalId: self.rivalId, mode: category.key, name: detail.rival.displayName ?? self.routeName, scope: scope))
             })
             let padded = group.ukPadded()
-            cards.addArrangedSubview(padded)
+            cards.append(padded)
             registerQuickLink(category.quickLinkSection, view: padded)
             UKFadeIn.fadeIn(padded, staggerIndex: index)
         }
+        add(pairedCardGrid(cards, rowSpacing: 20))
         chromeGate.revealIfReady(self.detail != nil)
     }
 }
@@ -250,8 +249,12 @@ final class UKRivalryViewController: UKRivalComparisonViewController {
     private var subtitle: String { RivalryScreen.subtitle(rivalName: displayName) }
 
     override func build() {
-        ukSetPageTitle(pageTitle, mode: .inline)
-        setPinnedTitle(instrument: nil, title: pageTitle, subtitle: subtitle, pinnedIdentifier: "fst.rivalry.pinned-title")
+        ukSetPageTitle(
+            pageTitle,
+            mode: .inline,
+            titleSubtitle: subtitle,
+            titleIdentifier: "fst.rivalry.title"
+        )
         guard session.selectedPlayer != nil else {
             showChooseProfile()
             return
@@ -268,11 +271,12 @@ final class UKRivalryViewController: UKRivalComparisonViewController {
         showScroll()
         column.arrangedSubviews.forEach { $0.removeFromSuperview() }
         column.spacing = 12
-        let hero = makeHeroTitle(
-            instrument: nil, title: pageTitle, subtitle: subtitle, identifier: "fst.rivalry.title", pinnedIdentifier: "fst.rivalry.pinned-title"
+        ukSetPageTitle(
+            pageTitle,
+            mode: .inline,
+            titleSubtitle: subtitle,
+            titleIdentifier: "fst.rivalry.title"
         )
-        add(hero)
-        UKFadeIn.fadeIn(hero)
         let rivalName = detail.rival.displayName ?? routeName ?? "Rival"
         let playerName = session.selectedPlayer?.displayName ?? "You"
         let pillBenchmark = RivalPillWidthBenchmark(
@@ -280,13 +284,14 @@ final class UKRivalryViewController: UKRivalComparisonViewController {
             rivalName: rivalName,
             songs: category.songs
         )
-        let group = UKGroupSectionView()
-        group.setRows(category.songs.map {
-            songRow($0, rivalName: rivalName, pillBenchmark: pillBenchmark)
-        })
-        let padded = group.ukPadded()
-        add(padded)
-        UKFadeIn.fadeIn(padded)
+        let cards = category.songs.map { song in
+            let row = songRow(song, rivalName: rivalName, pillBenchmark: pillBenchmark)
+            row.accessibilityIdentifier = "fst.rivalry.song.\(song.songId)"
+            return UKRivalCards.section(rows: [row])
+        }
+        let grid = pairedCardGrid(cards)
+        add(grid)
+        UKFadeIn.fadeIn(grid)
         chromeGate.revealIfReady(self.detail != nil)
     }
 }

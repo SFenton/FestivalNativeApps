@@ -248,7 +248,9 @@ final class UKCompeteViewController: UKRivalsPageViewController {
         let width = pageColumnWidth
         guard width > 0 else { return }
         let accessibilitySize = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
-        let columns = accessibilitySize ? 1 : WideColumns.count(layout: ukLayout, width: width)
+        let columns = accessibilitySize || ukIsNarrowedBySplit
+            ? 1
+            : WideColumns.count(layout: ukLayout, width: width)
         for grid in cardGrids where grid.columns != .fixed(columns) {
             grid.columns = .fixed(columns)
         }

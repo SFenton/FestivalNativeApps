@@ -15,7 +15,7 @@ Status of record: [contracts/parity-backlog.json](../../contracts/parity-backlog
 | player-history | `/songs/:songId/:instrument/history` | none | absent | [spec](player-history/spec.md) | [ios](player-history/ios.md) · [android](player-history/android.md) · [windows](player-history/windows.md) |
 | player-profile | `/player/:accountId` | none | absent | [spec (stub)](player-profile/spec.md) | [ios](player-profile/ios.md) · [android](player-profile/android.md) · [windows](player-profile/windows.md) |
 | rivals | `/rivals` | player | absent | [spec (stub)](rivals/spec.md) | [ios](rivals/ios.md) · [android](rivals/android.md) · [windows](rivals/windows.md) |
-| all-rivals | `/rivals/all` | player | absent | [spec (stub)](all-rivals/spec.md) | [ios](all-rivals/ios.md) · [android](all-rivals/android.md) · [windows](all-rivals/windows.md) |
+| all-rivals | `/rivals/all` | player | absent | [spec](all-rivals/spec.md) | [ios](all-rivals/ios.md) · [android](all-rivals/android.md) · [windows](all-rivals/windows.md) |
 | rival-detail | `/rivals/:rivalId` | player | absent | [spec (stub)](rival-detail/spec.md) | [ios](rival-detail/ios.md) · [android](rival-detail/android.md) · [windows](rival-detail/windows.md) |
 | rivalry | `/rivals/:rivalId/rivalry` | player | absent | [spec (stub)](rivalry/spec.md) | [ios](rivalry/ios.md) · [android](rivalry/android.md) · [windows](rivalry/windows.md) |
 | statistics | `/statistics` | selection | absent | [spec (stub)](statistics/spec.md) | [ios](statistics/ios.md) · [android](statistics/android.md) · [windows](statistics/windows.md) |

@@ -22,15 +22,25 @@ public enum RivalDirection
 /// </summary>
 public static class RivalRowText
 {
-    /// <summary><c>{n} songs ahead</c>.</summary>
+    /// <summary><c>{n} songs Ahead</c>.</summary>
     /// <param name="songs">Songs the player leads.</param>
     /// <returns>Pill text.</returns>
-    public static string Ahead(int songs) => string.Create(CultureInfo.CurrentCulture, $"{songs:N0} songs ahead");
+    public static string Ahead(int songs) => string.Create(CultureInfo.CurrentCulture, $"{songs:N0} songs Ahead");
 
-    /// <summary><c>{n} songs behind</c>.</summary>
+    /// <summary><c>{n} songs Behind</c>.</summary>
     /// <param name="songs">Songs the rival leads.</param>
     /// <returns>Pill text.</returns>
-    public static string Behind(int songs) => string.Create(CultureInfo.CurrentCulture, $"{songs:N0} songs behind");
+    public static string Behind(int songs) => string.Create(CultureInfo.CurrentCulture, $"{songs:N0} songs Behind");
+
+    /// <summary><c>{n} songs ahead</c> for accessibility and sentence prose.</summary>
+    /// <param name="songs">Songs the player leads.</param>
+    /// <returns>Spoken prose.</returns>
+    public static string AheadSpoken(int songs) => string.Create(CultureInfo.CurrentCulture, $"{songs:N0} songs ahead");
+
+    /// <summary><c>{n} songs behind</c> for accessibility and sentence prose.</summary>
+    /// <param name="songs">Songs the rival leads.</param>
+    /// <returns>Spoken prose.</returns>
+    public static string BehindSpoken(int songs) => string.Create(CultureInfo.CurrentCulture, $"{songs:N0} songs behind");
 }
 #endregion
 

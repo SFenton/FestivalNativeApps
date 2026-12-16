@@ -285,6 +285,7 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         layoutNavigationNotice(in: ukWindowLayout)
+        bottomField?.refreshPlacement()
         layoutChrome()
         if scrollChromeNeedsTextSizeUpdate {
             scrollChromeNeedsTextSizeUpdate = false

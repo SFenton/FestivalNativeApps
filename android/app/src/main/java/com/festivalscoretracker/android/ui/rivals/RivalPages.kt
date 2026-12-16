@@ -3,11 +3,15 @@ package com.festivalscoretracker.android.ui.rivals
 import com.festivalscoretracker.android.ui.common.rememberPageFadeInWindow
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Sort
@@ -25,6 +29,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
@@ -34,6 +41,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.festivalscoretracker.android.ui.design.readingGroup
 import com.festivalscoretracker.android.core.model.Song
@@ -52,15 +60,27 @@ import com.festivalscoretracker.android.presentation.rivals.AllRivalsViewModel
 import com.festivalscoretracker.android.presentation.rivals.RivalDetailViewModel
 import com.festivalscoretracker.android.ui.bands.windowWidthDp
 import com.festivalscoretracker.android.ui.common.FestivalScreen
+import com.festivalscoretracker.android.ui.common.FoldLane
 import com.festivalscoretracker.android.ui.common.LoadingView
 import com.festivalscoretracker.android.ui.common.LocalShellActions
+import com.festivalscoretracker.android.ui.common.ProvideFoldLane
 import com.festivalscoretracker.android.ui.common.ServiceStatusView
 import com.festivalscoretracker.android.ui.common.fadeInStagger
 import com.festivalscoretracker.android.ui.common.festivalFadeIn
 import com.festivalscoretracker.android.ui.common.foldLaneItem
+import com.festivalscoretracker.android.ui.common.rememberMeasuredPx
+import com.festivalscoretracker.android.ui.common.rememberWideColumns
 import com.festivalscoretracker.android.ui.common.rememberRevealed
 import com.festivalscoretracker.android.ui.design.GlassCard
 import com.festivalscoretracker.android.ui.design.InstrumentIcon
+import com.festivalscoretracker.android.ui.design.SectionHeader
+import com.festivalscoretracker.android.ui.songs.PinnedHeaderEdgeState
+import com.festivalscoretracker.android.ui.songs.pinnedHeaderEdgeFade
+import com.festivalscoretracker.android.ui.songs.rememberHiddenUnderPinnedHeader
+import com.festivalscoretracker.android.ui.songs.rememberPinnedHeaderEdge
+import com.festivalscoretracker.android.ui.songs.rememberPinnedHeaderEndSpace
+import com.festivalscoretracker.android.ui.songs.rememberPinnedHeaderReadOrder
+import com.festivalscoretracker.android.ui.songs.rememberPinnedHeaderRecorder
 import com.festivalscoretracker.android.ui.songdetail.RowSeparator
 import com.festivalscoretracker.android.ui.design.popupTestTags
 import com.festivalscoretracker.android.ui.quicklinks.QuickLinksAction
@@ -113,6 +133,21 @@ fun rivalScopeSubtitleIcon(scope: RivalScope?): (@Composable (size: Dp) -> Unit)
 fun AllRivalsScreen(viewModel: AllRivalsViewModel) {
     val shell = LocalShellActions.current
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val content = (state as? LoadState.Loaded)?.value
+    val sections = content?.sections.orEmpty()
+    val listState = rememberLazyListState()
+    val fadeIn = rememberPageFadeInWindow()
+    val quickLinks = rememberQuickLinks(
+        listState,
+        "Quick Links",
+        RivalQuickLinks.allRivals(sections),
+        pinnedHeaders = true,
+        fadeInWindow = fadeIn,
+    ) { id ->
+        val leading = if (content?.subtitle != null) 1 else 0
+        val section = sections.indexOfFirst { it.id == id }.takeIf { it >= 0 } ?: return@rememberQuickLinks null
+        leading + sections.take(section).sumOf { 1 + it.entries.size }
+    }
     // A single chart's icon leads the bar title, like Instrument Leaderboards (issue #557,
     // web `AllRivalsPage` InstrumentHeader iconOnly); Common and combo lists have none.
     val titleInstrument = RivalScopes.singleInstrument(viewModel.scope)
@@ -122,6 +157,8 @@ fun AllRivalsScreen(viewModel: AllRivalsViewModel) {
         titleIcon = titleInstrument?.let { instrument ->
             { size -> InstrumentIcon(instrument, size = size, decorative = true, modifier = Modifier.testTag("fst.all-rivals.title-icon.${instrument.wireId}")) }
         },
+        actions = { QuickLinksAction(quickLinks, windowWidthDp().toInt()) },
+        fadeInWindow = fadeIn,
     ) { padding ->
         val scope = viewModel.scope
         if (scope == null) {
@@ -133,40 +170,89 @@ fun AllRivalsScreen(viewModel: AllRivalsViewModel) {
             LoadState.Loading -> LoadingView("Loading rivals", Modifier.padding(padding))
             is LoadState.Failed -> ServiceStatusView(current.issue, "Rivals unavailable", current.countdown, viewModel::retry, contentPadding = padding)
             is LoadState.Loaded -> {
-                val content = current.value
-                if (content.entries.isEmpty()) {
+                val loaded = current.value
+                if (loaded.sections.isEmpty()) {
                     Box(Modifier.padding(padding)) { RivalsMessage(RivalText.NO_RIVALS, null, "fst.all-rivals.empty") }
                     return@FestivalScreen
                 }
-                // One card of rows (#603, iOS `AllRivalsScreen`): full-line lazy segments with no gap,
-                // kept in the leading pane at a separating hinge (`foldLaneItem`).
-                AdaptiveCardGrid(
-                    contentPadding = PaddingValues(top = padding.calculateTopPadding() + 8.dp, bottom = padding.calculateBottomPadding()),
-                    minColumn = 360.dp,
-                    maxColumns = 1,
-                    testTag = "fst.all-rivals.list",
-                    verticalItemSpacing = 0.dp,
+                val firstHeader = loaded.sections.firstOrNull()?.let { allRivalsHeaderKey(it.id) }
+                val headerEdge = rememberPinnedHeaderEdge(
+                    listState, firstHeader, ALL_RIVALS_LIST_SPACING, ALL_RIVALS_IS_HEADER
+                )
+                val endSpace = rememberPinnedHeaderEndSpace(
+                    listState, firstHeader, ALL_RIVALS_LIST_SPACING,
+                    padding.calculateBottomPadding(), ALL_RIVALS_IS_HEADER
+                )
+                val headerStart = with(LocalDensity.current) { 16.dp.toPx() }
+                var listLeft by rememberMeasuredPx(0f)
+                BoxWithConstraints(
+                    Modifier.fillMaxSize()
+                        .onGloballyPositioned { listLeft = it.positionInWindow().x }
                 ) {
-                    // The top app bar already names the list and carries the chart icon (M3: the
-                    // top app bar holds the screen title), so the header only adds the rank line
-                    // or chart list. A single-chart song list has none (issues #108, #557).
-                    val subtitle = content.subtitle
-                    if (subtitle != null) {
-                        foldLaneItem(key = "header") {
-                            Text(
-                                subtitle,
-                                color = BrandTokens.textSecondary,
-                                style = MaterialTheme.typography.bodyLarge,
-                                modifier = Modifier.padding(bottom = 16.dp).testTag("fst.all-rivals.subtitle"),
-                            )
-                        }
-                    }
-                    val count = content.entries.size
-                    content.entries.forEachIndexed { index, entry ->
-                        foldLaneItem(key = entry.key(index), contentType = "rival") {
-                            // Every segment takes the card's one fade (`load-transition` R11).
-                            RivalCardSegment(index, count, Modifier.festivalFadeIn(revealed, fadeInStagger(1))) {
-                                RivalRow(entry, onClick = { shell.navigate(RivalRoutes.detail(entry.rival.accountId, entry.rival.displayName, scope)) })
+                    val wide = rememberWideColumns(maxWidth, listLeft.roundToInt(), 16.dp, 16.dp)
+                    ProvideFoldLane(wide.leadingPane) {
+                        LazyColumn(
+                            state = listState,
+                            contentPadding = PaddingValues(
+                                start = 16.dp,
+                                end = 16.dp,
+                                top = padding.calculateTopPadding() + 8.dp,
+                                bottom = padding.calculateBottomPadding() + endSpace,
+                            ),
+                            verticalArrangement = Arrangement.spacedBy(ALL_RIVALS_LIST_SPACING),
+                            modifier = Modifier.fillMaxSize()
+                                .pinnedHeaderEdgeFade(headerEdge, headerStart)
+                                .testTag("fst.all-rivals.list"),
+                        ) {
+                            loaded.subtitle?.let { subtitle ->
+                                item(key = "subtitle", contentType = "subtitle") {
+                                    FoldLane {
+                                        Text(
+                                            subtitle,
+                                            color = BrandTokens.textSecondary,
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            modifier = Modifier.padding(bottom = 4.dp)
+                                                .testTag("fst.all-rivals.subtitle"),
+                                        )
+                                    }
+                                }
+                            }
+                            loaded.sections.forEachIndexed { sectionIndex, section ->
+                                stickyHeader(
+                                    key = allRivalsHeaderKey(section.id),
+                                    contentType = "rival-header",
+                                ) {
+                                    FoldLane {
+                                        AllRivalsBucketHeader(section.id, section.title, headerEdge)
+                                    }
+                                }
+                                section.entries.forEachIndexed { rowIndex, entry ->
+                                    val key = entry.key(rowIndex)
+                                    item(key = key, contentType = "rival") {
+                                        FoldLane {
+                                            RivalCardSegment(
+                                                rowIndex,
+                                                section.entries.size,
+                                                Modifier
+                                                    .festivalFadeIn(revealed, fadeInStagger(sectionIndex))
+                                                    .then(rememberHiddenUnderPinnedHeader(headerEdge, key)),
+                                            ) {
+                                                RivalRow(
+                                                    entry,
+                                                    onClick = {
+                                                        shell.navigate(
+                                                            RivalRoutes.detail(
+                                                                entry.rival.accountId,
+                                                                entry.rival.displayName,
+                                                                scope,
+                                                            )
+                                                        )
+                                                    },
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -174,6 +260,31 @@ fun AllRivalsScreen(viewModel: AllRivalsViewModel) {
             }
         }
     }
+}
+
+private const val ALL_RIVALS_HEADER_PREFIX = "all-rivals-header:"
+
+private val ALL_RIVALS_LIST_SPACING = 0.dp
+
+private val ALL_RIVALS_IS_HEADER: (Any) -> Boolean = {
+    it is String && it.startsWith(ALL_RIVALS_HEADER_PREFIX)
+}
+
+private fun allRivalsHeaderKey(id: String): String = ALL_RIVALS_HEADER_PREFIX + id
+
+/**
+ * One sticky semantic bucket heading, recorded over the canonical pinned-header fade.
+ */
+@Composable
+private fun AllRivalsBucketHeader(id: String, title: String, edge: PinnedHeaderEdgeState) {
+    val key = allRivalsHeaderKey(id)
+    SectionHeader(
+        title,
+        rememberPinnedHeaderRecorder(key, edge.layers)
+            .then(rememberPinnedHeaderReadOrder(key, edge))
+            .padding(horizontal = 4.dp)
+            .testTag("fst.all-rivals.section.$id"),
+    )
 }
 
 // endregion

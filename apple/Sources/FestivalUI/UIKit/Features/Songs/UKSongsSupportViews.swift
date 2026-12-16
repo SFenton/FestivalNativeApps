@@ -232,6 +232,7 @@ final class UKSongsFilterActions: UIView {
         quickLinks.accessibilityHint = "Jumps to a section of this page"
         quickLinks.isHidden = true
         refreshSymbolSizes()
+        refreshAppearance()
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) {
             (actions: UKSongsFilterActions, _) in actions.refreshSymbolSizes()
         }
@@ -303,6 +304,7 @@ final class UKSongsFilterActions: UIView {
         overlayEdge = edge
         contentColumn = column
         NSLayoutConstraint.activate(overlayConstraints)
+        invalidateIntrinsicContentSize()
         refreshAppearance()
     }
 
@@ -498,20 +500,26 @@ final class UKSongsFilterActions: UIView {
         glyph(for: button).image
     }
 
+    private var measuredWidth: CGFloat {
+        stack.systemLayoutSizeFitting(
+            CGSize(width: UIView.layoutFittingCompressedSize.width, height: controlHeight),
+            withHorizontalFittingPriority: .fittingSizeLevel,
+            verticalFittingPriority: .required
+        ).width
+    }
+
     override var intrinsicContentSize: CGSize {
+        // When hosted beside `UKBottomSearchField`, `heightAnchor` already matches the field;
+        // reporting cached `controlHeight` vertically latches the row at its previous peak height.
         CGSize(
-            width: stack.systemLayoutSizeFitting(
-                CGSize(width: UIView.layoutFittingCompressedSize.width, height: controlHeight),
-                withHorizontalFittingPriority: .fittingSizeLevel,
-                verticalFittingPriority: .required
-            ).width,
-            height: controlHeight
+            width: measuredWidth,
+            height: overlayHost == nil ? controlHeight : UIView.noIntrinsicMetric
         )
     }
 
     /// The natural size of both independently presented actions.
     override func sizeThatFits(_ size: CGSize) -> CGSize {
-        intrinsicContentSize
+        CGSize(width: measuredWidth, height: controlHeight)
     }
 
     override func layoutSubviews() {
@@ -523,6 +531,7 @@ final class UKSongsFilterActions: UIView {
     override func didMoveToWindow() {
         super.didMoveToWindow()
         if window != nil {
+            refreshAppearance()
             maintainPresentation()
         }
     }
@@ -532,7 +541,9 @@ final class UKSongsFilterActions: UIView {
         overlayConstraints.removeAll()
         overlayEdge = nil
         if overlayHost != nil { removeFromSuperview() }
+        overlayHost = nil
         splitPresentation = false
+        invalidateIntrinsicContentSize()
     }
 
     private func updateOverlayEdge(layoutDirection: UIUserInterfaceLayoutDirection) {

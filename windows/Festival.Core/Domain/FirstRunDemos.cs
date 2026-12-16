@@ -520,7 +520,7 @@ public sealed record FirstRunDemoRival(string AccountId, string DisplayName, int
     public string Id => AccountId;
 
     /// <summary>
-    /// The real Rivals row's pills as one line ("{n} songs ahead · {m} songs behind", player's perspective), with no
+    /// The real Rivals row's pills as one line ("{n} songs Ahead · {m} songs Behind", player's perspective), with no
     /// shared-song count, so the demo matches the row it introduces (issue #267).
     /// </summary>
     public string CountsText => $"{RivalRowText.Ahead(BehindCount)} · {RivalRowText.Behind(AheadCount)}";
