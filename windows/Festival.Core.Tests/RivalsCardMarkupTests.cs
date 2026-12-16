@@ -59,10 +59,17 @@ public class RivalsCardMarkupTests
         Assert.Equal("True", Attr(view, "FadeIn.Together"));
         Assert.Null(Attr(view, "FadeIn.Stagger"));
 
-        var template = Assert.Single(view.Descendants(), e => e.Name.LocalName == "DataTemplate");
+        var template = Assert.Single(
+            view.Descendants(),
+            e => e.Name.LocalName == "DataTemplate"
+                && e.Descendants().Any(child => child.Name.LocalName == row)
+        );
         Assert.Single(template.Descendants(), e => e.Name.LocalName == row);
         AssertHairline(template);
-        Assert.Contains("GroupedRows.ApplyToContainer(sender, args)", File.ReadAllText(Path.Combine(AppRoot, "Pages", code)), StringComparison.Ordinal);
+        var apply = page == "AllRivalsPage.xaml"
+            ? "GroupedRows.ApplyToGroupContainer(sender, args, ViewModel.Sections)"
+            : "GroupedRows.ApplyToContainer(sender, args)";
+        Assert.Contains(apply, File.ReadAllText(Path.Combine(AppRoot, "Pages", code)), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -77,6 +84,16 @@ public class RivalsCardMarkupTests
         var list = Load("Pages", "AllRivalsPage.xaml").Descendants().Single(e => Attr(e, "AutomationProperties.AutomationId") == "fst.all-rivals.list");
         Assert.Equal("None", Attr(list, "SelectionMode"));
         Assert.Null(Attr(list, "SelectionChanged"));
+    }
+
+    [Fact]
+    public void AllRivalsUsesGroupedStickySectionsAndQuickLinks()
+    {
+        var page = Load("Pages", "AllRivalsPage.xaml");
+        var source = Assert.Single(page.Descendants(), e => e.Name.LocalName == "CollectionViewSource");
+        Assert.Equal("True", Attr(source, "IsSourceGrouped"));
+        Assert.NotNull(page.Descendants().SingleOrDefault(e => Attr(e, "AutomationProperties.AutomationId") == "fst.all-rivals.section-header"));
+        Assert.Contains("QuickLinksHost", File.ReadAllText(Path.Combine(AppRoot, "Pages", "AllRivalsPage.xaml.cs")), StringComparison.Ordinal);
     }
 
     #endregion

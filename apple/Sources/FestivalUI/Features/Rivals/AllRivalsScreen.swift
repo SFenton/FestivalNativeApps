@@ -21,6 +21,7 @@ struct AllRivalsScreen: View {
     /// The in-list title has scrolled under the bar: the bar shows the compact
     /// instrument icon and title instead (Full Rankings, issues #294, #557).
     @State private var titleHidden = false
+    @State private var quickLinks = QuickLinksController()
     @Environment(\.openProfile) private var openProfile
     @Environment(\.deviceLayout) private var layout
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -145,6 +146,7 @@ struct AllRivalsScreen: View {
                 )
             }
             #endif
+            QuickLinksToolbarItem(quickLinks)
         }
         .festivalTitleDisplayMode(.inline)
         .task(id: scope) { await load() }
@@ -173,11 +175,13 @@ struct AllRivalsScreen: View {
         }
     }
 
+    @ViewBuilder
     private func list(_ rows: [AllRivalsRow]) -> some View {
+        let buckets = AllRivalsBucket.group(rows, direction: \.direction)
         ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
+            LazyVStack(alignment: .leading, spacing: 12, pinnedViews: [.sectionHeaders]) {
                 // The page's own title, icon first, like Full Rankings (#557); the
-                // card below repeats no section title (web `AllRivalsPage`).
+                // Ahead/Behind cards are separate landmarks below it.
                 InstrumentPageTitle(
                     instrument: Self.titleInstrument(for: scope), title: title, style: .header,
                     identifier: "fst.all-rivals.title"
@@ -191,23 +195,45 @@ struct AllRivalsScreen: View {
                 } action: { hidden in
                     titleHidden = hidden
                 }
-                FestivalGlassSection {
-                    ForEach(rows) { row in
-                        ListDetailLink(
-                            value: AppRoute.rivalDetail(
-                                rivalId: row.accountId, name: row.displayName, scope: scope
-                            )
-                        ) {
-                            row.content
+                ForEach(buckets, id: \.section.id) { bucket in
+                    Section {
+                        FestivalGlassSection {
+                            ForEach(bucket.rows) { row in
+                                ListDetailLink(
+                                    value: AppRoute.rivalDetail(
+                                        rivalId: row.accountId, name: row.displayName, scope: scope
+                                    )
+                                ) {
+                                    row.content
+                                }
+                                .accessibilityIdentifier("fst.all-rivals.row.\(row.accountId)")
+                            }
                         }
-                        .accessibilityIdentifier("fst.all-rivals.row.\(row.accountId)")
+                        .padding(.horizontal, 16)
+                        .festivalFadeIn(isLoaded: true)
+                    } header: {
+                        Text(bucket.section.title)
+                            .font(.subheadline.bold())
+                            .foregroundStyle(FestivalText.primary)
+                            .padding(.horizontal, 20)
+                            .padding(.vertical, 6)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(BrandTokens.appBackground)
+                            .overlay(alignment: .bottom) {
+                                Rectangle().fill(BrandTokens.glassBorder).frame(height: 1)
+                            }
+                            .accessibilityAddTraits(.isHeader)
+                            .accessibilityIdentifier("fst.all-rivals.section.\(bucket.section.id)")
+                            .quickLinkSection(bucket.section.quickLink)
                     }
                 }
-                .padding(.horizontal, 16)
-                .festivalFadeIn(isLoaded: true)
             }
             .padding(.vertical, 12)
         }
+        .quickLinks(
+            quickLinks, title: "Quick Links",
+            sections: AllRivalsBucket.quickLinks(buckets)
+        )
     }
 
     @MainActor
@@ -259,9 +285,80 @@ struct AllRivalsScreen: View {
     }
 }
 
+// MARK: - Direction buckets
+
+/// The two semantic All Rivals buckets, always presented Ahead before Behind.
+enum AllRivalsBucketSection: CaseIterable, Hashable, Sendable {
+    case ahead
+    case behind
+
+    /// Stable Quick Links and section identifier.
+    var id: String {
+        switch self {
+        case .ahead: "ahead"
+        case .behind: "behind"
+        }
+    }
+
+    /// Title Case section heading; spoken row prose remains lowercase.
+    var title: String {
+        switch self {
+        case .ahead: "Ahead"
+        case .behind: "Behind"
+        }
+    }
+
+    /// The list side represented by this bucket.
+    var direction: RivalDirection {
+        switch self {
+        case .ahead: .above
+        case .behind: .below
+        }
+    }
+
+    /// Native Quick Links metadata.
+    var quickLink: QuickLinkSection {
+        QuickLinkSection(id: id, title: title, icon: .system(symbol))
+    }
+
+    private var symbol: String {
+        switch self {
+        case .ahead: "arrow.up"
+        case .behind: "arrow.down"
+        }
+    }
+}
+
+/// One non-empty semantic bucket of All Rivals rows.
+struct AllRivalsBucket<Row>: Identifiable, Hashable where Row: Hashable {
+    let section: AllRivalsBucketSection
+    let rows: [Row]
+
+    var id: String { section.id }
+
+    /// Splits rows into non-empty Ahead/Behind buckets in canonical order.
+    ///
+    /// - Parameters:
+    ///   - rows: Loaded rows in any order.
+    ///   - direction: Extracts the row's wire side.
+    /// - Returns: Populated buckets, Ahead then Behind.
+    static func group(_ rows: [Row], direction: (Row) -> RivalDirection) -> [Self] {
+        AllRivalsBucketSection.allCases.compactMap { section in
+            let selected = rows.filter { direction($0) == section.direction }
+            return selected.isEmpty ? nil : Self(section: section, rows: selected)
+        }
+    }
+
+    /// Quick Links are inert with fewer than two semantic sections.
+    static func quickLinks(_ buckets: [Self]) -> [QuickLinkSection] {
+        guard buckets.count >= 2 else { return [] }
+        return buckets.map(\.section.quickLink)
+    }
+}
+
 /// Type-erased row so one list can render either `RivalSummary` or
 /// `LeaderboardRivalSummary` rows without duplicating the screen body.
-struct AllRivalsRow: Identifiable {
+struct AllRivalsRow: Identifiable, Hashable {
     let accountId: String
     let displayName: String?
     let direction: RivalDirection
@@ -282,4 +379,15 @@ struct AllRivalsRow: Identifiable {
     }
 
     var id: String { accountId }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.accountId == rhs.accountId && lhs.displayName == rhs.displayName
+            && lhs.direction == rhs.direction
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(accountId)
+        hasher.combine(displayName)
+        hasher.combine(direction)
+    }
 }

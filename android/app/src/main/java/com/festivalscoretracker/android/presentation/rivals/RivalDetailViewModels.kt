@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.festivalscoretracker.android.core.model.Instrument
 import com.festivalscoretracker.android.core.model.Song
+import com.festivalscoretracker.android.core.rivals.AllRivalsSection
 import com.festivalscoretracker.android.core.rivals.RivalCategorization
 import com.festivalscoretracker.android.core.rivals.RivalCategory
 import com.festivalscoretracker.android.core.rivals.RivalCommonRivals
@@ -40,10 +41,17 @@ import kotlinx.coroutines.launch
  * A full rivals list.
  *
  * @property scope Resolved scope (rows carry it into Rival Detail).
- * @property entries Above, then below.
+ * @property sections Non-empty Ahead, then Behind buckets.
  * @property subtitle Leaderboard rank line or the Common/combo charts, if any.
  */
-data class AllRivalsContent(val scope: RivalScope, val entries: List<RivalEntry>, val subtitle: String?)
+data class AllRivalsContent(
+    val scope: RivalScope,
+    val sections: List<AllRivalsSection>,
+    val subtitle: String?,
+) {
+    /** Rows in semantic section and row order. */
+    val entries: List<RivalEntry> get() = sections.flatMap { it.entries }
+}
 
 /**
  * All Rivals logic (web `AllRivalsPage`): one scope's complete list. Common Rivals
@@ -89,19 +97,19 @@ class AllRivalsViewModel(
         is RivalScope.Leaderboard -> {
             val list = repository.leaderboardList(accountId, scope.instrument, scope.rankBy, refresh)
             val rank = list.userRank?.let { "Your rank: #${"%,d".format(it)} · ${scope.rankBy.label}" }
-            AllRivalsContent(scope, rivalEntries(list.above, list.below), rank)
+            AllRivalsContent(scope, AllRivalsSection.group(rivalEntries(list.above, list.below)), rank)
         }
         is RivalScope.Song -> if (scope.isCommon) {
             val lists = loadCommonLists(scope.instruments, refresh)
             val (above, below) = RivalCommonRivals.intersect(lists)
-            AllRivalsContent(scope, rivalEntries(above, below), scope.instruments.joinToString(" · ") { it.label })
+            AllRivalsContent(scope, AllRivalsSection.group(rivalEntries(above, below)), scope.instruments.joinToString(" · ") { it.label })
         } else {
             val list = repository.list(accountId, scope.instruments.single().wireId, refresh)
-            AllRivalsContent(scope, rivalEntries(list.above, list.below), null)
+            AllRivalsContent(scope, AllRivalsSection.group(rivalEntries(list.above, list.below)), null)
         }
         is RivalScope.Combo -> {
             val list = repository.list(accountId, scope.token, refresh)
-            AllRivalsContent(scope, rivalEntries(list.above, list.below), scope.instruments.joinToString(" · ") { it.label })
+            AllRivalsContent(scope, AllRivalsSection.group(rivalEntries(list.above, list.below)), scope.instruments.joinToString(" · ") { it.label })
         }
         is RivalScope.FromSettings -> error("Settings scopes are resolved before loading")
     }

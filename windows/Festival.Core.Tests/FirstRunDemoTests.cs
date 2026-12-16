@@ -354,9 +354,9 @@ public class FirstRunDemoTests
         try
         {
             var keyDrifter = FirstRunDemos.RivalsAbove[0];
-            Assert.Equal("66 songs ahead · 82 songs behind", keyDrifter.CountsText);
-            Assert.Equal("KeyDrifter · 66 songs ahead · 82 songs behind", keyDrifter.GroupLine);
-            Assert.Equal(new FirstRunDemoRow("KeyDrifter", "66 songs ahead · 82 songs behind", "▲ 12"), keyDrifter.Row);
+            Assert.Equal("66 songs Ahead · 82 songs Behind", keyDrifter.CountsText);
+            Assert.Equal("KeyDrifter · 66 songs Ahead · 82 songs Behind", keyDrifter.GroupLine);
+            Assert.Equal(new FirstRunDemoRow("KeyDrifter", "66 songs Ahead · 82 songs Behind", "▲ 12"), keyDrifter.Row);
             Assert.Equal("▼ 10", FirstRunDemos.RivalsBelow[0].Row.Value);
             var all = FirstRunDemos.RivalsAbove.Concat(FirstRunDemos.RivalsBelow)
                 .Concat(FirstRunDemos.InstrumentRivals.Values.SelectMany(p => p.Above.Concat(p.Below)));

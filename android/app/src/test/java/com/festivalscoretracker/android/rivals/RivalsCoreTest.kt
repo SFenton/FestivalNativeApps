@@ -35,6 +35,7 @@ import com.festivalscoretracker.android.core.rivals.RivalsListResponse
 import com.festivalscoretracker.android.core.rivals.rivalEntries
 import com.festivalscoretracker.android.ui.design.CardSegment
 import com.festivalscoretracker.android.ui.quicklinks.quickLinkIcon
+import com.festivalscoretracker.android.core.rivals.AllRivalsSection
 import java.util.Locale
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -459,9 +460,26 @@ class RivalsCoreTest {
         val lead = RivalQuickLinks.hub("leaderboard.Solo_Guitar", "Lead Rivals", Instrument.Lead)
         assertEquals(Instrument.Lead, lead.instrument)
         assertNull(lead.icon)
+        val allSections = AllRivalsSection.group(rivalEntries(
+            listOf(RivalSummary("above", "Ahead", 1.0, 1, 1, 0)),
+            listOf(RivalSummary("below", "Behind", 1.0, 1, 1, 0)),
+        ))
+        assertEquals(
+            listOf("ahead" to "arrow-up", "behind" to "arrow-down"),
+            RivalQuickLinks.allRivals(allSections).map { it.id to it.icon },
+        )
+        assertTrue(RivalQuickLinks.allRivals(allSections.take(1)).isEmpty())
         // Rival Detail: web `rival-category:<key>` with the category title.
         val categories = listOf(RivalCategory("almost_passed", "Almost Passed", "d", RivalSentiment.entries.first(), emptyList()))
         assertEquals(listOf("rival-category:almost_passed" to "Almost Passed"), RivalQuickLinks.rivalDetail(categories).map { it.id to it.title })
+    }
+
+    @Test
+    fun rivalChipCopyIsTitleCaseButSpokenProseIsLowercase() {
+        assertEquals("12 songs Ahead", RivalText.aheadChip(12))
+        assertEquals("567 songs Behind", RivalText.behindChip(567))
+        assertEquals("12 songs ahead", RivalText.aheadSpoken(12))
+        assertEquals("567 songs behind", RivalText.behindSpoken(567))
     }
 
     @Test

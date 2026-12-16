@@ -70,7 +70,7 @@ struct RivalsChooseProfileState: View {
 /// card per group, with flat rows inside — never a card per row).
 ///
 /// Field placement mirrors the web's `RivalRow.tsx`, including its slightly
-/// surprising pairing: the "ahead" pill shows `behindCount` and the "behind"
+/// surprising pairing: the "Ahead" pill shows `behindCount` and the "Behind"
 /// pill shows `aheadCount` (both counts are from the rival's own perspective in
 /// the wire payload). Unlike the web, it omits the trailing "N shared" count,
 /// which is always ahead + behind (issue #40).
@@ -147,10 +147,10 @@ struct RivalRowCopy: Equatable, Sendable {
         self.aheadCount = aheadCount
     }
 
-    /// The green pill, e.g. "12 ahead".
-    var aheadPill: String { "\(behindCount) ahead" }
-    /// The red pill, e.g. "3 behind".
-    var behindPill: String { "\(aheadCount) behind" }
+    /// The green pill, e.g. "12 Ahead".
+    var aheadPill: String { "\(behindCount) Ahead" }
+    /// The red pill, e.g. "3 Behind".
+    var behindPill: String { "\(aheadCount) Behind" }
     /// The row's single VoiceOver label.
     var accessibilityLabel: String { "\(name), \(behindCount) songs ahead, \(aheadCount) songs behind" }
 }
@@ -158,7 +158,7 @@ struct RivalRowCopy: Equatable, Sendable {
 // MARK: - Rival status pill
 
 /// The red/green capsule every Rivals card draws its standing in (pattern `rival-rows` R2):
-/// the hub rows' "N ahead" / "N behind" counts and the song rows' "#rank Name" sides.
+/// the hub rows' "N Ahead" / "N Behind" counts and the song rows' "#rank Name" sides.
 ///
 /// The text always carries the meaning, so colour is never the only signal (HIG Color:
 /// "Avoid relying solely on color"); red text uses ``RivalStatusText/readable(_:)``.
