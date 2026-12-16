@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import OSLog
+import os
 
 /// Durable public-sync state. Blobs remain usable while cursors are reset.
 public struct SyncState: Codable, Sendable, Equatable {
@@ -41,6 +42,9 @@ public actor SyncStateStore {
     public let rootDirectory: URL?
     private let fileManager: FileManager
     private var state = SyncState()
+    private let rawToSha256Mirror = OSAllocatedUnfairLock<[String: String]>(
+        initialState: [:]
+    )
     public private(set) var writesEnabled = true
 
     public init(
@@ -56,6 +60,7 @@ public actor SyncStateStore {
         if let data = try? Data(contentsOf: location),
            let decoded = try? JSONDecoder().decode(SyncState.self, from: data) {
             state = decoded
+            rawToSha256Mirror.withLock { $0 = decoded.rawToSha256 }
         }
     }
 
@@ -116,6 +121,8 @@ public actor SyncStateStore {
         state.rawToSha256 = next.values.reduce(into: [:]) { result, item in
             result[item.raw] = item.sha256
         }
+        let mirror = state.rawToSha256
+        rawToSha256Mirror.withLock { $0 = mirror }
         state.cursor = cursor
         state.etag = etag
         state.position = domain.position
@@ -141,6 +148,7 @@ public actor SyncStateStore {
     public func removeMapping(raw: String) {
         guard writesEnabled, state.rawToSha256[raw] != nil else { return }
         state.rawToSha256[raw] = nil
+        rawToSha256Mirror.withLock { $0[raw] = nil }
         state.etag = nil
         state.position = nil
         persist()
@@ -148,6 +156,11 @@ public actor SyncStateStore {
 
     public func sha256(raw: String) -> String? {
         state.rawToSha256[raw]
+    }
+
+    /// Read the last applied raw-to-SHA mirror without entering the store actor.
+    public nonisolated func cachedSHA256(raw: String) -> String? {
+        rawToSha256Mirror.withLock { $0[raw] }
     }
 
     public var needsLegacyProbe: Bool {
@@ -163,6 +176,7 @@ public actor SyncStateStore {
     /// Explicitly forget all sync state and remove its durable snapshot.
     public func clearAll() {
         state = SyncState()
+        rawToSha256Mirror.withLock { $0.removeAll(keepingCapacity: true) }
         guard let rootDirectory else { return }
         try? fileManager.removeItem(
             at: rootDirectory.appendingPathComponent("state.json")

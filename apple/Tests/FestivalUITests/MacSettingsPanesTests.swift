@@ -128,4 +128,58 @@ func macSettingsPaneShowsOnlyItsSettings(_ pane: SettingsPane) async throws {
     // The accordion speaks "Text, Collapsed"; the pop-up button only its choice.
     assertRendersContent(host, image: image, containing: ["Text"], notContaining: ["Collapsed", "Expanded"])
 }
+
+@MainActor
+private func allViews(in view: NSView) -> [NSView] {
+    [view] + view.subviews.flatMap(allViews)
+}
+
+@MainActor
+@Test func macConfirmableToggleSpaceRequestsConfirmationWithoutMovingKnob() async throws {
+    var isOn = true
+    var requests = 0
+    let size = CGSize(width: 640, height: 96)
+    let host = nativeHostedView(
+        ConfirmableSettingsToggle(
+            title: "Album Art Sync",
+            detail: "Keep album art on this device.",
+            isOn: Binding(get: { isOn }, set: { isOn = $0 }),
+            confirmOff: true,
+            onRequestOff: { requests += 1 }
+        )
+        .accessibilityIdentifier("fst.settings.sync")
+        .padding(16)
+        .frame(width: size.width, height: size.height)
+        .preferredColorScheme(.dark),
+        size: size
+    )
+    let window = nativeHostedWindow(host, size: size)
+    defer { window.orderOut(nil) }
+    _ = try await nativeHostedSettle(host, untilText: ["Album Art Sync"])
+    let control = try #require(
+        allViews(in: host).compactMap { $0 as? NSSwitch }.first
+    )
+    #expect(window.makeFirstResponder(control))
+
+    for type in [NSEvent.EventType.keyDown, .keyUp] {
+        let event = try #require(NSEvent.keyEvent(
+            with: type,
+            location: .zero,
+            modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: window.windowNumber,
+            context: nil,
+            characters: " ",
+            charactersIgnoringModifiers: " ",
+            isARepeat: false,
+            keyCode: 49
+        ))
+        window.sendEvent(event)
+    }
+    try await Task.sleep(for: .milliseconds(20))
+
+    #expect(requests == 1)
+    #expect(isOn)
+    #expect(control.state == .on)
+}
 #endif

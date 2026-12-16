@@ -8,7 +8,7 @@
       "title": "Artwork background",
       "status": "current",
       "doc": ".agents/patterns/artwork-background.md",
-      "summary": "One decorative dimmed carousel behind the shell, splits and native Duo rail, static focused song covers, reduced-motion still art and independent image-art/bulk Cellular gates. Launch/backdrop bases are pure black; reveals are bitmap-ready and recovery generations avoid foreground double-play. Apple prioritizes Songs, then visible art, then bulk sync; dedupes canonical URLs with scope-aware cancellation; keeps fully synced foreground probes silent; uses didActivate/didEnterBackground as the sole iOS lifecycle triggers; and publishes completion only after persistence and storage settle. Apple stores uncapped SHA-addressed Sync artwork, reconciles on-demand and mirror bytes, quarantines corrupt sync items, preserves readable art while writes are OFF and clears only the Artwork root. Songs use an independent always-on Sync/Songs snapshot and quiet same-publication revisions.",
+      "summary": "One decorative dimmed carousel behind the shell, splits and native Duo rail, static focused song covers, reduced-motion still art and independent image-art/bulk Cellular gates. Launch/backdrop bases are pure black; reveals are bitmap-ready and recovery generations avoid foreground double-play. Apple prioritizes Songs, then visible art, then bulk sync; pushes monitor paths without off-main notifications; dedupes canonical URLs with scoped thumbnail joins and cancellation; and keeps fully synced foreground probes silent. Apple stores uncapped SHA-addressed artwork behind lock-protected superset read indexes and single-flight re-entrant hygiene, preserves readable art while writes are OFF and starts 12 tile-keyed visible Songs loads before a strictly local-only prime. Songs use an independent always-on Sync/Songs snapshot and quiet same-publication revisions.",
       "keywords": ["artwork", "backdrop", "carousel", "album art", "thumbnail", "prefetch", "background", "reduced motion", "data saver", "cover retry", "sync", "quarantine", "recovery"],
       "web": [
         {"path": "components/shell/AnimatedBackground.tsx", "symbol": "AnimatedBackground"},
@@ -4673,7 +4673,7 @@
       "title": "Settings toggle row",
       "status": "current",
       "doc": ".agents/patterns/settings-toggle-row.md",
-      "summary": "A Settings on/off row (title, description, disabled reason, trailing switch) is one switch element whose whole row is the touch target: at least 44 pt on iOS/iPadOS and 56 dp on Android, one flip per tap, no flip while disabled, applied once per platform so new switches inherit it. The Mac keeps the system switch at its control size.",
+      "summary": "A Settings on/off row (title, description, disabled reason, trailing switch) is one switch element whose whole row is the touch target: at least 44 pt on iOS/iPadOS and 56 dp on Android, one flip per tap, no flip while disabled, applied once per platform so new switches inherit it. The Mac keeps the system switch at its control size. Confirmed OFF keeps one native switch at ON until an alert confirms, including UIKit presenter-busy and macOS Space-key paths.",
       "keywords": [
         "toggle",
         "switch",
@@ -4709,6 +4709,10 @@
           {
             "path": "apple/Sources/FestivalUI/Features/Settings/SettingsRowToggleStyle.swift",
             "symbol": "settingsRowToggles"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/Features/Settings/SettingsRowToggleStyle.swift",
+            "symbol": "ConfirmableSettingsToggle"
           }
         ],
         "android": [

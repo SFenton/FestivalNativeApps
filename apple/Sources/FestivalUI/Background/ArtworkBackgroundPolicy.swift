@@ -1,6 +1,7 @@
 import Foundation
 import Network
 import Observation
+import os
 import SwiftUI
 import FestivalCore
 #if os(iOS)
@@ -17,6 +18,8 @@ final class ArtworkNetworkStatus {
     private let monitor = NWPathMonitor()
     @ObservationIgnored
     private let queue = DispatchQueue(label: "com.sfenton.festivalscoretracker.artwork-network")
+    @ObservationIgnored
+    private let latestPathSequence = OSAllocatedUnfairLock<UInt64>(initialState: 0)
     private(set) var pathKnown = false
     private(set) var pathSatisfied = false
     private(set) var isConstrained = false
@@ -25,15 +28,46 @@ final class ArtworkNetworkStatus {
     /// Observe the current network path without persisting or requesting data.
     private init() {
         monitor.pathUpdateHandler = { [weak self] path in
-            let constrained = path.isConstrained
-            let satisfied = path.status == .satisfied
-            let expensive = path.isExpensive
+            guard let self else { return }
+            #if DEBUG
+            let resolved = Self.debugPathOverride(
+                ProcessInfo.processInfo.environment["FST_DEBUG_NETWORK_PATH"]
+            )
+            #else
+            let resolved: (
+                satisfied: Bool, constrained: Bool, expensive: Bool
+            )? = nil
+            #endif
+            let constrained = resolved?.constrained ?? path.isConstrained
+            let satisfied = resolved?.satisfied ?? (path.status == .satisfied)
+            let expensive = resolved?.expensive ?? path.isExpensive
+            let lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+            let sequence = self.latestPathSequence.withLock { state -> UInt64 in
+                state &+= 1
+                return state
+            }
+            if resolved == nil {
+                ArtworkNetworkGate.shared.updatePath(
+                    known: true, satisfied: satisfied,
+                    constrained: constrained, expensive: expensive,
+                    lowPower: lowPower, notify: false
+                )
+            }
             Task { @MainActor [weak self] in
-                self?.isConstrained = constrained
-                self?.isExpensive = expensive
-                self?.pathSatisfied = satisfied
-                self?.pathKnown = true
-                self?.refreshGate()
+                guard let self,
+                      self.latestPathSequence.withLock({ $0 }) == sequence else { return }
+                let mirrorChanged = self.pathKnown != true
+                    || self.pathSatisfied != satisfied
+                    || self.isConstrained != constrained
+                    || self.isExpensive != expensive
+                self.isConstrained = constrained
+                self.isExpensive = expensive
+                self.pathSatisfied = satisfied
+                self.pathKnown = true
+                self.refreshGate(notify: false)
+                if mirrorChanged {
+                    ArtworkNetworkGate.shared.postGenerationChange()
+                }
             }
         }
         monitor.start(queue: queue)
@@ -78,6 +112,26 @@ final class ArtworkNetworkStatus {
         known && satisfied
     }
 
+    /// Parse deterministic launch-time network paths without touching main actor state.
+    nonisolated static func debugPathOverride(
+        _ raw: String?
+    ) -> (satisfied: Bool, constrained: Bool, expensive: Bool)? {
+        switch raw {
+        case "wifi":
+            (true, false, false)
+        case "wifi-constrained":
+            (true, true, false)
+        case "cellular":
+            (true, false, true)
+        case "cellular-constrained":
+            (true, true, true)
+        case "offline":
+            (false, false, false)
+        default:
+            nil
+        }
+    }
+
     private func refreshGate(notify: Bool = true) {
         #if os(iOS)
         let active = UIApplication.shared.connectedScenes.contains {
@@ -86,34 +140,25 @@ final class ArtworkNetworkStatus {
         #else
         let active = NSApp?.isActive == true
         #endif
-        var constrained = isConstrained
-        var expensive = isExpensive
-        var satisfied = pathSatisfied
         #if DEBUG
-        switch ProcessInfo.processInfo.environment["FST_DEBUG_NETWORK_PATH"] {
-        case "wifi":
-            satisfied = true; constrained = false; expensive = false
-        case "wifi-constrained":
-            satisfied = true; constrained = true; expensive = false
-        case "cellular":
-            satisfied = true; constrained = false; expensive = true
-        case "cellular-constrained":
-            satisfied = true; constrained = true; expensive = true
-        case "offline":
-            satisfied = false; constrained = false; expensive = false
-        default:
-            break
-        }
-        if ProcessInfo.processInfo.environment["FST_DEBUG_NETWORK_PATH"] != nil {
+        if let override = Self.debugPathOverride(
+            ProcessInfo.processInfo.environment["FST_DEBUG_NETWORK_PATH"]
+        ) {
             pathKnown = true
-            pathSatisfied = satisfied
-            isConstrained = constrained
-            isExpensive = expensive
+            pathSatisfied = override.satisfied
+            isConstrained = override.constrained
+            isExpensive = override.expensive
+            ArtworkNetworkGate.shared.update(
+                pathKnown: true, pathSatisfied: override.satisfied,
+                constrained: override.constrained, expensive: override.expensive,
+                lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled,
+                sceneActive: active, notify: notify
+            )
+            ArtworkNetworkGate.shared.syncDefaults(notify: notify)
+            return
         }
         #endif
-        ArtworkNetworkGate.shared.update(
-            pathKnown: pathKnown, pathSatisfied: satisfied,
-            constrained: constrained, expensive: expensive,
+        ArtworkNetworkGate.shared.updateSceneAndPower(
             lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled,
             sceneActive: active, notify: notify
         )

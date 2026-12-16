@@ -1,5 +1,10 @@
 import Foundation
 import FestivalCore
+#if os(iOS)
+import UIKit
+#else
+import AppKit
+#endif
 
 // MARK: - Settings snapshot
 
@@ -590,8 +595,38 @@ struct SongsPipeline {
     // MARK: Artwork
 
     /// Rows primed before the very first reveal, and how long priming may block it.
-    static let artworkPrimeCount = 10
+    static let artworkPrimeCount = 12
     static let artworkPrimeTimeout = Duration.milliseconds(150)
+
+    /// Resolve the first visible song art after the current instrument and sort.
+    static func firstArtworkRaws(
+        for payload: CatalogPayload, instrument: Instrument?, settings: SongsSettings
+    ) -> [String] {
+        let filtered = payload.catalog.songs.filter { song in
+            instrument.map(song.supports) ?? true
+        }
+        let sortMode = settings.sortMode
+        let ordered = (try? SongCatalogSort.sorted(
+            filtered,
+            mode: sortMode.group == .catalogue && sortMode != .shop
+                ? sortMode : .title,
+            ascending: settings.sortAscending
+        )) ?? filtered
+        return ordered.prefix(artworkPrimeCount).compactMap {
+            $0.albumArt?.isEmpty == false ? $0.albumArt : nil
+        }
+    }
+
+    /// Start tile-keyed visible loads without delaying the Songs reveal.
+    @MainActor
+    static func warmFirstArtwork(
+        raws: [String], session: FestivalSession, sceneForeground: Bool? = nil
+    ) {
+        guard sceneForeground ?? hasForegroundScene else { return }
+        session.warmVisibleArtwork(
+            raws: raws, maxPixels: ArtworkTile.decodedEdge(for: 44)
+        )
+    }
 
     /// Decodes the first visible rows' artwork before the very first reveal, so those rows
     /// hit the in-memory cache instantly once shown (no spinner flash). Bounded by
@@ -605,14 +640,9 @@ struct SongsPipeline {
     static func primeFirstArtwork(
         for payload: CatalogPayload, session: FestivalSession, instrument: Instrument?, settings: SongsSettings
     ) async {
-        let filtered = payload.catalog.songs.filter { song in instrument.map(song.supports) ?? true }
-        let sortMode = settings.sortMode
-        let ordered = (try? SongCatalogSort.sorted(
-            filtered, mode: sortMode.group == .catalogue && sortMode != .shop ? sortMode : .title,
-            ascending: settings.sortAscending
-        )) ?? filtered
-        let artworkPaths = ordered.prefix(artworkPrimeCount)
-            .compactMap { $0.albumArt?.isEmpty == false ? $0.albumArt : nil }
+        let artworkPaths = firstArtworkRaws(
+            for: payload, instrument: instrument, settings: settings
+        )
         guard !artworkPaths.isEmpty else { return }
         let state = PrimeWaitState()
         await withTaskCancellationHandler {
@@ -623,7 +653,9 @@ struct SongsPipeline {
                         for raw in artworkPaths {
                             downloads.addTask {
                                 _ = try? await session.preparedArtwork(
-                                    raw: raw, maxPixels: 132, allowNetwork: false,
+                                    raw: raw,
+                                    maxPixels: ArtworkTile.decodedEdge(for: 44),
+                                    allowNetwork: false,
                                     scope: .backdrop
                                 )
                             }
@@ -640,6 +672,22 @@ struct SongsPipeline {
         } onCancel: {
             Task { @MainActor in state.finish() }
         }
+    }
+
+    @MainActor
+    private static var hasForegroundScene: Bool {
+        #if os(iOS)
+        UIApplication.shared.connectedScenes.contains {
+            guard let scene = $0 as? UIWindowScene else { return false }
+            return scene.activationState == .foregroundActive
+                || scene.activationState == .foregroundInactive
+        }
+        #else
+        guard let app = NSApp else { return true }
+        guard !app.isHidden else { return false }
+        return app.windows.isEmpty
+            || app.windows.contains { $0.isVisible && !$0.isMiniaturized }
+        #endif
     }
 }
 

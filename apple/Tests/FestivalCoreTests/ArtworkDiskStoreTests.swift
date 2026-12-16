@@ -539,3 +539,132 @@ private func artworkV2Root() -> URL {
         atPath: root.appendingPathComponent("manifest.json").path
     ))
 }
+
+@Test func startupHygieneDoesNotBlockReadsWhileTrashIsRemoved() async throws {
+    let root = artworkV2Root()
+    let appRoot = root
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+    let trash = appRoot.appendingPathComponent("Sync.trash-slow")
+    defer { try? FileManager.default.removeItem(at: appRoot) }
+    try FileManager.default.createDirectory(
+        at: trash, withIntermediateDirectories: true
+    )
+    for index in 0..<2_000 {
+        try Data([0]).write(
+            to: trash.appendingPathComponent("\(index)")
+        )
+    }
+    let store = ArtworkDiskStore(
+        rootDirectory: root, startupHygiene: .manual
+    )
+    let hygiene = Task { await store.runStartupHygieneIfNeeded() }
+    await Task.yield()
+    let started = ContinuousClock.now
+    let usage = await store.usage()
+    #expect(ContinuousClock.now - started < .seconds(1))
+    #expect(usage.count == 0)
+    #expect((await hygiene.value).removedTrashDirectories == 1)
+}
+
+@Test func startupHygieneIsSingleFlight() async throws {
+    let root = artworkV2Root()
+    let appRoot = root
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+    let trash = appRoot.appendingPathComponent("Sync.trash-single-flight")
+    defer { try? FileManager.default.removeItem(at: appRoot) }
+    try FileManager.default.createDirectory(
+        at: trash, withIntermediateDirectories: true
+    )
+    let store = ArtworkDiskStore(
+        rootDirectory: root, startupHygiene: .manual
+    )
+
+    async let first = store.runStartupHygieneIfNeeded()
+    async let second = store.runStartupHygieneIfNeeded()
+    let reports = await (first, second)
+
+    #expect(reports.0 == reports.1)
+    #expect(reports.0.removedTrashDirectories == 1)
+}
+
+@Test func readIndexIsSupersetOfManifestAfterEveryMutation() async throws {
+    let root = artworkV2Root()
+    defer { try? FileManager.default.removeItem(
+        at: root.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    ) }
+    let store = ArtworkDiskStore(
+        rootDirectory: root, startupHygiene: .manual
+    )
+    let data = try artworkFixture()
+    let sha = artworkSHA(data)
+    let direct = URL(string: "https://cdn2.unrealengine.com/indexed.png")!
+
+    try await store.store(
+        data, sha256: sha, raw: "indexed.png", contentType: "image/png"
+    )
+    #expect(store.mayContain(sha256: sha))
+    try await store.store(
+        data, for: direct, raw: "indexed.png", etag: nil,
+        lastModified: nil, contentType: "image/png"
+    )
+    #expect(store.mayContain(url: direct))
+    #expect(await store.load(direct) == data)
+
+    await store.clearArtwork()
+    #expect(!store.mayContain(sha256: sha))
+    #expect(!store.mayContain(url: direct))
+}
+
+@Test func readIndexWithWritesOffKeepsLocalObjectsVisible() async throws {
+    let root = artworkV2Root()
+    defer { try? FileManager.default.removeItem(
+        at: root.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    ) }
+    let data = try artworkFixture()
+    let sha = artworkSHA(data)
+    let url = URL(string: "https://cdn2.unrealengine.com/read-only.png")!
+    let writer = ArtworkDiskStore(
+        rootDirectory: root, startupHygiene: .manual
+    )
+    try await writer.store(
+        data, for: url, raw: "read-only.png", etag: nil,
+        lastModified: nil, contentType: "image/png"
+    )
+    await writer.flush()
+
+    let reader = ArtworkDiskStore(
+        rootDirectory: root, writesEnabled: false, startupHygiene: .manual
+    )
+    #expect(reader.mayContain(url: url))
+    #expect(reader.mayContain(sha256: sha))
+    #expect(await reader.load(url) == data)
+    #expect(await reader.load(sha256: sha) == data)
+}
+
+@Test func concurrentClearTrashIsNotRemovedByHygiene() async throws {
+    let root = artworkV2Root()
+    let appRoot = root
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+    let activeTrash = appRoot.appendingPathComponent("Sync.trash-active")
+    defer { try? FileManager.default.removeItem(at: appRoot) }
+    try FileManager.default.createDirectory(
+        at: activeTrash, withIntermediateDirectories: true
+    )
+    let path = activeTrash.standardizedFileURL.path
+    _ = ArtworkDiskStore.activeTrashLock.withLock { $0.insert(path) }
+    defer { _ = ArtworkDiskStore.activeTrashLock.withLock { $0.remove(path) } }
+    let store = ArtworkDiskStore(
+        rootDirectory: root, startupHygiene: .manual
+    )
+
+    let report = await store.runStartupHygieneIfNeeded()
+
+    #expect(report.removedTrashDirectories == 0)
+    #expect(FileManager.default.fileExists(atPath: activeTrash.path))
+}

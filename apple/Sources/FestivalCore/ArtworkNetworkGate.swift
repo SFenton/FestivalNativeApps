@@ -173,6 +173,41 @@ public final class ArtworkNetworkGate: @unchecked Sendable {
         }, notify: notify)
     }
 
+    /// Update the monitor-owned path fields without replacing the current scene state.
+    ///
+    /// A Network.framework callback can use this method on its monitor queue with
+    /// `notify` set to false; the UI actor then publishes the observable mirror.
+    public func updatePath(
+        known: Bool, satisfied: Bool, constrained: Bool,
+        expensive: Bool, lowPower: Bool, notify: Bool = true
+    ) {
+        updatePolicy({ value in
+            value.pathKnown = known
+            value.pathSatisfied = satisfied
+            value.isConstrained = constrained
+            value.isExpensive = expensive
+            value.isLowPower = lowPower
+        }, notify: notify)
+    }
+
+    /// Update the main-actor scene and energy fields without touching monitor-owned path state.
+    public func updateSceneAndPower(
+        lowPower: Bool, sceneActive: Bool, notify: Bool = true
+    ) {
+        updatePolicy({ value in
+            value.isLowPower = lowPower
+            value.sceneActive = sceneActive
+        }, notify: notify)
+    }
+
+    /// Publish a path change after the main-actor observable mirror has updated.
+    @MainActor
+    public func postGenerationChange() {
+        NotificationCenter.default.post(
+            name: Self.generationNotification, object: self
+        )
+    }
+
     /// Re-read every user-controlled artwork network preference.
     public func syncDefaults(
         _ defaults: UserDefaults = .standard, notify: Bool = true

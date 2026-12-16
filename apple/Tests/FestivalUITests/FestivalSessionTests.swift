@@ -951,3 +951,139 @@ func sessionTracksHeaderlessPublicationWithoutInventingProvenance(advances: Bool
     _ = try await session.catalog()
     #expect(session.artworkPaths == first)
 }
+
+private actor JoinedArtworkTransport: HTTPTransport {
+    private let data: Data
+    private var requests = 0
+    private var first: CheckedContinuation<HTTPResult, Error>?
+    private var waiting: CheckedContinuation<Void, Never>?
+
+    init(data: Data) {
+        self.data = data
+    }
+
+    func send(_ request: URLRequest) async throws -> HTTPResult {
+        requests += 1
+        guard requests == 1 else {
+            return HTTPResult(
+                status: 200, data: data,
+                headers: ["Content-Type": "image/png"]
+            )
+        }
+        return try await withCheckedThrowingContinuation { continuation in
+            first = continuation
+            waiting?.resume()
+            waiting = nil
+        }
+    }
+
+    func waitForFirstRequest() async {
+        if first != nil { return }
+        await withCheckedContinuation { waiting = $0 }
+    }
+
+    func releaseFirst(blocked: Bool) {
+        if blocked {
+            first?.resume(throwing: FestivalAPIError.artworkNetworkBlocked)
+        } else {
+            first?.resume(returning: HTTPResult(
+                status: 200, data: data,
+                headers: ["Content-Type": "image/png"]
+            ))
+        }
+        first = nil
+    }
+
+    func requestCount() -> Int { requests }
+}
+
+@MainActor
+@Test func onDemandJoinsInFlightBackdropLoad() async throws {
+    let data = try #require(Data(base64Encoded:
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Z2SAAAAAASUVORK5CYII="
+    ))
+    let transport = JoinedArtworkTransport(data: data)
+    let client = try FestivalAPI(
+        baseURL: URL(string: "http://127.0.0.1:8765")!,
+        transport: transport
+    )
+    let session = FestivalSession(
+        factory: { client }, artwork: ArtworkCache(transport: transport)
+    )
+    let raw = "/__fixture__/art/joined.png"
+    _ = session.prefetchArtwork(
+        raw: raw, maxPixels: 132, policy: allowedArtworkPolicy(), owner: UUID()
+    )
+    await transport.waitForFirstRequest()
+    let visible = Task {
+        try await session.preparedArtwork(
+            raw: raw, maxPixels: 132, scope: .onDemand
+        )
+    }
+    await Task.yield()
+    await transport.releaseFirst(blocked: false)
+
+    #expect(try await visible.value.image.width > 0)
+    #expect(await transport.requestCount() == 1)
+}
+
+@MainActor
+@Test func onDemandRetriesOnceWhenJoinedBackdropIsBlocked() async throws {
+    let data = try #require(Data(base64Encoded:
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Z2SAAAAAASUVORK5CYII="
+    ))
+    let transport = JoinedArtworkTransport(data: data)
+    let client = try FestivalAPI(
+        baseURL: URL(string: "http://127.0.0.1:8765")!,
+        transport: transport
+    )
+    let session = FestivalSession(
+        factory: { client }, artwork: ArtworkCache(transport: transport)
+    )
+    let raw = "/__fixture__/art/retry.png"
+    _ = session.prefetchArtwork(
+        raw: raw, maxPixels: 132, policy: allowedArtworkPolicy(), owner: UUID()
+    )
+    await transport.waitForFirstRequest()
+    let visible = Task {
+        try await session.preparedArtwork(
+            raw: raw, maxPixels: 132, scope: .onDemand
+        )
+    }
+    await Task.yield()
+    await transport.releaseFirst(blocked: true)
+
+    #expect(try await visible.value.image.width > 0)
+    #expect(await transport.requestCount() == 2)
+}
+
+@MainActor
+@Test func cancellingPrefetchDoesNotCancelJoinedVisibleLoad() async throws {
+    let data = try #require(Data(base64Encoded:
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Z2SAAAAAASUVORK5CYII="
+    ))
+    let transport = JoinedArtworkTransport(data: data)
+    let client = try FestivalAPI(
+        baseURL: URL(string: "http://127.0.0.1:8765")!,
+        transport: transport
+    )
+    let session = FestivalSession(
+        factory: { client }, artwork: ArtworkCache(transport: transport)
+    )
+    let raw = "/__fixture__/art/cancel-prefetch.png"
+    let handle = try #require(session.prefetchArtwork(
+        raw: raw, maxPixels: 132, policy: allowedArtworkPolicy(), owner: UUID()
+    ))
+    await transport.waitForFirstRequest()
+    let visible = Task {
+        try await session.preparedArtwork(
+            raw: raw, maxPixels: 132, scope: .onDemand
+        )
+    }
+    await Task.yield()
+    session.cancelArtworkPrefetch(handle)
+    await transport.releaseFirst(blocked: false)
+
+    #expect(try await visible.value.image.width > 0)
+    #expect(await transport.requestCount() == 1)
+}

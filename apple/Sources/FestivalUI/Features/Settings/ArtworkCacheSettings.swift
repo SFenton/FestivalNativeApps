@@ -216,19 +216,6 @@ struct ArtworkCacheSettingsRows: View {
     @State private var focusToken = 0
     @State private var accordion = FestivalAccordionState<Bool>(nil)
 
-    private var syncBinding: Binding<Bool> {
-        Binding(
-            get: { syncEnabled },
-            set: { next in
-                if next {
-                    syncEnabled = true
-                } else if syncEnabled {
-                    showingDisableConfirmation = true
-                }
-            }
-        )
-    }
-
     private enum ClearSource: Equatable {
         case storage
         case all
@@ -289,12 +276,14 @@ struct ArtworkCacheSettingsRows: View {
             FestivalGlassSection(
                 "Sync", headerIdentifier: "fst.settings.sync.section.sync"
             ) {
-                Toggle(isOn: syncBinding) {
-                    SettingLabel(
-                        "Album Art Sync",
-                        detail: "Keep album art on this device so any card or background that "
-                            + "uses art loads faster."
-                    )
+                ConfirmableSettingsToggle(
+                    title: "Album Art Sync",
+                    detail: "Keep album art on this device so any card or background that "
+                        + "uses art loads faster.",
+                    isOn: $syncEnabled,
+                    confirmOff: true
+                ) {
+                    showingDisableConfirmation = true
                 }
                 .accessibilityIdentifier("fst.settings.sync")
                 .festivalAccordion(

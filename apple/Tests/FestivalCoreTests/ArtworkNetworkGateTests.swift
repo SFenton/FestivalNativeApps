@@ -1,4 +1,5 @@
 import Foundation
+import os
 import Testing
 @testable import FestivalCore
 
@@ -108,4 +109,49 @@ import Testing
     #expect(gate.recoveryGeneration == recovery + 1)
     gate.flushLocalCacheUpdates()
     #expect(gate.recoveryGeneration == recovery + 2)
+}
+
+@Test func offMainUpdatePathWakesInitialPathWaiterWithoutPostingNotification() async {
+    let gate = ArtworkNetworkGate()
+    let notifications = OSAllocatedUnfairLock(initialState: 0)
+    let observer = NotificationCenter.default.addObserver(
+        forName: ArtworkNetworkGate.generationNotification,
+        object: gate, queue: nil
+    ) { _ in
+        notifications.withLock { $0 += 1 }
+    }
+    defer { NotificationCenter.default.removeObserver(observer) }
+    let waiter = Task {
+        await gate.waitForInitialPath(timeout: .seconds(1))
+    }
+    try? await Task.sleep(for: .milliseconds(10))
+
+    await Task.detached {
+        gate.updatePath(
+            known: true, satisfied: true, constrained: false,
+            expensive: false, lowPower: false, notify: false
+        )
+    }.value
+
+    #expect(await waiter.value)
+    #expect(notifications.withLock { $0 } == 0)
+}
+
+@MainActor
+@Test func postGenerationChangePostsWithoutPolicyChange() {
+    let gate = ArtworkNetworkGate()
+    let notifications = OSAllocatedUnfairLock(initialState: 0)
+    let observer = NotificationCenter.default.addObserver(
+        forName: ArtworkNetworkGate.generationNotification,
+        object: gate, queue: nil
+    ) { _ in
+        notifications.withLock { $0 += 1 }
+    }
+    defer { NotificationCenter.default.removeObserver(observer) }
+    let generation = gate.generation
+
+    gate.postGenerationChange()
+
+    #expect(gate.generation == generation)
+    #expect(notifications.withLock { $0 } == 1)
 }

@@ -146,13 +146,15 @@ final class SettingsJourneyTests: XCTestCase {
         let disableConfirm = app.buttons["fst.settings.sync.turn-off.confirm"].firstMatch
         XCTAssertTrue(disableAlert.waitForExistence(timeout: 5))
         XCTAssertTrue(disableCancel.exists && disableConfirm.exists)
+        XCTAssertEqual(toggle.value as? String, "1")
         disableCancel.tap()
         XCTAssertTrue(disableConfirm.waitForNonExistence(timeout: 5))
         XCTAssertEqual(toggle.value as? String, "1")
         XCTAssertTrue(progress.exists)
 
-        toggle.tap()
+        SongsUITestSupport.tapSwitch(toggle)
         XCTAssertTrue(disableConfirm.waitForExistence(timeout: 5))
+        XCTAssertEqual(toggle.value as? String, "1")
         disableConfirm.tap()
         XCTAssertEqual(toggle.value as? String, "0")
         let collapsed = XCTNSPredicateExpectation(

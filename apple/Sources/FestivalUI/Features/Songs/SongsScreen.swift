@@ -1615,6 +1615,10 @@ struct SongsScreen: View, Equatable {
             }
             try Task.checkCancellation()
             if prior == nil || publicationRefresh {
+                let raws = SongsPipeline.firstArtworkRaws(
+                    for: updated, instrument: instrument, settings: pipeline.settings
+                )
+                SongsPipeline.warmFirstArtwork(raws: raws, session: session)
                 await primeFirstArtwork(for: updated)
                 try Task.checkCancellation()
             }

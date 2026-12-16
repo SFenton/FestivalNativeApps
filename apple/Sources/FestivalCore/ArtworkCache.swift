@@ -142,12 +142,23 @@ public actor ArtworkCache {
             return ArtworkPayload(data: bytes, fromMemory: true, source: .memory)
         }
         if let diskStore,
+           expectedSHA256.map({ diskStore.mayContain(sha256: $0) })
+                ?? diskStore.mayContain(url: url),
            let bytes = await {
                if let expectedSHA256 { return await diskStore.load(sha256: expectedSHA256) }
                return await diskStore.load(url)
            }() {
             remember(bytes, for: url)
             return ArtworkPayload(data: bytes, fromMemory: false, source: .disk)
+        }
+        if let bytes = retained[url] {
+            touch(url)
+            return ArtworkPayload(data: bytes, fromMemory: true, source: .memory)
+        }
+        if let cached = images.object(forKey: url as NSURL) {
+            let bytes = cached as Data
+            remember(bytes, for: url)
+            return ArtworkPayload(data: bytes, fromMemory: true, source: .memory)
         }
         guard allowNetwork else { throw FestivalAPIError.artworkNotCached }
         if !networkGate.snapshot.pathKnown {
@@ -164,7 +175,9 @@ public actor ArtworkCache {
             joined.download, url: url, waiter: joined.waiter
         )
         try Task.checkCancellation()
-        remember(data, for: url)
+        if retained[url] == nil {
+            remember(data, for: url)
+        }
         return ArtworkPayload(data: data, fromMemory: false, source: .network)
     }
 
@@ -201,6 +214,16 @@ public actor ArtworkCache {
     public func isCached(sha256: String) async -> Bool {
         guard let diskStore else { return false }
         return await diskStore.contains(sha256: sha256)
+    }
+
+    /// Cheap persistent-cache superset check without entering the disk-store actor.
+    public nonisolated func mayContainCached(url: URL) -> Bool {
+        diskStore?.mayContain(url: url) ?? false
+    }
+
+    /// Cheap persistent-cache superset check without entering the disk-store actor.
+    public nonisolated func mayContainCached(sha256: String) -> Bool {
+        diskStore?.mayContain(sha256: sha256) ?? false
     }
 
     /// Check direct URL entries with one disk-store hop.

@@ -307,9 +307,10 @@ final class UKSettingsToggleRow: UIView, UIGestureRecognizerDelegate {
     private let fallback: Bool
     private let inverted: Bool
 
-    /// Optional gate run before writing a new displayed value; return false to revert
-    /// and handle confirmation externally without persisting.
-    var beforeChange: ((Bool) -> Bool)?
+    /// Whether a proposed displayed value needs confirmation before it is written.
+    var confirmsChange: ((Bool) -> Bool)?
+    /// Runs when a tap or accessibility action requires confirmation.
+    var onConfirmationRequested: (() -> Void)?
     /// Called after the user flips the switch, with the new displayed value.
     var onChange: ((Bool) -> Void)?
     /// Whether the row accepts taps.
@@ -358,6 +359,13 @@ final class UKSettingsToggleRow: UIView, UIGestureRecognizerDelegate {
         switchView.setContentHuggingPriority(.required, for: .horizontal)
         switchView.setContentCompressionResistancePriority(.required, for: .horizontal)
         switchView.row = self
+        switchView.interceptsChange = { [weak self] in
+            guard let self, self.switchView.isOn else { return false }
+            return self.confirmsChange?(false) == true
+        }
+        switchView.onIntercept = { [weak self] in
+            self?.onConfirmationRequested?()
+        }
         switchView.addAction(UIAction { [weak self] _ in self?.switchFlipped() }, for: .valueChanged)
         addSubview(row)
         NSLayoutConstraint.activate([
@@ -397,8 +405,11 @@ final class UKSettingsToggleRow: UIView, UIGestureRecognizerDelegate {
 
     private func switchFlipped() {
         let next = switchView.isOn
-        if let beforeChange, !beforeChange(next) {
-            sync()
+        let stored = UKSettings.bool(key, default: fallback)
+        let shown = inverted ? !stored : stored
+        if confirmsChange?(next) == true {
+            switchView.setOn(shown, animated: false)
+            onConfirmationRequested?()
             return
         }
         UKSettingsStore.set(inverted ? !next : next, forKey: key)
@@ -416,6 +427,7 @@ final class UKSettingsToggleRow: UIView, UIGestureRecognizerDelegate {
 
     private func updateAccessibility() {
         switchView.accessibilityLabel = titleText
+        switchView.accessibilityValue = switchView.isOn ? "1" : "0"
     }
 }
 

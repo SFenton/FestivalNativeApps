@@ -67,10 +67,9 @@ final class UKArtworkCacheSettingsRows {
                 confirmFocus: storageRow.valueRow
             )
         }
-        toggle.beforeChange = { [weak self] next in
-            guard let self, !next else { return true }
-            self.confirmDisableAlbumArtSync()
-            return false
+        toggle.confirmsChange = { !$0 && UKSettings.syncAlbumArt }
+        toggle.onConfirmationRequested = { [weak self] in
+            self?.confirmDisableAlbumArtSync()
         }
         toggle.onChange = { [weak self] _ in
             self?.collapseImmediatelyIfNeeded()
@@ -176,10 +175,7 @@ final class UKArtworkCacheSettingsRows {
     /// Present a centred confirmation alert before disabling Album Art Sync.
     private func confirmDisableAlbumArtSync() {
         let host = presenter ?? owningViewController(of: toggle)
-        guard let host, host.presentedViewController == nil else {
-            turnOffAlbumArtSyncNow()
-            return
-        }
+        guard let host, host.presentedViewController == nil else { return }
         let alert = UIAlertController(
             title: DisableAlbumArtSyncConfirmation.title,
             message: DisableAlbumArtSyncConfirmation.message,
@@ -188,17 +184,12 @@ final class UKArtworkCacheSettingsRows {
         alert.addAction(UIAlertAction(
             title: DisableAlbumArtSyncConfirmation.cancelLabel, style: .cancel
         ) { [weak self] _ in
-            if let toggle = self?.toggle {
-                UIAccessibility.post(notification: .layoutChanged, argument: toggle)
-            }
+            self?.finishDisableAlbumArtSyncConfirmation(confirmed: false)
         })
         alert.addAction(UIAlertAction(
             title: DisableAlbumArtSyncConfirmation.confirmLabel, style: .destructive
         ) { [weak self] _ in
-            self?.turnOffAlbumArtSyncNow()
-            if let toggle = self?.toggle {
-                UIAccessibility.post(notification: .layoutChanged, argument: toggle)
-            }
+            self?.finishDisableAlbumArtSyncConfirmation(confirmed: true)
         })
         host.present(alert, animated: true) {
             UKAlertIdentifiers.apply([
@@ -208,6 +199,13 @@ final class UKArtworkCacheSettingsRows {
                     DisableAlbumArtSyncConfirmation.confirmID,
             ], in: alert.view)
         }
+    }
+
+    func finishDisableAlbumArtSyncConfirmation(confirmed: Bool) {
+        if confirmed {
+            turnOffAlbumArtSyncNow()
+        }
+        UIAccessibility.post(notification: .layoutChanged, argument: toggle)
     }
 
     private func turnOffAlbumArtSyncNow() {

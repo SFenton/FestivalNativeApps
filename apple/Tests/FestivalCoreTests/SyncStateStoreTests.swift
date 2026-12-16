@@ -190,3 +190,37 @@ private func syncItem(song: String = "song-1", sha: String, raw: String = "same.
 
     #expect(children.map(\.lastPathComponent) == ["state.json"])
 }
+
+@Test func cachedSHA256MatchesActorAfterApplyRemoveAndClear() async {
+    let store = SyncStateStore()
+    let sha = String(repeating: "a", count: 64)
+    #expect(store.cachedSHA256(raw: "same.png") == nil)
+
+    _ = await store.apply(
+        SyncArtworkDomain(
+            status: .ready, totalCount: 1, readyCount: 1, reset: true,
+            items: [syncItem(sha: sha)], removed: []
+        ),
+        cursor: "s1.cached", etag: nil
+    )
+    #expect(store.cachedSHA256(raw: "same.png") == sha)
+    let applied = await store.sha256(raw: "same.png")
+    #expect(store.cachedSHA256(raw: "same.png") == applied)
+
+    await store.removeMapping(raw: "same.png")
+    #expect(store.cachedSHA256(raw: "same.png") == nil)
+    let removed = await store.sha256(raw: "same.png")
+    #expect(store.cachedSHA256(raw: "same.png") == removed)
+
+    _ = await store.apply(
+        SyncArtworkDomain(
+            status: .ready, totalCount: 1, readyCount: 1, reset: true,
+            items: [syncItem(sha: sha)], removed: []
+        ),
+        cursor: "s1.restore", etag: nil
+    )
+    await store.clearAll()
+    #expect(store.cachedSHA256(raw: "same.png") == nil)
+    let cleared = await store.sha256(raw: "same.png")
+    #expect(store.cachedSHA256(raw: "same.png") == cleared)
+}

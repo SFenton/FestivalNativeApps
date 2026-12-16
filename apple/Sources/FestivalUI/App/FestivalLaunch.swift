@@ -33,6 +33,7 @@ struct FestivalLaunch {
     ///   window with, if any.
     /// - Returns: The session and initial selection for the window.
     static func resolve(windowRoute: FestivalWindowRoute? = nil) -> FestivalLaunch {
+        _ = ArtworkNetworkStatus.shared
         var initialSection = FestivalSection.songs
         var selectionStorage: UserDefaults? = .standard
         var initialRoute: AppRoute?

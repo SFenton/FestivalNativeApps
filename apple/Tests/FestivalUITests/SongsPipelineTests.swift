@@ -14,11 +14,52 @@ private actor PrimeArtworkCountingTransport: HTTPTransport {
     func requestCount() -> Int { requests }
 }
 
+private actor WarmArtworkTransport: HTTPTransport {
+    private let data: Data
+    private var requests = 0
+    private var continuation: CheckedContinuation<HTTPResult, Error>?
+    private var waiting: CheckedContinuation<Void, Never>?
+
+    init(data: Data) {
+        self.data = data
+    }
+
+    func send(_ request: URLRequest) async throws -> HTTPResult {
+        requests += 1
+        return try await withCheckedThrowingContinuation { continuation in
+            self.continuation = continuation
+            waiting?.resume()
+            waiting = nil
+        }
+    }
+
+    func waitForRequest() async {
+        if continuation != nil { return }
+        await withCheckedContinuation { waiting = $0 }
+    }
+
+    func release() {
+        continuation?.resume(returning: HTTPResult(
+            status: 200, data: data,
+            headers: ["Content-Type": "image/png"]
+        ))
+        continuation = nil
+    }
+
+    func requestCount() -> Int { requests }
+}
+
 /// The Songs decisions shared by the SwiftUI page and the UIKit port (``SongsPipeline``,
 /// ``SongProfileSummaryText``): saved-settings defaults and the profile summary's words.
 @MainActor
 @Suite
 struct SongsPipelineTests {
+    private func artworkFixture() throws -> Data {
+        try #require(Data(base64Encoded:
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Z2SAAAAAASUVORK5CYII="
+        ))
+    }
+
     @Test func primeFirstArtworkUsesOnlyLocalBytesWithinTheCap() async throws {
         let transport = PrimeArtworkCountingTransport()
         let client = try FestivalAPI(
@@ -52,6 +93,54 @@ struct SongsPipelineTests {
 
         #expect(ContinuousClock.now - started <= .milliseconds(150))
         #expect(await transport.requestCount() == 0)
+    }
+
+    @Test func warmFirstArtworkStartsTileKeyedLoadsTheTileJoins() async throws {
+        let transport = WarmArtworkTransport(data: try artworkFixture())
+        let client = try FestivalAPI(
+            baseURL: URL(string: "http://127.0.0.1:8765")!,
+            transport: transport
+        )
+        let session = FestivalSession(
+            factory: { client }, artwork: ArtworkCache(transport: transport)
+        )
+        let raw = "/__fixture__/art/warm.png"
+
+        SongsPipeline.warmFirstArtwork(
+            raws: [raw], session: session, sceneForeground: true
+        )
+        await transport.waitForRequest()
+        let visible = Task {
+            try await session.preparedArtwork(
+                raw: raw, maxPixels: ArtworkTile.decodedEdge(for: 44)
+            )
+        }
+        await Task.yield()
+        await transport.release()
+
+        #expect(try await visible.value.image.width > 0)
+        #expect(await transport.requestCount() == 1)
+    }
+
+    @Test func warmFirstArtworkDoesNotDelayReveal() async throws {
+        let transport = WarmArtworkTransport(data: try artworkFixture())
+        let client = try FestivalAPI(
+            baseURL: URL(string: "http://127.0.0.1:8765")!,
+            transport: transport
+        )
+        let session = FestivalSession(
+            factory: { client }, artwork: ArtworkCache(transport: transport)
+        )
+        let started = ContinuousClock.now
+
+        SongsPipeline.warmFirstArtwork(
+            raws: ["/__fixture__/art/nonblocking.png"],
+            session: session, sceneForeground: true
+        )
+
+        #expect(ContinuousClock.now - started < .milliseconds(50))
+        await transport.waitForRequest()
+        await transport.release()
     }
 
     /// A private defaults store, emptied for each test.

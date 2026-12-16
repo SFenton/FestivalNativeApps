@@ -24,6 +24,11 @@ enum UKSettings {
         UserDefaults.standard.object(forKey: key) == nil ? fallback : UserDefaults.standard.bool(forKey: key)
     }
 
+    /// Whether future Album Art Sync writes are enabled.
+    static var syncAlbumArt: Bool {
+        bool(ArtworkSettingsKey.syncEnabled.rawValue, default: true)
+    }
+
     /// The effective order of a song row's score fields, including its primary field.
     static func songRowMetadataOrder() -> [MetadataField] {
         MetadataField.songRowOrder(

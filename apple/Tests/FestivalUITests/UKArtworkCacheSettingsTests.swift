@@ -16,27 +16,38 @@ private final class UKArtworkSettingsHarness {
     let session: FestivalSession
     let rows: UKArtworkCacheSettingsRows
     let window: UIWindow
+    let presenter: UIViewController
     private(set) var announcements: [String] = []
 
-    init() throws {
+    init(installPresenter: Bool = true) throws {
         session = FestivalSession(
             factory: { throw FestivalAPIError.invalidResource }
         )
-        rows = UKArtworkCacheSettingsRows(session: session)
         window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        presenter = UIViewController()
+        window.rootViewController = presenter
+        rows = UKArtworkCacheSettingsRows(
+            session: session, presenter: installPresenter ? presenter : nil
+        )
         let stack = UIStackView(arrangedSubviews: [rows.toggle, rows.accordion])
         stack.axis = .vertical
         stack.spacing = 0
         stack.translatesAutoresizingMaskIntoConstraints = false
-        window.addSubview(stack)
-        NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: window.leadingAnchor, constant: 16),
-            stack.trailingAnchor.constraint(equalTo: window.trailingAnchor, constant: -16),
-            stack.topAnchor.constraint(equalTo: window.safeAreaLayoutGuide.topAnchor),
-        ])
-        window.makeKeyAndVisible()
+        if installPresenter {
+            presenter.view.addSubview(stack)
+            NSLayoutConstraint.activate([
+                stack.leadingAnchor.constraint(equalTo: presenter.view.leadingAnchor, constant: 16),
+                stack.trailingAnchor.constraint(equalTo: presenter.view.trailingAnchor, constant: -16),
+                stack.topAnchor.constraint(equalTo: presenter.view.safeAreaLayoutGuide.topAnchor),
+            ])
+            window.makeKeyAndVisible()
+        }
         window.layoutIfNeeded()
         rows.announce = { [weak self] in self?.announcements.append($0) }
+    }
+
+    var syncSwitch: UKRowSwitch {
+        allViews(in: rows.toggle).compactMap { $0 as? UKRowSwitch }.first!
     }
 }
 
@@ -191,6 +202,101 @@ final class UKArtworkCacheSettingsTests: XCTestCase {
         await waitForUKArtwork {
             coordinator.passGeneration == settled + 1
         }
+    }
+
+    @MainActor
+    func testFlipWhileConfirmingDoesNotMoveSwitch() async throws {
+        let harness = try UKArtworkSettingsHarness()
+        harness.syncSwitch.flip()
+        await waitForUKArtwork {
+            harness.presenter.presentedViewController is UIAlertController
+        }
+        XCTAssertTrue(harness.syncSwitch.isOn)
+        XCTAssertTrue(UKSettings.syncAlbumArt)
+    }
+
+    @MainActor
+    func testAccessibilityActivateWhileConfirmingDoesNotMoveSwitch() async throws {
+        let harness = try UKArtworkSettingsHarness()
+        XCTAssertTrue(harness.syncSwitch.accessibilityActivate())
+        await waitForUKArtwork {
+            harness.presenter.presentedViewController is UIAlertController
+        }
+        XCTAssertTrue(harness.syncSwitch.isOn)
+    }
+
+    @MainActor
+    func testHitTestReturnsNilWhileIntercepting() throws {
+        let harness = try UKArtworkSettingsHarness()
+        let point = CGPoint(
+            x: harness.syncSwitch.bounds.midX,
+            y: harness.syncSwitch.bounds.midY
+        )
+        XCTAssertNil(harness.syncSwitch.hitTest(point, with: nil))
+    }
+
+    @MainActor
+    func testCancelKeepsSyncOn() async throws {
+        let harness = try UKArtworkSettingsHarness()
+        harness.syncSwitch.flip()
+        await waitForUKArtwork {
+            harness.presenter.presentedViewController is UIAlertController
+        }
+        harness.rows.finishDisableAlbumArtSyncConfirmation(confirmed: false)
+        XCTAssertTrue(UKSettings.syncAlbumArt)
+        XCTAssertTrue(harness.syncSwitch.isOn)
+    }
+
+    @MainActor
+    func testConfirmTurnsSyncOff() async throws {
+        let harness = try UKArtworkSettingsHarness()
+        harness.syncSwitch.flip()
+        await waitForUKArtwork {
+            harness.presenter.presentedViewController is UIAlertController
+        }
+        harness.rows.finishDisableAlbumArtSyncConfirmation(confirmed: true)
+        XCTAssertFalse(UKSettings.syncAlbumArt)
+        XCTAssertFalse(harness.syncSwitch.isOn)
+    }
+
+    @MainActor
+    func testNilOrBusyPresenterDoesNotTurnSyncOff() throws {
+        let detached = try UKArtworkSettingsHarness(installPresenter: false)
+        detached.syncSwitch.flip()
+        XCTAssertTrue(UKSettings.syncAlbumArt)
+
+        let busy = try UKArtworkSettingsHarness()
+        busy.presenter.present(UIViewController(), animated: false)
+        busy.syncSwitch.flip()
+        XCTAssertTrue(UKSettings.syncAlbumArt)
+        XCTAssertTrue(busy.syncSwitch.isOn)
+        XCTAssertFalse(
+            busy.presenter.presentedViewController is UIAlertController
+        )
+    }
+
+    @MainActor
+    func testTurningOnIsNative() throws {
+        UserDefaults.standard.set(
+            false, forKey: ArtworkSettingsKey.syncEnabled.rawValue
+        )
+        let harness = try UKArtworkSettingsHarness()
+        XCTAssertFalse(harness.syncSwitch.isOn)
+        harness.syncSwitch.flip()
+        XCTAssertTrue(UKSettings.syncAlbumArt)
+        XCTAssertTrue(harness.syncSwitch.isOn)
+        XCTAssertNil(harness.presenter.presentedViewController)
+    }
+
+    @MainActor
+    func testToggleAccessibilityNameTraitValueAndTargetSize() throws {
+        let harness = try UKArtworkSettingsHarness()
+        let toggle = harness.syncSwitch
+        XCTAssertEqual(toggle.accessibilityLabel, "Album Art Sync, Keep album art on this device so any card or background that uses art loads faster.")
+        XCTAssertEqual(toggle.accessibilityValue, "1")
+        XCTAssertTrue(toggle.accessibilityTraits.contains(.button))
+        XCTAssertGreaterThanOrEqual(toggle.accessibilityFrame.width, 44)
+        XCTAssertGreaterThanOrEqual(toggle.accessibilityFrame.height, 44)
     }
 }
 #endif

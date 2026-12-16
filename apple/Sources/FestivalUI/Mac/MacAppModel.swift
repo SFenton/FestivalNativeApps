@@ -35,6 +35,7 @@ public final class MacAppModel {
 
     /// Create the app model from the launch environment (Debug deep links honoured).
     public convenience init() {
+        _ = ArtworkNetworkStatus.shared
         FestivalLaunchResets.applyIfRequested()
         FestivalLaunchResets.primePagePreferences()
         Task.detached(priority: .utility) {

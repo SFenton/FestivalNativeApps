@@ -390,3 +390,72 @@ private actor HeldArtworkTransport: HTTPTransport {
 
     #expect(!FileManager.default.fileExists(atPath: stale.path))
 }
+
+@Test func loadSkipsDiskWhenIndexSaysAbsent() async {
+    let root = FileManager.default.temporaryDirectory
+        .appendingPathComponent("fst-cache-index-miss-\(UUID().uuidString)")
+        .appendingPathComponent("Sync/Artwork/v2")
+    defer { try? FileManager.default.removeItem(
+        at: root.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    ) }
+    let disk = ArtworkDiskStore(
+        rootDirectory: root, startupHygiene: .manual
+    )
+    let transport = CountingImageTransport(data: Data())
+    let cache = ArtworkCache(transport: transport, diskStore: disk)
+    let url = URL(string: "https://cdn2.unrealengine.com/missing.png")!
+
+    #expect(!cache.mayContainCached(url: url))
+    await #expect(throws: FestivalAPIError.artworkNotCached) {
+        try await cache.load(url, allowNetwork: false)
+    }
+    #expect(await transport.requestCount() == 0)
+}
+
+@Test func loadRechecksMemoryAfterDiskAwait() async throws {
+    let data = try artworkFixture()
+    let root = FileManager.default.temporaryDirectory
+        .appendingPathComponent("fst-cache-memory-race-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let disk = ArtworkDiskStore(rootDirectory: root)
+    let transport = CountingImageTransport(data: data)
+    let cache = ArtworkCache(transport: transport, diskStore: disk)
+    let url = URL(string: "https://cdn2.unrealengine.com/memory-race.png")!
+    try await disk.store(
+        data, for: url, raw: "memory-race.png", etag: nil,
+        lastModified: nil, contentType: "image/png"
+    )
+
+    async let first = cache.load(url, allowNetwork: false)
+    async let second = cache.load(url, allowNetwork: false)
+    let payloads = try await (first, second)
+
+    #expect(payloads.0.data == data)
+    #expect(payloads.1.data == data)
+    #expect((try await cache.load(url, allowNetwork: false)).source == .memory)
+    #expect(await transport.requestCount() == 0)
+}
+
+@Test func syncOffLoadPrefersLocalBytes() async throws {
+    let data = try artworkFixture()
+    let root = FileManager.default.temporaryDirectory
+        .appendingPathComponent("fst-cache-sync-off-local-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let disk = ArtworkDiskStore(rootDirectory: root)
+    let transport = CountingImageTransport(data: Data("network".utf8))
+    let cache = ArtworkCache(transport: transport, diskStore: disk)
+    let url = URL(string: "https://cdn2.unrealengine.com/local-first.png")!
+    try await disk.store(
+        data, for: url, raw: "local-first.png", etag: nil,
+        lastModified: nil, contentType: "image/png"
+    )
+    #expect(await cache.setWritesEnabled(false))
+
+    let payload = try await cache.load(
+        url, raw: "local-first.png", allowNetwork: false
+    )
+
+    #expect(payload.data == data)
+    #expect(payload.source == .disk)
+    #expect(await transport.requestCount() == 0)
+}

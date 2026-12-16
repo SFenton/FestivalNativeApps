@@ -1646,68 +1646,137 @@ extension FestivalSession {
     ) -> ThumbnailLoad {
         if let existing = thumbnailLoads[key] { return existing }
         let token = UUID()
+        if let joined = joinedThumbnailLoad(for: key) {
+            let joinedWaiter = UUID()
+            joined.load.waiters.insert(joinedWaiter)
+            let task = Task { @MainActor [weak self] in
+                guard let self else { throw CancellationError() }
+                defer {
+                    self.releaseThumbnailWaiter(joinedWaiter, key: joined.key, load: joined.load)
+                    self.finishThumbnailLoad(key, token: token)
+                }
+                do {
+                    return try await joined.load.task.value
+                } catch FestivalAPIError.artworkNetworkBlocked
+                    where key.scope == .onDemand && key.allowNetwork {
+                    return try await self.performThumbnailLoad(key)
+                }
+            }
+            let load = ThumbnailLoad(token: token, task: task)
+            thumbnailLoads[key] = load
+            return load
+        }
         let task = Task { @MainActor [weak self] in
             guard let self else { throw CancellationError() }
             defer { self.finishThumbnailLoad(key, token: token) }
-            let client = try self.client()
-            let mappedSHA = await self.syncStateStore.sha256(raw: key.raw)
-            let useSyncSHA: Bool
-            if let mappedSHA {
-                if self.artworkSyncWritesEnabled {
-                    useSyncSHA = true
-                } else {
-                    useSyncSHA = await self.artwork.isCached(sha256: mappedSHA)
-                }
-            } else {
-                useSyncSHA = false
-            }
-            let resolvedURL: URL
-            if useSyncSHA, let mappedSHA,
-               let mirrorURL = try? client.syncArtworkURL(sha256: mappedSHA) {
-                resolvedURL = mirrorURL
-            } else if let directURL = try? client.artworkURL(key.raw) {
-                resolvedURL = directURL
-            } else {
-                throw FestivalAPIError.invalidArtwork
-            }
-            let expectedSHA = useSyncSHA ? mappedSHA : nil
-            let payload: ArtworkPayload
-            do {
-                payload = try await self.artwork.load(
-                    resolvedURL, raw: key.raw, allowNetwork: key.allowNetwork,
-                    expectedSHA256: expectedSHA, scope: key.scope
-                )
-            } catch let error as ArtworkHTTPError
-                where error.status == 404 && useSyncSHA {
-                await self.syncStateStore.removeMapping(raw: key.raw)
-                self.artworkSyncEngine.requestRerun()
-                guard let direct = try client.artworkURL(key.raw) else {
-                    throw FestivalAPIError.invalidArtwork
-                }
-                payload = try await self.artwork.load(
-                    direct, raw: key.raw, allowNetwork: key.allowNetwork
-                    , scope: key.scope
-                )
-            }
-            let prepared = try await ArtworkDecoding.prepare(
-                payload.data, maxPixels: key.maxPixels
-            )
-            try Task.checkCancellation()
-            self.thumbnails.setObject(
-                DecodedArtwork(image: prepared.image),
-                forKey: Self.thumbnailKey(raw: key.raw, maxPixels: key.maxPixels),
-                cost: prepared.image.width * prepared.image.height * 4
-            )
-            self.decodedThumbnailKeys.insert(key)
-            self.decodedArtworkSources[key] = payload.source
-            return ThumbnailResult(
-                image: prepared.image, fromMemory: payload.fromMemory,
-                source: payload.source
-            )
+            return try await self.performThumbnailLoad(key)
         }
         let load = ThumbnailLoad(token: token, task: task)
         thumbnailLoads[key] = load
         return load
+    }
+
+    private func joinedThumbnailLoad(
+        for key: ThumbnailKey
+    ) -> (key: ThumbnailKey, load: ThumbnailLoad)? {
+        guard key.allowNetwork else { return nil }
+        let alternateScope: ArtworkRequestScope = switch key.scope {
+        case .onDemand: .backdrop
+        case .backdrop: .onDemand
+        case .bulk: .bulk
+        }
+        guard alternateScope != key.scope else { return nil }
+        let alternate = ThumbnailKey(
+            raw: key.raw, maxPixels: key.maxPixels,
+            allowNetwork: true, scope: alternateScope
+        )
+        return thumbnailLoads[alternate].map { (alternate, $0) }
+    }
+
+    private func performThumbnailLoad(
+        _ key: ThumbnailKey
+    ) async throws -> ThumbnailResult {
+        let client = try self.client()
+        let mappedSHA = syncStateStore.cachedSHA256(raw: key.raw)
+        let useSyncSHA: Bool
+        if let mappedSHA {
+            if artworkSyncWritesEnabled {
+                useSyncSHA = true
+            } else if artwork.mayContainCached(sha256: mappedSHA) {
+                useSyncSHA = await artwork.isCached(sha256: mappedSHA)
+            } else {
+                useSyncSHA = false
+            }
+        } else {
+            useSyncSHA = false
+        }
+        let resolvedURL: URL
+        if useSyncSHA, let mappedSHA,
+           let mirrorURL = try? client.syncArtworkURL(sha256: mappedSHA) {
+            resolvedURL = mirrorURL
+        } else if let directURL = try? client.artworkURL(key.raw) {
+            resolvedURL = directURL
+        } else {
+            throw FestivalAPIError.invalidArtwork
+        }
+        let expectedSHA = useSyncSHA ? mappedSHA : nil
+        let payload: ArtworkPayload
+        do {
+            payload = try await artwork.load(
+                resolvedURL, raw: key.raw, allowNetwork: key.allowNetwork,
+                expectedSHA256: expectedSHA, scope: key.scope
+            )
+        } catch let error as ArtworkHTTPError
+            where error.status == 404 && useSyncSHA {
+            await syncStateStore.removeMapping(raw: key.raw)
+            artworkSyncEngine.requestRerun()
+            guard let direct = try client.artworkURL(key.raw) else {
+                throw FestivalAPIError.invalidArtwork
+            }
+            payload = try await artwork.load(
+                direct, raw: key.raw, allowNetwork: key.allowNetwork,
+                scope: key.scope
+            )
+        }
+        let cacheKey = Self.thumbnailKey(raw: key.raw, maxPixels: key.maxPixels)
+        if let cached = thumbnails.object(forKey: cacheKey) {
+            return ThumbnailResult(
+                image: cached.image, fromMemory: true,
+                source: decodedArtworkSources[key] ?? .memory
+            )
+        }
+        let prepared = try await ArtworkDecoding.prepare(
+            payload.data, maxPixels: key.maxPixels,
+            priority: key.scope == .onDemand ? .userInitiated : .utility
+        )
+        try Task.checkCancellation()
+        thumbnails.setObject(
+            DecodedArtwork(image: prepared.image),
+            forKey: cacheKey,
+            cost: prepared.image.width * prepared.image.height * 4
+        )
+        decodedThumbnailKeys.insert(key)
+        decodedArtworkSources[key] = payload.source
+        return ThumbnailResult(
+            image: prepared.image, fromMemory: payload.fromMemory,
+            source: payload.source
+        )
+    }
+
+    /// Starts visible tile loads synchronously, leaving their completion non-blocking.
+    func warmVisibleArtwork(raws: [String], maxPixels: Int) {
+        guard (1...2048).contains(maxPixels) else { return }
+        var seen: Set<String> = []
+        for raw in raws where !raw.isEmpty && seen.insert(raw).inserted {
+            let key = ThumbnailKey(
+                raw: raw, maxPixels: maxPixels,
+                allowNetwork: true, scope: .onDemand
+            )
+            guard thumbnails.object(
+                forKey: Self.thumbnailKey(raw: raw, maxPixels: maxPixels)
+            ) == nil else { continue }
+            _ = acquireThumbnailLoad(key)
+        }
     }
 
     private func releaseThumbnailWaiter(

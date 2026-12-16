@@ -821,6 +821,10 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
             }
             try Task.checkCancellation()
             if prior == nil || publicationRefresh {
+                let raws = SongsPipeline.firstArtworkRaws(
+                    for: updated, instrument: instrument, settings: settings
+                )
+                SongsPipeline.warmFirstArtwork(raws: raws, session: session)
                 await SongsPipeline.primeFirstArtwork(for: updated, session: session, instrument: instrument, settings: settings)
                 try Task.checkCancellation()
             }

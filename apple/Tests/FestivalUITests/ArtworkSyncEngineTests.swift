@@ -2,6 +2,7 @@ import CryptoKit
 import Foundation
 import os
 import Testing
+import SwiftUI
 import FestivalCore
 @testable import FestivalUI
 
@@ -42,6 +43,30 @@ import FestivalCore
     #expect(ArtworkSyncEngine.pauseReason(
         enabled: true, inputs: inputs(), backoffActive: true
     ) == .backoff)
+}
+
+@MainActor
+@Test func confirmableSettingsToggleBindingGuardsOffAndAllowsOn() {
+    var isOn = true
+    var requests = 0
+    let source = Binding<Bool>(
+        get: { isOn },
+        set: { isOn = $0 }
+    )
+    let guarded = ConfirmableSettingsToggle.guardedBinding(
+        isOn: source, confirmOff: true, onRequestOff: { requests += 1 }
+    )
+
+    guarded.wrappedValue = false
+    #expect(isOn)
+    #expect(requests == 1)
+
+    guarded.wrappedValue = true
+    #expect(isOn)
+
+    isOn = false
+    guarded.wrappedValue = true
+    #expect(isOn)
 }
 
 @MainActor

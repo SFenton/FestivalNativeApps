@@ -26,11 +26,13 @@ enum ArtworkDecoding {
     ///   - maxPixels: Largest edge after display-scale allowance.
     /// - Returns: Immutable, decoded thumbnail.
     /// - Throws: `FestivalAPIError.invalidArtwork` for invalid data or dimensions.
-    static func prepare(_ data: Data, maxPixels: Int) async throws -> PreparedArtwork {
+    static func prepare(
+        _ data: Data, maxPixels: Int, priority: TaskPriority = .utility
+    ) async throws -> PreparedArtwork {
         guard (1...2048).contains(maxPixels) else {
             throw FestivalAPIError.invalidArtwork
         }
-        return try await Task.detached(priority: .utility) {
+        return try await Task.detached(priority: priority) {
             guard let source = CGImageSourceCreateWithData(data as CFData, nil) else {
                 throw FestivalAPIError.invalidArtwork
             }

@@ -73,6 +73,53 @@ public actor ArtworkDiskStore {
         let writesEnabled: Bool
     }
 
+    private final class ReadIndex: @unchecked Sendable {
+        private struct Contents {
+            var urlKeys: Set<String>
+            var sha256s: Set<String>
+        }
+
+        private let state: OSAllocatedUnfairLock<Contents>
+
+        init(manifest: Manifest) {
+            state = OSAllocatedUnfairLock(initialState: Contents(
+                urlKeys: Set(manifest.urlToSha256.keys),
+                sha256s: Set(manifest.entries.keys)
+            ))
+        }
+
+        nonisolated static func key(for url: URL) -> String {
+            if ["localhost", "127.0.0.1", "::1"].contains(url.host ?? ""),
+               url.path.hasPrefix("/__fixture__/") {
+                return "__fixture__:\(url.path)"
+            }
+            return url.absoluteString
+        }
+
+        nonisolated func mayContain(url: URL) -> Bool {
+            state.withLock { $0.urlKeys.contains(Self.key(for: url)) }
+        }
+
+        nonisolated func mayContain(sha256: String) -> Bool {
+            state.withLock { $0.sha256s.contains(sha256) }
+        }
+
+        func insert(url: URL) {
+            _ = state.withLock { $0.urlKeys.insert(Self.key(for: url)) }
+        }
+
+        func insert(sha256: String) {
+            _ = state.withLock { $0.sha256s.insert(sha256) }
+        }
+
+        func reset() {
+            state.withLock {
+                $0.urlKeys.removeAll(keepingCapacity: true)
+                $0.sha256s.removeAll(keepingCapacity: true)
+            }
+        }
+    }
+
     public let rootDirectory: URL
     public let usageUpdates: AsyncStream<Int64>
     private let usageContinuation: AsyncStream<Int64>.Continuation
@@ -83,6 +130,7 @@ public actor ArtworkDiskStore {
     public let manifestLoadState: ManifestLoadState
     private let diskTrusted: Bool
     private let writesPermanentlyBlocked: Bool
+    private let readIndex: ReadIndex
     private var manifest = Manifest()
     private var manifestTask: Task<Void, Never>?
     private var generation = 0
@@ -90,6 +138,7 @@ public actor ArtworkDiskStore {
     private var currentUsage: Int64 = 0
     private var syncLease: SyncRootLease?
     private var startupReport: HygieneReport?
+    private var startupTask: Task<HygieneReport, Never>?
 
     /// Initialize the `Artwork/v2` root.
     ///
@@ -116,6 +165,7 @@ public actor ArtworkDiskStore {
         diskTrusted = preparation.diskTrusted
         writesPermanentlyBlocked = !preparation.diskTrusted
         self.writesEnabled = preparation.writesEnabled
+        readIndex = ReadIndex(manifest: preparation.manifest)
         let usageStream = AsyncStream<Int64>.makeStream(
             bufferingPolicy: .bufferingNewest(1)
         )
@@ -188,6 +238,16 @@ public actor ArtworkDiskStore {
         ArtworkStorageSnapshot(
             bytes: currentUsage, count: manifest.entries.count, generation: generation
         )
+    }
+
+    /// Cheap superset check used to avoid an actor hop and disk read on known misses.
+    public nonisolated func mayContain(url: URL) -> Bool {
+        readIndex.mayContain(url: url)
+    }
+
+    /// Cheap superset check used to avoid an actor hop and disk read on known misses.
+    public nonisolated func mayContain(sha256: String) -> Bool {
+        readIndex.mayContain(sha256: sha256)
     }
 
     /// Whether a direct legacy URL is represented by an object.
@@ -283,6 +343,7 @@ public actor ArtworkDiskStore {
         try store(data, sha256: sha, raw: raw, contentType: contentType)
         guard writesEnabled, manifest.entries[sha] != nil else { return }
         manifest.urlToSha256[key(for: url)] = sha
+        readIndex.insert(url: url)
         scheduleManifest()
     }
 
@@ -324,6 +385,7 @@ public actor ArtworkDiskStore {
             sha256: sha256, raw: raw, bytes: data.count, contentType: contentType,
             fetchedDay: Self.today, unreferencedSinceDay: nil
         )
+        readIndex.insert(sha256: sha256)
         currentUsage += Int64(data.count - oldBytes)
         emitUsage()
         scheduleManifest()
@@ -459,6 +521,7 @@ public actor ArtworkDiskStore {
         manifestTask?.cancel()
         manifestTask = nil
         manifest = Manifest()
+        readIndex.reset()
         currentUsage = 0
         emitUsage()
         let source = Self.hasCanonicalArtworkLayout(rootDirectory)
@@ -499,19 +562,17 @@ public actor ArtworkDiskStore {
     /// - Returns: The completed hygiene report, including on repeated calls.
     public func runStartupHygieneIfNeeded() async -> HygieneReport {
         if let startupReport { return startupReport }
-        guard let lease = SyncRootLease.open(
-            directory: syncRootDirectory.deletingLastPathComponent()
-        ) else {
-            let report = HygieneReport()
-            startupReport = report
-            return report
+        if let startupTask {
+            return await startupTask.value
         }
-        let exclusive = lease.tryExclusive()
-        let report = performHygiene(exclusive: exclusive)
-        if lease.tryShared() {
-            syncLease = lease
+        let task = Task { [weak self] in
+            guard let self else { return HygieneReport() }
+            return await self.performStartupHygiene()
         }
+        startupTask = task
+        let report = await task.value
         startupReport = report
+        startupTask = nil
         return report
     }
 
@@ -775,7 +836,11 @@ private extension ArtworkDiskStore {
         }
     }
 
-    func performHygiene(exclusive: Bool) -> HygieneReport {
+    func performStartupHygiene() async -> HygieneReport {
+        guard let lease = SyncRootLease.open(
+            directory: syncRootDirectory.deletingLastPathComponent()
+        ) else { return HygieneReport() }
+        let exclusive = lease.tryExclusive()
         var report = HygieneReport()
         report.exclusive = exclusive
         let now = Date.now
@@ -792,8 +857,19 @@ private extension ArtworkDiskStore {
            !(manifestLoadState == .corrupt && !writesEnabled) {
             reconcileObjects(report: &report)
         }
-        report.removedTrashDirectories = removeInterruptedTrash()
-        report.removedLegacyV1 += removeLegacyArtworkV1()
+        if lease.tryShared() {
+            syncLease = lease
+        }
+        withExtendedLifetime(lease) {}
+        let root = rootDirectory
+        let removed = await Task.detached(priority: .utility) {
+            (
+                trash: Self.removeInterruptedTrash(rootDirectory: root),
+                legacy: Self.removeLegacyArtworkV1(rootDirectory: root)
+            )
+        }.value
+        report.removedTrashDirectories = removed.trash
+        report.removedLegacyV1 = removed.legacy
         return report
     }
 
@@ -865,31 +941,40 @@ private extension ArtworkDiskStore {
         }
     }
 
-    func removeInterruptedTrash() -> Int {
-        guard Self.hasCanonicalArtworkLayout(rootDirectory) else { return 0 }
-        let parent = syncRootDirectory.deletingLastPathComponent()
-        let active = Self.activeTrashLock.withLock { $0 }
-        let entries = (try? fileManager.contentsOfDirectory(
+    nonisolated static func removeInterruptedTrash(
+        rootDirectory: URL
+    ) -> Int {
+        guard hasCanonicalArtworkLayout(rootDirectory) else { return 0 }
+        let parent = rootDirectory
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let entries = (try? FileManager.default.contentsOfDirectory(
             at: parent, includingPropertiesForKeys: nil
         )) ?? []
         var removed = 0
-        for entry in entries
-        where entry.lastPathComponent.hasPrefix("Sync.trash-")
-            && !active.contains(entry.standardizedFileURL.path) {
-            if (try? fileManager.removeItem(at: entry)) != nil {
+        for entry in entries where entry.lastPathComponent.hasPrefix("Sync.trash-") {
+            let path = entry.standardizedFileURL.path
+            let active = activeTrashLock.withLock { $0.contains(path) }
+            guard !active else { continue }
+            if (try? FileManager.default.removeItem(at: entry)) != nil {
                 removed += 1
             }
         }
         return removed
     }
 
-    func removeLegacyArtworkV1() -> Int {
-        guard Self.hasCanonicalArtworkLayout(rootDirectory) else { return 0 }
-        let legacy = syncRootDirectory
+    nonisolated static func removeLegacyArtworkV1(
+        rootDirectory: URL
+    ) -> Int {
+        guard hasCanonicalArtworkLayout(rootDirectory) else { return 0 }
+        let legacy = rootDirectory
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
             .deletingLastPathComponent()
             .appendingPathComponent("Artwork/v1", isDirectory: true)
-        guard fileManager.fileExists(atPath: legacy.path) else { return 0 }
-        return (try? fileManager.removeItem(at: legacy)) == nil ? 0 : 1
+        guard FileManager.default.fileExists(atPath: legacy.path) else { return 0 }
+        return (try? FileManager.default.removeItem(at: legacy)) == nil ? 0 : 1
     }
 
     static func appCachesRoot() -> URL {
