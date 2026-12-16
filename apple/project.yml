@@ -162,6 +162,7 @@ targets:
       - path: Tests/FestivalUITests/UKBackgroundOwnerTests.swift
       - path: Tests/FestivalUITests/UKRivalsSectionLayoutTests.swift
       - path: Tests/FestivalUITests/UKSongsSectionHeaderPaintTests.swift
+      - path: Tests/FestivalUITests/UKSongsPublicationRefreshTests.swift
       - path: Tests/FestivalUITests/UKSongsHeaderSubtitleTests.swift
       - path: Tests/FestivalCoreTests/SongsHeaderSubtitleTests.swift
       - path: Tests/FestivalCoreTests/SongsHeaderSubtitleTransitionTests.swift

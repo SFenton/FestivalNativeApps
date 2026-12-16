@@ -168,6 +168,23 @@ public struct PublicationRefreshTransition: Equatable, Sendable {
         return true
     }
 
+    /// Whether the boundary is currently in `.content` and can silently adopt `revision`.
+    public func canAdoptSilently(_ revision: Int) -> Bool {
+        revision > targetRevision && phase == .content
+    }
+
+    /// Adopt a publication whose rendered content is unchanged without rebuilding the page.
+    ///
+    /// - Parameter revision: The session's new publication revision.
+    /// - Returns: True when the content-phase boundary advanced silently.
+    @discardableResult
+    public mutating func adoptSilently(_ revision: Int) -> Bool {
+        guard canAdoptSilently(revision) else { return false }
+        targetRevision = revision
+        preparedRevision = revision
+        return true
+    }
+
     /// A wait from ``pendingWait`` finished. Stale waits (the phase moved on) are ignored.
     ///
     /// - Parameter wait: The wait that finished.

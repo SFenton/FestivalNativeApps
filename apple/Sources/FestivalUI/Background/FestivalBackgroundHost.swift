@@ -42,7 +42,6 @@ struct FestivalBackgroundHost: View {
         let paths: [String]
         let policy: ArtworkPlaybackPolicy
         let maxPixels: Int
-        let revision: Int
         let initialModeResolved: Bool
         let recoveryGeneration: Int
     }
@@ -69,7 +68,7 @@ struct FestivalBackgroundHost: View {
             Color.clear
                 .task(id: CarouselKey(
                     paths: session.artworkPaths, policy: carouselPolicy,
-                    maxPixels: maxPixels, revision: session.publicationRevision,
+                    maxPixels: maxPixels,
                     initialModeResolved: coordinator.hasResolvedInitialMode,
                     recoveryGeneration: artworkRecoveryGeneration
                 )) {

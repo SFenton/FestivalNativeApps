@@ -1942,11 +1942,125 @@ final class SongsJourneyTests: XCTestCase {
         XCTAssertEqual(anchor.label, "Songs")
         XCTAssertTrue((anchor.value as? String ?? "").isEmpty, "The loading value clears")
         XCTAssertTrue(app.buttons["fst.songs.sort"].exists, "Page tools stayed")
+        XCTAssertTrue(
+            app.buttons["fst.songs.row.fixture-orbit"].label.contains("Fixture Orbit (v8)"),
+            "The visible rollover reveals the new fixture title"
+        )
         XCTAssertFalse(app.descendants(matching: .any)["fst.songs.navigation-notice"].exists)
         XCTAssertFalse(app.staticTexts.matching(
             NSPredicate(format: "label BEGINSWITH %@", "Published scores changed.")
         ).firstMatch.exists)
         SongsUITestSupport.record(app, name: "songs-list-live-rollover-in-place")
+    }
+
+    /// An unchanged publication adopts provenance without repainting, focusing or moving Songs.
+    @MainActor
+    func testLiveRolloverWithUnchangedSongsKeepsListStill() async throws {
+        continueAfterFailure = false
+        let app = SongsUITestSupport.fixtureApp()
+        let port = ProcessInfo.processInfo.environment[
+            "FST_SONGS_SILENT_ROLLOVER_FIXTURE_PORT"
+        ].flatMap(Int.init) ?? (UIDevice.current.userInterfaceIdiom == .pad ? 8790 : 8789)
+        app.launchEnvironment["FST_API_BASE_URL"] = "http://127.0.0.1:\(port)"
+        app.launchEnvironment["FST_LIVE_PUBLICATION_UPDATES"] = "1"
+        app.launchEnvironment["FST_UI_TEST_PAGE_ANCHOR"] = "inside"
+        app.launchArguments += [
+            "-UIPreferredContentSizeCategoryName",
+            UIContentSizeCategory.accessibilityExtraExtraExtraLarge.rawValue,
+        ]
+        app.launch()
+
+        let list = app.collectionViews["fst.songs.list"].firstMatch
+        XCTAssertTrue(list.waitForExistence(timeout: 15))
+        let publication = app.descendants(matching: .any)[
+            "fst.songs.debug.publication"
+        ]
+        XCTAssertTrue(publication.waitForExistence(timeout: 15))
+        let initialWait = await XCTWaiter().fulfillment(
+            of: [XCTNSPredicateExpectation(
+                predicate: NSPredicate(format: "label == %@", "Publication 7"),
+                object: publication
+            )],
+            timeout: 10
+        )
+        XCTAssertEqual(initialWait, .completed)
+        let orbit = app.buttons["fst.songs.row.fixture-orbit"]
+        XCTAssertTrue(orbit.waitForExistence(timeout: 15))
+        let orbitInitialTop = orbit.frame.minY
+        let pulse = app.buttons["fst.songs.row.fixture-pulse"]
+        for _ in 0..<4 {
+            if pulse.exists && pulse.isHittable && (!orbit.exists || orbit.frame.minY < orbitInitialTop - 20) {
+                break
+            }
+            let start = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
+            start.press(
+                forDuration: 0.05,
+                thenDragTo: start.withOffset(CGVector(dx: 0, dy: -120)),
+                withVelocity: .slow,
+                thenHoldForDuration: 0.3
+            )
+        }
+        XCTAssertTrue(pulse.waitForExistence(timeout: 10))
+        XCTAssertTrue(pulse.isHittable, "The scrolled Pulse row must be reachable")
+        XCTAssertTrue(
+            !orbit.exists || orbit.frame.minY < orbitInitialTop - 20,
+            "The Songs list must actually scroll before the silent rollover"
+        )
+        // Wait past LargeTitleRestWatch.settleDelay (400 ms) + snap animation before snapshotting.
+        try await Task.sleep(for: .milliseconds(700))
+        var settledTop = pulse.frame.minY
+        for _ in 0..<6 {
+            try await Task.sleep(for: .milliseconds(150))
+            let nextTop = pulse.frame.minY
+            if abs(nextTop - settledTop) < 0.5 { break }
+            settledTop = nextTop
+        }
+        let initialTop = settledTop
+        XCTAssertTrue(
+            !orbit.exists || orbit.frame.minY < orbitInitialTop - 20,
+            "The Songs list must remain scrolled after deceleration settles"
+        )
+        try await SongsUITestSupport.advanceFixturePublication(
+            port: port, unchanged: true
+        )
+
+        let adopted = NSPredicate(
+            format: "label == %@", "Publication 8"
+        )
+        let adoptedWait = await XCTWaiter().fulfillment(
+            of: [XCTNSPredicateExpectation(
+                predicate: adopted, object: publication
+            )],
+            timeout: 10
+        )
+        XCTAssertEqual(adoptedWait, .completed)
+
+        let deadline = Date().addingTimeInterval(3)
+        while Date() < deadline {
+            XCTAssertFalse(
+                app.descendants(matching: .any)["fst.publication.refreshing"].exists,
+                "Silent rollover never starts the publication spinner"
+            )
+            XCTAssertFalse(
+                app.descendants(matching: .any)["fst.publication.page-anchor"].exists,
+                "Silent rollover never installs a page anchor"
+            )
+            XCTAssertFalse(
+                app.descendants(matching: .any)["fst.publication.announced"].exists,
+                "Silent rollover never announces a publication refresh"
+            )
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertTrue(pulse.exists)
+        XCTAssertLessThan(abs(pulse.frame.minY - initialTop), 1)
+        pulse.tap()
+        XCTAssertTrue(
+            app.staticTexts["Intensity"].waitForExistence(timeout: 10),
+            "The silently adopted row still opens from the fresh catalogue"
+        )
+        SongsUITestSupport.record(
+            app, name: "songs-list-live-rollover-unchanged-silent"
+        )
     }
 
     /// Keep old Songs unfiltered and unbadged when only new Shop/profile reads succeed.

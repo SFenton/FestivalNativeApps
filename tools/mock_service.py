@@ -1059,6 +1059,7 @@ class FixtureServer(ThreadingHTTPServer):
         self.rollover_on_read = rollover_on_read
         self.rollover_on_command = rollover_on_command
         self.mismatched_shop_rollover = mismatched_shop_rollover
+        self._rollover_unchanged = False
         self.source_hashes = SOURCE_HASHES.copy()
         self.options = {
             "unpinned": unpinned,
@@ -1752,8 +1753,11 @@ class FixtureServer(ThreadingHTTPServer):
             "pinningEnabled": not self.unpinned and self._scenario != "backwards-pub-id-swr",
         }
 
-    def advance_publication(self) -> bool:
+    def advance_publication(self, *, unchanged: bool = False) -> bool:
         """Move one dedicated local fixture from seven to eight exactly once.
+
+        Args:
+            unchanged: Keep the Songs demo payload byte-identical at publication 8.
 
         Returns:
             True only for a command-enabled, previously unadvanced listener.
@@ -1762,7 +1766,14 @@ class FixtureServer(ThreadingHTTPServer):
             if not self.rollover_on_command or self._publication_id != 7:
                 return False
             self._publication_id = 8
+            self._rollover_unchanged = unchanged
             return True
+
+    @property
+    def rollover_unchanged(self) -> bool:
+        """Return whether the command rollover intentionally kept Songs unchanged."""
+        with self._lock:
+            return self._rollover_unchanged
 
     def hold_paths(self, seconds: int, form: str | None = None) -> dict:
         """Hold Paths artifact reads for up to `seconds`, or release them with 0.
@@ -2422,11 +2433,14 @@ class FixtureHandler(BaseHTTPRequestHandler):
         elif path == "/__fixture__/scenario":
             self._json(200, {"scenario": self.fixture.scenario})
         elif path == "/__fixture__/advance-publication":
-            if query:
+            unchanged_values = query.get("unchanged", [])
+            if set(query) - {"unchanged"} or len(unchanged_values) > 1:
                 self._json(400, {"status": "invalid_fixture_query"})
             elif not self.fixture.rollover_on_command:
                 self._json(404, {"status": "not_found"})
-            elif self.fixture.advance_publication():
+            elif unchanged_values and unchanged_values != ["1"]:
+                self._json(400, {"status": "invalid_fixture_query"})
+            elif self.fixture.advance_publication(unchanged=unchanged_values == ["1"]):
                 self._json(200, {"publicationId": 8})
             else:
                 self._json(409, {"status": "publication_already_advanced"})
@@ -3621,6 +3635,22 @@ class FixtureHandler(BaseHTTPRequestHandler):
                 ]
                 songs = {**DEMO_SONGS, "songs": rows}
                 etag = '"fst-fixture-long-titles-v1"'
+            elif (
+                self.fixture.rollover_on_command
+                and not self.fixture.mismatched_shop_rollover
+                and self.fixture.publication_id == 8
+                and not self.fixture.rollover_unchanged
+                and scenarios[0] == "demo"
+            ):
+                songs = {
+                    **DEMO_SONGS,
+                    "songs": [
+                        {**song, "title": "Fixture Orbit (v8)"}
+                        if song["songId"] == "fixture-orbit" else song
+                        for song in DEMO_SONGS["songs"]
+                    ],
+                }
+                etag = '"fst-fixture-songs-rollover-v8"'
             else:
                 songs, etag = DEMO_SONGS, SONGS_ETAG
             if self.fixture.dense_song_detail and any(s["songId"] == "fixture-pulse" for s in songs["songs"]):

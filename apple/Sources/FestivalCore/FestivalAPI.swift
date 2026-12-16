@@ -572,6 +572,12 @@ public actor FestivalAPI {
     private let fixtureScenario: FixtureScenario?
     private let fastRetryDelay: Duration
     private var current: Publication?
+    private var inFlightForcedPublication: Task<Publication, Error>?
+
+    /// The client's validated active publication when a new catalogue read begins.
+    public func activePublicationId() -> Int? {
+        current?.publicationId
+    }
 
     /// Create a service client without obtaining or retaining any privileged key.
     ///
@@ -621,6 +627,28 @@ public actor FestivalAPI {
         if !force, let current {
             return current
         }
+        if force, let inFlightForcedPublication {
+            return try await inFlightForcedPublication.value
+        }
+        if force {
+            let task = Task { [self] in
+                try await readPublication()
+            }
+            inFlightForcedPublication = task
+            do {
+                let result = try await task.value
+                inFlightForcedPublication = nil
+                return result
+            } catch {
+                inFlightForcedPublication = nil
+                throw error
+            }
+        }
+        return try await readPublication()
+    }
+
+    /// Perform one publication read without joining another caller.
+    private func readPublication() async throws -> Publication {
         let publicationURL = versionedURL(
             baseURL.appendingPathComponent("api").appendingPathComponent("publication")
         )

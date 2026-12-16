@@ -163,6 +163,51 @@ struct PublicationRefreshTransitionTests {
         #expect(transition.generation == 0)
     }
 
+    @Test("unchanged content adopts silently without rebuilding")
+    func adoptsSilently() {
+        var transition = PublicationRefreshTransition(revision: 4)
+        let adopted = transition.adoptSilently(6)
+        #expect(adopted)
+        #expect(transition.phase == .content)
+        #expect(transition.targetRevision == 6)
+        #expect(transition.preparedRevision == 6)
+        #expect(transition.generation == 0)
+        #expect(transition.pendingWait == nil)
+        #expect(transition.preparationRevision == nil)
+    }
+
+    @Test("silent adoption is rejected after a refresh starts")
+    func cannotAdoptMidTransition() {
+        var transition = PublicationRefreshTransition(revision: 2)
+        let changed = transition.publicationChanged(to: 3)
+        let adopted = transition.adoptSilently(4)
+        #expect(changed)
+        #expect(!adopted)
+        #expect(transition.targetRevision == 3)
+
+        transition.timerFired(.contentOut)
+        transition.prepared(revision: 3)
+        transition.timerFired(.minimumSpinner)
+        transition.timerFired(.spinnerOut)
+        #expect(transition.generation == 1)
+    }
+
+    @Test("a later visible publication still runs the full refresh after silent adoption")
+    func refreshAfterSilentAdoption() {
+        var transition = PublicationRefreshTransition(revision: 1)
+        let adopted = transition.adoptSilently(2)
+        let changed = transition.publicationChanged(to: 3)
+        #expect(adopted)
+        #expect(changed)
+        #expect(transition.phase == .contentOut)
+        transition.timerFired(.contentOut)
+        transition.prepared(revision: 3)
+        transition.timerFired(.minimumSpinner)
+        transition.timerFired(.spinnerOut)
+        #expect(transition.showsContent)
+        #expect(transition.generation == 1)
+    }
+
     @Test("each later publication rebuilds the page again")
     func secondRefresh() {
         var transition = Self.spinning()

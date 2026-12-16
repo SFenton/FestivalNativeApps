@@ -34,6 +34,10 @@ enum FestivalDebugLaunch {
 // MARK: - Song catalogue
 
 /// Native virtualized catalogue with explicit loading, error and offline states.
+private final class RenderedSongsBox {
+    var inputs: SongsVisibleInputs?
+}
+
 struct SongsScreen: View, Equatable {
     let session: FestivalSession
     let visibleInstruments: Set<Instrument>
@@ -59,6 +63,7 @@ struct SongsScreen: View, Equatable {
     /// The publication revision the list has been prepared for (``preparePublication(_:)``).
     @State private var shownRevision: Int
     @State private var appliedCatalogRevision = 0
+    @State private var renderedBox = RenderedSongsBox()
     @State private var quickLinks = QuickLinksController()
     /// Scroll-driven chrome state (scrolled away, passed section titles, section bar
     /// edge). Never read in `body`: only the section bar and row mask observe it, so
@@ -141,21 +146,29 @@ struct SongsScreen: View, Equatable {
         let visible: Bool
     }
 
-    /// The shared Songs decisions for the current state and saved settings (``SongsPipeline``).
-    private var pipeline: SongsPipeline {
-        var payload: CatalogPayload?
-        if case let .loaded(loaded) = state { payload = loaded }
-        let settings = SongsSettings(
+    private var settingsSnapshot: SongsSettings {
+        SongsSettings(
             sortMode: sortMode, sortAscending: sortAscending, generalFilterData: generalFilterData,
             legacyFilterInShop: legacyFilterInShop, legacyFilterLeavingTomorrow: legacyFilterLeavingTomorrow,
             playerScoreFilterData: playerScoreFilterData, hideShop: hideShop,
             disableShopHighlighting: disableShopHighlighting, filterInvalidScores: filterInvalidScores,
             leeway: leeway, showInstrumentIcons: showInstrumentIcons, metadata: metadataVisibility
         )
+    }
+
+    /// Build the shared Songs decisions against one explicit catalogue snapshot.
+    private func pipeline(for payload: CatalogPayload?) -> SongsPipeline {
         return SongsPipeline(
-            session: session, payload: payload, settings: settings, instrument: instrument,
+            session: session, payload: payload, settings: settingsSnapshot, instrument: instrument,
             visibleInstruments: visibleInstruments
         )
+    }
+
+    /// The shared Songs decisions for the current state and saved settings (``SongsPipeline``).
+    private var pipeline: SongsPipeline {
+        var payload: CatalogPayload?
+        if case let .loaded(loaded) = state { payload = loaded }
+        return pipeline(for: payload)
     }
 
     private var currentSeason: Int? {
@@ -359,7 +372,8 @@ struct SongsScreen: View, Equatable {
             PublicationRefreshBoundary(
                 session: session, title: "Songs", retainsHiddenContent: false,
                 prepare: { revision in await preparePublication(revision) },
-                onReveal: revealList
+                onReveal: revealList,
+                adopt: adoptPublication
             ) {
             // Sort, filter, instrument and search changes fade the list out, show the
             // spinner (also while a search is typed ahead of its debounce) and stagger the
@@ -377,6 +391,7 @@ struct SongsScreen: View, Equatable {
                     Task { await reload(userInitiated: true) }
                 }
             case let .loaded(payload):
+                let _ = captureRenderedVisibleInputs(for: payload)
                 if let error = savedFilterError {
                     invalidPlayerFilterView(error.localizedDescription)
                 } else {
@@ -591,6 +606,13 @@ struct SongsScreen: View, Equatable {
                 try? await Task.sleep(for: .milliseconds(50))
                 guard !Task.isCancelled else { return }
             }
+            if case let .loaded(displayed) = state,
+               displayed.catalog == payload.catalog,
+               displayed.isStale == payload.isStale,
+               displayed.observedPublicationId == payload.observedPublicationId {
+                appliedCatalogRevision = session.catalogRevision
+                return
+            }
             state = .loaded(payload)
             appliedCatalogRevision = session.catalogRevision
         }
@@ -599,6 +621,10 @@ struct SongsScreen: View, Equatable {
             visible: isVisible, hidden: hideShop, retryRevision: shopRetryRevision
         )) {
             guard isVisible && !hideShop else { return }
+            guard session.currentShop?.observedPublicationId != session.publicationId
+                || session.shopError != nil else {
+                return
+            }
             await reloadShop()
         }
         .task(id: ProfileTaskKey(
@@ -1511,6 +1537,41 @@ struct SongsScreen: View, Equatable {
         liveFilterWork = nil
     }
 
+    /// Synchronously adopt a rollover only when its frozen rendered inputs still match.
+    @MainActor
+    private func adoptPublication(_ revision: Int) -> Bool {
+        guard case .loaded = state, !manualHeaderRefresh,
+              let committed = session.committedCatalogPayload,
+              !committed.isStale,
+              committed.observedPublicationId == session.publicationId,
+              let renderedVisibleInputs = renderedBox.inputs else {
+            return false
+        }
+        let nextInputs = SongsVisibleInputs.make(
+            pipeline: pipeline(for: committed), payload: committed
+        )
+        guard renderedVisibleInputs == nextInputs else { return false }
+        state = .loaded(committed)
+        shownRevision = revision
+        appliedCatalogRevision = session.catalogRevision
+        renderedBox.inputs = nextInputs
+        session.consumeAtomicSongsRolloverIfMatching(
+            publicationId: committed.observedPublicationId
+        )
+        return true
+    }
+
+    /// Record one frame's inputs into a non-observable reference box.
+    private func captureRenderedVisibleInputs(for payload: CatalogPayload) {
+        guard shownRevision == session.publicationRevision,
+              !manualHeaderRefresh else {
+            return
+        }
+        renderedBox.inputs = SongsVisibleInputs.make(
+            pipeline: pipeline(for: payload), payload: payload
+        )
+    }
+
     /// Ready the list for a new publication while the refresh boundary hides it (issue
     /// #304): read the new catalogue. A failed read keeps the old rows with their paused
     /// notices (never an error page in their place), and the catalogue task retries when
@@ -1696,7 +1757,7 @@ private struct SongsHeaderSubtitleView: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .opacity(transition.phase == .subtitle ? 1 : 0)
-                    .accessibilityHidden(transition.phase != .subtitle)
+                    .accessibilityHidden(while: transition.phase != .subtitle)
                 HStack(spacing: 6) {
                     FestivalInlineArcSpinner()
                     Text(transition.status?.text ?? "")
@@ -1706,7 +1767,7 @@ private struct SongsHeaderSubtitleView: View {
                 }
                 .opacity(transition.phase == .spinner ? 1 : 0)
                 .accessibilityElement(children: .combine)
-                .accessibilityHidden(transition.phase != .spinner && transition.phase != .spinnerOut)
+                .accessibilityHidden(while: transition.phase != .spinner && transition.phase != .spinnerOut)
             }
             .animation(phaseAnimation, value: transition.phase)
         }

@@ -124,7 +124,7 @@ private actor PublicationTransitionTransport: HTTPTransport {
 }
 
 @MainActor
-@Test func laterPublicationGetsItsOwnPendingCatalogue() async throws {
+@Test func stagingDoesNotJoinPreObservationCatalogueLoad() async throws {
     let transport = PublicationTransitionTransport(holdFirstCatalogue: true)
     let client = try FestivalAPI(transport: transport)
     let session = FestivalSession(factory: { client })
@@ -225,6 +225,49 @@ private func allowedArtworkPolicy(
         disableAnimation: false, reduceTransparency: false, saveData: saveData,
         lowPower: false, artCount: 1
     )
+}
+
+@MainActor
+@Test func equalSongsPayloadIsNotAQuietCatalogueDelta() async throws {
+    let client = try FestivalAPI(transport: PublicationTransitionTransport(advances: false))
+    let session = FestivalSession(factory: { client })
+    let catalog = try JSONDecoder().decode(SongsResponse.self, from: Data("""
+    {"count":1,"songs":[{"songId":"fixture-orbit","title":"Fixture Orbit",
+     "artist":"Fixture","albumArt":"/__fixture__/art/orbit.png"}]}
+    """.utf8))
+    let first = CatalogPayload(
+        catalog: catalog, publicationId: 7, observedPublicationId: 7, isStale: false
+    )
+    #expect(await session.acceptSyncedCatalog(first))
+    let revision = session.catalogRevision
+    let artworkRevision = session.artworkCatalogRevision
+    let equalWithNewHeaderProof = CatalogPayload(
+        catalog: catalog, publicationId: nil, observedPublicationId: 7, isStale: false
+    )
+    #expect(await session.acceptSyncedCatalog(equalWithNewHeaderProof))
+    #expect(session.catalogRevision == revision)
+    #expect(session.artworkCatalogRevision == artworkRevision)
+    #expect(session.committedCatalogPayload == equalWithNewHeaderProof)
+}
+
+@MainActor
+@Test func staleToFreshSamePublicationStillAdvancesCatalogueConsumers() async throws {
+    let client = try FestivalAPI(transport: PublicationTransitionTransport(advances: false))
+    let session = FestivalSession(factory: { client })
+    let catalog = try JSONDecoder().decode(SongsResponse.self, from: Data("""
+    {"count":1,"songs":[{"songId":"fixture-orbit","title":"Fixture Orbit",
+     "artist":"Fixture","albumArt":"/__fixture__/art/orbit.png"}]}
+    """.utf8))
+    let stale = CatalogPayload(
+        catalog: catalog, publicationId: nil, observedPublicationId: 7, isStale: true
+    )
+    #expect(await session.acceptSyncedCatalog(stale))
+    let revision = session.catalogRevision
+    let fresh = CatalogPayload(
+        catalog: catalog, publicationId: 7, observedPublicationId: 7, isStale: false
+    )
+    #expect(await session.acceptSyncedCatalog(fresh))
+    #expect(session.catalogRevision == revision + 1)
 }
 
 @MainActor

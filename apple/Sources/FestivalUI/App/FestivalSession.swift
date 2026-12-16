@@ -30,6 +30,12 @@ enum SelectedPlayerLoadState: Equatable {
     case failed(ServiceIssue)
 }
 
+/// Whether the publication stage was supplied by Songs Sync or started by another read.
+enum PublicationCommitSource: Equatable {
+    case engine
+    case direct
+}
+
 /// One native app session owns its publication and artwork caches across tabs.
 @MainActor
 @Observable
@@ -260,11 +266,13 @@ final class FestivalSession {
     /// One in-flight read for this session revision, never a cache of completed catalogues.
     @MainActor private final class CatalogLoad {
         let revision: Int
+        let observedAtStart: Int?
         let task: Task<(payload: CatalogPayload, rawData: Data), Error>
         var waiters: Set<UUID> = []
 
-        init(revision: Int, client: FestivalAPI) {
+        init(revision: Int, observedAtStart: Int?, client: FestivalAPI) {
             self.revision = revision
+            self.observedAtStart = observedAtStart
             task = Task { try await client.catalogWithRawJSON() }
         }
     }
@@ -355,15 +363,24 @@ final class FestivalSession {
             || committedCatalog.observedPublicationId == publicationId
     }
 
-    private func sharedCatalogRead() async throws -> (
+    private func sharedCatalogRead(minimumPublication: Int? = nil) async throws -> (
         payload: CatalogPayload, rawData: Data
     ) {
         try Task.checkCancellation()
         let load: CatalogLoad
-        if let current = catalogLoad, current.revision == publicationRevision {
+        let coversMinimum = minimumPublication.map {
+            (catalogLoad?.observedAtStart ?? .min) >= $0
+        } ?? true
+        if let current = catalogLoad,
+           current.revision == publicationRevision, coversMinimum {
             load = current
         } else {
-            load = CatalogLoad(revision: publicationRevision, client: try client())
+            let client = try client()
+            load = CatalogLoad(
+                revision: publicationRevision,
+                observedAtStart: await client.activePublicationId(),
+                client: client
+            )
             catalogLoad = load
             isCatalogLoading = true
         }
@@ -393,6 +410,7 @@ final class FestivalSession {
     ///
     /// - Parameter candidates: Exact album-art strings from the latest songs response.
     func reconcileArtworkPaths(_ candidates: [String]) {
+        if candidates == sourceArtworkPaths, !artworkPaths.isEmpty { return }
         let catalogueChanged = candidates != sourceArtworkPaths
         let client: FestivalAPI
         do {
@@ -440,9 +458,15 @@ final class FestivalSession {
                 removedRaws.insert(raw)
             }
         }
-        sourceArtworkPaths = candidates
-        previousSourceArtworkPaths = candidates
-        artworkPaths = nextPaths
+        if sourceArtworkPaths != candidates {
+            sourceArtworkPaths = candidates
+        }
+        if previousSourceArtworkPaths != candidates {
+            previousSourceArtworkPaths = candidates
+        }
+        if artworkPaths != nextPaths {
+            artworkPaths = nextPaths
+        }
         if catalogueChanged {
             artworkCatalogRevision += 1
         }
@@ -1302,13 +1326,14 @@ final class FestivalSession {
 
     /// Begin one cancellable double-buffer pass for a newer publication.
     func beginPublicationStaging(
-        target: Int, catalog: CatalogPayload? = nil
+        target: Int, catalog: CatalogPayload? = nil,
+        source: PublicationCommitSource = .direct
     ) {
         pendingPublicationId = max(target, pendingPublicationId ?? target)
         guard publicationStageTask == nil else { return }
         publicationStageTask = Task { @MainActor [weak self] in
             guard let self else { return }
-            await self.stagePublication(target, catalog: catalog)
+            await self.stagePublication(target, catalog: catalog, source: source)
             self.publicationStageTask = nil
             if let next = self.pendingPublicationId,
                next != self.publicationId {
@@ -1319,19 +1344,50 @@ final class FestivalSession {
 
     /// Load every feed required by Songs before swapping any visible publication state.
     private func stagePublication(
-        _ target: Int, catalog suppliedCatalog: CatalogPayload? = nil
+        _ target: Int, catalog suppliedCatalog: CatalogPayload? = nil,
+        source: PublicationCommitSource
     ) async {
         do {
-            let catalog: CatalogPayload
+            var catalog: CatalogPayload
+            var rawData: Data?
+            var commitSource = source
             if let suppliedCatalog {
                 catalog = suppliedCatalog
             } else {
-                catalog = try await client().catalog()
+                switch songsSyncEngine.catalogMode {
+                case .live:
+                    if let staged = await songsSyncEngine.catalogForStaging(target) {
+                        catalog = staged
+                        commitSource = .engine
+                    } else {
+                        let read = try await sharedCatalogRead(
+                            minimumPublication: target
+                        )
+                        catalog = read.payload
+                        rawData = read.rawData
+                    }
+                case .unknown, .legacySongs:
+                    let read = try await sharedCatalogRead(
+                        minimumPublication: target
+                    )
+                    catalog = read.payload
+                    rawData = read.rawData
+                }
             }
             try Task.checkCancellation()
             if catalog.observedPublicationId < target {
-                if pendingPublicationId == target { pendingPublicationId = nil }
-                return
+                if rawData != nil {
+                    let read = try await sharedCatalogRead(
+                        minimumPublication: target
+                    )
+                    catalog = read.payload
+                    rawData = read.rawData
+                    commitSource = source
+                }
+                if catalog.observedPublicationId < target {
+                    if pendingPublicationId == target { pendingPublicationId = nil }
+                    return
+                }
             }
             if catalog.observedPublicationId > target {
                 try await observe(publicationId: catalog.observedPublicationId)
@@ -1377,10 +1433,22 @@ final class FestivalSession {
             }
             guard pendingPublicationId == target, !Task.isCancelled else { return }
             commitPublication(
-                target, catalog: catalog, shop: shop, player: player, band: band
+                target, catalog: catalog, shop: shop, player: player, band: band,
+                source: commitSource
             )
             let candidates = catalog.catalog.songs.compactMap(\.albumArt).filter { !$0.isEmpty }
             reconcileArtworkPaths(candidates)
+            if songsSyncEngine.catalogMode == .legacySongs, let rawData {
+                do {
+                    try await songsStore.persistLegacy(
+                        rawData: rawData, payload: catalog
+                    )
+                } catch {
+                    Self.log.error(
+                        "Legacy songs snapshot persistence failed during publication staging: \(error.localizedDescription)"
+                    )
+                }
+            }
         } catch {
             if pendingPublicationId == target { pendingPublicationId = nil }
             // Keep the coherent current generation visible. A later read retries staging.
@@ -1390,8 +1458,11 @@ final class FestivalSession {
     /// Atomically publish all coherent N+1 values on the Main Actor.
     private func commitPublication(
         _ target: Int, catalog: CatalogPayload, shop: ShopPayload,
-        player: PlayerProfilePayload?, band: BandSongRowsPayload?
+        player: PlayerProfilePayload?, band: BandSongRowsPayload?,
+        source: PublicationCommitSource
     ) {
+        let promotedStaleCatalogue = committedCatalog?.isStale == true
+            && !catalog.isStale
         publicationId = target
         pendingPublicationId = nil
         committedCatalog = catalog
@@ -1425,7 +1496,22 @@ final class FestivalSession {
             }
         }
         publicationRevision += 1
-        songsSyncEngine.sync(.publication)
+        if promotedStaleCatalogue {
+            catalogRevision += 1
+        }
+        if source == .direct, songsSyncEngine.catalogMode != .legacySongs {
+            songsSyncEngine.sync(.publication)
+        }
+    }
+
+    /// Consume the rollover slots a Songs renderer adopted without rebuilding.
+    func consumeAtomicSongsRolloverIfMatching(publicationId: Int) {
+        if atomicCatalogToConsume?.observedPublicationId == publicationId {
+            atomicCatalogToConsume = nil
+        }
+        if atomicShopToConsume?.observedPublicationId == publicationId {
+            atomicShopToConsume = nil
+        }
     }
 
     /// Apply one catalogue's current-season and bounded artwork choices.

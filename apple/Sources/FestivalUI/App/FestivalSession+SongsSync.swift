@@ -26,6 +26,7 @@ extension FestivalSession {
     func acceptSyncedCatalog(_ payload: CatalogPayload) async -> Bool {
         let fixtureScenario =
             ProcessInfo.processInfo.environment["FST_FIXTURE_SCENARIO"] != nil
+        let previous = committedCatalog
         switch SongsCatalogSource.disposition(
             for: payload,
             currentPublicationId: publicationId,
@@ -40,23 +41,39 @@ extension FestivalSession {
         case .initial:
             publicationId = payload.observedPublicationId
             committedCatalog = payload
-            applyCatalogPresentation(payload)
-            catalogRevision += 1
+            if previous == nil || previous?.catalog != payload.catalog
+                || previous?.isStale != payload.isStale {
+                applyCatalogPresentation(payload)
+                catalogRevision += 1
+                let candidates = payload.catalog.songs.compactMap(\.albumArt).filter {
+                    !$0.isEmpty
+                }
+                await reconcileArtworkPaths(candidates)
+            }
         case .quiet:
             committedCatalog = payload
+            let changed = previous?.catalog != payload.catalog
+                || previous?.isStale != payload.isStale
+                || previous?.observedPublicationId != payload.observedPublicationId
+            guard changed else {
+                return publicationId == payload.observedPublicationId
+            }
             applyCatalogPresentation(payload)
             catalogRevision += 1
+            let candidates = payload.catalog.songs.compactMap(\.albumArt).filter {
+                !$0.isEmpty
+            }
+            await reconcileArtworkPaths(candidates)
         case let .stage(target):
-            beginPublicationStaging(target: target, catalog: payload)
+            songsSyncEngine.deliverCatalogForStaging(payload)
+            beginPublicationStaging(
+                target: target, catalog: payload, source: .engine
+            )
             if let publicationStageTask {
                 await publicationStageTask.value
             }
             guard publicationId == target else { return false }
         }
-        let candidates = payload.catalog.songs.compactMap(\.albumArt).filter {
-            !$0.isEmpty
-        }
-        await reconcileArtworkPaths(candidates)
         return publicationId == payload.observedPublicationId
     }
 

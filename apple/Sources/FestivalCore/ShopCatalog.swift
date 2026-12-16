@@ -1,7 +1,7 @@
 import Foundation
 
 /// Enriched song available through the public Item Shop feed.
-public struct ShopSong: Decodable, Sendable, Identifiable {
+public struct ShopSong: Decodable, Sendable, Identifiable, Equatable {
     public let songId: String
     public let title: String
     public let artist: String
@@ -50,7 +50,7 @@ extension Song {
 }
 
 /// Complete, publication-scoped `/api/shop` response.
-public struct ShopResponse: Decodable, Sendable {
+public struct ShopResponse: Decodable, Sendable, Equatable {
     public let count: Int
     public let songs: [ShopSong]
     public let newSongs: [String]?

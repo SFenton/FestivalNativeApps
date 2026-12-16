@@ -538,11 +538,12 @@ final class ArtworkCarouselEngine {
         prepare: (@MainActor (CGImage) async -> Void)?
     ) async {
         guard !Task.isCancelled, let session else { return }
-        if failurePool != paths || failureRevision != session.publicationRevision
+        let artworkRevision = session.artworkCatalogRevision
+        if failurePool != paths || failureRevision != artworkRevision
             || (!wasLoading && policy.mayLoad) {
             failedArtwork.removeAll()
             failurePool = paths
-            failureRevision = session.publicationRevision
+            failureRevision = artworkRevision
         }
         wasLoading = policy.mayLoad
         guard policy.mayDisplay else {
@@ -603,7 +604,7 @@ final class ArtworkCarouselEngine {
         )
         var carried = reusableStandby(
             paths: paths, cursor: cursor, maxPixels: maxPixels,
-            revision: session.publicationRevision
+            revision: artworkRevision
         )
         do {
             while true {
@@ -642,7 +643,7 @@ final class ArtworkCarouselEngine {
                     }
                     state.stage(next.image, raw: paths[next.index], motion: nextMotion)
                     stagedMaxPixels = maxPixels
-                    stagedRevision = session.publicationRevision
+                    stagedRevision = artworkRevision
                     nextIndex = next.index
                     await Task.yield()
                     try Task.checkCancellation()
@@ -938,7 +939,7 @@ struct ArtworkBackground: View {
             )
             .task(id: TaskKey(
                 mode: mode, paths: candidates, policy: presentation,
-                maxPixels: maxPixels, revision: session.publicationRevision
+                maxPixels: maxPixels
             )) {
                 if !previewOnly {
                     await engine.play(
@@ -964,7 +965,6 @@ struct ArtworkBackground: View {
         let paths: [String]
         let policy: ArtworkPlaybackPolicy
         let maxPixels: Int
-        let revision: Int
     }
 
     /// Skip bad covers without fetching more than three candidates per dwell.

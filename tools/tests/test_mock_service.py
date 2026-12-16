@@ -1948,7 +1948,10 @@ class MockServiceTests(unittest.TestCase):
                     with urlopen(root + "/api/publication") as response:
                         self.assertEqual(json.load(response)["publicationId"], 7)
                     with urlopen(root + "/api/songs") as response:
-                        self.assertEqual(json.load(response)["count"], 2)
+                        songs = json.load(response)
+                        self.assertEqual(songs["count"], 2)
+                        self.assertEqual(songs["songs"][1]["title"], "Fixture Orbit")
+                        self.assertEqual(response.headers["ETag"], '"fst-fixture-songs-v1"')
                         self.assertIsNone(response.headers.get("X-FST-Publication-Id"))
                 unsafe = Request(
                     root + "/__fixture__/advance-publication",
@@ -1964,7 +1967,10 @@ class MockServiceTests(unittest.TestCase):
                 with urlopen(root + "/api/publication") as response:
                     self.assertEqual(json.load(response)["publicationId"], 8)
                 with urlopen(root + "/api/songs") as response:
-                    self.assertEqual(json.load(response)["count"], 2)
+                    songs = json.load(response)
+                    self.assertEqual(songs["count"], 2)
+                    self.assertEqual(songs["songs"][1]["title"], "Fixture Orbit (v8)")
+                    self.assertEqual(response.headers["ETag"], '"fst-fixture-songs-rollover-v8"')
                     self.assertIsNone(response.headers.get("X-FST-Publication-Id"))
                 with self.assertRaises(HTTPError) as repeated:
                     urlopen(root + "/__fixture__/advance-publication")
@@ -1972,6 +1978,50 @@ class MockServiceTests(unittest.TestCase):
                 with self.assertRaises(HTTPError) as ordinary:
                     urlopen(self.base + "/__fixture__/advance-publication")
                 self.assertEqual(ordinary.exception.code, 404)
+            finally:
+                server.shutdown()
+                worker.join(timeout=2)
+
+    def test_explicit_rollover_unchanged_mode_keeps_songs_identical(self):
+        """The explicit unchanged mode preserves the demo Songs bytes at publication 8."""
+        with FixtureServer(
+            ("127.0.0.1", 0), FixtureHandler,
+            unpinned=True, rollover_on_command=True,
+        ) as server:
+            worker = threading.Thread(target=server.serve_forever, daemon=True)
+            worker.start()
+            root = f"http://127.0.0.1:{server.server_port}"
+            try:
+                with urlopen(root + "/api/songs") as response:
+                    before = response.read()
+                    before_etag = response.headers["ETag"]
+                with self.assertRaises(HTTPError) as invalid:
+                    urlopen(root + "/__fixture__/advance-publication?unchanged=yes")
+                self.assertEqual(invalid.exception.code, 400)
+                with urlopen(
+                    root + "/__fixture__/advance-publication?unchanged=1"
+                ) as response:
+                    self.assertEqual(json.load(response), {"publicationId": 8})
+                with urlopen(root + "/api/songs") as response:
+                    self.assertEqual(response.read(), before)
+                    self.assertEqual(response.headers["ETag"], before_etag)
+            finally:
+                server.shutdown()
+                worker.join(timeout=2)
+
+    def test_rollover_fixture_rejects_unknown_advance_query(self):
+        """Advance accepts only the single documented unchanged query."""
+        with FixtureServer(
+            ("127.0.0.1", 0), FixtureHandler,
+            unpinned=True, rollover_on_command=True,
+        ) as server:
+            worker = threading.Thread(target=server.serve_forever, daemon=True)
+            worker.start()
+            root = f"http://127.0.0.1:{server.server_port}"
+            try:
+                with self.assertRaises(HTTPError) as invalid:
+                    urlopen(root + "/__fixture__/advance-publication?other=1")
+                self.assertEqual(invalid.exception.code, 400)
             finally:
                 server.shutdown()
                 worker.join(timeout=2)

@@ -39,6 +39,8 @@ struct PublicationRefreshBoundary<Content: View>: View {
     /// Called in the update that reveals the rebuilt content, before it is built (for
     /// example, to reopen a row stagger window), like ``FestivalReloadGate``'s `onReveal`.
     let onReveal: (() -> Void)?
+    /// Silently consumes a publication whose already-rendered content is unchanged.
+    let adopt: (@MainActor (Int) -> Bool)?
     /// Whether the faded-out page stays mounted under the spinner. A page whose rows are a
     /// UIKit-backed `List` passes false: `accessibilityHidden` does not reach those rows, so
     /// VoiceOver could still read the old publication's rows under the spinner.
@@ -65,6 +67,7 @@ struct PublicationRefreshBoundary<Content: View>: View {
     ///     search field and toolbar stay outside, like Songs); a title published from
     ///     inside with ``festivalNavigationTitle(_:)`` wins.
     ///   - prepare: Called with the new revision while the spinner is up.
+    ///   - adopt: Optionally advances unchanged, already-rendered content synchronously.
     ///   - retainsHiddenContent: Whether the faded-out page stays mounted under the
     ///     spinner; pass false for a page with outside chrome whose rows are a `List`.
     ///   - onReveal: Called in the update that reveals the rebuilt content.
@@ -75,11 +78,13 @@ struct PublicationRefreshBoundary<Content: View>: View {
         retainsHiddenContent: Bool = true,
         prepare: ((Int) async -> Void)? = nil,
         onReveal: (() -> Void)? = nil,
+        adopt: (@MainActor (Int) -> Bool)? = nil,
         @ViewBuilder content: @escaping () -> Content
     ) {
         self.session = session
         self.prepare = prepare
         self.onReveal = onReveal
+        self.adopt = adopt
         self.retainsHiddenContent = retainsHiddenContent
         self.content = content
         _transition = State(initialValue: PublicationRefreshTransition(revision: session.publicationRevision))
@@ -137,6 +142,10 @@ struct PublicationRefreshBoundary<Content: View>: View {
         }
         .transformPreference(FestivalPageTitleKey.self) { $0 = nil }
         .onChange(of: session.publicationRevision) { _, revision in
+            if transition.canAdoptSilently(revision), adopt?(revision) == true {
+                update { _ = $0.adoptSilently(revision) }
+                return
+            }
             update { $0.publicationChanged(to: revision) }
         }
         .onChange(of: anchorsFocus) { _, anchors in

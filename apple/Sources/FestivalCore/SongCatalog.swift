@@ -151,7 +151,7 @@ public struct SongsResponse: Decodable, Sendable, Equatable {
 }
 
 /// Decoded catalogue accompanied by the source's offline freshness.
-public struct CatalogPayload: Sendable {
+public struct CatalogPayload: Sendable, Equatable {
     public let catalog: SongsResponse
     public let publicationId: Int?
     public let observedPublicationId: Int

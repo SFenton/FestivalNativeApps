@@ -20,6 +20,7 @@ final class PublicationLiveConnection {
     private var legacyOnly = false
     private var demand: Set<UUID> = []
     private var task: Task<Void, Never>?
+    private var syncHintsUnsupportedUntil: Date?
 
     /// Create an idle connection owner.
     ///
@@ -72,10 +73,11 @@ final class PublicationLiveConnection {
         let sleep = sleep
         let randomUnit = randomUnit
         let legacyOnly = legacyOnly
-        task = Task { @MainActor in
+        task = Task { @MainActor [weak self] in
+            guard let self else { return }
             await session.songsSyncEngine.waitForInitialAttempt(timeout: .seconds(2))
             guard !Task.isCancelled else { return }
-            await Self.run(
+            await self.run(
                 session: session,
                 socket: socket,
                 legacySocket: legacySocket,
@@ -117,7 +119,7 @@ final class PublicationLiveConnection {
         return true
     }
 
-    private static func run(
+    private func run(
         session: FestivalSession,
         socket: any SyncHintSocket,
         legacySocket: any PublicationLiveSocket,
@@ -141,13 +143,24 @@ final class PublicationLiveConnection {
         let mayTryHints = !client.usesLoopbackOrigin
             || ProcessInfo.processInfo.environment["FST_LIVE_SYNC_HINTS"] == "1"
         if !mayTryHints {
-            await runLegacyFallback(
+            await Self.runLegacyFallback(
                 session: session, socket: legacySocket, client: client,
                 sleep: sleep, duration: .seconds(21_600)
             )
             return
         }
         while !Task.isCancelled {
+            if let unsupportedUntil = syncHintsUnsupportedUntil {
+                let remaining = unsupportedUntil.timeIntervalSinceNow
+                if remaining > 0 {
+                    await Self.runLegacyFallback(
+                        session: session, socket: legacySocket, client: client,
+                        sleep: sleep, duration: .seconds(remaining)
+                    )
+                    continue
+                }
+                syncHintsUnsupportedUntil = nil
+            }
             var sawHello = false
             var openStarted: ContinuousClock.Instant?
             var fallback: Fallback?
@@ -164,6 +177,7 @@ final class PublicationLiveConnection {
                         await dispatcher.dispatch(hint)
                     case .unsupported:
                         fallback = .legacy
+                        syncHintsUnsupportedUntil = Date().addingTimeInterval(21_600)
                         break
                     }
                     if fallback != nil { break }
@@ -181,12 +195,12 @@ final class PublicationLiveConnection {
             if let fallback {
                 switch fallback {
                 case .legacy:
-                    await runLegacyFallback(
+                    await Self.runLegacyFallback(
                         session: session, socket: legacySocket, client: client,
                         sleep: sleep, duration: .seconds(21_600)
                     )
                 case let .poll(duration):
-                    await runPollFallback(
+                    await Self.runPollFallback(
                         session: session, sleep: sleep, duration: duration
                     )
                 }

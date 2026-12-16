@@ -28,9 +28,22 @@ final class SongsSyncEngine {
         case poll
     }
 
+    enum CatalogMode: Equatable {
+        case unknown
+        case live
+        case legacySongs
+    }
+
     private enum Mode: Equatable {
+        case unknown
         case sync
         case legacySongs(lastProbe: Date)
+    }
+
+    private struct StagingWaiter {
+        let token: UUID
+        let target: Int
+        let continuation: CheckedContinuation<CatalogPayload?, Never>
     }
 
     @ObservationIgnored
@@ -58,7 +71,11 @@ final class SongsSyncEngine {
     @ObservationIgnored
     private var lastRun: Date = .distantPast
     @ObservationIgnored
-    private var mode = Mode.sync
+    private var mode = Mode.unknown
+    @ObservationIgnored
+    private var stagingWaiter: StagingWaiter?
+    @ObservationIgnored
+    private var stagingTimeoutTask: Task<Void, Never>?
     @ObservationIgnored
     private var lastPathSatisfied: Bool? = nil
     @ObservationIgnored
@@ -95,6 +112,18 @@ final class SongsSyncEngine {
         runTask?.cancel()
         coalescingTask?.cancel()
         retryTask?.cancel()
+        stagingWaiter?.continuation.resume(returning: nil)
+        stagingWaiter = nil
+        stagingTimeoutTask?.cancel()
+    }
+
+    /// Which catalogue source the engine has established for publication staging.
+    var catalogMode: CatalogMode {
+        switch mode {
+        case .unknown: .unknown
+        case .sync: .live
+        case .legacySongs: .legacySongs
+        }
     }
 
     /// Load the cold durable snapshot and start always-on observation.
@@ -185,6 +214,48 @@ final class SongsSyncEngine {
         }
     }
 
+    /// Wait for a live Songs delta to supply the catalogue for one publication stage.
+    ///
+    /// - Parameter target: Minimum observed publication required by the stage.
+    /// - Returns: The delta payload, or nil when the engine fails or times out.
+    func catalogForStaging(_ target: Int) async -> CatalogPayload? {
+        stagingWaiter?.continuation.resume(returning: nil)
+        stagingTimeoutTask?.cancel()
+        let token = UUID()
+        let base = sleep
+        return await withCheckedContinuation { continuation in
+            stagingWaiter = StagingWaiter(
+                token: token, target: target, continuation: continuation
+            )
+            stagingTimeoutTask = Task { @MainActor [weak self] in
+                try? await base(.seconds(10))
+                self?.finishStagingWaiter(token: token, payload: nil)
+            }
+            sync(.publication)
+        }
+    }
+
+    /// Deliver the catalogue accepted from a v6 run to the publication stage waiting for it.
+    @discardableResult
+    func deliverCatalogForStaging(_ payload: CatalogPayload) -> Bool {
+        guard let stagingWaiter,
+              payload.observedPublicationId >= stagingWaiter.target else {
+            return false
+        }
+        finishStagingWaiter(
+            token: stagingWaiter.token, payload: payload
+        )
+        return true
+    }
+
+    private func finishStagingWaiter(token: UUID, payload: CatalogPayload?) {
+        guard stagingWaiter?.token == token, let waiter = stagingWaiter else { return }
+        stagingWaiter = nil
+        stagingTimeoutTask?.cancel()
+        stagingTimeoutTask = nil
+        waiter.continuation.resume(returning: payload)
+    }
+
     /// Cancel in-flight work before a clear; the explicit clear caller starts again.
     func cancelForClear() {
         runGeneration += 1
@@ -198,6 +269,10 @@ final class SongsSyncEngine {
         pendingTrigger = nil
         behindTarget = nil
         behindTargetAttempt = 0
+        stagingWaiter?.continuation.resume(returning: nil)
+        stagingWaiter = nil
+        stagingTimeoutTask?.cancel()
+        stagingTimeoutTask = nil
     }
 
     private func beginRun(_ trigger: Trigger) {
@@ -351,7 +426,7 @@ final class SongsSyncEngine {
         do {
             let fallback = try await session.legacyCatalogRead()
             let applied = await session.applyLegacySongsPayload(fallback.payload)
-            if applied {
+            if applied, catalogMode == .legacySongs {
                 try await session.songsStore.persistLegacy(
                     rawData: fallback.rawData, payload: fallback.payload
                 )

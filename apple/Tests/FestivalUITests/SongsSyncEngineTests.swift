@@ -383,6 +383,150 @@ private actor LiveSongsLaunchTransport: HTTPTransport {
     func counts() -> (sync: Int, songs: Int) { (syncCalls, songsCalls) }
 }
 
+private actor LegacySongsRolloverTransport: HTTPTransport {
+    private(set) var publication = 21
+    private(set) var syncReads = 0
+    private(set) var songsReads = 0
+
+    func advance() { publication = 22 }
+    func counts() -> (sync: Int, songs: Int) { (syncReads, songsReads) }
+
+    func send(_ request: URLRequest) async throws -> HTTPResult {
+        switch request.url?.path {
+        case "/api/sync":
+            syncReads += 1
+            return HTTPResult(status: 404, data: Data())
+        case "/api/publication":
+            return HTTPResult(
+                status: 200,
+                data: Data("""
+                {
+                  "contractVersion": 1,
+                  "publicationId": \(publication),
+                  "publishedScrapeId": \(publication),
+                  "readyForPinning": true,
+                  "pinningEnabled": true,
+                  "unreadySurfaces": []
+                }
+                """.utf8)
+            )
+        case "/api/songs":
+            songsReads += 1
+            return HTTPResult(
+                status: 200,
+                data: Data("""
+                {
+                  "count": 1,
+                  "currentSeason": \(publication),
+                  "songs": [{
+                    "songId": "legacy-song",
+                    "title": "Legacy \(publication)",
+                    "artist": "Fixture"
+                  }]
+                }
+                """.utf8),
+                headers: ["X-FST-Publication-Id": String(publication)]
+            )
+        case "/api/shop":
+            return HTTPResult(
+                status: 200,
+                data: Data(#"{"count":0,"songs":[]}"#.utf8),
+                headers: ["X-FST-Publication-Id": String(publication)]
+            )
+        default:
+            return HTTPResult(status: 404, data: Data())
+        }
+    }
+}
+
+private actor LiveSongsRolloverTransport: HTTPTransport {
+    private(set) var publication = 21
+    private(set) var syncReads = 0
+    private(set) var songsReads = 0
+
+    func advance() { publication = 22 }
+    func counts() -> (sync: Int, songs: Int) { (syncReads, songsReads) }
+
+    func send(_ request: URLRequest) async throws -> HTTPResult {
+        switch request.url?.path {
+        case "/api/publication":
+            return HTTPResult(
+                status: 200,
+                data: Data("""
+                {
+                  "contractVersion": 1,
+                  "publicationId": \(publication),
+                  "publishedScrapeId": \(publication),
+                  "readyForPinning": true,
+                  "pinningEnabled": true,
+                  "unreadySurfaces": []
+                }
+                """.utf8)
+            )
+        case "/api/sync":
+            syncReads += 1
+            let item = SyncSongsItem(
+                songId: "live-song",
+                sha256: String(
+                    repeating: publication == 21 ? "b" : "c", count: 64
+                ),
+                songJSON: Data("""
+                {
+                  "artist": "Fixture",
+                  "songId": "live-song",
+                  "title": "Live \(publication)"
+                }
+                """.utf8)
+            )
+            let digest = SongsSyncStore.manifestDigest(items: ["live-song": item])
+            return HTTPResult(
+                status: 200,
+                data: Data("""
+                {
+                  "syncVersion": 1,
+                  "appVersion": "0.1.0",
+                  "cursor": "s1.live.\(publication)",
+                  "domains": {
+                    "songs": {
+                      "schemaVersion": 1,
+                      "status": "ready",
+                      "position": "epoch.\(publication)",
+                      "publicationId": \(publication),
+                      "currentSeason": 9,
+                      "totalCount": 1,
+                      "manifestDigest": "\(digest)",
+                      "reset": \(syncReads == 1 ? "true" : "false"),
+                      "items": [{
+                        "songId": "live-song",
+                        "sha256": "\(item.sha256)",
+                        "song": {
+                          "artist": "Fixture",
+                          "songId": "live-song",
+                          "title": "Live \(publication)"
+                        }
+                      }],
+                      "removed": []
+                    }
+                  }
+                }
+                """.utf8),
+                headers: ["Content-Type": "application/json"]
+            )
+        case "/api/shop":
+            return HTTPResult(
+                status: 200,
+                data: Data(#"{"count":0,"songs":[]}"#.utf8),
+                headers: ["X-FST-Publication-Id": String(publication)]
+            )
+        case "/api/songs":
+            songsReads += 1
+            return HTTPResult(status: 500, data: Data())
+        default:
+            return HTTPResult(status: 404, data: Data())
+        }
+    }
+}
+
 @Test @MainActor func artworkLaunchAdmissionWaitsForSongsInitialAttempt() async throws {
     let transport = HeldSongsLaunchTransport()
     let api = try FestivalAPI(
@@ -417,6 +561,49 @@ private actor LiveSongsLaunchTransport: HTTPTransport {
 
     #expect(payload.catalog.songs.first?.songId == "live-first")
     #expect(await transport.counts() == (sync: 1, songs: 0))
+}
+
+@Test @MainActor func legacyRolloverPersistsOneNewCatalogueWithoutResync() async throws {
+    let transport = LegacySongsRolloverTransport()
+    let session = FestivalSession(factory: {
+        try FestivalAPI(
+            baseURL: URL(string: "http://127.0.0.1:8765")!,
+            transport: transport
+        )
+    })
+    session.songsSyncEngine.sync(.launch)
+    for _ in 0..<100 {
+        if session.committedCatalogPayload?.observedPublicationId == 21 { break }
+        try? await Task.sleep(for: .milliseconds(10))
+    }
+    let initial = await transport.counts()
+    await transport.advance()
+    _ = try await session.refreshPublication()
+    let rolled = await transport.counts()
+    #expect(rolled.songs == initial.songs + 1)
+    #expect(rolled.sync == initial.sync)
+    #expect(await session.songsStore.snapshot().publicationId == 22)
+}
+
+@Test @MainActor func liveRolloverStagesFromOneDeltaAndRetainsCursor() async throws {
+    let transport = LiveSongsRolloverTransport()
+    let session = FestivalSession(factory: {
+        try FestivalAPI(transport: transport)
+    })
+    session.songsSyncEngine.sync(.launch)
+    for _ in 0..<100 {
+        if session.committedCatalogPayload?.observedPublicationId == 21 { break }
+        try? await Task.sleep(for: .milliseconds(10))
+    }
+    let initial = await transport.counts()
+    await transport.advance()
+    _ = try await session.refreshPublication()
+    let rolled = await transport.counts()
+    #expect(rolled.sync == initial.sync + 1)
+    #expect(rolled.songs == 0)
+    let snapshot = await session.songsStore.snapshot()
+    #expect(snapshot.publicationId == 22)
+    #expect(snapshot.position != nil)
 }
 
 @Test @MainActor func songsSync304PromotesStaleColdDiskCatalog() async throws {

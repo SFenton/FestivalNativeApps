@@ -57,7 +57,6 @@ final class UKBackgroundHost {
         let paths: [String]
         let policy: ArtworkPlaybackPolicy
         let maxPixels: Int
-        let revision: Int
         let recoveryGeneration: Int
     }
 
@@ -233,7 +232,7 @@ final class UKBackgroundHost {
         let recoveryKey = coordinator.carousel.state.hasImage
             ? 0 : ArtworkNetworkGate.shared.recoveryGeneration
         let nextCarousel = CarouselKey(
-            paths: paths, policy: carouselPolicy, maxPixels: maxPixels, revision: revision,
+            paths: paths, policy: carouselPolicy, maxPixels: maxPixels,
             recoveryGeneration: recoveryKey
         )
         if coordinator.hasResolvedInitialMode && nextCarousel != carouselKey {

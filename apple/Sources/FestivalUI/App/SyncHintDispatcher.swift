@@ -8,11 +8,13 @@ struct SyncHintDispatcher {
 
     func dispatch(_ hint: SyncHint) async {
         if hint.isHello {
-            _ = try? await session.refreshPublication()
+            if hint.publicationId == nil
+                || hint.publicationId != session.publicationId {
+                _ = try? await session.refreshPublication()
+            }
         } else if let publicationId = hint.publicationId,
                   publicationId > (session.publicationId ?? 0) {
             _ = try? await session.refreshPublication()
-            session.songsSyncEngine.sync(.publication)
         }
         if hint.positions["songs"] != nil {
             session.songsSyncEngine.hint(hint)

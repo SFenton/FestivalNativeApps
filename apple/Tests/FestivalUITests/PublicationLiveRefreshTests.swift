@@ -9,6 +9,7 @@ import FestivalAppSupport
 /// Publication 7, then 8 from the second publication read on.
 private actor AdvancingPublicationTransport: HTTPTransport {
     private(set) var publicationReads = 0
+    private(set) var songsReads = 0
     private(set) var requestHeaders: [[String: String]] = []
 
     func send(_ request: URLRequest) async throws -> HTTPResult {
@@ -22,6 +23,7 @@ private actor AdvancingPublicationTransport: HTTPTransport {
              "readyForPinning":false,"pinningEnabled":false,"unreadySurfaces":[]}
             """.utf8))
         case "/api/songs":
+            songsReads += 1
             let id = publicationReads <= 1 ? 7 : 8
             return HTTPResult(status: 200, data: Data("""
             {"count":2,"songs":[
@@ -36,6 +38,8 @@ private actor AdvancingPublicationTransport: HTTPTransport {
             throw FestivalAPIError.invalidResource
         }
     }
+
+    func catalogueReads() -> Int { songsReads }
 }
 
 /// The first socket announces a new publication; later sockets stay open until closed.
@@ -143,16 +147,21 @@ private func song(_ id: String, title: String) throws -> Song {
 /// Songs routes keep their place and re-read their song from the new catalogue.
 @MainActor
 @Test func songRoutesReResolveAgainstTheNewCatalogue() async throws {
-    let session = FestivalSession(factory: { try FestivalAPI(transport: AdvancingPublicationTransport()) })
+    let transport = AdvancingPublicationTransport()
+    let session = FestivalSession(factory: {
+        try FestivalAPI(transport: transport)
+    })
     let old = try song("kept", title: "Kept 7")
     let route = AppRoute.songLeaderboard(old, .lead, 2)
     #expect(route.song == old)
     #expect(AppRoute.bands.song == nil)
 
     _ = try await session.catalog()
+    #expect(await transport.catalogueReads() == 1)
     _ = try await session.refreshPublication()
     #expect(session.publicationRevision == 1)
     let current = try await session.catalog()
+    #expect(await transport.catalogueReads() == 2, "one rollover staging read, no replay")
 
     let kept = RouteSongRefresh.resolve(songId: "kept", in: current, publicationId: session.publicationId)
     guard case let .current(fresh) = kept else {
