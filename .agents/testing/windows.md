@@ -18,6 +18,7 @@
 - `contracts/coverage-rules.json` classifies C# by folder: `windows/**/Data/*.cs` and `Domain/*.cs` are **logic (95%)**, `Views/*.cs` and `ViewModels/*.cs` are **UX (90%)**. Keep new Core files in those folders (flat) so the gate sees them.
 - Fixtures: tests reuse `contracts/fixtures/{songs-demo,publication}.json`; manual fixture runs use `tools/mock_service.py` (`launch.ps1 -Fixture`). No production payloads in tests.
 - View-model timing uses `TimeProvider`; tests advance `FakeTimeProvider` (search debounce, profile search, scrape-freeze countdown and backoff).
+- **Thread-contention tests signal, never sleep** (#717): a thread holding a lock for another thread to contend keeps it until the contender has provably blocked (for example, its wait delegate signals an event), with a bounded timeout so a regression fails rather than hangs. A fixed `Thread.Sleep` hold races thread start-up under coverage instrumentation and CI load.
 - XAML code-behind (`windows/Festival.App`) has no unit coverage; it is kept thin. UI automation (FlaUI/UIA) is not set up in this lane yet; the device-lab lane's `uiwin.py` drives the app by the `fst.*` AutomationIds.
 
 ## Desktop session
