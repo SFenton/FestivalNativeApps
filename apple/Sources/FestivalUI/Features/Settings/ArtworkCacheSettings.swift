@@ -73,19 +73,49 @@ struct ArtworkSyncPresentation: Equatable {
         case .syncing:
             break
         }
-        if isDebugOverride { return .zero }
-        if let syncStartedAt, now - syncStartedAt >= .seconds(1) {
-            return .zero
-        }
         let remaining = progress.total - progress.cached
-        if progress.total == 0, cachedStorageCount == 0 {
+        if isDebugOverride || cachedStorageCount == 0 || remaining >= 10 {
             return .zero
         }
-        if progress.total > 0, remaining >= 10 {
+        if let syncStartedAt, now - syncStartedAt >= .seconds(1) {
             return .zero
         }
         guard let syncStartedAt else { return .seconds(1) }
         return max(.zero, syncStartedAt.advanced(by: .seconds(1)) - now)
+    }
+
+    /// Whether a completion transition follows progress that this row revealed.
+    static func shouldAnnounceCompletion(
+        old: ArtworkSyncPhase, new: ArtworkSyncPhase, revealed: Bool
+    ) -> Bool {
+        guard revealed, new == .complete else { return false }
+        switch old {
+        case .syncing, .paused:
+            return true
+        case .disabled, .idle, .complete:
+            return false
+        }
+    }
+
+    /// Build the renderer task identity without allowing nil completion tails to reopen.
+    static func appearanceKey(
+        for progress: ArtworkSyncProgress,
+        syncEnabled: Bool,
+        imageArtOnCellular: Bool,
+        immediate: Bool
+    ) -> String {
+        guard syncEnabled else { return "disabled" }
+        guard content(
+            for: progress, imageArtOnCellular: imageArtOnCellular
+        ) != nil else { return "hidden" }
+        switch progress.phase {
+        case .syncing:
+            return immediate ? "syncing-immediate" : "syncing-delayed"
+        case let .paused(reason):
+            return "paused-\(reason.rawValue)"
+        case .disabled, .idle, .complete:
+            return "hidden"
+        }
     }
 }
 
@@ -178,6 +208,7 @@ struct ArtworkCacheSettingsRows: View {
     @AppStorage("fst.settings.syncOnCellular") private var syncOnCellular = false
     @AppStorage("fst.settings.imageArtOnCellular") private var imageArtOnCellular = true
     @State private var showsProgress = false
+    @State private var revealedThisRun = false
     @State private var showingDisableConfirmation = false
     @State private var showingClearConfirmation = false
     @State private var clearSource: ClearSource = .storage
@@ -311,8 +342,17 @@ struct ArtworkCacheSettingsRows: View {
             }
         }
         .task(id: appearanceKey) {
-            guard syncEnabled, presentation != nil else {
+            guard syncEnabled else {
                 showsProgress = false
+                return
+            }
+            guard presentation != nil else {
+                switch progress.phase {
+                case .disabled, .idle, .complete:
+                    showsProgress = false
+                case .syncing, .paused:
+                    break
+                }
                 return
             }
             if !showsProgress,
@@ -331,12 +371,32 @@ struct ArtworkCacheSettingsRows: View {
                       ) != nil else { return }
             }
             showsProgress = true
+            switch progress.phase {
+            case .syncing, .paused:
+                revealedThisRun = true
+            case .disabled, .idle, .complete:
+                break
+            }
         }
         .onChange(of: progress.phase) { old, new in
-            guard isVisible, case .syncing = old, case .complete = new else { return }
-            AccessibilityNotification.Announcement(
-                "Sync complete."
-            ).post()
+            if isVisible, ArtworkSyncPresentation.shouldAnnounceCompletion(
+                old: old, new: new, revealed: revealedThisRun
+            ) {
+                AccessibilityNotification.Announcement(
+                    "Sync complete."
+                ).post()
+            }
+            switch new {
+            case .complete, .disabled, .idle:
+                revealedThisRun = false
+            case .syncing, .paused:
+                break
+            }
+        }
+        .onChange(of: syncEnabled) { _, enabled in
+            guard !enabled else { return }
+            revealedThisRun = false
+            showsProgress = false
         }
         .alert(
             DisableAlbumArtSyncConfirmation.title,
@@ -467,19 +527,17 @@ struct ArtworkCacheSettingsRows: View {
     }
 
     private var appearanceKey: String {
-        guard syncEnabled else { return "disabled" }
-        switch progress.phase {
-        case .syncing:
-            let immediate = ArtworkSyncPresentation.revealDelay(
+        ArtworkSyncPresentation.appearanceKey(
+            for: progress,
+            syncEnabled: syncEnabled,
+            imageArtOnCellular: imageArtOnCellular,
+            immediate: ArtworkSyncPresentation.revealDelay(
                 for: progress,
                 syncStartedAt: session.artworkSyncEngine.syncStartedAt,
                 cachedStorageCount: session.syncStorage.count,
                 isDebugOverride: isDebugArtworkProgress
             ) == .zero
-            return immediate ? "syncing-immediate" : "syncing-delayed"
-        case let .paused(reason): return "paused-\(reason.rawValue)"
-        default: return "hidden"
-        }
+        )
     }
 
     private var syncCellularDetail: String {

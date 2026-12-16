@@ -209,6 +209,14 @@ public actor ArtworkCache {
         return await diskStore.cachedURLs(in: urls)
     }
 
+    /// Check catalog references against both legacy URL and SHA-addressed entries.
+    public func cachedReferences(
+        in references: [ArtworkSyncReference]
+    ) async -> Set<URL> {
+        guard let diskStore else { return [] }
+        return await diskStore.cachedReferences(in: references)
+    }
+
     /// Check SHA entries with one disk-store hop.
     public func cachedSHAs(in shas: Set<String>) async -> Set<String> {
         guard let diskStore else { return [] }

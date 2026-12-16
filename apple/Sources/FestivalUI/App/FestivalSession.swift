@@ -982,9 +982,10 @@ final class FestivalSession {
     }
 
     /// Apply a confirmed public sync delta and immediately invalidate replaced art.
+    @discardableResult
     func applySyncDomain(
         _ domain: SyncArtworkDomain, cursor: String, etag: String?
-    ) async {
+    ) async -> Bool {
         let delta = await syncStateStore.apply(domain, cursor: cursor, etag: etag)
         let state = await syncStateStore.snapshot()
         let reconciledRaws = await artwork.reconcileWithSync(
@@ -1003,6 +1004,7 @@ final class FestivalSession {
         }) {
             backgroundCoordinator.invalidateArtwork(raws: affectedRaws)
         }
+        return !delta.unreferencedShas.isEmpty || !reconciledRaws.isEmpty
     }
 
     /// Cancel all active SHA-addressed bulk mirror downloads.

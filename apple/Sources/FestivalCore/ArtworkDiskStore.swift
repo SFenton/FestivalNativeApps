@@ -225,6 +225,23 @@ public actor ArtworkDiskStore {
         return cached
     }
 
+    /// Resolve catalog references already represented by the in-memory manifest.
+    ///
+    /// Legacy URL mappings and SHA-addressed entries with the same service raw path
+    /// are both authoritative, so this lookup requires no extra disk I/O.
+    public func cachedReferences(
+        in references: [ArtworkSyncReference]
+    ) -> Set<URL> {
+        let rawValues = Set(manifest.entries.values.map(\.raw))
+        return Set(references.compactMap { reference in
+            let mapped = manifest.urlToSha256[key(for: reference.url)].flatMap {
+                manifest.entries[$0]
+            } != nil
+            return mapped || rawValues.contains(reference.raw)
+                ? reference.url : nil
+        })
+    }
+
     /// Check several SHA objects with one actor hop.
     public func cachedSHAs(in shas: Set<String>) -> Set<String> {
         var cached: Set<String> = []

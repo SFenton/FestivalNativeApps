@@ -12,13 +12,17 @@ final class UKArtworkCacheSettingsRows {
     let imageArtCellularToggle: UKSettingsToggleRow
     let storageRow: UKSettingsStorageRow
     var onStorageStateChanged: (() -> Void)?
+    var announce: (String) -> Void = {
+        UIAccessibility.post(notification: .announcement, argument: $0)
+    }
 
     private let session: FestivalSession
     private weak var presenter: UIViewController?
     private let progressView = UKArtworkCacheProgressView()
     private let observation = UKObservationBag()
     private var showTask: Task<Void, Never>?
-    private var showsProgress = false
+    private(set) var showsProgress = false
+    private var revealedThisRun = false
     private var lastPhase: ArtworkSyncPhase?
 
     /// Create rows in the same order and visual card as the other App Settings controls.
@@ -87,6 +91,11 @@ final class UKArtworkCacheSettingsRows {
     }
 
     private func refresh() {
+        refresh(progress: session.artworkSyncEngine.settingsProgress)
+    }
+
+    /// Render one injected or engine-owned progress snapshot.
+    func refresh(progress: ArtworkSyncProgress) {
         toggle.sync()
         cellularToggle.sync()
         imageArtCellularToggle.sync()
@@ -97,7 +106,6 @@ final class UKArtworkCacheSettingsRows {
             session.syncStorage.bytes > 0 && !session.isClearingSyncedArtwork
         )
         onStorageStateChanged?()
-        let progress = session.artworkSyncEngine.settingsProgress
         announceCompletionIfNeeded(progress.phase)
         guard UKSettings.bool("fst.settings.syncEnabled", default: true),
               let presentation = ArtworkSyncPresentation.content(
@@ -108,8 +116,16 @@ final class UKArtworkCacheSettingsRows {
               ) else {
             showTask?.cancel()
             showTask = nil
-            showsProgress = false
-            accordion.follow(false)
+            if !UKSettings.bool("fst.settings.syncEnabled", default: true) {
+                clearProgressReveal()
+            } else {
+                switch progress.phase {
+                case .disabled, .idle, .complete:
+                    clearProgressReveal()
+                case .syncing, .paused:
+                    break
+                }
+            }
             return
         }
         progressView.apply(presentation)
@@ -124,8 +140,7 @@ final class UKArtworkCacheSettingsRows {
             if delay == .zero {
                 showTask?.cancel()
                 showTask = nil
-                showsProgress = true
-                accordion.follow(true)
+                revealProgress(progress.phase)
                 return
             }
             guard showTask == nil else { return }
@@ -142,17 +157,17 @@ final class UKArtworkCacheSettingsRows {
                     self.showTask = nil
                     return
                 }
-                self.showsProgress = true
                 self.showTask = nil
-                self.accordion.follow(true)
+                self.revealProgress(
+                    self.session.artworkSyncEngine.settingsProgress.phase
+                )
             }
         case .syncing:
-            accordion.follow(true)
+            revealProgress(progress.phase)
         case .paused:
             showTask?.cancel()
             showTask = nil
-            showsProgress = true
-            accordion.follow(true)
+            revealProgress(progress.phase)
         default:
             accordion.follow(false)
         }
@@ -267,10 +282,7 @@ final class UKArtworkCacheSettingsRows {
                 } else {
                     announcement = "Couldn’t clear all synced data. Try again."
                 }
-                UIAccessibility.post(
-                    notification: .announcement,
-                    argument: announcement
-                )
+                self.announce(announcement)
             }
         })
         host.present(alert, animated: true) {
@@ -295,18 +307,45 @@ final class UKArtworkCacheSettingsRows {
         showTask?.cancel()
         showTask = nil
         showsProgress = false
+        revealedThisRun = false
         accordion.follow(false)
     }
 
     private func announceCompletionIfNeeded(_ phase: ArtworkSyncPhase) {
-        defer { lastPhase = phase }
-        guard case .syncing = lastPhase,
-              phase == .complete,
-              toggle.window != nil else { return }
-        UIAccessibility.post(
-            notification: .announcement,
-            argument: "Sync complete."
-        )
+        let old = lastPhase ?? .idle
+        defer {
+            lastPhase = phase
+            switch phase {
+            case .complete, .disabled, .idle:
+                revealedThisRun = false
+            case .syncing, .paused:
+                break
+            }
+        }
+        guard toggle.window != nil,
+              ArtworkSyncPresentation.shouldAnnounceCompletion(
+                old: old, new: phase, revealed: revealedThisRun
+              ) else { return }
+        announce("Sync complete.")
+    }
+
+    private func revealProgress(_ phase: ArtworkSyncPhase) {
+        showsProgress = true
+        switch phase {
+        case .syncing, .paused:
+            revealedThisRun = true
+        case .complete, .disabled, .idle:
+            return
+        }
+        accordion.follow(true)
+    }
+
+    private func clearProgressReveal() {
+        showTask?.cancel()
+        showTask = nil
+        showsProgress = false
+        revealedThisRun = false
+        accordion.follow(false)
     }
 
     private var isDebugArtworkProgress: Bool {

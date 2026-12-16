@@ -175,6 +175,32 @@ import FestivalCore
     ) == nil)
 }
 
+@MainActor
+@Test func artworkSyncPresentationGatesCompletionAndHidesNilContent() {
+    let phases: [(ArtworkSyncPhase, ArtworkSyncPhase, Bool)] = [
+        (.syncing, .complete, true),
+        (.paused(.offline), .complete, true),
+        (.syncing, .complete, false),
+        (.idle, .complete, true),
+        (.complete, .complete, true),
+        (.syncing, .idle, true),
+    ]
+    #expect(phases.map {
+        ArtworkSyncPresentation.shouldAnnounceCompletion(
+            old: $0.0, new: $0.1, revealed: $0.2
+        )
+    } == [true, true, false, false, false, false])
+    #expect(ArtworkSyncPresentation.appearanceKey(
+        for: .init(phase: .syncing, cached: 20, total: 20),
+        syncEnabled: true, imageArtOnCellular: true, immediate: false
+    ) == "hidden")
+    #expect(ArtworkSyncPresentation.revealDelay(
+        for: .init(phase: .syncing, cached: 0, total: 3),
+        syncStartedAt: ContinuousClock.now,
+        cachedStorageCount: 0
+    ) == .zero)
+}
+
 @Test func syncSettingsDefaultsAndResetRestoreOnlyTheirDefaults() throws {
     let defaults = try #require(
         UserDefaults(suiteName: "fst.cache-setting.\(UUID().uuidString)")
@@ -421,6 +447,673 @@ private actor SyncPassProbe {
         maximumActive = max(maximumActive, active)
         try await Task.sleep(for: .milliseconds(100))
         active -= 1
+    }
+
+    @MainActor
+    private final class SyncProgressRecorder {
+        private(set) var phases: [ArtworkSyncPhase] = []
+
+        func observe(_ coordinator: SyncCoordinator) {
+            phases.append(coordinator.progress.phase)
+            withObservationTracking {
+                _ = coordinator.progress
+            } onChange: { [weak self, weak coordinator] in
+                Task { @MainActor [weak self, weak coordinator] in
+                    guard let self, let coordinator else { return }
+                    self.phases.append(coordinator.progress.phase)
+                    self.observe(coordinator)
+                }
+            }
+        }
+    }
+
+    @MainActor
+    private func waitForArtworkSync(
+        timeout: Duration = .seconds(2),
+        _ predicate: @escaping @MainActor () -> Bool
+    ) async {
+        let started = ContinuousClock.now
+        while !predicate(), ContinuousClock.now - started < timeout {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(predicate())
+    }
+
+    nonisolated private func fixtureArtworkPNG(index: Int = 0) -> Data {
+        if index == 0 {
+            return Data(base64Encoded:
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Z2SAAAAAASUVORK5CYII="
+            )!
+        }
+        return Data(base64Encoded:
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII="
+        )!
+    }
+
+    nonisolated private func fixtureSyncItem(
+        songId: String, data: Data, raw: String? = nil
+    ) -> SyncArtworkItem {
+        SyncArtworkItem(
+            songId: songId,
+            raw: raw ?? "\(songId).png",
+            sha256: SHA256.hash(data: data).map {
+                String(format: "%02x", $0)
+            }.joined(),
+            bytes: Int64(data.count),
+            contentType: "image/png"
+        )
+    }
+
+    @MainActor
+    @Test func artworkSyncEstimateWorkUsesAuthoritativeManifestAndRawFallback() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("fst-estimate-work-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let disk = ArtworkDiskStore(rootDirectory: root)
+        let artwork = ArtworkCache(diskStore: disk, networkGate: .open())
+        let state = SyncStateStore()
+        let cachedData = fixtureArtworkPNG()
+        let cached = fixtureSyncItem(songId: "cached", data: cachedData)
+        let missing = SyncArtworkItem(
+            songId: "missing", raw: "missing.png",
+            sha256: String(repeating: "b", count: 64),
+            bytes: 1, contentType: "image/png"
+        )
+        try await artwork.storeSyncObject(
+            cachedData, item: cached, contentType: "image/png"
+        )
+        _ = await state.apply(
+            .init(
+                status: .ready, totalCount: 1, readyCount: 1, reset: true,
+                items: [cached], removed: []
+            ),
+            cursor: "s1.ZXN0aW1hdGU", etag: nil
+        )
+        let session = FestivalSession(
+            factory: { throw FestivalAPIError.invalidResource },
+            artwork: artwork, syncStateStore: state
+        )
+        let coordinator = SyncCoordinator(
+            session: session,
+            preferenceProvider: { true }
+        )
+        #expect(await coordinator.estimateWork() == nil)
+
+        _ = await state.apply(
+            .init(
+                status: .ready, totalCount: 2, readyCount: 2, reset: true,
+                items: [cached, missing], removed: []
+            ),
+            cursor: "s1.cmVwYWly", etag: nil
+        )
+        let repaired = try #require(await coordinator.estimateWork())
+        #expect(repaired.cached == 1)
+        #expect(repaired.total == 2)
+        coordinator.partialPollAttempts = 1
+        coordinator.syncTotalCount = 8
+        let partial = try #require(await coordinator.estimateWork())
+        #expect(partial.cached == 1)
+        #expect(partial.total == 8)
+
+        await state.enterLegacyDirect()
+        coordinator.updatePoolWithoutEvaluation([
+            ArtworkSyncReference(
+                url: URL(string: "https://example.com/cached.png")!,
+                raw: cached.raw
+            )
+        ])
+        coordinator.partialPollAttempts = 0
+        #expect(await coordinator.estimateWork() == nil)
+
+        let directURL = URL(string: "https://example.com/direct.png")!
+        try await disk.store(
+            cachedData, for: directURL, raw: "direct.png",
+            etag: nil, lastModified: nil, contentType: "image/png"
+        )
+        coordinator.updatePoolWithoutEvaluation([
+            ArtworkSyncReference(url: directURL, raw: "direct.png")
+        ])
+        #expect(await coordinator.estimateWork() == nil)
+        coordinator.updatePoolWithoutEvaluation([])
+        #expect(await coordinator.estimateWork() == nil)
+
+        let coldSession = FestivalSession(
+            factory: { throw FestivalAPIError.invalidResource },
+            artwork: ArtworkCache()
+        )
+        let coldCoordinator = SyncCoordinator(
+            session: coldSession,
+            preferenceProvider: { true }
+        )
+        coldCoordinator.updatePoolWithoutEvaluation([
+            ArtworkSyncReference(
+                url: URL(string: "https://example.com/one.png")!, raw: "one.png"
+            ),
+            ArtworkSyncReference(
+                url: URL(string: "https://example.com/two.png")!, raw: "two.png"
+            ),
+        ])
+        let cold = try #require(
+            await coldCoordinator.estimateWork(storageCount: 0)
+        )
+        #expect(cold.cached == 0 && cold.total == 2)
+        coldCoordinator.updatePoolWithoutEvaluation([])
+        let emptyCold = try #require(
+            await coldCoordinator.estimateWork(storageCount: 0)
+        )
+        #expect(emptyCold.cached == 0 && emptyCold.total == 0)
+    }
+
+    @MainActor
+    @Test(arguments: [304, 200])
+    func fullySyncedV6NoOpProbeStaysSilent(status: Int) async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("fst-silent-probe-\(UUID().uuidString)")
+            .appendingPathComponent("Sync/Artwork/v2")
+        defer { try? FileManager.default.removeItem(
+            at: root.deletingLastPathComponent().deletingLastPathComponent()
+        ) }
+        let data = fixtureArtworkPNG()
+        let item = fixtureSyncItem(songId: "ready", data: data)
+        let transport = SyncCoordinatorTransport { request in
+            try await Task.sleep(for: .milliseconds(75))
+            if status == 304 {
+                return HTTPResult(status: 304, data: Data())
+            }
+            let json = """
+            {"syncVersion":1,"appVersion":"0.1.0","cursor":"s1.bm9vcA",
+             "domains":{"artwork":{"schemaVersion":1,"status":"ready",
+             "totalCount":1,"readyCount":1,"reset":false,"items":[],"removed":[]}}}
+            """
+            return HTTPResult(
+                status: 200, data: Data(json.utf8),
+                headers: ["Content-Type": "application/json"]
+            )
+        }
+        let api = try FestivalAPI(transport: transport)
+        let disk = ArtworkDiskStore(rootDirectory: root)
+        let artwork = ArtworkCache(diskStore: disk, networkGate: .open())
+        try await artwork.storeSyncObject(data, item: item, contentType: "image/png")
+        let state = SyncStateStore(rootDirectory: disk.syncRootDirectory)
+        _ = await state.prepare(
+            origin: api.serviceOrigin, appVersion: SyncCoordinator.currentAppVersion
+        )
+        _ = await state.apply(
+            .init(
+                status: .ready, totalCount: 1, readyCount: 1, reset: true,
+                items: [item], removed: []
+            ),
+            cursor: "s1.cmVhZHk", etag: "\"ready\""
+        )
+        let session = FestivalSession(
+            factory: { api }, artwork: artwork, syncStateStore: state
+        )
+        session.sourceArtworkPaths = [item.raw]
+        let coordinator = SyncCoordinator(
+            session: session,
+            inputProvider: {
+                .init(
+                    sceneActive: true, pathKnown: true, pathSatisfied: true,
+                    constrained: false, expensive: false, lowPower: false
+                )
+            },
+            preferenceProvider: { true }
+        )
+        let recorder = SyncProgressRecorder()
+        recorder.observe(coordinator)
+        coordinator.refresh()
+        await waitForArtworkSync {
+            coordinator.progress.phase == .complete
+        }
+        #expect(recorder.phases.first {
+            if case .syncing = $0 { return true }
+            if case .paused = $0 { return true }
+            return false
+        } == nil)
+        #expect(coordinator.syncStartedAt == nil)
+        let syncRequestCount = await transport.requestedPaths().filter {
+            $0 == "/api/sync"
+        }.count
+        #expect(syncRequestCount == 1)
+    }
+
+    @MainActor
+    @Test(arguments: [true, false])
+    func offlineOrLowPowerOnlyPausesKnownArtworkWork(lowPower: Bool) async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("fst-policy-no-work-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let data = fixtureArtworkPNG()
+        let cached = fixtureSyncItem(songId: "cached", data: data)
+        let missing = SyncArtworkItem(
+            songId: "missing", raw: "missing.png",
+            sha256: String(repeating: "c", count: 64),
+            bytes: Int64(data.count), contentType: "image/png"
+        )
+        let disk = ArtworkDiskStore(rootDirectory: root)
+        let artwork = ArtworkCache(diskStore: disk, networkGate: .open())
+        try await artwork.storeSyncObject(data, item: cached, contentType: "image/png")
+        let state = SyncStateStore(rootDirectory: disk.syncRootDirectory)
+        _ = await state.apply(
+            .init(
+                status: .ready, totalCount: 2, readyCount: 2, reset: true,
+                items: [cached, missing], removed: []
+            ),
+            cursor: "s1.cG9saWN5", etag: nil
+        )
+        let session = FestivalSession(
+            factory: { throw FestivalAPIError.invalidResource },
+            artwork: artwork, syncStateStore: state
+        )
+        session.sourceArtworkPaths = [cached.raw, missing.raw]
+        let coordinator = SyncCoordinator(
+            session: session,
+            inputProvider: {
+                .init(
+                    sceneActive: true, pathKnown: true,
+                    pathSatisfied: lowPower, constrained: false,
+                    expensive: false, lowPower: lowPower
+                )
+            },
+            preferenceProvider: { true }
+        )
+        coordinator.refresh()
+        await waitForArtworkSync {
+            if case .paused = coordinator.progress.phase { return true }
+            return false
+        }
+        let expected: ArtworkSyncPauseReason = lowPower ? .lowPowerMode : .offline
+        #expect(coordinator.progress.phase == ArtworkSyncPhase.paused(expected))
+        #expect(coordinator.progress.cached == 1)
+        #expect(coordinator.progress.total == 2)
+
+        _ = await state.apply(
+            .init(
+                status: .ready, totalCount: 1, readyCount: 1, reset: true,
+                items: [cached], removed: []
+            ),
+            cursor: "s1.bm9taXNzaW5n", etag: nil
+        )
+        session.sourceArtworkPaths = [cached.raw]
+        coordinator.refresh()
+        await waitForArtworkSync {
+            coordinator.progress.phase == .complete
+        }
+        #expect(coordinator.progress.total == 1)
+        #expect(coordinator.hasScheduledRetry)
+    }
+
+    @MainActor
+    @Test func coldOfflineProgressPausesDirectlyWithoutOpeningSyncing() async throws {
+        let session = FestivalSession(
+            factory: { try FestivalAPI() }
+        )
+        session.sourceArtworkPaths = ["cold.png"]
+        let coordinator = SyncCoordinator(
+            session: session,
+            inputProvider: {
+                .init(
+                    sceneActive: true, pathKnown: true, pathSatisfied: false,
+                    constrained: false, expensive: false, lowPower: false
+                )
+            },
+            preferenceProvider: { true }
+        )
+        let recorder = SyncProgressRecorder()
+        recorder.observe(coordinator)
+        coordinator.refresh()
+        await waitForArtworkSync {
+            coordinator.progress.phase == .paused(.offline)
+        }
+        #expect(!recorder.phases.contains(.syncing))
+        #expect(coordinator.progress.cached == 0)
+        #expect(coordinator.progress.total == 1)
+    }
+
+    @MainActor
+    @Test func blockedSyncFailureUsesSceneAndPowerPolicyBeforeOffline() async {
+        for (sceneActive, lowPower, expected) in [
+            (false, false, ArtworkSyncPauseReason.backgrounded),
+            (true, true, ArtworkSyncPauseReason.lowPowerMode),
+        ] {
+            let gate = ArtworkNetworkGate(open: true)
+            gate.update(
+                pathKnown: true, pathSatisfied: false, constrained: false,
+                expensive: false, lowPower: lowPower, sceneActive: sceneActive
+            )
+            let session = FestivalSession(
+                factory: { throw FestivalAPIError.invalidResource },
+                artwork: ArtworkCache(networkGate: gate)
+            )
+            let coordinator = SyncCoordinator(
+                session: session, preferenceProvider: { true }
+            )
+            coordinator.updatePoolWithoutEvaluation([
+                ArtworkSyncReference(
+                    url: URL(string: "https://example.com/blocked.png")!,
+                    raw: "blocked.png"
+                )
+            ])
+            await coordinator.pauseForSyncFailure(
+                FestivalAPIError.artworkNetworkBlocked,
+                session: session,
+                generation: coordinator.passGeneration
+            )
+            #expect(coordinator.progress.phase == ArtworkSyncPhase.paused(expected))
+            #expect(coordinator.progress.total == 1)
+        }
+    }
+
+    @MainActor
+    @Test(arguments: [
+        (knownWork: false, timedOut: false),
+        (knownWork: true, timedOut: false),
+        (knownWork: false, timedOut: true),
+        (knownWork: true, timedOut: true),
+    ])
+    func manifestFailureIsSilentWithoutWorkAndPausedWithWork(
+        knownWork: Bool, timedOut: Bool
+    ) async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("fst-manifest-failure-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let data = fixtureArtworkPNG()
+        let item = fixtureSyncItem(songId: "manifest", data: data)
+        let disk = ArtworkDiskStore(rootDirectory: root)
+        let artwork = ArtworkCache(diskStore: disk, networkGate: .open())
+        if !knownWork {
+            try await artwork.storeSyncObject(data, item: item, contentType: "image/png")
+        }
+        let state = SyncStateStore(rootDirectory: disk.syncRootDirectory)
+        _ = await state.apply(
+            .init(
+                status: .ready, totalCount: 1, readyCount: 1, reset: true,
+                items: [item], removed: []
+            ),
+            cursor: "s1.ZmFpbHVyZQ", etag: nil
+        )
+        let transport = SyncCoordinatorTransport { _ in
+            if timedOut {
+                throw URLError(.timedOut)
+            }
+            return HTTPResult(status: 500, data: Data())
+        }
+        let session = FestivalSession(
+            factory: { try FestivalAPI(transport: transport) },
+            artwork: artwork, syncStateStore: state
+        )
+        session.sourceArtworkPaths = [item.raw]
+        let coordinator = SyncCoordinator(
+            session: session,
+            inputProvider: {
+                .init(
+                    sceneActive: true, pathKnown: true, pathSatisfied: true,
+                    constrained: false, expensive: false, lowPower: false
+                )
+            },
+            preferenceProvider: { true }
+        )
+        let recorder = SyncProgressRecorder()
+        recorder.observe(coordinator)
+        coordinator.refresh()
+        let expectedReason: ArtworkSyncPauseReason = timedOut ? .timedOut : .backoff
+        if knownWork {
+            await waitForArtworkSync {
+                coordinator.progress.phase == .paused(expectedReason)
+            }
+            #expect(recorder.phases.contains(.syncing))
+            #expect(coordinator.progress.total == 1)
+        } else {
+            await waitForArtworkSync {
+                coordinator.progress.phase == .complete
+            }
+            #expect(!recorder.phases.contains(.syncing))
+            #expect(!recorder.phases.contains {
+                if case .paused = $0 { return true }
+                return false
+            })
+        }
+        #expect(coordinator.hasScheduledRetry)
+    }
+
+    @MainActor
+    @Test func partialCacheRepairPublishesAuthoritativeProgressAndOnlyMissingSHA() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("fst-repair-\(UUID().uuidString)")
+            .appendingPathComponent("Sync/Artwork/v2")
+        defer { try? FileManager.default.removeItem(
+            at: root.deletingLastPathComponent().deletingLastPathComponent()
+        ) }
+        let firstData = fixtureArtworkPNG()
+        let secondData = fixtureArtworkPNG(index: 1)
+        let first = fixtureSyncItem(songId: "first", data: firstData)
+        let second = fixtureSyncItem(songId: "second", data: secondData)
+        let transport = SyncCoordinatorTransport { request in
+            if request.url?.path == "/api/sync" {
+                try await Task.sleep(for: .milliseconds(75))
+                return HTTPResult(status: 304, data: Data())
+            }
+            #expect(request.url?.path == "/api/sync/artwork/\(second.sha256)")
+            return HTTPResult(
+                status: 200, data: secondData,
+                headers: [
+                    "Content-Type": "image/png",
+                    "Content-Length": "\(secondData.count)",
+                ]
+            )
+        }
+        let api = try FestivalAPI(transport: transport)
+        let disk = ArtworkDiskStore(rootDirectory: root)
+        let artwork = ArtworkCache(diskStore: disk, networkGate: .open())
+        try await artwork.storeSyncObject(
+            firstData, item: first, contentType: "image/png"
+        )
+        let state = SyncStateStore(rootDirectory: disk.syncRootDirectory)
+        _ = await state.prepare(
+            origin: api.serviceOrigin, appVersion: SyncCoordinator.currentAppVersion
+        )
+        _ = await state.apply(
+            .init(
+                status: .ready, totalCount: 2, readyCount: 2, reset: true,
+                items: [first, second], removed: []
+            ),
+            cursor: "s1.cmVwYWly", etag: "\"repair\""
+        )
+        let session = FestivalSession(
+            factory: { api }, artwork: artwork, syncStateStore: state
+        )
+        session.sourceArtworkPaths = [first.raw, second.raw]
+        let coordinator = SyncCoordinator(
+            session: session,
+            inputProvider: {
+                .init(
+                    sceneActive: true, pathKnown: true, pathSatisfied: true,
+                    constrained: false, expensive: false, lowPower: false
+                )
+            },
+            preferenceProvider: { true }
+        )
+        let recorder = SyncProgressRecorder()
+        recorder.observe(coordinator)
+        coordinator.refresh()
+        await waitForArtworkSync {
+            coordinator.progress.phase == .syncing
+                && coordinator.progress.cached == 1
+                && coordinator.progress.total == 2
+        }
+        #expect(recorder.phases.contains(.syncing))
+        await waitForArtworkSync {
+            coordinator.progress.phase == .complete
+        }
+        let paths = await transport.requestedPaths()
+        #expect(paths.filter {
+            $0 == "/api/sync/artwork/\(first.sha256)"
+        }.isEmpty)
+        #expect(paths.filter {
+            $0 == "/api/sync/artwork/\(second.sha256)"
+        }.count == 1)
+    }
+
+    @MainActor
+    @Test func coldAndPostClearSyncRevealFromZeroAndComplete() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("fst-cold-resync-\(UUID().uuidString)")
+            .appendingPathComponent("Sync/Artwork/v2")
+        defer { try? FileManager.default.removeItem(
+            at: root.deletingLastPathComponent().deletingLastPathComponent()
+        ) }
+        let data = fixtureArtworkPNG()
+        let item = fixtureSyncItem(songId: "cold", data: data)
+        let transport = SyncCoordinatorTransport { request in
+            if request.url?.path == "/api/sync" {
+                let json = """
+                {"syncVersion":1,"appVersion":"0.1.0","cursor":"s1.Y29sZA",
+                 "domains":{"artwork":{"schemaVersion":1,"status":"ready",
+                 "totalCount":1,"readyCount":1,"reset":true,
+                 "items":[{"songId":"cold","raw":"\(item.raw)",
+                 "sha256":"\(item.sha256)","bytes":\(data.count),
+                 "contentType":"image/png"}],"removed":[]}}}
+                """
+                return HTTPResult(
+                    status: 200, data: Data(json.utf8),
+                    headers: ["Content-Type": "application/json"]
+                )
+            }
+            try await Task.sleep(for: .milliseconds(30))
+            return HTTPResult(
+                status: 200, data: data,
+                headers: [
+                    "Content-Type": "image/png",
+                    "Content-Length": "\(data.count)",
+                ]
+            )
+        }
+        let disk = ArtworkDiskStore(rootDirectory: root)
+        let artwork = ArtworkCache(diskStore: disk, networkGate: .open())
+        let state = SyncStateStore(rootDirectory: disk.syncRootDirectory)
+        let session = FestivalSession(
+            factory: { try FestivalAPI(transport: transport) },
+            artwork: artwork, syncStateStore: state
+        )
+        session.sourceArtworkPaths = [item.raw]
+        let coordinator = SyncCoordinator(
+            session: session,
+            inputProvider: {
+                .init(
+                    sceneActive: true, pathKnown: true, pathSatisfied: true,
+                    constrained: false, expensive: false, lowPower: false
+                )
+            },
+            preferenceProvider: { true }
+        )
+        coordinator.refresh()
+        await waitForArtworkSync {
+            coordinator.progress.phase == .syncing
+                && coordinator.progress.cached == 0
+                && coordinator.progress.total == 1
+        }
+        await waitForArtworkSync {
+            coordinator.progress.phase == .complete
+        }
+
+        await state.clearAll()
+        _ = await artwork.clearSyncedArtwork()
+        coordinator.refresh()
+        await waitForArtworkSync {
+            coordinator.progress.phase == .syncing
+                && coordinator.progress.cached == 0
+                && coordinator.progress.total == 1
+        }
+        await waitForArtworkSync {
+            coordinator.progress.phase == .complete
+        }
+        let paths = await transport.requestedPaths()
+        #expect(paths.filter { $0 == "/api/sync" }.count == 2)
+        #expect(paths.filter {
+            $0 == "/api/sync/artwork/\(item.sha256)"
+        }.count == 2)
+    }
+
+    @MainActor
+    @Test func microDeltaTimestampsWorkAtK3DiscoveryRatherThanPassStart() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("fst-micro-delta-\(UUID().uuidString)")
+            .appendingPathComponent("Sync/Artwork/v2")
+        defer { try? FileManager.default.removeItem(
+            at: root.deletingLastPathComponent().deletingLastPathComponent()
+        ) }
+        let firstData = fixtureArtworkPNG()
+        let secondData = fixtureArtworkPNG(index: 1)
+        let first = fixtureSyncItem(songId: "first", data: firstData)
+        let second = fixtureSyncItem(songId: "second", data: secondData)
+        let transport = SyncCoordinatorTransport { request in
+            if request.url?.path == "/api/sync" {
+                try await Task.sleep(for: .milliseconds(120))
+                let json = """
+                {"syncVersion":1,"appVersion":"0.1.0","cursor":"s1.bWljcm8",
+                 "domains":{"artwork":{"schemaVersion":1,"status":"ready",
+                 "totalCount":2,"readyCount":2,"reset":false,
+                 "items":[{"songId":"second","raw":"\(second.raw)",
+                 "sha256":"\(second.sha256)","bytes":\(secondData.count),
+                 "contentType":"image/png"}],"removed":[]}}}
+                """
+                return HTTPResult(
+                    status: 200, data: Data(json.utf8),
+                    headers: ["Content-Type": "application/json"]
+                )
+            }
+            try await Task.sleep(for: .milliseconds(150))
+            return HTTPResult(
+                status: 200, data: secondData,
+                headers: [
+                    "Content-Type": "image/png",
+                    "Content-Length": "\(secondData.count)",
+                ]
+            )
+        }
+        let api = try FestivalAPI(transport: transport)
+        let disk = ArtworkDiskStore(rootDirectory: root)
+        let artwork = ArtworkCache(diskStore: disk, networkGate: .open())
+        try await artwork.storeSyncObject(
+            firstData, item: first, contentType: "image/png"
+        )
+        let state = SyncStateStore(rootDirectory: disk.syncRootDirectory)
+        _ = await state.prepare(
+            origin: api.serviceOrigin, appVersion: SyncCoordinator.currentAppVersion
+        )
+        _ = await state.apply(
+            .init(
+                status: .ready, totalCount: 1, readyCount: 1, reset: true,
+                items: [first], removed: []
+            ),
+            cursor: "s1.Zmlyc3Q", etag: "\"first\""
+        )
+        let session = FestivalSession(
+            factory: { api }, artwork: artwork, syncStateStore: state
+        )
+        session.sourceArtworkPaths = [first.raw, second.raw]
+        let coordinator = SyncCoordinator(
+            session: session,
+            inputProvider: {
+                .init(
+                    sceneActive: true, pathKnown: true, pathSatisfied: true,
+                    constrained: false, expensive: false, lowPower: false
+                )
+            },
+            preferenceProvider: { true }
+        )
+        let passStarted = ContinuousClock.now
+        coordinator.refresh()
+        try await Task.sleep(for: .milliseconds(40))
+        #expect(coordinator.syncStartedAt == nil)
+        await waitForArtworkSync {
+            coordinator.syncStartedAt != nil
+        }
+        let stamp = try #require(coordinator.syncStartedAt)
+        #expect(stamp - passStarted >= .milliseconds(100))
+        await waitForArtworkSync {
+            coordinator.progress.phase == .complete
+        }
     }
 
     func values() -> (count: Int, maximumActive: Int) {

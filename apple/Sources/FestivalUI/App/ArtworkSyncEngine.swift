@@ -64,7 +64,7 @@ final class SyncCoordinator {
     @ObservationIgnored
     private var activePassTask: Task<Void, Never>?
     @ObservationIgnored
-    private var rerunRequested = false
+    private(set) var rerunRequested = false
     @ObservationIgnored
     private var backoffTask: Task<Void, Never>?
     @ObservationIgnored
@@ -90,17 +90,19 @@ final class SyncCoordinator {
     @ObservationIgnored
     private let preferenceProvider: @MainActor () -> Bool
     @ObservationIgnored
-    private var partialPollAttempts = 0
+    var partialPollAttempts = 0
     @ObservationIgnored
     private var probedSyncThisLaunch = false
     @ObservationIgnored
     private var probedCatalogueRevision = -1
     @ObservationIgnored
-    private var syncTotalCount = 0
+    var syncTotalCount = 0
     @ObservationIgnored
     private var quarantinedShas: Set<String> = []
     @ObservationIgnored
     private var consecutiveTimeouts = 0
+    @ObservationIgnored
+    private(set) var passHasWork = false
     @ObservationIgnored
     private(set) var passGeneration = 0
     @ObservationIgnored
@@ -117,6 +119,7 @@ final class SyncCoordinator {
     )
     private(set) var syncStartedAt: ContinuousClock.Instant?
     private(set) var progress = ArtworkSyncProgress(phase: .disabled)
+    var hasScheduledRetry: Bool { backoffTask != nil }
     /// Debug journeys can seed a stable Settings snapshot without a live sync pass.
     var settingsProgress: ArtworkSyncProgress {
         #if DEBUG
@@ -185,9 +188,7 @@ final class SyncCoordinator {
         #if os(iOS)
         names += [
             UIScene.didActivateNotification,
-            UIScene.willDeactivateNotification,
             UIScene.didEnterBackgroundNotification,
-            UIScene.willEnterForegroundNotification,
         ]
         #elseif os(macOS)
         names += [
@@ -431,7 +432,7 @@ final class SyncCoordinator {
 
 // MARK: - Evaluation
 
-private extension ArtworkSyncEngine {
+extension ArtworkSyncEngine {
     func observeInputs() {
         guard let session, !observing else { return }
         observing = true
@@ -527,20 +528,17 @@ private extension ArtworkSyncEngine {
         let references = await session.artworkSyncReferences()
         guard gen == passGeneration, !session.isClearingSyncedArtwork else { return }
         updatePoolWithoutEvaluation(references)
+        passHasWork = false
         let storage = await session.artwork.storageSnapshot()
-        let currentlyCached = await cachedCount()
-        if storage.count == 0 || (pool.count > 0 && currentlyCached < pool.count) {
-            publish(
-                .init(
-                    phase: .syncing, cached: currentlyCached, total: pool.count
-                ),
-                force: true,
-                generation: gen
-            )
-        }
+        let estimate = storage.count == 0
+            ? (cached: 0, total: pool.count)
+            : await estimateWork(storageCount: storage.count)
+        passHasWork = estimate != nil
         var inputs = inputProvider()
         if !inputs.pathKnown {
-            publish(.init(phase: .idle), force: true, generation: gen)
+            if progress.phase == .disabled {
+                publish(.init(phase: .idle), force: true, generation: gen)
+            }
             _ = await ArtworkNetworkGate.shared.waitForInitialPath()
             guard gen == passGeneration, !session.isClearingSyncedArtwork else { return }
             inputs = inputProvider()
@@ -549,9 +547,27 @@ private extension ArtworkSyncEngine {
         if let reason = Self.pauseReason(
             enabled: enabled, inputs: inputs, backoffActive: currentBackoff
         ) {
-            await publishPaused(reason, total: pool.count, generation: gen)
+            if let estimate {
+                publish(.init(
+                    phase: .paused(reason),
+                    cached: estimate.cached,
+                    total: estimate.total
+                ), force: true, generation: gen)
+            } else {
+                await publishNoWorkProgress(generation: gen)
+                scheduleRetry(in: 5)
+            }
             scheduleBackoffResume()
             return
+        }
+        if let estimate {
+            publish(.init(
+                phase: .syncing,
+                cached: estimate.cached,
+                total: estimate.total
+            ), force: true, generation: gen)
+        } else if case .paused = progress.phase {
+            await publishNoWorkProgress(generation: gen)
         }
         guard gen == passGeneration else { return }
         await runPrimarySync(session: session)
@@ -572,10 +588,8 @@ private extension ArtworkSyncEngine {
             do {
                 client = try session.client()
             } catch {
-                publish(
-                    .init(phase: .paused(.backoff)),
-                    force: true,
-                    generation: gen
+                await pauseForSyncFailure(
+                    error, session: session, generation: gen
                 )
                 return
             }
@@ -611,6 +625,7 @@ private extension ArtworkSyncEngine {
                 }
                 let state: SyncState
                 let artworkDomain: SyncArtworkDomain?
+                var didMutateDisk = false
                 switch result {
                 case .notModified:
                     state = await session.syncSnapshot()
@@ -622,7 +637,7 @@ private extension ArtworkSyncEngine {
                               !session.isClearingSyncedArtwork else {
                             return
                         }
-                        await session.applySyncDomain(
+                        didMutateDisk = await session.applySyncDomain(
                             domain, cursor: manifest.cursor, etag: etag
                         )
                         guard gen == passGeneration,
@@ -654,28 +669,36 @@ private extension ArtworkSyncEngine {
                 let total = isPartial
                     ? max(syncTotalCount, items.count) : items.count
                 let cached = items.count - missing.count
-                publish(
-                    .init(
-                        phase: .syncing,
-                        cached: cached, total: total
-                    ),
-                    force: true,
-                    generation: gen
-                )
-                let succeeded = await downloadSyncItems(
-                    missing, all: total, cachedInitially: cached, partial: isPartial,
-                    session: session, allowsCellular: allowsCellular
-                )
-                guard succeeded else { return }
+                if !missing.isEmpty || (isPartial && cached < total) {
+                    passHasWork = true
+                }
+                if passHasWork {
+                    publish(
+                        .init(
+                            phase: .syncing,
+                            cached: cached, total: total
+                        ),
+                        force: true,
+                        generation: gen
+                    )
+                    let succeeded = await downloadSyncItems(
+                        missing, all: total, cachedInitially: cached,
+                        partial: isPartial, session: session,
+                        allowsCellular: allowsCellular
+                    )
+                    guard succeeded else { return }
+                }
+                if passHasWork || didMutateDisk {
+                    await session.flushArtworkPersistence()
+                    await session.syncStorage.refresh(artwork: session.artwork)
+                    session.artwork.networkGate.flushLocalCacheUpdates()
+                }
                 if artworkDomain?.status == .ready {
                     partialPollAttempts = 0
                 } else if isPartial {
                     schedulePartialPoll()
                     return
                 }
-                await session.flushArtworkPersistence()
-                await session.syncStorage.refresh(artwork: session.artwork)
-                session.artwork.networkGate.flushLocalCacheUpdates()
                 let remaining = await missingSyncItems(items, session: session)
                 guard gen == passGeneration, !Task.isCancelled,
                       !session.isClearingSyncedArtwork,
@@ -697,10 +720,7 @@ private extension ArtworkSyncEngine {
                 guard gen == passGeneration,
                       !session.isClearingSyncedArtwork else { return }
                 await pauseForSyncFailure(
-                    error, session: session,
-                    cached: progress.cached,
-                    total: max(progress.total, syncTotalCount, pool.count),
-                    generation: gen
+                    error, session: session, generation: gen
                 )
             }
         }
@@ -725,6 +745,7 @@ private extension ArtworkSyncEngine {
                 await finishLegacyCompletion(session: session, generation: generation)
                 return
             }
+            passHasWork = true
             publish(.init(
                 phase: .syncing, cached: cached, total: pool.count
             ), force: true, generation: generation)
@@ -892,12 +913,12 @@ private extension ArtworkSyncEngine {
             }
             if let error = failedError {
                 await pauseForSyncFailure(
-                    error, session: session, cached: completed, total: total,
-                    generation: gen
+                    error, session: session, generation: gen
                 )
                 return false
             }
             if retryableFailures > 0 {
+                passHasWork = true
                 publish(.init(
                     phase: .paused(.backoff), cached: completed, total: total
                 ), force: true, generation: gen)
@@ -908,6 +929,7 @@ private extension ArtworkSyncEngine {
                 return false
             }
             if pending.contains(where: { quarantinedShas.contains($0.sha256) }) {
+                passHasWork = true
                 publish(.init(
                     phase: .paused(.itemsUnavailable),
                     cached: completed, total: total
@@ -922,36 +944,26 @@ private extension ArtworkSyncEngine {
         }
 
     func pauseForSyncFailure(
-        _ error: any Error, session: FestivalSession, cached: Int, total: Int,
-        generation: Int
+        _ error: any Error, session: FestivalSession, generation: Int
     ) async {
         guard generation == passGeneration,
               !session.isClearingSyncedArtwork else { return }
-        let state = await session.syncSnapshot()
-        guard generation == passGeneration,
-              !session.isClearingSyncedArtwork else { return }
-        let stateItems = state.itemsBySongId.values.sorted { $0.songId < $1.songId }
-        let preservedCached: Int
-        let preservedTotal: Int
-        if state.mode == .sync, !stateItems.isEmpty {
-            let missing = await missingSyncItems(stateItems, session: session)
-            preservedCached = stateItems.count - missing.count
-            preservedTotal = max(total, syncTotalCount, stateItems.count)
-        } else {
-            preservedCached = cached
-            preservedTotal = total
-        }
+        let estimate = await estimateWork()
         let policy = session.artwork.networkGate.snapshot
         let kind = Self.failureClassification(error)
         let reason: ArtworkSyncPauseReason
         let delay: TimeInterval
         switch kind {
         case .blocked:
-            reason = !policy.pathSatisfied
-                ? .offline
-                : policy.isExpensive && !policy.syncOnCellular
-                    ? .waitingForWiFi
-                    : policy.isConstrained ? .lowDataMode : .offline
+            reason = !policy.sceneActive
+                ? .backgrounded
+                : policy.isLowPower
+                    ? .lowPowerMode
+                    : !policy.pathSatisfied
+                        ? .offline
+                        : policy.isExpensive && !policy.syncOnCellular
+                            ? .waitingForWiFi
+                            : policy.isConstrained ? .lowDataMode : .offline
             delay = 5
         case .signInRequired:
             reason = .signInRequired
@@ -979,9 +991,22 @@ private extension ArtworkSyncEngine {
             return
         }
         if reason != .backoff { backoffUntil = nil }
-        publish(.init(
-            phase: .paused(reason), cached: preservedCached, total: preservedTotal
-        ), force: true, generation: generation)
+        if let estimate {
+            passHasWork = true
+            publish(.init(
+                phase: .paused(reason),
+                cached: estimate.cached,
+                total: estimate.total
+            ), force: true, generation: generation)
+        } else if !passHasWork {
+            await publishNoWorkProgress(generation: generation)
+        } else {
+            publish(.init(
+                phase: .paused(reason),
+                cached: progress.cached,
+                total: progress.total
+            ), force: true, generation: generation)
+        }
         if generation == passGeneration { scheduleRetry(in: delay) }
     }
 
@@ -1019,41 +1044,73 @@ private extension ArtworkSyncEngine {
 
     func pendingReferences() async -> [ArtworkSyncReference] {
         guard let session else { return [] }
-        let cached = await session.artwork.cachedURLs(in: pool.map(\.url))
+        let cached = await session.artwork.cachedReferences(in: pool)
         return pool.filter { !skipped.contains($0.url) && !cached.contains($0.url) }
     }
 
     func cachedCount() async -> Int {
         guard let session else { return 0 }
-        return await session.artwork.cachedURLs(in: pool.map(\.url)).count
+        return await session.artwork.cachedReferences(in: pool).count
     }
 
-    func publishPaused(
-        _ reason: ArtworkSyncPauseReason, total: Int, generation: Int
-    ) async {
+    /// Estimate confirmed work from the authoritative sync manifest or legacy pool.
+    func estimateWork(
+        storageCount: Int? = nil
+    ) async -> (cached: Int, total: Int)? {
+        guard let session else { return nil }
+        let storage: Int
+        if let storageCount {
+            storage = storageCount
+        } else {
+            storage = (await session.artwork.storageSnapshot()).count
+        }
+        if storage == 0 { return (0, pool.count) }
+        let state = await session.syncSnapshot()
+        if state.mode == .sync {
+            let items = Array(state.itemsBySongId.values)
+            if !items.isEmpty {
+                let missing = await missingSyncItems(items, session: session)
+                let cached = items.count - missing.count
+                let total = partialPollAttempts > 0
+                    ? max(syncTotalCount, items.count)
+                    : items.count
+                return cached >= total ? nil : (cached, total)
+            }
+        }
+        let cached = await session.artwork.cachedReferences(in: pool).count
+        return cached >= pool.count ? nil : (cached, pool.count)
+    }
+
+    /// Retire a stale pause or establish authoritative completion without opening work UI.
+    func publishNoWorkProgress(generation: Int) async {
         guard let session, generation == passGeneration,
               !session.isClearingSyncedArtwork else { return }
+        if progress.phase == .complete { return }
         let state = await session.syncSnapshot()
         guard generation == passGeneration,
               !session.isClearingSyncedArtwork else { return }
-        let items = state.itemsBySongId.values
-        if state.mode == .sync, !items.isEmpty {
-            let missing = await missingSyncItems(
-                items.sorted { $0.songId < $1.songId }, session: session
-            )
-            let authoritativeTotal = max(total, syncTotalCount, items.count)
-            publish(.init(
-                phase: .paused(reason), cached: items.count - missing.count,
-                total: authoritativeTotal
-            ), force: true, generation: generation)
-            return
+        if state.mode == .sync, !state.itemsBySongId.isEmpty {
+            let items = Array(state.itemsBySongId.values)
+            let missing = await missingSyncItems(items, session: session)
+            if missing.isEmpty {
+                let total = partialPollAttempts > 0
+                    ? max(syncTotalCount, items.count)
+                    : items.count
+                publish(.init(
+                    phase: .complete, cached: items.count, total: total
+                ), force: true, generation: generation)
+                return
+            }
+        } else if !pool.isEmpty {
+            let cached = await session.artwork.cachedReferences(in: pool).count
+            if cached == pool.count {
+                publish(.init(
+                    phase: .complete, cached: cached, total: pool.count
+                ), force: true, generation: generation)
+                return
+            }
         }
-        let cached = await cachedCount()
-        publish(
-            .init(phase: .paused(reason), cached: cached, total: total),
-            force: true,
-            generation: generation
-        )
+        publish(.init(phase: .idle), force: true, generation: generation)
     }
 }
 
@@ -1116,6 +1173,7 @@ private extension ArtworkSyncEngine {
                             )
                         )
                     }
+                    passHasWork = true
                     publish(.init(
                         phase: .paused(.backoff), cached: cached, total: pool.count
                     ), force: true, generation: generation)
@@ -1152,10 +1210,11 @@ private extension ArtworkSyncEngine {
         await session.flushArtworkPersistence()
         await session.syncStorage.refresh(artwork: session.artwork)
         session.artwork.networkGate.flushLocalCacheUpdates()
-        let cached = await session.artwork.cachedURLs(in: pool.map(\.url))
+        let cached = await session.artwork.cachedReferences(in: pool)
         guard generation == passGeneration, !Task.isCancelled,
               !session.isClearingSyncedArtwork else { return }
         guard cached.count == pool.count, skipped.isEmpty else {
+            passHasWork = true
             publish(
                 .init(
                     phase: .paused(.backoff),
@@ -1189,8 +1248,9 @@ private extension ArtworkSyncEngine {
     }
 
     func cancelForBackground() {
+        let shouldFlush = activePassTask != nil || progress.phase == .syncing
         cancelActivePassForPolicyChange()
-        if let session {
+        if shouldFlush, let session {
             Task { await session.flushArtworkPersistence() }
         }
     }

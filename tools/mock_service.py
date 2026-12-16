@@ -29,7 +29,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SYNC_FAULT_MODES = (
     "none", "flaky-500", "connection-reset", "timeout", "rate-limit",
     "service-unavailable", "captive-portal", "corrupt-sha", "truncated-image",
-    "manifest-corrupt",
+    "manifest-corrupt", "slow",
 )
 # Delay for the "slowpoke" account search, long enough for a UI test to see the
 # global-search spinner, even on a slow CI simulator (issue #624). Below the app's
@@ -2187,6 +2187,8 @@ class FixtureHandler(BaseHTTPRequestHandler):
             time.sleep(delay / 1_000)
         elif mode == "timeout":
             time.sleep(30)
+        if mode == "slow":
+            return False
         if mode in {"connection-reset", "timeout"}:
             try:
                 self.connection.shutdown(socket.SHUT_RDWR)

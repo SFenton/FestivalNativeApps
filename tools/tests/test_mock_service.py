@@ -269,6 +269,13 @@ class MockServiceTests(unittest.TestCase):
         with urlopen(self.base + "/api/sync?appVersion=1.0") as response:
             self.assertEqual(json.load(response)["syncVersion"], 1)
 
+        configure(mode="slow", target="manifest", delayMs=30, failCount=0)
+        started = time.monotonic()
+        with urlopen(self.base + "/api/sync?appVersion=1.0") as response:
+            self.assertEqual(json.load(response)["syncVersion"], 1)
+        self.assertGreaterEqual(time.monotonic() - started, 0.02)
+        configure(mode="none")
+
         configure(mode="connection-reset", target="manifest")
         with self.assertRaises((URLError, IncompleteRead, RemoteDisconnected)):
             urlopen(self.base + "/api/sync?appVersion=1.0")
