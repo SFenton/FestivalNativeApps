@@ -43,6 +43,9 @@ final class UKRootViewController: UIViewController {
     /// Hosted tests override the device idiom to keep compact-iPad chrome coverage on a
     /// phone simulator.
     var deviceIsPhoneOverride: Bool?
+    /// Hosted tests override the resolved layout so top-edge, vertical-bar and split-pane
+    /// transition tests stay deterministic across iPhone, iPad and Duo simulators.
+    var layoutOverride: DeviceLayout?
     var hingeState: HingeState?
     var appliedRegularSet: Bool?
     var presentation = ShellPresentation.resolve(layout: .standardPhone, usesSidebarShell: false)
@@ -77,6 +80,14 @@ final class UKRootViewController: UIViewController {
     var floatingBottom: NSLayoutConstraint?
     var floatingToolsScrollEdge: PageToolsRowEdge?
     weak var topReservedPage: UIViewController?
+    /// The active navigation transitions that temporarily own each section's page tools.
+    var pageToolsTransitionDepth: [FestivalSection: Int] = [:]
+    /// Outgoing top-reserved pages released only after every active tools transition settles.
+    let deferredTopReserveRelease = NSHashTable<UIViewController>.weakObjects()
+    /// Whether the selected section's page tools are moving with native navigation.
+    var isFloatingToolsTransitioning: Bool { (pageToolsTransitionDepth[selected] ?? 0) > 0 }
+    /// Whether any section still owns an active floating-tools navigation transition.
+    var hasAnyFloatingToolsTransition: Bool { pageToolsTransitionDepth.values.contains { $0 > 0 } }
     var floatingLeading: NSLayoutConstraint?
     var floatingTrailing: NSLayoutConstraint?
     var expandedBarInset: CGFloat = 0

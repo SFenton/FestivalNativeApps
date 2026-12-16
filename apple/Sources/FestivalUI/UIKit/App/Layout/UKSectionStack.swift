@@ -214,6 +214,9 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
     /// The page on top of the stack, if any.
     var topRoute: AppRoute? { path.last }
 
+    /// Whether the stack is currently applying a programmatic path reshape.
+    var isApplyingPath: Bool { applyingPath }
+
     /// Whether the stack is showing only its active root screen, with no Back action.
     var isAtRoot: Bool {
         leading.viewControllers.count <= 1 && !isDetailOpen && returnSection == nil

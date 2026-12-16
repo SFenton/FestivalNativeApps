@@ -74,33 +74,140 @@ private struct HostedFloatingToolsShell {
     let page: HostedFloatingToolsPage
     let stack: UKSectionStack
 
-    static func make() -> HostedFloatingToolsShell {
+    static func make(
+        visibleStack: Bool = false,
+        section: FestivalSection? = nil,
+        layout: DeviceLayout? = nil,
+        size: CGSize = CGSize(width: 402, height: 874)
+    ) -> HostedFloatingToolsShell {
         let root = UKRootViewController()
         root.deviceIsPhoneOverride = false
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        if let layout {
+            root.layoutOverride = layout
+            root.layout = layout
+        }
+        let window = UIWindow(frame: CGRect(origin: .zero, size: size))
+        if visibleStack {
+            window.windowScene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        }
         window.rootViewController = root
         window.makeKeyAndVisible()
         root.loadViewIfNeeded()
         window.layoutIfNeeded()
+        if let section { root.selected = section }
 
         let page = HostedFloatingToolsPage()
         let stack = UKSectionStack(section: root.selected, root: page, host: root)
         root.stacks[root.selected] = stack
-        root.tabs.addChild(stack)
-        stack.view.frame = root.tabs.view.bounds
-        stack.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        root.tabs.view.addSubview(stack.view)
-        stack.didMove(toParent: root.tabs)
+        if visibleStack {
+            root.tabs.setViewControllers([stack], animated: false)
+            window.layoutIfNeeded()
+        } else {
+            root.tabs.addChild(stack)
+            stack.view.frame = root.tabs.view.bounds
+            stack.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            root.tabs.view.addSubview(stack.view)
+            stack.didMove(toParent: root.tabs)
+        }
+        if layout != nil {
+            stack.layoutDidChange()
+            window.layoutIfNeeded()
+        }
         root.updateFloatingTools()
         return HostedFloatingToolsShell(root: root, window: window, page: page, stack: stack)
     }
 
     func close() {
-        stack.willMove(toParent: nil)
-        stack.view.removeFromSuperview()
-        stack.removeFromParent()
+        if root.tabs.viewControllers?.contains(where: { $0 === stack }) == true {
+            root.tabs.setViewControllers([], animated: false)
+        } else {
+            stack.willMove(toParent: nil)
+            stack.view.removeFromSuperview()
+            stack.removeFromParent()
+        }
         window.rootViewController = nil
         window.isHidden = true
+    }
+}
+
+@MainActor
+private final class HostedNavigationObserver: NSObject, UINavigationControllerDelegate {
+    let stack: UKSectionStack
+    var willShowCount = 0
+    var hadCoordinator = false
+
+    init(stack: UKSectionStack) {
+        self.stack = stack
+    }
+
+    func navigationController(
+        _ navigationController: UINavigationController, willShow viewController: UIViewController, animated: Bool
+    ) {
+        willShowCount += 1
+        hadCoordinator = navigationController.transitionCoordinator != nil
+        stack.navigationController(navigationController, willShow: viewController, animated: animated)
+    }
+
+    func navigationController(
+        _ navigationController: UINavigationController, didShow viewController: UIViewController, animated: Bool
+    ) {
+        stack.navigationController(navigationController, didShow: viewController, animated: animated)
+    }
+}
+
+@MainActor
+private final class HostedInteractivePop: NSObject, UINavigationControllerDelegate, UIViewControllerAnimatedTransitioning {
+    let stack: UKSectionStack
+    let interaction = UIPercentDrivenInteractiveTransition()
+
+    init(stack: UKSectionStack) {
+        self.stack = stack
+    }
+
+    func navigationController(
+        _ navigationController: UINavigationController, willShow viewController: UIViewController, animated: Bool
+    ) {
+        stack.navigationController(navigationController, willShow: viewController, animated: animated)
+    }
+
+    func navigationController(
+        _ navigationController: UINavigationController, didShow viewController: UIViewController, animated: Bool
+    ) {
+        stack.navigationController(navigationController, didShow: viewController, animated: animated)
+    }
+
+    func navigationController(
+        _ navigationController: UINavigationController, animationControllerFor operation: UINavigationController.Operation,
+        from fromVC: UIViewController, to toVC: UIViewController
+    ) -> (any UIViewControllerAnimatedTransitioning)? {
+        operation == .pop ? self : nil
+    }
+
+    func navigationController(
+        _ navigationController: UINavigationController,
+        interactionControllerFor animationController: any UIViewControllerAnimatedTransitioning
+    ) -> (any UIViewControllerInteractiveTransitioning)? {
+        interaction
+    }
+
+    func transitionDuration(using transitionContext: (any UIViewControllerContextTransitioning)?) -> TimeInterval {
+        0.5
+    }
+
+    func animateTransition(using transitionContext: any UIViewControllerContextTransitioning) {
+        guard let from = transitionContext.view(forKey: .from),
+              let to = transitionContext.view(forKey: .to) else {
+            transitionContext.completeTransition(false)
+            return
+        }
+        let container = transitionContext.containerView
+        container.insertSubview(to, belowSubview: from)
+        UIView.animate(withDuration: transitionDuration(using: transitionContext)) {
+            from.alpha = 0.5
+        } completion: { _ in
+            from.alpha = 1
+            transitionContext.completeTransition(!transitionContext.transitionWasCancelled)
+        }
     }
 }
 
@@ -172,7 +279,7 @@ struct RootAccountChromeTests {
 }
 
 @MainActor
-@Suite("UIKit Duo rail installation")
+@Suite("UIKit Duo rail installation", .serialized)
 struct UIKitRootChromeInstallationTests {
     private static let folded = DeviceLayout.resolve(LayoutSignals(
         size: CGSize(width: 466, height: 678), widthClass: .compact,
@@ -515,6 +622,329 @@ struct UIKitRootChromeInstallationTests {
         #expect(root.floatingTools.superview === host.stack.view)
         #expect(root.floatingTools.isUserInteractionEnabled)
         #expect(!root.floatingTools.accessibilityElementsHidden)
+    }
+
+    private static let unfoldedLandscape = DeviceLayout.resolve(LayoutSignals(
+        size: CGSize(width: 951, height: 669), widthClass: .regular,
+        safeAreaInsets: EdgeInsets(top: 0, leading: 0, bottom: 34, trailing: 84),
+        verticalBarEdge: .trailing, hinge: .fullyOpen
+    ))
+
+    @Test("Animated pop clears departing tools and the bottom reserve at willShow")
+    func animatedPopClearsToolsImmediately() async throws {
+        let host = HostedFloatingToolsShell.make(visibleStack: true, layout: Self.folded)
+        defer { host.close() }
+        let root = host.root
+        let detail = HostedFloatingToolsPage()
+        detail.revealGate.revealIfReady(true, animated: false)
+        host.stack.leading.pushViewController(detail, animated: false)
+        host.window.layoutIfNeeded()
+        try #require(await FrameTicker.wait(timeout: 5) { host.stack.leading.transitionCoordinator == nil } != nil)
+        root.updateFloatingTools()
+        #expect(host.stack.additionalSafeAreaInsets.bottom > 0)
+        #expect(button(identifiedBy: "fst.test.floating-tools.filter", in: root.floatingTools) != nil)
+        try #require(root.selected == host.stack.section)
+        try #require(root.stacks[host.stack.section] === host.stack)
+        try #require(host.stack.leading.delegate === host.stack)
+        try #require(host.stack.leading.topViewController === detail)
+        try #require(host.stack.leading.viewControllers.count == 2)
+        try #require(host.stack.leading.view.window != nil)
+        try #require(host.stack.leading.visibleViewController === detail)
+        let observer = HostedNavigationObserver(stack: host.stack)
+        host.stack.leading.delegate = observer
+        defer { host.stack.leading.delegate = host.stack }
+
+        let popped = host.stack.leading.popViewController(animated: true)
+        try #require(popped === detail)
+        try #require(host.stack.leading.transitionCoordinator != nil)
+        try #require(await FrameTicker.wait(timeout: 3) { observer.willShowCount > 0 } != nil)
+        try #require(observer.hadCoordinator)
+        try #require(await FrameTicker.wait(timeout: 2) { root.isFloatingToolsTransitioning } != nil)
+        #expect(root.floatingTools.isHidden)
+        #expect(button(identifiedBy: "fst.test.floating-tools.filter", in: root.floatingTools) == nil)
+        #expect(root.floatingTools.accessibilityElementsHidden)
+        #expect(!root.floatingTools.isUserInteractionEnabled)
+        #expect(host.stack.additionalSafeAreaInsets.bottom == 0)
+        let parent = root.floatingTools.superview
+        root.viewDidLayoutSubviews()
+        #expect(root.floatingTools.superview === parent)
+        #expect(root.floatingTools.isHidden)
+        #expect(button(identifiedBy: "fst.test.floating-tools.filter", in: root.floatingTools) == nil)
+
+        try #require(await FrameTicker.wait(timeout: 3) { !root.isFloatingToolsTransitioning } != nil)
+        #expect(root.floatingTools.isHidden)
+        #expect(root.floatingTools.accessibilityElementsHidden)
+        #expect(host.stack.additionalSafeAreaInsets.bottom == 0)
+    }
+
+    @Test("Animated pop swaps tools immediately, including when identifiers match",
+          arguments: [true, false])
+    func animatedPopSwapsTools(sameIdentifier: Bool) async throws {
+        let host = HostedFloatingToolsShell.make(visibleStack: true, layout: Self.folded)
+        defer { host.close() }
+        let root = host.root
+        host.page.revealGate.revealIfReady(true, animated: false)
+        let detail = HostedFloatingToolsPage()
+        if !sameIdentifier {
+            detail.tool.accessibilityIdentifier = "fst.test.floating-tools.outgoing"
+        }
+        detail.tool.accessibilityLabel = "Outgoing"
+        detail.revealGate.revealIfReady(true, animated: false)
+        host.stack.leading.pushViewController(detail, animated: false)
+        host.window.layoutIfNeeded()
+        try #require(await FrameTicker.wait(timeout: 5) { host.stack.leading.transitionCoordinator == nil } != nil)
+        root.updateFloatingTools()
+
+        host.stack.leading.popViewController(animated: true)
+        try #require(host.stack.leading.transitionCoordinator != nil)
+        try #require(await FrameTicker.wait(timeout: 3) { root.isFloatingToolsTransitioning } != nil)
+        let incoming = try #require(button(
+            identifiedBy: "fst.test.floating-tools.filter", in: root.floatingTools
+        ))
+        #expect(incoming.accessibilityLabel == "Filter")
+        #expect(button(identifiedBy: "fst.test.floating-tools.outgoing", in: root.floatingTools) == nil)
+        #expect(!root.floatingTools.isHidden)
+        #expect(!root.floatingTools.isUserInteractionEnabled)
+        #expect(root.floatingTools.accessibilityElementsHidden)
+        let parent = root.floatingTools.superview
+        root.viewDidLayoutSubviews()
+        #expect(root.floatingTools.superview === parent)
+        #expect(button(identifiedBy: "fst.test.floating-tools.filter", in: root.floatingTools) === incoming)
+        #expect(!root.floatingTools.isUserInteractionEnabled)
+
+        try #require(await FrameTicker.wait(timeout: 3) { !root.isFloatingToolsTransitioning } != nil)
+        assertVisible(root.floatingTools)
+        #expect(button(identifiedBy: "fst.test.floating-tools.filter", in: root.floatingTools)?.accessibilityLabel == "Filter")
+    }
+
+    @Test("Animated top-row navigation retains the outgoing page reserve until completion")
+    func animatedNavigationDefersTopReserve() async throws {
+        guard #available(iOS 26.0, *) else { return }
+        let host = HostedFloatingToolsShell.make(visibleStack: true, layout: .standardPhone)
+        defer { host.close() }
+        let root = host.root
+        root.tabsHidden = false
+        try #require(await FrameTicker.wait(timeout: 5) { host.stack.leading.transitionCoordinator == nil } != nil)
+        root.tabsHidden = false
+        host.page.revealGate.revealIfReady(true, animated: false)
+        root.updateFloatingTools()
+        let reserve = host.page.additionalSafeAreaInsets.top
+        #expect(reserve > 0)
+
+        let detail = HostedFloatingToolsPage()
+        detail.revealGate.revealIfReady(true, animated: false)
+        host.stack.leading.pushViewController(detail, animated: true)
+        try #require(host.stack.leading.transitionCoordinator != nil)
+        #expect(host.page.additionalSafeAreaInsets.top == reserve)
+        root.stackDidChangePath(host.stack)
+        #expect(host.page.additionalSafeAreaInsets.top == reserve)
+        try #require(await FrameTicker.wait(timeout: 3) { root.isFloatingToolsTransitioning } != nil)
+        #expect(host.page.additionalSafeAreaInsets.top == reserve)
+        #expect(detail.additionalSafeAreaInsets.top > 0)
+        try #require(await FrameTicker.wait(timeout: 3) { !root.isFloatingToolsTransitioning } != nil)
+        #expect(host.page.additionalSafeAreaInsets.top == 0)
+        #expect(detail.additionalSafeAreaInsets.top > 0)
+
+        host.stack.leading.popViewController(animated: true)
+        try #require(host.stack.leading.transitionCoordinator != nil)
+        try #require(await FrameTicker.wait(timeout: 3) { root.isFloatingToolsTransitioning } != nil)
+        #expect(detail.additionalSafeAreaInsets.top > 0)
+        #expect(host.page.additionalSafeAreaInsets.top > 0)
+        try #require(await FrameTicker.wait(timeout: 3) { !root.isFloatingToolsTransitioning } != nil)
+        #expect(detail.additionalSafeAreaInsets.top == 0)
+        #expect(host.page.additionalSafeAreaInsets.top > 0)
+    }
+
+    @Test("Cancelled interactive pop restores outgoing tools and keeps its top reserve")
+    func cancelledPopRestoresToolsAndReserve() async throws {
+        guard #available(iOS 26.0, *) else { return }
+        let host = HostedFloatingToolsShell.make(visibleStack: true, layout: .standardPhone)
+        defer { host.close() }
+        let root = host.root
+        root.tabsHidden = false
+        let detail = HostedFloatingToolsPage()
+        detail.revealGate.revealIfReady(true, animated: false)
+        host.stack.leading.pushViewController(detail, animated: false)
+        host.window.layoutIfNeeded()
+        try #require(await FrameTicker.wait(timeout: 5) { host.stack.leading.transitionCoordinator == nil } != nil)
+        root.tabsHidden = false
+        root.updateFloatingTools()
+        let reserve = detail.additionalSafeAreaInsets.top
+        #expect(reserve > 0)
+        let driver = HostedInteractivePop(stack: host.stack)
+        host.stack.leading.delegate = driver
+        defer { host.stack.leading.delegate = host.stack }
+
+        host.stack.leading.popViewController(animated: true)
+        try #require(host.stack.leading.transitionCoordinator != nil)
+        try #require(await FrameTicker.wait(timeout: 3) { root.isFloatingToolsTransitioning } != nil)
+        driver.interaction.update(0.25)
+        #expect(root.floatingTools.isHidden)
+        #expect(detail.additionalSafeAreaInsets.top == reserve)
+        driver.interaction.cancel()
+        try #require(await FrameTicker.wait(timeout: 3) { !root.isFloatingToolsTransitioning } != nil)
+        #expect(host.stack.leading.topViewController === detail)
+        #expect(detail.additionalSafeAreaInsets.top == reserve)
+        assertVisible(root.floatingTools)
+        #expect(button(identifiedBy: "fst.test.floating-tools.filter", in: root.floatingTools) != nil)
+    }
+
+    @Test("An outgoing section's transition does not lock the selected section")
+    func transitionLockIsScopedToSelectedSection() async throws {
+        let host = HostedFloatingToolsShell.make(visibleStack: true, layout: Self.folded)
+        defer { host.close() }
+        let root = host.root
+        let otherSection: FestivalSection = root.selected == .settings ? .songs : .settings
+        let otherPage = HostedFloatingToolsPage()
+        otherPage.revealGate.revealIfReady(true, animated: false)
+        let otherStack = UKSectionStack(section: otherSection, root: otherPage, host: root)
+        root.stacks[otherSection] = otherStack
+        defer { root.stacks.removeValue(forKey: otherSection) }
+        let detail = HostedFloatingToolsPage()
+        detail.revealGate.revealIfReady(true, animated: false)
+        host.stack.leading.pushViewController(detail, animated: false)
+        host.window.layoutIfNeeded()
+        try #require(await FrameTicker.wait(timeout: 5) { host.stack.leading.transitionCoordinator == nil } != nil)
+        root.updateFloatingTools()
+
+        host.stack.leading.popViewController(animated: true)
+        try #require(host.stack.leading.transitionCoordinator != nil)
+        try #require(await FrameTicker.wait(timeout: 3) { root.isFloatingToolsTransitioning } != nil)
+        root.selected = otherSection
+        root.updateFloatingTools()
+        #expect(root.hasAnyFloatingToolsTransition)
+        #expect(!root.isFloatingToolsTransitioning)
+        assertVisible(root.floatingTools)
+        #expect(button(identifiedBy: "fst.test.floating-tools.filter", in: root.floatingTools) != nil)
+        try #require(await FrameTicker.wait(timeout: 3) { !root.hasAnyFloatingToolsTransition } != nil)
+        assertVisible(root.floatingTools)
+    }
+
+    @Test("Top reserve preserves the scroll position for a page without a window")
+    func topReserveAdjustsUnattachedScroller() {
+        guard #available(iOS 26.0, *) else { return }
+        let host = HostedFloatingToolsShell.make(layout: .standardPhone)
+        defer { host.close() }
+        let root = host.root
+        root.tabsHidden = false
+        let page = HostedFloatingToolsPage()
+        let scroll = UIScrollView(frame: CGRect(x: 0, y: 0, width: 300, height: 600))
+        page.view.addSubview(scroll)
+        page.setContentScrollView(scroll, for: .top)
+        page.revealGate.revealIfReady(true, animated: false)
+        let section: FestivalSection = root.selected == .settings ? .songs : .settings
+        let stack = UKSectionStack(section: section, root: page, host: root)
+        root.stacks[section] = stack
+        defer { root.stacks.removeValue(forKey: section) }
+        root.selected = section
+        #expect(page.view.window == nil)
+        let before = scroll.contentOffset.y
+        root.updateFloatingTools()
+        let reserve = page.additionalSafeAreaInsets.top
+        #expect(reserve > 0)
+        #expect(abs(scroll.contentOffset.y - (before - reserve)) <= 0.5)
+    }
+
+    @Test("Split trailing-pane animated pop clears departing tools immediately at willShow")
+    func trailingSplitPaneAnimatedPopClearsToolsImmediately() async throws {
+        let host = HostedFloatingToolsShell.make(
+            visibleStack: true,
+            section: .rivals,
+            layout: Self.unfoldedLandscape,
+            size: CGSize(width: 951, height: 669)
+        )
+        defer { host.close() }
+        let root = host.root
+        let rootDetailRoute = AppRoute.rivalDetail(rivalId: "r0", name: "Root Rival", scope: nil)
+        let detailRoute = AppRoute.rivalDetail(rivalId: "r1", name: "Rival", scope: nil)
+        let trailingRoot = HostedFloatingToolsPage()
+        trailingRoot.showsTools = false
+        trailingRoot.ukRoute = rootDetailRoute
+        trailingRoot.revealGate.revealIfReady(true, animated: false)
+        let detailPage = HostedFloatingToolsPage()
+        detailPage.ukRoute = detailRoute
+        detailPage.revealGate.revealIfReady(true, animated: false)
+        host.stack.leading.setViewControllers([host.page, trailingRoot], animated: false)
+        host.stack.reshape(path: [rootDetailRoute], animated: false)
+        host.window.layoutIfNeeded()
+        #expect(!root.isFloatingToolsTransitioning)
+        let trailing = try #require(host.stack.trailing)
+        trailing.pushViewController(detailPage, animated: false)
+        host.window.layoutIfNeeded()
+        try #require(trailing.viewControllers == [trailingRoot, detailPage])
+        try #require(await FrameTicker.wait(timeout: 5) { trailing.transitionCoordinator == nil } != nil)
+        root.updateFloatingTools()
+        #expect(button(identifiedBy: "fst.test.floating-tools.filter", in: root.floatingTools) != nil)
+        #expect(trailing.additionalSafeAreaInsets.bottom > 0)
+
+        let popped = trailing.popViewController(animated: true)
+        try #require(popped === detailPage)
+        try #require(trailing.transitionCoordinator != nil)
+        try #require(await FrameTicker.wait(timeout: 3) { root.isFloatingToolsTransitioning } != nil)
+        #expect(root.floatingTools.isHidden)
+        #expect(button(identifiedBy: "fst.test.floating-tools.filter", in: root.floatingTools) == nil)
+        #expect(root.floatingTools.accessibilityElementsHidden)
+        #expect(!root.floatingTools.isUserInteractionEnabled)
+        #expect(trailing.additionalSafeAreaInsets.bottom == 0)
+
+        try #require(await FrameTicker.wait(timeout: 3) { !root.isFloatingToolsTransitioning } != nil)
+        #expect(root.floatingTools.isHidden)
+        #expect(trailing.topViewController === trailingRoot)
+        #expect(trailing.additionalSafeAreaInsets.bottom == 0)
+    }
+
+    @Test("Split leading-pane animated pop locks detail tools until didShow reshapes the split")
+    func leadingSplitPanePopKeepsDetailToolsLockedUntilDidShowReshape() async throws {
+        let host = HostedFloatingToolsShell.make(
+            visibleStack: true,
+            section: .rivals,
+            layout: Self.unfoldedLandscape,
+            size: CGSize(width: 951, height: 669)
+        )
+        defer { host.close() }
+        let root = host.root
+        host.page.tool.accessibilityIdentifier = "fst.test.floating-tools.hub"
+        host.page.tool.accessibilityLabel = "Hub Tools"
+        host.page.revealGate.revealIfReady(true, animated: false)
+        let leadRoute = AppRoute.allRivals(scope: .song(instruments: ["guitar"]))
+        let detailRoute = AppRoute.rivalDetail(rivalId: "r1", name: "Rival", scope: nil)
+        let leadPage = HostedFloatingToolsPage()
+        leadPage.showsTools = false
+        leadPage.ukRoute = leadRoute
+        leadPage.revealGate.revealIfReady(true, animated: false)
+        let detailPage = HostedFloatingToolsPage()
+        detailPage.tool.accessibilityIdentifier = "fst.test.floating-tools.detail"
+        detailPage.tool.accessibilityLabel = "Detail Tools"
+        detailPage.ukRoute = detailRoute
+        detailPage.revealGate.revealIfReady(true, animated: false)
+        host.stack.leading.setViewControllers([host.page, leadPage, detailPage], animated: false)
+        host.stack.reshape(path: [leadRoute, detailRoute], animated: false)
+        host.window.layoutIfNeeded()
+        #expect(!root.isFloatingToolsTransitioning)
+        try #require(host.stack.leading.viewControllers == [host.page, leadPage])
+        let trailing = try #require(host.stack.trailing)
+        try #require(trailing.viewControllers == [detailPage])
+        try #require(await FrameTicker.wait(timeout: 5) { host.stack.leading.transitionCoordinator == nil } != nil)
+        root.updateFloatingTools()
+        #expect(button(identifiedBy: "fst.test.floating-tools.detail", in: root.floatingTools) != nil)
+
+        let popped = host.stack.leading.popViewController(animated: true)
+        try #require(popped === leadPage)
+        try #require(host.stack.leading.transitionCoordinator != nil)
+        try #require(await FrameTicker.wait(timeout: 3) { root.isFloatingToolsTransitioning } != nil)
+        // Detail remains mounted in the trailing pane until didShow reshapes the split,
+        // so its tools stay in place but locked non-interactive and hidden from VoiceOver.
+        #expect(button(identifiedBy: "fst.test.floating-tools.detail", in: root.floatingTools) != nil)
+        #expect(button(identifiedBy: "fst.test.floating-tools.hub", in: root.floatingTools) == nil)
+        #expect(!root.floatingTools.isUserInteractionEnabled)
+        #expect(root.floatingTools.accessibilityElementsHidden)
+
+        try #require(await FrameTicker.wait(timeout: 3) {
+            !root.isFloatingToolsTransitioning && host.stack.trailing == nil
+        } != nil)
+        assertVisible(root.floatingTools)
+        #expect(button(identifiedBy: "fst.test.floating-tools.hub", in: root.floatingTools) != nil)
+        #expect(button(identifiedBy: "fst.test.floating-tools.detail", in: root.floatingTools) == nil)
     }
 
     @Test("A modal sheet keeps hosted floating tools visible and refreshes them in place")
