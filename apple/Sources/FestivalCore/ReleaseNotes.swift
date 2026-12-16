@@ -23,34 +23,29 @@ public enum ReleaseNotes {
     }()
 
     #if !os(macOS)
-    /// iPhone, iPad and iPhone Duo notes for the release after 2612.09.01.
+    /// iPhone, iPad and iPhone Duo notes for the release after 2612.14.01.
     static let mobile: [ChangelogSection] = [
         ChangelogSection(title: "Songs", items: [
-            "Filter and Sort controls stay in place while Songs loads instead of shifting as results arrive.",
+            "Songs now displays total and filtered song counts in the header with animated updates while filtering or refreshing.",
+            "Fixed the Songs filter row and Search bar staying oversized on iPhone Duo after unfolding or rotating to landscape.",
         ]),
-        ChangelogSection(title: "Statistics", items: [
-            "Percentile badges on Statistics no longer break \"Top 10%\" onto two lines.",
+        ChangelogSection(title: "Song Details", items: [
+            "Removed the empty top gap on iPhone Duo song pages while the song header is at rest.",
         ]),
-        ChangelogSection(title: "Settings", items: [
-            "Removed the redundant Quick Links button from Settings.",
-        ]),
-        ChangelogSection(title: "First Run", items: [
-            "Rebuilt the First Run guides to fit iPhone, iPad and iPhone Duo poses, with swipe navigation that follows your finger.",
-            "Guides hide Back on the first page and Forward on the last.",
-            "Added interactive native demos across Songs, Song Info, Statistics, Suggestions, Compete, Leaderboards, Rivals, Item Shop and Score History.",
-            "First Run guides keep titles, charts, score examples and navigation demos readable at the largest accessibility text sizes.",
+        ChangelogSection(title: "Rivals", items: [
+            "All Rivals now groups rivals into sticky Ahead and Behind sections with Quick Links and capitalized chips.",
+            "Rivals song cards now give your and your rival's rank chips equal single-line widths, sitting side by side when space allows and stacking cleanly otherwise.",
         ]),
         ChangelogSection(title: "Navigation", items: [
-            "Page tools such as Sort, Filter, Quick Links and View now share a unified action row at the top on iPhone and compact iPad, and at the bottom on regular iPad and iPhone Duo.",
-            "Action row buttons adapt between icon-and-label pills and compact circles as available space changes, with smooth scroll-edge fades.",
-            "Page controls appear in sync with loaded content and stay visible behind sheets and the menu.",
-        ]),
-        ChangelogSection(title: "Performance", items: [
-            "What's New scrolls smoothly at 120 Hz with lower memory use.",
+            "Leaderboards and Rivals from the menu now open directly under Compete; songs from Suggestions or Compete open straight to Song Info with Back returning where you came from.",
+            "Rival Detail, Rivalry, All Rivals, Full Rankings and split-pane song leaderboards now show their icon, title and subtitle in the navigation bar instead of repeating the header.",
+            "On iPhone Duo in unfolded portrait, page tools and the Songs filter row sit beneath the navigation bar with Liquid Glass buttons and a full-width scroll-edge fade.",
+            "Page tools such as View Profile now clear immediately when navigating back instead of lingering.",
+            "Filter and Sort modal sub-pages now use a compact chevron-only Back button.",
         ]),
         ChangelogSection(title: "General", items: [
-            "Animated background artwork now resumes smoothly after you dismiss a sheet or guide.",
-            "The Item Shop toolbar button icon now fills its circular glass button cleanly.",
+            "iPad portrait and unfolded iPhone Duo portrait now match landscape with a consistent two-column layout.",
+            "Eliminated false \"Scores Updating\", \"Refreshing Scores\" and \"not signed\" banners across Songs, Song Paths, Bands and Rivals, with improved service resilience.",
         ]),
     ]
     #endif

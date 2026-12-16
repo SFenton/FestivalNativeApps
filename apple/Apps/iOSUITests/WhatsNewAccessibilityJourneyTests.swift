@@ -44,18 +44,16 @@ final class WhatsNewAccessibilityJourneyTests: XCTestCase {
     /// are left out so one note still fits the list region at AX5 on iPhone.
     private static let readingOrder: [Note] = [
         Note(text: "Songs", heading: true),
-        Note(text: "Filter and Sort controls stay in place while Songs loads instead of shifting as results arrive.", heading: false),
-        Note(text: "Settings", heading: true),
-        Note(text: "Removed the redundant Quick Links button from Settings.", heading: false),
-        Note(text: "First Run", heading: true),
-        Note(text: "Guides hide Back on the first page and Forward on the last.", heading: false),
+        Note(text: "Songs now displays total and filtered song counts in the header with animated updates while filtering or refreshing.", heading: false),
+        Note(text: "Song Details", heading: true),
+        Note(text: "Removed the empty top gap on iPhone Duo song pages while the song header is at rest.", heading: false),
+        Note(text: "Rivals", heading: true),
+        Note(text: "All Rivals now groups rivals into sticky Ahead and Behind sections with Quick Links and capitalized chips.", heading: false),
         Note(text: "Navigation", heading: true),
-        Note(text: "Page controls appear in sync with loaded content and stay visible behind sheets and the menu.", heading: false),
-        Note(text: "Performance", heading: true),
-        Note(text: "What's New scrolls smoothly at 120 Hz with lower memory use.", heading: false),
+        Note(text: "Page tools such as View Profile now clear immediately when navigating back instead of lingering.", heading: false),
+        Note(text: "Filter and Sort modal sub-pages now use a compact chevron-only Back button.", heading: false),
         Note(text: "General", heading: true),
-        Note(text: "Animated background artwork now resumes smoothly after you dismiss a sheet or guide.", heading: false),
-        Note(text: "The Item Shop toolbar button icon now fills its circular glass button cleanly.", heading: false),
+        Note(text: "iPad portrait and unfolded iPhone Duo portrait now match landscape with a consistent two-column layout.", heading: false),
     ]
 
     override func tearDown() {
