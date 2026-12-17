@@ -8,6 +8,32 @@ import UIKit
 @MainActor
 @Suite("UIKit scroll-indicator policy")
 struct UKScrollSurfacesTests {
+    @Test("License detail clears a sheet's rail without moving its vertical scroll edges")
+    func licenseDetailUsesHorizontalSafeArea() throws {
+        let entry = SoftwareLicense(
+            id: "rail-test", name: "Rail Test", versionOrRole: "1",
+            licenseType: "Test", licenseText: "License text", url: nil
+        )
+        let page = UKLicenseDetailViewController(entry: entry)
+        page.additionalSafeAreaInsets.right = 84
+        let sheet = UKSheetNavigationController(
+            root: page, title: "License", closeIdentifier: "fst.test.close"
+        )
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 466, height: 678))
+        window.rootViewController = sheet
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        window.layoutIfNeeded()
+        page.view.layoutIfNeeded()
+        let text = try #require(page.ukModalScrollView)
+        let frame = text.convert(text.bounds, to: page.view)
+        let safe = page.view.safeAreaLayoutGuide.layoutFrame
+        #expect(abs(frame.minX - safe.minX) <= 0.5)
+        #expect(abs(frame.maxX - safe.maxX) <= 0.5)
+        #expect(abs(frame.minY - page.view.bounds.minY) <= 0.5)
+        #expect(abs(frame.maxY - page.view.bounds.maxY) <= 0.5)
+    }
+
     @Test("Every app scroll base hides both indicators")
     func basesApplyPolicy() {
         let surfaces: [UIScrollView] = [

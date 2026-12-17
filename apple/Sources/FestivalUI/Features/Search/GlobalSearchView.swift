@@ -509,7 +509,8 @@ struct GlobalSearchResults: View {
 /// Insets and minimums shared by the SwiftUI and UIKit result lists.
 enum GlobalSearchResultLayout {
     static let cardVerticalInset: CGFloat = 2
-    static let cardHorizontalInset: CGFloat = 16
+    static let resultHorizontalInset: CGFloat = 16
+    static let cardHorizontalInset = resultHorizontalInset
     static let headingHorizontalInset: CGFloat = 20
     static let headingBottomInset: CGFloat = 6
     static let artworkSize: CGFloat = 44

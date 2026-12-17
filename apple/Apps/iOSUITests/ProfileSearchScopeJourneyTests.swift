@@ -212,7 +212,18 @@ final class ProfileSearchScopeJourneyTests: XCTestCase {
             XCTAssertEqual(band.label, "Fixture Player 1 + Fixture Player 2, 12 songs together")
             XCTAssertTrue(band.isEnabled && band.isHittable)
             XCTAssertGreaterThanOrEqual(band.frame.height, 44)
-            let x = leading ? viewport.minX + 12 : viewport.maxX - 12
+            let isDuo = (ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] ?? "").contains("Duo")
+            if !isDuo {
+                XCTAssertEqual(
+                    band.frame.minX, viewport.minX, accuracy: 1,
+                    "The leading row gutter is outside the button"
+                )
+                XCTAssertEqual(
+                    band.frame.maxX, viewport.maxX, accuracy: 1,
+                    "The trailing row gutter is outside the button"
+                )
+            }
+            let x = leading ? band.frame.minX + 8 : band.frame.maxX - 8
             let point = CGPoint(x: x, y: band.frame.midY)
             window.coordinate(withNormalizedOffset: .zero)
                 .withOffset(CGVector(dx: point.x - viewport.minX, dy: point.y - viewport.minY)).tap()
