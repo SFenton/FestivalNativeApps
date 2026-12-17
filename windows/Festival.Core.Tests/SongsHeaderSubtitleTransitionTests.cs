@@ -5,14 +5,66 @@ namespace Festival.Core.Tests;
 public sealed class SongsHeaderSubtitleTransitionTests
 {
     [Fact]
-    public void FirstLoad_RevealsDirectlyWithoutHeaderSpinner()
+    public void FirstLoad_AlreadyLoadedRevealsDirectlyWithoutHeaderSpinner()
     {
         var subject = new SongsHeaderSubtitleTransition(new FakeTimeProvider());
-        subject.Begin(SongsHeaderSubtitleTransition.Status.Filtering, null);
-        Assert.Equal(SongsHeaderSubtitleTransition.Phase.Hidden, subject.CurrentPhase);
         subject.RevealFirst("728 Songs");
         Assert.Equal(SongsHeaderSubtitleTransition.Phase.Subtitle, subject.CurrentPhase);
         Assert.Equal(TimeSpan.FromMilliseconds(400), subject.SubtitleFade);
+    }
+
+    [Fact]
+    public void Loading_IsLowestPriorityWithItsOwnCopy()
+    {
+        Assert.Equal(0, (int)SongsHeaderSubtitleTransition.Status.Loading);
+        Assert.True((int)SongsHeaderSubtitleTransition.Status.Loading < (int)SongsHeaderSubtitleTransition.Status.Filtering);
+        var subject = new SongsHeaderSubtitleTransition(new FakeTimeProvider());
+        subject.Begin(SongsHeaderSubtitleTransition.Status.Loading, null);
+        Assert.Equal("Loading Songs\u2026", subject.StatusText);
+    }
+
+    [Fact]
+    public void Begin_FromHiddenEntersSpinnerAndFinishesToSubtitle()
+    {
+        var time = new FakeTimeProvider();
+        var subject = new SongsHeaderSubtitleTransition(time);
+        var revision = subject.Begin(SongsHeaderSubtitleTransition.Status.Loading, null);
+        Assert.Equal(SongsHeaderSubtitleTransition.Phase.Spinner, subject.CurrentPhase);
+        Assert.Null(subject.DisplayedSubtitle);
+        Assert.True(subject.IsWorkPending);
+        subject.FinishWork("728 Songs", revision);
+        Assert.Equal(SongsHeaderSubtitleTransition.Phase.Spinner, subject.CurrentPhase);
+        time.Advance(SongsHeaderSubtitleTransition.MinimumSpinner);
+        subject.Advance();
+        Assert.Equal(SongsHeaderSubtitleTransition.Phase.SpinnerOut, subject.CurrentPhase);
+        time.Advance(SongsHeaderSubtitleTransition.StandaloneSpinnerOut);
+        subject.Advance();
+        Assert.Equal(SongsHeaderSubtitleTransition.Phase.Subtitle, subject.CurrentPhase);
+        Assert.Equal("728 Songs", subject.DisplayedSubtitle);
+    }
+
+    [Fact]
+    public void Loading_UpgradesToUpdatingAndNilSettlesHiddenThenRetrySpins()
+    {
+        var time = new FakeTimeProvider();
+        var subject = new SongsHeaderSubtitleTransition(time);
+        subject.Begin(SongsHeaderSubtitleTransition.Status.Loading, null);
+        subject.Begin(SongsHeaderSubtitleTransition.Status.Updating, null, spinnerOutDuration: SongsHeaderSubtitleTransition.PublicationSpinnerOut);
+        Assert.Equal(SongsHeaderSubtitleTransition.Status.Updating, subject.CurrentStatus);
+        subject.Begin(SongsHeaderSubtitleTransition.Status.Loading, null);
+        Assert.Equal(SongsHeaderSubtitleTransition.Status.Updating, subject.CurrentStatus);
+        time.Advance(SongsHeaderSubtitleTransition.MinimumSpinner);
+        subject.FinishWork(null);
+        Assert.Equal(SongsHeaderSubtitleTransition.Phase.SpinnerOut, subject.CurrentPhase);
+        time.Advance(SongsHeaderSubtitleTransition.PublicationSpinnerOut);
+        subject.Advance();
+        Assert.Equal(SongsHeaderSubtitleTransition.Phase.Hidden, subject.CurrentPhase);
+        Assert.Null(subject.CurrentStatus);
+
+        subject.Begin(SongsHeaderSubtitleTransition.Status.Loading, null);
+        Assert.Equal(SongsHeaderSubtitleTransition.Phase.Spinner, subject.CurrentPhase);
+        subject.Hide();
+        Assert.Equal(SongsHeaderSubtitleTransition.Phase.SpinnerOut, subject.CurrentPhase);
     }
 
     [Fact]

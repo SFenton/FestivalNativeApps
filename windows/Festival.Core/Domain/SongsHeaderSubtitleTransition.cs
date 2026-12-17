@@ -22,6 +22,8 @@ public sealed class SongsHeaderSubtitleTransition(TimeProvider? timeProvider = n
     /// <summary>Header work status, ordered by priority.</summary>
     public enum Status
     {
+        /// <summary>The catalogue is loading for the first time or retrying after a failure.</summary>
+        Loading = 0,
         /// <summary>Search, filter, or filter reset is recomputing rows.</summary>
         Filtering = 1,
         /// <summary>A publication, setting, profile, or Shop update is recomputing rows.</summary>
@@ -72,6 +74,7 @@ public sealed class SongsHeaderSubtitleTransition(TimeProvider? timeProvider = n
     /// <summary>Visible status copy.</summary>
     public string? StatusText => CurrentStatus switch
     {
+        Status.Loading => "Loading Songs…",
         Status.Filtering => "Filtering Songs…",
         Status.Updating => "Updating Songs…",
         Status.Refreshing => "Refreshing Songs…",
@@ -108,6 +111,14 @@ public sealed class SongsHeaderSubtitleTransition(TimeProvider? timeProvider = n
         revealReady = false;
         switch (CurrentPhase)
         {
+            case Phase.Hidden:
+                // Nothing is drawn yet: show the spinner immediately so work that starts while
+                // hidden (initial load, retry, publication rollover) cannot lock the header out.
+                CurrentPhase = Phase.Spinner;
+                DisplayedSubtitle = null;
+                spinnerStartedAt = now;
+                phaseStartedAt = now;
+                break;
             case Phase.Subtitle:
                 CurrentPhase = Phase.SubtitleOut;
                 SubtitleFade = SubtitleOut;

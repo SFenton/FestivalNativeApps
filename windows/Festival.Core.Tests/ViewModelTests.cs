@@ -294,12 +294,76 @@ public class SongsViewModelTests
         Assert.False(vm.IsSortChanged);
     }
 
+    /// <summary>Releases the header spinner's minimum hold and fade-out on a fake clock.</summary>
+    /// <param name="time">Session clock.</param>
+    /// <param name="vm">Songs view model.</param>
+    private static void SettleHeader(FakeTimeProvider time, SongsViewModel vm)
+    {
+        time.Advance(SongsHeaderSubtitleTransition.MinimumSpinner);
+        vm.AdvanceHeaderSubtitle();
+        time.Advance(SongsHeaderSubtitleTransition.PublicationSpinnerOut);
+        vm.AdvanceHeaderSubtitle();
+    }
+
+    [Fact]
+    public async Task Load_ShowsLoadingSongsSpinnerThenSettlesToCount()
+    {
+        var time = new FakeTimeProvider();
+        var vm = new SongsViewModel(new FakeService().Session(time));
+        var seen = new List<(SongsHeaderSubtitleTransition.Phase Phase, string? Status)>();
+        vm.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(SongsViewModel.HeaderSubtitlePhase)) seen.Add((vm.HeaderSubtitlePhase, vm.HeaderStatusText));
+        };
+        var load = vm.LoadAsync();
+        Assert.Contains((SongsHeaderSubtitleTransition.Phase.Spinner, "Loading Songs…"), seen);
+        await load;
+        Assert.Equal(LoadState.Loaded, vm.State);
+        Assert.Equal(SongsHeaderSubtitleTransition.Phase.Spinner, vm.HeaderSubtitlePhase);
+        SettleHeader(time, vm);
+        Assert.Equal(SongsHeaderSubtitleTransition.Phase.Subtitle, vm.HeaderSubtitlePhase);
+        Assert.Equal("3 Songs", vm.HeaderDisplayedSubtitle);
+        Assert.Null(vm.HeaderStatusText);
+    }
+
+    [Fact]
+    public async Task Load_FailureSettlesHiddenAndRetrySpinsAgain()
+    {
+        var time = new FakeTimeProvider();
+        var service = new FakeService();
+        var fail = true;
+        service.Override = r => r.RequestUri!.AbsolutePath == "/api/songs" && fail
+            ? Wire.Response(HttpStatusCode.InternalServerError, "{}") : null;
+        var vm = new SongsViewModel(service.Session(time));
+        await vm.LoadAsync();
+        Assert.Equal(LoadState.Failed, vm.State);
+        Assert.NotEqual(SongsHeaderSubtitleTransition.Phase.Subtitle, vm.HeaderSubtitlePhase);
+        SettleHeader(time, vm);
+        Assert.Equal(SongsHeaderSubtitleTransition.Phase.Hidden, vm.HeaderSubtitlePhase);
+        Assert.Null(vm.HeaderDisplayedSubtitle);
+
+        fail = false;
+        var seen = new List<string?>();
+        vm.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(SongsViewModel.HeaderSubtitlePhase) && vm.HeaderSubtitlePhase == SongsHeaderSubtitleTransition.Phase.Spinner)
+                seen.Add(vm.HeaderStatusText);
+        };
+        await vm.Status.RetryCommand.ExecuteAsync(null);
+        Assert.Contains("Loading Songs…", seen);
+        SettleHeader(time, vm);
+        Assert.Equal(SongsHeaderSubtitleTransition.Phase.Subtitle, vm.HeaderSubtitlePhase);
+        Assert.Equal("3 Songs", vm.HeaderDisplayedSubtitle);
+    }
+
     [Fact]
     public async Task FilterDraft_AppliesLiveResetsAndClears()
     {
-        var session = new FakeService().Session();
+        var time = new FakeTimeProvider();
+        var session = new FakeService().Session(time);
         var vm = new SongsViewModel(session);
         await vm.AppearCommand.ExecuteAsync(null);
+        SettleHeader(time, vm);
         vm.FilterDraft.Begin();
         Assert.Equal(9, vm.FilterDraft.Instruments.Count);
         Assert.False(vm.FilterDraft.CanApply);

@@ -7,6 +7,7 @@ class SongsHeaderSubtitleTransition {
     enum class Phase { Hidden, Subtitle, SubtitleOut, Spinner, SpinnerOut }
 
     enum class Status(val text: String, val priority: Int) {
+        Loading("Loading Songs…", 0),
         Filtering("Filtering Songs…", 1),
         Updating("Updating Songs…", 2),
         Refreshing("Refreshing Songs…", 3),
@@ -69,7 +70,14 @@ class SongsHeaderSubtitleTransition {
         hidesAtEnd = pendingSubtitle == null
         revealReady = false
         when (phase) {
-            Phase.Hidden -> Unit
+            // Nothing is drawn yet: show the spinner immediately so work that starts while
+            // hidden (initial load, retry, publication rollover) cannot lock the header out.
+            Phase.Hidden -> {
+                phase = Phase.Spinner
+                displayedSubtitle = null
+                phaseStartedAt = now
+                spinnerStartedAt = now
+            }
             Phase.Subtitle -> {
                 phase = Phase.SubtitleOut
                 phaseStartedAt = now

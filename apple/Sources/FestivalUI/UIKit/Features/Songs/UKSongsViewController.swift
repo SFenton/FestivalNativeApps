@@ -246,6 +246,7 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
         view.accessibilityIdentifier = "fst.songs.page"
         ukSetPageTitle("Songs", role: .root)
         headerSubtitleController.attach()
+        updateHeaderSubtitle()
         chromeGate.onChange = { [weak self] _ in
             guard let self, self.lastPlacement == .system,
                   self.context.shell?.pageToolsRowEdge != .top else { return }
@@ -300,6 +301,7 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
         isVisible = true
         observeVisibleList()
         _ = publicationMayHaveChanged()
+        updateHeaderSubtitle()
         UKRefreshCommands.shared.register(self) { [weak self] in
             await self?.reloadCatalogue(userInitiated: true)
         }
@@ -794,7 +796,12 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
         publicationRefresh: Bool = false, userInitiated: Bool = false
     ) async {
         if !publicationRefresh, !state.isLoading {
-            headerTransitionRevision = headerSubtitleController.begin(.refreshing)
+            // A retry after failure without user input reads as loading; a pull or a loaded
+            // catalogue's reload reads as refreshing.
+            let status: SongsHeaderSubtitleTransition.Status = userInitiated || state.isLoaded
+                ? .refreshing
+                : .loading
+            headerTransitionRevision = headerSubtitleController.begin(status)
             headerTransitionPending = true
         }
         let prior: CatalogPayload?

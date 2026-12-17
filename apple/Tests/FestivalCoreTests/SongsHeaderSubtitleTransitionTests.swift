@@ -4,15 +4,99 @@ import Testing
 
 @Suite("Songs header subtitle transition")
 struct SongsHeaderSubtitleTransitionTests {
-    @Test("Initial load reveals directly into the subtitle")
+    @Test("An already-loaded catalogue reveals directly into the subtitle")
     func firstLoad() {
         var transition = SongsHeaderSubtitleTransition()
-        transition.begin(.filtering, pendingSubtitle: nil, now: .milliseconds(10))
-        #expect(transition.phase == .hidden)
         transition.revealFirst("728 Songs", now: .milliseconds(20), cold: true)
         #expect(transition.phase == .subtitle)
         #expect(transition.displayedSubtitle == "728 Songs")
         #expect(transition.subtitleFadeMilliseconds == 400)
+    }
+
+    @Test("Loading status has the lowest priority and its own copy")
+    func loadingStatus() {
+        #expect(SongsHeaderSubtitleTransition.Status.loading.rawValue == 0)
+        #expect(SongsHeaderSubtitleTransition.Status.loading.text == "Loading Songs\u{2026}")
+        #expect(SongsHeaderSubtitleTransition.Status.loading.rawValue
+            < SongsHeaderSubtitleTransition.Status.filtering.rawValue)
+    }
+
+    @Test("Work beginning while hidden enters the spinner immediately")
+    func loadingFromHidden() {
+        var transition = SongsHeaderSubtitleTransition()
+        transition.begin(.loading, pendingSubtitle: nil, now: .milliseconds(10))
+        #expect(transition.phase == .spinner)
+        #expect(transition.status == .loading)
+        #expect(transition.status?.text == "Loading Songs…")
+        #expect(transition.displayedSubtitle == nil)
+        #expect(transition.isWorkPending)
+        #expect(transition.nextDelayMilliseconds(now: .milliseconds(10)) == nil)
+    }
+
+    @Test("Loading finishes into the first count after the minimum hold")
+    func loadingFinishesToSubtitle() {
+        var transition = SongsHeaderSubtitleTransition()
+        let revision = transition.begin(.loading, pendingSubtitle: nil, now: .milliseconds(0))
+        transition.finishWork("728 Songs", revision: revision, revealReady: true, now: .milliseconds(100))
+        #expect(transition.phase == .spinner)
+        transition.advance(now: .milliseconds(400))
+        #expect(transition.phase == .spinnerOut)
+        transition.advance(now: .milliseconds(600))
+        #expect(transition.phase == .subtitle)
+        #expect(transition.displayedSubtitle == "728 Songs")
+        #expect(transition.status == nil)
+    }
+
+    @Test("Loading that fails settles to hidden")
+    func loadingFailureHides() {
+        var transition = SongsHeaderSubtitleTransition()
+        transition.begin(.loading, pendingSubtitle: nil, now: .milliseconds(0))
+        transition.finishWork(nil, revealReady: true, now: .milliseconds(400))
+        #expect(transition.phase == .spinnerOut)
+        transition.advance(now: .milliseconds(600))
+        #expect(transition.phase == .hidden)
+        #expect(transition.displayedSubtitle == nil)
+        #expect(transition.status == nil)
+    }
+
+    @Test("Publication work upgrades loading and does not lock out the count")
+    func loadingUpgradesToUpdating() {
+        var transition = SongsHeaderSubtitleTransition()
+        transition.begin(.loading, pendingSubtitle: nil, now: .milliseconds(0))
+        let revision = transition.begin(
+            .updating, pendingSubtitle: nil, now: .milliseconds(50),
+            spinnerOutMilliseconds: SongsHeaderSubtitleTransition.publicationSpinnerOutMilliseconds
+        )
+        #expect(transition.phase == .spinner)
+        #expect(transition.status == .updating)
+        transition.begin(.loading, pendingSubtitle: nil, now: .milliseconds(60))
+        #expect(transition.status == .updating)
+        transition.finishWork("3 Songs", revision: revision + 1, revealReady: true, now: .milliseconds(500))
+        transition.advance(now: .milliseconds(1000))
+        #expect(transition.phase == .subtitle)
+        #expect(transition.displayedSubtitle == "3 Songs")
+    }
+
+    @Test("Hide from the loading spinner fades it out to hidden")
+    func hideFromLoading() {
+        var transition = SongsHeaderSubtitleTransition()
+        transition.begin(.loading, pendingSubtitle: nil, now: .milliseconds(0))
+        transition.hide(now: .milliseconds(10))
+        #expect(transition.phase == .spinnerOut)
+        transition.advance(now: .milliseconds(210))
+        #expect(transition.phase == .hidden)
+    }
+
+    @Test("Retry after a failure re-enters the loading spinner")
+    func retryAfterFailure() {
+        var transition = SongsHeaderSubtitleTransition()
+        transition.begin(.loading, pendingSubtitle: nil, now: .milliseconds(0))
+        transition.finishWork(nil, now: .milliseconds(400))
+        transition.advance(now: .milliseconds(600))
+        #expect(transition.phase == .hidden)
+        transition.begin(.loading, pendingSubtitle: nil, now: .milliseconds(700))
+        #expect(transition.phase == .spinner)
+        #expect(transition.status == .loading)
     }
 
     @Test("Subtitle remains frozen through its fade")

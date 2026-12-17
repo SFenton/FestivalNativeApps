@@ -23,54 +23,187 @@ struct UKSongsHeaderSubtitleTests {
         return CatalogPayload(catalog: response, publicationId: 7, observedPublicationId: 7, isStale: false)
     }
 
-    @Test("Header subtitle reflects loading, unfiltered, filtered, empty and error states")
-    func subtitleTracksCatalogueAndFilters() throws {
+    /// Creates a visible Songs controller whose session never reaches the network.
+    private static func makeVisibleSongs() -> (UKSongsViewController, UINavigationController) {
         let session = FestivalSession(factory: { throw FestivalAPIError.invalidResource })
         let songs = UKSongsViewController(context: UKContext(session: session))
         let nav = UINavigationController(rootViewController: songs)
         songs.loadViewIfNeeded()
         songs.isVisible = true
         songs.recompute()
+        return (songs, nav)
+    }
 
+    /// Polls the main actor until `condition` holds or `timeout` elapses.
+    private static func waitUntil(
+        timeout: Duration = .seconds(3),
+        _ condition: @MainActor () -> Bool
+    ) async -> Bool {
+        let deadline = ContinuousClock.now + timeout
+        while ContinuousClock.now < deadline {
+            if condition() { return true }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        return condition()
+    }
+
+    /// Asserts both iOS 26 navigation subtitle slots are detached (zero reserved height).
+    private static func expectSlotsDetached(_ songs: UKSongsViewController) {
+        if #available(iOS 26.0, *) {
+            #expect(songs.navigationItem.subtitleView == nil)
+            #expect(songs.navigationItem.largeSubtitleView == nil)
+        }
+    }
+
+    @Test("Initial catalogue load shows a measurable Loading Songs… spinner")
+    func initialLoadingShowsSpinner() async throws {
+        let (songs, nav) = Self.makeVisibleSongs()
         #expect(songs.headerSubtitle == nil)
-        #expect(songs.headerSubtitleController.isHidden)
+        #expect(songs.headerSubtitleController.phase == .spinner)
+        #expect(songs.headerSubtitleController.accessibilityLabel == "Loading Songs…")
+        if #available(iOS 26.0, *) {
+            let regular = try #require(songs.navigationItem.subtitleView)
+            let large = try #require(songs.navigationItem.largeSubtitleView)
+            #expect(regular.intrinsicContentSize.width > 0)
+            #expect(regular.intrinsicContentSize.height > 0)
+            #expect(large.intrinsicContentSize.width > 0)
+            #expect(regular.sizeThatFits(.zero).width > 0)
+            #expect(regular.accessibilityLabel == "Loading Songs…")
+            #expect(regular.accessibilityIdentifier == "fst.songs.header-subtitle")
+            #expect(regular.accessibilityTraits.contains(.updatesFrequently))
+        }
 
         songs.state = .loaded(try Self.makePayload())
         songs.recompute()
-        #expect(songs.headerSubtitle == "3 Songs")
-        #expect(songs.headerSubtitleController.phase == .subtitle)
+        #expect(await Self.waitUntil { songs.headerSubtitleController.phase == .subtitle })
         #expect(songs.headerSubtitleController.accessibilityLabel == "3 Songs")
-        if #available(iOS 26.0, *),
-           let subtitleView = songs.navigationItem.subtitleView {
-            #expect(subtitleView.isAccessibilityElement)
-            #expect(subtitleView.accessibilityIdentifier == "fst.songs.header-subtitle")
-            #expect(subtitleView.accessibilityLabel == "3 Songs")
+        if #available(iOS 26.0, *), let regular = songs.navigationItem.subtitleView {
+            #expect(regular.accessibilityLabel == "3 Songs")
+            #expect(regular.intrinsicContentSize.width > 0)
+            #expect(!regular.accessibilityTraits.contains(.updatesFrequently))
         }
+        _ = nav
+    }
+
+    @Test("Header subtitle reflects unfiltered, filtered and empty states")
+    func subtitleTracksCatalogueAndFilters() async throws {
+        let (songs, nav) = Self.makeVisibleSongs()
+        songs.state = .loaded(try Self.makePayload())
+        songs.recompute()
+        #expect(songs.headerSubtitle == "3 Songs")
+        #expect(await Self.waitUntil { songs.headerSubtitleController.phase == .subtitle })
+        #expect(songs.headerSubtitleController.accessibilityLabel == "3 Songs")
 
         songs.settledSearch = "Alpha"
         songs.recompute()
         #expect(songs.headerSubtitle == "1 Filtered Song · 3 Total Songs")
-        #expect(["1 Filtered Song · 3 Total Songs", "3 Songs", "Updating Songs…"]
+        #expect(["1 Filtered Song · 3 Total Songs", "3 Songs", "Updating Songs…", "Filtering Songs…"]
             .contains(songs.headerSubtitleController.accessibilityLabel ?? ""))
 
         songs.settledSearch = "NoSuchSong"
         songs.recompute()
         #expect(songs.headerSubtitle == "0 Filtered Songs · 3 Total Songs")
-        #expect(["0 Filtered Songs · 3 Total Songs", "3 Songs", "Updating Songs…"]
-            .contains(songs.headerSubtitleController.accessibilityLabel ?? ""))
 
         // Clearing search returns to the total-songs form.
         songs.settledSearch = ""
         songs.recompute()
         #expect(songs.headerSubtitle == "3 Songs")
+        _ = nav
+    }
 
-        // A failed catalogue clears the subtitle without flashing a spinner.
+    @Test("Publication rollover during the first load cannot lock the subtitle out")
+    func publicationRolloverWhileLoadingSettles() async throws {
+        let (songs, nav) = Self.makeVisibleSongs()
+        #expect(songs.headerSubtitleController.phase == .spinner)
+
+        // deferOrRefreshPublication's header half while a cached snapshot is still loading.
+        songs.refreshing = true
+        songs.headerTransitionRevision = songs.headerSubtitleController.begin(.updating, publication: true)
+        songs.headerTransitionPending = true
+        songs.recompute()
+        #expect(songs.headerSubtitleController.phase == .spinner)
+        #expect(songs.headerSubtitleController.accessibilityLabel == "Updating Songs…")
+
+        songs.state = .loaded(try Self.makePayload())
+        songs.recompute()
+        #expect(songs.headerSubtitleController.phase == .spinner)
+        songs.refreshing = false
+        songs.recompute()
+        #expect(await Self.waitUntil { songs.headerSubtitleController.phase == .subtitle })
+        #expect(songs.headerSubtitleController.accessibilityLabel == "3 Songs")
+        #expect(!songs.headerTransitionPending)
+        _ = nav
+    }
+
+    @Test("A catalogue that loads while hidden shows its count on appearance")
+    func loadWhileInvisibleThenAppear() async throws {
+        let session = FestivalSession(factory: { throw FestivalAPIError.invalidResource })
+        let songs = UKSongsViewController(context: UKContext(session: session))
+        let nav = UINavigationController(rootViewController: songs)
+        songs.loadViewIfNeeded()
+        #expect(!songs.isVisible)
+        songs.state = .loaded(try Self.makePayload())
+        songs.updateHeaderSubtitle()
+        #expect(songs.lastHeaderSubtitle == nil)
+        #expect(songs.headerSubtitleController.phase == .hidden)
+        Self.expectSlotsDetached(songs)
+
+        songs.viewWillAppear(false)
+        defer { songs.viewWillDisappear(false) }
+        #expect(await Self.waitUntil { songs.headerSubtitleController.phase == .subtitle })
+        #expect(songs.headerSubtitleController.accessibilityLabel == "3 Songs")
+        #expect(songs.lastHeaderSubtitle == "3 Songs")
+        _ = nav
+    }
+
+    @Test("A failed catalogue settles hidden and detaches both subtitle slots")
+    func failureCollapsesSlots() async throws {
+        let (songs, nav) = Self.makeVisibleSongs()
+        #expect(songs.headerSubtitleController.phase == .spinner)
         songs.state = .failed(.offline)
         songs.recompute()
         #expect(songs.headerSubtitle == nil)
-        #expect(songs.headerSubtitleController.isHidden ||
-                songs.headerSubtitleController.phase == .subtitleOut ||
-                songs.headerSubtitleController.phase == .spinnerOut)
+        #expect(await Self.waitUntil { songs.headerSubtitleController.phase == .hidden })
+        #expect(!songs.headerTransitionPending)
+        Self.expectSlotsDetached(songs)
+        _ = nav
+    }
+
+    @Test("An invalid saved filter fades the count out and detaches both subtitle slots")
+    func invalidSavedFilterCollapsesSlots() async throws {
+        let (songs, nav) = Self.makeVisibleSongs()
+        songs.state = .loaded(try Self.makePayload())
+        songs.recompute()
+        #expect(await Self.waitUntil { songs.headerSubtitleController.phase == .subtitle })
+
+        songs.settings.generalFilterData = Data("invalid".utf8)
+        songs.recompute()
+        #expect(songs.headerSubtitle == nil)
+        #expect(await Self.waitUntil { songs.headerSubtitleController.phase == .hidden })
+        Self.expectSlotsDetached(songs)
+        _ = nav
+    }
+
+    @Test("Retry after a failure re-enters the Loading Songs… spinner")
+    func retryAfterFailureShowsLoading() async throws {
+        let (songs, nav) = Self.makeVisibleSongs()
+        songs.state = .failed(.offline)
+        songs.recompute()
+        #expect(await Self.waitUntil { songs.headerSubtitleController.phase == .hidden })
+
+        songs.state = .loading
+        songs.recompute()
+        #expect(songs.headerSubtitleController.phase == .spinner)
+        #expect(songs.headerSubtitleController.accessibilityLabel == "Loading Songs…")
+        if #available(iOS 26.0, *) {
+            let regular = try #require(songs.navigationItem.subtitleView)
+            #expect(regular.intrinsicContentSize.width > 0)
+        }
+
+        songs.state = .loaded(try Self.makePayload())
+        songs.recompute()
+        #expect(await Self.waitUntil { songs.headerSubtitleController.phase == .subtitle })
+        #expect(songs.headerSubtitleController.accessibilityLabel == "3 Songs")
         _ = nav
     }
 
