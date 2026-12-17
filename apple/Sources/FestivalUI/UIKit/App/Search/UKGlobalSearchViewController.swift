@@ -80,6 +80,11 @@ final class UKGlobalSearchViewController:
     private var needsBottomFieldFocus = false
     private var resultColumns = 1
     private var lastResultHinge: CGRect?
+    private var lastRowGutters = NSDirectionalEdgeInsets(
+        top: 0, leading: GlobalSearchResultLayout.resultHorizontalInset,
+        bottom: 0, trailing: GlobalSearchResultLayout.resultHorizontalInset
+    )
+    private var lastResultsWidth: CGFloat = 0
     private let entranceScope = FestivalFadeInScope()
     private var entranceKey: [CardID]?
     private var entranceSlots: [EntranceID: Int] = [:]
@@ -150,16 +155,43 @@ final class UKGlobalSearchViewController:
         bottomField?.refreshPlacement()
         let width = max(0, statusRegion.layoutFrame.width - 48)
         if hint.preferredMaxLayoutWidth != width { hint.preferredMaxLayoutWidth = width }
+        let gutters = resolvedHorizontalGutters()
+        systemScopeConstraints[0].constant = gutters.leading
+        systemScopeConstraints[1].constant = -gutters.trailing
         let layout = layoutProvider()
         let columnCount = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
             ? 1
             : WideColumns.count(layout: layout, width: resultsHost.safeAreaLayoutGuide.layoutFrame.width)
         let hinge = columnCount > 1 ? layout.splitHinge : nil
-        if columnCount != resultColumns || hinge != lastResultHinge {
+        let resultsWidth = resultsHost.bounds.width
+        let guttersChanged = gutters != lastRowGutters
+        let columnsChanged = columnCount != resultColumns || hinge != lastResultHinge
+        lastRowGutters = gutters
+        if columnsChanged || guttersChanged {
             resultColumns = columnCount
             lastResultHinge = hinge
+            lastResultsWidth = resultsWidth
             render(reflowing: true)
+        } else if lastResultsWidth == 0 {
+            lastResultsWidth = resultsWidth
+        } else if resultsWidth > 0, abs(resultsWidth - lastResultsWidth) > 0.5 {
+            lastResultsWidth = resultsWidth
+            collection.collectionViewLayout.invalidateLayout()
         }
+    }
+
+    override func viewSafeAreaInsetsDidChange() {
+        super.viewSafeAreaInsetsDidChange()
+        view.setNeedsLayout()
+    }
+
+    /// Resolves result, scope and status gutters for the search's presentation surface.
+    private func resolvedHorizontalGutters() -> NSDirectionalEdgeInsets {
+        if navigationController is UKSheetNavigationController {
+            return UKFormContentLayout.gutters(in: view, layout: layoutProvider())
+        }
+        let inset = GlobalSearchResultLayout.resultHorizontalInset
+        return NSDirectionalEdgeInsets(top: 0, leading: inset, bottom: 0, trailing: inset)
     }
 
     private var usesBottomField: Bool {
@@ -287,9 +319,14 @@ final class UKGlobalSearchViewController:
         }, for: .valueChanged)
         scopeControl.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(scopeControl)
+        let gutters = resolvedHorizontalGutters()
         systemScopeConstraints = [
-            scopeControl.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 16),
-            scopeControl.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -16),
+            scopeControl.leadingAnchor.constraint(
+                equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: gutters.leading
+            ),
+            scopeControl.trailingAnchor.constraint(
+                equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -gutters.trailing
+            ),
         ]
         NSLayoutConstraint.activate(systemScopeConstraints + [
             // Use the surrounding gaps for the larger target without moving the results.
@@ -318,8 +355,8 @@ final class UKGlobalSearchViewController:
         ukRegisterScrollReflow(collection, source: self)
         NSLayoutConstraint.activate([
             resultsHost.topAnchor.constraint(equalTo: scopeControl.bottomAnchor, constant: 4),
-            resultsHost.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            resultsHost.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            resultsHost.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
+            resultsHost.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
             resultsBottomConstraint,
         ])
         let contentCell = UICollectionView.CellRegistration<UKSearchContentCell, Item> { [weak self] cell, _, item in
@@ -327,18 +364,24 @@ final class UKGlobalSearchViewController:
             switch item {
             case let .title(scope, first):
                 let heading = UKSectionHeaderView(scope.title, identifier: ids("section.\(scope.rawValue)"))
-                let horizontal = GlobalSearchResultLayout.headingHorizontalInset
+                let headingExtra = GlobalSearchResultLayout.headingHorizontalInset
+                    - GlobalSearchResultLayout.resultHorizontalInset
+                let gutters = resolvedHorizontalGutters()
                 cell.show(heading, insets: UIEdgeInsets(
                     top: GlobalSearchResultLayout.headingTopInset(first: first),
-                    left: horizontal, bottom: GlobalSearchResultLayout.headingBottomInset, right: horizontal
+                    left: gutters.leading + headingExtra,
+                    bottom: GlobalSearchResultLayout.headingBottomInset,
+                    right: gutters.trailing + headingExtra
                 ))
                 enter(heading, as: .title(scope), in: cell)
             case let .cards(ids):
-                let rowInsets = resultColumns > 1 ? UIEdgeInsets.zero : Self.resultInsets
+                let gutters = resolvedHorizontalGutters()
+                let resultInsets = Self.resultInsets(for: gutters)
+                let rowInsets = resultColumns > 1 ? UIEdgeInsets.zero : resultInsets
                 let cards = ids.compactMap { id in
                     makeCardInput(id, rowInsets: rowInsets).map { (id, $0) }
                 }
-                let contentInsets = resultColumns > 1 ? Self.resultInsets : .zero
+                let contentInsets = resultColumns > 1 ? resultInsets : .zero
                 let views = cell.showCards(
                     cards.map(\.1), columns: resultColumns, insets: contentInsets,
                     layout: self.layoutProvider
@@ -362,7 +405,7 @@ final class UKGlobalSearchViewController:
                     fallbackTitle: GlobalSearch.unavailableTitle(for: scope)
                 ) { [weak self] in self?.model.retry() }
                 status.accessibilityIdentifier = ids("\(scope.rawValue)-error")
-                cell.show(status, insets: Self.resultInsets)
+                cell.show(status, insets: Self.resultInsets(for: resolvedHorizontalGutters()))
                 enter(status, as: .failure(scope), in: cell)
             }
         }
@@ -411,10 +454,16 @@ final class UKGlobalSearchViewController:
         cell.enter(content, index: index, scope: entranceScope)
     }
 
-    private static let resultInsets = UIEdgeInsets(
-        top: GlobalSearchResultLayout.cardVerticalInset, left: GlobalSearchResultLayout.cardHorizontalInset,
-        bottom: GlobalSearchResultLayout.cardVerticalInset, right: GlobalSearchResultLayout.cardHorizontalInset
-    )
+    /// Converts logical gutters to the row components that map onto leading and trailing anchors.
+    ///
+    /// - Parameter gutters: The search's logical leading and trailing content insets.
+    /// - Returns: The vertical result spacing with those logical values in the row API.
+    private static func resultInsets(for gutters: NSDirectionalEdgeInsets) -> UIEdgeInsets {
+        UIEdgeInsets(
+            top: GlobalSearchResultLayout.cardVerticalInset, left: gutters.leading,
+            bottom: GlobalSearchResultLayout.cardVerticalInset, right: gutters.trailing
+        )
+    }
 
     /// - Parameters:
     ///   - id: The result to show.
@@ -582,8 +631,7 @@ final class UKGlobalSearchViewController:
         snapshot.appendItems(items, toSection: 0)
         if reflowing, let previous = dataSource?.snapshot() {
             snapshot.reconfigureItems(items.filter {
-                if case .cards = $0 { return previous.indexOfItem($0) != nil }
-                return false
+                previous.indexOfItem($0) != nil
             })
         }
         if !reflowing, let previous = dataSource?.snapshot(),
