@@ -1,0 +1,48 @@
+{
+  "result": {
+    "devices": [
+      {
+        "identifier": "COREDEVICE-DUO",
+        "hardwareProperties": {
+          "udid": "00008160-000E30D934C00036",
+          "marketingName": "iPhone"
+        },
+        "connectionProperties": {
+          "pairingState": "paired",
+          "tunnelState": "disconnected"
+        },
+        "deviceProperties": {
+          "developerModeStatus": "enabled"
+        }
+      },
+      {
+        "identifier": "COREDEVICE-PHONE",
+        "hardwareProperties": {
+          "udid": "00008160-00022D8230914036",
+          "marketingName": "iPhone 18 Pro"
+        },
+        "connectionProperties": {
+          "pairingState": "paired",
+          "tunnelState": "connected"
+        },
+        "deviceProperties": {
+          "developerModeStatus": "enabled"
+        }
+      },
+      {
+        "identifier": "SIMULATOR-ID",
+        "hardwareProperties": {
+          "udid": "BC8A530D-805F-45FD-9D32-71B838C7A05F",
+          "marketingName": "iPhone"
+        },
+        "connectionProperties": {
+          "pairingState": "paired",
+          "tunnelState": "available"
+        },
+        "deviceProperties": {
+          "developerModeStatus": null
+        }
+      }
+    ]
+  }
+}

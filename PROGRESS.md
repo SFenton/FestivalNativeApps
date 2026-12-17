@@ -11,7 +11,7 @@ _Last updated: 2026-09-27 · Orchestrator: Claude Opus 5.5 (Claude Code) · took
 | Before (Copilot) | Now |
 |---|---|
 | One agent, strictly sequential | **Orchestrator + parallel lanes**, each in its own git worktree |
-| Tandem research (Sol + Opus) for every page/control | Opus researches and decides; lanes implement. No tandem passes. |
+| Tandem research (Sol + Opus) for every page/control | **Tandem passes only on operator request (`tandem-delegation` skill, 2026-12-17).** |
 | Full device matrices + coverage gates on every slice | **Tests phased by maturity** (see §3). During feature build: unit tests + quick screenshots only. |
 | Offline/warm-cache disclosure UX | **Online-only for now.** Keep in-process caches for speed; no offline UX. |
 | Leaderboards "blocked" by Cloudflare 1010 | Re-probed 2026-09-27: `/api/rankings/*` returns **200** for native-style requests. Unblocked. |

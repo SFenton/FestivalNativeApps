@@ -19,6 +19,9 @@
 | CI, App Store Connect builds/submission, release credentials | [workflow/release-machine.md](workflow/release-machine.md) |
 | Edit these docs | [workflow/docs-conventions.md](workflow/docs-conventions.md); check with `python3 .agents/_tools/check_docs.py` |
 | Settle a bounded question fast (`fst-decide`, decision model) | [workflow/decision-models.md](workflow/decision-models.md) |
+| Run an operator-requested tandem pass | [skills/tandem-delegation/SKILL.md](skills/tandem-delegation/SKILL.md) |
+| Build/install/launch a local app target | [skills/deploy-app/SKILL.md](skills/deploy-app/SKILL.md) |
+| Validate, push or prepare pull requests | [skills/pr-code/SKILL.md](skills/pr-code/SKILL.md) |
 | Web source, snapshots, parity backlog | [workflow/source-of-truth.md](workflow/source-of-truth.md) |
 
 ## By platform

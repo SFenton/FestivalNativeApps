@@ -25,7 +25,17 @@ Keep the `UILaunchScreen` Info.plist key and named launch colour asset. `Festiva
 
 ## Physical iPhone (operator device)
 
-The project keeps `CODE_SIGNING_ALLOWED: NO` for simulator lanes; signing is supplied on the command line only for operator device installs (operator approved, 2026-09-28; team `3Q9X8JX23S`, device "iPhone 18 Pro" `00008160-00022D8230914036` registered in the portal):
+Use the policy wrapper for operator-approved physical installs:
+
+```bash
+python3 tools/deploy_app.py list --json
+python3 tools/deploy_app.py deploy duo-device --dry-run --json
+python3 tools/deploy_app.py deploy duo-device --json
+```
+
+For a locked phone, unlock it and rerun with `--no-build`. Allowed physical targets are "iPhone 18 Pro" (`00008160-00022D8230914036`) and "iPhone Duo" (`00008160-000E30D934C00036`); both are registered in the portal and operator-approved for local device installs. Team `3Q9X8JX23S` is used by the wrapper. The project keeps `CODE_SIGNING_ALLOWED: NO` for simulator lanes; signing is supplied only by the physical command.
+
+Manual commands remain a recovery fallback for the iPhone 18 Pro:
 
 ```bash
 cd apple && xcodegen generate -q && cd ..

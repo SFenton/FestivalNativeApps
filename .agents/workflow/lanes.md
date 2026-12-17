@@ -4,7 +4,7 @@
 
 ## Model
 
-- Opus 5.5 orchestrates and is the sole researcher. **No tandem research/review passes.** Lanes implement.
+- Opus 5.5 orchestrates unattended work and is the sole researcher by default. **Tandem research/review passes run only on explicit operator request** through [tandem-delegation](../skills/tandem-delegation/SKILL.md).
 - Each lane works in its own git worktree (`../FestivalNativeApps-lanes/<lane>`, branch `lane/<lane>`) and **edits only folders it owns**; it may read anything.
 - Shared seams (`AppRoute`, `AppRouteDestination`, `FestivalTabStack`, `Design/`, `Package.swift`, `project.yml`, `tools/**`) are orchestrator-owned: request changes in your final report.
 - `.agents/**` is owned by the Docs lane; other lanes may only **add** `pages/<id>/<platform>.md`, `controls/<id>/<platform>.md` or `design/apple/*.md`, then run `python3 .agents/_tools/check_docs.py --fix`.
@@ -18,6 +18,8 @@
 | Script taps/swipes/scrolls/sheets, then screenshot ([simulator-driver.md](simulator-driver.md)) | `python3 tools/ios_sim.py drive --tab settings --steps "tap:fst.shell.drawer.open; shot:/tmp/x.png"` |
 | Integrate to `master` (rebase, `swift build --build-tests`, iOS build, push, retry ×5) | `tools/lane_integrate.sh` (`--test` also runs `swift test`) |
 | Check docs structure | `python3 .agents/_tools/check_docs.py` |
+| Preview and install an approved local target | `python3 tools/deploy_app.py list --json` → `deploy <target> --dry-run --json` → `deploy <target> --json` |
+| Discover, validate and prepare pull requests | `python3 tools/pr_code.py discover --json` / `app\|service\|all --dry-run --json` |
 
 Debug launch extras: `FST_DEBUG_DRAWER`; `FST_DEBUG_SHEET=profile|songs-filter|songs-sort|suggestions-filter` (`songs-filter-sub:<id>` is reserved for R3); `FST_DEBUG_PROFILE`, `FST_DEBUG_ANONYMOUS`, `FST_DEBUG_KEEP_PROFILE_ROUTES=1` (profile-only tabs and routes stay without a player, so Statistics' momentary no-profile state can be held open). Deep links: `FST_DEBUG_TAB` / `FST_DEBUG_ROUTE` are parsed by `DebugLaunchRoute` in `apple/Sources/FestivalUI/App/FestivalRootView.swift` (routes: `player:<id>`, `playerBands:<id>`, `leaderboards`, `fullRankings`, `bandRankings:<type>`, `shop`, `rivals`, `statistics`, `suggestions`, `compete`, `bands`, `band:<id>`, `manual`, `licenses`).
 

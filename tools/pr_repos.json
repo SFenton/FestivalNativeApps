@@ -1,0 +1,94 @@
+{
+  "repos": [
+    {
+      "key": "app",
+      "slug": "SFenton/FestivalNativeApps",
+      "base": "master",
+      "policy": "pr",
+      "mergeMethod": "merge",
+      "worktreeRoots": [
+        "~/.t3/worktrees/FestivalNativeApps"
+      ],
+      "primaries": [
+        "~/repos/FestivalAppsRepos/FestivalNativeApps"
+      ],
+      "protected": [],
+      "autoMergeAuthor": "SFenton",
+      "preflight": [
+        {
+          "name": "release-notes",
+          "when": [
+            "apple/**",
+            "android/**",
+            "windows/**"
+          ],
+          "run": "release-notes"
+        },
+        {
+          "name": "check-docs",
+          "when": [
+            ".agents/**",
+            "contracts/**",
+            "AGENTS.md"
+          ],
+          "run": [
+            "python3",
+            ".agents/_tools/check_docs.py"
+          ]
+        },
+        {
+          "name": "pattern-guard",
+          "when": [
+            ".agents/**",
+            "contracts/**",
+            "apple/**",
+            "android/**",
+            "windows/**"
+          ],
+          "run": [
+            "python3",
+            "tools/pattern_guard.py"
+          ]
+        },
+        {
+          "name": "tools-tests",
+          "when": [
+            "tools/**"
+          ],
+          "run": [
+            "python3",
+            "-m",
+            "unittest",
+            "discover",
+            "-s",
+            "tools/tests"
+          ]
+        }
+      ]
+    },
+    {
+      "key": "service",
+      "slug": "SFenton/FortniteFestivalLeaderboardScraper",
+      "base": "master",
+      "policy": "pr",
+      "mergeMethod": "merge",
+      "worktreeRoots": [
+        "~/.t3/worktrees/FortniteFestivalLeaderboardScraper"
+      ],
+      "primaries": [],
+      "protected": [
+        "~/repos/FortniteFestivalLeaderboardScraper",
+        "~/fst-agents/repos/FortniteFestivalLeaderboardScraper"
+      ],
+      "autoMergeAuthor": "SFenton",
+      "preflight": []
+    },
+    {
+      "key": "apple-devtools",
+      "slug": "SFenton/apple-devtools",
+      "base": "master",
+      "policy": "delegate",
+      "hint": "~/repos/apple-devtools/tools/delegate.sh --from fna --title \"<what you need>\" --spec FILE"
+    }
+  ]
+}
