@@ -33,6 +33,9 @@ public sealed record LicenseManifest
     /// <summary>License bodies by ID.</summary>
     [JsonPropertyName("texts")] public Dictionary<string, string> Texts { get; init; } = [];
 
+    /// <summary>Whether this build includes any third-party packages.</summary>
+    [JsonIgnore] public bool HasThirdPartyLicenses => Packages.Count > 0;
+
     /// <summary>Parses and validates manifest bytes; anything malformed yields an empty manifest.</summary>
     /// <param name="bytes">File bytes, or <see langword="null"/> when missing.</param>
     /// <returns>Manifest whose packages all reference a known text.</returns>

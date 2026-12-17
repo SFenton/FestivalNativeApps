@@ -72,6 +72,19 @@ public class QuickLinksOrderMarkupTests
     }
 
     [Fact]
+    public void SettingsWithoutThirdPartyLicenses_OmitsLicensesQuickLink()
+    {
+        var vm = new SettingsViewModel(
+            new FestivalSession(new FakeService().Client(), new InMemorySettingsStore()),
+            "0.1.0",
+            false,
+            hasThirdPartyLicenses: false);
+        Assert.Equal(
+            Anchors("Pages/SettingsPage.xaml").Where(id => id != "licenses"),
+            vm.QuickLinks.Items.Select(i => i.Section.Id));
+    }
+
+    [Fact]
     public void BandDetail_DeclaredOrderMatchesMarkup() =>
         Assert.Equal(Anchors("Pages/BandsDetailPage.xaml"), BandDetailViewModel.QuickLinkSections.Select(s => s.Id));
 

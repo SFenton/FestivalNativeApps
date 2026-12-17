@@ -176,7 +176,12 @@ public sealed partial class SongsViewModel : ObservableObject
     /// <returns>Load task.</returns>
     public async Task LoadAsync(bool force = false)
     {
-        if (session.Catalog is null) State = LoadState.Loading;
+        if (session.Catalog is null)
+        {
+            // First load and retry after failure show "Loading Songs…" in the header from the start.
+            State = LoadState.Loading;
+            BeginHeaderWork(SongsHeaderSubtitleTransition.Status.Loading);
+        }
         try
         {
             await session.LoadCatalogAsync(force);
@@ -501,8 +506,23 @@ public sealed partial class SongsViewModel : ObservableObject
         if (target is null)
         {
             lastFilterFingerprint = fingerprint;
-            HeaderSubtitle.Hide();
-            NotifyHeaderSubtitle();
+            // Loading and publication work keep their spinner; terminal states settle hidden and collapse the slot.
+            if (State == LoadState.Loading || publicationRefreshing)
+            {
+                NotifyHeaderSubtitle();
+                return;
+            }
+            if (HeaderSubtitle.CurrentPhase is SongsHeaderSubtitleTransition.Phase.Spinner
+                or SongsHeaderSubtitleTransition.Phase.SubtitleOut
+                or SongsHeaderSubtitleTransition.Phase.SpinnerOut)
+            {
+                FinishHeaderWork(revealReady: true);
+            }
+            else
+            {
+                HeaderSubtitle.Hide();
+                NotifyHeaderSubtitle();
+            }
             return;
         }
         if (HeaderSubtitle.CurrentPhase == SongsHeaderSubtitleTransition.Phase.Hidden)

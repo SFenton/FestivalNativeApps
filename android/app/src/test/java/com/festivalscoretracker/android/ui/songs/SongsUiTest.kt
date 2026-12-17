@@ -479,4 +479,42 @@ class SongsUiTest {
                 .map { it.text } == listOf("Songs", "3 Songs")
         }
     }
+
+    @Test
+    fun songsHeaderShowsLoadingSongsUntilTheCatalogueArrives() {
+        val hold = CompletableDeferred<Unit>()
+        val held = transport().apply { beforeRespond = { request -> if ("/api/songs" in request.url) hold.await() } }
+        launch(DebugLaunch(stillBackground = true), transport = held)
+        rule.waitUntil(5_000) {
+            settle(100)
+            rule.onAllNodesWithText("Loading Songs…", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        assertEquals(
+            listOf("Songs", "Loading Songs…"),
+            rule.onNodeWithTag("fst.nav.title-block").fetchSemanticsNode().config[SemanticsProperties.Text].map { it.text },
+        )
+
+        hold.complete(Unit)
+        waitForTag("fst.songs.row.s-alpha")
+        rule.waitUntil(5_000) {
+            settle(100)
+            rule.onNodeWithTag("fst.nav.title-block").fetchSemanticsNode().config[SemanticsProperties.Text]
+                .map { it.text } == listOf("Songs", "3 Songs")
+        }
+        assertEquals(0, rule.onAllNodesWithText("Loading Songs…", useUnmergedTree = true).fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun songsHeaderSubtitleSlotCollapsesOnCatalogueFailure() {
+        val broken = transport().apply { on("/api/songs", status = 500) { "{}" } }
+        launch(DebugLaunch(stillBackground = true), transport = broken)
+        // Without a subtitle the bar drops the stacked title block for the single-line title.
+        rule.waitUntil(10_000) {
+            settle(100)
+            rule.onAllNodesWithText("Retry").fetchSemanticsNodes().isNotEmpty() &&
+                rule.onAllNodesWithTag("fst.nav.title-block").fetchSemanticsNodes().isEmpty()
+        }
+        assertEquals(0, rule.onAllNodesWithText("Loading Songs…", useUnmergedTree = true).fetchSemanticsNodes().size)
+        assertEquals(0, rule.onAllNodesWithTag("fst.nav.subtitle", useUnmergedTree = true).fetchSemanticsNodes().size)
+    }
 }

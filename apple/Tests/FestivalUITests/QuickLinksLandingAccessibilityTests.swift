@@ -34,7 +34,7 @@ private let settingsSections: [(id: String, title: String, role: String, name: S
     ("version", "Festival Score Tracker Version", "AXHeading", "Festival Score Tracker Version"),
     ("service-info", ServiceInfoText.title, "AXHeading", ServiceInfoText.title),
     ("first-run", "First Run Guides", "AXHeading", "First Run Guides"),
-    ("licenses", "Licenses", "AXButton", "View Licenses"),
+] + (LicenseManifest.hasThirdPartyLicenses ? [("licenses", "Licenses", "AXButton", "View Licenses")] : []) + [
     ("privacy-policy", "Privacy Policy", "AXButton", "Privacy Policy"),
     ("reset", "Reset Settings", "AXHeading", "Reset Settings"),
 ]

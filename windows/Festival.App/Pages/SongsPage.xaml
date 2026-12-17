@@ -42,7 +42,7 @@
 
         <StackPanel Spacing="2">
             <TextBlock Text="Songs" Style="{StaticResource FSTPageTitleStyle}" AutomationProperties.HeadingLevel="Level1" />
-            <Grid x:Name="SubtitleHost" MinHeight="20" AutomationProperties.AutomationId="fst.songs.header-subtitle">
+            <Grid x:Name="SubtitleHost" MinHeight="20" Visibility="Collapsed" AutomationProperties.AutomationId="fst.songs.header-subtitle">
                 <TextBlock x:Name="CountSubtitle" Text="{x:Bind ViewModel.HeaderDisplayedSubtitle, Mode=OneWay}"
                            Style="{StaticResource FSTSecondaryTextStyle}" TextWrapping="NoWrap" Opacity="0"
                            AutomationProperties.AutomationId="fst.songs.count" />

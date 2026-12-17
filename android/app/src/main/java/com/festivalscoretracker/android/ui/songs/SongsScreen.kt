@@ -209,23 +209,26 @@ fun SongsScreen(
     val scrolled by remember(listState) { derivedStateOf { listState.canScrollBackward } }
     // Songs fills the window on every form factor (no list/detail split, #581); wide landscape and
     // unfolded windows lay the rows in two columns instead (wide-columns, SongList).
+    val headerStatus = songsHeaderStatus(state, search)
+    val headerWorkPending = songsHeaderWorkPending(state, search)
+    // The settled phase decides whether the bar keeps its subtitle line; a terminal failure
+    // or invalid saved filter collapses it to the single-line bar once the count fades out.
+    var headerPhase by remember { mutableStateOf(SongsHeaderSubtitleTransition.Phase.Hidden) }
+    val showHeaderSubtitle = songsHeaderSubtitleSlotVisible(headerPhase, state.headerSubtitle, headerStatus)
     Box(modifier.fillMaxSize()) {
         FestivalScreen(
             title = "Songs",
-            subtitleContent = {
-                SongsHeaderSubtitle(
-                    subtitle = state.headerSubtitle,
-                    filterKey = state.filterFingerprint,
-                    status = when {
-                        state.isManualRefreshing -> SongsHeaderSubtitleTransition.Status.Refreshing
-                        state.publicationRefreshing -> SongsHeaderSubtitleTransition.Status.Updating
-                        search != state.settledSearch -> SongsHeaderSubtitleTransition.Status.Filtering
-                        else -> null
-                    },
-                    workPending = state.isManualRefreshing || state.publicationRefreshing ||
-                        search != state.settledSearch,
-                    publication = state.publicationRefreshing,
-                )
+            subtitleContent = if (!showHeaderSubtitle) null else {
+                {
+                    SongsHeaderSubtitle(
+                        subtitle = state.headerSubtitle,
+                        filterKey = state.filterFingerprint,
+                        status = headerStatus,
+                        workPending = headerWorkPending,
+                        publication = state.publicationRefreshing,
+                        onPhaseChange = { headerPhase = it },
+                    )
+                }
             },
             isRoot = true,
             fadeInWindow = fadeIn,
@@ -286,7 +289,57 @@ fun SongsScreen(
     }
 }
 
-/** Animated count/status layer used as the Songs navigation subtitle. */
+/**
+ * The header work status, highest priority first: manual refresh, publication catch-up,
+ * unsettled search, then the catalogue's own load or retry ("Loading Songs…").
+ *
+ * @param state Songs state.
+ * @param search Live (unsettled) search text.
+ * @return The status to show, or null when no header work is in flight.
+ */
+internal fun songsHeaderStatus(state: SongsUiState, search: String): SongsHeaderSubtitleTransition.Status? = when {
+    state.isManualRefreshing -> SongsHeaderSubtitleTransition.Status.Refreshing
+    state.publicationRefreshing -> SongsHeaderSubtitleTransition.Status.Updating
+    search != state.settledSearch -> SongsHeaderSubtitleTransition.Status.Filtering
+    state.catalog is LoadState.Loading -> SongsHeaderSubtitleTransition.Status.Loading
+    else -> null
+}
+
+/**
+ * Whether header work is still running, so the spinner must hold rather than settle.
+ *
+ * @param state Songs state.
+ * @param search Live (unsettled) search text.
+ * @return True while a refresh, publication catch-up, search debounce or catalogue load runs.
+ */
+internal fun songsHeaderWorkPending(state: SongsUiState, search: String): Boolean =
+    state.isManualRefreshing || state.publicationRefreshing || search != state.settledSearch ||
+        state.catalog is LoadState.Loading
+
+/**
+ * Whether the top bar keeps its subtitle line.
+ *
+ * @param phase The subtitle transition's last reported phase.
+ * @param subtitle The settled count, or null.
+ * @param status The active work status, or null.
+ * @return False only once the transition has settled hidden with nothing left to show.
+ */
+internal fun songsHeaderSubtitleSlotVisible(
+    phase: SongsHeaderSubtitleTransition.Phase,
+    subtitle: String?,
+    status: SongsHeaderSubtitleTransition.Status?,
+): Boolean = phase != SongsHeaderSubtitleTransition.Phase.Hidden || subtitle != null || status != null
+
+/**
+ * Animated count/status layer used as the Songs navigation subtitle.
+ *
+ * @param subtitle The settled count, or null in loading and terminal states.
+ * @param filterKey Saved-filter fingerprint; a change fades the count through "Filtering Songs…".
+ * @param status Active header work, or null.
+ * @param workPending Whether the work behind [status] is still running.
+ * @param publication Whether the work is a publication catch-up (longer spinner fade-out).
+ * @param onPhaseChange Receives each settled phase so the host can collapse the slot when hidden.
+ */
 @Composable
 internal fun SongsHeaderSubtitle(
         subtitle: String?,
@@ -294,6 +347,7 @@ internal fun SongsHeaderSubtitle(
         status: SongsHeaderSubtitleTransition.Status?,
         workPending: Boolean,
         publication: Boolean,
+        onPhaseChange: (SongsHeaderSubtitleTransition.Phase) -> Unit = {},
     ) {
         val transition = remember { SongsHeaderSubtitleTransition() }
         var phase by remember { mutableStateOf(transition.phase) }
@@ -310,6 +364,7 @@ internal fun SongsHeaderSubtitle(
             phase = transition.phase
             stateVersion = transition.stateVersion
             lastTarget = transition.pendingSubtitle
+            onPhaseChange(transition.phase)
         }
 
         LaunchedEffect(subtitle, filterKey, status, workPending, publication) {

@@ -139,6 +139,7 @@ public sealed partial class SongsPage : Page, IPageBack
         Loaded += (_, _) => AttachEdgeFadeSettings();
         Loaded += OnReturned;
         Loaded += (_, _) => ViewModel.AnimateSubtitleTransition = Motion.Allowed;
+        Loaded += (_, _) => UpdateHeaderSubtitleVisual();
         Unloaded += (_, _) => DetachEdgeFadeSettings();
         Unloaded += (_, _) => StopJumpTrace();
     }
@@ -1148,10 +1149,14 @@ public sealed partial class SongsPage : Page, IPageBack
         FilterInstrumentPicker.Selected = ViewModel.FilterDraft.SelectedInstrument;
     }
 
-    /// <summary>Crossfades the settled count and inline status layers without resizing the header.</summary>
+    /// <summary>
+    /// Crossfades the settled count and inline status layers without resizing the header while either is active, and
+    /// collapses the line once the transition settles hidden (failed or invalid saved filter).
+    /// </summary>
     private void UpdateHeaderSubtitleVisual()
     {
         var phase = ViewModel.HeaderSubtitlePhase;
+        SubtitleHost.Visibility = phase == SongsHeaderSubtitleTransition.Phase.Hidden ? Visibility.Collapsed : Visibility.Visible;
         var spinner = phase is SongsHeaderSubtitleTransition.Phase.Spinner or SongsHeaderSubtitleTransition.Phase.SpinnerOut;
         var subtitle = phase == SongsHeaderSubtitleTransition.Phase.Subtitle;
         CountSubtitle.OpacityTransition = Motion.Allowed && ViewModel.AnimateSubtitleTransition

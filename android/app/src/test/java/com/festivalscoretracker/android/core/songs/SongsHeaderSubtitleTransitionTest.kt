@@ -2,16 +2,63 @@ package com.festivalscoretracker.android.core.songs
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SongsHeaderSubtitleTransitionTest {
     @Test fun firstLoadRevealsDirectly() {
         val transition = SongsHeaderSubtitleTransition()
-        transition.begin(SongsHeaderSubtitleTransition.Status.Filtering, null, now = 10)
-        assertEquals(SongsHeaderSubtitleTransition.Phase.Hidden, transition.phase)
         transition.revealFirst("728 Songs", now = 20)
         assertEquals(SongsHeaderSubtitleTransition.Phase.Subtitle, transition.phase)
         assertEquals(400, transition.subtitleFadeMilliseconds)
+    }
+
+    @Test fun loadingIsLowestPriorityWithItsOwnCopy() {
+        assertEquals(0, SongsHeaderSubtitleTransition.Status.Loading.priority)
+        assertEquals("Loading Songs\u2026", SongsHeaderSubtitleTransition.Status.Loading.text)
+        assertTrue(
+            SongsHeaderSubtitleTransition.Status.Loading.priority <
+                SongsHeaderSubtitleTransition.Status.Filtering.priority,
+        )
+    }
+
+    @Test fun workFromHiddenEntersSpinnerAndFinishesToSubtitle() {
+        val transition = SongsHeaderSubtitleTransition()
+        val rev = transition.begin(SongsHeaderSubtitleTransition.Status.Loading, null, now = 10)
+        assertEquals(SongsHeaderSubtitleTransition.Phase.Spinner, transition.phase)
+        assertEquals("Loading Songs…", transition.status?.text)
+        assertNull(transition.displayedSubtitle)
+        assertNull(transition.nextDelayMilliseconds(10))
+        transition.finishWork("728 Songs", expectedRevision = rev, now = 100)
+        assertEquals(SongsHeaderSubtitleTransition.Phase.Spinner, transition.phase)
+        transition.advance(410)
+        assertEquals(SongsHeaderSubtitleTransition.Phase.SpinnerOut, transition.phase)
+        transition.advance(610)
+        assertEquals(SongsHeaderSubtitleTransition.Phase.Subtitle, transition.phase)
+        assertEquals("728 Songs", transition.displayedSubtitle)
+    }
+
+    @Test fun loadingUpgradesToUpdatingAndFailureSettlesHidden() {
+        val transition = SongsHeaderSubtitleTransition()
+        transition.begin(SongsHeaderSubtitleTransition.Status.Loading, null, now = 0)
+        transition.begin(
+            SongsHeaderSubtitleTransition.Status.Updating, null, now = 50,
+            spinnerOutMilliseconds = SongsHeaderSubtitleTransition.PUBLICATION_SPINNER_OUT_MS,
+        )
+        assertEquals(SongsHeaderSubtitleTransition.Status.Updating, transition.status)
+        transition.begin(SongsHeaderSubtitleTransition.Status.Loading, null, now = 60)
+        assertEquals(SongsHeaderSubtitleTransition.Status.Updating, transition.status)
+        transition.finishWork(null, now = 400)
+        assertEquals(SongsHeaderSubtitleTransition.Phase.SpinnerOut, transition.phase)
+        transition.advance(900)
+        assertEquals(SongsHeaderSubtitleTransition.Phase.Hidden, transition.phase)
+
+        // Retry after the failure re-enters the spinner.
+        transition.begin(SongsHeaderSubtitleTransition.Status.Loading, null, now = 1000)
+        assertEquals(SongsHeaderSubtitleTransition.Phase.Spinner, transition.phase)
+        transition.hide(now = 1010)
+        transition.advance(1210)
+        assertEquals(SongsHeaderSubtitleTransition.Phase.Hidden, transition.phase)
     }
 
     @Test fun subtitleIsFrozenDuringOutFade() {

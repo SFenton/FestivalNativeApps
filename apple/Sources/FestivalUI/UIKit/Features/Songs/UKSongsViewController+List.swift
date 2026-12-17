@@ -443,42 +443,70 @@ extension UKSongsViewController: UKContentColumnProviding {
     }
 
     /// Keeps the native navigation bar subtitle synchronized with the visible and total counts.
+    ///
+    /// Catalogue loading (initial or retry) shows "Loading Songs…"; publication, search and
+    /// filter work show their higher-priority status. Terminal non-loading states
+    /// (`.failed`, `.savedFiltersInvalid`, `.sortFailed`) settle to ``SongsHeaderSubtitleTransition/Phase/hidden``,
+    /// which detaches the navigation subtitle slots entirely.
     func updateHeaderSubtitle() {
+        guard isVisible else { return }
         let subtitle = headerSubtitle
-        guard isVisible else {
-            lastHeaderSubtitle = subtitle
+        let workInFlight = state.isLoading || searchText != settledSearch || refreshing
+        guard let subtitle else {
+            lastHeaderSubtitle = nil
+            if workInFlight {
+                if headerSubtitleController.phase == .hidden || !headerTransitionPending {
+                    let status: SongsHeaderSubtitleTransition.Status = refreshing
+                        ? .updating
+                        : (state.isLoading ? .loading : .filtering)
+                    headerTransitionRevision = headerSubtitleController.begin(status, publication: refreshing)
+                    headerTransitionPending = true
+                }
+                return
+            }
+            if headerTransitionPending {
+                // A terminal state supersedes any in-flight revision; settle regardless of it.
+                headerSubtitleController.finish(nil, revealReady: true)
+                headerTransitionPending = false
+                headerTransitionRevision = nil
+            } else {
+                headerSubtitleController.hide()
+            }
             return
         }
-        if let subtitle, lastHeaderSubtitle == nil, !headerTransitionPending {
+        if headerSubtitleController.phase == .hidden, !headerTransitionPending || !workInFlight {
+            // Instant loads (fixtures, committed snapshots) reveal without a spinner.
+            headerTransitionPending = false
+            headerTransitionRevision = nil
             headerSubtitleController.revealFirst(subtitle)
             lastHeaderSubtitle = subtitle
             return
         }
-        if subtitle != lastHeaderSubtitle, subtitle != nil {
-            if !headerTransitionPending {
-                headerTransitionRevision = headerSubtitleController.begin(.updating)
-                headerTransitionPending = true
-            }
-        }
-        lastHeaderSubtitle = subtitle
-        if subtitle == nil {
-            headerSubtitleController.hide()
-            headerTransitionPending = false
-            headerTransitionRevision = nil
+        if headerTransitionPending {
+            lastHeaderSubtitle = subtitle
+            guard !workInFlight else { return }
+            finishHeaderTransition(subtitle)
             return
         }
-        if headerTransitionPending {
-            let workInFlight = state.isLoading || searchText != settledSearch || refreshing
-            guard !workInFlight else { return }
-            headerSubtitleController.finish(
-                subtitle,
-                revision: headerTransitionRevision,
-                revealReady: gate.showsContent
-            )
-            if gate.showsContent {
-                headerTransitionPending = false
-                headerTransitionRevision = nil
-            }
+        guard subtitle != lastHeaderSubtitle else { return }
+        headerTransitionRevision = headerSubtitleController.begin(.updating)
+        headerTransitionPending = true
+        lastHeaderSubtitle = subtitle
+        if !workInFlight {
+            finishHeaderTransition(subtitle)
+        }
+    }
+
+    /// Releases pending header work at the list reveal boundary.
+    private func finishHeaderTransition(_ subtitle: String) {
+        headerSubtitleController.finish(
+            subtitle,
+            revision: headerTransitionRevision,
+            revealReady: gate.showsContent
+        )
+        if gate.showsContent {
+            headerTransitionPending = false
+            headerTransitionRevision = nil
         }
     }
 

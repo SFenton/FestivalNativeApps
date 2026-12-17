@@ -68,7 +68,7 @@ enum UKObservedScrollPage: Int32, CaseIterable {
         case .playerBands: ("fst.player-bands.list", ["fst.player-bands.row."])
         case .bandDetail: (nil, ["fst.band.members-section"])
         case .playerHistory: ("fst.history", ["fst.history.row."])
-        case .settings: ("fst.settings.page.scroll", ["fst.settings.licenses"])
+        case .settings: ("fst.settings.page.scroll", ["fst.settings.privacy-policy"])
         case .globalSearch: (nil, ["fst.global-search.result.song"])
         case .privacyPolicy: ("fst.privacy-policy.content", ["fst.privacy-policy.effective-date"])
         case .notifications: ("fst.notifications.list", ["fst.notifications.row."])

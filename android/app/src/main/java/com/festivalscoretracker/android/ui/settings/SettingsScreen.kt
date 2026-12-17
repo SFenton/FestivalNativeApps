@@ -68,6 +68,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -84,6 +85,7 @@ import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.festivalscoretracker.android.BuildConfig
 import com.festivalscoretracker.android.core.feedback.FeedbackKind
+import com.festivalscoretracker.android.core.licenses.LicenseManifest
 import com.festivalscoretracker.android.presentation.feedback.FeedbackViewModel
 import com.festivalscoretracker.android.core.firstrun.FirstRunPageKey
 import com.festivalscoretracker.android.core.model.Instrument
@@ -115,10 +117,12 @@ import com.festivalscoretracker.android.ui.common.FestivalAlertDialog
  * Settings sections in web order (quick-link IDs double as list keys and test
  * tags), plus the native Accessibility section after Show Instrument Metadata.
  * The web's Diagnostics section (Tap Diagnostics / Tap Telemetry) is not ported (#374).
+ * Licenses is omitted when a build uses no third-party software.
  *
+ * @param hasThirdPartyLicenses Whether this build's license manifest is non-empty.
  * @return Quick Links sections.
  */
-internal fun settingsSections(): List<QuickLinkSection> = buildList {
+internal fun settingsSections(hasThirdPartyLicenses: Boolean = true): List<QuickLinkSection> = buildList {
     add(QuickLinkSection("app-settings", "App Settings", "settings"))
     add(QuickLinkSection("item-shop", "Item Shop", "shop"))
     add(QuickLinkSection("show-instruments", "Show Instruments", "music"))
@@ -127,7 +131,7 @@ internal fun settingsSections(): List<QuickLinkSection> = buildList {
     add(QuickLinkSection("version", "Festival Score Tracker Version", "info"))
     add(QuickLinkSection("service-info", "Service Info", "service"))
     add(QuickLinkSection("first-run", "First Run Guides", "sparkles"))
-    add(QuickLinkSection("licenses", "Licenses", "document"))
+    if (hasThirdPartyLicenses) add(QuickLinkSection("licenses", "Licenses", "document"))
     add(QuickLinkSection("privacy-policy", "Privacy Policy", "privacy"))
     add(QuickLinkSection("reset", "Reset Settings", "trash"))
 }
@@ -150,6 +154,8 @@ internal fun settingsSections(): List<QuickLinkSection> = buildList {
  * @param onShowWhatsNew Settings → Version "What's New" Show (replays the changelog sheet).
  * @param feedback Report an Issue / Request a Feature form (App Settings rows; hidden when null or
  *   until `GET /api/features` reports `feedback: true`).
+ * @param loadLicenseManifest License manifest source used to decide whether to show Licenses
+ *   (the bundled `assets/licenses.json` by default).
  */
 @Composable
 fun SettingsScreen(
@@ -160,10 +166,15 @@ fun SettingsScreen(
     debug: Boolean = BuildConfig.DEBUG,
     onShowWhatsNew: () -> Unit = {},
     feedback: FeedbackViewModel? = null,
+    loadLicenseManifest: (() -> LicenseManifest)? = null,
 ) {
     val shell = LocalShellActions.current
+    val context = LocalContext.current
     val listState = rememberLazyListState()
-    val sections = remember { settingsSections() }
+    val hasThirdPartyLicenses = remember(context, loadLicenseManifest) {
+        (loadLicenseManifest?.invoke() ?: readBundledLicenseManifest(context.applicationContext)).hasThirdPartyLicenses
+    }
+    val sections = remember(hasThirdPartyLicenses) { settingsSections(hasThirdPartyLicenses) }
     val quickLinks = rememberQuickLinks(listState, "Quick Links", sections) { id -> sections.indexOfFirst { it.id == id }.takeIf { it >= 0 } }
     val density = LocalDensity.current
     val windowWidthDp = with(density) { currentWindowSize().width.toDp().value.toInt() }
@@ -179,7 +190,7 @@ fun SettingsScreen(
     // Wide windows: list/detail (owner, #371) by the app's list-detail rule (as Licenses).
     val twoPane = AdaptiveLayoutPolicy.showsTwoPanes(windowWidthDp, split.value != null, density.fontScale)
     var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
-    val shown = SettingsPanes.shown(selectedId, settings)
+    val shown = SettingsPanes.shown(selectedId, settings, hasThirdPartyLicenses)
     // A detail whose row disappeared (its switch turned off) returns the pane to the placeholder for good.
     LaunchedEffect(shown, selectedId) { if (shown == null && selectedId != null) selectedId = null }
     val panes = if (twoPane) SettingsPaneSelection(shown) { selectedId = it.id } else null

@@ -57,6 +57,18 @@ class SettingsPanesTest {
     }
 
     @Test
+    fun licensesRowAndSectionHideWhenBuildHasNoThirdPartyLicenses() {
+        val defaults = AppSettings()
+        assertTrue("licenses" in settingsSections(hasThirdPartyLicenses = true).map { it.id })
+        assertTrue("licenses" !in settingsSections(hasThirdPartyLicenses = false).map { it.id })
+        assertTrue("privacy-policy" in settingsSections(hasThirdPartyLicenses = false).map { it.id })
+        assertTrue(SettingsPanes.available(SettingsDetail.Licenses, defaults, hasThirdPartyLicenses = true))
+        assertEquals(SettingsDetail.Licenses, SettingsPanes.shown(SettingsDetail.Licenses.id, defaults, hasThirdPartyLicenses = true))
+        assertTrue(!SettingsPanes.available(SettingsDetail.Licenses, defaults, hasThirdPartyLicenses = false))
+        assertNull(SettingsPanes.shown(SettingsDetail.Licenses.id, defaults, hasThirdPartyLicenses = false))
+    }
+
+    @Test
     fun nothingSelectedShowsThePlaceholder() {
         assertNull(SettingsPanes.shown(null, AppSettings()))
         assertEquals("Settings", SettingsDetailText.PLACEHOLDER_TITLE)

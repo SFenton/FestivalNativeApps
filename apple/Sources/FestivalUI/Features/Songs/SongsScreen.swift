@@ -266,12 +266,14 @@ struct SongsScreen: View, Equatable {
         )
     }
 
-    /// The active header work status, ordered by publication/manual/filter priority.
+    /// The active header work status, ordered by publication/manual/filter/loading priority.
     private var headerWorkStatus: SongsHeaderSubtitleTransition.Status? {
         if manualHeaderRefresh { return .refreshing }
         if session.publicationRevision != shownRevision { return .updating }
         if searchText != settledSearch || liveFilterWork == .filtering { return .filtering }
-        return liveFilterWork
+        if let liveFilterWork { return liveFilterWork }
+        if case .loading = state { return .loading }
+        return nil
     }
 
     /// Create a catalogue screen with a fixture state for hosted visual tests.
@@ -1687,9 +1689,12 @@ private struct SongsHeaderSubtitleView: View {
     var body: some View {
         VStack(spacing: 0) {
             Text("Songs").font(.headline)
-            BoxText(transition: transition, reduceMotion: reduceMotion)
-                .frame(minHeight: 16)
-                .accessibilityIdentifier("fst.songs.header-subtitle")
+            // A settled hidden phase (failed, invalid saved filter, sort failure) reserves no line.
+            if transition.phase != .hidden {
+                BoxText(transition: transition, reduceMotion: reduceMotion)
+                    .frame(minHeight: 16)
+                    .accessibilityIdentifier("fst.songs.header-subtitle")
+            }
         }
         .onAppear { synchronize() }
         .onChange(of: subtitle) { _, _ in synchronize() }
@@ -1729,7 +1734,10 @@ private struct SongsHeaderSubtitleView: View {
             if status == nil { transition.finishWork(subtitle, revealReady: true, now: now) }
             return
         }
-        if let subtitle, status == nil {
+        if let status {
+            // Initial load, retry and publication work start the spinner from hidden.
+            transition.begin(status, pendingSubtitle: subtitle, isWorkPending: true, now: now)
+        } else if let subtitle {
             transition.revealFirst(subtitle, now: now)
         }
     }
@@ -1805,9 +1813,14 @@ private struct SongsNavigationSubtitle: ViewModifier {
         }
         #else
         if #available(iOS 26.0, *) {
-            content
-                .navigationTitle("Songs")
-                .navigationSubtitle(subtitle ?? "")
+            // An empty subtitle would still reserve a blank navigation-bar line.
+            if let text = subtitle ?? status?.text, !text.isEmpty {
+                content
+                    .navigationTitle("Songs")
+                    .navigationSubtitle(text)
+            } else {
+                content.navigationTitle("Songs")
+            }
         } else {
             content.navigationTitle("Songs")
         }

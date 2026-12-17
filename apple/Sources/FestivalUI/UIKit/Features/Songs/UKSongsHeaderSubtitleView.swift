@@ -55,14 +55,29 @@ final class UKSongsHeaderSubtitleView: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
+    /// The larger of the count label and the status row.
+    ///
+    /// `UIStackView` reports `UIView.noIntrinsicMetric` (`-1`) for its intrinsic width, so the
+    /// status row is measured with Auto Layout; otherwise "Loading Songs…" (no count text yet)
+    /// would collapse to zero width in the navigation bar.
     override var intrinsicContentSize: CGSize {
-        let height = max(subtitleLabel.intrinsicContentSize.height, statusRow.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize).height)
-        return CGSize(width: max(subtitleLabel.intrinsicContentSize.width, statusRow.intrinsicContentSize.width), height: height)
+        let subtitleSize = subtitleLabel.intrinsicContentSize
+        let statusSize = statusRow.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
+        return CGSize(
+            width: max(0, subtitleSize.width, statusSize.width),
+            height: max(0, subtitleSize.height, statusSize.height)
+        )
     }
 
+    /// Fits the larger of the count and status within `size`; a non-positive width is unbounded.
     override func sizeThatFits(_ size: CGSize) -> CGSize {
-        let height = max(subtitleLabel.sizeThatFits(size).height, statusRow.sizeThatFits(size).height)
-        return CGSize(width: min(size.width, intrinsicContentSize.width), height: height)
+        let subtitleSize = subtitleLabel.sizeThatFits(size)
+        let statusSize = statusRow.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
+        let fitted = max(subtitleSize.width, statusSize.width)
+        return CGSize(
+            width: size.width > 0 ? min(size.width, fitted) : fitted,
+            height: max(subtitleSize.height, statusSize.height)
+        )
     }
 
     override func traitCollectionDidChange(_ previous: UITraitCollection?) {
@@ -121,7 +136,10 @@ final class UKSongsHeaderSubtitleView: UIView {
         } else {
             block()
         }
+        // The count and status copy differ in width; let the navigation bar re-measure the slot.
         invalidateIntrinsicContentSize()
+        setNeedsLayout()
+        sizeToFit()
     }
 }
 
@@ -144,13 +162,12 @@ final class UKSongsHeaderSubtitleController {
         timer?.cancel()
     }
 
-    /// Attaches both stable views to iOS 26 navigation subtitle slots.
+    /// Attaches the stable views to iOS 26 navigation subtitle slots for the current phase.
+    ///
+    /// The slots stay `nil` while ``SongsHeaderSubtitleTransition/Phase/hidden`` so the bar
+    /// reserves no blank subtitle line.
     func attach() {
-        guard let navigationItem else { return }
-        if #available(iOS 26.0, *) {
-            navigationItem.subtitleView = regular
-            navigationItem.largeSubtitleView = large
-        }
+        render()
     }
 
     /// Reveals the first loaded subtitle.
@@ -204,7 +221,10 @@ final class UKSongsHeaderSubtitleController {
 
     /// Hides stale counts cleanly when the subtitle is not available (without showing a spinner).
     func hide() {
-        if state.phase == .hidden { return }
+        if state.phase == .hidden {
+            render()
+            return
+        }
         state.hide(now: now)
         if UKAccessibility.reduceMotion || DebugAnimationOverride.stillBackground {
             state.advance(now: now, reduceMotion: true)

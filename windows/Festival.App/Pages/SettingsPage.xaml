@@ -335,6 +335,7 @@
                     <controls:SettingsDetailRow x:Name="FirstRunRow" Tag="FirstRun" IsSection="True" Click="OnDetailRowClick"
                                                 AutomationProperties.AutomationId="fst.settings.detail-row.first-run" />
                     <controls:SettingsDetailRow x:Name="LicensesRow" Tag="Licenses" IsSection="True" Click="OnDetailRowClick"
+                                                Visibility="{x:Bind SplitVisibility(ViewModel.HasLicensesRow, IsSplit), Mode=OneWay}"
                                                 AutomationProperties.AutomationId="fst.settings.detail-row.licenses" />
                     <controls:SettingsDetailRow x:Name="PrivacyPolicyRow" Tag="PrivacyPolicy" IsSection="True" Click="OnDetailRowClick"
                                                 AutomationProperties.AutomationId="fst.settings.detail-row.privacy-policy" />
@@ -633,7 +634,7 @@
                 </StackPanel>
 
                 <!-- Licenses: web navigation row — the section header itself is the link, with a trailing chevron (no card). -->
-                <StackPanel controls:QuickLinkAnchor.Id="licenses" Visibility="{x:Bind InlineVisibility(x:True, IsSplit), Mode=OneWay}" Margin="0,8,0,0">
+                <StackPanel controls:QuickLinkAnchor.Id="licenses" Visibility="{x:Bind InlineVisibility(ViewModel.HasLicensesRow, IsSplit), Mode=OneWay}" Margin="0,8,0,0">
                     <Button HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Margin="-1,0" Padding="0,3,4,3" Click="OnLicensesClick"
                             Background="Transparent" BorderThickness="1" CornerRadius="{StaticResource ControlCornerRadius}"
                             AutomationProperties.Name="Licenses" AutomationProperties.HelpText="Open source package license details."

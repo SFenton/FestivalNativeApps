@@ -4,10 +4,12 @@ import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Column
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.festivalscoretracker.android.AppContainer
@@ -16,6 +18,7 @@ import com.festivalscoretracker.android.core.licenses.LicensedPackage
 import com.festivalscoretracker.android.core.model.FestivalApiException
 import com.festivalscoretracker.android.core.nav.DebugLaunch
 import com.festivalscoretracker.android.core.nav.FestivalSection
+import com.festivalscoretracker.android.core.settings.AppSettings
 import com.festivalscoretracker.android.data.SettingsRepository
 import com.festivalscoretracker.android.presentation.InMemoryPreferences
 import com.festivalscoretracker.android.presentation.settings.ServiceVersionState
@@ -24,6 +27,7 @@ import com.festivalscoretracker.android.testing.FakeTransport
 import com.festivalscoretracker.android.testing.Fixtures
 import com.festivalscoretracker.android.ui.firstrun.FIRST_RUN_DEMO_IDS
 import com.festivalscoretracker.android.ui.firstrun.FirstRunDemo
+import com.festivalscoretracker.android.ui.settings.SettingsScreen
 import com.festivalscoretracker.android.ui.shell.FestivalApp
 import com.festivalscoretracker.android.ui.theme.FestivalTheme
 import java.time.Duration
@@ -79,6 +83,7 @@ class SettingsLogicCoverageTest {
     @Test
     fun manifestParsingRepairsAndDropsRows() {
         assertTrue(LicenseManifest.parse(null).packages.isEmpty())
+        assertTrue(!LicenseManifest.parse(null).hasThirdPartyLicenses)
         assertTrue(LicenseManifest.parse("not json").packages.isEmpty())
         val raw = """{"version":1,"source":"x","texts":{"MIT":"mit text","Apache-2.0":"apache"},"packages":[
             {"group":"g","artifact":"b","version":"1","name":"beta","licenses":["MIT","Apache-2.0"],"url":"http://insecure"},
@@ -87,6 +92,7 @@ class SettingsLogicCoverageTest {
             {"group":"g","artifact":"c","version":"1","name":"Gamma","licenses":["GPL"]},
             {"group":"g","artifact":"d","version":"1","name":"Delta","licenses":[]}]}"""
         val manifest = LicenseManifest.parse(raw)
+        assertTrue(manifest.hasThirdPartyLicenses)
         assertEquals(listOf("Alpha", "beta"), manifest.packages.map { it.name })
         assertNull(manifest.packages[1].url)
         assertEquals("https://ok", manifest.packages[0].url)
@@ -146,5 +152,65 @@ class MediumSettingsUiTest {
         rule.waitUntil(10_000) { settle(); rule.onAllNodesWithTag("fst.quick-links.menu").fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithTag("fst.quick-links.item.version").performSemanticsAction(SemanticsActions.OnClick)
         rule.waitUntil(10_000) { settle(); rule.onAllNodesWithTag("fst.settings.app-version").fetchSemanticsNodes().isNotEmpty() }
+    }
+}
+
+/** Settings hides the Third-Party Licenses row and Quick Link when the manifest is empty. */
+@RunWith(AndroidJUnit4::class)
+@Config(qualifiers = "w411dp-h891dp-xxhdpi")
+class SettingsLicensesVisibilityUiTest {
+    @get:Rule
+    val rule = createAndroidComposeRule<ComponentActivity>()
+
+    private fun render(manifest: LicenseManifest) {
+        val scope = CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined + Job())
+        val vm = SettingsViewModel(
+            SettingsRepository(InMemoryPreferences()),
+            readServiceInfo = { error("unused") },
+            readServiceVersion = { "1.0.0" },
+            scope = scope,
+        )
+        rule.setContent {
+            FestivalTheme(appReduceMotion = true) {
+                SettingsScreen(
+                    settings = AppSettings(),
+                    viewModel = vm,
+                    serviceOrigin = "https://festivalscoretracker.com",
+                    onReplayFirstRun = {},
+                    loadLicenseManifest = { manifest },
+                )
+            }
+        }
+        rule.waitForIdle()
+    }
+
+    @Test
+    fun emptyManifestHidesLicensesRowAndQuickLink() {
+        render(LicenseManifest())
+        rule.onNodeWithTag("fst.settings.list").performScrollToNode(hasTestTag("fst.settings.privacy-policy"))
+        rule.waitForIdle()
+        assertEquals(0, rule.onAllNodesWithTag("fst.settings.licenses").fetchSemanticsNodes().size)
+        assertEquals(1, rule.onAllNodesWithTag("fst.settings.privacy-policy").fetchSemanticsNodes().size)
+
+        rule.onNodeWithTag("fst.quick-links.open").performClick()
+        rule.waitForIdle()
+        assertEquals(0, rule.onAllNodesWithTag("fst.quick-links.item.licenses").fetchSemanticsNodes().size)
+        assertEquals(1, rule.onAllNodesWithTag("fst.quick-links.item.privacy-policy").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun nonEmptyManifestShowsLicensesRowAndQuickLink() {
+        val manifest = LicenseManifest(
+            packages = listOf(LicensedPackage("com.example", "demo", "1.0.0", "Demo", listOf("MIT"))),
+            texts = mapOf("MIT" to "MIT text"),
+        )
+        render(manifest)
+        rule.onNodeWithTag("fst.settings.list").performScrollToNode(hasTestTag("fst.settings.licenses"))
+        rule.waitForIdle()
+        assertEquals(1, rule.onAllNodesWithTag("fst.settings.licenses").fetchSemanticsNodes().size)
+
+        rule.onNodeWithTag("fst.quick-links.open").performClick()
+        rule.waitForIdle()
+        assertEquals(1, rule.onAllNodesWithTag("fst.quick-links.item.licenses").fetchSemanticsNodes().size)
     }
 }

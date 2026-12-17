@@ -13,7 +13,7 @@ Source: `FortniteFestivalWeb/src/pages/settings/LicensesPage.tsx:27-158`, genera
 
 ## Platform note
 
-Each platform ships different code, so each platform's Licenses page must enumerate **that platform's own actual dependencies**, not re-export the web's npm/NuGet list. A platform with no third-party dependencies should say so explicitly rather than importing an irrelevant manifest.
+Each platform ships different code, so each platform's Licenses page must enumerate **that platform's own actual dependencies**, not re-export the web's npm/NuGet list. Settings computes visibility dynamically per build from that platform's license manifest and hides the Third-Party Licenses button (and its Quick Link / split-pane row) whenever the build uses zero third-party packages; the `/settings/licenses` page itself still handles an empty manifest explicitly if opened directly.
 
 ## Test matrix
 

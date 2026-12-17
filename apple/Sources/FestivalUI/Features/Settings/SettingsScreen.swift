@@ -79,6 +79,8 @@ struct SettingsScreen: View {
     let pane: SettingsPane?
     /// One list/detail topic's page on the right (issue #371), or nil.
     let topic: SettingsTopic?
+    /// Whether this build bundles third-party software (hides the Licenses row when empty).
+    let hasThirdPartyLicenses: Bool
     /// Set while the window allows Settings' list/detail split (iPad, unfolded iPhone Duo
     /// in landscape): the root page is then the list, its groups opening on the right.
     @Environment(\.listDetailSelect) private var listDetailSelect
@@ -93,14 +95,18 @@ struct SettingsScreen: View {
     ///   - isVisible: True only while the Settings destination is selected.
     ///   - pane: A Mac Settings pane to show alone, or nil for the whole page.
     ///   - topic: A list/detail topic to show alone on the right, or nil.
+    ///   - hasThirdPartyLicenses: Whether this build uses any third-party software (defaults to
+    ///     ``LicenseManifest/hasThirdPartyLicenses``).
     init(
         session: FestivalSession, isVisible: Bool = true, pane: SettingsPane? = nil,
-        topic: SettingsTopic? = nil
+        topic: SettingsTopic? = nil,
+        hasThirdPartyLicenses: Bool = LicenseManifest.hasThirdPartyLicenses
     ) {
         self.session = session
         self.isVisible = isVisible
         self.pane = pane
         self.topic = topic
+        self.hasThirdPartyLicenses = hasThirdPartyLicenses
     }
 
     /// Whether sections show their titles: not on a topic page, whose pane title names it.
@@ -230,7 +236,9 @@ struct SettingsScreen: View {
                 // or together with the rest when the page is scrolled (#323).
                 FirstRunSettingsSection(session: session)
                     .festivalFadeIn(isLoaded: true, index: 8)
-                licensesRow.festivalFadeIn(isLoaded: true, index: 9)
+                if hasThirdPartyLicenses {
+                    licensesRow.festivalFadeIn(isLoaded: true, index: 9)
+                }
                 privacyPolicyRow.festivalFadeIn(isLoaded: true, index: 10)
                 reset.festivalFadeIn(isLoaded: true, index: 11)
     }
@@ -251,7 +259,9 @@ struct SettingsScreen: View {
             SettingsFixtureToolsSection(session: session)
         }
         topicRow(.firstRun).festivalFadeIn(isLoaded: true, index: 8)
-        licensesRow.festivalFadeIn(isLoaded: true, index: 9)
+        if hasThirdPartyLicenses {
+            licensesRow.festivalFadeIn(isLoaded: true, index: 9)
+        }
         topicRow(.privacyPolicy).festivalFadeIn(isLoaded: true, index: 10)
         reset.festivalFadeIn(isLoaded: true, index: 11)
     }
@@ -364,7 +374,9 @@ struct SettingsScreen: View {
             }
         case .about:
             version
-            licensesRow
+            if hasThirdPartyLicenses {
+                licensesRow
+            }
             privacyPolicyRow
         }
     }

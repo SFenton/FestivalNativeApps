@@ -22,20 +22,25 @@ public sealed partial class SettingsViewModel : ObservableObject
     /// <param name="session">Shared session.</param>
     /// <param name="appVersion">App version shown under Version.</param>
     /// <param name="debugBuild">Whether this is a Debug build (Version shows the build configuration).</param>
-    public SettingsViewModel(FestivalSession session, string appVersion = "", bool debugBuild = false)
+    /// <param name="hasThirdPartyLicenses">Whether this build's license manifest includes any third-party packages.</param>
+    public SettingsViewModel(FestivalSession session, string appVersion = "", bool debugBuild = false, bool hasThirdPartyLicenses = true)
     {
         this.session = session;
         AppVersion = appVersion.Length > 0 ? appVersion : "Unknown";
         IsDebugBuild = debugBuild;
+        HasThirdPartyLicenses = hasThirdPartyLicenses;
         Instruments = InstrumentInfo.All.Select(i => new InstrumentToggle(this, i)).ToList();
         Metadata = SettingsLabels.ToggleOrder.Select(f => new MetadataToggle(this, f)).ToList();
         FirstRunPages = Enum.GetValues<FirstRunPageKey>().Select(p => new FirstRunReplayItem(p)).ToList();
         QuickLinks = new QuickLinksViewModel("Quick Links", 32);
-        QuickLinks.SetSections(QuickLinkSections());
+        QuickLinks.SetSections(QuickLinkSections(hasThirdPartyLicenses));
         ServiceInfo = new SettingsServiceInfoViewModel(session.Api, session.Time);
         RebuildOrders();
         session.PropertyChanged += OnSessionChanged;
     }
+
+    /// <summary>Whether this build lists any third-party packages (hides the Licenses button when false).</summary>
+    public bool HasThirdPartyLicenses { get; }
 
     /// <summary>Raised when the page should present a first-run replay.</summary>
     public event EventHandler<FirstRunPageKey>? ReplayRequested;
@@ -321,8 +326,11 @@ public sealed partial class SettingsViewModel : ObservableObject
     }
 
     /// <summary>Settings quick-link sections in web order (the web's Debug Diagnostics section is not ported; issue #374).</summary>
+    /// <param name="hasThirdPartyLicenses">Whether this build's license manifest is non-empty.</param>
     /// <returns>Sections.</returns>
-    private static List<QuickLinkSection> QuickLinkSections() =>
+    private static List<QuickLinkSection> QuickLinkSections(bool hasThirdPartyLicenses)
+    {
+        List<QuickLinkSection> sections =
         [
             new("app-settings", "App Settings", ""),
             new("item-shop", "Item Shop", ""),
@@ -332,10 +340,12 @@ public sealed partial class SettingsViewModel : ObservableObject
             new("version", "Version", ""),
             new("service-info", "Service Info", ""),
             new("first-run", "First Run Guides", ""),
-            new("licenses", "Licenses", ""),
-            new("privacy-policy", "Privacy Policy", ""),
-            new("reset", "Reset Settings", ""),
         ];
+        if (hasThirdPartyLicenses) sections.Add(new("licenses", "Licenses", ""));
+        sections.Add(new("privacy-policy", "Privacy Policy", ""));
+        sections.Add(new("reset", "Reset Settings", ""));
+        return sections;
+    }
     #endregion
 
     #region Orders
@@ -418,12 +428,15 @@ public sealed partial class SettingsViewModel : ObservableObject
     /// <summary>Whether Maximum Score Leeway has a list row (Filter Invalid Scores on).</summary>
     public bool HasLeewayRow => SettingsDetails.IsAvailable(SettingsDetail.Leeway, session.Settings);
 
+    /// <summary>Whether Licenses has a row (this build uses at least one third-party package).</summary>
+    public bool HasLicensesRow => SettingsDetails.IsAvailable(SettingsDetail.Licenses, session.Settings, HasThirdPartyLicenses);
+
     /// <summary>CHOpt Path Default View row value ("Image" or "Text").</summary>
     public string PathDefaultViewValue => SettingsDetails.Value(SettingsDetail.PathDefaultView, session.Settings);
 
     /// <summary>Opens an entry in the trailing pane (selecting the open entry keeps it open).</summary>
     /// <param name="detail">Entry; unavailable entries fall back to the placeholder.</param>
-    public void SelectDetail(SettingsDetail detail) => SelectedDetail = SettingsDetails.Reconcile(detail, session.Settings);
+    public void SelectDetail(SettingsDetail detail) => SelectedDetail = SettingsDetails.Reconcile(detail, session.Settings, HasThirdPartyLicenses);
     #endregion
 
     /// <summary>Re-raises derived properties on settings changes.</summary>
@@ -435,7 +448,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         foreach (var toggle in Instruments) toggle.Refresh();
         foreach (var toggle in Metadata) toggle.Refresh();
         RebuildOrders();
-        SelectedDetail = SettingsDetails.Reconcile(SelectedDetail, session.Settings);
+        SelectedDetail = SettingsDetails.Reconcile(SelectedDetail, session.Settings, HasThirdPartyLicenses);
         OnPropertyChanged(string.Empty);
     }
 }

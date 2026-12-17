@@ -1432,12 +1432,12 @@ final class UKSettingsJourneyTests: XCTestCase {
         SongsUITestSupport.setSwitch(hide, to: "0")
         XCTAssertTrue(highlights.isEnabled)
         ShellUITestSupport.leaveSettingsTopic(in: app)
-        for id in ["fst.settings.licenses", "fst.settings.privacy-policy"] {
-            let row = app.buttons[id]
-            SongsUITestSupport.reveal(row, in: app, scrollingUp: false)
-            XCTAssertFalse(row.label.isEmpty, "\(id) has no label")
-            XCTAssertGreaterThanOrEqual(row.frame.height, 43.5, "\(id) target height")
-        }
+        let privacy = app.buttons["fst.settings.privacy-policy"]
+        SongsUITestSupport.reveal(privacy, in: app, scrollingUp: false)
+        XCTAssertFalse(privacy.label.isEmpty, "fst.settings.privacy-policy has no label")
+        XCTAssertGreaterThanOrEqual(privacy.frame.height, 43.5, "fst.settings.privacy-policy target height")
+        XCTAssertFalse(app.buttons["fst.settings.licenses"].exists,
+                       "Settings hides Third-Party Licenses when the build uses none")
         SongsUITestSupport.record(app, name: "settings-rows")
     }
 
@@ -1518,10 +1518,17 @@ final class UKSettingsJourneyTests: XCTestCase {
         captureRestored: (() -> Void)? = nil
     ) throws {
         let pane = element(app, "fst.split.trailing")
-        XCTAssertTrue(pane.waitForExistence(timeout: 10), "Licenses opens in the trailing pane")
-        let note = app.staticTexts["fst.licenses.empty"]
-        XCTAssertTrue(note.waitForExistence(timeout: 10), "Licenses content opens beside Settings")
-        XCTAssertTrue(app.buttons["fst.settings.licenses"].isSelected, "Licenses keeps its list selection")
+        XCTAssertTrue(pane.waitForExistence(timeout: 10), "Detail opens in the trailing pane")
+        let note = app.staticTexts["fst.licenses.empty"].exists
+            ? app.staticTexts["fst.licenses.empty"]
+            : app.staticTexts["fst.privacy-policy.effective-date"]
+        XCTAssertTrue(note.waitForExistence(timeout: 10), "Detail content opens beside Settings")
+        if note.identifier == "fst.privacy-policy.effective-date" {
+            XCTAssertTrue(app.buttons["fst.settings.privacy-policy"].isSelected, "Privacy Policy keeps its list selection")
+        } else {
+            XCTAssertFalse(app.buttons["fst.settings.licenses"].exists,
+                           "Settings hides Third-Party Licenses when the build uses none")
+        }
         let rootBack = app.buttons.matching(identifier: SplitBandUITestSupport.rootBackID)
         XCTAssertTrue(rootBack.firstMatch.waitForExistence(timeout: 20),
                       "Licenses detail owns native trailing Back")
@@ -1815,17 +1822,18 @@ final class UKSettingsJourneyTests: XCTestCase {
                             + "\(targetFrame) within \(scrollFrame)"
                     )
                 }
-                let licenses = app.buttons["fst.settings.licenses"]
-                XCTAssertTrue(licenses.waitForExistence(timeout: 10))
+                let privacy = app.buttons["fst.settings.privacy-policy"]
+                XCTAssertTrue(privacy.waitForExistence(timeout: 10))
+                XCTAssertFalse(app.buttons["fst.settings.licenses"].exists)
                 let placeholder = self.element(app, "fst.settings.placeholder")
                 XCTAssertTrue(placeholder.waitForExistence(timeout: 10))
                 let initialPlaceholderFrame = placeholder.frame
                 let initialDisplayEdgeFrames = self.assertDisplayEdgeChrome(
                     in: app, edgeMinX: window.midX, selectedAccount: true
                 )
-                revealInSettingsScroll(licenses, type: .button)
-                XCTAssertTrue(licenses.isHittable)
-                licenses.tap()
+                revealInSettingsScroll(privacy, type: .button)
+                XCTAssertTrue(privacy.isHittable)
+                privacy.tap()
                 let appSettings = app.buttons["fst.settings.topic.appSettings"]
                 XCTAssertTrue(appSettings.waitForExistence(timeout: 10))
                 revealInSettingsScroll(appSettings, type: .button)
@@ -1926,11 +1934,8 @@ final class UKSettingsJourneyTests: XCTestCase {
             XCTAssertEqual(row.label, title)
             XCTAssertGreaterThanOrEqual(row.frame.height, 44)
             if !largeText {
-                let licenses = app.buttons["fst.settings.licenses"]
-                XCTAssertEqual(licenses.label, "View Licenses")
-                XCTAssertGreaterThanOrEqual(licenses.frame.height, 44)
-                XCTAssertLessThanOrEqual(licenses.frame.height, 45)
-                XCTAssertLessThan(licenses.frame.maxY, row.frame.minY)
+                XCTAssertFalse(app.buttons["fst.settings.licenses"].exists,
+                               "Settings hides Third-Party Licenses when the build uses none")
                 XCTAssertLessThanOrEqual(row.frame.height, 62, "No extra padding around the two-line description")
                 let reset = app.buttons["fst.settings.reset"]
                 XCTAssertEqual(reset.label, "Reset App Settings")

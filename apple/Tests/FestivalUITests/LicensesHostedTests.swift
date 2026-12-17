@@ -14,6 +14,8 @@ import Testing
 @MainActor
 @Test func licensesScreenRendersEmptyThirdPartyOnly() async throws {
     #expect(LicenseManifest.thirdPartySoftware.isEmpty)
+    #expect(LicenseManifest.hasThirdPartyLicenses == !LicenseManifest.thirdPartySoftware.isEmpty)
+    #expect(!LicenseManifest.hasThirdPartyLicenses)
     let session = FestivalSession(factory: { throw FestivalAPIError.invalidResource })
     let size = CGSize(width: 402, height: 700)
     let host = nativeHostedView(

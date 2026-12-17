@@ -26,7 +26,7 @@ public sealed partial class LicensesPage : Page
 
     /// <summary>Reads the bundled manifest.</summary>
     /// <returns>Bytes or <see langword="null"/>.</returns>
-    private static byte[]? ReadManifest()
+    internal static byte[]? ReadManifest()
     {
         try
         {

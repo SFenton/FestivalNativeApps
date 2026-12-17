@@ -17,12 +17,15 @@ public struct SongsHeaderSubtitleTransition: Equatable, Sendable {
     }
 
     public enum Status: Int, Equatable, Sendable {
+        /// The catalogue is loading for the first time or retrying after a failure.
+        case loading = 0
         case filtering = 1
         case updating = 2
         case refreshing = 3
 
         public var text: String {
             switch self {
+            case .loading: "Loading Songs…"
             case .filtering: "Filtering Songs…"
             case .updating: "Updating Songs…"
             case .refreshing: "Refreshing Songs…"
@@ -103,8 +106,13 @@ public struct SongsHeaderSubtitleTransition: Equatable, Sendable {
 
         switch phase {
         case .hidden:
-            // Initial load work belongs to the page-level gate, not this header.
-            break
+            // Nothing is drawn yet, so show the status spinner immediately. This also
+            // keeps work that starts while hidden (publication rollover) from locking
+            // the header out until the next first reveal.
+            phase = .spinner
+            displayedSubtitle = nil
+            phaseStartedAt = now
+            spinnerStartedAt = now
         case .subtitle:
             phase = .subtitleOut
             phaseStartedAt = now
