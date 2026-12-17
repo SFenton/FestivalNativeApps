@@ -916,6 +916,40 @@ final class FestivalSession {
         await syncStateStore.sweepTemporaryFiles()
     }
 
+    /// Promote viewed artwork once when the user enables durable synchronization.
+    ///
+    /// - Parameter references: Canonical catalogue and Shop artwork references.
+    /// - Returns: One-shot memory-to-disk promotion outcome.
+    func promoteMemoryArtwork(
+        references: [ArtworkSyncReference]
+    ) async -> ArtworkPromotionReport {
+        guard artworkSyncWritesEnabled, !isClearingSyncedArtwork,
+              !references.isEmpty else {
+            return .none
+        }
+        let state = await syncStateStore.snapshot()
+        let itemByRaw = Dictionary(
+            state.itemsBySongId.values.map { ($0.raw, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        let candidates = references.map { reference in
+            let item = itemByRaw[reference.raw]
+            return ArtworkPromotionCandidate(
+                url: reference.url,
+                raw: reference.raw,
+                expectedSHA256: item?.sha256
+                    ?? syncStateStore.cachedSHA256(raw: reference.raw),
+                expectedBytes: item?.bytes,
+                contentType: item?.contentType
+            )
+        }
+        let report = await artwork.promoteMemoryToDisk(candidates)
+        if report.promoted > 0 {
+            await syncStorage.refresh(artwork: artwork)
+        }
+        return report
+    }
+
     /// Apply the user preference without disturbing CALayers already painted.
     ///
     /// - Parameter enabled: Whether future bytes may be persisted.

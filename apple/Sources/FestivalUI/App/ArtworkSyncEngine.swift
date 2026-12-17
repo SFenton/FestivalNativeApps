@@ -528,6 +528,18 @@ extension ArtworkSyncEngine {
         let references = await session.artworkSyncReferences()
         guard gen == passGeneration, !session.isClearingSyncedArtwork else { return }
         updatePoolWithoutEvaluation(references)
+        var promotedThisPass = false
+        if inputProvider().sceneActive {
+            let report = await session.promoteMemoryArtwork(references: references)
+            promotedThisPass = report.promoted > 0
+            guard gen == passGeneration, !Task.isCancelled,
+                  !session.isClearingSyncedArtwork else {
+                return
+            }
+            if promotedThisPass {
+                await session.flushArtworkPersistence()
+            }
+        }
         passHasWork = false
         let storage = await session.artwork.storageSnapshot()
         let estimate = storage.count == 0
@@ -570,7 +582,9 @@ extension ArtworkSyncEngine {
             await publishNoWorkProgress(generation: gen)
         }
         guard gen == passGeneration else { return }
-        await runPrimarySync(session: session)
+        await runPrimarySync(
+            session: session, promotedThisPass: promotedThisPass
+        )
     }
 
     func updatePoolWithoutEvaluation(_ references: [ArtworkSyncReference]) {
@@ -581,7 +595,9 @@ extension ArtworkSyncEngine {
         }
     }
 
-    func runPrimarySync(session: FestivalSession) async {
+    func runPrimarySync(
+        session: FestivalSession, promotedThisPass: Bool
+    ) async {
             let gen = passGeneration
             let appVersion = Self.currentAppVersion
             let client: FestivalAPI
@@ -625,7 +641,7 @@ extension ArtworkSyncEngine {
                 }
                 let state: SyncState
                 let artworkDomain: SyncArtworkDomain?
-                var didMutateDisk = false
+                var didMutateDisk = promotedThisPass
                 switch result {
                 case .notModified:
                     state = await session.syncSnapshot()

@@ -1,4 +1,5 @@
 import CryptoKit
+import Darwin
 import Foundation
 import OSLog
 
@@ -21,6 +22,53 @@ public struct ArtworkPayload: Sendable {
     public let data: Data
     public let fromMemory: Bool
     public let source: ArtworkSource
+}
+
+/// One resident artwork candidate that may be promoted to durable storage.
+public struct ArtworkPromotionCandidate: Sendable, Hashable {
+    public let url: URL
+    public let raw: String
+    public let expectedSHA256: String?
+    public let expectedBytes: Int64?
+    public let contentType: String?
+
+    public init(
+        url: URL, raw: String, expectedSHA256: String? = nil,
+        expectedBytes: Int64? = nil, contentType: String? = nil
+    ) {
+        self.url = url
+        self.raw = raw
+        self.expectedSHA256 = expectedSHA256
+        self.expectedBytes = expectedBytes
+        self.contentType = contentType
+    }
+}
+
+/// Outcome of promoting process-memory artwork into the durable cache.
+public struct ArtworkPromotionReport: Sendable, Equatable {
+    public let promoted: Int
+    public let alreadyOnDisk: Int
+    public let mismatched: Int
+    public let notInMemory: Int
+    public let failed: Int
+    public let interrupted: Int
+
+    public static let none = ArtworkPromotionReport(
+        promoted: 0, alreadyOnDisk: 0, mismatched: 0,
+        notInMemory: 0, failed: 0, interrupted: 0
+    )
+
+    public init(
+        promoted: Int, alreadyOnDisk: Int, mismatched: Int,
+        notInMemory: Int, failed: Int, interrupted: Int
+    ) {
+        self.promoted = promoted
+        self.alreadyOnDisk = alreadyOnDisk
+        self.mismatched = mismatched
+        self.notInMemory = notInMemory
+        self.failed = failed
+        self.interrupted = interrupted
+    }
 }
 
 /// HTTP failure metadata needed by the bounded sync engine.
@@ -54,6 +102,11 @@ public struct ArtworkHTTPError: LocalizedError, Sendable {
 
 /// Process-lifetime memory cache with optional local-first persistent backing.
 public actor ArtworkCache {
+    private struct ResidentPromotion: Sendable {
+        let candidate: ArtworkPromotionCandidate
+        let data: Data
+    }
+
     private final class Download: @unchecked Sendable {
         let token: UUID
         let task: Task<Data, Error>
@@ -76,13 +129,18 @@ public actor ArtworkCache {
     private let images = NSCache<NSURL, NSData>()
     private let diskStore: ArtworkDiskStore?
     private var retained: [URL: Data] = [:]
-    private var retainedRecency: [URL] = []
+    private(set) var retainedRecency: [URL] = []
     private var memoryURLs: Set<URL> = []
     private var retainedBytes = 0
     private let retainedByteLimit: Int
     private let retainedEntryLimit = 64
     private var inFlight: [URL: Download] = [:]
     private var generation = 0
+    private var memoryPromotionPending = false
+    private var memoryPromotionArmGeneration: UInt64 = 0
+    #if DEBUG
+    private var debugPromotionPauseHook: (@Sendable () async -> Void)?
+    #endif
     private var lastDiskMaintenanceAt: Date?
     public private(set) var writesEnabled: Bool
     public nonisolated let networkGate: ArtworkNetworkGate
@@ -115,6 +173,7 @@ public actor ArtworkCache {
     /// Discard old in-process art when a caller explicitly advances a generation.
     public func clearForPublicationChange() {
         generation += 1
+        memoryPromotionPending = false
         clearMemory()
         cancelDownloads()
     }
@@ -304,13 +363,164 @@ public actor ArtworkCache {
     /// Allow or pause future disk writes without changing memory or disk reads.
     @discardableResult
     public func setWritesEnabled(_ enabled: Bool) async -> Bool {
-        guard writesEnabled != enabled else { return false }
-        writesEnabled = enabled
-        if !enabled {
-            cancelBulkDownloads()
+        let changed = writesEnabled != enabled
+        if changed {
+            writesEnabled = enabled
+            memoryPromotionPending = enabled
+            if enabled {
+                memoryPromotionArmGeneration &+= 1
+            } else {
+                cancelBulkDownloads()
+            }
         }
         await diskStore?.setWritesEnabled(enabled)
-        return true
+        return changed
+    }
+
+    /// Persist resident encoded bytes once after Album Art Sync becomes writable.
+    ///
+    /// - Parameter candidates: Canonical artwork references known to the current pass.
+    /// - Returns: Promotion counts without changing memory-LRU or notifying recovery observers.
+    public func promoteMemoryToDisk(
+        _ candidates: [ArtworkPromotionCandidate]
+    ) async -> ArtworkPromotionReport {
+        guard !Task.isCancelled else {
+            return ArtworkPromotionReport(
+                promoted: 0, alreadyOnDisk: 0, mismatched: 0,
+                notInMemory: 0, failed: 0, interrupted: 1
+            )
+        }
+        guard memoryPromotionPending, writesEnabled,
+              let diskStore, await diskStore.writesEnabled else {
+            return .none
+        }
+        let startGeneration = generation
+        let startArmGeneration = memoryPromotionArmGeneration
+        guard !Task.isCancelled else {
+            return ArtworkPromotionReport(
+                promoted: 0, alreadyOnDisk: 0, mismatched: 0,
+                notInMemory: 0, failed: 0, interrupted: 1
+            )
+        }
+        var promoted = 0
+        var alreadyOnDisk = 0
+        var mismatched = 0
+        var notInMemory = 0
+        var failed = 0
+        var interrupted = 0
+        var residents: [ResidentPromotion] = []
+        var seenSHAs: Set<String> = []
+
+        for candidate in candidates {
+            guard let data = retained[candidate.url]
+                    ?? (images.object(forKey: candidate.url as NSURL) as Data?) else {
+                notInMemory += 1
+                continue
+            }
+            if let expectedBytes = candidate.expectedBytes,
+               Int64(data.count) != expectedBytes {
+                mismatched += 1
+                continue
+            }
+            if let sha = candidate.expectedSHA256,
+               !seenSHAs.insert(sha).inserted {
+                continue
+            }
+            residents.append(.init(candidate: candidate, data: data))
+        }
+
+        let cachedSHAs = await cachedSHAs(in: Set(
+            residents.compactMap(\.candidate.expectedSHA256)
+        ))
+        let urlCandidates = residents.filter {
+            $0.candidate.expectedSHA256 == nil
+        }
+        let cachedURLs = await cachedReferences(in: urlCandidates.map {
+            ArtworkSyncReference(url: $0.candidate.url, raw: $0.candidate.raw)
+        })
+        #if DEBUG
+        if let hook = debugPromotionPauseHook {
+            await hook()
+        }
+        #endif
+        var persistentIOFailure = false
+
+        for resident in residents {
+            guard !Task.isCancelled, generation == startGeneration,
+                  memoryPromotionArmGeneration == startArmGeneration,
+                  writesEnabled else {
+                interrupted = 1
+                break
+            }
+            let candidate = resident.candidate
+            if let sha = candidate.expectedSHA256,
+               cachedSHAs.contains(sha) {
+                alreadyOnDisk += 1
+                continue
+            }
+            if candidate.expectedSHA256 == nil,
+               cachedURLs.contains(candidate.url) {
+                alreadyOnDisk += 1
+                continue
+            }
+            do {
+                let contentType = candidate.contentType
+                    ?? Self.sniffImageContentType(resident.data)
+                guard let contentType else {
+                    failed += 1
+                    continue
+                }
+                let stored: Bool
+                if let sha = candidate.expectedSHA256 {
+                    try await diskStore.store(
+                        resident.data, sha256: sha, raw: candidate.raw,
+                        contentType: contentType
+                    )
+                    stored = await diskStore.contains(sha256: sha)
+                } else {
+                    try await diskStore.store(
+                        resident.data, for: candidate.url, raw: candidate.raw,
+                        etag: nil, lastModified: nil, contentType: contentType
+                    )
+                    stored = await diskStore.contains(candidate.url)
+                }
+                if stored { promoted += 1 }
+            } catch FestivalAPIError.invalidArtwork {
+                mismatched += 1
+            } catch {
+                let nsError = error as NSError
+                if error is CancellationError {
+                    interrupted = 1
+                    break
+                }
+                if nsError.domain == NSPOSIXErrorDomain,
+                   nsError.code == Int(EWOULDBLOCK) {
+                    interrupted = 1
+                    break
+                }
+                failed += 1
+                if nsError.domain == NSPOSIXErrorDomain,
+                   [Int(EACCES), Int(EIO)].contains(nsError.code)
+                    || (nsError.domain == NSCocoaErrorDomain
+                        && nsError.code == CocoaError.Code.fileWriteOutOfSpace.rawValue) {
+                    persistentIOFailure = true
+                    break
+                }
+            }
+        }
+        let sameArm = generation == startGeneration
+            && memoryPromotionArmGeneration == startArmGeneration
+        if Task.isCancelled || !sameArm || !writesEnabled {
+            interrupted = 1
+        }
+        if sameArm, persistentIOFailure || interrupted == 0 {
+            memoryPromotionPending = false
+        }
+        return ArtworkPromotionReport(
+            promoted: promoted, alreadyOnDisk: alreadyOnDisk,
+            mismatched: mismatched, notInMemory: notInMemory,
+            failed: failed, interrupted: interrupted
+        )
     }
 
     /// Explicitly clear all synced artwork while leaving the mounted layers alone.
@@ -319,10 +529,18 @@ public actor ArtworkCache {
     @discardableResult
     public func clearSyncedArtwork() async -> Bool {
         generation += 1
+        memoryPromotionPending = false
         cancelDownloads()
         clearMemory()
         return await diskStore?.clearArtwork() ?? true
     }
+
+    #if DEBUG
+    /// Test-only hook invoked mid-flight inside `promoteMemoryToDisk` to verify cancellation and re-arming races.
+    func setDebugPromotionPauseHook(_ hook: (@Sendable () async -> Void)?) {
+        debugPromotionPauseHook = hook
+    }
+    #endif
 
     /// Cancel only bulk waiters while preserving visible and prefetch downloads.
     public func cancelBulkDownloads() {
@@ -418,9 +636,7 @@ private extension ArtworkCache {
         let token = UUID()
         let observedGeneration = generation
         let diskStore = self.diskStore
-        let writesEnabled = self.writesEnabled
         let networkPolicy = networkGate.snapshot
-        let persistsFetches = networkGate.persistsFetches
         let recoveryGate = networkGate
         let persistedRaw = raw ?? url.absoluteString
         let task = Task(priority: priority ?? (scope == .bulk ? .utility : .high)) { [weak self] in
@@ -468,7 +684,11 @@ private extension ArtworkCache {
                     throw FestivalAPIError.invalidArtwork
                 }
                 try Task.checkCancellation()
-                if writesEnabled, persistsFetches, let diskStore {
+                guard let self else { throw CancellationError() }
+                let shouldPersist = await self.canPersistDownload(
+                    observedGeneration: observedGeneration
+                ) && recoveryGate.persistsFetches
+                if shouldPersist, let diskStore {
                     do {
                         if let expectedSHA256 {
                             try await diskStore.store(
@@ -492,7 +712,6 @@ private extension ArtworkCache {
                         )
                     }
                 }
-                guard let self else { throw CancellationError() }
                 try await self.finishDownload(
                     response.data, url: url, token: token,
                     observedGeneration: observedGeneration
@@ -545,6 +764,10 @@ private extension ArtworkCache {
         }
     }
 
+    func canPersistDownload(observedGeneration: Int) -> Bool {
+        writesEnabled && generation == observedGeneration
+    }
+
     func discardDownload(url: URL, token: UUID) {
         if inFlight[url]?.token == token {
             inFlight[url] = nil
@@ -565,7 +788,6 @@ private extension ArtworkCache {
         touch(url)
         retained[url] = data
         retainedBytes += data.count
-        retainedRecency.append(url)
         while retained.count > retainedEntryLimit || retainedBytes > retainedByteLimit {
             let oldest = retainedRecency.removeFirst()
             if let evicted = retained.removeValue(forKey: oldest) {
@@ -591,6 +813,20 @@ private extension ArtworkCache {
 
     static func digest(_ data: Data) -> String {
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    internal static func sniffImageContentType(_ data: Data) -> String? {
+        let png = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+        let jpeg = Data([0xFF, 0xD8, 0xFF])
+        if data.starts(with: png) { return "image/png" }
+        if data.starts(with: jpeg) { return "image/jpeg" }
+        let webPHeader = Array(data.prefix(12))
+        if webPHeader.count == 12,
+           Array(webPHeader[0...3]) == Array("RIFF".utf8),
+           Array(webPHeader[8...11]) == Array("WEBP".utf8) {
+            return "image/webp"
+        }
+        return nil
     }
 
     static func matchesExpectedContentLength(_ response: HTTPResult) -> Bool {

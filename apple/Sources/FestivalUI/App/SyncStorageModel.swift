@@ -48,6 +48,7 @@ final class SyncStorageModel {
         trailingTask?.cancel()
         trailingTask = nil
         pendingSnapshot = nil
+        epoch &+= 1
         let snapshot = await artwork.storageSnapshot()
         publishNow(snapshot)
     }

@@ -166,6 +166,33 @@ final class UKArtworkCacheSettingsTests: XCTestCase {
     }
 
     @MainActor
+    func testPausedProgressAfterPromotionSpeaksCountAndWifiFootnote() throws {
+        let harness = try UKArtworkSettingsHarness()
+        harness.session.syncStorage.publishNow(
+            .init(bytes: 138, count: 2, generation: 1)
+        )
+        UIView.performWithoutAnimation {
+            harness.rows.refresh(
+                progress: .init(
+                    phase: .paused(.waitingForWiFi),
+                    cached: 2,
+                    total: 3
+                )
+            )
+            harness.window.layoutIfNeeded()
+        }
+        let progress = try XCTUnwrap(allViews(in: harness.rows.accordion).first {
+            $0.accessibilityIdentifier == "fst.settings.sync.progress"
+        })
+
+        XCTAssertEqual(progress.accessibilityLabel, "Sync Paused")
+        XCTAssertEqual(
+            progress.accessibilityValue,
+            "67%, 2 of 3 covers, Sync resumes on Wi-Fi. Art you view on cellular is still saved."
+        )
+    }
+
+    @MainActor
     func testLifecycleOnlyDidActivateSchedulesForegroundPass() async throws {
         let api = try FestivalAPI(transport: UKArtworkLifecycleTransport())
         let session = FestivalSession(factory: { api })

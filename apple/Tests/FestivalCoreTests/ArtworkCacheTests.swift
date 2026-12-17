@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Testing
 @testable import FestivalCore
@@ -458,4 +459,322 @@ private actor HeldArtworkTransport: HTTPTransport {
     #expect(payload.data == data)
     #expect(payload.source == .disk)
     #expect(await transport.requestCount() == 0)
+}
+
+@Test func syncOnPromotesMemoryArtworkOnceToTheExpectedSHA() async throws {
+    let data = try artworkFixture()
+    let sha = ArtworkHTTPError.digest(data)
+    let root = FileManager.default.temporaryDirectory
+        .appendingPathComponent("fst-memory-promotion-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let disk = ArtworkDiskStore(rootDirectory: root, writesEnabled: false)
+    let cache = ArtworkCache(
+        transport: CountingImageTransport(data: data),
+        diskStore: disk, writesEnabled: false
+    )
+    let url = URL(string: "https://cdn2.unrealengine.com/promoted.png")!
+    _ = try await cache.load(url, raw: "promoted.png")
+    #expect(!(await disk.contains(url)))
+
+    #expect(await cache.setWritesEnabled(true))
+    let candidate = ArtworkPromotionCandidate(
+        url: url, raw: "promoted.png", expectedSHA256: sha,
+        expectedBytes: Int64(data.count), contentType: "image/png"
+    )
+    let report = await cache.promoteMemoryToDisk([candidate])
+
+    #expect(report == .init(
+        promoted: 1, alreadyOnDisk: 0, mismatched: 0,
+        notInMemory: 0, failed: 0, interrupted: 0
+    ))
+    #expect(await disk.contains(sha256: sha))
+    #expect(await cache.promoteMemoryToDisk([candidate]) == .none)
+}
+
+@Test func memoryPromotionSkipsSizeAndSHAMismatchesWithoutTouchingMemory() async throws {
+    let data = try artworkFixture()
+    let root = FileManager.default.temporaryDirectory
+        .appendingPathComponent("fst-memory-mismatch-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let disk = ArtworkDiskStore(rootDirectory: root, writesEnabled: false)
+    let transport = CountingImageTransport(data: data)
+    let cache = ArtworkCache(
+        transport: transport, diskStore: disk, writesEnabled: false
+    )
+    let url = URL(string: "https://cdn2.unrealengine.com/mismatch.png")!
+    _ = try await cache.load(url, raw: "mismatch.png")
+    let recency = await cache.retainedRecency
+    #expect(await cache.setWritesEnabled(true))
+
+    let report = await cache.promoteMemoryToDisk([
+        ArtworkPromotionCandidate(
+            url: url, raw: "mismatch.png",
+            expectedSHA256: ArtworkHTTPError.digest(data),
+            expectedBytes: Int64(data.count + 1)
+        ),
+        ArtworkPromotionCandidate(
+            url: url, raw: "mismatch.png",
+            expectedSHA256: String(repeating: "0", count: 64),
+            expectedBytes: Int64(data.count)
+        ),
+    ])
+
+    #expect(report.mismatched == 2)
+    #expect(report.promoted == 0)
+    #expect(await cache.storageSnapshot().count == 0)
+    #expect(await cache.retainedRecency == recency)
+    #expect((try await cache.load(url, allowNetwork: false)).source == .memory)
+    #expect(await transport.requestCount() == 1)
+}
+
+@Test func urlPromotionUsesSelfDigestAndRejectsUnknownMagicBytes() async throws {
+    let data = try artworkFixture()
+    let sha = ArtworkHTTPError.digest(data)
+    let validRoot = FileManager.default.temporaryDirectory
+        .appendingPathComponent("fst-url-promotion-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: validRoot) }
+    let validDisk = ArtworkDiskStore(
+        rootDirectory: validRoot, writesEnabled: false
+    )
+    let validCache = ArtworkCache(
+        transport: CountingImageTransport(data: data),
+        diskStore: validDisk, writesEnabled: false
+    )
+    let validURL = URL(string: "https://cdn2.unrealengine.com/url.png")!
+    _ = try await validCache.load(validURL, raw: "url.png")
+    #expect(await validCache.setWritesEnabled(true))
+    let validReport = await validCache.promoteMemoryToDisk([
+        ArtworkPromotionCandidate(url: validURL, raw: "url.png")
+    ])
+    #expect(validReport.promoted == 1)
+    #expect(await validDisk.contains(validURL))
+    #expect(await validDisk.contains(sha256: sha))
+
+    let invalidRoot = FileManager.default.temporaryDirectory
+        .appendingPathComponent("fst-url-magic-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: invalidRoot) }
+    let invalidDisk = ArtworkDiskStore(
+        rootDirectory: invalidRoot, writesEnabled: false
+    )
+    let invalidCache = ArtworkCache(
+        transport: FixedArtworkTransport(.init(
+            status: 200, data: Data("not-an-image".utf8),
+            headers: ["Content-Type": "image/png"]
+        )),
+        diskStore: invalidDisk,
+        writesEnabled: false
+    )
+    let invalidURL = URL(string: "https://cdn2.unrealengine.com/invalid.png")!
+    _ = try await invalidCache.load(invalidURL, raw: "invalid.png")
+    #expect(await invalidCache.setWritesEnabled(true))
+    let invalidReport = await invalidCache.promoteMemoryToDisk([
+        ArtworkPromotionCandidate(url: invalidURL, raw: "invalid.png")
+    ])
+    #expect(invalidReport.failed == 1)
+    #expect(invalidReport.promoted == 0)
+    #expect(!(await invalidDisk.contains(invalidURL)))
+}
+
+@Test func promotionArmingSurvivesCancelAndDisarmsOnOffOrClear() async throws {
+    let data = try artworkFixture()
+    let root = FileManager.default.temporaryDirectory
+        .appendingPathComponent("fst-promotion-arming-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let disk = ArtworkDiskStore(rootDirectory: root, writesEnabled: false)
+    let cache = ArtworkCache(
+        transport: CountingImageTransport(data: data),
+        diskStore: disk, writesEnabled: false
+    )
+    let url = URL(string: "https://cdn2.unrealengine.com/armed.png")!
+    _ = try await cache.load(url, raw: "armed.png")
+    #expect(await cache.setWritesEnabled(true))
+    let candidate = ArtworkPromotionCandidate(
+        url: url, raw: "armed.png",
+        expectedSHA256: ArtworkHTTPError.digest(data),
+        expectedBytes: Int64(data.count),
+        contentType: "image/png"
+    )
+    let cancelled = Task {
+        withUnsafeCurrentTask { $0?.cancel() }
+        return await cache.promoteMemoryToDisk([candidate])
+    }
+    let interrupted = await cancelled.value
+    #expect(interrupted.interrupted == 1)
+
+    let completed = await cache.promoteMemoryToDisk([candidate])
+    #expect(completed.promoted == 1)
+    #expect(await cache.promoteMemoryToDisk([candidate]) == .none)
+    await disk.setWritesEnabled(false)
+    #expect(!(await cache.setWritesEnabled(true)))
+    #expect(await disk.writesEnabled)
+
+    #expect(await cache.setWritesEnabled(false))
+    #expect(await cache.promoteMemoryToDisk([candidate]) == .none)
+    #expect(await cache.setWritesEnabled(true))
+    await cache.clearSyncedArtwork()
+    #expect(await cache.promoteMemoryToDisk([candidate]) == .none)
+    await cache.clearForPublicationChange()
+    #expect(await cache.promoteMemoryToDisk([candidate]) == .none)
+}
+
+@Test func inFlightArtworkRechecksPersistencePolicyAtCompletion() async throws {
+    let data = try artworkFixture()
+    let offRoot = FileManager.default.temporaryDirectory
+        .appendingPathComponent("fst-in-flight-off-on-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: offRoot) }
+    let offDisk = ArtworkDiskStore(
+        rootDirectory: offRoot, writesEnabled: false
+    )
+    let offTransport = HeldArtworkTransport(data: data)
+    let offCache = ArtworkCache(
+        transport: offTransport, diskStore: offDisk,
+        networkGate: .open(), writesEnabled: false
+    )
+    let offURL = URL(string: "https://cdn2.unrealengine.com/off-on.png")!
+    let startedOff = Task { try await offCache.load(offURL, raw: "off-on.png") }
+    await offTransport.waitForRequest()
+    #expect(await offCache.setWritesEnabled(true))
+    await offTransport.release()
+    _ = try await startedOff.value
+    #expect(await offDisk.contains(offURL))
+
+    let onRoot = FileManager.default.temporaryDirectory
+        .appendingPathComponent("fst-in-flight-on-off-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: onRoot) }
+    let onDisk = ArtworkDiskStore(rootDirectory: onRoot)
+    let onTransport = HeldArtworkTransport(data: data)
+    let onCache = ArtworkCache(
+        transport: onTransport, diskStore: onDisk,
+        networkGate: .open()
+    )
+    let onURL = URL(string: "https://cdn2.unrealengine.com/on-off.png")!
+    let startedOn = Task { try await onCache.load(onURL, raw: "on-off.png") }
+    await onTransport.waitForRequest()
+    #expect(await onCache.setWritesEnabled(false))
+    await onTransport.release()
+    _ = try await startedOn.value
+    #expect(!(await onDisk.contains(onURL)))
+    #expect((try await onCache.load(onURL, allowNetwork: false)).source == .memory)
+}
+
+@Test func rememberingArtworkKeepsOneLRURecencyEntry() async throws {
+    let data = try artworkFixture()
+    let transport = CountingImageTransport(data: data)
+    let cache = ArtworkCache(transport: transport)
+    let url = URL(string: "https://cdn2.unrealengine.com/lru.png")!
+
+    _ = try await cache.load(url)
+    #expect(await cache.retainedRecency == [url])
+    _ = try await cache.load(url)
+    #expect(await cache.retainedRecency == [url])
+}
+
+private actor PromotionTestGate {
+    private var entered = false
+    private var enteredWaiter: CheckedContinuation<Void, Never>?
+    private var released = false
+    private var releaseWaiter: CheckedContinuation<Void, Never>?
+
+    func pause() async {
+        entered = true
+        enteredWaiter?.resume()
+        enteredWaiter = nil
+        if !released {
+            await withCheckedContinuation { releaseWaiter = $0 }
+        }
+    }
+
+    func waitUntilEntered() async {
+        if entered { return }
+        await withCheckedContinuation { enteredWaiter = $0 }
+    }
+
+    func release() {
+        released = true
+        releaseWaiter?.resume()
+        releaseWaiter = nil
+    }
+}
+
+@Test func cancelledEmptyPromotionKeepsFlagArmedAndSniffsJPEGAndWebP() async throws {
+    let root = FileManager.default.temporaryDirectory
+        .appendingPathComponent("fst-cancel-empty-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let data = try artworkFixture()
+    let transport = CountingImageTransport(data: data)
+    let disk = ArtworkDiskStore(rootDirectory: root, writesEnabled: false)
+    let cache = ArtworkCache(
+        transport: transport, diskStore: disk,
+        networkGate: .open(), writesEnabled: false
+    )
+    let url = URL(string: "https://cdn2.unrealengine.com/armed.png")!
+    _ = try await cache.load(url, raw: "armed.png")
+    #expect(await cache.setWritesEnabled(true))
+
+    let gate = PromotionTestGate()
+    await cache.setDebugPromotionPauseHook { await gate.pause() }
+    let inFlight = Task { await cache.promoteMemoryToDisk([]) }
+    await gate.waitUntilEntered()
+    inFlight.cancel()
+    await gate.release()
+    let cancelledReport = await inFlight.value
+    #expect(cancelledReport.interrupted == 1)
+
+    // Subsequent uncancelled pass must still see memoryPromotionPending == true.
+    await cache.setDebugPromotionPauseHook(nil)
+    let report = await cache.promoteMemoryToDisk([
+        ArtworkPromotionCandidate(url: url, raw: "armed.png")
+    ])
+    #expect(report.promoted == 1)
+    #expect(await disk.contains(url))
+
+    // Magic-byte sniffing for JPEG and WebP.
+    let jpeg = Data([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10])
+    let webp = Data([0x52, 0x49, 0x46, 0x46, 0x24, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50])
+    #expect(ArtworkCache.sniffImageContentType(jpeg) == "image/jpeg")
+    #expect(ArtworkCache.sniffImageContentType(webp) == "image/webp")
+}
+
+@Test func rearmedPromotionIsNotDisarmedByPriorToggleGeneration() async throws {
+    let root = FileManager.default.temporaryDirectory
+        .appendingPathComponent("fst-rearm-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let data = try artworkFixture()
+    let transport = CountingImageTransport(data: data)
+    let disk = ArtworkDiskStore(rootDirectory: root, writesEnabled: false)
+    let cache = ArtworkCache(
+        transport: transport, diskStore: disk,
+        networkGate: .open(), writesEnabled: false
+    )
+    let url1 = URL(string: "https://cdn2.unrealengine.com/rearm-1.png")!
+    let url2 = URL(string: "https://cdn2.unrealengine.com/rearm-2.png")!
+    _ = try await cache.load(url1, raw: "rearm-1.png")
+    #expect(await cache.setWritesEnabled(true))
+
+    // Suspend pass 1 mid-flight, then overlap OFF -> load url2 -> ON before pass 1 finishes.
+    let gate = PromotionTestGate()
+    await cache.setDebugPromotionPauseHook { await gate.pause() }
+    let firstPass = Task {
+        await cache.promoteMemoryToDisk([
+            ArtworkPromotionCandidate(url: url1, raw: "rearm-1.png")
+        ])
+    }
+    await gate.waitUntilEntered()
+    await cache.setDebugPromotionPauseHook(nil)
+    #expect(await cache.setWritesEnabled(false))
+    _ = try await cache.load(url2, raw: "rearm-2.png")
+    #expect(await cache.setWritesEnabled(true))
+    await gate.release()
+
+    let firstReport = await firstPass.value
+    #expect(firstReport.interrupted == 1)
+
+    // The older pass must not have disarmed the newer OFF -> ON arming generation.
+    let secondReport = await cache.promoteMemoryToDisk([
+        ArtworkPromotionCandidate(url: url1, raw: "rearm-1.png"),
+        ArtworkPromotionCandidate(url: url2, raw: "rearm-2.png"),
+    ])
+    #expect(secondReport.promoted == 2)
+    #expect(await disk.contains(url1))
+    #expect(await disk.contains(url2))
 }
