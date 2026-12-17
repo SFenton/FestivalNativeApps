@@ -26,11 +26,23 @@ private final class CountingUnsupportedHintSocket: SyncHintSocket, @unchecked Se
     }
 }
 
-private struct HeldPublicationSocket: PublicationLiveSocket {
+private final class HeldPublicationSocket: PublicationLiveSocket, @unchecked Sendable {
+    private let lock = NSLock()
+    private var connections = 0
+
     func connect(
         to url: URL
     ) -> AsyncThrowingStream<PublicationSocketEvent, any Error> {
-        AsyncThrowingStream { _ in }
+        lock.lock()
+        connections += 1
+        lock.unlock()
+        return AsyncThrowingStream { _ in }
+    }
+
+    func count() -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return connections
     }
 }
 
@@ -65,9 +77,10 @@ private struct LivePublicationTransport: HTTPTransport {
 @Test @MainActor
 func liveConnectionRemembersUnsupportedSyncHintsAcrossForegroundCycles() async throws {
     let hints = CountingUnsupportedHintSocket()
+    let legacy = HeldPublicationSocket()
     let connection = PublicationLiveConnection(
         socket: hints,
-        legacySocket: HeldPublicationSocket(),
+        legacySocket: legacy,
         sleep: { try await Task.sleep(for: $0) },
         randomUnit: { 0 }
     )
@@ -78,11 +91,13 @@ func liveConnectionRemembersUnsupportedSyncHintsAcrossForegroundCycles() async t
     let session = FestivalSession(factory: { client }, liveConnection: connection)
     let token = UUID()
     connection.acquire(token, session: session)
+    // Wait until the legacy fallback opens so we know `.unsupported` was processed.
     for _ in 0..<500 {
-        if hints.count() > 0 { break }
+        if hints.count() > 0 && legacy.count() > 0 { break }
         try await Task.sleep(for: .milliseconds(10))
     }
     #expect(hints.count() == 1)
+    #expect(legacy.count() >= 1)
     connection.release(token)
 
     let second = UUID()

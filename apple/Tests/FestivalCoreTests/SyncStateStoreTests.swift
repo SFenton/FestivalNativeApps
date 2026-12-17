@@ -99,7 +99,7 @@ private func syncItem(song: String = "song-1", sha: String, raw: String = "same.
 @Test func artworkSyncStateClearDoesNotRemoveSongsSnapshot() async throws {
     let root = FileManager.default.temporaryDirectory
         .appendingPathComponent("fst-sync-state-siblings-\(UUID().uuidString)")
-    defer { try? FileManager.default.removeItem(at: root.deletingLastPathComponent()) }
+    defer { try? FileManager.default.removeItem(at: root) }
     let store = SyncStateStore(rootDirectory: root.appendingPathComponent("ArtworkState"))
     let songs = root.appendingPathComponent("Songs/v1/snapshot.json")
     try FileManager.default.createDirectory(

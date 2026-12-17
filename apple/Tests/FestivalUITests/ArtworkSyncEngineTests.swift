@@ -973,9 +973,25 @@ private actor SyncPassProbe {
         let secondData = fixtureArtworkPNG(index: 1)
         let first = fixtureSyncItem(songId: "first", data: firstData)
         let second = fixtureSyncItem(songId: "second", data: secondData)
+        actor RepairManifestGate {
+            private var waiter: CheckedContinuation<Void, Never>?
+            private var released = false
+
+            func wait() async {
+                if released { return }
+                await withCheckedContinuation { waiter = $0 }
+            }
+
+            func release() {
+                released = true
+                waiter?.resume()
+                waiter = nil
+            }
+        }
+        let manifestGate = RepairManifestGate()
         let transport = SyncCoordinatorTransport { request in
             if request.url?.path == "/api/sync" {
-                try await Task.sleep(for: .milliseconds(75))
+                await manifestGate.wait()
                 return HTTPResult(status: 304, data: Data())
             }
             #expect(request.url?.path == "/api/sync/artwork/\(second.sha256)")
@@ -1025,8 +1041,10 @@ private actor SyncPassProbe {
             coordinator.progress.phase == .syncing
                 && coordinator.progress.cached == 1
                 && coordinator.progress.total == 2
+                && recorder.phases.contains(.syncing)
         }
         #expect(recorder.phases.contains(.syncing))
+        await manifestGate.release()
         await waitForArtworkSync {
             coordinator.progress.phase == .complete
         }
