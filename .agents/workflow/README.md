@@ -13,6 +13,7 @@
 | [release-machine.md](release-machine.md) | CI checks, the iOS App Store Connect build/submit tooling, release credentials and enabling other platforms |
 | [release-android.md](release-android.md) | Android App Bundles to Google Play testing: signing, Play API publishing and the one-time owner setup |
 | [windows-relay.md](windows-relay.md) | Running Android/Windows lanes on `sfenton-music` and moving their history via `tools/win_relay.py` |
+| [pull-requests.md](pull-requests.md) | Safe task selection, preflight, push, PR creation, linking and cross-repo idempotency |
 | [android-windows-backlog.md](android-windows-backlog.md) | Queued Android/Windows work while the Windows host is reserved |
 | [backlog-android.md](backlog-android.md) | Android-only queue |
 | [backlog-windows.md](backlog-windows.md) | Windows-only queue |
