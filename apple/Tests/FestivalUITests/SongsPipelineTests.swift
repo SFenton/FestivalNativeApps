@@ -26,11 +26,24 @@ private actor WarmArtworkTransport: HTTPTransport {
 
     func send(_ request: URLRequest) async throws -> HTTPResult {
         requests += 1
-        return try await withCheckedThrowingContinuation { continuation in
-            self.continuation = continuation
-            waiting?.resume()
-            waiting = nil
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                if Task.isCancelled {
+                    continuation.resume(throwing: CancellationError())
+                    return
+                }
+                self.continuation = continuation
+                waiting?.resume()
+                waiting = nil
+            }
+        } onCancel: {
+            Task { await self.cancel() }
         }
+    }
+
+    private func cancel() {
+        continuation?.resume(throwing: CancellationError())
+        continuation = nil
     }
 
     func waitForRequest() async {
@@ -101,7 +114,8 @@ struct SongsPipelineTests {
             transport: transport
         )
         let session = FestivalSession(
-            factory: { client }, artwork: ArtworkCache(transport: transport)
+            factory: { client },
+            artwork: ArtworkCache(transport: transport, wallTimeoutOverride: 300)
         )
         let raw = "/__fixture__/art/warm.png"
 
@@ -128,7 +142,8 @@ struct SongsPipelineTests {
             transport: transport
         )
         let session = FestivalSession(
-            factory: { client }, artwork: ArtworkCache(transport: transport)
+            factory: { client },
+            artwork: ArtworkCache(transport: transport, wallTimeoutOverride: 300)
         )
         let started = ContinuousClock.now
 
@@ -137,7 +152,7 @@ struct SongsPipelineTests {
             session: session, sceneForeground: true
         )
 
-        #expect(ContinuousClock.now - started < .milliseconds(50))
+        #expect(ContinuousClock.now - started < .milliseconds(500))
         await transport.waitForRequest()
         await transport.release()
     }

@@ -3,6 +3,7 @@ import FestivalCore
 import Observation
 import CoreGraphics
 import OSLog
+import os
 
 /// NSCache evicts decoded pixels automatically when the process is under pressure.
 private final class DecodedArtwork: NSObject {
@@ -146,6 +147,8 @@ final class FestivalSession {
     @ObservationIgnored
     nonisolated(unsafe) private var artworkSettingsObserver: NSObjectProtocol?
     @ObservationIgnored
+    private let artworkStartupTask = OSAllocatedUnfairLock<Task<Void, Never>?>(initialState: nil)
+    @ObservationIgnored
     private var artworkPreferenceTask: Task<Void, Never>?
     @ObservationIgnored
     private var observedArtworkPreference = true
@@ -242,16 +245,22 @@ final class FestivalSession {
         )
         artworkSettingsObserver = NotificationCenter.default.addObserver(
             forName: UserDefaults.didChangeNotification,
-            object: nil, queue: .main
+            object: artworkSettingsStorage, queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.coalesceArtworkPreference() }
         }
-        Task { [weak self, observedArtworkPreference] in
-            guard let self else { return }
-            await self.setArtworkSyncWritesEnabled(observedArtworkPreference)
-            await self.seedDiskArtworkPaths()
-            let stream = await self.artwork.storageSnapshotUpdates()
-            self.syncStorage.observe(stream, artwork: self.artwork)
+        if artwork.hasDiskStore || !observedArtworkPreference {
+            let startupTask = Task { [weak self, observedArtworkPreference] in
+                guard let self else { return }
+                await self.setArtworkSyncWritesEnabled(observedArtworkPreference)
+                guard !Task.isCancelled, self.artwork.hasDiskStore else { return }
+                await self.seedDiskArtworkPaths()
+                guard !Task.isCancelled else { return }
+                let stream = await self.artwork.storageSnapshotUpdates()
+                guard !Task.isCancelled else { return }
+                self.syncStorage.observe(stream, artwork: self.artwork)
+            }
+            artworkStartupTask.withLock { $0 = startupTask }
         }
     }
 
@@ -259,6 +268,11 @@ final class FestivalSession {
         if let artworkSettingsObserver {
             NotificationCenter.default.removeObserver(artworkSettingsObserver)
         }
+        artworkStartupTask.withLock { task -> Task<Void, Never>? in
+            let previous = task
+            task = nil
+            return previous
+        }?.cancel()
     }
 
     /// Reuse the same client while the process remains alive.

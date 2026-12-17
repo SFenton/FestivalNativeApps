@@ -502,9 +502,14 @@ private actor SyncPassProbe {
         timeout: Duration = .seconds(10),
         _ predicate: @escaping @MainActor () -> Bool
     ) async {
-        let started = ContinuousClock.now
-        while !predicate(), ContinuousClock.now - started < timeout {
-            try? await Task.sleep(for: .milliseconds(10))
+        // Count the wait's own requested sleeps rather than wall-clock time so
+        // main-actor starvation under `swift test --parallel` cannot exhaust it.
+        var spent: Duration = .zero
+        var interval: Duration = .milliseconds(10)
+        while !predicate(), spent < timeout {
+            try? await Task.sleep(for: interval)
+            spent += interval
+            interval = min(interval * 3 / 2, .milliseconds(100))
         }
         #expect(predicate())
     }
@@ -1790,14 +1795,15 @@ private actor SyncPassProbe {
         preferenceProvider: { true }
     )
     coordinator.refresh()
-    let started = ContinuousClock.now
-    while ContinuousClock.now - started < .seconds(15) {
+    var backoffSpent: Duration = .zero
+    while backoffSpent < .seconds(15) {
         let paths = await transport.requestedPaths()
         if paths.filter({ $0 == "/api/sync/artwork/\(sha)" }).count >= 8,
            coordinator.progress.phase == ArtworkSyncPhase.paused(.backoff) {
             break
         }
         try await Task.sleep(for: .milliseconds(50))
+        backoffSpent += .milliseconds(50)
     }
     let requested = await transport.requestedPaths()
     #expect(requested.contains("/api/sync"))
@@ -1850,10 +1856,11 @@ private actor SyncPassProbe {
         preferenceProvider: { true }
     )
     coordinator.refresh()
-    let quarantineStarted = ContinuousClock.now
+    var quarantineSpent: Duration = .zero
     while coordinator.progress.phase != .paused(.itemsUnavailable),
-          ContinuousClock.now - quarantineStarted < .seconds(15) {
+          quarantineSpent < .seconds(15) {
         try await Task.sleep(for: .milliseconds(25))
+        quarantineSpent += .milliseconds(25)
     }
     #expect(coordinator.progress.phase == .paused(.itemsUnavailable))
     #expect(coordinator.progress.cached == 0)

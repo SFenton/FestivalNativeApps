@@ -970,11 +970,24 @@ private actor JoinedArtworkTransport: HTTPTransport {
                 headers: ["Content-Type": "image/png"]
             )
         }
-        return try await withCheckedThrowingContinuation { continuation in
-            first = continuation
-            waiting?.resume()
-            waiting = nil
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                if Task.isCancelled {
+                    continuation.resume(throwing: CancellationError())
+                    return
+                }
+                first = continuation
+                waiting?.resume()
+                waiting = nil
+            }
+        } onCancel: {
+            Task { await self.cancelFirst() }
         }
+    }
+
+    private func cancelFirst() {
+        first?.resume(throwing: CancellationError())
+        first = nil
     }
 
     func waitForFirstRequest() async {
@@ -1008,7 +1021,8 @@ private actor JoinedArtworkTransport: HTTPTransport {
         transport: transport
     )
     let session = FestivalSession(
-        factory: { client }, artwork: ArtworkCache(transport: transport)
+        factory: { client },
+        artwork: ArtworkCache(transport: transport, wallTimeoutOverride: 300)
     )
     let raw = "/__fixture__/art/joined.png"
     _ = session.prefetchArtwork(
@@ -1038,7 +1052,8 @@ private actor JoinedArtworkTransport: HTTPTransport {
         transport: transport
     )
     let session = FestivalSession(
-        factory: { client }, artwork: ArtworkCache(transport: transport)
+        factory: { client },
+        artwork: ArtworkCache(transport: transport, wallTimeoutOverride: 300)
     )
     let raw = "/__fixture__/art/retry.png"
     _ = session.prefetchArtwork(
@@ -1068,7 +1083,8 @@ private actor JoinedArtworkTransport: HTTPTransport {
         transport: transport
     )
     let session = FestivalSession(
-        factory: { client }, artwork: ArtworkCache(transport: transport)
+        factory: { client },
+        artwork: ArtworkCache(transport: transport, wallTimeoutOverride: 300)
     )
     let raw = "/__fixture__/art/cancel-prefetch.png"
     let handle = try #require(session.prefetchArtwork(

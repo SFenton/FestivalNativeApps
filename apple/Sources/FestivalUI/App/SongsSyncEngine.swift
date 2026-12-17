@@ -88,6 +88,10 @@ final class SongsSyncEngine {
     private var initialAttemptStarted = false
     @ObservationIgnored
     private var initialAttemptSettled = false
+    @ObservationIgnored
+    var initialAttemptTimeoutOverride: Duration?
+    @ObservationIgnored
+    var stagingTimeoutOverride: Duration?
 
     init(
         session: FestivalSession,
@@ -176,7 +180,9 @@ final class SongsSyncEngine {
     /// Wait for the launch attempt without gating sessions that never started it.
     func waitForInitialAttempt(timeout: Duration) async {
         guard initialAttemptStarted, !initialAttemptSettled else { return }
-        let deadline = ContinuousClock.now.advanced(by: timeout)
+        let deadline = ContinuousClock.now.advanced(
+            by: initialAttemptTimeoutOverride ?? timeout
+        )
         while initialAttemptStarted, !initialAttemptSettled,
               ContinuousClock.now < deadline, !Task.isCancelled {
             try? await Task.sleep(for: .milliseconds(10))
@@ -223,12 +229,13 @@ final class SongsSyncEngine {
         stagingTimeoutTask?.cancel()
         let token = UUID()
         let base = sleep
+        let timeout = stagingTimeoutOverride ?? .seconds(10)
         return await withCheckedContinuation { continuation in
             stagingWaiter = StagingWaiter(
                 token: token, target: target, continuation: continuation
             )
             stagingTimeoutTask = Task { @MainActor [weak self] in
-                try? await base(.seconds(10))
+                try? await base(timeout)
                 self?.finishStagingWaiter(token: token, payload: nil)
             }
             sync(.publication)

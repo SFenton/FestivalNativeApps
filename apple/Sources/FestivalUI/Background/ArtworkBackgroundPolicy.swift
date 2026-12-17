@@ -90,7 +90,9 @@ final class ArtworkNetworkStatus {
         #endif
         for name in names {
             center.addObserver(
-                forName: name, object: nil, queue: .main
+                forName: name,
+                object: name == UserDefaults.didChangeNotification ? UserDefaults.standard : nil,
+                queue: .main
             ) { [weak self] _ in
                 MainActor.assumeIsolated { self?.refreshGate() }
             }

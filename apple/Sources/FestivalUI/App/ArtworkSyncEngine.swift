@@ -198,7 +198,9 @@ final class SyncCoordinator {
         #endif
         for name in names {
             observations.append(center.addObserver(
-                forName: name, object: nil, queue: .main
+                forName: name,
+                object: name == UserDefaults.didChangeNotification ? UserDefaults.standard : nil,
+                queue: .main
             ) { [weak self] note in
                 let noteName = note.name
                 MainActor.assumeIsolated {

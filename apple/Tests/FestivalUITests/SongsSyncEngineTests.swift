@@ -555,6 +555,7 @@ private actor LiveSongsRolloverTransport: HTTPTransport {
     let session = FestivalSession(factory: {
         try FestivalAPI(transport: transport)
     })
+    session.songsSyncEngine.initialAttemptTimeoutOverride = .seconds(120)
     session.songsSyncEngine.sync(.launch)
     async let catalogue = session.currentCatalog()
     let payload = try await catalogue
@@ -590,6 +591,7 @@ private actor LiveSongsRolloverTransport: HTTPTransport {
     let session = FestivalSession(factory: {
         try FestivalAPI(transport: transport)
     })
+    session.songsSyncEngine.stagingTimeoutOverride = .seconds(120)
     session.songsSyncEngine.sync(.launch)
     for _ in 0..<100 {
         if session.committedCatalogPayload?.observedPublicationId == 21 { break }

@@ -144,6 +144,10 @@ public actor ArtworkCache {
     private var lastDiskMaintenanceAt: Date?
     public private(set) var writesEnabled: Bool
     public nonisolated let networkGate: ArtworkNetworkGate
+    private let wallTimeoutOverride: TimeInterval?
+
+    /// Whether this cache is backed by a durable disk store.
+    public nonisolated var hasDiskStore: Bool { diskStore != nil }
 
     /// Use the same ephemeral transport contract as the JSON client.
     ///
@@ -151,13 +155,15 @@ public actor ArtworkCache {
     ///   - transport: Injectable, disk-cache-free HTTP transport.
     ///   - memoryLimit: Maximum raw-artwork bytes retained within this process.
     ///   - diskStore: Optional app-owned persistence. Bare tests default to memory only.
+    ///   - wallTimeoutOverride: Optional per-request wall timeout override for deterministic tests.
     public init(
         transport: (any HTTPTransport)? = nil,
         bulkTransport: (any HTTPTransport)? = nil,
         memoryLimit: Int = 32_000_000,
         diskStore: ArtworkDiskStore? = nil,
         networkGate: ArtworkNetworkGate = .open(),
-        writesEnabled: Bool = true
+        writesEnabled: Bool = true,
+        wallTimeoutOverride: TimeInterval? = nil
     ) {
         self.interactiveTransport = transport
             ?? URLSessionHTTPTransport(maximumConnectionsPerHost: 6)
@@ -166,6 +172,7 @@ public actor ArtworkCache {
         self.diskStore = diskStore
         self.networkGate = networkGate
         self.writesEnabled = writesEnabled
+        self.wallTimeoutOverride = wallTimeoutOverride
         images.totalCostLimit = max(1, memoryLimit)
         retainedByteLimit = max(1, min(memoryLimit, 16_000_000))
     }
@@ -654,9 +661,10 @@ private extension ArtworkCache {
                     request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
                 }
                 let response: HTTPResult
+                let wallTimeout = self?.wallTimeoutOverride ?? timeouts.wall
                 do {
                     response = try await Self.send(
-                        request, with: transport, wallTimeout: timeouts.wall
+                        request, with: transport, wallTimeout: wallTimeout
                     )
                 } catch let error as URLError
                     where error.networkUnavailableReason == .expensive

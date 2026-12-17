@@ -1,17 +1,21 @@
 import Foundation
 import Observation
+import os
 import FestivalCore
 
 /// Main-actor projection of reactive `Sync/Artwork/v2` byte usage.
 @MainActor
 @Observable
 final class SyncStorageModel {
+    private struct TaskHandles {
+        var update: Task<Void, Never>?
+        var trailing: Task<Void, Never>?
+    }
+
     private(set) var bytes: Int64 = 0
     private(set) var count = 0
     @ObservationIgnored
-    private var updateTask: Task<Void, Never>?
-    @ObservationIgnored
-    private var trailingTask: Task<Void, Never>?
+    private let tasks = OSAllocatedUnfairLock<TaskHandles>(initialState: .init())
     @ObservationIgnored
     private var pendingSnapshot: ArtworkStorageSnapshot?
     @ObservationIgnored
@@ -20,6 +24,27 @@ final class SyncStorageModel {
     private var minimumGeneration = 0
     @ObservationIgnored
     private var lastPublishedAt: ContinuousClock.Instant?
+
+    deinit {
+        let handles = tasks.withLock { state -> TaskHandles in
+            let previous = state
+            state = .init()
+            return previous
+        }
+        handles.update?.cancel()
+        handles.trailing?.cancel()
+    }
+
+    /// Cancel active usage observation tasks explicitly.
+    func stop() {
+        let handles = tasks.withLock { state -> TaskHandles in
+            let previous = state
+            state = .init()
+            return previous
+        }
+        handles.update?.cancel()
+        handles.trailing?.cancel()
+    }
 
     var formatted: String {
         let formatter = ByteCountFormatter()
@@ -36,17 +61,14 @@ final class SyncStorageModel {
 
     /// Observe atomic usage snapshots with leading/trailing 250 ms coalescing.
     func observe(_ stream: AsyncStream<ArtworkStorageSnapshot>?, artwork: ArtworkCache) {
-        updateTask?.cancel()
-        trailingTask?.cancel()
-        trailingTask = nil
+        stop()
         epoch &+= 1
         startObservation(stream, artwork: artwork, observerEpoch: epoch)
     }
 
     /// Immediately publish the exact latest durable snapshot.
     func refresh(artwork: ArtworkCache) async {
-        trailingTask?.cancel()
-        trailingTask = nil
+        cancelTrailing()
         pendingSnapshot = nil
         epoch &+= 1
         let snapshot = await artwork.storageSnapshot()
@@ -55,8 +77,7 @@ final class SyncStorageModel {
 
     /// Publish a completed snapshot without waiting for the display throttle.
     func publishNow(_ snapshot: ArtworkStorageSnapshot) {
-        trailingTask?.cancel()
-        trailingTask = nil
+        cancelTrailing()
         pendingSnapshot = nil
         guard snapshot.generation >= minimumGeneration else { return }
         publish(snapshot)
@@ -64,8 +85,7 @@ final class SyncStorageModel {
 
     /// Synchronously reset the displayed state and reject earlier disk generations.
     func reset(minimumGeneration: Int? = nil) {
-        trailingTask?.cancel()
-        trailingTask = nil
+        cancelTrailing()
         pendingSnapshot = nil
         epoch &+= 1
         bytes = 0
@@ -76,12 +96,21 @@ final class SyncStorageModel {
         }
     }
 
+    private func cancelTrailing() {
+        let previous = tasks.withLock { state -> Task<Void, Never>? in
+            let old = state.trailing
+            state.trailing = nil
+            return old
+        }
+        previous?.cancel()
+    }
+
     private func startObservation(
         _ stream: AsyncStream<ArtworkStorageSnapshot>?,
         artwork: ArtworkCache,
         observerEpoch: Int
     ) {
-        updateTask = Task { [weak self, artwork] in
+        let task = Task { [weak self, artwork] in
             guard let self else { return }
             let initial = await artwork.storageSnapshot()
             guard !Task.isCancelled else { return }
@@ -98,6 +127,12 @@ final class SyncStorageModel {
                 enqueue(snapshot, observerEpoch: currentEpoch)
             }
         }
+        let previous = tasks.withLock { state -> Task<Void, Never>? in
+            let old = state.update
+            state.update = task
+            return old
+        }
+        previous?.cancel()
     }
 
     private func enqueue(
@@ -114,17 +149,18 @@ final class SyncStorageModel {
             publishNow(snapshot)
             return
         }
-        guard trailingTask == nil else { return }
-        trailingTask = Task { [weak self] in
+        guard tasks.withLock({ $0.trailing == nil }) else { return }
+        let trailing = Task { [weak self] in
             let remaining = .milliseconds(250) - elapsed
             try? await Task.sleep(for: max(.zero, remaining))
             guard !Task.isCancelled, let self,
                   self.epoch == observerEpoch,
                   let pending = self.pendingSnapshot else { return }
-            self.trailingTask = nil
+            self.tasks.withLock { $0.trailing = nil }
             self.pendingSnapshot = nil
             self.publish(pending)
         }
+        tasks.withLock { $0.trailing = trailing }
     }
 
     private func publish(_ snapshot: ArtworkStorageSnapshot) {
