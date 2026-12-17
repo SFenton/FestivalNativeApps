@@ -81,6 +81,14 @@ class RegistryTests(unittest.TestCase):
 class PolicyTests(unittest.TestCase):
     """Unsafe or inapplicable launch options fail closed."""
 
+    def setUp(self):
+        clean_env = {
+            k: v for k, v in os.environ.items() if k not in ("CI", "GITHUB_ACTIONS")
+        }
+        patcher = mock.patch.dict(os.environ, clean_env, clear=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def args(self, **overrides):
         values = dict(
             kind="auto", configuration=None, team=None, app=None, pose=None,
@@ -149,6 +157,20 @@ class PolicyTests(unittest.TestCase):
                         target,
                     )
                 self.assertEqual(caught.exception.code, 3)
+                self.assertEqual(caught.exception.error_code, "release-debug-overrides-refused")
+
+    def test_physical_in_ci_is_refused(self):
+        target = deploy_app.resolve_target("duo-device", "auto")
+        for var in ("CI", "GITHUB_ACTIONS"):
+            with self.subTest(var=var):
+                with mock.patch.dict(os.environ, {var: "true"}):
+                    with self.assertRaises(deploy_app.DeployError) as caught:
+                        deploy_app._validate_args(
+                            self.args(target="duo-device", configuration="Debug"),
+                            target,
+                        )
+                self.assertEqual(caught.exception.code, 3)
+                self.assertEqual(caught.exception.error_code, "physical-in-ci-refused")
 
     def test_hold_nan_and_inf_rejected(self):
         target = deploy_app.resolve_target("duo", "auto")
@@ -212,6 +234,14 @@ class PolicyTests(unittest.TestCase):
 
 class OutputTests(unittest.TestCase):
     """Read-only commands are valid JSON and do not leak child output."""
+
+    def setUp(self):
+        clean_env = {
+            k: v for k, v in os.environ.items() if k not in ("CI", "GITHUB_ACTIONS")
+        }
+        patcher = mock.patch.dict(os.environ, clean_env, clear=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def run_cli(self, argv):
         stdout = io.StringIO()
