@@ -31,4 +31,11 @@ struct SoftwareLicense: Identifiable, Hashable {
 enum LicenseManifest {
     /// External SwiftPM packages. The FentonPlatform foundation is first-party.
     static let thirdPartySoftware: [SoftwareLicense] = []
+
+    /// Whether this build includes any third-party software acknowledgements.
+    ///
+    /// Settings hides its Licenses row when this is `false` so builds without external
+    /// packages do not advertise an empty third-party page; adding an entry to
+    /// ``thirdPartySoftware`` reveals the row automatically.
+    static var hasThirdPartyLicenses: Bool { !thirdPartySoftware.isEmpty }
 }

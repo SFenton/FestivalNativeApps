@@ -51,9 +51,37 @@ public class SettingsDetailsTests
         Assert.True(SettingsDetails.IsAvailable(SettingsDetail.SongRowOrder, on));
         Assert.True(SettingsDetails.IsAvailable(SettingsDetail.Leeway, on));
         Assert.True(SettingsDetails.IsAvailable(SettingsDetail.Licenses, off));
+        Assert.False(SettingsDetails.IsAvailable(SettingsDetail.Licenses, off, hasThirdPartyLicenses: false));
         Assert.False(SettingsDetails.IsAvailable((SettingsDetail)99, on));
         Assert.Equal(SettingsDetail.None, SettingsDetails.Reconcile(SettingsDetail.Leeway, off));
         Assert.Equal(SettingsDetail.Leeway, SettingsDetails.Reconcile(SettingsDetail.Leeway, on));
+        Assert.Equal(SettingsDetail.None, SettingsDetails.Reconcile(SettingsDetail.Licenses, on, hasThirdPartyLicenses: false));
+        Assert.Equal(SettingsDetail.Licenses, SettingsDetails.Reconcile(SettingsDetail.Licenses, on, hasThirdPartyLicenses: true));
+    }
+
+    [Fact]
+    public void LicensesRow_HidesAndRejectsSelectionWhenManifestIsEmpty()
+    {
+        var session = new FestivalSession(new FakeService().Client(), new InMemorySettingsStore());
+        var emptyManifest = LicenseManifest.Parse(null);
+        Assert.False(emptyManifest.HasThirdPartyLicenses);
+
+        var hidden = new SettingsViewModel(session, "0.1.0", hasThirdPartyLicenses: emptyManifest.HasThirdPartyLicenses);
+        Assert.False(hidden.HasThirdPartyLicenses);
+        Assert.False(hidden.HasLicensesRow);
+        Assert.DoesNotContain(hidden.QuickLinks.Items, i => i.Section.Id == "licenses");
+        Assert.Contains(hidden.QuickLinks.Items, i => i.Section.Id == "privacy-policy");
+        hidden.SelectDetail(SettingsDetail.Licenses);
+        Assert.Equal(SettingsDetail.None, hidden.SelectedDetail);
+
+        var populatedManifest = LicenseManifest.Parse("""{"schemaVersion":1,"packages":[{"id":"a","name":"Alpha","version":"1.0","ecosystem":"NuGet","license":"MIT","textId":"MIT"}],"texts":{"MIT":"MIT"}}"""u8.ToArray());
+        Assert.True(populatedManifest.HasThirdPartyLicenses);
+        var shown = new SettingsViewModel(session, "0.1.0", hasThirdPartyLicenses: populatedManifest.HasThirdPartyLicenses);
+        Assert.True(shown.HasThirdPartyLicenses);
+        Assert.True(shown.HasLicensesRow);
+        Assert.Contains(shown.QuickLinks.Items, i => i.Section.Id == "licenses");
+        shown.SelectDetail(SettingsDetail.Licenses);
+        Assert.Equal(SettingsDetail.Licenses, shown.SelectedDetail);
     }
 
     [Fact]

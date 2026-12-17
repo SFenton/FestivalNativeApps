@@ -85,16 +85,19 @@ object SettingsDetailText {
 object SettingsPanes {
     /**
      * Whether [detail]'s row is in the list now: Song Row Visual Order exists only while
-     * "Enable Independent Song Row Visual Order" is on, and Maximum Score Leeway only while
-     * "Filter Invalid Scores" is on (as on phones, where they show under those switches).
+     * "Enable Independent Song Row Visual Order" is on, Maximum Score Leeway only while
+     * "Filter Invalid Scores" is on, and Licenses only when this build includes third-party
+     * packages.
      *
      * @param detail Detail.
      * @param settings Effective settings.
+     * @param hasThirdPartyLicenses Whether this build's license manifest is non-empty.
      * @return True when its row is shown.
      */
-    fun available(detail: SettingsDetail, settings: AppSettings): Boolean = when (detail) {
+    fun available(detail: SettingsDetail, settings: AppSettings, hasThirdPartyLicenses: Boolean = true): Boolean = when (detail) {
         SettingsDetail.SongRowOrder -> settings.enableVisualOrder
         SettingsDetail.Leeway -> settings.filterInvalidScores
+        SettingsDetail.Licenses -> hasThirdPartyLicenses
         else -> true
     }
 
@@ -103,10 +106,11 @@ object SettingsPanes {
      *
      * @param selectedId Saved selection, or null.
      * @param settings Effective settings.
+     * @param hasThirdPartyLicenses Whether this build's license manifest is non-empty.
      * @return The selected detail while its row exists, else null (the "Select a setting" placeholder).
      */
-    fun shown(selectedId: String?, settings: AppSettings): SettingsDetail? =
-        SettingsDetail.fromId(selectedId)?.takeIf { available(it, settings) }
+    fun shown(selectedId: String?, settings: AppSettings, hasThirdPartyLicenses: Boolean = true): SettingsDetail? =
+        SettingsDetail.fromId(selectedId)?.takeIf { available(it, settings, hasThirdPartyLicenses) }
 }
 
 // endregion

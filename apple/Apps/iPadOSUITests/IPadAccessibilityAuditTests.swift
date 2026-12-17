@@ -230,7 +230,7 @@ final class IPadAccessibilityAuditTests: XCTestCase {
         Page(name: "leaderboards-split", env: ["FST_DEBUG_TAB": "leaderboards"], ready: "Leaderboards",
              open: { app in openSplit(app, ids: ["fst.leaderboards.card.Solo_Guitar.view-all"]) }, splitOnly: true),
         Page(name: "settings-split", env: ["FST_DEBUG_TAB": "settings"], ready: "Settings",
-             open: { app in openSplit(app, ids: ["fst.settings.licenses"]) }, splitOnly: true),
+             open: { app in openSplit(app, ids: ["fst.settings.privacy-policy"]) }, splitOnly: true),
         // A Settings topic opened beside the list (issue #371).
         Page(name: "settings-topic-split", env: ["FST_DEBUG_TAB": "settings"], ready: "Settings",
              open: { app in openSplit(app, ids: ["fst.settings.topic.instruments"]) }, splitOnly: true),

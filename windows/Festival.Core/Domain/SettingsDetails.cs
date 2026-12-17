@@ -105,26 +105,29 @@ public static class SettingsDetails
         Items.FirstOrDefault(i => i.Detail == detail) ?? throw new ArgumentOutOfRangeException(nameof(detail), detail, null);
 
     /// <summary>
-    /// Whether an entry's row is listed: Song Row Visual Order only while Visual Order is on and Maximum Score Leeway
-    /// only while Filter Invalid Scores is on (one column shows them under those switches only then, as on the web).
+    /// Whether an entry's row is listed: Song Row Visual Order only while Visual Order is on, Maximum Score Leeway
+    /// only while Filter Invalid Scores is on, and Licenses only when this build includes third-party packages.
     /// </summary>
     /// <param name="detail">Entry.</param>
     /// <param name="settings">Current settings.</param>
+    /// <param name="hasThirdPartyLicenses">Whether this build's license manifest is non-empty.</param>
     /// <returns><see langword="true"/> when the row shows.</returns>
-    public static bool IsAvailable(SettingsDetail detail, AppSettings settings) => detail switch
+    public static bool IsAvailable(SettingsDetail detail, AppSettings settings, bool hasThirdPartyLicenses = true) => detail switch
     {
         SettingsDetail.None => false,
         SettingsDetail.SongRowOrder => settings.EnableVisualOrder,
         SettingsDetail.Leeway => settings.FilterInvalidScores,
+        SettingsDetail.Licenses => hasThirdPartyLicenses,
         _ => Enum.IsDefined(detail),
     };
 
     /// <summary>The selection after a settings change: an entry whose row disappeared returns the pane to the placeholder.</summary>
     /// <param name="selected">Current selection.</param>
     /// <param name="settings">New settings.</param>
+    /// <param name="hasThirdPartyLicenses">Whether this build's license manifest is non-empty.</param>
     /// <returns>The selection, or <see cref="SettingsDetail.None"/>.</returns>
-    public static SettingsDetail Reconcile(SettingsDetail selected, AppSettings settings) =>
-        IsAvailable(selected, settings) ? selected : SettingsDetail.None;
+    public static SettingsDetail Reconcile(SettingsDetail selected, AppSettings settings, bool hasThirdPartyLicenses = true) =>
+        IsAvailable(selected, settings, hasThirdPartyLicenses) ? selected : SettingsDetail.None;
 
     /// <summary>
     /// The Quick Links section a section entry's row stands for in the split layout, where Quick Links scroll the list to

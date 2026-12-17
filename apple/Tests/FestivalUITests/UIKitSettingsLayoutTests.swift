@@ -84,6 +84,34 @@ struct UIKitSettingsLayoutTests {
         }
     }
 
+    @Test("Settings hides the Third-Party Licenses row when unused and shows it when present")
+    func settingsLicensesRowFollowsManifestAvailability() {
+        let session = FestivalSession(factory: { throw FestivalAPIError.invalidResource })
+
+        let hidden = UKSettingsViewController(context: UKContext(session: session), hasThirdPartyLicenses: false)
+        hidden.loadViewIfNeeded()
+        let hiddenRows = descendants(of: UKSettingsLinkRow.self, in: hidden.view)
+        #expect(!hiddenRows.contains { $0.accessibilityIdentifier == "fst.settings.licenses" })
+        #expect(hiddenRows.contains { $0.accessibilityIdentifier == "fst.settings.privacy-policy" })
+
+        let shown = UKSettingsViewController(context: UKContext(session: session), hasThirdPartyLicenses: true)
+        shown.loadViewIfNeeded()
+        let shownRows = descendants(of: UKSettingsLinkRow.self, in: shown.view)
+        let licenses = shownRows.first { $0.accessibilityIdentifier == "fst.settings.licenses" }
+        #expect(licenses != nil)
+        #expect(licenses?.accessibilityLabel == "View Licenses")
+        #expect(licenses?.accessibilityTraits.contains(.button) == true)
+        #expect(shownRows.contains { $0.accessibilityIdentifier == "fst.settings.privacy-policy" })
+
+        let defaultPage = UKSettingsViewController(context: UKContext(session: session))
+        defaultPage.loadViewIfNeeded()
+        let defaultRows = descendants(of: UKSettingsLinkRow.self, in: defaultPage.view)
+        #expect(
+            defaultRows.contains { $0.accessibilityIdentifier == "fst.settings.licenses" }
+                == LicenseManifest.hasThirdPartyLicenses
+        )
+    }
+
     @Test("Settings root and topic pages expose no Quick Links chrome or registry entry")
     func settingsRootAndTopicsOfferNoQuickLinks() throws {
         let scene = try #require(

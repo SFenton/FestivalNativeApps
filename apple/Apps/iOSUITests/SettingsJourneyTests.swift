@@ -404,21 +404,27 @@ final class SettingsJourneyTests: XCTestCase {
         XCTAssertFalse(visualScore.exists, "Reset turns the independent visual order off")
     }
 
-    /// Operator batch 6 (6.17): View Licenses opens the Licenses page without a Bundled
-    /// Assets section or iconography entry.
+    /// Settings hides the Third-Party Licenses row when the build has no third-party software,
+    /// while the `/settings/licenses` deep link still renders the third-party-only page.
     @MainActor
-    func testLicensesRowOpensThirdPartyOnlyPage() throws {
+    func testLicensesRowIsHiddenOnSettingsWhenBuildUsesNoThirdPartySoftware() throws {
         continueAfterFailure = false
         let app = fixtureApp()
         app.launch()
-        let licenses = app.buttons["fst.settings.licenses"]
-        SongsUITestSupport.reveal(licenses, in: app, scrollingUp: true)
-        licenses.tap()
-        XCTAssertTrue(app.staticTexts["Third-Party Software"].waitForExistence(timeout: 10))
-        XCTAssertFalse(app.staticTexts["Bundled Assets"].exists)
-        XCTAssertFalse(app.descendants(matching: .any)
+        let privacy = app.buttons["fst.settings.privacy-policy"]
+        SongsUITestSupport.reveal(privacy, in: app, scrollingUp: true)
+        XCTAssertFalse(app.buttons["fst.settings.licenses"].exists,
+                       "Settings hides Third-Party Licenses when the build has no third-party software")
+        app.terminate()
+
+        let licensesRoute = fixtureApp()
+        licensesRoute.launchEnvironment["FST_DEBUG_ROUTE"] = "licenses"
+        licensesRoute.launch()
+        XCTAssertTrue(licensesRoute.staticTexts["Third-Party Software"].waitForExistence(timeout: 10))
+        XCTAssertFalse(licensesRoute.staticTexts["Bundled Assets"].exists)
+        XCTAssertFalse(licensesRoute.descendants(matching: .any)
             .matching(NSPredicate(format: "label CONTAINS %@", "Iconography")).firstMatch.exists)
-        SongsUITestSupport.record(app, name: "settings-licenses-page")
+        SongsUITestSupport.record(licensesRoute, name: "settings-licenses-page")
     }
 
     /// Issue #98: the Privacy Policy row opens the policy as a titled sheet whose text

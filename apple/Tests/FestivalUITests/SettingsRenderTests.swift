@@ -143,15 +143,77 @@ private func freshSuite() -> UserDefaults {
     let expected = [
         "Enable Independent Song Row Visual Order", "Song Row Visual Order", "Song Intensity",
         "CHOpt Text Path Column Order", "OD", "Maximum Score Leeway: +1.0%", "Difficulty",
-        "View Licenses",
+        "Privacy Policy",
         "Display instrument icons on each song row showing which parts have leaderboard scores or FCs.",
     ]
     let image = try await nativeHostedSettle(host, untilText: expected)
     _ = try nativeHostedPNG(image, filename: "settings-inline-reorder.png", environment: "FST_SETTINGS_RENDER_OUT")
     assertRendersContent(
         host, image: image, containing: expected,
-        notContaining: ["Check Publication", "Game Difficulty", "Song Row Order", "Star: full combo"]
+        notContaining: ["View Licenses", "Check Publication", "Game Difficulty", "Song Row Order", "Star: full combo"]
     )
+}
+
+/// Settings hides the Third-Party Licenses row when a build has no third-party software
+/// (the current Apple build) and shows it automatically when a build lists dependencies.
+@MainActor
+@Test func settingsLicensesButtonFollowsThirdPartyLicenseAvailability() async throws {
+    let size = CGSize(width: 402, height: 2600)
+    for hasLicenses in [false, true] {
+        let storage = freshSuite()
+        let host = nativeHostedView(
+            NavigationStack {
+                SettingsScreen(
+                    session: settingsSession(selected: false),
+                    hasThirdPartyLicenses: hasLicenses
+                )
+            }
+            .defaultAppStorage(storage)
+            .preferredColorScheme(.dark),
+            size: size
+        )
+        let window = nativeHostedWindow(host, size: size)
+        defer { window.orderOut(nil) }
+        let expected = hasLicenses
+            ? ["View Licenses", "Privacy Policy", "Reset Settings"]
+            : ["Privacy Policy", "Reset Settings"]
+        let image = try await nativeHostedSettle(host, untilText: expected)
+        assertRendersContent(
+            host, image: image,
+            containing: expected,
+            notContaining: hasLicenses ? [] : ["View Licenses"]
+        )
+        let ids = nativeHostedAccessibility(host).identifiers
+        #expect(ids.contains("fst.settings.licenses") == hasLicenses)
+        #expect(ids.contains("fst.settings.privacy-policy"))
+    }
+
+    // List/detail Settings obeys the same rule.
+    let select = ListDetailSelectAction(section: .settings, page: .settings, close: {}) { _ in }
+    for hasLicenses in [false, true] {
+        let storage = freshSuite()
+        let host = nativeHostedView(
+            NavigationStack {
+                SettingsScreen(
+                    session: settingsSession(selected: false),
+                    hasThirdPartyLicenses: hasLicenses
+                )
+            }
+            .environment(\.listDetailSelect, select)
+            .defaultAppStorage(storage)
+            .preferredColorScheme(.dark),
+            size: size
+        )
+        let window = nativeHostedWindow(host, size: size)
+        defer { window.orderOut(nil) }
+        _ = try await nativeHostedSettle(
+            host,
+            untilText: hasLicenses ? ["View Licenses", "Privacy Policy"] : ["Privacy Policy", "Reset Settings"]
+        )
+        let ids = nativeHostedAccessibility(host).identifiers
+        #expect(ids.contains("fst.settings.licenses") == hasLicenses)
+        #expect(ids.contains("fst.settings.privacy-policy"))
+    }
 }
 
 /// In the list/detail Settings, turning Independent Visual Order off while Song Row

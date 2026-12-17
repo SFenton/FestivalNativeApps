@@ -1,5 +1,6 @@
 package com.festivalscoretracker.android.ui.settings
 
+import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -125,6 +126,24 @@ internal fun LicensesPane(padding: PaddingValues, header: @Composable () -> Unit
     LicensesBody(rememberLicenseManifest(loadManifest), wide = false, hinge = null, padding, rememberLazyListState(), header)
 }
 
+@Volatile
+private var cachedBundledLicenseManifest: LicenseManifest? = null
+
+/**
+ * Reads and caches this build's bundled `assets/licenses.json`.
+ *
+ * @param context Android context used to open APK assets.
+ * @return Parsed manifest (empty when missing or unreadable).
+ */
+internal fun readBundledLicenseManifest(context: Context): LicenseManifest {
+    cachedBundledLicenseManifest?.let { return it }
+    val parsed = LicenseManifest.parse(
+        runCatching { context.assets.open(LicenseManifest.ASSET).bufferedReader().use { it.readText() } }.getOrNull()
+    )
+    cachedBundledLicenseManifest = parsed
+    return parsed
+}
+
 /**
  * The bundled license manifest, read off the main thread; null until it is read.
  *
@@ -135,7 +154,7 @@ private fun rememberLicenseManifest(loadManifest: (suspend () -> LicenseManifest
     val context = LocalContext.current
     val manifest by produceState<LicenseManifest?>(null) {
         value = loadManifest?.invoke() ?: withContext(Dispatchers.IO) {
-            LicenseManifest.parse(runCatching { context.assets.open(ASSET).bufferedReader().use { it.readText() } }.getOrNull())
+            readBundledLicenseManifest(context.applicationContext)
         }
     }
     return manifest
@@ -233,9 +252,6 @@ private fun LicensesBody(
         if (!wide && open != null) LicenseSheet(open, current.text(open)) { openId = null }
     }
 }
-
-/** Generated manifest asset (`tools/android/licenses.py`). */
-private const val ASSET = "licenses.json"
 
 /** Content column width shared with Settings (web page column). */
 internal val PAGE_CONTENT_MAX_WIDTH = 840.dp

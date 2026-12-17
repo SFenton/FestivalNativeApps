@@ -271,8 +271,8 @@ final class IPadShellAccessibilityTests: XCTestCase {
         // (owner, issue #371).
         SplitPage(name: "settings", env: ["FST_DEBUG_TAB": "settings"], ready: "Settings",
                   row: "fst.settings.topic.instruments", exact: true, placeholder: "fst.settings.placeholder"),
-        SplitPage(name: "settings-licenses", env: ["FST_DEBUG_TAB": "settings"], ready: "Settings",
-                  row: "fst.settings.licenses", exact: true, placeholder: "fst.settings.placeholder"),
+        SplitPage(name: "settings-privacy", env: ["FST_DEBUG_TAB": "settings"], ready: "Settings",
+                  row: "fst.settings.privacy-policy", exact: true, placeholder: "fst.settings.placeholder"),
         // Compete's rival rows open Rival Detail beside it (issue #369): a phone tab on the
         // iPhone Duo; on iPad (whose sidebar set has no Compete) the route pushes it.
         SplitPage(name: "compete",

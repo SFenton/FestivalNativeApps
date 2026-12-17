@@ -46,6 +46,9 @@ data class LicenseManifest(
     val packages: List<LicensedPackage> = emptyList(),
     val texts: Map<String, String> = emptyMap(),
 ) {
+    /** Whether this build lists any third-party packages. */
+    val hasThirdPartyLicenses: Boolean get() = packages.isNotEmpty()
+
     /**
      * Full text for a package (every license it declares, separated by a rule).
      *
@@ -55,6 +58,9 @@ data class LicenseManifest(
     fun text(item: LicensedPackage): String = item.licenses.mapNotNull(texts::get).joinToString("\n\n———\n\n")
 
     companion object {
+        /** Bundled asset filename (`assets/licenses.json`). */
+        const val ASSET: String = "licenses.json"
+
         private val JSON = Json { ignoreUnknownKeys = true }
 
         /**

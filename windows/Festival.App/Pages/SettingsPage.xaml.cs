@@ -23,7 +23,11 @@ public sealed partial class SettingsPage : Page
 #else
         const bool debugBuild = false;
 #endif
-        ViewModel = new SettingsViewModel(App.Session, Festival.Core.Domain.AppVersionInfo.SettingsText(typeof(App).Assembly), debugBuild);
+        ViewModel = new SettingsViewModel(
+            App.Session,
+            Festival.Core.Domain.AppVersionInfo.SettingsText(typeof(App).Assembly),
+            debugBuild,
+            hasThirdPartyLicenses: LicenseManifest.Parse(LicensesPage.ReadManifest()).HasThirdPartyLicenses);
         if (ServiceInfoTimeoutOverride is { } timeout) ViewModel.ServiceInfo.ReadTimeout = timeout;
         InitializeComponent();
         QuickLinksMenu.Model = ViewModel.QuickLinks;
@@ -322,8 +326,9 @@ public sealed partial class SettingsPage : Page
         foreach (var (detail, row) in detailRows)
         {
             if (SettingsDetails.QuickLinkId(detail) is not { } id || !sectionAnchors.TryGetValue(id, out var section)) continue;
-            QuickLinkAnchor.SetId(section, split ? null : id);
-            QuickLinkAnchor.SetId(row, split ? id : null);
+            var available = detail != SettingsDetail.Licenses || ViewModel.HasLicensesRow;
+            QuickLinkAnchor.SetId(section, available && !split ? id : null);
+            QuickLinkAnchor.SetId(row, available && split ? id : null);
         }
         // Laid out first, so the newly visible anchors have frames.
         DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, quickLinks.Refresh);

@@ -15,6 +15,7 @@ import UIKit
 @MainActor
 final class UKSettingsViewController: UKSettingsScrollPage {
     private let topic: SettingsTopic?
+    private let hasThirdPartyLicenses: Bool
     private var didBuild = false
     private var didFade = false
     private var cardsByID: [String: UIView] = [:]
@@ -43,8 +44,15 @@ final class UKSettingsViewController: UKSettingsScrollPage {
     /// - Parameters:
     ///   - context: The page's context.
     ///   - topic: A topic to show alone, or nil for the Settings list.
-    init(context: UKContext, topic: SettingsTopic? = nil) {
+    ///   - hasThirdPartyLicenses: Whether this build uses any third-party software (defaults to
+    ///     ``LicenseManifest/hasThirdPartyLicenses``).
+    init(
+        context: UKContext,
+        topic: SettingsTopic? = nil,
+        hasThirdPartyLicenses: Bool = LicenseManifest.hasThirdPartyLicenses
+    ) {
         self.topic = topic
+        self.hasThirdPartyLicenses = hasThirdPartyLicenses
         super.init(context: context)
     }
 
@@ -144,7 +152,7 @@ final class UKSettingsViewController: UKSettingsScrollPage {
             add("service-info", topicRow(.serviceInfo))
             if SettingsFixtureTools.isEnabled() { add("fixture", UKSettingsFixtureTools(session: context.session)) }
             add("first-run", topicRow(.firstRun))
-            add("licenses", licensesRow())
+            if hasThirdPartyLicenses { add("licenses", licensesRow()) }
             add("privacy-policy", topicRow(.privacyPolicy))
         }
         if topic == nil {

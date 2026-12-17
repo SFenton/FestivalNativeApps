@@ -46,23 +46,54 @@ private let paneIdentifiers: [SettingsPane: [String]] = [
         "fst.settings.path-default-view", "fst.settings.path-column-order",
         "fst.settings.filter-invalid-scores",
     ],
-    .about: ["fst.settings.whats-new", "fst.settings.licenses", "fst.settings.privacy-policy"],
+    .about: ["fst.settings.whats-new"]
+        + (LicenseManifest.hasThirdPartyLicenses ? ["fst.settings.licenses"] : [])
+        + ["fst.settings.privacy-policy"],
 ]
 
 @MainActor
-private func paneHost(_ pane: SettingsPane) -> (NSHostingView<some View>, NSWindow) {
+private func paneHost(
+    _ pane: SettingsPane,
+    hasThirdPartyLicenses: Bool = LicenseManifest.hasThirdPartyLicenses
+) -> (NSHostingView<some View>, NSWindow) {
     let storage = UserDefaults(suiteName: "fst.tests.mac-settings.\(UUID().uuidString)")!
     storage.set(true, forKey: "fst.accessibility.reduceMotion")
     let session = FestivalSession(factory: { throw FestivalAPIError.invalidResource })
     let size = MacSettingsView.size
     let host = nativeHostedView(
-        NavigationStack { SettingsScreen(session: session, pane: pane) }
+        NavigationStack {
+            SettingsScreen(session: session, pane: pane, hasThirdPartyLicenses: hasThirdPartyLicenses)
+        }
             .frame(width: size.width, height: 2600)
             .defaultAppStorage(storage)
             .preferredColorScheme(.dark),
         size: CGSize(width: size.width, height: 2600)
     )
     return (host, nativeHostedWindow(host, size: CGSize(width: size.width, height: 2600)))
+}
+
+/// The Mac About pane hides Third-Party Licenses when the build uses none and shows it when
+/// dependencies are present.
+@MainActor
+@Test func macSettingsAboutPaneHidesLicensesWhenUnused() async throws {
+    for hasLicenses in [false, true] {
+        let (host, window) = paneHost(.about, hasThirdPartyLicenses: hasLicenses)
+        defer { window.orderOut(nil) }
+        let expected = hasLicenses
+            ? ["fst.settings.whats-new", "fst.settings.licenses", "fst.settings.privacy-policy"]
+            : ["fst.settings.whats-new", "fst.settings.privacy-policy"]
+        let image = try await nativeHostedSettle(host) {
+            let ids = nativeHostedAccessibility(host).identifiers
+            return expected.allSatisfy(ids.contains)
+        }
+        assertRendersContent(
+            host, image: image,
+            containing: hasLicenses ? ["View Licenses", "Privacy Policy"] : ["Privacy Policy"],
+            notContaining: hasLicenses ? [] : ["View Licenses"]
+        )
+        let ids = nativeHostedAccessibility(host).identifiers
+        #expect(ids.contains("fst.settings.licenses") == hasLicenses)
+    }
 }
 
 /// Each Mac Settings pane shows its own settings (same identifiers as the iPhone page)
