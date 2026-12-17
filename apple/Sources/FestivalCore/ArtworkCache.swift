@@ -537,7 +537,7 @@ public actor ArtworkCache {
 
     #if DEBUG
     /// Test-only hook invoked mid-flight inside `promoteMemoryToDisk` to verify cancellation and re-arming races.
-    func setDebugPromotionPauseHook(_ hook: (@Sendable () async -> Void)?) {
+    public func setDebugPromotionPauseHook(_ hook: (@Sendable () async -> Void)?) {
         debugPromotionPauseHook = hook
     }
     #endif

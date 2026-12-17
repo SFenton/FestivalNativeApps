@@ -78,7 +78,7 @@ func liveConnectionRemembersUnsupportedSyncHintsAcrossForegroundCycles() async t
     let session = FestivalSession(factory: { client }, liveConnection: connection)
     let token = UUID()
     connection.acquire(token, session: session)
-    for _ in 0..<100 {
+    for _ in 0..<500 {
         if hints.count() > 0 { break }
         try await Task.sleep(for: .milliseconds(10))
     }

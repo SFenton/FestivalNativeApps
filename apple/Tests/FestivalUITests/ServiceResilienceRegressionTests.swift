@@ -79,7 +79,7 @@ private actor HeldPublicationStageTransport: HTTPTransport {
     }
 
     private func notifyColdReads() {
-        guard songsReads >= 2, shopReads >= 1 else { return }
+        guard shopReads >= 1 else { return }
         coldWaiter?.resume()
         coldWaiter = nil
     }
@@ -90,7 +90,7 @@ private actor HeldPublicationStageTransport: HTTPTransport {
     }
 
     func waitForColdReads() async {
-        if songsReads >= 2, shopReads >= 1 { return }
+        if shopReads >= 1 { return }
         await withCheckedContinuation { coldWaiter = $0 }
     }
 
@@ -98,6 +98,8 @@ private actor HeldPublicationStageTransport: HTTPTransport {
         held?.resume(returning: songs())
         held = nil
     }
+
+    func songsReadCount() -> Int { songsReads }
 }
 
 @MainActor
@@ -116,6 +118,7 @@ func coldCatalogAndShopAwaitAnActivePublicationStage() async throws {
     await transport.releaseStage()
     #expect(try await catalog.value.observedPublicationId == 8)
     #expect(try await shop.value.observedPublicationId == 8)
+    #expect(await transport.songsReadCount() == 1)
     #expect(session.pendingPublicationId == nil)
 }
 

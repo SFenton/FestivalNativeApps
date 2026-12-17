@@ -131,7 +131,14 @@ final class FestivalSession {
     private(set) var isClearingSyncedArtwork = false
     private(set) var isClearingSongs = false
     @ObservationIgnored
-    lazy var artworkSyncEngine = ArtworkSyncEngine(session: self)
+    private let artworkSettingsStorage: UserDefaults
+    @ObservationIgnored
+    lazy var artworkSyncEngine = ArtworkSyncEngine(
+        session: self,
+        preferenceProvider: { [artworkSettingsStorage] in
+            ArtworkSettingsKey.bool(.syncEnabled, default: true, in: artworkSettingsStorage)
+        }
+    )
     @ObservationIgnored
     private var artworkSyncStartTask: Task<Void, Never>?
     @ObservationIgnored
@@ -195,6 +202,7 @@ final class FestivalSession {
         artworkPrefetchConcurrency: Int = 6,
         artworkPrefetchQueueLimit: Int = 48,
         selectionStorage: UserDefaults? = nil,
+        artworkSettingsStorage: UserDefaults = .standard,
         debugSelectedPlayer: SelectedPlayerIdentity? = nil,
         debugSelectedBand: SelectedBandIdentity? = nil,
         liveConnection: PublicationLiveConnection? = nil
@@ -207,6 +215,7 @@ final class FestivalSession {
         self.artworkPrefetchConcurrency = max(1, artworkPrefetchConcurrency)
         self.artworkPrefetchQueueLimit = max(1, artworkPrefetchQueueLimit)
         self.selectionStorage = selectionStorage
+        self.artworkSettingsStorage = artworkSettingsStorage
         thumbnails.totalCostLimit = 24_000_000
         if let debugSelectedBand, (try? debugSelectedBand.validate()) != nil {
             selectedBand = debugSelectedBand
@@ -229,7 +238,7 @@ final class FestivalSession {
             }
         }
         observedArtworkPreference = ArtworkSettingsKey.bool(
-            .syncEnabled, default: true
+            .syncEnabled, default: true, in: artworkSettingsStorage
         )
         artworkSettingsObserver = NotificationCenter.default.addObserver(
             forName: UserDefaults.didChangeNotification,
@@ -1172,7 +1181,9 @@ final class FestivalSession {
 
     /// Coalesce UserDefaults notifications and ignore writes to unrelated dotted keys.
     private func coalesceArtworkPreference() {
-        let latest = ArtworkSettingsKey.bool(.syncEnabled, default: true)
+        let latest = ArtworkSettingsKey.bool(
+            .syncEnabled, default: true, in: artworkSettingsStorage
+        )
         guard latest != observedArtworkPreference else { return }
         observedArtworkPreference = latest
         artworkPreferenceTask?.cancel()

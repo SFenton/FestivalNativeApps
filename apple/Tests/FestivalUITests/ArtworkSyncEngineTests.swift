@@ -358,17 +358,11 @@ import FestivalCore
 @MainActor
 @Test(.serialized, arguments: [true, false])
 func explicitClearRefreshesSyncOnlyWhenEnabled(syncEnabled: Bool) async throws {
-    let defaults = UserDefaults.standard
+    let suiteName = "fst-clear-refresh-defaults-\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suiteName))
     let key = ArtworkSettingsKey.syncEnabled.rawValue
-    let original = defaults.object(forKey: key)
     defaults.set(syncEnabled, forKey: key)
-    defer {
-        if let original {
-            defaults.set(original, forKey: key)
-        } else {
-            defaults.removeObject(forKey: key)
-        }
-    }
+    defer { defaults.removePersistentDomain(forName: suiteName) }
 
     let root = FileManager.default.temporaryDirectory
         .appendingPathComponent("fst-clear-refresh-\(UUID().uuidString)")
@@ -399,7 +393,8 @@ func explicitClearRefreshesSyncOnlyWhenEnabled(syncEnabled: Bool) async throws {
     let session = FestivalSession(
         factory: { throw FestivalAPIError.invalidResource },
         artwork: artwork,
-        syncStateStore: state
+        syncStateStore: state,
+        artworkSettingsStorage: defaults
     )
     await session.setArtworkSyncWritesEnabled(syncEnabled)
     await session.clearSyncedArtwork()
@@ -1617,16 +1612,41 @@ private actor SyncPassProbe {
             _ = try await artwork.load(reference.url, raw: reference.raw)
         }
         await session.setArtworkSyncWritesEnabled(true)
+        actor ClearPromotionGate {
+            private var entered = false
+            private var enteredWaiter: CheckedContinuation<Void, Never>?
+            private var released = false
+            private var releaseWaiter: CheckedContinuation<Void, Never>?
+
+            func pause() async {
+                entered = true
+                enteredWaiter?.resume()
+                enteredWaiter = nil
+                if !released {
+                    await withCheckedContinuation { releaseWaiter = $0 }
+                }
+            }
+
+            func waitUntilEntered() async {
+                if entered { return }
+                await withCheckedContinuation { enteredWaiter = $0 }
+            }
+
+            func release() {
+                released = true
+                releaseWaiter?.resume()
+                releaseWaiter = nil
+            }
+        }
+        let gate = ClearPromotionGate()
+        await artwork.setDebugPromotionPauseHook { await gate.pause() }
         let promotion = Task { @MainActor in
             await session.promoteMemoryArtwork(references: references)
         }
-        for _ in 0..<200 {
-            if await artwork.storageSnapshot().count > 0 { break }
-            try await Task.sleep(for: .milliseconds(1))
-        }
-        #expect(await artwork.storageSnapshot().count > 0)
-
+        await gate.waitUntilEntered()
+        await artwork.setDebugPromotionPauseHook(nil)
         #expect(await session.clearSyncedArtwork())
+        await gate.release()
         let report = await promotion.value
 
         #expect(report.interrupted == 1)
@@ -1770,7 +1790,15 @@ private actor SyncPassProbe {
         preferenceProvider: { true }
     )
     coordinator.refresh()
-    try await Task.sleep(for: .seconds(4))
+    let started = ContinuousClock.now
+    while ContinuousClock.now - started < .seconds(15) {
+        let paths = await transport.requestedPaths()
+        if paths.filter({ $0 == "/api/sync/artwork/\(sha)" }).count >= 8,
+           coordinator.progress.phase == ArtworkSyncPhase.paused(.backoff) {
+            break
+        }
+        try await Task.sleep(for: .milliseconds(50))
+    }
     let requested = await transport.requestedPaths()
     #expect(requested.contains("/api/sync"))
     #expect(requested.contains("/api/sync/artwork/\(sha)"))
@@ -1822,7 +1850,11 @@ private actor SyncPassProbe {
         preferenceProvider: { true }
     )
     coordinator.refresh()
-    try await Task.sleep(for: .milliseconds(1_000))
+    let quarantineStarted = ContinuousClock.now
+    while coordinator.progress.phase != .paused(.itemsUnavailable),
+          ContinuousClock.now - quarantineStarted < .seconds(15) {
+        try await Task.sleep(for: .milliseconds(25))
+    }
     #expect(coordinator.progress.phase == .paused(.itemsUnavailable))
     #expect(coordinator.progress.cached == 0)
     #expect(coordinator.progress.total == 1)
