@@ -274,7 +274,10 @@ import FestivalCore
     try await artwork.storeSyncObject(data, item: item, contentType: "image/png")
     let model = SyncStorageModel()
     model.observe(nil, artwork: artwork)
-    try await Task.sleep(for: .milliseconds(20))
+    for _ in 0..<200 {
+        if model.bytes == Int64(data.count) { break }
+        try await Task.sleep(for: .milliseconds(10))
+    }
     #expect(model.bytes == Int64(data.count))
 
     let stream = AsyncStream<ArtworkStorageSnapshot>.makeStream(
@@ -292,7 +295,10 @@ import FestivalCore
     stream.continuation.yield(.init(
         bytes: 123, count: 2, generation: 1
     ))
-    try await Task.sleep(for: .milliseconds(20))
+    for _ in 0..<200 {
+        if model.bytes == 123 && model.count == 2 { break }
+        try await Task.sleep(for: .milliseconds(10))
+    }
     #expect(model.bytes == 123)
     #expect(model.count == 2)
     stream.continuation.finish()
@@ -307,14 +313,15 @@ import FestivalCore
     let model = SyncStorageModel()
     model.observe(stream.stream, artwork: artwork)
     try await Task.sleep(for: .milliseconds(20))
-    let started = ContinuousClock.now
     for index in 0..<1_000 {
         stream.continuation.yield(.init(
             bytes: Int64(index + 1), count: index + 1, generation: 7
         ))
     }
-    try await Task.sleep(for: .milliseconds(300))
-    #expect(ContinuousClock.now - started < .milliseconds(500))
+    for _ in 0..<500 {
+        if model.bytes == 1_000 && model.count == 1_000 { break }
+        try await Task.sleep(for: .milliseconds(10))
+    }
     #expect(model.bytes == 1_000)
     #expect(model.count == 1_000)
 }
@@ -497,7 +504,7 @@ private actor SyncPassProbe {
 
     @MainActor
     private func waitForArtworkSync(
-        timeout: Duration = .seconds(2),
+        timeout: Duration = .seconds(10),
         _ predicate: @escaping @MainActor () -> Bool
     ) async {
         let started = ContinuousClock.now

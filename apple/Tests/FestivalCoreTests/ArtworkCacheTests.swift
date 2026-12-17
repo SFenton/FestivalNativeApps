@@ -288,10 +288,17 @@ private actor HeldArtworkTransport: HTTPTransport {
     defer { try? FileManager.default.removeItem(at: root.deletingLastPathComponent()) }
     let disk = ArtworkDiskStore(rootDirectory: root)
     let transport = CountingImageTransport(data: data)
-    let cache = ArtworkCache(transport: transport, diskStore: disk)
+    let suiteName = "fst-cache-off-reads-\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suiteName))
+    defer { defaults.removePersistentDomain(forName: suiteName) }
+    defaults.set(true, forKey: ArtworkSettingsKey.syncEnabled.rawValue)
+    let gate = ArtworkNetworkGate.open()
+    gate.syncDefaults(defaults)
+    let cache = ArtworkCache(transport: transport, diskStore: disk, networkGate: gate)
     let url = URL(string: "https://cdn2.unrealengine.com/off-reads.png")!
     let loaded = try await cache.load(url, raw: "off-reads.png")
     #expect(loaded.source == .network)
+    #expect(await cache.isCached(url))
     #expect(await cache.setWritesEnabled(false))
 
     let memory = try await cache.load(
