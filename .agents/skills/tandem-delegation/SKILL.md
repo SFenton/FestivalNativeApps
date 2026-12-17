@@ -45,7 +45,7 @@ python3 tools/tandem_signoff.py check --kind signoff opus.txt neon.txt --json
 
 ## Phase 3: implementation
 
-1. Start one fresh `mai-code-2` implementation delegate at `high` reasoning effort from the unanimous signed spec.
+1. Start one fresh `avocet` (MAI-Code-2.1) implementation delegate at `high` reasoning effort from the unanimous signed spec.
 2. Tell it to implement completely, start no subagents, leave changes in the worktree, and not commit.
 3. The delegate reports every file, exact checks and unresolved blockers. The parent owns all remaining Git operations.
 
