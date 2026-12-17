@@ -905,6 +905,56 @@ private actor SyncPassProbe {
     }
 
     @MainActor
+    @Test(arguments: [429, 503])
+    func serviceBusyKeepsSyncingAndRetriesWithoutPausedSignal(status: Int) async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("fst-service-busy-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let data = fixtureArtworkPNG()
+        let item = fixtureSyncItem(songId: "busy", data: data)
+        let disk = ArtworkDiskStore(rootDirectory: root)
+        let artwork = ArtworkCache(diskStore: disk, networkGate: .open())
+        let state = SyncStateStore(rootDirectory: disk.syncRootDirectory)
+        _ = await state.apply(
+            .init(
+                status: .ready, totalCount: 1, readyCount: 1, reset: true,
+                items: [item], removed: []
+            ),
+            cursor: "s1.YnVzeQ", etag: nil
+        )
+        let transport = SyncCoordinatorTransport { _ in
+            HTTPResult(status: status, data: Data(), headers: ["Retry-After": "1"])
+        }
+        let session = FestivalSession(
+            factory: { try FestivalAPI(transport: transport) },
+            artwork: artwork, syncStateStore: state
+        )
+        session.sourceArtworkPaths = [item.raw]
+        let coordinator = SyncCoordinator(
+            session: session,
+            inputProvider: {
+                .init(
+                    sceneActive: true, pathKnown: true, pathSatisfied: true,
+                    constrained: false, expensive: false, lowPower: false
+                )
+            },
+            preferenceProvider: { true }
+        )
+        let recorder = SyncProgressRecorder()
+        recorder.observe(coordinator)
+        coordinator.refresh()
+        await waitForArtworkSync {
+            coordinator.hasScheduledRetry
+        }
+        #expect(coordinator.progress.phase == .syncing)
+        #expect(coordinator.progress.total == 1)
+        #expect(!recorder.phases.contains {
+            if case .paused = $0 { return true }
+            return false
+        })
+    }
+
+    @MainActor
     @Test func partialCacheRepairPublishesAuthoritativeProgressAndOnlyMissingSHA() async throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("fst-repair-\(UUID().uuidString)")

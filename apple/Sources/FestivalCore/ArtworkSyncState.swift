@@ -22,7 +22,6 @@ public enum ArtworkSyncPauseReason: String, Hashable, Sendable {
     case signInRequired
     case unreachable
     case timedOut
-    case serviceBusy
     case itemsUnavailable
 }
 

@@ -144,8 +144,6 @@ extension ArtworkSyncPauseReason {
             "Can’t reach Festival Score Tracker right now. Sync retries automatically."
         case .timedOut:
             "Sync timed out. Sync retries automatically."
-        case .serviceBusy:
-            "Festival Score Tracker is busy. Sync resumes shortly."
         case .itemsUnavailable:
             unavailableCount == 1
                 ? "1 cover couldn’t be downloaded. Sync will try again later."

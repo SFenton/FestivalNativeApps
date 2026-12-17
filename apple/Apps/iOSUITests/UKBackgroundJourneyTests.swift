@@ -273,8 +273,11 @@ final class UKBackgroundJourneyTests: XCTestCase {
             )
             XCTAssertTrue(progress.waitForExistence(timeout: 15))
             XCTAssertTrue(FeedbackJourney.waitUntil(timeout: FestivalApp.budget(10)) {
-                (progress.value as? String)?.contains("Festival Score Tracker is busy") == true
-            }, "Expected service busy copy, got: \(String(describing: progress.value))")
+                guard progress.exists else { return false }
+                let value = progress.value as? String ?? ""
+                return !value.contains("Festival Score Tracker is busy")
+                    && !value.contains("Sync Paused")
+            }, "Unexpected busy pause copy: \(String(describing: progress.value))")
             try await configureSyncFault(mode: "none")
             let recovered = XCTNSPredicateExpectation(
                 predicate: NSPredicate(format: "exists == false"), object: progress

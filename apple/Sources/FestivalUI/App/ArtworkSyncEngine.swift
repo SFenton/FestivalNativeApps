@@ -994,8 +994,26 @@ extension ArtworkSyncEngine {
             consecutiveTimeouts = max(1, consecutiveTimeouts)
             delay = Self.retryDelay(retryAfter: nil, failureCount: consecutiveTimeouts)
         case let .serviceBusy(retryAfter):
-            reason = .serviceBusy
-            delay = TimeInterval(RetryAfter.seconds(retryAfter))
+            backoffUntil = nil
+            let busyDelay = TimeInterval(RetryAfter.seconds(retryAfter))
+            if let estimate {
+                passHasWork = true
+                publish(.init(
+                    phase: .syncing,
+                    cached: estimate.cached,
+                    total: estimate.total
+                ), force: true, generation: generation)
+            } else if !passHasWork {
+                await publishNoWorkProgress(generation: generation)
+            } else {
+                publish(.init(
+                    phase: .syncing,
+                    cached: progress.cached,
+                    total: progress.total
+                ), force: true, generation: generation)
+            }
+            if generation == passGeneration { scheduleRetry(in: busyDelay) }
+            return
         case .server, .corrupt:
             reason = .backoff
             consecutiveFailures += 1
