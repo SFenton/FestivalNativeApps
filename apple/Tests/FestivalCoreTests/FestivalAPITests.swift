@@ -55,6 +55,7 @@ private actor ReorderedPublicationTransport: HTTPTransport {
             if publicationReads == 1 {
                 return HTTPResult(status: 200, data: publicationJSON)
             }
+
             return reply(200, """
             {"contractVersion":1,"publicationId":8,"publishedScrapeId":43,
             "readyForPinning":true,"pinningEnabled":true,"unreadySurfaces":[]}
@@ -86,6 +87,39 @@ private actor ReorderedPublicationTransport: HTTPTransport {
         ))
         oldResponse = nil
     }
+}
+
+private actor HeldForcedPublicationTransport: HTTPTransport {
+    private var reads = 0
+    private var response: CheckedContinuation<HTTPResult, Error>?
+    private var queued: CheckedContinuation<Void, Never>?
+
+    func send(_ request: URLRequest) async throws -> HTTPResult {
+        reads += 1
+        return try await withCheckedThrowingContinuation { continuation in
+            response = continuation
+            queued?.resume()
+            queued = nil
+        }
+    }
+
+    func waitUntilRead() async {
+        if response != nil { return }
+        await withCheckedContinuation { queued = $0 }
+    }
+
+    func release() {
+        response?.resume(returning: HTTPResult(
+            status: 200,
+            data: Data("""
+            {"contractVersion":1,"publicationId":9,"publishedScrapeId":44,
+             "readyForPinning":true,"pinningEnabled":true,"unreadySurfaces":[]}
+            """.utf8)
+        ))
+        response = nil
+    }
+
+    func count() -> Int { reads }
 }
 
 /// Ignore task cancellation until an explicitly released connectivity failure arrives.
@@ -860,6 +894,19 @@ func cancelledLateNetworkErrorNeverReturnsVerifiedOrUnverifiedCache(
     let fresh = try await delayed.value
     #expect(fresh.publicationId == 8)
     #expect(String(decoding: fresh.data, as: UTF8.self) == "new")
+}
+
+@Test func concurrentForcedPublicationsShareOneRead() async throws {
+    let transport = HeldForcedPublicationTransport()
+    let client = try FestivalAPI(transport: transport)
+    async let first = client.publication(force: true)
+    await transport.waitUntilRead()
+    async let second = client.publication(force: true)
+    try await Task.sleep(for: .milliseconds(20))
+    await transport.release()
+    #expect(try await first.publicationId == 9)
+    #expect(try await second.publicationId == 9)
+    #expect(await transport.count() == 1)
 }
 
 @Test func unpinnedRolloverRefreshesAndLabelsCurrentGeneration() async throws {

@@ -13,6 +13,10 @@ final class UKRowSwitch: UISwitch {
     weak var row: UIView?
     /// Outsets added to the row's bounds (negative insets grow the frame).
     var framePadding: UIEdgeInsets = .zero
+    /// Whether this interaction must be confirmed before the displayed value changes.
+    var interceptsChange: (() -> Bool)?
+    /// Runs when an interaction is intercepted.
+    var onIntercept: (() -> Void)?
 
     override var accessibilityFrame: CGRect {
         get {
@@ -26,8 +30,24 @@ final class UKRowSwitch: UISwitch {
     /// - Parameter animated: Whether the thumb animates to the opposite value.
     @objc func flip(animated: Bool = true) {
         guard isEnabled else { return }
+        if interceptsChange?() == true {
+            onIntercept?()
+            return
+        }
         setOn(!isOn, animated: animated)
         sendActions(for: .valueChanged)
+    }
+
+    override func accessibilityActivate() -> Bool {
+        if interceptsChange?() == true {
+            onIntercept?()
+            return true
+        }
+        return super.accessibilityActivate()
+    }
+
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        interceptsChange?() == true ? nil : super.hitTest(point, with: event)
     }
 }
 #endif

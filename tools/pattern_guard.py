@@ -261,6 +261,243 @@ def run_guards(pattern: dict[str, Any], root: Path, report: Report,
     return hits
 
 
+def check_artwork_publication_reconciliation(root: Path, report: Report) -> None:
+    """Keep publication observation from reintroducing a whole-artwork cache wipe."""
+    path = root / "apple/Sources/FestivalUI/App/FestivalSession.swift"
+    if not path.is_file():
+        return
+    inside = False
+    depth = 0
+    for number, line in enumerate(path.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+        if not inside and "func observe(publicationId:" in line:
+            inside = True
+            depth = line.count("{") - line.count("}")
+            continue
+        if not inside:
+            continue
+        if re.search(r"artwork\.clearForPublicationChange\(\)|artworkPaths\.removeAll\(\)", line):
+            report.errors.append(
+                f"{path.relative_to(root)}:{number}: artwork-background publication observation "
+                "must reconcile by canonical URL, not wipe all artwork"
+            )
+        depth += line.count("{") - line.count("}")
+        if depth <= 0:
+            inside = False
+
+
+def check_sync_storage_guards(root: Path, report: Report) -> None:
+    """Keep v2 Sync, network policy and SHA storage invariants enforceable."""
+    disk = root / "apple/Sources/FestivalCore/ArtworkDiskStore.swift"
+    if disk.is_file():
+        for number, line in enumerate(
+            disk.read_text(encoding="utf-8", errors="replace").splitlines(), 1
+        ):
+            if re.search(r"\b(capacity|enforceCapacity|lastAccessDay)\b", line):
+                report.errors.append(
+                    f"{disk.relative_to(root)}:{number}: ArtworkDiskStore v2 must remain "
+                    "uncapped and never add LRU or last-access eviction"
+                )
+    stale = re.compile(r"Cache Album Art|fst\.settings\.cacheAlbumArt|cache-album-art")
+    for prefix in ("apple/Sources", "apple/Apps"):
+        for rel in source_files(root, f"{prefix}/**/*.swift"):
+            for number, line in enumerate(
+                (root / rel).read_text(encoding="utf-8", errors="replace").splitlines(), 1
+            ):
+                if stale.search(line):
+                    report.errors.append(
+                        f"{rel}:{number}: stale v1 Cache Album Art key or copy; use Sync"
+                    )
+    allowed_network_files = {
+        "apple/Sources/FestivalCore/ArtworkCache.swift",
+        "apple/Sources/FestivalCore/FestivalAPI+Sync.swift",
+    }
+    for rel in allowed_network_files:
+        path = root / rel
+        if not path.is_file():
+            continue
+        text = path.read_text(encoding="utf-8", errors="replace")
+        if "URLRequest(" in text and "allowsExpensiveNetworkAccess" not in text:
+            report.errors.append(
+                f"{rel}: artwork/sync URLRequest must set allowsExpensiveNetworkAccess"
+            )
+        if "8_388_608" not in text:
+            report.errors.append(f"{rel}: artwork/sync transfer cap must remain 8_388_608 bytes")
+    calm_tiles = (
+        "apple/Sources/FestivalUI/Background/ArtworkTile.swift",
+        "apple/Sources/FestivalUI/UIKit/Background/UKArtworkTileView.swift",
+        "apple/Sources/FestivalUI/UIKit/Features/Songs/UKShopViewController.swift",
+    )
+    for rel in calm_tiles:
+        path = root / rel
+        if not path.is_file():
+            continue
+        text = path.read_text(encoding="utf-8", errors="replace")
+        if "photo.badge.exclamationmark" in text:
+            report.errors.append(
+                f"{rel}: blocked/failed artwork must use the calm music.note placeholder"
+            )
+    for rel in (
+        "apple/Sources/FestivalUI/Background/FestivalBackgroundHost.swift",
+        "apple/Sources/FestivalUI/UIKit/Background/UKBackgroundHost.swift",
+    ):
+        path = root / rel
+        if path.is_file() and "gateGeneration" in path.read_text(
+            encoding="utf-8", errors="replace"
+        ):
+            report.errors.append(
+                f"{rel}: carousel recovery keys must use recoveryGeneration, not scene policy generation"
+            )
+    for rel in source_files(root, "apple/Sources/**/*.swift"):
+        if "/Artwork" not in rel or rel in allowed_network_files:
+            continue
+        text = (root / rel).read_text(encoding="utf-8", errors="replace")
+        if re.search(r"URLSession\.shared|URLSession\(configuration:", text):
+            report.errors.append(
+                f"{rel}: artwork requests must stay in ArtworkCache/shared transport"
+            )
+    overrides = {
+        "FST_DEBUG_NETWORK_PATH",
+        "FST_DEBUG_SYNC_APP_VERSION",
+        "FST_DEBUG_SYNC_PROGRESS",
+        "FST_DEBUG_ARTWORK_SYNC_PROGRESS",
+        "FST_DEBUG_SYNC_TIMEOUT_MS",
+        "FST_DEBUG_ARTWORK_TIMEOUT_MS",
+    }
+    for rel in source_files(root, "apple/Sources/**/*.swift"):
+        debug_depth = 0
+        for number, line in enumerate(
+            (root / rel).read_text(encoding="utf-8", errors="replace").splitlines(), 1
+        ):
+            stripped = line.strip()
+            if stripped == "#if DEBUG":
+                debug_depth += 1
+            elif stripped == "#endif" and debug_depth:
+                debug_depth -= 1
+            if debug_depth == 0 and any(name in line for name in overrides):
+                report.errors.append(
+                    f"{rel}:{number}: DEBUG-only sync/network override leaked outside #if DEBUG"
+                )
+
+
+def check_sync_settings_v4_guards(root: Path, report: Report) -> None:
+    """Keep non-destructive Sync OFF and the explicit Clear contract enforceable."""
+    banned = (
+        "SyncDisableConfirmation",
+        "confirmDisableSync",
+        '"Turn off Sync?"',
+        "fst.settings.sync.disable",
+        '"screens appear instantly"',
+        '"Turning this off deletes all synced data"',
+        '"Sync Storage"',
+        "func setPersistenceEnabled",
+        "setArtworkPersistenceEnabled",
+    )
+    for prefix in ("apple/Sources", "apple/Tests", "apple/Apps"):
+        for rel in source_files(root, f"{prefix}/**/*.swift"):
+            for number, line in enumerate(
+                (root / rel).read_text(encoding="utf-8", errors="replace").splitlines(), 1
+            ):
+                if any(token in line for token in banned):
+                    report.errors.append(
+                        f"{rel}:{number}: Sync Settings v4 removed this v3 symbol or copy"
+                    )
+
+    stores = (
+        ("apple/Sources/FestivalCore/ArtworkDiskStore.swift",
+         "clearArtwork", r"Sync\.trash-Artwork-\\\("),
+        ("apple/Sources/FestivalCore/SongsSyncStore.swift",
+         "clear", r"Sync\.trash-Songs-\\\("),
+    )
+    for disk_rel, function, trash_pattern in stores:
+        disk = root / disk_rel
+        if not disk.is_file():
+            continue
+        lines = disk.read_text(encoding="utf-8", errors="replace").splitlines()
+        in_clear = False
+        depth = 0
+        clear_lines: set[int] = set()
+        trash_lines: list[int] = []
+        marker = f"func {function}("
+        for number, line in enumerate(lines, 1):
+            if not in_clear and marker in line:
+                in_clear = True
+                depth = line.count("{") - line.count("}")
+                clear_lines.add(number)
+            elif in_clear:
+                depth += line.count("{") - line.count("}")
+                clear_lines.add(number)
+                if depth <= 0:
+                    in_clear = False
+            if re.search(trash_pattern, line):
+                trash_lines.append(number)
+        if not trash_lines:
+            report.errors.append(
+                f"{disk_rel}: {function} must atomically target its Sync.trash-* path"
+            )
+        for number in trash_lines:
+            if number not in clear_lines:
+                report.errors.append(
+                    f"{disk_rel}:{number}: domain trash rename is only allowed inside {marker}"
+                )
+
+    confirmation_rel = (
+        "apple/Sources/FestivalUI/Features/Settings/ArtworkCacheSettings.swift"
+    )
+    confirmation = root / confirmation_rel
+    if confirmation.is_file():
+        text = confirmation.read_text(encoding="utf-8", errors="replace")
+        if re.search(r"static let confirmLabel\s*=\s*\"OK\"", text):
+            report.errors.append(
+                f"{confirmation_rel}: Clear confirmation label must be Clear, not OK"
+            )
+        if not re.search(
+            r"(?:ClearSyncedDataConfirmation|ClearAllSyncedDataConfirmation|clearSource)"
+            r"\.confirmLabel,\s*role:\s*\.destructive",
+            text,
+        ):
+            report.errors.append(
+                f"{confirmation_rel}: Clear confirmation must use a destructive action"
+            )
+
+    uikit_rel = (
+        "apple/Sources/FestivalUI/UIKit/Features/Settings/UKArtworkCacheSettings.swift"
+    )
+    uikit = root / uikit_rel
+    if uikit.is_file():
+        text = uikit.read_text(encoding="utf-8", errors="replace")
+        if not re.search(
+            r"(?:ClearSyncedDataConfirmation|ClearAllSyncedDataConfirmation)\.confirmLabel"
+            r",\s*style:\s*\.destructive|confirmLabel,\s*style:\s*\.destructive",
+            text,
+        ):
+            report.errors.append(
+                f"{uikit_rel}: Clear confirmation must use a destructive action"
+            )
+
+    expected_trash_colour = {
+        "apple/Sources/FestivalUI/Features/Settings/ArtworkCacheSettings.swift":
+            "FestivalSheetActionColor.destructive",
+        "apple/Sources/FestivalUI/UIKit/Features/Settings/UKArtworkCacheSettings.swift":
+            "UKModalStyle.destructive",
+    }
+    for rel, expected in expected_trash_colour.items():
+        path = root / rel
+        if not path.is_file():
+            continue
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        for index, line in enumerate(lines):
+            if re.search(r'(?:systemName:\s*)?"trash"', line):
+                window = "\n".join(lines[max(0, index - 2):index + 10])
+                if expected not in window:
+                    report.errors.append(
+                        f"{rel}:{index + 1}: trash glyph must use {expected}"
+                    )
+                if re.search(r"(statusRed|systemRed|Color\.red)", window):
+                    report.errors.append(
+                        f"{rel}:{index + 1}: trash glyph must not use statusRed or system red foreground"
+                    )
+
+
 def check(root: Path = ROOT, web: Path | None = None) -> Report:
     """Validate the registry and run every guard.
 
@@ -278,6 +515,9 @@ def check(root: Path = ROOT, web: Path | None = None) -> Report:
         report.errors.append(f"contracts/patterns.json: {exc}")
         return report
     patterns = data.get("patterns") or []
+    check_artwork_publication_reconciliation(root, report)
+    check_sync_storage_guards(root, report)
+    check_sync_settings_v4_guards(root, report)
     ids = [p.get("id") for p in patterns]
     for dup in sorted({i for i in ids if ids.count(i) > 1}):
         report.errors.append(f"duplicate pattern id `{dup}`")

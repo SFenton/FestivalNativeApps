@@ -291,11 +291,17 @@ extension UKSongsViewController: UKContentColumnProviding {
 
     func configure(_ cell: UKSongRowCell, songId: String, at indexPath: IndexPath) {
         guard case let .loaded(payload) = state, let song = songsById[songId] else { return }
-        let row = makeRowContext(pipeline: makePipeline(), payload: payload)
+        let row = deferredPublicationRevision != nil
+            ? renderedRowContext
+                ?? makeRowContext(pipeline: makePipeline(), payload: payload)
+            : makeRowContext(pipeline: makePipeline(), payload: payload)
         var input = rowInput(for: song, context: row)
         input.profilePanelFoldBand = profilePanelFoldBand
         cell.configure(input, width: cellWidth(at: indexPath), traits: collectionView.traitCollection)
-        cell.onOpen = { [weak self] in self?.open(song) }
+        cell.onOpen = { [weak self, songId] in
+            guard let self else { return }
+            self.open(self.songsById[songId] ?? song)
+        }
         cell.onInvalidScore = { [weak self] warning in self?.explain(warning) }
     }
 
@@ -323,6 +329,16 @@ extension UKSongsViewController: UKContentColumnProviding {
     /// Decides what the page shows from the session, settings and search, and applies it.
     func recompute() {
         guard isVisible, isViewLoaded, dataSource != nil else { return }
+        if deferredPublicationRevision != nil {
+            pendingRecomputeWhileDeferred = true
+            return
+        }
+        if session.publicationRevision != shownRevision, !refreshing {
+            let decision = publicationMayHaveChanged()
+            if decision == .deferred || decision == .refreshing {
+                return
+            }
+        }
         #if DEBUG
         let measurement = UIKitLayoutCostProbe.begin(.songsRecompute)
         defer { UIKitLayoutCostProbe.end(measurement) }
@@ -343,9 +359,12 @@ extension UKSongsViewController: UKContentColumnProviding {
             if let error = pipeline.savedFilterError {
                 next = .savedFiltersInvalid(error.localizedDescription)
             } else {
-                if songsByIdPayload != payload.observedPublicationId || songsById.count != payload.catalog.songs.count {
+                if songsByIdPayload != payload.observedPublicationId
+                    || songsById.count != payload.catalog.songs.count
+                    || songsByIdCatalogRevision != session.catalogRevision {
                     songsById = Dictionary(payload.catalog.songs.map { ($0.songId, $0) }, uniquingKeysWith: { first, _ in first })
                     songsByIdPayload = payload.observedPublicationId
+                    songsByIdCatalogRevision = session.catalogRevision
                 }
                 mode = pipeline.effectiveSortMode
                 newDisclosures = pipeline.disclosures(refreshFailure: refreshFailure, shopRefreshFailure: shopRefreshFailure)
@@ -388,6 +407,24 @@ extension UKSongsViewController: UKContentColumnProviding {
         updateHeaderSubtitle()
         updateTools(pipeline: pipeline)
         updateRefreshAnchor()
+        captureRenderedVisibleInputs()
+    }
+
+    /// Freeze the inputs that produced a consistent, visibly rendered Songs frame.
+    func captureRenderedVisibleInputs() {
+        guard gate.showsContent, !refreshing,
+              shownRevision == session.publicationRevision,
+              case let .loaded(payload) = state else {
+            return
+        }
+        let pipeline = SongsPipeline(
+            session: session, payload: payload, settings: settings,
+            instrument: instrument, visibleInstruments: visibleInstruments
+        )
+        renderedRowContext = makeRowContext(pipeline: pipeline, payload: payload)
+        renderedVisibleInputs = SongsVisibleInputs.make(
+            pipeline: pipeline, payload: payload
+        )
     }
 
     /// Header subtitle showing the total catalogue size, or filtered vs total counts
@@ -460,6 +497,7 @@ extension UKSongsViewController: UKContentColumnProviding {
             quickLinks = nil
             quickLinksController.discover([])
             lastSnapshotKey = []
+            lastRowRenderSignature = nil
         }
         navigationItem.searchController?.searchBar.isEnabled = true
     }
@@ -485,6 +523,29 @@ extension UKSongsViewController: UKContentColumnProviding {
         let key = snapshot.sectionIdentifiers.map { "\($0)" } + snapshot.itemIdentifiers.map { "\($0)" }
         let layoutChanged = refreshSongLayout(animated: true)
         let reorderKey = [settings.sortMode.rawValue, String(settings.sortAscending), pipeline.filterAccessibilityValue, instrument?.rawValue ?? "", settledSearch]
+        let rowSignature: RowRenderSignature?
+        if case let .loaded(payload) = state {
+            let row = makeRowContext(pipeline: pipeline, payload: payload)
+            rowSignature = RowRenderSignature(
+                visibleInputs: SongsVisibleInputs.make(pipeline: pipeline, payload: payload),
+                metadata: settings.metadata,
+                fieldOrder: metadataOrder,
+                disableShopHighlighting: settings.disableShopHighlighting,
+                showInstrumentIcons: settings.showInstrumentIcons,
+                visibleInstruments: visibleInstruments,
+                instrument: instrument,
+                sortMode: row.sortMode,
+                invalidScoreLeeway: row.leeway,
+                overThresholdCharts: row.overThreshold,
+                highContrast: row.highContrast,
+                allowsPanel: row.allowsPanel,
+                foldBand: profilePanelFoldBand,
+                contentSizeCategory: collectionView.traitCollection.preferredContentSizeCategory
+            )
+        } else {
+            rowSignature = nil
+        }
+        let didMutateRows: Bool
         if key != lastSnapshotKey || layoutChanged {
             if key != lastSnapshotKey {
                 collectionView.ukScrollReflowIntentDidChange()
@@ -503,14 +564,21 @@ extension UKSongsViewController: UKContentColumnProviding {
             })
             dataSource.apply(snapshot, animatingDifferences: false)
             if top { scrollToTop() }
-        } else {
+            didMutateRows = true
+        } else if rowSignature == nil || rowSignature != lastRowRenderSignature {
             reconfigureRows()
+            didMutateRows = true
+        } else {
+            didMutateRows = false
         }
+        lastRowRenderSignature = rowSignature
         lastReorderKey = reorderKey
-        configureQuickLinksAndIndex(pipeline: pipeline)
-        collectionView.layoutIfNeeded()
-        lookAheadSongArtworkForVisibleWindow()
-        sectionBarNeedsUpdate()
+        if didMutateRows {
+            configureQuickLinksAndIndex(pipeline: pipeline)
+            collectionView.layoutIfNeeded()
+            lookAheadSongArtworkForVisibleWindow()
+            sectionBarNeedsUpdate()
+        }
         if presented.isList { gate.update(key: reloadKey, isLoading: state.isLoading || searchText != settledSearch || refreshing) }
     }
 
@@ -785,6 +853,18 @@ extension UKSongsViewController: UKContentColumnProviding {
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
         jumpGeneration &+= 1
+    }
+
+    func scrollViewDidEndDragging(
+        _ scrollView: UIScrollView, willDecelerate decelerate: Bool
+    ) {
+        if !decelerate {
+            publicationScrollInteractionEnded()
+        }
+    }
+
+    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+        publicationScrollInteractionEnded()
     }
 
     func scrollViewDidChangeAdjustedContentInset(_ scrollView: UIScrollView) {

@@ -33,6 +33,7 @@ struct FestivalLaunch {
     ///   window with, if any.
     /// - Returns: The session and initial selection for the window.
     static func resolve(windowRoute: FestivalWindowRoute? = nil) -> FestivalLaunch {
+        _ = ArtworkNetworkStatus.shared
         var initialSection = FestivalSection.songs
         var selectionStorage: UserDefaults? = .standard
         var initialRoute: AppRoute?
@@ -69,16 +70,50 @@ struct FestivalLaunch {
         if let shared = processSession {
             session = shared
         } else {
+            Task.detached(priority: .utility) {
+                AppStorageHygiene.sweepAtLaunch()
+            }
             let factory: @Sendable () throws -> FestivalAPI = {
                 try FestivalClientFactory.makeClient(environment: ProcessInfo.processInfo.environment)
             }
+            let environment = ProcessInfo.processInfo.environment
+            let baseURL = (try? FestivalClientFactory.baseURL(environment: environment))
+                ?? URL(string: "https://festivalscoretracker.com")!
+            let syncWritesEnabled = ArtworkSettingsKey.bool(
+                .syncEnabled, default: true
+            )
+            let diskStore = ArtworkDiskStore(
+                rootDirectory: ArtworkDiskStore.defaultRoot(
+                    for: baseURL, environment: environment
+                ),
+                writesEnabled: syncWritesEnabled
+            )
+            let stateStore = SyncStateStore(
+                rootDirectory: diskStore.syncRootDirectory,
+                writesEnabled: syncWritesEnabled
+            )
+            let songsStore = SongsSyncStore(
+                rootDirectory: diskStore.syncRootDirectory
+                    .appendingPathComponent("Songs", isDirectory: true)
+                    .appendingPathComponent("v1", isDirectory: true)
+            )
             session = FestivalSession(
-                factory: factory, selectionStorage: selectionStorage,
+                factory: factory,
+                artwork: ArtworkCache(
+                    diskStore: diskStore,
+                    networkGate: .shared,
+                    writesEnabled: syncWritesEnabled
+                ),
+                syncStateStore: stateStore,
+                songsStore: songsStore,
+                selectionStorage: selectionStorage,
                 debugSelectedPlayer: debugSelectedPlayer, debugSelectedBand: debugSelectedBand,
                 liveConnection: PublicationLiveConnection.isEnabled() ? PublicationLiveConnection() : nil
             )
             processSession = session
         }
+        session.startSongsSync()
+        session.startArtworkSync()
         if let windowRoute { initialSection = windowRoute.section }
         // A deep link or restored tab may name a section the stored profile hides. The
         // first geometry pass has not published a layout yet; the shell re-resolves

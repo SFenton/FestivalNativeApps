@@ -483,19 +483,30 @@ public struct URLSessionHTTPTransport: HTTPTransport {
 
     /// Create a transport with neither a disk nor an in-memory HTTP cache.
     public init() {
-        self.init(protocolClasses: [])
+        self.init(protocolClasses: [], maximumConnectionsPerHost: 6)
+    }
+
+    /// Create one production pool with an explicit per-origin connection bound.
+    public init(maximumConnectionsPerHost: Int) {
+        self.init(
+            protocolClasses: [],
+            maximumConnectionsPerHost: maximumConnectionsPerHost
+        )
     }
 
     /// Allow test-only URL protocols without changing production cache policy.
     ///
     /// - Parameter protocolClasses: Custom URLProtocol implementations for fixture tests.
-    init(protocolClasses: [AnyClass]) {
+    init(protocolClasses: [AnyClass], maximumConnectionsPerHost: Int = 6) {
         let configuration = URLSessionConfiguration.ephemeral
         if !protocolClasses.isEmpty {
             configuration.protocolClasses = protocolClasses
         }
         configuration.urlCache = nil
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        configuration.httpMaximumConnectionsPerHost = max(
+            1, maximumConnectionsPerHost
+        )
         session = URLSession(configuration: configuration)
     }
 
@@ -550,12 +561,23 @@ public struct PublicPayload: Sendable {
 
 /// Publication-aware, read-only API client for distributable native apps.
 public actor FestivalAPI {
-    let baseURL: URL
+    nonisolated let baseURL: URL
+    /// Validated origin used to partition durable sync state.
+    public nonisolated var serviceOrigin: URL { baseURL }
+    /// Optional dotted client version attached to callable API requests.
+    public nonisolated let appVersion: String?
     let transport: any HTTPTransport
+    let bulkTransport: any HTTPTransport
     private let cache: SessionResponseCache
     private let fixtureScenario: FixtureScenario?
     private let fastRetryDelay: Duration
     private var current: Publication?
+    private var inFlightForcedPublication: Task<Publication, Error>?
+
+    /// The client's validated active publication when a new catalogue read begins.
+    public func activePublicationId() -> Int? {
+        current?.publicationId
+    }
 
     /// Create a service client without obtaining or retaining any privileged key.
     ///
@@ -564,13 +586,17 @@ public actor FestivalAPI {
     ///   - fixtureScenario: Optional loopback-only Songs state for UI automation.
     ///   - transport: Injected transport; defaults to URLSession.
     ///   - cache: Process-lifetime cache shared across warm app resumes.
+    ///   - fastRetryDelay: Delay before retrying a publication conflict.
+    ///   - appVersion: Optional dotted client version appended as `?appVersion=` on callable APIs.
     /// - Throws: `FestivalAPIError.insecureBaseURL` for other cleartext origins.
     public init(
         baseURL: URL = URL(string: "https://festivalscoretracker.com")!,
         fixtureScenario: FixtureScenario? = nil,
-        transport: any HTTPTransport = URLSessionHTTPTransport(),
+        transport: (any HTTPTransport)? = nil,
+        bulkTransport: (any HTTPTransport)? = nil,
         cache: SessionResponseCache = SessionResponseCache(),
-        fastRetryDelay: Duration = .milliseconds(800)
+        fastRetryDelay: Duration = .milliseconds(800),
+        appVersion: String? = FestivalAPI.defaultAppVersion
     ) throws {
         let loopback = ["localhost", "127.0.0.1", "::1"].contains(baseURL.host ?? "")
         guard baseURL.scheme == "https" || (loopback && baseURL.scheme == "http") else {
@@ -580,8 +606,12 @@ public actor FestivalAPI {
             throw FestivalAPIError.invalidResource
         }
         self.baseURL = baseURL
+        self.appVersion = appVersion.flatMap { Self.isValidAppVersion($0) ? $0 : nil }
         self.fixtureScenario = fixtureScenario
         self.transport = transport
+            ?? URLSessionHTTPTransport(maximumConnectionsPerHost: 6)
+        self.bulkTransport = bulkTransport ?? transport
+            ?? URLSessionHTTPTransport(maximumConnectionsPerHost: 4)
         self.cache = cache
         self.fastRetryDelay = fastRetryDelay
     }
@@ -597,9 +627,32 @@ public actor FestivalAPI {
         if !force, let current {
             return current
         }
-        let response = try await sendWithCommitRetry(Self.makeRequest(
+        if force, let inFlightForcedPublication {
+            return try await inFlightForcedPublication.value
+        }
+        if force {
+            let task = Task { [self] in
+                try await readPublication()
+            }
+            inFlightForcedPublication = task
+            do {
+                let result = try await task.value
+                inFlightForcedPublication = nil
+                return result
+            } catch {
+                inFlightForcedPublication = nil
+                throw error
+            }
+        }
+        return try await readPublication()
+    }
+
+    /// Perform one publication read without joining another caller.
+    private func readPublication() async throws -> Publication {
+        let publicationURL = versionedURL(
             baseURL.appendingPathComponent("api").appendingPathComponent("publication")
-        ))
+        )
+        let response = try await sendWithCommitRetry(Self.makeRequest(publicationURL))
         ProductionEventSignposts.publicationReceived()
         guard try Self.mapStatus(response, acceptsSyncing: false) == .success,
               response.status == 200 else {
@@ -904,7 +957,7 @@ public actor FestivalAPI {
         for url: URL, publication: Publication, etag: String?,
         readClass: PublicReadClass
     ) -> URLRequest {
-        var request = Self.makeRequest(url)
+        var request = Self.makeRequest(versionedURL(url))
         if readClass == .publication,
            publication.readyForPinning && publication.pinningEnabled {
             request.setValue(

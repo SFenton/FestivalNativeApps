@@ -11,6 +11,8 @@ import Foundation
 enum SettingsPane: String, CaseIterable, Identifiable, Sendable {
     /// Accessibility overrides, Item Shop, Leaderboards, Feedback, Reset.
     case general
+    /// Album-art sync, network policy and local storage.
+    case sync
     /// Song rows (icons, visual order), visible instruments and instrument metadata.
     case songs
     /// CHOpt path view and columns, and the invalid-score filter derived from paths.
@@ -33,6 +35,7 @@ enum SettingsPane: String, CaseIterable, Identifiable, Sendable {
     var title: String {
         switch self {
         case .general: "General"
+        case .sync: "Sync"
         case .songs: "Songs"
         case .paths: "Paths"
         case .guides: "Guides"
@@ -45,6 +48,7 @@ enum SettingsPane: String, CaseIterable, Identifiable, Sendable {
     var symbol: String {
         switch self {
         case .general: "gearshape"
+        case .sync: "arrow.triangle.2.circlepath"
         case .songs: "music.note.list"
         case .paths: "point.topleft.down.to.point.bottomright.curvepath"
         case .guides: "sparkles"

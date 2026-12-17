@@ -8,7 +8,7 @@ Status of record: [contracts/parity-backlog.json](../../contracts/parity-backlog
 | Page | Route | Guard | Apple (backlog) | Spec | Platform files |
 |---|---|---|---|---|---|
 | home-redirect | `/` | none | partial | [spec (stub)](home-redirect/spec.md) | — |
-| songs | `/songs` | none | partial | [spec](songs/spec.md) | [ios](songs/ios.md) · [ipados](songs/ipados.md) · [android](songs/android.md) · [windows](songs/windows.md) |
+| songs | `/songs` | none | partial | [spec](songs/spec.md) | [ios](songs/ios.md) · [ipados](songs/ipados.md) · [macos](songs/macos.md) · [android](songs/android.md) · [windows](songs/windows.md) |
 | song-detail | `/songs/:songId` | none | partial | [spec](song-detail/spec.md) | [ios](song-detail/ios.md) · [ipados](song-detail/ipados.md) · [android](song-detail/android.md) · [windows](song-detail/windows.md) |
 | song-band-leaderboard | `/songs/:songId/bands/:bandType` | none | absent | [spec](song-band-leaderboard/spec.md) | [ios](song-band-leaderboard/ios.md) · [android](song-band-leaderboard/android.md) · [windows](song-band-leaderboard/windows.md) |
 | song-leaderboard | `/songs/:songId/:instrument` | none | partial | [spec](song-leaderboard/spec.md) | [ios](song-leaderboard/ios.md) · [ipados](song-leaderboard/ipados.md) · [android](song-leaderboard/android.md) · [windows](song-leaderboard/windows.md) |
@@ -28,7 +28,7 @@ Status of record: [contracts/parity-backlog.json](../../contracts/parity-backlog
 | bands | `/bands` | none | absent | [spec (stub)](bands/spec.md) | [ios](bands/ios.md) · [android](bands/android.md) · [windows](bands/windows.md) |
 | band-detail | `/bands/:bandId` | none | absent | [spec](band-detail/spec.md) | [ios](band-detail/ios.md) · [ipados](band-detail/ipados.md) · [android](band-detail/android.md) · [windows](band-detail/windows.md) |
 | compete | `/compete` | player | absent | [spec (stub)](compete/spec.md) | [ios](compete/ios.md) · [android](compete/android.md) · [windows](compete/windows.md) |
-| settings | `/settings` | none | partial | [spec](settings/spec.md) | [ios](settings/ios.md) · [android](settings/android.md) · [windows](settings/windows.md) |
+| settings | `/settings` | none | partial | [spec](settings/spec.md) | [ios](settings/ios.md) · [ipados](settings/ipados.md) · [macos](settings/macos.md) · [android](settings/android.md) · [windows](settings/windows.md) |
 | licenses | `/settings/licenses` | none | absent | [spec](licenses/spec.md) | [ios](licenses/ios.md) · [android](licenses/android.md) · [windows](licenses/windows.md) |
 <!-- END GENERATED -->
 

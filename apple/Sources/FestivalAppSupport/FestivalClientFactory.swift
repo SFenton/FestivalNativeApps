@@ -8,26 +8,9 @@ package enum FestivalClientFactory {
     /// - Returns: One keyless publication-aware client for the selected origin.
     /// - Throws: Invalid service URLs, unsupported fixture scenarios or insecure origins.
     package static func makeClient(environment: [String: String]) throws -> FestivalAPI {
+        let url = try baseURL(environment: environment)
         #if DEBUG
-        let address = environment["FST_API_BASE_URL"] ?? "https://festivalscoretracker.com"
-        #else
-        let address = "https://festivalscoretracker.com"
-        #endif
-        guard let url = URL(string: address) else {
-            throw FestivalAPIError.invalidResource
-        }
-        #if DEBUG
-        let scenario: FixtureScenario?
-        if let raw = environment["FST_FIXTURE_SCENARIO"] {
-            guard let parsed = FixtureScenario(rawValue: raw) else {
-                throw FestivalAPIError.invalidResource
-            }
-            scenario = parsed
-        } else {
-            scenario = nil
-        }
-        // FST_DEBUG_FORCE_FREEZE=1: answer each API path's first read with a
-        // synthetic scrape-freeze 503 so the "Scores are updating" state can be captured.
+        let scenario = try fixtureScenario(environment: environment)
         if environment["FST_DEBUG_FORCE_FREEZE"] == "1" {
             return try FestivalAPI(
                 baseURL: url, fixtureScenario: scenario,
@@ -39,4 +22,34 @@ package enum FestivalClientFactory {
         return try FestivalAPI(baseURL: url)
         #endif
     }
+
+    /// Resolve the selected public service origin for cache key isolation.
+    ///
+    /// - Parameter environment: Launch environment.
+    /// - Returns: The production or loopback fixture base URL.
+    /// - Throws: Invalid URL text.
+    package static func baseURL(environment: [String: String]) throws -> URL {
+        #if DEBUG
+        let address = environment["FST_API_BASE_URL"]
+            ?? "https://festivalscoretracker.com"
+        #else
+        let address = "https://festivalscoretracker.com"
+        #endif
+        guard let url = URL(string: address) else {
+            throw FestivalAPIError.invalidResource
+        }
+        return url
+    }
+
+    #if DEBUG
+    private static func fixtureScenario(
+        environment: [String: String]
+    ) throws -> FixtureScenario? {
+        guard let raw = environment["FST_FIXTURE_SCENARIO"] else { return nil }
+        guard let parsed = FixtureScenario(rawValue: raw) else {
+            throw FestivalAPIError.invalidResource
+        }
+        return parsed
+    }
+    #endif
 }

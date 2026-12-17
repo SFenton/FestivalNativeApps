@@ -34,6 +34,10 @@ enum FestivalDebugLaunch {
 // MARK: - Song catalogue
 
 /// Native virtualized catalogue with explicit loading, error and offline states.
+private final class RenderedSongsBox {
+    var inputs: SongsVisibleInputs?
+}
+
 struct SongsScreen: View, Equatable {
     let session: FestivalSession
     let visibleInstruments: Set<Instrument>
@@ -58,6 +62,8 @@ struct SongsScreen: View, Equatable {
     @State private var fadeLoadedAt: Date?
     /// The publication revision the list has been prepared for (``preparePublication(_:)``).
     @State private var shownRevision: Int
+    @State private var appliedCatalogRevision = 0
+    @State private var renderedBox = RenderedSongsBox()
     @State private var quickLinks = QuickLinksController()
     /// Scroll-driven chrome state (scrolled away, passed section titles, section bar
     /// edge). Never read in `body`: only the section bar and row mask observe it, so
@@ -105,12 +111,26 @@ struct SongsScreen: View, Equatable {
             if case .loading = self { return true }
             return false
         }
+
+        var isFailed: Bool {
+            if case .failed = self { return true }
+            return false
+        }
     }
 
     /// Restart a single catalogue task on publication or tab/route visibility changes.
     private struct CatalogueTaskKey: Equatable {
         let publicationRevision: Int
         let visible: Bool
+    }
+
+    /// Re-evaluate deferred quiet catalogue updates once visibility, load state, typing, and pull settle.
+    private struct QuietCatalogTaskKey: Equatable {
+        let catalogRevision: Int
+        let visible: Bool
+        let isLoaded: Bool
+        let searchSettled: Bool
+        let manualHeaderRefresh: Bool
     }
 
     private struct ShopTaskKey: Equatable {
@@ -126,21 +146,29 @@ struct SongsScreen: View, Equatable {
         let visible: Bool
     }
 
-    /// The shared Songs decisions for the current state and saved settings (``SongsPipeline``).
-    private var pipeline: SongsPipeline {
-        var payload: CatalogPayload?
-        if case let .loaded(loaded) = state { payload = loaded }
-        let settings = SongsSettings(
+    private var settingsSnapshot: SongsSettings {
+        SongsSettings(
             sortMode: sortMode, sortAscending: sortAscending, generalFilterData: generalFilterData,
             legacyFilterInShop: legacyFilterInShop, legacyFilterLeavingTomorrow: legacyFilterLeavingTomorrow,
             playerScoreFilterData: playerScoreFilterData, hideShop: hideShop,
             disableShopHighlighting: disableShopHighlighting, filterInvalidScores: filterInvalidScores,
             leeway: leeway, showInstrumentIcons: showInstrumentIcons, metadata: metadataVisibility
         )
+    }
+
+    /// Build the shared Songs decisions against one explicit catalogue snapshot.
+    private func pipeline(for payload: CatalogPayload?) -> SongsPipeline {
         return SongsPipeline(
-            session: session, payload: payload, settings: settings, instrument: instrument,
+            session: session, payload: payload, settings: settingsSnapshot, instrument: instrument,
             visibleInstruments: visibleInstruments
         )
+    }
+
+    /// The shared Songs decisions for the current state and saved settings (``SongsPipeline``).
+    private var pipeline: SongsPipeline {
+        var payload: CatalogPayload?
+        if case let .loaded(loaded) = state { payload = loaded }
+        return pipeline(for: payload)
     }
 
     private var currentSeason: Int? {
@@ -344,7 +372,8 @@ struct SongsScreen: View, Equatable {
             PublicationRefreshBoundary(
                 session: session, title: "Songs", retainsHiddenContent: false,
                 prepare: { revision in await preparePublication(revision) },
-                onReveal: revealList
+                onReveal: revealList,
+                adopt: adoptPublication
             ) {
             // Sort, filter, instrument and search changes fade the list out, show the
             // spinner (also while a search is typed ahead of its debounce) and stagger the
@@ -359,9 +388,10 @@ struct SongsScreen: View, Equatable {
                 EmptyView()
             case let .failed(issue):
                 ServiceStatusView(issue, title: "Songs unavailable") {
-                    Task { await reload() }
+                    Task { await reload(userInitiated: true) }
                 }
             case let .loaded(payload):
+                let _ = captureRenderedVisibleInputs(for: payload)
                 if let error = savedFilterError {
                     invalidPlayerFilterView(error.localizedDescription)
                 } else {
@@ -558,11 +588,43 @@ struct SongsScreen: View, Equatable {
                 }
             }
         }
+        .task(id: QuietCatalogTaskKey(
+            catalogRevision: session.catalogRevision,
+            visible: isVisible,
+            isLoaded: !state.isFailed,
+            searchSettled: searchText == settledSearch,
+            manualHeaderRefresh: manualHeaderRefresh
+        )) {
+            guard session.catalogRevision > appliedCatalogRevision, isVisible,
+                  !manualHeaderRefresh, searchText == settledSearch,
+                  !state.isFailed,
+                  let payload = session.committedCatalogPayload,
+                  !payload.isStale else {
+                return
+            }
+            while session.isCatalogLoading {
+                try? await Task.sleep(for: .milliseconds(50))
+                guard !Task.isCancelled else { return }
+            }
+            if case let .loaded(displayed) = state,
+               displayed.catalog == payload.catalog,
+               displayed.isStale == payload.isStale,
+               displayed.observedPublicationId == payload.observedPublicationId {
+                appliedCatalogRevision = session.catalogRevision
+                return
+            }
+            state = .loaded(payload)
+            appliedCatalogRevision = session.catalogRevision
+        }
         .task(id: ShopTaskKey(
             publicationRevision: session.publicationRevision,
             visible: isVisible, hidden: hideShop, retryRevision: shopRetryRevision
         )) {
             guard isVisible && !hideShop else { return }
+            guard session.currentShop?.observedPublicationId != session.publicationId
+                || session.shopError != nil else {
+                return
+            }
             await reloadShop()
         }
         .task(id: ProfileTaskKey(
@@ -1029,7 +1091,7 @@ struct SongsScreen: View, Equatable {
                 }
                 .festivalRefreshable {
                     manualHeaderRefresh = true
-                    await reload()
+                    await reload(userInitiated: true)
                 }
                 .quickLinks(
                     quickLinks, title: "\(effectiveMode.label) Quick Links",
@@ -1475,6 +1537,41 @@ struct SongsScreen: View, Equatable {
         liveFilterWork = nil
     }
 
+    /// Synchronously adopt a rollover only when its frozen rendered inputs still match.
+    @MainActor
+    private func adoptPublication(_ revision: Int) -> Bool {
+        guard case .loaded = state, !manualHeaderRefresh,
+              let committed = session.committedCatalogPayload,
+              !committed.isStale,
+              committed.observedPublicationId == session.publicationId,
+              let renderedVisibleInputs = renderedBox.inputs else {
+            return false
+        }
+        let nextInputs = SongsVisibleInputs.make(
+            pipeline: pipeline(for: committed), payload: committed
+        )
+        guard renderedVisibleInputs == nextInputs else { return false }
+        state = .loaded(committed)
+        shownRevision = revision
+        appliedCatalogRevision = session.catalogRevision
+        renderedBox.inputs = nextInputs
+        session.consumeAtomicSongsRolloverIfMatching(
+            publicationId: committed.observedPublicationId
+        )
+        return true
+    }
+
+    /// Record one frame's inputs into a non-observable reference box.
+    private func captureRenderedVisibleInputs(for payload: CatalogPayload) {
+        guard shownRevision == session.publicationRevision,
+              !manualHeaderRefresh else {
+            return
+        }
+        renderedBox.inputs = SongsVisibleInputs.make(
+            pipeline: pipeline(for: payload), payload: payload
+        )
+    }
+
     /// Ready the list for a new publication while the refresh boundary hides it (issue
     /// #304): read the new catalogue. A failed read keeps the old rows with their paused
     /// notices (never an error page in their place), and the catalogue task retries when
@@ -1493,7 +1590,9 @@ struct SongsScreen: View, Equatable {
     /// - Parameter publicationRefresh: The list is hidden behind the publication refresh
     ///   spinner: prime the first rows' artwork (the publication cleared it) and swap
     ///   without animation.
-    private func reload(publicationRefresh: Bool = false) async {
+    private func reload(
+        publicationRefresh: Bool = false, userInitiated: Bool = false
+    ) async {
         let prior: CatalogPayload?
         if case let .loaded(payload) = state {
             prior = payload
@@ -1502,9 +1601,24 @@ struct SongsScreen: View, Equatable {
             state = .loading
         }
         do {
-            let updated = try await session.catalog()
+            let updated: CatalogPayload
+            if prior == nil, !publicationRefresh, !userInitiated {
+                updated = try await session.currentCatalog()
+            } else {
+                if userInitiated,
+                   ProcessInfo.processInfo.environment["FST_FIXTURE_SCENARIO"] == nil {
+                    session.songsSyncEngine.sync(.pull)
+                }
+                updated = try await session.catalog(
+                    preferCommitted: false, forceLive: userInitiated
+                )
+            }
             try Task.checkCancellation()
             if prior == nil || publicationRefresh {
+                let raws = SongsPipeline.firstArtworkRaws(
+                    for: updated, instrument: instrument, settings: pipeline.settings
+                )
+                SongsPipeline.warmFirstArtwork(raws: raws, session: session)
                 await primeFirstArtwork(for: updated)
                 try Task.checkCancellation()
             }
@@ -1647,7 +1761,7 @@ private struct SongsHeaderSubtitleView: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .opacity(transition.phase == .subtitle ? 1 : 0)
-                    .accessibilityHidden(transition.phase != .subtitle)
+                    .accessibilityHidden(while: transition.phase != .subtitle)
                 HStack(spacing: 6) {
                     FestivalInlineArcSpinner()
                     Text(transition.status?.text ?? "")
@@ -1657,7 +1771,7 @@ private struct SongsHeaderSubtitleView: View {
                 }
                 .opacity(transition.phase == .spinner ? 1 : 0)
                 .accessibilityElement(children: .combine)
-                .accessibilityHidden(transition.phase != .spinner && transition.phase != .spinnerOut)
+                .accessibilityHidden(while: transition.phase != .spinner && transition.phase != .spinnerOut)
             }
             .animation(phaseAnimation, value: transition.phase)
         }

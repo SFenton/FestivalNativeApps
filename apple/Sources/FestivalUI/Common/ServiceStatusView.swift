@@ -223,6 +223,8 @@ struct ServiceStatusView: View {
         case .unavailable: "exclamationmark.icloud"
         case .syncing: "hourglass"
         case .notFound: "questionmark.folder"
+        case .appUpdateRequired: "arrow.down.app"
+        case .unexpected: "exclamationmark.triangle"
         case .offline: "wifi.slash"
         case .other: "exclamationmark.triangle"
         }

@@ -552,6 +552,9 @@ struct GlobalSearchSheet: View {
                 open(route)
             }
             .task(id: model.runKey) { await model.search(session: session) }
+            .task(id: session.catalogRevision) {
+                await model.refreshSongsAfterCatalogueRevision(session: session)
+            }
         }
     }
 }

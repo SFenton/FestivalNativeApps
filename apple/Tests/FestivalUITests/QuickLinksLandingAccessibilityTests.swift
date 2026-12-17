@@ -26,6 +26,7 @@ import Testing
 /// (`AXHeading` with that name, or the row's `AXButton`).
 private let settingsSections: [(id: String, title: String, role: String, name: String)] = [
     ("app-settings", "App Settings", "AXHeading", "App Settings"),
+    ("sync-settings", "Sync Settings", "AXHeading", "Sync Settings"),
     ("accessibility", "Accessibility", "AXHeading", "Accessibility"),
     ("item-shop", "Item Shop", "AXHeading", "Item Shop"),
     ("show-instruments", "Show Instruments", "AXHeading", "Show Instruments"),
@@ -45,7 +46,7 @@ private let settingsSections: [(id: String, title: String, role: String, name: S
 private func hostSettings() async throws -> (NSView, NSWindow) {
     let storage = UserDefaults(suiteName: "fst.tests.quick-links-a11y.\(UUID().uuidString)")!
     let session = FestivalSession(factory: { throw FestivalAPIError.invalidResource })
-    let size = CGSize(width: 402, height: 844)
+    let size = CGSize(width: 402, height: 2_600)
     let host = nativeHostedView(
         NavigationStack { SettingsScreen(session: session) }
             .defaultAppStorage(storage)

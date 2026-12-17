@@ -348,6 +348,7 @@ public enum FeedbackError: LocalizedError, Equatable, Sendable {
     /// 503 `feedback_busy`.
     case busy
     case unavailable
+    case actionRequired(ServiceActionError)
     case httpStatus(Int)
     case network
     case forbiddenRequest
@@ -380,6 +381,13 @@ public enum FeedbackError: LocalizedError, Equatable, Sendable {
             "The service is busy with other reports. Try again in a minute."
         case .unavailable:
             "The service is unavailable right now. Try again in a few minutes."
+        case let .actionRequired(actionError):
+            switch actionError.action {
+            case .updateApp:
+                "A newer version of Festival Score Tracker is required to send reports. Update the app to continue."
+            case .showUnexpectedError:
+                "An unexpected error occurred (Error \(actionError.errorCode)). Try again later."
+            }
         case let .httpStatus(code):
             "The report couldn't be sent (error \(code)). Try again."
         case .network:
@@ -399,6 +407,9 @@ public enum FeedbackError: LocalizedError, Equatable, Sendable {
     ///   - retryAfter: `Retry-After` header value.
     /// - Returns: The matching error.
     public static func forResponse(status: Int, data: Data, retryAfter: String?) -> FeedbackError {
+        if let actionError = ServiceActionError.decode(from: data) {
+            return .actionRequired(actionError)
+        }
         struct Wire: Decodable { let code: String? }
         let code = (try? JSONDecoder().decode(Wire.self, from: data))?.code
         switch code {

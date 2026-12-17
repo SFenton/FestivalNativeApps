@@ -71,6 +71,8 @@ final class UKGlobalSearchViewController:
 
     private let observations = UKObservationBag()
     private var searchTask: Task<Void, Never>?
+    private var catalogueTask: Task<Void, Never>?
+    private var lastCatalogRevision = -1
     private var announceTask: Task<Void, Never>?
     private var ids: GlobalSearchIdentifiers { GlobalSearchIdentifiers(model.targets) }
     private var lastRunKey: GlobalSearchModel.RunKey?
@@ -130,6 +132,7 @@ final class UKGlobalSearchViewController:
         }
         observations.observe { [weak self] in self?.render() }
         observations.observe { [weak self] in self?.driveSearch() }
+        observations.observe { [weak self] in self?.catalogueMayHaveChanged() }
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -638,6 +641,19 @@ final class UKGlobalSearchViewController:
         searchTask = Task { @MainActor in await model.search(session: session) }
     }
 
+    private func catalogueMayHaveChanged() {
+        let revision = session.catalogRevision
+        guard revision != lastCatalogRevision else { return }
+        lastCatalogRevision = revision
+        catalogueTask?.cancel()
+        let model = model
+        let session = session
+        catalogueTask = Task { @MainActor in
+            await model.refreshSongsAfterCatalogueRevision(session: session)
+            self.render()
+        }
+    }
+
     private func scheduleAnnouncement(_ text: String?) {
         announceTask?.cancel()
         guard let text else { return }
@@ -651,6 +667,7 @@ final class UKGlobalSearchViewController:
     deinit {
         MainActor.assumeIsolated {
             searchTask?.cancel()
+            catalogueTask?.cancel()
             announceTask?.cancel()
             entranceSettleTask?.cancel()
         }

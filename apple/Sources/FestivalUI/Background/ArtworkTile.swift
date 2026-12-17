@@ -1,4 +1,5 @@
 import Foundation
+import Combine
 import ImageIO
 import SwiftUI
 import FestivalCore
@@ -25,11 +26,13 @@ enum ArtworkDecoding {
     ///   - maxPixels: Largest edge after display-scale allowance.
     /// - Returns: Immutable, decoded thumbnail.
     /// - Throws: `FestivalAPIError.invalidArtwork` for invalid data or dimensions.
-    static func prepare(_ data: Data, maxPixels: Int) async throws -> PreparedArtwork {
+    static func prepare(
+        _ data: Data, maxPixels: Int, priority: TaskPriority = .utility
+    ) async throws -> PreparedArtwork {
         guard (1...2048).contains(maxPixels) else {
             throw FestivalAPIError.invalidArtwork
         }
-        return try await Task.detached(priority: .utility) {
+        return try await Task.detached(priority: priority) {
             guard let source = CGImageSourceCreateWithData(data as CFData, nil) else {
                 throw FestivalAPIError.invalidArtwork
             }
@@ -65,6 +68,7 @@ struct ArtworkTile: View {
     /// Path whose decoded art `image` currently shows, so a rebuilt row that drew a
     /// cached cover in its first frame skips the redundant async reload.
     @State private var loadedRaw: String?
+    @State private var blocked = false
 
     /// Render only requested art, or inject a thumbnail for hosted visual tests.
     ///
@@ -90,17 +94,8 @@ struct ArtworkTile: View {
         _loadedRaw = State(initialValue: cached != nil ? raw : nil)
     }
 
-    /// Symbol for a cover that failed to load. The former name, `photo.bad`, is not an SF
-    /// Symbol, so a failed tile drew nothing; fall back to the plain photo glyph on a
-    /// system without the badge variant.
-    static let failureSymbol: String = {
-        let preferred = "photo.badge.exclamationmark"
-        #if os(iOS)
-        return UIImage(systemName: preferred) != nil ? preferred : "photo"
-        #else
-        return NSImage(systemSymbolName: preferred, accessibilityDescription: nil) != nil ? preferred : "photo"
-        #endif
-    }()
+    /// Calm symbol for every blocked or failed decorative cover.
+    static let failureSymbol = "music.note"
 
     /// Longest decoded edge for a tile: three pixels per point covers every display scale.
     ///
@@ -144,10 +139,10 @@ struct ArtworkTile: View {
                 platformImage(image)
                     .resizable()
                     .scaledToFill()
+            } else if blocked || raw?.isEmpty != false {
+                Image(systemName: "music.note")
             } else if failure != nil {
                 Image(systemName: Self.failureSymbol)
-            } else if raw?.isEmpty != false {
-                Image(systemName: "music.note")
             } else {
                 FestivalLoadingView(accessibilityLabel: "Loading album artwork")
                     .controlSize(.small)
@@ -158,10 +153,16 @@ struct ArtworkTile: View {
         .clipShape(RoundedRectangle(cornerRadius: 10))
         .accessibilityHidden(true)
         .task(id: raw) { await load() }
+        .onReceive(NotificationCenter.default.publisher(
+            for: ArtworkNetworkGate.generationNotification
+        )) { _ in
+            Task { await load() }
+        }
         .onChange(of: raw) { _, next in
             let cached = Self.cachedImage(raw: next, session: session, size: size)
             image = cached.map { Self.platformImage(from: $0, size: size) }
             failure = nil
+            blocked = false
             loadedRaw = cached != nil ? next : nil
         }
     }
@@ -201,6 +202,12 @@ struct ArtworkTile: View {
             image = Self.platformImage(from: result.image, size: size)
             loadedRaw = raw
             failure = nil
+            blocked = false
+        } catch FestivalAPIError.artworkNetworkBlocked {
+            image = nil
+            loadedRaw = nil
+            failure = nil
+            blocked = true
         } catch is CancellationError {
             return
         } catch let error as URLError where error.code == .cancelled {

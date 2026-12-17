@@ -4,12 +4,15 @@
 from __future__ import annotations
 
 import argparse
+import base64
+import binascii
 import copy
 import hashlib
 import io
 import json
 import math
 import re
+import socket
 import socketserver
 import struct
 import sys
@@ -23,6 +26,11 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
+SYNC_FAULT_MODES = (
+    "none", "flaky-500", "connection-reset", "timeout", "rate-limit",
+    "service-unavailable", "captive-portal", "corrupt-sha", "truncated-image",
+    "manifest-corrupt", "slow",
+)
 # Delay for the "slowpoke" account search, long enough for a UI test to see the
 # global-search spinner, even on a slow CI simulator (issue #624). Below the app's
 # 30 s request timeout.
@@ -136,6 +144,34 @@ DRUMS_SCORE = next(
 )
 if DRUMS_SCORE is None:
     raise ValueError("Selected-player Drums score fixture is missing")
+
+
+def songs_sync_items(songs: list[dict]) -> list[dict]:
+    """Project lossless synthetic Songs records into sync wire items."""
+    result = []
+    for song in songs:
+        canonical = json.dumps(
+            song, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+        ).encode()
+        result.append({
+            "songId": song["songId"],
+            "sha256": hashlib.sha256(canonical).hexdigest(),
+            "song": song,
+        })
+    return result
+
+
+def websocket_frame(payload: bytes) -> bytes:
+    """Encode one unmasked stdlib server-to-client RFC 6455 text frame."""
+    if len(payload) > 1_024:
+        raise ValueError("sync hint frame exceeds 1 KB")
+    if len(payload) <= 125:
+        header = bytes((0x81, len(payload)))
+    else:
+        header = bytes((0x81, 126)) + len(payload).to_bytes(2, "big")
+    return header + payload
+
+
 SOURCE_HASHES = {
     "tools/mock_service.py": hashlib.sha256(Path(__file__).resolve().read_bytes()).hexdigest(),
     "contracts/fixtures/publication.json": PUBLICATION_HASH,
@@ -935,6 +971,9 @@ class FixtureServer(ThreadingHTTPServer):
         song_leaderboard_paging: bool = False,
         song_leaderboard_jump: bool = False,
         dense_song_detail: bool = False,
+        sync: str = "enabled",
+        songs_sync: bool = False,
+        sync_fault: str = "none",
         scenario: str | None = None,
     ) -> None:
         """Create a deterministic, bounded service fixture.
@@ -970,6 +1009,9 @@ class FixtureServer(ThreadingHTTPServer):
             song_leaderboard_jump: A different four-page Lead board with a selected
                 player on a delayed, successful page 4 and different column widths on page 1.
             dense_song_detail: Populate all nine charts and three band sizes on `fixture-pulse`.
+            sync: Public sync fixture mode.
+            songs_sync: Include the opt-in versioned Songs domain and hint socket.
+            sync_fault: Initial sync fault-injection mode.
             scenario: Optional runtime fault-injection scenario (also settable by POST).
         """
         if scenario is not None and scenario not in FAULT_SCENARIOS:
@@ -1002,10 +1044,22 @@ class FixtureServer(ThreadingHTTPServer):
         self.song_leaderboard_paging = song_leaderboard_paging
         self.song_leaderboard_jump = song_leaderboard_jump
         self.dense_song_detail = dense_song_detail
+        self.songs_sync = songs_sync
+        if sync not in {"enabled", "missing", "partial", "unavailable", "delta"}:
+            raise ValueError("Invalid sync fixture mode")
+        if sync_fault not in SYNC_FAULT_MODES:
+            raise ValueError("Invalid sync fault mode")
+        self.sync_mode = sync
+        self._sync_fault = {
+            "mode": sync_fault, "target": "all", "failCount": 1,
+            "failEvery": 0, "retryAfter": 60, "delayMs": 0, "itemIndex": 0,
+            "matchedRequests": 0, "failedRequests": 0,
+        }
         self._scenario = scenario
         self.rollover_on_read = rollover_on_read
         self.rollover_on_command = rollover_on_command
         self.mismatched_shop_rollover = mismatched_shop_rollover
+        self._rollover_unchanged = False
         self.source_hashes = SOURCE_HASHES.copy()
         self.options = {
             "unpinned": unpinned,
@@ -1028,6 +1082,9 @@ class FixtureServer(ThreadingHTTPServer):
             "songLeaderboardPaging": song_leaderboard_paging,
             "songLeaderboardJump": song_leaderboard_jump,
             "denseSongDetail": dense_song_detail,
+            "sync": sync,
+            "songsSync": songs_sync,
+            "syncFault": sync_fault,
             "scenario": scenario,
         }
         self._publication_reads = 0
@@ -1048,6 +1105,29 @@ class FixtureServer(ThreadingHTTPServer):
             "shop": None, "player": None, "failedSongs": None,
         }
         self._lock = threading.Lock()
+        self._sync_revision = 1
+        self._songs_revision = 1
+        self._sync_epoch = "k3f9x"
+        self._sync_requests: list[str] = []
+        self._sync_items: list[dict] = []
+        self._sync_changes: list[tuple[int, str, str]] = []
+        self._sync_objects: dict[str, bytes] = {}
+        self._songs_items = copy.deepcopy(DEMO_SONGS["songs"])
+        self._songs_changes: list[tuple[int, str, str]] = []
+        self._sync_ws_clients: list[socket.socket] = []
+        self._sync_hint_seq = 0
+        for song, motif in zip(DEMO_SONGS["songs"][:2], ("pulse", "orbit")):
+            data = fixture_artwork(motif)
+            sha = hashlib.sha256(data).hexdigest()
+            self._sync_items.append({
+                "songId": song["songId"],
+                "raw": song["albumArt"],
+                "sha256": sha,
+                "bytes": len(data),
+                "contentType": "image/png",
+                "url": f"/api/sync/artwork/{sha}",
+            })
+            self._sync_objects[sha] = data
         self._refresh_test_reads = {"songs": 0, "lead": 0, "bandDetail": 0}
         self._path_hold = threading.Condition(self._lock)
         self._notification_hold = threading.Condition(self._lock)
@@ -1083,7 +1163,437 @@ class FixtureServer(ThreadingHTTPServer):
         self._path_hold_form: str | None = None
         self._path_hold_waiting = 0
         self._fault_reads: dict[str, int] = {}
+        self._api_error_mode = "none"
+        self._api_error_min_version = "99.0.0"
         super().__init__(address, handler)
+
+    def api_error_state(self) -> dict:
+        """Return the active structured action-error fault configuration."""
+        with self._lock:
+            return {
+                "mode": self._api_error_mode,
+                "minAppVersion": self._api_error_min_version,
+            }
+
+    def configure_api_error(self, query: dict[str, list[str]]) -> dict:
+        """Configure synthetic structured action errors for /api/* test runs."""
+        if set(query) - {"mode", "minAppVersion"}:
+            raise ValueError("api_error_query")
+        modes = query.get("mode", ["none"])
+        mins = query.get("minAppVersion", ["99.0.0"])
+        if len(modes) != 1 or modes[0] not in ("none", "update-app", "unexpected"):
+            raise ValueError("api_error_mode")
+        if len(mins) != 1 or not re.fullmatch(r"\d{1,9}(\.\d{1,9}){0,3}", mins[0]):
+            raise ValueError("api_error_min_version")
+        with self._lock:
+            self._api_error_mode = modes[0]
+            self._api_error_min_version = mins[0]
+            return {
+                "mode": self._api_error_mode,
+                "minAppVersion": self._api_error_min_version,
+            }
+
+    def record_request(self, path: str, full_path: str | None = None) -> None:
+        """Record a local request path and query for zero-network fixture assertions."""
+        with self._lock:
+            self._sync_requests.append((path, full_path or path))
+
+    def requests(self, prefix: str = "") -> dict:
+        """Return request counts matching one exact path prefix."""
+        with self._lock:
+            matched = [
+                (path, full)
+                for path, full in self._sync_requests
+                if path.startswith(prefix)
+            ]
+            return {
+                "prefix": prefix,
+                "count": len(matched),
+                "paths": [path for path, _ in matched],
+                "urls": [full for _, full in matched],
+            }
+
+    def reset_requests(self) -> dict:
+        """Clear only request evidence, not catalogue or sync state."""
+        with self._lock:
+            self._sync_requests = []
+        return {"reset": True}
+
+    def sync_fault(self) -> dict:
+        """Return a snapshot of the runtime sync fault configuration."""
+        with self._lock:
+            return {
+                key: value for key, value in self._sync_fault.items()
+                if key not in {"matchedRequests", "failedRequests"}
+            }
+
+    def configure_sync_fault(self, query: dict[str, list[str]]) -> dict:
+        """Validate and replace the runtime Sync fault configuration."""
+        allowed = {
+            "mode", "target", "failCount", "failEvery", "retryAfter",
+            "delayMs", "itemIndex",
+        }
+        if set(query) - allowed or any(len(values) != 1 for values in query.values()):
+            raise ValueError("invalid sync fault query")
+        values = {key: items[0] for key, items in query.items()}
+        mode = values.get("mode", "none")
+        target = values.get("target", "all")
+        if mode not in SYNC_FAULT_MODES:
+            raise ValueError("invalid sync fault mode")
+        if target not in {"manifest", "artwork", "art", "all"}:
+            raise ValueError("invalid sync fault target")
+        integers = {}
+        for key, ceiling in (
+            ("failCount", 10_000), ("failEvery", 10_000),
+            ("retryAfter", 300), ("delayMs", 120_000), ("itemIndex", 10_000),
+        ):
+            raw = values.get(key, str({
+                "failCount": 1, "failEvery": 0, "retryAfter": 60,
+                "delayMs": 0, "itemIndex": 0,
+            }[key]))
+            if not raw.isdigit() or int(raw) > ceiling:
+                raise ValueError(f"invalid sync fault {key}")
+            integers[key] = int(raw)
+        with self._lock:
+            self._sync_fault = {
+                "mode": mode, "target": target, **integers,
+                "matchedRequests": 0, "failedRequests": 0,
+            }
+            return {
+                key: value for key, value in self._sync_fault.items()
+                if key not in {"matchedRequests", "failedRequests"}
+            }
+
+    def consume_sync_fault(
+        self, target: str, item_index: int | None = None
+    ) -> dict | None:
+        """Atomically decide whether this matching request receives a fault."""
+        with self._lock:
+            fault = self._sync_fault
+            if fault["mode"] == "none":
+                return None
+            if fault["target"] not in {"all", target}:
+                return None
+            if target != "manifest" and fault["itemIndex"] != item_index:
+                return None
+            fault["matchedRequests"] += 1
+            every = fault["failEvery"]
+            if every and fault["matchedRequests"] % every:
+                return None
+            if fault["failCount"] and fault["failedRequests"] >= fault["failCount"]:
+                return None
+            fault["failedRequests"] += 1
+            return fault.copy()
+
+    def sync_cursor(self, domains: set[str] | None = None) -> str:
+        """Build the client's opaque version-one composite cursor."""
+        selected = {"artwork"} if domains is None else domains
+        positions = {}
+        if "artwork" in selected:
+            positions["artwork"] = f"{self._sync_epoch}.{self._sync_revision}"
+        if "songs" in selected and self.songs_sync:
+            positions["songs"] = f"{self._sync_epoch}.{self._songs_revision}"
+        raw = json.dumps(positions, separators=(",", ":")).encode()
+        return "s1." + base64.urlsafe_b64encode(raw).decode().rstrip("=")
+
+    def sync_item_index(self, sha: str) -> int:
+        """Return the manifest position of one SHA-addressed artwork object."""
+        with self._lock:
+            return next((
+                index for index, item in enumerate(self._sync_items)
+                if item["sha256"] == sha
+            ), 0)
+
+    @staticmethod
+    def sync_positions(cursor: str | None) -> dict[str, str]:
+        """Parse string-valued cursor positions, treating malformed input as empty."""
+        if not cursor or not cursor.startswith("s1."):
+            return {}
+        try:
+            encoded = cursor[3:]
+            padded = encoded + "=" * (-len(encoded) % 4)
+            decoded = base64.b64decode(
+                re.sub(r"[ \t\r\n]", "", padded), altchars=b"-_", validate=True
+            )
+            positions = json.loads(decoded)
+            if isinstance(positions, dict):
+                return {key: value for key, value in positions.items() if isinstance(value, str)}
+        except (ValueError, TypeError, UnicodeDecodeError, binascii.Error):
+            pass
+        return {}
+
+    def sync_payload(
+        self, app_version: str, cursor: str | None,
+        domains: list[str] | None = None,
+    ) -> dict:
+        """Return the version-routed sync envelope at a cursor position."""
+        with self._lock:
+            parts = [int(part) for part in app_version.split(".")]
+            if tuple((parts + [0] * 4)[:4]) < (0, 1, 0, 0):
+                return {
+                    "syncVersion": 1, "appVersion": app_version,
+                    "cursor": "s1.e30", "domains": {},
+                }
+            requested = set(domains or ["artwork"])
+            selected = requested & {"artwork"} | (
+                {"songs"} if self.songs_sync and "songs" in requested else set()
+            )
+            echoed = self.sync_positions(cursor)
+            reset = True
+            revision = -1
+            token = echoed.get("artwork")
+            if token is not None:
+                try:
+                    epoch, revision_text = token.split(".")
+                    if re.fullmatch(r"[+-]?[0-9]+", revision_text.strip()):
+                        revision = int(revision_text)
+                        reset = (
+                            epoch != self._sync_epoch or revision < 0
+                            or revision > self._sync_revision
+                        )
+                except ValueError:
+                    reset = True
+            items = list(self._sync_items)
+            if self.sync_mode == "partial":
+                items = items[:1]
+            ready_count = len(items)
+            removed = []
+            if not reset:
+                changes = {
+                    song_id: kind for change_revision, song_id, kind in self._sync_changes
+                    if change_revision > revision
+                }
+                items = [item for item in items if changes.get(item["songId"]) == "upsert"]
+                removed = sorted(song_id for song_id, kind in changes.items() if kind == "remove")
+            status = (
+                "unavailable" if self.sync_mode == "unavailable"
+                else "partial" if self.sync_mode == "partial"
+                else "ready"
+            )
+            domain_payload = {}
+            if "artwork" in selected:
+                domain_payload["artwork"] = {
+                    "schemaVersion": 1,
+                    "status": status,
+                    "position": f"{self._sync_epoch}.{self._sync_revision}",
+                    "totalCount": len(self._sync_items),
+                    "readyCount": ready_count,
+                    "reset": reset or status == "unavailable",
+                    "items": list(self._sync_items) if status == "unavailable" else items,
+                    "removed": removed if status != "unavailable" else [],
+                }
+            if "songs" in selected:
+                token = echoed.get("songs")
+                songs_revision = -1
+                songs_reset = True
+                if token is not None:
+                    try:
+                        epoch, revision_text = token.split(".")
+                        songs_revision = int(revision_text)
+                        songs_reset = epoch != self._sync_epoch or not (
+                            0 <= songs_revision <= self._songs_revision
+                        )
+                    except (ValueError, AttributeError):
+                        pass
+                songs_items = []
+                for song in self._songs_items:
+                    canonical = json.dumps(
+                        song, sort_keys=True, separators=(",", ":"),
+                        ensure_ascii=False,
+                    ).encode()
+                    songs_items.append({
+                        "songId": song["songId"],
+                        "sha256": hashlib.sha256(canonical).hexdigest(),
+                        "song": song,
+                    })
+                if not songs_reset:
+                    changes = {
+                        song_id: kind
+                        for change_revision, song_id, kind in self._songs_changes
+                        if change_revision > songs_revision
+                    }
+                    songs_items = [
+                        item for item in songs_items
+                        if changes.get(item["songId"]) == "upsert"
+                    ]
+                    songs_removed = sorted(
+                        song_id for song_id, kind in changes.items()
+                        if kind == "remove"
+                    )
+                else:
+                    songs_removed = []
+                all_items = {
+                    item["songId"]: item["sha256"]
+                    for item in songs_sync_items(self._songs_items)
+                }
+                digest = hashlib.sha256("".join(
+                    f"{song_id}\t{all_items[song_id]}\n"
+                    for song_id in sorted(all_items, key=lambda value: value.encode())
+                ).encode()).hexdigest()
+                domain_payload["songs"] = {
+                    "schemaVersion": 1,
+                    "status": "ready",
+                    "position": f"{self._sync_epoch}.{self._songs_revision}",
+                    "publicationId": self._publication_id,
+                    "currentSeason": DEMO_SONGS.get("currentSeason"),
+                    "totalCount": len(self._songs_items),
+                    "manifestDigest": digest,
+                    "reset": songs_reset,
+                    "items": songs_items,
+                    "removed": songs_removed,
+                }
+            cursor_domains = selected | ({
+                domain for domain in echoed
+                if domain not in selected and domain in {"artwork", "songs"}
+            } if domains is not None else set())
+            positions = {
+                domain: position for domain, position in echoed.items()
+                if domain in cursor_domains
+            }
+            positions.update({
+                domain: (
+                    f"{self._sync_epoch}.{self._sync_revision}"
+                    if domain == "artwork"
+                    else f"{self._sync_epoch}.{self._songs_revision}"
+                )
+                for domain in selected
+            })
+            encoded_cursor = "s1." + base64.urlsafe_b64encode(json.dumps(
+                positions, separators=(",", ":")
+            ).encode()).decode().rstrip("=")
+            return {
+                "syncVersion": 1,
+                "appVersion": app_version,
+                "cursor": encoded_cursor,
+                "domains": domain_payload,
+            }
+
+    def sync_object(self, sha: str) -> bytes | None:
+        """Resolve one currently mirrored SHA object."""
+        with self._lock:
+            return self._sync_objects.get(sha)
+
+    def mutate_sync(self, action: str = "upsert") -> dict:
+        """Upsert a same-raw replacement or remove the first song."""
+        with self._lock:
+            self._sync_revision += 1
+            original = self._sync_items[0]
+            if action == "remove":
+                removed = self._sync_items.pop(0)
+                self._sync_changes.append((self._sync_revision, removed["songId"], "remove"))
+                return {
+                    "revision": self._sync_revision,
+                    "removed": removed["songId"],
+                }
+            data = self._sync_objects[original["sha256"]] + bytes([0])
+            sha = hashlib.sha256(data).hexdigest()
+            self._sync_objects[sha] = data
+            updated = {
+                **original,
+                "sha256": sha,
+                "bytes": len(data),
+                "url": f"/api/sync/artwork/{sha}",
+            }
+            self._sync_items[0] = updated
+            self._sync_changes.append((self._sync_revision, updated["songId"], "upsert"))
+            return {"revision": self._sync_revision, "item": updated}
+
+    def mutate_songs_sync(self, action: str = "upsert") -> dict:
+        """Mutate the opt-in Songs snapshot and broadcast one songs hint."""
+        if not self.songs_sync:
+            raise ValueError("songs_sync_disabled")
+        with self._lock:
+            self._songs_revision += 1
+            if action == "remove":
+                song = self._songs_items.pop(0)
+                self._songs_changes.append(
+                    (self._songs_revision, song["songId"], "remove")
+                )
+                result = {
+                    "revision": self._songs_revision,
+                    "removed": song["songId"],
+                }
+            else:
+                song = copy.deepcopy(self._songs_items[0])
+                suffix = "" if " (Synced)" in song["title"] else " (Synced)"
+                song["title"] = song["title"].removesuffix(" (Synced)") + suffix
+                self._songs_items[0] = song
+                self._songs_changes.append(
+                    (self._songs_revision, song["songId"], "upsert")
+                )
+                result = {
+                    "revision": self._songs_revision,
+                    "item": songs_sync_items([song])[0],
+                }
+        self.broadcast_sync_hint(["songs"])
+        return result
+
+    def sync_hint_payload(
+        self, kind: str = "sync_changed", changed: list[str] | None = None
+    ) -> dict:
+        """Build one bounded full-state operational sync hint."""
+        with self._lock:
+            self._sync_hint_seq += 1
+            domains = {
+                "artwork": f"{self._sync_epoch}.{self._sync_revision}",
+            }
+            if self.songs_sync:
+                domains["songs"] = f"{self._sync_epoch}.{self._songs_revision}"
+            payload = {
+                "type": kind,
+                "v": 1,
+                "seq": self._sync_hint_seq,
+                "publicationId": self._publication_id,
+                "domains": domains,
+                "spreadMs": 0,
+            }
+            if kind == "sync_changed":
+                payload["changed"] = changed or ["songs" if self.songs_sync else "artwork"]
+            return payload
+
+    def register_sync_ws(self, client: socket.socket) -> dict:
+        """Register one receive-only client and return its hello frame."""
+        with self._lock:
+            self._sync_ws_clients.append(client)
+        return self.sync_hint_payload("sync_hello")
+
+    def broadcast_sync_hint(self, changed: list[str]) -> dict:
+        """Best-effort broadcast with one bounded frame per connected client."""
+        payload = self.sync_hint_payload(changed=changed)
+        data = websocket_frame(json.dumps(
+            payload, separators=(",", ":")
+        ).encode())
+        dead: list[socket.socket] = []
+        with self._lock:
+            clients = list(self._sync_ws_clients)
+        for client in clients:
+            try:
+                client.sendall(data)
+            except OSError:
+                dead.append(client)
+        if dead:
+            with self._lock:
+                self._sync_ws_clients = [
+                    client for client in self._sync_ws_clients if client not in dead
+                ]
+                for client in dead:
+                    try:
+                        client.close()
+                    except OSError:
+                        pass
+        return payload
+
+    def sync_ws_connections(self) -> int:
+        """Return the current bounded connection count."""
+        with self._lock:
+            return len(self._sync_ws_clients)
+
+    def unregister_sync_ws(self, client: socket.socket) -> None:
+        """Remove one closed receive-only socket."""
+        with self._lock:
+            self._sync_ws_clients = [
+                active for active in self._sync_ws_clients if active is not client
+            ]
 
     def refresh_test_reads(self, key: str | None = None) -> dict[str, int]:
         """Record a targeted public read, or return counts for local refresh tests."""
@@ -1243,8 +1753,11 @@ class FixtureServer(ThreadingHTTPServer):
             "pinningEnabled": not self.unpinned and self._scenario != "backwards-pub-id-swr",
         }
 
-    def advance_publication(self) -> bool:
+    def advance_publication(self, *, unchanged: bool = False) -> bool:
         """Move one dedicated local fixture from seven to eight exactly once.
+
+        Args:
+            unchanged: Keep the Songs demo payload byte-identical at publication 8.
 
         Returns:
             True only for a command-enabled, previously unadvanced listener.
@@ -1253,7 +1766,14 @@ class FixtureServer(ThreadingHTTPServer):
             if not self.rollover_on_command or self._publication_id != 7:
                 return False
             self._publication_id = 8
+            self._rollover_unchanged = unchanged
             return True
+
+    @property
+    def rollover_unchanged(self) -> bool:
+        """Return whether the command rollover intentionally kept Songs unchanged."""
+        with self._lock:
+            return self._rollover_unchanged
 
     def hold_paths(self, seconds: int, form: str | None = None) -> dict:
         """Hold Paths artifact reads for up to `seconds`, or release them with 0.
@@ -1642,6 +2162,9 @@ class FixtureHandler(BaseHTTPRequestHandler):
             if suggestions_index is not None
             else fixture_artwork(name)
         )
+        item_index = suggestions_index if suggestions_index is not None else (1 if name == "orbit" else 0)
+        if self._respond_sync_fault("art", item_index, data, "image/png"):
+            return
         if delay_ms:
             time.sleep(delay_ms / 1_000)
         self.send_response(200)
@@ -1650,6 +2173,78 @@ class FixtureHandler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(data)
+
+    def _respond_sync_fault(
+        self, target: str, item_index: int | None, data: bytes, content_type: str
+    ) -> bool:
+        """Write one configured Sync failure, or return False for a normal response."""
+        fault = self.fixture.consume_sync_fault(target, item_index)
+        if fault is None:
+            return False
+        mode = fault["mode"]
+        delay = fault["delayMs"]
+        if delay:
+            time.sleep(delay / 1_000)
+        elif mode == "timeout":
+            time.sleep(30)
+        if mode == "slow":
+            return False
+        if mode in {"connection-reset", "timeout"}:
+            try:
+                self.connection.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            self.close_connection = True
+            return True
+        if mode == "flaky-500":
+            self._json(500, {"status": "sync_fixture_failure"})
+            return True
+        if mode in {"rate-limit", "service-unavailable"}:
+            status = 429 if mode == "rate-limit" else 503
+            body = json.dumps({"status": mode}).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Retry-After", str(fault["retryAfter"]))
+            self.end_headers()
+            self.wfile.write(body)
+            return True
+        if mode == "captive-portal":
+            body = b"<!doctype html><title>Network sign-in</title>"
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return True
+        if mode == "corrupt-sha":
+            body = bytes([data[0] ^ 0x01]) + data[1:] if data else b"x"
+            self.send_response(200)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return True
+        if mode == "truncated-image":
+            body = data[:max(1, len(data) // 2)]
+            self.send_response(200)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.wfile.write(body)
+            self.wfile.flush()
+            self.close_connection = True
+            return True
+        if mode == "manifest-corrupt":
+            body = b'{"syncVersion":1'
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return True
+        return False
 
     def _path_image(self, difficulty: str, etag: str) -> None:
         """Serve one generated path PNG with a publication-aware ETag.
@@ -1786,10 +2381,17 @@ class FixtureHandler(BaseHTTPRequestHandler):
         parsed = urlsplit(self.path)
         path = parsed.path
         query = parse_qs(parsed.query, keep_blank_values=True)
+        self.fixture.record_request(path, self.path)
         if self.headers.get("X-API-Key") is not None or any(
             name.lower().startswith("x-fst-selected-") for name in self.headers
         ):
             self._json(400, {"status": "forbidden_client_header"})
+            return
+        if path.startswith("/api/") and not path.startswith("/api/sync/artwork/"):
+            if not self._check_optional_app_version(path, query):
+                return
+        if path == "/api/sync/ws":
+            self._sync_websocket(query)
             return
         if path == "/api/songs":
             self.fixture.refresh_test_reads("songs")
@@ -1804,6 +2406,27 @@ class FixtureHandler(BaseHTTPRequestHandler):
                 "ready": True, "sourceHashes": self.fixture.source_hashes,
                 "options": self.fixture.options,
             })
+        elif path == "/__fixture__/sync-fault":
+            try:
+                state = (
+                    self.fixture.sync_fault()
+                    if not query else self.fixture.configure_sync_fault(query)
+                )
+            except ValueError:
+                self._json(400, {"status": "invalid_sync_fault"})
+            else:
+                self._json(200, state)
+        elif path == "/__fixture__/sync-ws":
+            if query:
+                self._json(400, {"status": "invalid_fixture_query"})
+            else:
+                self._json(200, {"connections": self.fixture.sync_ws_connections()})
+        elif path == "/__fixture__/sync-hint":
+            if set(query) - {"changed"} or len(query.get("changed", ["songs"])) != 1:
+                self._json(400, {"status": "invalid_fixture_query"})
+            else:
+                changed = query.get("changed", ["songs"])[0].split(",")
+                self._json(200, self.fixture.broadcast_sync_hint(changed))
         elif path == "/__fixture__/refresh-test-reads":
             if query:
                 self._json(400, {"status": "invalid_fixture_query"})
@@ -1812,11 +2435,14 @@ class FixtureHandler(BaseHTTPRequestHandler):
         elif path == "/__fixture__/scenario":
             self._json(200, {"scenario": self.fixture.scenario})
         elif path == "/__fixture__/advance-publication":
-            if query:
+            unchanged_values = query.get("unchanged", [])
+            if set(query) - {"unchanged"} or len(unchanged_values) > 1:
                 self._json(400, {"status": "invalid_fixture_query"})
             elif not self.fixture.rollover_on_command:
                 self._json(404, {"status": "not_found"})
-            elif self.fixture.advance_publication():
+            elif unchanged_values and unchanged_values != ["1"]:
+                self._json(400, {"status": "invalid_fixture_query"})
+            elif self.fixture.advance_publication(unchanged=unchanged_values == ["1"]):
                 self._json(200, {"publicationId": 8})
             else:
                 self._json(409, {"status": "publication_already_advanced"})
@@ -1939,6 +2565,22 @@ class FixtureHandler(BaseHTTPRequestHandler):
                 self.fixture.shutdown()
             else:
                 self._json(409, {"status": "shop_not_ready"})
+        elif path == "/__fixture__/requests":
+            prefixes = query.get("prefix", [""])
+            if set(query) - {"prefix"} or len(prefixes) != 1:
+                self._json(400, {"status": "invalid_fixture_query"})
+            else:
+                self._json(200, self.fixture.requests(prefixes[0]))
+        elif path == "/api/sync":
+            self._sync_manifest(query)
+        elif match := re.fullmatch(r"/api/sync/artwork/([0-9a-f]+)", path):
+            sha = match.group(1)
+            if len(sha) != 64:
+                self._json(400, {"status": "invalid_artwork_sha"})
+            else:
+                self._sync_artwork(sha)
+        elif path.startswith("/api/sync/artwork/"):
+            self._json(400, {"status": "invalid_artwork_sha"})
         elif path == "/api/publication":
             self._json(200, self.fixture.publication())
         elif path == "/__fixture__/shop-browser":
@@ -2995,6 +3637,22 @@ class FixtureHandler(BaseHTTPRequestHandler):
                 ]
                 songs = {**DEMO_SONGS, "songs": rows}
                 etag = '"fst-fixture-long-titles-v1"'
+            elif (
+                self.fixture.rollover_on_command
+                and not self.fixture.mismatched_shop_rollover
+                and self.fixture.publication_id == 8
+                and not self.fixture.rollover_unchanged
+                and scenarios[0] == "demo"
+            ):
+                songs = {
+                    **DEMO_SONGS,
+                    "songs": [
+                        {**song, "title": "Fixture Orbit (v8)"}
+                        if song["songId"] == "fixture-orbit" else song
+                        for song in DEMO_SONGS["songs"]
+                    ],
+                }
+                etag = '"fst-fixture-songs-rollover-v8"'
             else:
                 songs, etag = DEMO_SONGS, SONGS_ETAG
             if self.fixture.dense_song_detail and any(s["songId"] == "fixture-pulse" for s in songs["songs"]):
@@ -3324,7 +3982,9 @@ class FixtureHandler(BaseHTTPRequestHandler):
         Returns:
             None; a JSON response is written to the local response.
         """
-        if urlsplit(self.path).path == "/__fixture__/scenario":
+        path = urlsplit(self.path).path
+        self.fixture.record_request(path)
+        if path == "/__fixture__/scenario":
             length = int(self.headers.get("Content-Length") or 0)
             if length <= 0 or length > 4_096:
                 self._json(400, {"status": "invalid_fixture_scenario"})
@@ -3338,10 +3998,262 @@ class FixtureHandler(BaseHTTPRequestHandler):
             except (UnicodeDecodeError, json.JSONDecodeError, AttributeError, ValueError):
                 self._json(400, {"status": "invalid_fixture_scenario"})
             return
-        if urlsplit(self.path).path == "/api/feedback":
+        if path == "/api/feedback":
+            query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+            if not self._check_optional_app_version(path, query):
+                return
             self._feedback()
             return
+        if path == "/__fixture__/api-error":
+            query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+            try:
+                state = self.fixture.configure_api_error(query)
+            except ValueError:
+                self._json(400, {"status": "invalid_api_error"})
+            else:
+                self._json(200, state)
+            return
+        if path == "/__fixture__/sync-fault":
+            query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+            try:
+                state = self.fixture.configure_sync_fault(query)
+            except ValueError:
+                self._json(400, {"status": "invalid_sync_fault"})
+            else:
+                self._json(200, state)
+            return
+        if path == "/__fixture__/sync-mutate":
+            query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+            actions = query.get("action", ["upsert"])
+            if set(query) - {"action"} or actions not in (["upsert"], ["remove"]):
+                self._json(400, {"status": "invalid_fixture_query"})
+            else:
+                self._json(200, self.fixture.mutate_sync(actions[0]))
+            return
+        if path == "/__fixture__/songs-sync-mutate":
+            query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+            actions = query.get("action", ["upsert"])
+            if set(query) - {"action"} or actions not in (["upsert"], ["remove"]):
+                self._json(400, {"status": "invalid_fixture_query"})
+                return
+            try:
+                self._json(200, self.fixture.mutate_songs_sync(actions[0]))
+            except ValueError:
+                self._json(409, {"status": "songs_sync_disabled"})
+            return
+        if path == "/__fixture__/requests/reset":
+            self._json(200, self.fixture.reset_requests())
+            return
         self._json(405, {"status": "mock_is_read_only"})
+
+    def _sync_websocket(self, query: dict[str, list[str]]) -> None:
+        """Upgrade `/api/sync/ws?v=1` and send receive-only RFC 6455 hints."""
+        if (
+            not self.fixture.songs_sync
+            or query != {"v": ["1"]}
+            or self.headers.get("Upgrade", "").lower() != "websocket"
+            or self.headers.get("Sec-WebSocket-Key") is None
+        ):
+            self._json(404, {"status": "sync_hints_unavailable"})
+            return
+        key = self.headers["Sec-WebSocket-Key"]
+        accept = base64.b64encode(hashlib.sha1(
+            (key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()
+        ).digest()).decode()
+        self.close_connection = True
+        self.wfile.write(
+            b"HTTP/1.1 101 Switching Protocols\r\n"
+            b"Upgrade: websocket\r\n"
+            b"Connection: Upgrade\r\n"
+            + f"Sec-WebSocket-Accept: {accept}\r\n\r\n".encode()
+        )
+        self.wfile.flush()
+        hello = self.fixture.register_sync_ws(self.connection)
+        self.connection.sendall(websocket_frame(
+            json.dumps(hello, separators=(",", ":")).encode()
+        ))
+        self.connection.settimeout(1)
+        try:
+            while True:
+                try:
+                    frame = self.connection.recv(8_192)
+                except socket.timeout:
+                    continue
+                if not frame:
+                    break
+                close = bytes((0x88, 0x02)) + (1008).to_bytes(2, "big")
+                self.connection.sendall(close)
+                break
+        except OSError:
+            pass
+        finally:
+            self.fixture.unregister_sync_ws(self.connection)
+
+    def _check_optional_app_version(
+        self, path: str, query: dict[str, list[str]]
+    ) -> bool:
+        """Validate optional appVersion on /api/* and inject configured action errors."""
+        is_sync = path == "/api/sync"
+        if "appVersion" in query:
+            versions = query["appVersion"]
+            if (
+                len(versions) != 1
+                or len(versions[0]) > 32
+                or not re.fullmatch(r"\d{1,9}(\.\d{1,9}){0,3}", versions[0])
+            ):
+                if not is_sync:
+                    self._json(400, {
+                        "errorCode": 1001,
+                        "errorKey": "invalid_app_version",
+                        "action": "show_unexpected_error",
+                    })
+                    return False
+            else:
+                if not is_sync:
+                    query.pop("appVersion", None)
+                error_state = self.fixture.api_error_state()
+                mode = error_state["mode"]
+                if mode == "update-app":
+                    client_parts = tuple(
+                        ([int(part) for part in versions[0].split(".")] + [0] * 4)[:4]
+                    )
+                    min_text = error_state["minAppVersion"]
+                    min_parts = tuple(
+                        ([int(part) for part in min_text.split(".")] + [0] * 4)[:4]
+                    )
+                    if client_parts < min_parts:
+                        self._json(426, {
+                            "errorCode": 2001,
+                            "errorKey": "app_update_required",
+                            "action": "update_app",
+                            "minAppVersion": min_text,
+                        })
+                        return False
+                elif mode == "unexpected":
+                    self._json(500, {
+                        "errorCode": 1000,
+                        "errorKey": "unexpected_error",
+                        "action": "show_unexpected_error",
+                    })
+                    return False
+        else:
+            error_state = self.fixture.api_error_state()
+            if error_state["mode"] == "unexpected":
+                self._json(500, {
+                    "errorCode": 1000,
+                    "errorKey": "unexpected_error",
+                    "action": "show_unexpected_error",
+                })
+                return False
+        return True
+
+    def _sync_manifest(self, query: dict[str, list[str]]) -> None:
+        """Serve the version-routed public sync envelope with strong ETags."""
+        versions = query.get("appVersion", [])
+        cursors = query.get("cursor", [])
+        domains = query.get("domains")
+        if (set(query) - {"appVersion", "cursor", "domains"} or len(versions) != 1
+                or len(cursors) > 1
+                or (domains is not None and (
+                    len(domains) != 1
+                    or len(domains[0]) > 128
+                    or not 1 <= len(domains[0].split(",")) <= 8
+                    or any(
+                        not re.fullmatch(r"[a-z][a-z0-9-]{0,31}", token)
+                        for token in domains[0].split(",")
+                    )
+                ))
+                or not re.fullmatch(r"[0-9]{1,9}(?:\.[0-9]{1,9}){0,3}", versions[0])
+                or len(versions[0]) > 32):
+            self._json(400, {"status": "invalid_app_version"})
+            return
+        if self.fixture.sync_mode == "missing":
+            self._json(404, {"status": "not_found"})
+            return
+        payload = self.fixture.sync_payload(
+            versions[0], cursors[0] if cursors else None,
+            sorted(set(domains[0].split(","))) if domains else None,
+        )
+        encoded = json.dumps(payload, separators=(",", ":")).encode()
+        version_parts = [int(part) for part in versions[0].split(".")]
+        normalized_version = ".".join(str(part) for part in (version_parts + [0] * 4)[:4])
+        artwork = "artwork" in payload["domains"]
+        positions = self.fixture.sync_positions(cursors[0] if cursors else None)
+        registered = {"artwork", "songs"} if self.fixture.songs_sync else {"artwork"}
+        known_positions = {
+            domain: positions[domain]
+            for domain in registered
+            if domain in positions
+        }
+        normalized_cursor = ""
+        if known_positions:
+            raw = json.dumps(known_positions, separators=(",", ":")).encode()
+            normalized_cursor = "s1." + base64.urlsafe_b64encode(raw).decode().rstrip("=")
+        current_position = self.fixture.sync_positions(payload["cursor"]).get("artwork")
+        material_lines = [
+            normalized_version,
+            "artwork:1:0.1.0.0:*" if artwork else "",
+            f"artwork:1:{current_position}" if artwork else "",
+        ]
+        songs = "songs" in payload["domains"]
+        if songs:
+            songs_position = self.fixture.sync_positions(
+                payload["cursor"]
+            ).get("songs")
+            material_lines += [
+                "songs:1:0.1.0.0:*",
+                f"songs:1:{songs_position}",
+            ]
+        if domains:
+            canonical_domains = ",".join(sorted(set(domains[0].split(","))))
+            material_lines.append("domains:" + canonical_domains)
+        material_lines.append(normalized_cursor)
+        material = "\n".join(material_lines)
+        etag = '"s1-' + hashlib.sha256(material.encode()).hexdigest() + '"'
+        candidates = [value.strip() for value in self.headers.get("If-None-Match", "").split(",")]
+        unchanged = etag in candidates or "*" in candidates
+        data = b"" if unchanged else encoded
+        if self._respond_sync_fault(
+            "manifest", None, encoded, "application/json"
+        ):
+            return
+        self.send_response(304 if unchanged else 200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header(
+            "Cache-Control", "public, max-age=0, must-revalidate"
+        )
+        self.send_header("Vary", "Accept-Encoding")
+        self.send_header("ETag", etag)
+        self.end_headers()
+        if data:
+            self.wfile.write(data)
+
+    def _sync_artwork(self, sha: str) -> None:
+        """Serve one immutable content-addressed artwork response."""
+        data = self.fixture.sync_object(sha)
+        if data is None:
+            self.send_response(404)
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        if self._respond_sync_fault(
+            "artwork", self.fixture.sync_item_index(sha), data, "image/png"
+        ):
+            return
+        etag = f'"{sha}"'
+        candidates = [value.strip() for value in self.headers.get("If-None-Match", "").split(",")]
+        unchanged = etag in candidates or "*" in candidates
+        self.send_response(304 if unchanged else 200)
+        self.send_header("Content-Type", "image/png")
+        self.send_header("Content-Length", "0" if unchanged else str(len(data)))
+        self.send_header("Cache-Control", "public, max-age=31536000, immutable")
+        self.send_header("ETag", etag)
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        if not unchanged:
+            self.wfile.write(data)
 
     def _feedback(self) -> None:
         """Fixture for the native feedback form's ``POST /api/feedback`` (issue #78).
@@ -3541,6 +4453,19 @@ def main() -> None:
         help="add a third Shop offer for physical grid-density measurement",
     )
     parser.add_argument(
+        "--sync",
+        choices=("enabled", "missing", "partial", "unavailable", "delta"),
+        default="enabled",
+    )
+    parser.add_argument(
+        "--songs-sync", action="store_true",
+        help="enable the opt-in Songs sync domain and /api/sync/ws hints",
+    )
+    parser.add_argument(
+        "--sync-fault", choices=SYNC_FAULT_MODES, default="none",
+        help="fail the first Sync manifest/artwork request with the selected fault",
+    )
+    parser.add_argument(
         "--scenario", choices=FAULT_SCENARIOS,
         help="start with one deterministic architectural fault scenario",
     )
@@ -3604,6 +4529,9 @@ def main() -> None:
         song_leaderboard_paging=args.song_leaderboard_paging,
         song_leaderboard_jump=args.song_leaderboard_jump,
         dense_song_detail=args.dense_song_detail,
+        sync=args.sync,
+        songs_sync=args.songs_sync,
+        sync_fault=args.sync_fault,
         scenario=args.scenario,
     ) as server:
         print(f"Local test fixture service on 127.0.0.1:{server.server_port}", flush=True)

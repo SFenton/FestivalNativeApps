@@ -165,14 +165,13 @@ final class UKSongRowCell: UICollectionViewCell, UKBindingKeyed {
     struct BindingKey: Equatable {
         struct SessionState: Equatable {
             let session: ObjectIdentifier
-            let publicationRevision: Int
             let selectedPlayer: SelectedPlayerIdentity?
             let selectedBand: SelectedBandIdentity?
             let playerScores: [Instrument: PlayerScore]?
-            let playerScoreObservation: Int?
+            let playerScoresCurrent: Bool
             let playerLoadState: SelectedPlayerLoadState
             let bandScore: BandSongPerformanceEntry?
-            let bandScoreObservation: Int?
+            let bandScoresCurrent: Bool
             let bandLoadState: SelectedPlayerLoadState
             let allowsSymbolMotion: Bool
         }
@@ -183,7 +182,6 @@ final class UKSongRowCell: UICollectionViewCell, UKBindingKeyed {
         let shopHighlight: ShopHighlight?
         let inShop: Bool
         let profileChart: Instrument?
-        let catalogueObservation: Int?
         let metadata: SongMetadataVisibility
         let fieldOrder: [MetadataField]
         let invalidScoreLeeway: Double?
@@ -208,7 +206,6 @@ final class UKSongRowCell: UICollectionViewCell, UKBindingKeyed {
             shopHighlight = input.shopHighlight
             inShop = input.inShop
             profileChart = input.profileChart
-            catalogueObservation = input.catalogueObservation
             metadata = input.metadata
             fieldOrder = input.fieldOrder
             invalidScoreLeeway = input.invalidScoreLeeway
@@ -228,14 +225,17 @@ final class UKSongRowCell: UICollectionViewCell, UKBindingKeyed {
             #endif
             sessionState = SessionState(
                 session: ObjectIdentifier(input.session),
-                publicationRevision: input.session.publicationRevision,
                 selectedPlayer: input.session.selectedPlayer,
                 selectedBand: input.session.selectedBand,
                 playerScores: input.session.selectedPlayerScores[input.song.songId],
-                playerScoreObservation: input.session.selectedPlayerScoreObservation,
+                playerScoresCurrent: input.session.hasCurrentPlayerScores(
+                    forCatalogue: input.catalogueObservation
+                ),
                 playerLoadState: input.session.playerLoadState,
                 bandScore: input.session.selectedBandScores[input.song.songId],
-                bandScoreObservation: input.session.selectedBandScoreObservation,
+                bandScoresCurrent: input.session.hasCurrentBandScores(
+                    forCatalogue: input.catalogueObservation
+                ),
                 bandLoadState: input.session.bandLoadState,
                 allowsSymbolMotion: allowsSymbolMotion
             )

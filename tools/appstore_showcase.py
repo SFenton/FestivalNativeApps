@@ -1418,6 +1418,8 @@ class Showcase:
 
 SCOPE = r"[A-Za-z0-9_]+"
 ROUTES = {
+    "sync": re.compile(r"^/api/sync$"),
+    "sync_artwork": re.compile(r"^/api/sync/artwork/[0-9a-f]{64}$"),
     "songs": re.compile(r"^/api/songs$"),
     "shop": re.compile(r"^/api/shop$"),
     "player": re.compile(rf"^/api/player/({ACCOUNT_ID})$"),
@@ -1536,6 +1538,14 @@ class ShowcaseHandler(mock_service.FixtureHandler):
                 getattr(self, f"_get_{name}")(query, *match.groups())
                 return
         self._json(404, {"status": "not_found"})
+
+    def _get_sync(self, _query: dict) -> None:
+        """Forward the exact approved manifest route to the shared fixture."""
+        super().do_GET()
+
+    def _get_sync_artwork(self, _query: dict) -> None:
+        """Forward the exact approved SHA artwork route to the shared fixture."""
+        super().do_GET()
 
     def _get_songs(self, query: dict) -> None:
         """Serve the Epic-only catalogue under the showcase ETag."""

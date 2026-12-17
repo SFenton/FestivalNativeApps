@@ -12,11 +12,14 @@ import UIKit
 @MainActor
 final class UKSettingsValueRow: UIView {
     private let titleLabel: UKLabel
-    private let detailLabel: UKLabel?
+    private let detailLabel: UKLabel
     private let valueView: UIView
     private let valueWidth: NSLayoutConstraint
-    private var inlineConstraints: [NSLayoutConstraint] = []
-    private var stackedConstraints: [NSLayoutConstraint] = []
+    private var inlineBaseConstraints: [NSLayoutConstraint] = []
+    private var inlineDetailConstraints: [NSLayoutConstraint] = []
+    private var stackedBaseConstraints: [NSLayoutConstraint] = []
+    private var stackedDetailConstraints: [NSLayoutConstraint] = []
+    private var hasDetail = false
     private var inline = true
 
     /// Creates a row with a custom value view.
@@ -29,19 +32,19 @@ final class UKSettingsValueRow: UIView {
     ///   - value: The trailing (or stacked) value view.
     init(_ title: String, detail: String? = nil, spokenValue: String, identifier: String, value: UIView) {
         titleLabel = UKLabel(title, style: .body, weight: .semibold)
-        detailLabel = detail.map { UKLabel($0, style: .subheadline) }
+        detailLabel = UKLabel(detail ?? "", style: .subheadline, lines: 0)
+        hasDetail = detail?.isEmpty == false
         valueView = value
         valueWidth = value.widthAnchor.constraint(equalToConstant: 0)
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         value.translatesAutoresizingMaskIntoConstraints = false
         valueWidth.priority = UILayoutPriority(999)
-        for view in [titleLabel, detailLabel, value].compactMap({ $0 }) { addSubview(view) }
+        for view in [titleLabel, detailLabel, value] { addSubview(view) }
         let spacing = SettingsValueRowLayout.stackSpacing
         let gap = SettingsValueRowLayout.inlineGap
-        let lead = detailLabel ?? titleLabel
         // Inline: the title column (title, detail) leading, the value at the end, centred.
-        inlineConstraints = [
+        inlineBaseConstraints = [
             titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor),
             titleLabel.topAnchor.constraint(equalTo: topAnchor),
             titleLabel.trailingAnchor.constraint(equalTo: value.leadingAnchor, constant: -gap),
@@ -49,33 +52,34 @@ final class UKSettingsValueRow: UIView {
             value.centerYAnchor.constraint(equalTo: centerYAnchor),
             value.topAnchor.constraint(greaterThanOrEqualTo: topAnchor),
             bottomAnchor.constraint(greaterThanOrEqualTo: value.bottomAnchor),
-            lead.bottomAnchor.constraint(equalTo: bottomAnchor),
         ]
-        if let detailLabel {
-            inlineConstraints += [
-                detailLabel.leadingAnchor.constraint(equalTo: leadingAnchor),
-                detailLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: spacing),
-                detailLabel.trailingAnchor.constraint(equalTo: value.leadingAnchor, constant: -gap),
-            ]
-        }
-        stackedConstraints = [
+        inlineDetailConstraints = [
+            detailLabel.leadingAnchor.constraint(equalTo: leadingAnchor),
+            detailLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: spacing),
+            detailLabel.trailingAnchor.constraint(equalTo: value.leadingAnchor, constant: -gap),
+            detailLabel.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ]
+        let inlineWithoutDetail = titleLabel.bottomAnchor.constraint(equalTo: bottomAnchor)
+        stackedBaseConstraints = [
             titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor), titleLabel.topAnchor.constraint(equalTo: topAnchor),
             titleLabel.trailingAnchor.constraint(equalTo: trailingAnchor),
             value.leadingAnchor.constraint(equalTo: leadingAnchor),
             value.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor),
             value.bottomAnchor.constraint(equalTo: bottomAnchor),
         ]
-        if let detailLabel {
-            stackedConstraints += [
-                detailLabel.leadingAnchor.constraint(equalTo: leadingAnchor),
-                detailLabel.trailingAnchor.constraint(equalTo: trailingAnchor),
-                detailLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: spacing),
-                value.topAnchor.constraint(equalTo: detailLabel.bottomAnchor, constant: spacing),
-            ]
-        } else {
-            stackedConstraints.append(value.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: spacing))
-        }
-        NSLayoutConstraint.activate(inlineConstraints)
+        stackedDetailConstraints = [
+            detailLabel.leadingAnchor.constraint(equalTo: leadingAnchor),
+            detailLabel.trailingAnchor.constraint(equalTo: trailingAnchor),
+            detailLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: spacing),
+            value.topAnchor.constraint(equalTo: detailLabel.bottomAnchor, constant: spacing),
+        ]
+        let stackedWithoutDetail = value.topAnchor.constraint(
+            equalTo: titleLabel.bottomAnchor, constant: spacing
+        )
+        detailLabel.isHidden = !hasDetail
+        inlineBaseConstraints.append(inlineWithoutDetail)
+        stackedBaseConstraints.append(stackedWithoutDetail)
+        activateArrangementConstraints()
         isAccessibilityElement = true
         accessibilityTraits = .staticText
         accessibilityLabel = SettingsValueRowLayout.spokenLabel(title: title, detail: detail)
@@ -117,11 +121,31 @@ final class UKSettingsValueRow: UIView {
         setNeedsLayout()
     }
 
+    /// Replace the row title and accessible label in place.
+    func setTitle(_ text: String) {
+        titleLabel.text = text
+        accessibilityLabel = SettingsValueRowLayout.spokenLabel(
+            title: text, detail: hasDetail ? detailLabel.text : nil
+        )
+        setNeedsLayout()
+    }
+
     /// Replaces the supporting text and the spoken value of a custom-value row.
     func setDetail(_ text: String?, spokenValue: String) {
-        detailLabel?.text = text
-        accessibilityLabel = SettingsValueRowLayout.spokenLabel(title: titleLabel.text ?? "", detail: text)
+        setDetail(text)
         accessibilityValue = spokenValue
+    }
+
+    /// Replace optional supporting text, collapsing it to zero extra spacing.
+    func setDetail(_ text: String?) {
+        detailLabel.text = text
+        let nextHasDetail = text?.isEmpty == false
+        hasDetail = nextHasDetail
+        detailLabel.isHidden = !nextHasDetail
+        accessibilityLabel = SettingsValueRowLayout.spokenLabel(
+            title: titleLabel.text ?? "", detail: text
+        )
+        activateArrangementConstraints()
         setNeedsLayout()
     }
 
@@ -139,12 +163,29 @@ final class UKSettingsValueRow: UIView {
         if fits != inline {
             inline = fits
             valueLabel?.textAlignment = fits ? .right : .natural
-            NSLayoutConstraint.deactivate(fits ? stackedConstraints : inlineConstraints)
-            NSLayoutConstraint.activate(fits ? inlineConstraints : stackedConstraints)
+            activateArrangementConstraints()
         }
         invalidateIntrinsicContentSize()
         setNeedsLayout()
         superview?.setNeedsLayout()
+    }
+
+    private func activateArrangementConstraints() {
+        NSLayoutConstraint.deactivate(
+            inlineBaseConstraints + inlineDetailConstraints
+                + stackedBaseConstraints + stackedDetailConstraints
+        )
+        var constraints = inline ? inlineBaseConstraints : stackedBaseConstraints
+        if hasDetail {
+            if inline {
+                constraints.removeLast()
+                constraints += inlineDetailConstraints
+            } else {
+                constraints.removeLast()
+                constraints += stackedDetailConstraints
+            }
+        }
+        NSLayoutConstraint.activate(constraints)
     }
 
     /// Measures the unwrapped value before Auto Layout can compress a multiline label in its stack.

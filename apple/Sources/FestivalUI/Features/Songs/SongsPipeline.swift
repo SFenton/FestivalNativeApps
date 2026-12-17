@@ -1,5 +1,10 @@
 import Foundation
 import FestivalCore
+#if os(iOS)
+import UIKit
+#else
+import AppKit
+#endif
 
 // MARK: - Settings snapshot
 
@@ -591,7 +596,37 @@ struct SongsPipeline {
 
     /// Rows primed before the very first reveal, and how long priming may block it.
     static let artworkPrimeCount = 12
-    static let artworkPrimeTimeout = Duration.milliseconds(900)
+    static let artworkPrimeTimeout = Duration.milliseconds(150)
+
+    /// Resolve the first visible song art after the current instrument and sort.
+    static func firstArtworkRaws(
+        for payload: CatalogPayload, instrument: Instrument?, settings: SongsSettings
+    ) -> [String] {
+        let filtered = payload.catalog.songs.filter { song in
+            instrument.map(song.supports) ?? true
+        }
+        let sortMode = settings.sortMode
+        let ordered = (try? SongCatalogSort.sorted(
+            filtered,
+            mode: sortMode.group == .catalogue && sortMode != .shop
+                ? sortMode : .title,
+            ascending: settings.sortAscending
+        )) ?? filtered
+        return ordered.prefix(artworkPrimeCount).compactMap {
+            $0.albumArt?.isEmpty == false ? $0.albumArt : nil
+        }
+    }
+
+    /// Start tile-keyed visible loads without delaying the Songs reveal.
+    @MainActor
+    static func warmFirstArtwork(
+        raws: [String], session: FestivalSession, sceneForeground: Bool? = nil
+    ) {
+        guard sceneForeground ?? hasForegroundScene else { return }
+        session.warmVisibleArtwork(
+            raws: raws, maxPixels: ArtworkTile.decodedEdge(for: 44)
+        )
+    }
 
     /// Decodes the first visible rows' artwork before the very first reveal, so those rows
     /// hit the in-memory cache instantly once shown (no spinner flash). Bounded by
@@ -605,31 +640,79 @@ struct SongsPipeline {
     static func primeFirstArtwork(
         for payload: CatalogPayload, session: FestivalSession, instrument: Instrument?, settings: SongsSettings
     ) async {
-        let filtered = payload.catalog.songs.filter { song in instrument.map(song.supports) ?? true }
-        let sortMode = settings.sortMode
-        let ordered = (try? SongCatalogSort.sorted(
-            filtered, mode: sortMode.group == .catalogue && sortMode != .shop ? sortMode : .title,
-            ascending: settings.sortAscending
-        )) ?? filtered
-        let artworkPaths = ordered.prefix(artworkPrimeCount)
-            .compactMap { $0.albumArt?.isEmpty == false ? $0.albumArt : nil }
+        let artworkPaths = firstArtworkRaws(
+            for: payload, instrument: instrument, settings: settings
+        )
         guard !artworkPaths.isEmpty else { return }
-        await withTaskGroup(of: Void.self) { group in
-            group.addTask {
-                await withTaskGroup(of: Void.self) { downloads in
-                    for raw in artworkPaths {
-                        downloads.addTask {
-                            _ = try? await session.preparedArtwork(raw: raw, maxPixels: 132)
+        let state = PrimeWaitState()
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                state.arm(continuation: continuation)
+                state.workerTask = Task { @MainActor in
+                    await withTaskGroup(of: Void.self) { downloads in
+                        for raw in artworkPaths {
+                            downloads.addTask {
+                                _ = try? await session.preparedArtwork(
+                                    raw: raw,
+                                    maxPixels: ArtworkTile.decodedEdge(for: 44),
+                                    allowNetwork: false,
+                                    scope: .backdrop
+                                )
+                            }
                         }
+                        await downloads.waitForAll()
                     }
-                    await downloads.waitForAll()
+                    state.finish()
+                }
+                state.timerTask = Task { @MainActor in
+                    try? await Task.sleep(for: artworkPrimeTimeout)
+                    state.finish()
                 }
             }
-            group.addTask {
-                try? await Task.sleep(for: artworkPrimeTimeout)
-            }
-            await group.next()
-            group.cancelAll()
+        } onCancel: {
+            Task { @MainActor in state.finish() }
         }
+    }
+
+    @MainActor
+    private static var hasForegroundScene: Bool {
+        #if os(iOS)
+        UIApplication.shared.connectedScenes.contains {
+            guard let scene = $0 as? UIWindowScene else { return false }
+            return scene.activationState == .foregroundActive
+                || scene.activationState == .foregroundInactive
+        }
+        #else
+        guard let app = NSApp else { return true }
+        guard !app.isHidden else { return false }
+        return app.windows.isEmpty
+            || app.windows.contains { $0.isVisible && !$0.isMiniaturized }
+        #endif
+    }
+}
+
+@MainActor
+private final class PrimeWaitState {
+    private var continuation: CheckedContinuation<Void, Never>?
+    private var finished = false
+    var workerTask: Task<Void, Never>?
+    var timerTask: Task<Void, Never>?
+
+    func arm(continuation: CheckedContinuation<Void, Never>) {
+        if finished {
+            continuation.resume()
+        } else {
+            self.continuation = continuation
+        }
+    }
+
+    func finish() {
+        guard !finished else { return }
+        finished = true
+        workerTask?.cancel()
+        timerTask?.cancel()
+        let pending = continuation
+        continuation = nil
+        pending?.resume()
     }
 }

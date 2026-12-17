@@ -8,6 +8,49 @@ import UIKit
 @MainActor
 @Suite("UIKit Settings layout")
 struct UIKitSettingsLayoutTests {
+    @Test("Repeated accordion follows preserve the reveal sequence")
+    func repeatedAccordionFollowIsIdempotent() async throws {
+        let content = UIView()
+        let accordion = UKAccordionView<Bool> { _ in content }
+        accordion.follow(true)
+        for _ in 0..<6 {
+            try await Task.sleep(for: .milliseconds(20))
+            accordion.follow(true)
+        }
+        try await Task.sleep(for: .milliseconds(250))
+        #expect(accordion.state.shown == true)
+        #expect(accordion.state.showsContent)
+        #expect(content.alpha == 1)
+    }
+
+    @Test("Sync progress keeps one value-row header while updating")
+    func syncProgressUpdatesHeaderInPlace() {
+        let progress = UKArtworkCacheProgressView()
+        let header = descendants(of: UKSettingsValueRow.self, in: progress).first
+        progress.apply(.init(
+            title: "Syncing", count: "1 of 10", percent: 10,
+            spokenValue: "10%, 1 of 10 covers", footnote: nil
+        ))
+        progress.apply(.init(
+            title: "Syncing", count: "2 of 10", percent: 20,
+            spokenValue: "20%, 2 of 10 covers", footnote: nil
+        ))
+        let updated = descendants(of: UKSettingsValueRow.self, in: progress).first
+        #expect(header === updated)
+        #expect(updated?.valueLabel?.text == "2 of 10")
+    }
+
+    @Test("Storage cover count is supporting text, not the byte value")
+    func storageCoverCountRemainsSupportingText() {
+        let row = UKSettingsStorageRow()
+        row.setValue("48 KB", detail: "2 covers")
+        #expect(row.valueRow.valueLabel?.text == "48 KB")
+        #expect(row.valueRow.accessibilityLabel == "Album Art Storage, 2 covers")
+        row.setValue("0 KB", detail: nil)
+        #expect(row.valueRow.valueLabel?.text == "0 KB")
+        #expect(row.valueRow.accessibilityLabel == "Album Art Storage")
+    }
+
     @Test("Settings link rows wrap after the column narrows")
     func settingsLinkRowsWrapAfterWidthChange() throws {
         try assertRowsFit(context: .large, size: CGSize(width: 320, height: 900))

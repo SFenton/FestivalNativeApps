@@ -10,7 +10,7 @@ import FestivalAppSupport
 /// Order and CHOpt Paths), in the single page's order.
 @Test func settingsTopicsCoverTheOwnersList() {
     #expect(SettingsTopic.allCases == [
-        .appSettings, .scoreAndPath, .leaderboard,
+        .appSettings, .syncSettings, .scoreAndPath, .leaderboard,
         .songRowOrder, .paths, .accessibility, .itemShop, .instruments, .metadata,
         .version, .serviceInfo, .firstRun, .privacyPolicy,
     ])
@@ -20,6 +20,11 @@ import FestivalAppSupport
 /// Row titles match the single page's section titles; page titles stay short enough for
 /// a half pane's large title.
 @Test func settingsTopicTitles() {
+    #expect(SettingsTopic.syncSettings.rowTitle == "Sync Settings")
+    #expect(
+        SettingsTopic.syncSettings.subtitle
+            == "Change how and when Festival Score Tracker syncs its data."
+    )
     #expect(SettingsTopic.instruments.rowTitle == "Show Instruments")
     #expect(SettingsTopic.metadata.rowTitle == "Show Instrument Metadata")
     #expect(SettingsTopic.version.rowTitle == "Festival Score Tracker Version")

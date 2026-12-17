@@ -35,13 +35,15 @@ struct FestivalBackgroundHost: View {
     @Environment(\.displayScale) private var displayScale
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.festivalWindowVisible) private var windowVisible
+    @State private var artworkRecoveryGeneration = 0
 
     /// Inputs of the carousel loader; any change restarts it from the same state.
     private struct CarouselKey: Hashable {
         let paths: [String]
         let policy: ArtworkPlaybackPolicy
         let maxPixels: Int
-        let revision: Int
+        let initialModeResolved: Bool
+        let recoveryGeneration: Int
     }
 
     /// Inputs that decide which song cover (if any) is shown.
@@ -60,17 +62,22 @@ struct FestivalBackgroundHost: View {
             let carouselPolicy = policy(
                 visible: coordinator.carouselVisible
                     && !FestivalSheetCoverage.shared.isCovered,
-                artCount: session.artworkPaths.count
+                artCount: session.artworkPaths.count, scope: .backdrop
             )
-            let coverPolicy = policy(visible: true, artCount: 1)
+            let coverPolicy = policy(visible: true, artCount: 1, scope: .onDemand)
             Color.clear
                 .task(id: CarouselKey(
                     paths: session.artworkPaths, policy: carouselPolicy,
-                    maxPixels: maxPixels, revision: session.publicationRevision
+                    maxPixels: maxPixels,
+                    initialModeResolved: coordinator.hasResolvedInitialMode,
+                    recoveryGeneration: artworkRecoveryGeneration
                 )) {
-                    await coordinator.carousel.play(
-                        session.artworkPaths, maxPixels: maxPixels, policy: carouselPolicy
-                    )
+                    if coordinator.hasResolvedInitialMode {
+                        await coordinator.carousel.play(
+                            session.artworkPaths, maxPixels: maxPixels,
+                            policy: carouselPolicy
+                        )
+                    }
                 }
                 .task(id: CoverKey(
                     mode: coordinator.resolvedMode, policy: coverPolicy,
@@ -84,6 +91,7 @@ struct FestivalBackgroundHost: View {
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+        .onAppear { session.markVisibleArtworkDemanded() }
         .task(id: session.publicationRevision) {
             await session.loadArtworkCatalogIfNeeded()
         }
@@ -92,6 +100,11 @@ struct FestivalBackgroundHost: View {
                 .receive(on: DispatchQueue.main)
         ) { _ in
             lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+        }
+        .onReceive(NotificationCenter.default.publisher(
+            for: ArtworkNetworkGate.generationNotification
+        )) { _ in
+            artworkRecoveryGeneration = ArtworkNetworkGate.shared.recoveryGeneration
         }
         #if DEBUG
         .task { await debugCycle(coordinator) }
@@ -104,7 +117,9 @@ struct FestivalBackgroundHost: View {
     ///   - visible: Whether the carousel is uncovered.
     ///   - artCount: Number of candidate covers.
     /// - Returns: Loading and animation decisions.
-    private func policy(visible: Bool, artCount: Int) -> ArtworkPlaybackPolicy {
+    private func policy(
+        visible: Bool, artCount: Int, scope: ArtworkRequestScope
+    ) -> ArtworkPlaybackPolicy {
         ArtworkPlaybackPolicy.resolve(
             sceneActive: AnimationActivity.sceneActive(scenePhase, windowVisible: windowVisible),
             visible: visible,
@@ -113,8 +128,12 @@ struct FestivalBackgroundHost: View {
             reduceMotion: reduceMotion || systemReduceMotion,
             disableAnimation: disableAnimation,
             reduceTransparency: lessTransparency || systemReduceTransparency,
-            saveData: ArtworkNetworkStatus.shared.isConstrained,
-            lowPower: lowPower, artCount: artCount
+            saveData: scope != .onDemand && ArtworkNetworkStatus.shared.isConstrained,
+            lowPower: lowPower, artCount: artCount,
+            sceneForeground: scenePhase != .background && windowVisible,
+            networkAllowed: scope == .onDemand
+                ? ArtworkNetworkGate.shared.allowsOnDemand
+                : ArtworkNetworkGate.shared.allowsBackdrop
         )
     }
 
@@ -162,9 +181,9 @@ struct FestivalBackdropView: View {
 
     var body: some View {
         if DebugAnimationOverride.noBackdrop {
-            BrandTokens.appBackground.ignoresSafeArea()
+            BackdropPresentation.baseColor.ignoresSafeArea()
         } else if DebugAnimationOverride.flatBackdrop {
-            ArtworkBackdropCanvas.gray(0.5 * (1 - dimming)).ignoresSafeArea()
+            BackdropPresentation.baseColor.ignoresSafeArea()
         } else {
             canvas
         }
@@ -180,7 +199,9 @@ struct FestivalBackdropView: View {
             showsArt: BackdropPresentation.showsArt(
                 appLessTransparency: lessTransparency,
                 systemReduceTransparency: systemReduceTransparency,
-                constrained: ArtworkNetworkStatus.shared.isConstrained
+                constrained: ArtworkNetworkStatus.shared.isConstrained,
+                hasLocalArt: coordinator.carousel.state.hasImage
+                    || coordinator.overlay?.image != nil
             ),
             dimming: dimming
         )

@@ -9,6 +9,8 @@ import FestivalCore
 package enum SettingsTopic: String, CaseIterable, Identifiable, Hashable, Sendable {
     /// General app preferences and feedback.
     case appSettings
+    /// Sync, cellular data, and sync storage settings.
+    case syncSettings
     /// CHOpt display, column order and invalid-score filtering.
     case scoreAndPath
     /// Ranking options for Leaderboards.
@@ -40,6 +42,7 @@ package enum SettingsTopic: String, CaseIterable, Identifiable, Hashable, Sendab
     package var rowTitle: String {
         switch self {
         case .appSettings: "App Settings"
+        case .syncSettings: "Sync Settings"
         case .scoreAndPath: "Score and Path"
         case .leaderboard: "Leaderboard"
         case .songRowOrder: "Song Row Visual Order"
@@ -70,6 +73,7 @@ package enum SettingsTopic: String, CaseIterable, Identifiable, Hashable, Sendab
     package var subtitle: String {
         switch self {
         case .appSettings: "General Festival Score Tracker app settings."
+        case .syncSettings: "Change how and when Festival Score Tracker syncs its data."
         case .scoreAndPath: "Choose how CHOpt paths open and how invalid scores are filtered."
         case .leaderboard: "Ranking options for the Leaderboards pages."
         case .songRowOrder:

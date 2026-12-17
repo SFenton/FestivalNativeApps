@@ -30,9 +30,6 @@ import Testing
                saveData: false, lowPower: false, artCount: 2), false),
         (.init(activeScene: true, visiblePage: true, reduceMotion: false,
                disableAnimation: false, reduceTransparency: false,
-               saveData: true, lowPower: false, artCount: 2), false),
-        (.init(activeScene: true, visiblePage: true, reduceMotion: false,
-               disableAnimation: false, reduceTransparency: false,
                saveData: false, lowPower: false, artCount: 0), false),
         (.init(activeScene: true, visiblePage: true, reduceMotion: true,
                disableAnimation: false, reduceTransparency: false,
@@ -51,4 +48,23 @@ import Testing
         #expect(policy.mayLoad == shouldLoad)
         #expect(!policy.mayAnimate)
     }
+
+    let localOnly = ArtworkPlaybackPolicy(
+        activeScene: true, visiblePage: true, reduceMotion: false,
+        disableAnimation: false, reduceTransparency: false,
+        saveData: true, lowPower: false, artCount: 2
+    )
+    #expect(localOnly.mayDisplay)
+    #expect(!localOnly.mayFetchNetwork)
+    #expect(!localOnly.mayLoad)
+    #expect(localOnly.mayAnimate, "Local disk covers may animate under Low Data Mode")
+
+    let pathBlocked = ArtworkPlaybackPolicy(
+        activeScene: true, visiblePage: true, reduceMotion: false,
+        disableAnimation: false, reduceTransparency: false,
+        saveData: false, lowPower: false, artCount: 1,
+        pathCanFetch: false
+    )
+    #expect(pathBlocked.mayDisplay)
+    #expect(!pathBlocked.mayLoad)
 }

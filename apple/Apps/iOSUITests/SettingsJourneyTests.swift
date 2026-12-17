@@ -28,13 +28,53 @@ import XCTest
 /// deterministic hang: batch multiple Settings tests with a generous
 /// `--timeout` (300s+) or run them one at a time.
 final class SettingsJourneyTests: XCTestCase {
+    private static var fixtureOrigin: String {
+        ProcessInfo.processInfo.environment[
+            "FST_SETTINGS_SYNC_FIXTURE_URL"
+        ] ?? "http://127.0.0.1:18790"
+    }
+
     @MainActor
     private func fixtureApp() -> XCUIApplication {
         FestivalApp.makeApp([
             "FST_UI_TEST_CLEAR_PROFILE": "1",
-            "FST_API_BASE_URL": "http://127.0.0.1:18790",
+            "FST_API_BASE_URL": Self.fixtureOrigin,
             "FST_DEBUG_TAB": "settings",
         ])
+    }
+
+    @MainActor
+    private func configureSlowSyncProbe(at origin: String) async throws {
+        var request = URLRequest(
+            url: try XCTUnwrap(URL(
+                string: origin
+                    + "/__fixture__/sync-fault?mode=slow&target=manifest"
+                    + "&delayMs=1500&failCount=0"
+            ))
+        )
+        request.httpMethod = "POST"
+        let (_, response) = try await URLSession.shared.data(for: request)
+        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+    }
+
+    @MainActor
+    private func assertProgressStaysHidden(
+        for duration: TimeInterval, in app: XCUIApplication,
+        besideHeaderID headerID: String, originalMinY: CGFloat
+    ) {
+        let progress = app.descendants(matching: .any)
+            .matching(identifier: "fst.settings.sync.progress").firstMatch
+        let header = app.descendants(matching: .any)
+            .matching(identifier: headerID).firstMatch
+        let deadline = Date().addingTimeInterval(duration)
+        while Date() < deadline {
+            XCTAssertFalse(progress.exists, "Synced artwork exposed a progress row")
+            XCTAssertEqual(
+                header.frame.minY, originalMinY, accuracy: 0.5,
+                "A no-work sync moved the Settings section"
+            )
+            RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        }
     }
 
     /// Toggling an accessibility override must still read back the same value after
@@ -67,6 +107,226 @@ final class SettingsJourneyTests: XCTestCase {
         SongsUITestSupport.record(relaunched, name: "settings-toggle-after-relaunch")
         // Restore the original value so later tests/lanes see the registered default.
         SongsUITestSupport.setSwitch(restoredToggle, to: original)
+    }
+
+    /// Sync OFF is non-destructive; Clear uses the centred explicit confirmation.
+    @MainActor
+    func testSyncToggleProgressAndStorageAccessibility() throws {
+        continueAfterFailure = false
+        let app = fixtureApp()
+        app.launchEnvironment["FST_DEBUG_ARTWORK_SYNC_PROGRESS"] = "syncing:2:10"
+        app.launch()
+        let toggle = app.switches["fst.settings.sync"]
+        ShellUITestSupport.openSettingsTopic("syncSettings", showing: toggle, in: app)
+        SongsUITestSupport.reveal(toggle, in: app, scrollingUp: true)
+        SongsUITestSupport.setSwitch(toggle, to: "1")
+        let progress = app.descendants(matching: .any).matching(
+            identifier: "fst.settings.sync.progress"
+        ).firstMatch
+        XCTAssertTrue(progress.waitForExistence(timeout: 5), "Album art progress did not expand")
+        XCTAssertTrue(
+            (progress.value as? String)?.contains("20%, 2 of 10 covers") == true,
+            "Progress must expose its percentage and count as one value"
+        )
+        XCTAssertGreaterThanOrEqual(toggle.frame.height, 44)
+        try app.performAccessibilityAudit(
+            for: [.sufficientElementDescription, .hitRegion, .textClipped]
+        )
+
+        let storage = app.descendants(matching: .any).matching(
+            identifier: "fst.settings.sync-storage"
+        ).firstMatch
+        XCTAssertTrue(storage.label.contains("Album Art Storage"))
+        let storageValue = storage.value as? String
+
+        // Disabling Album Art Sync prompts that local art stays until manually cleared.
+        toggle.tap()
+        let disableAlert = app.alerts["Disable Album Art Sync?"]
+        let disableCancel = app.buttons["fst.settings.sync.turn-off.cancel"].firstMatch
+        let disableConfirm = app.buttons["fst.settings.sync.turn-off.confirm"].firstMatch
+        XCTAssertTrue(disableAlert.waitForExistence(timeout: 5))
+        XCTAssertTrue(disableCancel.exists && disableConfirm.exists)
+        XCTAssertEqual(toggle.value as? String, "1")
+        disableCancel.tap()
+        XCTAssertTrue(disableConfirm.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(toggle.value as? String, "1")
+        XCTAssertTrue(progress.exists)
+
+        SongsUITestSupport.tapSwitch(toggle)
+        XCTAssertTrue(disableConfirm.waitForExistence(timeout: 5))
+        XCTAssertEqual(toggle.value as? String, "1")
+        disableConfirm.tap()
+        XCTAssertEqual(toggle.value as? String, "0")
+        let collapsed = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "exists == false"), object: progress
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [collapsed], timeout: 5), .completed)
+        XCTAssertTrue(storage.waitForExistence(timeout: 2))
+        XCTAssertEqual(storage.value as? String, storageValue)
+        XCTAssertTrue(app.switches["fst.settings.sync-on-cellular"].exists)
+        let imageArt = app.switches["fst.settings.image-art-on-cellular"]
+        XCTAssertTrue(imageArt.exists)
+        XCTAssertEqual(imageArt.value as? String, "1")
+        SongsUITestSupport.setSwitch(toggle, to: "1")
+        XCTAssertTrue(progress.waitForExistence(timeout: 5), "Progress did not return after re-enable")
+
+        let clearAll = app.buttons["fst.settings.sync.clear-all"].firstMatch
+        let clearArt = app.buttons["fst.settings.sync-storage.clear"].firstMatch
+        XCTAssertTrue(clearArt.waitForExistence(timeout: 2))
+        XCTAssertEqual(clearArt.label, "Clear Album Art")
+        XCTAssertGreaterThanOrEqual(clearArt.frame.width, 44)
+        XCTAssertGreaterThanOrEqual(clearArt.frame.height, 44)
+        SongsUITestSupport.reveal(clearAll, in: app, scrollingUp: false)
+        clearAll.tap()
+        let cancel = app.buttons["fst.settings.sync.clear-all.cancel"].firstMatch
+        let confirm = app.buttons["fst.settings.sync.clear-all.confirm"].firstMatch
+        XCTAssertTrue(app.alerts["Clear All Synced Data?"].waitForExistence(timeout: 5))
+        XCTAssertTrue(cancel.exists && confirm.exists)
+        cancel.tap()
+        XCTAssertTrue(confirm.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(toggle.value as? String, "1")
+
+        clearAll.tap()
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+        confirm.tap()
+        XCTAssertTrue(
+            FeedbackJourney.waitUntil(timeout: 10) {
+                (storage.value as? String) == "0 KB"
+            }
+        )
+        XCTAssertEqual(toggle.value as? String, "1")
+        XCTAssertTrue(progress.waitForExistence(timeout: 10), "Clear with Sync ON re-syncs artwork")
+    }
+
+    /// Album Art on Cellular remains independently interactive while Sync is off.
+    @MainActor
+    func testImageArtOnCellularCanBeDisabledWhileSyncIsOff() throws {
+        continueAfterFailure = false
+        let app = fixtureApp()
+        app.launchArguments += ["-fst.settings.syncEnabled", "NO"]
+        app.launch()
+        let imageArt = app.switches["fst.settings.image-art-on-cellular"]
+        ShellUITestSupport.openSettingsTopic("syncSettings", showing: imageArt, in: app)
+        SongsUITestSupport.reveal(imageArt, in: app, scrollingUp: true)
+        XCTAssertEqual(imageArt.value as? String, "1")
+        SongsUITestSupport.setSwitch(imageArt, to: "0")
+        XCTAssertEqual(imageArt.value as? String, "0")
+        XCTAssertTrue(imageArt.isEnabled)
+        XCTAssertGreaterThanOrEqual(imageArt.frame.height, 44)
+        SongsUITestSupport.setSwitch(imageArt, to: "1")
+        XCTAssertEqual(imageArt.value as? String, "1")
+    }
+
+    /// Album art storage stays readable as a zero value at the largest text size.
+    @MainActor
+    func testSyncStorageIsZeroAtAX5Accessibility() throws {
+        continueAfterFailure = false
+        let app = fixtureApp()
+        app.launchArguments += [
+            "-UIPreferredContentSizeCategoryName",
+            UIContentSizeCategory.accessibilityExtraExtraExtraLarge.rawValue,
+            "-fst.settings.syncEnabled", "NO",
+        ]
+        app.launch()
+        let storage = app.descendants(matching: .any).matching(
+            identifier: "fst.settings.sync-storage"
+        ).firstMatch
+        ShellUITestSupport.openSettingsTopic("syncSettings", showing: storage, in: app)
+        SongsUITestSupport.reveal(storage, in: app, scrollingUp: true)
+        XCTAssertTrue(storage.label.contains("Album Art Storage"))
+        XCTAssertEqual(storage.value as? String, "0 KB")
+        XCTAssertGreaterThanOrEqual(storage.frame.height, 44)
+        try app.performAccessibilityAudit(
+            for: [.sufficientElementDescription, .hitRegion, .textClipped]
+        )
+    }
+
+    /// A foreground-active re-probe of already-synced art remains visually silent.
+    @MainActor
+    func testForegroundSyncedArtworkProbeStaysSilent() async throws {
+        continueAfterFailure = false
+        let origin = Self.fixtureOrigin
+        try await configureSlowSyncProbe(at: origin)
+        let app = fixtureApp()
+        app.launchEnvironment["FST_ARTWORK_DISK_ROOT"] =
+            "/tmp/fst-settings-foreground-\(UUID().uuidString)"
+        app.launch()
+        let toggle = app.switches["fst.settings.sync"]
+        ShellUITestSupport.openSettingsTopic("syncSettings", showing: toggle, in: app)
+        let storage = app.descendants(matching: .any)
+            .matching(identifier: "fst.settings.sync-storage").firstMatch
+        let progress = app.descendants(matching: .any)
+            .matching(identifier: "fst.settings.sync.progress").firstMatch
+        XCTAssertTrue(
+            FeedbackJourney.waitUntil(timeout: FestivalApp.budget(30)) {
+                guard storage.exists,
+                      let value = storage.value as? String,
+                      !value.isEmpty, value != "0 KB" else { return false }
+                return !progress.exists
+            },
+            "Initial artwork sync did not finish"
+        )
+        let networkHeader = app.descendants(matching: .any)
+            .matching(identifier: "fst.settings.sync.section.network").firstMatch
+        XCTAssertTrue(networkHeader.waitForExistence(timeout: 5))
+        let headerMinY = networkHeader.frame.minY
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        XCTAssertTrue(networkHeader.waitForExistence(timeout: 5))
+        assertProgressStaysHidden(
+            for: 3, in: app,
+            besideHeaderID: "fst.settings.sync.section.network",
+            originalMinY: headerMinY
+        )
+    }
+
+    /// Turning Sync off and back on does not reveal progress for bytes already on disk.
+    @MainActor
+    func testSyncedArtworkToggleOffOnStaysSilent() async throws {
+        continueAfterFailure = false
+        let origin = Self.fixtureOrigin
+        try await configureSlowSyncProbe(at: origin)
+        let app = fixtureApp()
+        app.launchEnvironment["FST_ARTWORK_DISK_ROOT"] =
+            "/tmp/fst-settings-toggle-\(UUID().uuidString)"
+        app.launch()
+        let toggle = app.switches["fst.settings.sync"]
+        ShellUITestSupport.openSettingsTopic("syncSettings", showing: toggle, in: app)
+        let storage = app.descendants(matching: .any)
+            .matching(identifier: "fst.settings.sync-storage").firstMatch
+        let progress = app.descendants(matching: .any)
+            .matching(identifier: "fst.settings.sync.progress").firstMatch
+        XCTAssertTrue(
+            FeedbackJourney.waitUntil(timeout: FestivalApp.budget(30)) {
+                guard storage.exists,
+                      let value = storage.value as? String,
+                      !value.isEmpty, value != "0 KB" else { return false }
+                return !progress.exists
+            },
+            "Initial artwork sync did not finish"
+        )
+
+        toggle.tap()
+        let confirm = app.buttons[
+            "fst.settings.sync.turn-off.confirm"
+        ].firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+        confirm.tap()
+        XCTAssertEqual(toggle.value as? String, "0")
+        let collapsed = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "exists == false"), object: progress
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [collapsed], timeout: 5), .completed)
+
+        let networkHeader = app.descendants(matching: .any)
+            .matching(identifier: "fst.settings.sync.section.network").firstMatch
+        let headerMinY = networkHeader.frame.minY
+        SongsUITestSupport.setSwitch(toggle, to: "1")
+        assertProgressStaysHidden(
+            for: 3, in: app,
+            besideHeaderID: "fst.settings.sync.section.network",
+            originalMinY: headerMinY
+        )
     }
 
     /// Operator batch 6 (6.11): enabling Independent Song Row Visual Order shows its

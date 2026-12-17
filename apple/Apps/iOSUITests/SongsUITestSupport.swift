@@ -1311,12 +1311,17 @@ enum SongsUITestSupport {
 
     /// Advance only an exact fixture port after the native before-state is visible.
     ///
-    /// - Parameter port: Runner-owned command-rollover listener on loopback.
+    /// - Parameters:
+    ///   - port: Runner-owned command-rollover listener on loopback.
+    ///   - unchanged: Keep the Songs response identical across the publication.
     /// - Throws: Missing local endpoint, invalid publication or non-200 result.
     @MainActor
-    static func advanceFixturePublication(port: Int) async throws {
+    static func advanceFixturePublication(
+        port: Int, unchanged: Bool = false
+    ) async throws {
+        let query = unchanged ? "?unchanged=1" : ""
         let url = try XCTUnwrap(
-            URL(string: "http://127.0.0.1:\(port)/__fixture__/advance-publication")
+            URL(string: "http://127.0.0.1:\(port)/__fixture__/advance-publication\(query)")
         )
         let (data, response) = try await URLSession.shared.data(from: url)
         XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)

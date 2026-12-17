@@ -39,6 +39,11 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
             if case .loading = self { return true }
             return false
         }
+
+        var isLoaded: Bool {
+            if case .loaded = self { return true }
+            return false
+        }
     }
 
     /// What the content region shows.
@@ -85,6 +90,9 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
     var hasRefreshed = false
     let refreshAnchor = UIView()
     let refreshMarker = UIView()
+    #if DEBUG
+    let debugPublicationMarker = UIView()
+    #endif
     var isVisible = false
     var presented = Presented.loading
     var visibleSongs: [Song] = []
@@ -94,6 +102,7 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
     var disclosures: [SongsDisclosure] = []
     var songsById: [String: Song] = [:]
     var songsByIdPayload: Int?
+    var songsByIdCatalogRevision = -1
     var effectiveMode = SongSortMode.title
     var lastReorderKey: [String] = []
     var lastSnapshotKey: [String] = []
@@ -109,6 +118,25 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
         let noticeInsets: NSDirectionalEdgeInsets
     }
     var lastGridFit: GridFit?
+
+    /// Every visual input that affects rendered song cells without changing snapshot membership.
+    struct RowRenderSignature: Equatable {
+        let visibleInputs: SongsVisibleInputs
+        let metadata: SongMetadataVisibility
+        let fieldOrder: [MetadataField]
+        let disableShopHighlighting: Bool
+        let showInstrumentIcons: Bool
+        let visibleInstruments: Set<Instrument>
+        let instrument: Instrument?
+        let sortMode: SongSortMode
+        let invalidScoreLeeway: Double?
+        let overThresholdCharts: Set<Instrument>
+        let highContrast: Bool
+        let allowsPanel: Bool
+        let foldBand: HingeBand?
+        let contentSizeCategory: UIContentSizeCategory
+    }
+    var lastRowRenderSignature: RowRenderSignature?
 
     // MARK: Views
 
@@ -167,6 +195,13 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
     var tasks: [Task<Void, Never>] = []
     var searchTask: Task<Void, Never>?
     var lastTaskKey: [Int] = []
+    var lastCatalogRevision = 0
+    var quietCatalogTask: Task<Void, Never>?
+    var renderedVisibleInputs: SongsVisibleInputs?
+    var renderedRowContext: RowContext?
+    var deferredPublicationRevision: Int?
+    var deferredPublicationTask: Task<Void, Never>?
+    var pendingRecomputeWhileDeferred = false
     let artworkPrefetchOwner = UUID()
     var artworkLookaheadIndex = SongsArtworkLookaheadIndex(entries: [])
     var artworkLookaheadHandles: [Int: ArtworkPrefetchHandle] = [:]
@@ -198,6 +233,8 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
         if let defaultsObserver { NotificationCenter.default.removeObserver(defaultsObserver) }
         if let presetObserver { NotificationCenter.default.removeObserver(presetObserver) }
         artworkPolicyObservers.forEach(NotificationCenter.default.removeObserver)
+        quietCatalogTask?.cancel()
+        deferredPublicationTask?.cancel()
     }
 
     // MARK: Lifecycle
@@ -238,6 +275,13 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
             proxy.frame = CGRect(x: 0, y: 0, width: 44, height: 44)
             view.addSubview(proxy)
         }
+        #if DEBUG
+        debugPublicationMarker.frame = CGRect(x: 0, y: 0, width: 1, height: 1)
+        debugPublicationMarker.isAccessibilityElement = true
+        debugPublicationMarker.accessibilityIdentifier = "fst.songs.debug.publication"
+        view.addSubview(debugPublicationMarker)
+        updateDebugPublicationMarker()
+        #endif
         view.addSubview(indexView)
         pageTopScrollEdge = UKScrollEdge(scrollView: collectionView)
         indexView.onSelect = { [weak self] id in self?.jumpToSection(id: AnyHashable(id)) }
@@ -255,8 +299,10 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
         super.viewWillAppear(animated)
         isVisible = true
         observeVisibleList()
-        publicationMayHaveChanged()
-        UKRefreshCommands.shared.register(self) { [weak self] in await self?.reloadCatalogue() }
+        _ = publicationMayHaveChanged()
+        UKRefreshCommands.shared.register(self) { [weak self] in
+            await self?.reloadCatalogue(userInitiated: true)
+        }
         quickLinks?.didAppear()
         artworkPolicyMayHaveChanged()
         restartTasks()
@@ -276,6 +322,7 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
         quickLinks?.willDisappear()
         cancelSongArtworkPrefetches()
         cancelTasks()
+        cancelDeferredPublication()
     }
 
     override func viewDidLayoutSubviews() {
@@ -355,7 +402,7 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
         let refresh = UIRefreshControl()
         refresh.addAction(UIAction { [weak self, weak refresh] _ in
             Task { @MainActor in
-                await self?.reloadCatalogue()
+                await self?.reloadCatalogue(userInitiated: true)
                 refresh?.endRefreshing()
             }
         }, for: .valueChanged)
@@ -388,12 +435,27 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
             }
             self.observedSongSettingsResetRevision = resetRevision
             let key = [self.session.publicationRevision, self.session.selectionRevision]
-            if key != self.lastTaskKey {
-                self.cancelSongArtworkPrefetches()
-                self.lastTaskKey = key
-                self.restartTasks()
+            let initialTaskKey = self.lastTaskKey.count != 2
+            let publicationChanged = self.lastTaskKey.first != key[0]
+                || self.session.publicationRevision != self.shownRevision
+            let selectionChanged = self.lastTaskKey.count == 2
+                && self.lastTaskKey[1] != key[1]
+            if publicationChanged {
+                _ = self.publicationMayHaveChanged()
+            } else {
+                self.catalogRevisionMayHaveChanged()
             }
-            self.publicationMayHaveChanged()
+            if key != self.lastTaskKey {
+                self.lastTaskKey = key
+                let shopIsOutdated = !self.settings.hideShop
+                    && self.session.currentShop?.observedPublicationId
+                        != self.session.publicationId
+                if initialTaskKey || selectionChanged
+                    || shopIsOutdated {
+                    self.cancelSongArtworkPrefetches()
+                    self.restartTasks()
+                }
+            }
         }
         observations.observe { [weak self] in
             self?.artworkPolicyMayHaveChanged()
@@ -483,7 +545,6 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
         let playerScoreFilter: Data
         let instrument: Instrument?
         let search: String
-        let revision: Int
     }
 
     var reloadKey: ReloadKey {
@@ -491,13 +552,13 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
             sortMode: settings.sortMode, sortAscending: settings.sortAscending, generalFilter: settings.generalFilterData,
             legacyShopFilter: [settings.legacyFilterInShop, settings.legacyFilterLeavingTomorrow],
             playerScoreFilter: settings.playerScoreFilterData, instrument: instrument, search: settledSearch,
-            revision: shownRevision
         )
     }
 
     private func revealList() {
         sectionBarNeedsUpdate()
         chromeGate.revealIfReady(presented.allowsBottomFilterRow)
+        captureRenderedVisibleInputs()
         updateHeaderSubtitle()
     }
 
@@ -506,6 +567,15 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
     func cancelTasks() {
         tasks.forEach { $0.cancel() }
         tasks = []
+        quietCatalogTask?.cancel()
+        quietCatalogTask = nil
+    }
+
+    func cancelDeferredPublication() {
+        deferredPublicationTask?.cancel()
+        deferredPublicationTask = nil
+        deferredPublicationRevision = nil
+        pendingRecomputeWhileDeferred = false
     }
 
     /// Restarts the catalogue, Shop and selected-profile reads the SwiftUI page keys on
@@ -528,6 +598,7 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
         if !settings.hideShop {
             tasks.append(Task { @MainActor [weak self] in await self?.reloadShop() })
         }
+        catalogRevisionMayHaveChanged()
         tasks.append(Task { @MainActor [weak self] in
             guard let self else { return }
             let session = self.session
@@ -548,10 +619,95 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
 
     /// A new publication refreshes the list in place: it fades out, the spinner holds while the
     /// new catalogue is read and the rebuilt list fades in (issue #304).
-    private func publicationMayHaveChanged() {
+    enum PublicationDecision: Equatable {
+        case none
+        case silent
+        case deferred
+        case refreshing
+    }
+
+    @discardableResult
+    func publicationMayHaveChanged() -> PublicationDecision {
         let revision = session.publicationRevision
-        guard isVisible, revision != shownRevision, !refreshing else { return }
+        guard isVisible, revision != shownRevision, !refreshing else { return .none }
+        if case .loaded = state,
+           let committed = session.committedCatalogPayload,
+           !committed.isStale,
+           committed.observedPublicationId == session.publicationId,
+           let renderedVisibleInputs {
+            let nextPipeline = SongsPipeline(
+                session: session, payload: committed, settings: settings,
+                instrument: instrument, visibleInstruments: visibleInstruments
+            )
+            let nextInputs = SongsVisibleInputs.make(
+                pipeline: nextPipeline, payload: committed
+            )
+            guard renderedVisibleInputs == nextInputs else {
+                return deferOrRefreshPublication(revision)
+            }
+            state = .loaded(committed)
+            shownRevision = revision
+            lastCatalogRevision = session.catalogRevision
+            songsById = Dictionary(
+                committed.catalog.songs.map { ($0.songId, $0) },
+                uniquingKeysWith: { first, _ in first }
+            )
+            songsByIdPayload = committed.observedPublicationId
+            songsByIdCatalogRevision = session.catalogRevision
+            self.renderedVisibleInputs = nextInputs
+            renderedRowContext = makeRowContext(
+                pipeline: nextPipeline, payload: committed
+            )
+            session.consumeAtomicSongsRolloverIfMatching(
+                publicationId: committed.observedPublicationId
+            )
+            #if DEBUG
+            updateDebugPublicationMarker()
+            #endif
+            deferredPublicationTask?.cancel()
+            deferredPublicationTask = nil
+            deferredPublicationRevision = nil
+            let needsRecompute = pendingRecomputeWhileDeferred
+            pendingRecomputeWhileDeferred = false
+            if headerTransitionPending {
+                headerSubtitleController.cancel(headerSubtitle)
+                headerTransitionPending = false
+                headerTransitionRevision = nil
+            }
+            if needsRecompute {
+                recompute()
+            }
+            return .silent
+        }
+        return deferOrRefreshPublication(revision)
+    }
+
+    private var isUserInteractingWithList: Bool {
+        collectionView.isTracking
+            || collectionView.isDragging
+            || collectionView.isDecelerating
+            || collectionView.refreshControl?.isRefreshing == true
+            || presentedViewController != nil
+    }
+
+    private func deferOrRefreshPublication(_ revision: Int) -> PublicationDecision {
+        if isUserInteractingWithList {
+            let isNewDeferral = deferredPublicationRevision != revision
+            deferredPublicationRevision = revision
+            if isNewDeferral || headerTransitionRevision == nil {
+                headerTransitionRevision = headerSubtitleController.begin(.updating)
+                headerTransitionPending = true
+            }
+            beginDeferredPublicationWait()
+            return .deferred
+        }
+        deferredPublicationTask?.cancel()
+        deferredPublicationTask = nil
+        deferredPublicationRevision = nil
+        pendingRecomputeWhileDeferred = false
         refreshing = true
+        cancelSongArtworkPrefetches()
+        restartTasks()
         headerTransitionRevision = headerSubtitleController.begin(.updating, publication: true)
         headerTransitionPending = true
         hasRefreshed = true
@@ -567,6 +723,40 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
             self.refreshing = false
             self.recompute()
         }
+        return .refreshing
+    }
+
+    private func beginDeferredPublicationWait() {
+        deferredPublicationTask?.cancel()
+        deferredPublicationTask = Task { @MainActor [weak self] in
+            var settledPolls = 0
+            while !Task.isCancelled, let self {
+                try? await Task.sleep(for: .milliseconds(50))
+                guard !Task.isCancelled else { return }
+                if self.isUserInteractingWithList {
+                    settledPolls = 0
+                } else {
+                    settledPolls += 1
+                }
+                if settledPolls >= 2 { break }
+            }
+            guard !Task.isCancelled, let self, self.isVisible,
+                  !self.refreshing else { return }
+            self.deferredPublicationTask = nil
+            self.deferredPublicationRevision = nil
+            let needsRecompute = self.pendingRecomputeWhileDeferred
+            self.pendingRecomputeWhileDeferred = false
+            let decision = self.publicationMayHaveChanged()
+            if needsRecompute, decision != .refreshing, decision != .deferred {
+                self.recompute()
+            }
+        }
+    }
+
+    /// Wake the 50 ms deferral poll immediately after a scroll gesture ends.
+    func publicationScrollInteractionEnded() {
+        guard deferredPublicationRevision != nil else { return }
+        beginDeferredPublicationWait()
     }
 
     /// The invisible heading VoiceOver focus rests on during and after a refresh
@@ -584,10 +774,25 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
         refreshMarker.isHidden = !refreshing
         refreshMarker.accessibilityIdentifier = refreshing ? "fst.publication.refreshing" : nil
         refreshMarker.accessibilityLabel = "Loading new scores"
+        #if DEBUG
+        updateDebugPublicationMarker()
+        #endif
     }
 
+    #if DEBUG
+    func updateDebugPublicationMarker() {
+        if let publicationId = session.publicationId {
+            debugPublicationMarker.accessibilityLabel = "Publication \(publicationId)"
+        } else {
+            debugPublicationMarker.accessibilityLabel = "Publication unknown"
+        }
+    }
+    #endif
+
     /// Refreshes the public catalogue, preserving the last-viewed process cache.
-    func reloadCatalogue(publicationRefresh: Bool = false) async {
+    func reloadCatalogue(
+        publicationRefresh: Bool = false, userInitiated: Bool = false
+    ) async {
         if !publicationRefresh, !state.isLoading {
             headerTransitionRevision = headerSubtitleController.begin(.refreshing)
             headerTransitionPending = true
@@ -600,10 +805,26 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
             state = .loading
             recompute()
         }
+
         do {
-            let updated = try await session.catalog()
+            let updated: CatalogPayload
+            if prior == nil, !publicationRefresh, !userInitiated {
+                updated = try await session.currentCatalog()
+            } else {
+                if userInitiated,
+                   ProcessInfo.processInfo.environment["FST_FIXTURE_SCENARIO"] == nil {
+                    session.songsSyncEngine.sync(.pull)
+                }
+                updated = try await session.catalog(
+                    preferCommitted: false, forceLive: userInitiated
+                )
+            }
             try Task.checkCancellation()
             if prior == nil || publicationRefresh {
+                let raws = SongsPipeline.firstArtworkRaws(
+                    for: updated, instrument: instrument, settings: settings
+                )
+                SongsPipeline.warmFirstArtwork(raws: raws, session: session)
                 await SongsPipeline.primeFirstArtwork(for: updated, session: session, instrument: instrument, settings: settings)
                 try Task.checkCancellation()
             }
@@ -623,6 +844,45 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
             }
         }
         recompute()
+    }
+
+    /// Apply same-publication deltas in place, waiting for active user input to stop.
+    private func catalogRevisionMayHaveChanged() {
+        let revision = session.catalogRevision
+        guard isVisible, revision != lastCatalogRevision else { return }
+        if deferredPublicationRevision != nil {
+            quietCatalogTask?.cancel()
+            quietCatalogTask = nil
+            pendingRecomputeWhileDeferred = true
+            return
+        }
+        quietCatalogTask?.cancel()
+        quietCatalogTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            while !Task.isCancelled {
+                let busy = self.refreshing || self.searchText != self.settledSearch
+                    || self.isUserInteractingWithList
+                if !busy { break }
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            guard !Task.isCancelled,
+                  self.state.isLoading || self.state.isLoaded,
+                  let payload = self.session.committedCatalogPayload,
+                  !payload.isStale,
+                  payload.observedPublicationId == self.session.publicationId else {
+                return
+            }
+            if case let .loaded(displayed) = self.state,
+               displayed.catalog == payload.catalog,
+               displayed.isStale == payload.isStale,
+               displayed.observedPublicationId == payload.observedPublicationId {
+                self.lastCatalogRevision = revision
+                return
+            }
+            self.lastCatalogRevision = revision
+            self.state = .loaded(payload)
+            self.recompute()
+        }
     }
 
     private func reloadShop() async {

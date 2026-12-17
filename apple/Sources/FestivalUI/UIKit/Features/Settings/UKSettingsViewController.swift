@@ -22,6 +22,7 @@ final class UKSettingsViewController: UKSettingsScrollPage {
     private var pageTopScrollEdge: UKScrollEdge?
     private var toggles: [() -> Void] = []
     private var refreshers: [() -> Void] = []
+    private var artworkCacheSettings: [UKArtworkCacheSettingsRows] = []
     private var serviceInfo: UKSettingsServiceInfoSection?
     private var serviceVersion: String?
     private var serviceVersionFailed = false
@@ -127,9 +128,12 @@ final class UKSettingsViewController: UKSettingsScrollPage {
             cards.append(view)
         }
         if let topic {
-            add(topic.rawValue, topicContent(topic))
+            for card in topicCards(topic) {
+                add(card.id, card.view)
+            }
         } else {
             add("app-settings", topicRow(.appSettings))
+            add("sync-settings", topicRow(.syncSettings))
             add("score-and-path", topicRow(.scoreAndPath))
             add("leaderboard", topicRow(.leaderboard))
             add("accessibility", topicRow(.accessibility))
@@ -194,6 +198,7 @@ final class UKSettingsViewController: UKSettingsScrollPage {
 
     private func syncAll() {
         toggles.forEach { $0() }
+        artworkCacheSettings.forEach { $0.sync() }
         refreshers.forEach { $0() }
     }
 
@@ -258,6 +263,55 @@ final class UKSettingsViewController: UKSettingsScrollPage {
         if feedbackEnabled { rows.append(contentsOf: appSettingsFeedbackRows()) }
         section.setRows(rows)
         return section
+    }
+
+    private func syncSettingsCards() -> [(id: String, view: UIView)] {
+        let syncSection = UKSettingsSection(
+            "Sync", headerIdentifier: "fst.settings.sync.section.sync"
+        )
+        let networkSection = UKSettingsSection(
+            "Network Settings", headerIdentifier: "fst.settings.sync.section.network"
+        )
+        let storageSection = UKSettingsSection(
+            "Manage Storage", headerIdentifier: "fst.settings.sync.section.storage"
+        )
+        let artworkCache = UKArtworkCacheSettingsRows(session: context.session, presenter: self)
+        artworkCacheSettings.append(artworkCache)
+        syncSection.setRows([
+            artworkCache.toggle,
+            artworkCache.accordion,
+        ])
+        networkSection.setRows([
+            artworkCache.cellularToggle,
+            artworkCache.imageArtCellularToggle,
+        ])
+        storageSection.setRows([artworkCache.storageRow])
+        let clearBlock = UKSettingsButtons.destructiveBlock(
+            title: "Clear Synced Data",
+            subtitle: "Remove everything Festival Score Tracker has synced to this device.",
+            buttonTitle: "Clear All Synced Data",
+            identifier: "fst.settings.sync.clear-all",
+            enabled: !context.session.isClearingSyncedArtwork
+        ) { [weak artworkCache] source in
+            artworkCache?.confirmClear(
+                from: source, confirmFocus: source, clearsAll: true
+            )
+        }
+        let refreshClear = { [weak clearButton = clearBlock.button, weak session = context.session] in
+            let enabled = !(session?.isClearingSyncedArtwork ?? false)
+            if let clearButton {
+                clearButton.isEnabled = enabled
+            }
+        }
+        artworkCache.onStorageStateChanged = refreshClear
+        refreshers.append(refreshClear)
+        refreshClear()
+        return [
+            ("sync-section", syncSection),
+            ("network-section", networkSection),
+            ("storage-section", storageSection),
+            ("clear-synced-data", clearBlock.view),
+        ]
     }
 
     private func leaderboardSettings() -> UIView {
@@ -624,10 +678,21 @@ final class UKSettingsViewController: UKSettingsScrollPage {
 
     // MARK: Topics
 
+    private func topicCards(
+        _ topic: SettingsTopic
+    ) -> [(id: String, view: UIView)] {
+        if topic == .syncSettings {
+            return syncSettingsCards()
+        }
+        return [(topic.rawValue, topicContent(topic))]
+    }
+
     private func topicContent(_ topic: SettingsTopic) -> UIView {
         switch topic {
         case .appSettings:
             return appSettings()
+        case .syncSettings:
+            return syncSettingsCards()[0].view
         case .scoreAndPath:
             let section = UKSettingsSection(topic.rowTitle, titled: false)
             section.setRows(pathRows() + invalidScoreRows())
@@ -687,27 +752,14 @@ final class UKSettingsViewController: UKSettingsScrollPage {
     // MARK: Reset
 
     private func resetBlock() -> UIView {
-        let header = UKSectionHeaderView("Reset Settings", subtitle: "Restore all settings to their default values.")
-        let holder = UIView()
-        header.translatesAutoresizingMaskIntoConstraints = false
-        holder.addSubview(header)
-        var button: UIButton!
-        button = UKSettingsButtons.prominent(
-            "Reset App Settings", font: UKFont.font(.headline), fill: BrandUIColors.statusRed,
-            identifier: "fst.settings.reset", verticalPadding: 13
-        ) { [weak self] in self?.confirmReset(from: button) }
-        button.accessibilityLabel = "Reset App Settings"
-        NSLayoutConstraint.activate([
-            header.leadingAnchor.constraint(equalTo: holder.leadingAnchor, constant: 4),
-            header.trailingAnchor.constraint(equalTo: holder.trailingAnchor, constant: -4),
-            header.topAnchor.constraint(equalTo: holder.topAnchor),
-        ])
-        let stack = UIStackView(arrangedSubviews: [holder, button])
-        stack.axis = .vertical
-        stack.spacing = 12
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        header.bottomAnchor.constraint(equalTo: holder.bottomAnchor).isActive = true
-        return stack
+        UKSettingsButtons.destructiveBlock(
+            title: "Reset Settings",
+            subtitle: "Restore all settings to their default values.",
+            buttonTitle: "Reset App Settings",
+            identifier: "fst.settings.reset"
+        ) { [weak self] button in
+            self?.confirmReset(from: button)
+        }.view
     }
 
     private func confirmReset(from source: UIView) {

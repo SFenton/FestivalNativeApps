@@ -36,6 +36,26 @@ struct UKBackgroundOwnerTests {
         #expect(session.backgroundCoordinator.resolvedMode == .song("fixture/cover.png"))
         registration.viewDidDisappear()
     }
+
+    @Test("Unchanged artwork does not replay the carousel on a publication bump")
+    func publicationDoesNotReplayCarousel() async {
+        let session = FestivalSession(factory: {
+            throw FestivalAPIError.invalidResource
+        })
+        session.artworkPaths = ["/__fixture__/art/pulse.png"]
+        session.backgroundCoordinator.appear(
+            UUID(), mode: .carousel, visible: true
+        )
+        let host = UKBackgroundHost(session: session)
+        host.resize(CGSize(width: 390, height: 844), scale: 2)
+        host.evaluate()
+        let plays = host.carouselPlays
+        #expect(plays == 1)
+
+        session.publicationRevision += 1
+        host.evaluate()
+        #expect(host.carouselPlays == plays)
+    }
 }
 
 @MainActor

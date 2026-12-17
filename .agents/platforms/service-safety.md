@@ -16,6 +16,27 @@
 - Never open a real Shop purchase link in automation; validate the official host instead. Never bundle third-party album art.
 - Never copy production payloads, titles or account IDs into fixtures or committed docs.
 
+## Artwork sync and network policy
+
+- Apple first resolves artwork through the keyless `/api/sync` mirror, falling back to the canonical `albumArt` URL only in explicit `legacyDirect` mode. Both paths use no selected-profile headers and never carry `X-API-Key`.
+- Every artwork, manifest and object request enforces `ArtworkNetworkGate`: **Album Art on Cellular** (ON) independently gates visible on-demand/backdrop art, while **Sync on Cellular** (OFF) gates the bulk mirror. Low Data blocks backdrop/bulk traffic but permits visible on-demand Wi-Fi song/row art. Bulk requires a foreground-active scene, known unconstrained path, Low Power off, Sync ON and at most four workers. OS request flags match the scope.
+- Manifest/object object URLs are client-built from a validated 64-lowercase-hex SHA-256, never copied from server `url`. Immutable object responses are SHA-verified before disk commit. A 404 drops the mapping, requests a re-sync and self-heals once through the direct legacy URL.
+- Honour 429/503 `Retry-After` (delta-seconds or HTTP-date, capped at five minutes). Captive HTML, unreachable transport, timeout, service-busy and terminal corrupt-item failures remain distinct. Corrupt SHAs quarantine after bounded retries; healthy objects continue; a completed pass pauses as incomplete instead of sticking in `.syncing`. Never decode or insert bulk-only bytes into the memory LRU.
+- The user-controlled store is uncapped under `Caches/<bundleId>/Sync/Artwork/v2` and excludes backup. Turning Sync OFF only blocks future writes and bulk work; it keeps readable disk/state and purges nothing. The next foreground Sync-ON pass may promote resident verified raw bytes before fetching the mirror. Clear Album Art alone atomically renames `Sync/Artwork`. `legacyDirect` alone retains 14-day orphan grace. Artwork remains decorative; never retain or project third-party art into distributed app assets.
+- Production requires the Cloudflare Cache Rule: `/api/sync/artwork/` → **Eligible for cache**, respecting origin immutable cache headers. Verify an origin deployment with `curl -I` and `cf-cache-status: HIT`.
+
+## Songs sync and operational hints
+
+- Songs use only the keyless operational `GET /api/sync?appVersion=&domains=songs[&cursor=]` read and may use expensive/constrained networks regardless of Album Art Sync, Low Data or Low Power. The 16 MiB response cap and 20/60 s request/resource bounds are client-side; never attach publication, player, band or privileged headers.
+- `wss://…/api/sync/ws?v=1` (`ws://` only on loopback) is anonymous and receive-only with a 64 KiB frame cap. Apple sends no frames, cookies, credentials or profile data. A hello still re-reads `/api/publication`; a changed hint only refreshes publication when its ID advances.
+- A 404/400/426 upgrades to the six-hour `/api/ws` fallback; 429/503 uses poll mode with retry delay. The app never opens the Songs sync socket and `/api/ws` at the same time.
+- Explicit `songs` items are validated as `/api/songs` records. Client bytes remain server-projected lossless JSON; the digest uses the server's `(songId, sha256)` pairs and is never recomputed from re-serialized Song values.
+
+## Client version parameter and action errors
+
+- Every callable HTTP `/api/*` endpoint (excluding immutable `/api/sync/artwork/{sha256}` blobs) accepts an optional dotted numeric `appVersion` query parameter (`FestivalAPI.appVersion`, defaulting to the validated `CFBundleShortVersionString` in app builds). Existing callers omitting `appVersion` stay unaffected, and the service strips `appVersion` from response-cache keys and `OnlyQueryKeys`.
+- Actionable API error responses carry numeric `errorCode`, snake_case `errorKey`, and machine-readable `action` (`show_unexpected_error`, `update_app`, with optional `minAppVersion`) — never server-authored display copy. `FestivalAPI` decodes them into `FestivalAPIError.actionRequired` → `ServiceIssue.appUpdateRequired` / `ServiceIssue.unexpected` (and `FeedbackError.actionRequired`), so every screen renders native copy and recovery UI.
+
 ## Endpoint allowlist
 
 | Endpoint (keyless GET) | Status | Notes |
@@ -25,6 +46,9 @@
 | `/api/leaderboard/{song}/all?top=10` | allowed | Re-probed 2026-09-27: 200 keyless |
 | `/api/paths/{song}/{instrument}/{difficulty}` and `/data` | allowed (200) | PNG and schema-2 JSON |
 | `/api/shop` | allowed (200) | Validate outbound URLs are `https://www.fortnite.com/item-shop/jam-tracks/…` |
+| `/api/sync?appVersion=[&cursor=][&domains=]` | allowed (keyless operational read) | Artwork keeps the existing wrapper; Songs opts into `domains=songs`. `304`, partial/unavailable and 404 fallback are explicit. Never send selected-profile headers |
+| `wss://…/api/sync/ws?v=1` | allowed (receive-only, opt-in on loopback) | Operational domain positions and publication hints; 64 KiB maximum; no selected-profile, key, cookie or outbound frame |
+| `/api/sync/artwork/{sha256}` | allowed (validated 64-hex only) | Immutable SHA-addressed image; verify body digest before commit. Extensionless production paths require the Cloudflare cache rule above |
 | `/api/rankings/*` | allowed (200, re-probed 2026-09-27) | Earlier Cloudflare 1010 denial no longer applies |
 | `/api/rankings/{instrument}/{accountId}/history?days=` | allowed (pure read; probed live 2026-09-28: 200) | `FSTService/Api/RankingsEndpoints.cs:392-413` → `InstrumentDatabase.GetRankHistory` (`FSTService/Persistence/InstrumentDatabase.cs:3143-3224`): one `SELECT` over `rank_history` ⋈ snapshot stats. `GetOrCreateInstrumentDb` only memoizes an in-process handle. No 404 for an unranked account (empty `history`). Player-profile rank-history chart |
 | `/api/account/search?q=&limit=10` | allowed | Re-probed 2026-09-27: 200 keyless. Publication-bound (`FSTService/Api/ApiPublicationClassification.cs:78-84`). An empty envelope is also returned after a logged DB timeout (`FSTService/Persistence/MetaDatabase.cs:3495-3517,3523-3537`) — never proof of no match |

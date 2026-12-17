@@ -96,7 +96,8 @@ struct SettingsVisualOrderAccessibilityTests {
     /// - Returns: The hosted page.
     static func host(
         enabled: Bool = false, reduceMotion: Bool = true, listDetail: Bool = false,
-        topic: SettingsTopic? = nil, seed: [String: Any] = [:], until: String
+        topic: SettingsTopic? = nil, seed: [String: Any] = [:],
+        storageSnapshot: ArtworkStorageSnapshot? = nil, until: String
     ) async throws -> Hosted {
         let suiteName = "fst.tests.settings-visual-order.\(UUID().uuidString)"
         let storage = try #require(UserDefaults(suiteName: suiteName))
@@ -104,6 +105,9 @@ struct SettingsVisualOrderAccessibilityTests {
         storage.set(reduceMotion, forKey: "fst.accessibility.reduceMotion")
         for (key, value) in seed { storage.set(value, forKey: key) }
         let session = FestivalSession(factory: { throw FestivalAPIError.invalidResource })
+        if let storageSnapshot {
+            session.syncStorage.publishNow(storageSnapshot)
+        }
         let size = CGSize(width: 402, height: topic == nil ? 2600 : 900)
         let select = ListDetailSelectAction(section: .settings, page: .settings, close: {}) { _ in }
         let page = NavigationStack { SettingsScreen(session: session, topic: topic) }
@@ -178,6 +182,70 @@ struct SettingsVisualOrderAccessibilityTests {
             #expect((element.value(forKey: "isAccessibilityEnabled") as? Bool) == true, "\(id) is enabled")
         }
         #expect(macAccessibilityFindings(nodes).isEmpty, "\(macAccessibilityFindings(nodes))")
+    }
+
+    @Test func syncTopicReadsSectionsStorageAndActionsInOrder() async throws {
+        let hosted = try await Self.host(
+            topic: .syncSettings,
+            seed: ["fst.settings.syncEnabled": false],
+            until: "fst.settings.sync.clear-all"
+        )
+        defer { hosted.close() }
+        let nodes = hosted.tree("sync-topic")
+        let elements = nodes.filter(\.isElement)
+        let ids = elements.map(\.identifier)
+        let expected = [
+            "fst.settings.sync",
+            "fst.settings.sync-on-cellular",
+            "fst.settings.image-art-on-cellular",
+            "fst.settings.sync-storage",
+            "fst.settings.sync-storage.clear",
+            "fst.settings.sync.clear-all",
+        ]
+        for identifier in expected {
+            #expect(ids.contains(identifier), "\(identifier) is readable: \(ids)")
+        }
+        let indices = expected.compactMap(ids.firstIndex(of:))
+        #expect(indices == indices.sorted(), "Sync rows remain in section order")
+        let storage = try #require(
+            elements.first { $0.identifier == "fst.settings.sync-storage" }
+        )
+        let clear = try #require(
+            elements.first { $0.identifier == "fst.settings.sync-storage.clear" }
+        )
+        #expect(storage.role == "AXStaticText")
+        #expect(storage.spokenName.contains("Album Art Storage"))
+        #expect(storage.value == "0 KB")
+        #expect(clear.role == "AXButton")
+        #expect(clear.spokenName == "Clear Album Art")
+        let clearFrame = try #require(
+            nativeHostedAccessibilityFrame(
+                "fst.settings.sync-storage.clear", in: hosted.host
+            )
+        )
+        #expect(clearFrame.width >= 28 - 0.5)
+        #expect(clearFrame.height >= 28 - 0.5)
+        #expect(elements.first {
+            $0.identifier == "fst.settings.sync.clear-all"
+        }?.isEnabled == true, "Clear All remains available at 0 KB while Sync is off")
+        #expect(macAccessibilityFindings(nodes).isEmpty, "\(macAccessibilityFindings(nodes))")
+    }
+
+    @Test func syncStorageReadsCoverCountAsSupportingText() async throws {
+        let hosted = try await Self.host(
+            topic: .syncSettings,
+            storageSnapshot: .init(bytes: 48_000, count: 2, generation: 1),
+            until: "fst.settings.sync-storage"
+        )
+        defer { hosted.close() }
+        let elements = hosted.tree("sync-storage-detail").filter(\.isElement)
+        let storage = try #require(
+            elements.first { $0.identifier == "fst.settings.sync-storage" }
+        )
+        #expect(storage.role == "AXStaticText")
+        #expect(storage.spokenName == "Album Art Storage, 2 covers")
+        #expect(storage.value != "2 covers")
+        #expect(storage.value.contains("KB"))
     }
 
     /// Pressing Show Instrument Icons (AXPress) turns it off and saves it.

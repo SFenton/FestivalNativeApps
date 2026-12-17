@@ -18,6 +18,7 @@ enum UKThumbnailArtworkPolicy {
         UIScene.willDeactivateNotification,
         UIScene.didEnterBackgroundNotification,
         UIScene.willEnterForegroundNotification,
+        ArtworkNetworkGate.generationNotification,
     ]
 
     /// Combine page visibility and system resource state with ``ArtworkPlaybackPolicy``.
@@ -42,7 +43,8 @@ enum UKThumbnailArtworkPolicy {
             reduceTransparency: false,
             saveData: ArtworkNetworkStatus.shared.isConstrained,
             lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled,
-            artCount: artCount
+            artCount: artCount,
+            networkAllowed: ArtworkNetworkGate.shared.allowsBackdrop
         )
     }
 }
@@ -58,6 +60,12 @@ enum UKThumbnailArtworkPolicy {
 /// first frame, with no spinner, and otherwise loads it through
 /// `FestivalSession.preparedArtwork` (cached, bounded, never persisted).
 final class UKArtworkTileView: UIView {
+    #if DEBUG
+    static var debugBlockedPlaceholder = false
+    static let placeholderNotification = Notification.Name(
+        "UKArtworkTilePlaceholderDidChange"
+    )
+    #endif
     private let imageView = UIImageView()
     private let placeholder = UIImageView()
     private let loadingArc = UKArcView(size: .small, frameSized: true)
@@ -69,6 +77,7 @@ final class UKArtworkTileView: UIView {
     private var loadedRaw: String?
     private var task: Task<Void, Never>?
     private var taskGeneration = 0
+    nonisolated(unsafe) private var generationObserver: NSObjectProtocol?
 
     /// Creates a tile.
     ///
@@ -102,6 +111,16 @@ final class UKArtworkTileView: UIView {
         widthConstraint = widthAnchor.constraint(equalToConstant: size)
         heightConstraint = heightAnchor.constraint(equalToConstant: size)
         NSLayoutConstraint.activate([widthConstraint, heightConstraint])
+        generationObserver = NotificationCenter.default.addObserver(
+            forName: ArtworkNetworkGate.generationNotification,
+            object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, let session = self.session else { return }
+                guard self.loadedRaw == nil else { return }
+                self.configure(raw: self.raw, session: session)
+            }
+        }
     }
 
     @available(*, unavailable)
@@ -109,7 +128,12 @@ final class UKArtworkTileView: UIView {
 
     override var intrinsicContentSize: CGSize { CGSize(width: size, height: size) }
 
-    deinit { task?.cancel() }
+    deinit {
+        task?.cancel()
+        if let generationObserver {
+            NotificationCenter.default.removeObserver(generationObserver)
+        }
+    }
 
     // MARK: Configuration
 
@@ -191,12 +215,24 @@ final class UKArtworkTileView: UIView {
                 guard let self, self.taskGeneration == generation else { return }
                 self.task = nil
                 return
+            } catch FestivalAPIError.artworkNetworkBlocked {
+                guard let self, self.taskGeneration == generation else { return }
+                self.task = nil
+                #if DEBUG
+                Self.debugBlockedPlaceholder = true
+                NotificationCenter.default.post(
+                    name: Self.placeholderNotification, object: nil
+                )
+                #endif
+                if !keepPainted {
+                    self.show(placeholder: "music.note")
+                }
             } catch {
                 guard !Task.isCancelled else { return }
                 guard let self, self.taskGeneration == generation else { return }
                 self.task = nil
                 if !keepPainted {
-                    self.show(placeholder: ArtworkTile.failureSymbol)
+                    self.show(placeholder: "music.note")
                 }
             }
         }

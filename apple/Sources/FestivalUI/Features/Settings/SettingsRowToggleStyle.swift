@@ -1,4 +1,7 @@
 import SwiftUI
+#if os(macOS)
+import AppKit
+#endif
 
 // MARK: - Row toggle
 
@@ -18,6 +21,172 @@ struct SettingsRowToggleStyle: ToggleStyle {
         SettingsRowToggle(configuration: configuration)
     }
 }
+
+/// A system Toggle that keeps an enabled setting unchanged until turn-off is confirmed.
+struct ConfirmableSettingsToggle: View {
+    let title: String
+    let detail: String?
+    @Binding private var isOn: Bool
+    let confirmOff: Bool
+    let onRequestOff: () -> Void
+
+    init(
+        title: String, detail: String? = nil, isOn: Binding<Bool>,
+        confirmOff: Bool, onRequestOff: @escaping () -> Void
+    ) {
+        self.title = title
+        self.detail = detail
+        _isOn = isOn
+        self.confirmOff = confirmOff
+        self.onRequestOff = onRequestOff
+    }
+
+    var body: some View {
+        #if os(macOS)
+        HStack(spacing: 12) {
+            SettingLabel(title, detail: detail)
+                .accessibilityHidden(true)
+            Spacer(minLength: 12)
+            ConfirmableMacSwitch(
+                isOn: $isOn,
+                confirmOff: confirmOff,
+                onRequestOff: onRequestOff,
+                accessibilityLabel: detail.map { "\(title), \($0)" } ?? title
+            )
+        }
+        #else
+        ZStack(alignment: .trailing) {
+            Toggle(isOn: Self.guardedBinding(
+                isOn: $isOn, confirmOff: confirmOff,
+                onRequestOff: onRequestOff
+            )) {
+                SettingLabel(title, detail: detail)
+            }
+            .toggleStyle(.switch)
+            .allowsHitTesting(!(isOn && confirmOff))
+
+            if isOn && confirmOff {
+                Color.clear
+                    .frame(width: switchWidth, height: switchHeight)
+                    .contentShape(Rectangle())
+                    .onTapGesture(perform: onRequestOff)
+            }
+        }
+        #endif
+    }
+
+    static func guardedBinding(
+        isOn: Binding<Bool>, confirmOff: Bool,
+        onRequestOff: @escaping () -> Void
+    ) -> Binding<Bool> {
+        Binding(
+            get: { isOn.wrappedValue },
+            set: { next in
+                if next {
+                    isOn.wrappedValue = true
+                } else if confirmOff {
+                    onRequestOff()
+                } else {
+                    isOn.wrappedValue = false
+                }
+            }
+        )
+    }
+
+    private var switchWidth: CGFloat { 51 }
+    private var switchHeight: CGFloat { 31 }
+}
+
+#if os(macOS)
+@MainActor
+private struct ConfirmableMacSwitch: NSViewRepresentable {
+    @Binding var isOn: Bool
+    let confirmOff: Bool
+    let onRequestOff: () -> Void
+    let accessibilityLabel: String
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(parent: self)
+    }
+
+    func makeNSView(context: Context) -> InterceptingNSSwitch {
+        let control = InterceptingNSSwitch()
+        control.target = context.coordinator
+        control.action = #selector(Coordinator.valueChanged(_:))
+        control.translatesAutoresizingMaskIntoConstraints = false
+        control.setContentHuggingPriority(.required, for: .horizontal)
+        control.setContentCompressionResistancePriority(.required, for: .horizontal)
+        control.isOn = isOn
+        control.confirmOff = confirmOff
+        control.onRequestOff = onRequestOff
+        control.setAccessibilityLabel(accessibilityLabel)
+        control.setAccessibilityValue(isOn ? "1" : "0")
+        return control
+    }
+
+    func updateNSView(_ control: InterceptingNSSwitch, context: Context) {
+        context.coordinator.parent = self
+        control.isOn = isOn
+        control.confirmOff = confirmOff
+        control.onRequestOff = onRequestOff
+        control.setAccessibilityLabel(accessibilityLabel)
+        control.setAccessibilityValue(isOn ? "1" : "0")
+    }
+
+    @MainActor
+    final class Coordinator: NSObject {
+        var parent: ConfirmableMacSwitch
+
+        init(parent: ConfirmableMacSwitch) {
+            self.parent = parent
+        }
+
+        @objc func valueChanged(_ sender: InterceptingNSSwitch) {
+            parent.isOn = sender.isOn
+        }
+    }
+}
+
+@MainActor
+private final class InterceptingNSSwitch: NSSwitch {
+    var confirmOff = false
+    var onRequestOff: () -> Void = {}
+
+    var isOn: Bool {
+        get { state == .on }
+        set { state = newValue ? .on : .off }
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        if interceptsOff { onRequestOff() } else { super.mouseDown(with: event) }
+    }
+
+    override func keyDown(with event: NSEvent) {
+        if interceptsOff,
+           event.charactersIgnoringModifiers == " " || event.keyCode == 49 {
+            onRequestOff()
+            return
+        }
+        super.keyDown(with: event)
+    }
+
+    override func performClick(_ sender: Any?) {
+        if interceptsOff { onRequestOff() } else { super.performClick(sender) }
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        if interceptsOff {
+            onRequestOff()
+            return true
+        }
+        return super.accessibilityPerformPress()
+    }
+
+    private var interceptsOff: Bool {
+        isOn && confirmOff
+    }
+}
+#endif
 
 /// The body of ``SettingsRowToggleStyle``: the system switch with a tappable label.
 private struct SettingsRowToggle: View {

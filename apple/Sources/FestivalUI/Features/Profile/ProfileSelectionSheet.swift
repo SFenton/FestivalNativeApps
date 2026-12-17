@@ -81,6 +81,9 @@ struct ProfileSelectionSheet: View {
             #endif
         }
         .task(id: model.runKey) { await model.search(session: session) }
+        .task(id: session.catalogRevision) {
+            await model.refreshSongsAfterCatalogueRevision(session: session)
+        }
     }
 
     /// Dismiss this sheet, then push the result's route on the presenting tab, so a

@@ -128,7 +128,7 @@ final class UKRootViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         overrideUserInterfaceStyle = .dark
-        view.backgroundColor = BrandUIColors.appBackground
+        view.backgroundColor = BackdropPresentation.baseUIColor
         scrollReflow.installDebugTrace(in: view)
         addChild(tabs)
         tabs.view.frame = view.bounds
@@ -177,8 +177,8 @@ final class UKRootViewController: UIViewController {
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        backgroundRegistration.viewWillAppear()
         refreshBackground()
+        backgroundRegistration.viewWillAppear()
     }
 
     override func viewDidDisappear(_ animated: Bool) {

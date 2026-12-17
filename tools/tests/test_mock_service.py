@@ -1,5 +1,6 @@
 """Exercise fixture pinning and prevent accidental live-style mutation."""
 
+import base64
 import hashlib
 import json
 import socket
@@ -8,7 +9,7 @@ import time
 import unittest
 import zlib
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
-from http.client import IncompleteRead
+from http.client import IncompleteRead, RemoteDisconnected
 from unittest.mock import patch
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
@@ -63,6 +64,9 @@ class MockServiceTests(unittest.TestCase):
             "songLeaderboardPaging": False,
             "songLeaderboardJump": False,
             "denseSongDetail": False,
+            "sync": "enabled",
+            "songsSync": False,
+            "syncFault": "none",
             "scenario": None,
         })
         self.assertEqual(set(identity["sourceHashes"]), {
@@ -98,6 +102,305 @@ class MockServiceTests(unittest.TestCase):
         self.assertEqual(error.exception.headers["X-FST-Publication-Id"], "7")
         with urlopen(self.base + "/api/songs?scenario=empty") as response:
             self.assertEqual(json.load(response)["count"], 0)
+
+    def test_sync_manifest_objects_mutation_and_request_evidence(self):
+        """The sync fixture is versioned, immutable, resettable and keyless."""
+        with urlopen(self.base + "/api/sync?appVersion=2612.13.01") as response:
+            manifest = json.load(response)
+            etag = response.headers["ETag"]
+        self.assertEqual(manifest["syncVersion"], 1)
+        self.assertEqual(manifest["domains"]["artwork"]["status"], "ready")
+        self.assertTrue(manifest["domains"]["artwork"]["reset"])
+        first = manifest["domains"]["artwork"]["items"][0]
+        with urlopen(self.base + first["url"]) as response:
+            data = response.read()
+            self.assertIn("immutable", response.headers["Cache-Control"])
+            self.assertEqual(hashlib.sha256(data).hexdigest(), first["sha256"])
+        request = Request(
+            self.base + "/api/sync?appVersion=2612.13.01",
+            headers={"If-None-Match": etag},
+        )
+        with self.assertRaises(HTTPError) as error:
+            urlopen(request)
+        self.assertEqual(error.exception.code, 304)
+        with urlopen(self.base + "/__fixture__/requests?prefix=/api/sync") as response:
+            self.assertEqual(json.load(response)["count"], 3)
+        with urlopen(Request(
+            self.base + "/__fixture__/requests/reset", method="POST"
+        )) as response:
+            self.assertTrue(json.load(response)["reset"])
+        with urlopen(self.base + "/__fixture__/requests?prefix=/api/sync") as response:
+            self.assertEqual(json.load(response)["count"], 0)
+        mutation = Request(self.base + "/__fixture__/sync-mutate", method="POST")
+        with urlopen(mutation) as response:
+            changed = json.load(response)["item"]
+        self.assertEqual(changed["raw"], first["raw"])
+        self.assertNotEqual(changed["sha256"], first["sha256"])
+
+    def test_opt_in_songs_domain_digests_and_delta_mutation(self):
+        """Songs remain opt-in, use service item SHAs and advance independently."""
+        with FixtureServer(
+            ("127.0.0.1", 0), FixtureHandler, songs_sync=True
+        ) as server:
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            base = f"http://127.0.0.1:{server.server_port}"
+            try:
+                with urlopen(base + "/api/sync?appVersion=1.0") as response:
+                    self.assertNotIn("songs", json.load(response)["domains"])
+                with urlopen(
+                    base + "/api/sync?appVersion=1.0&domains=songs"
+                ) as response:
+                    first = json.load(response)
+                domain = first["domains"]["songs"]
+                self.assertTrue(domain["reset"])
+                self.assertEqual(domain["totalCount"], 2)
+                items = {
+                    item["songId"]: item["sha256"] for item in domain["items"]
+                }
+                lines = "".join(
+                    f"{song_id}\t{items[song_id]}\n"
+                    for song_id in sorted(items, key=lambda value: value.encode())
+                )
+                self.assertEqual(
+                    domain["manifestDigest"],
+                    hashlib.sha256(lines.encode()).hexdigest(),
+                )
+                with urlopen(Request(
+                    base + "/__fixture__/songs-sync-mutate",
+                    method="POST",
+                )) as response:
+                    changed = json.load(response)["item"]
+                path = (
+                    base + "/api/sync?appVersion=1.0&domains=songs&cursor="
+                    + first["cursor"]
+                )
+                with urlopen(path) as response:
+                    delta = json.load(response)["domains"]["songs"]
+                self.assertFalse(delta["reset"])
+                self.assertEqual(len(delta["items"]), 1)
+                self.assertEqual(
+                    delta["items"][0]["songId"], changed["songId"]
+                )
+            finally:
+                server.shutdown()
+                thread.join(timeout=2)
+
+    def test_sync_websocket_handshake_hello_and_receive_only_policy(self):
+        """The stdlib mock performs RFC 6455 upgrade and emits one bounded hint."""
+        with FixtureServer(
+            ("127.0.0.1", 0), FixtureHandler, songs_sync=True
+        ) as server:
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                with socket.create_connection(
+                    ("127.0.0.1", server.server_port), timeout=5
+                ) as client:
+                    key = base64.b64encode(b"fixture-websocket").decode()
+                    client.sendall((
+                        "GET /api/sync/ws?v=1 HTTP/1.1\r\n"
+                        "Host: fixture\r\n"
+                        "Upgrade: websocket\r\n"
+                        "Connection: Upgrade\r\n"
+                        f"Sec-WebSocket-Key: {key}\r\n"
+                        "Sec-WebSocket-Version: 13\r\n\r\n"
+                    ).encode())
+                    received = b""
+                    while b"\r\n\r\n" not in received:
+                        received += client.recv(4_096)
+                    headers, frame = received.split(b"\r\n\r\n", 1)
+                    self.assertIn(b"101 Switching Protocols", headers)
+                    while len(frame) < 2:
+                        frame += client.recv(4_096)
+                    length = frame[1] & 0x7f
+                    offset = 2
+                    if length == 126:
+                        while len(frame) < 4:
+                            frame += client.recv(4_096)
+                        length = int.from_bytes(frame[2:4], "big")
+                        offset = 4
+                    while len(frame) < offset + length:
+                        frame += client.recv(4_096)
+                    hello = json.loads(frame[offset:offset + length])
+                    self.assertEqual(hello["type"], "sync_hello")
+                    self.assertIn("songs", hello["domains"])
+                    self.assertLessEqual(len(frame[offset:offset + length]), 1_024)
+            finally:
+                server.shutdown()
+                thread.join(timeout=2)
+
+    def test_sync_domain_query_rejects_empty_and_oversized_tokens(self):
+        """Multi-domain selection is strict and opt-in."""
+        for query in ("domains=", "domains=a,,b", "domains=A", "domains=" + "a" * 33):
+            with self.subTest(query=query), self.assertRaises(HTTPError) as error:
+                urlopen(self.base + "/api/sync?appVersion=1.0&" + query)
+            self.assertEqual(error.exception.code, 400)
+
+    def test_sync_rejects_invalid_version_and_sha(self):
+        """Malformed client-built segments fail before any object access."""
+        for path in (
+            "/api/sync",
+            "/api/sync?appVersion=nope",
+            "/api/sync/artwork/not-a-sha",
+        ):
+            with self.subTest(path=path), self.assertRaises(HTTPError) as error:
+                urlopen(self.base + path)
+            self.assertEqual(error.exception.code, 400)
+
+    def test_sync_fault_controller_covers_every_runtime_mode(self):
+        """Runtime Sync faults preserve status, headers and malformed wire shapes."""
+        def configure(**values):
+            query = "&".join(f"{key}={value}" for key, value in values.items())
+            with urlopen(
+                Request(self.base + "/__fixture__/sync-fault?" + query, method="POST")
+            ) as response:
+                return json.load(response)
+
+        with urlopen(self.base + "/__fixture__/sync-fault") as response:
+            self.assertEqual(json.load(response)["mode"], "none")
+        with urlopen(
+            self.base + "/__fixture__/sync-fault?mode=flaky-500&target=manifest"
+        ) as response:
+            self.assertEqual(json.load(response)["mode"], "flaky-500")
+        with self.assertRaises(HTTPError) as failure:
+            urlopen(self.base + "/api/sync?appVersion=1.0")
+        self.assertEqual(failure.exception.code, 500)
+        with urlopen(self.base + "/api/sync?appVersion=1.0") as response:
+            self.assertEqual(json.load(response)["syncVersion"], 1)
+
+        configure(mode="slow", target="manifest", delayMs=30, failCount=0)
+        started = time.monotonic()
+        with urlopen(self.base + "/api/sync?appVersion=1.0") as response:
+            self.assertEqual(json.load(response)["syncVersion"], 1)
+        self.assertGreaterEqual(time.monotonic() - started, 0.02)
+        configure(mode="none")
+
+        configure(mode="connection-reset", target="manifest")
+        with self.assertRaises((URLError, IncompleteRead, RemoteDisconnected)):
+            urlopen(self.base + "/api/sync?appVersion=1.0")
+        configure(mode="timeout", target="manifest", delayMs=1)
+        with self.assertRaises((URLError, IncompleteRead, RemoteDisconnected)):
+            urlopen(self.base + "/api/sync?appVersion=1.0")
+        for mode, status in (
+            ("rate-limit", 429), ("service-unavailable", 503),
+        ):
+            configure(
+                mode=mode, target="manifest", retryAfter=17, failCount=1
+            )
+            with self.subTest(mode=mode), self.assertRaises(HTTPError) as failure:
+                urlopen(self.base + "/api/sync?appVersion=1.0")
+            self.assertEqual(failure.exception.code, status)
+            self.assertEqual(failure.exception.headers["Retry-After"], "17")
+        configure(mode="captive-portal", target="manifest")
+        with urlopen(self.base + "/api/sync?appVersion=1.0") as response:
+            self.assertTrue(response.headers["Content-Type"].startswith("text/html"))
+        configure(mode="manifest-corrupt", target="manifest")
+        with urlopen(self.base + "/api/sync?appVersion=1.0") as response:
+            with self.assertRaises(json.JSONDecodeError):
+                json.load(response)
+
+        with urlopen(self.base + "/api/sync?appVersion=1.0") as response:
+            item = json.load(response)["domains"]["artwork"]["items"][0]
+        configure(
+            mode="corrupt-sha", target="artwork", itemIndex=0, failCount=1
+        )
+        with urlopen(self.base + item["url"]) as response:
+            corrupt = response.read()
+        self.assertNotEqual(hashlib.sha256(corrupt).hexdigest(), item["sha256"])
+        configure(
+            mode="truncated-image", target="artwork", itemIndex=0, failCount=1
+        )
+        with urlopen(self.base + item["url"]) as response:
+            with self.assertRaises(IncompleteRead):
+                response.read()
+        configure(
+            mode="captive-portal", target="art", itemIndex=0, failCount=1
+        )
+        with urlopen(self.base + "/__fixture__/art/pulse.png") as response:
+            self.assertTrue(response.headers["Content-Type"].startswith("text/html"))
+
+        configure(mode="flaky-500", target="manifest", failCount=2, failEvery=2)
+        urlopen(self.base + "/api/sync?appVersion=1.0").close()
+        with self.assertRaises(HTTPError) as failure:
+            urlopen(self.base + "/api/sync?appVersion=1.0")
+        self.assertEqual(failure.exception.code, 500)
+        with self.assertRaises(ValueError):
+            self.server.configure_sync_fault({"mode": ["unknown"]})
+
+    def test_sync_routes_versions_and_resets_invalid_cursors(self):
+        """Version routing and malformed cursor resets match the service."""
+        with urlopen(self.base + "/api/sync?appVersion=0.0.1") as response:
+            payload = json.load(response)
+        self.assertEqual(payload["domains"], {})
+        self.assertEqual(payload["cursor"], "s1.e30")
+        for value in ([], {"artwork": "k3f9x.999"}, {"artwork": "other.1"}):
+            cursor = "s1." + base64.urlsafe_b64encode(
+                json.dumps(value).encode()
+            ).decode().rstrip("=")
+            with self.subTest(cursor=cursor), urlopen(
+                self.base + "/api/sync?appVersion=1.0&cursor=" + cursor
+            ) as response:
+                self.assertTrue(json.load(response)["domains"]["artwork"]["reset"])
+
+    def test_sync_delta_and_etag_match_server_semantics(self):
+        """An up-to-date cursor has no changes; later mutations retain total counts."""
+        with urlopen(self.base + "/api/sync?appVersion=1.0") as response:
+            initial = json.load(response)
+            etag = response.headers["ETag"]
+        material = "1.0.0.0\nartwork:1:0.1.0.0:*\nartwork:1:k3f9x.1\n"
+        self.assertEqual(etag, '"s1-' + hashlib.sha256(material.encode()).hexdigest() + '"')
+        cursor = initial["cursor"]
+        path = self.base + "/api/sync?appVersion=1.0&cursor=" + cursor
+        with urlopen(path) as response:
+            domain = json.load(response)["domains"]["artwork"]
+        self.assertFalse(domain["reset"])
+        self.assertEqual(domain["items"], [])
+        self.assertEqual(domain["readyCount"], 2)
+        with urlopen(Request(self.base + "/__fixture__/sync-mutate", method="POST")):
+            pass
+        with urlopen(path) as response:
+            domain = json.load(response)["domains"]["artwork"]
+        self.assertEqual(len(domain["items"]), 1)
+        self.assertEqual(domain["readyCount"], 2)
+        with urlopen(Request(self.base + "/__fixture__/sync-mutate?action=remove", method="POST")):
+            pass
+        with urlopen(path) as response:
+            domain = json.load(response)["domains"]["artwork"]
+        self.assertEqual(domain["items"], [])
+        self.assertEqual(domain["removed"], ["fixture-pulse"])
+
+    def test_sync_rollout_modes_are_explicit(self):
+        """Rollout fixtures distinguish 404, unavailable, partial and delta."""
+        for mode, status, domain_status in (
+            ("missing", 404, None),
+            ("unavailable", 200, "unavailable"),
+            ("partial", 200, "partial"),
+            ("delta", 200, "ready"),
+        ):
+            with self.subTest(mode=mode):
+                server = FixtureServer(
+                    ("127.0.0.1", 0), FixtureHandler, sync=mode
+                )
+                thread = threading.Thread(target=server.serve_forever, daemon=True)
+                thread.start()
+                try:
+                    base = f"http://127.0.0.1:{server.server_port}"
+                    if status == 404:
+                        with self.assertRaises(HTTPError) as error:
+                            urlopen(base + "/api/sync?appVersion=1.0")
+                        self.assertEqual(error.exception.code, status)
+                    else:
+                        with urlopen(base + "/api/sync?appVersion=1.0") as response:
+                            payload = json.load(response)
+                        self.assertEqual(
+                            payload["domains"]["artwork"]["status"],
+                            domain_status,
+                        )
+                finally:
+                    server.shutdown()
+                    server.server_close()
+                    thread.join(timeout=2)
 
     def test_refresh_read_counts_are_scoped_to_the_three_targets(self):
         """Only matching loopback reads increment the refresh journey counters."""
@@ -1652,7 +1955,10 @@ class MockServiceTests(unittest.TestCase):
                     with urlopen(root + "/api/publication") as response:
                         self.assertEqual(json.load(response)["publicationId"], 7)
                     with urlopen(root + "/api/songs") as response:
-                        self.assertEqual(json.load(response)["count"], 2)
+                        songs = json.load(response)
+                        self.assertEqual(songs["count"], 2)
+                        self.assertEqual(songs["songs"][1]["title"], "Fixture Orbit")
+                        self.assertEqual(response.headers["ETag"], '"fst-fixture-songs-v1"')
                         self.assertIsNone(response.headers.get("X-FST-Publication-Id"))
                 unsafe = Request(
                     root + "/__fixture__/advance-publication",
@@ -1668,7 +1974,10 @@ class MockServiceTests(unittest.TestCase):
                 with urlopen(root + "/api/publication") as response:
                     self.assertEqual(json.load(response)["publicationId"], 8)
                 with urlopen(root + "/api/songs") as response:
-                    self.assertEqual(json.load(response)["count"], 2)
+                    songs = json.load(response)
+                    self.assertEqual(songs["count"], 2)
+                    self.assertEqual(songs["songs"][1]["title"], "Fixture Orbit (v8)")
+                    self.assertEqual(response.headers["ETag"], '"fst-fixture-songs-rollover-v8"')
                     self.assertIsNone(response.headers.get("X-FST-Publication-Id"))
                 with self.assertRaises(HTTPError) as repeated:
                     urlopen(root + "/__fixture__/advance-publication")
@@ -1676,6 +1985,50 @@ class MockServiceTests(unittest.TestCase):
                 with self.assertRaises(HTTPError) as ordinary:
                     urlopen(self.base + "/__fixture__/advance-publication")
                 self.assertEqual(ordinary.exception.code, 404)
+            finally:
+                server.shutdown()
+                worker.join(timeout=2)
+
+    def test_explicit_rollover_unchanged_mode_keeps_songs_identical(self):
+        """The explicit unchanged mode preserves the demo Songs bytes at publication 8."""
+        with FixtureServer(
+            ("127.0.0.1", 0), FixtureHandler,
+            unpinned=True, rollover_on_command=True,
+        ) as server:
+            worker = threading.Thread(target=server.serve_forever, daemon=True)
+            worker.start()
+            root = f"http://127.0.0.1:{server.server_port}"
+            try:
+                with urlopen(root + "/api/songs") as response:
+                    before = response.read()
+                    before_etag = response.headers["ETag"]
+                with self.assertRaises(HTTPError) as invalid:
+                    urlopen(root + "/__fixture__/advance-publication?unchanged=yes")
+                self.assertEqual(invalid.exception.code, 400)
+                with urlopen(
+                    root + "/__fixture__/advance-publication?unchanged=1"
+                ) as response:
+                    self.assertEqual(json.load(response), {"publicationId": 8})
+                with urlopen(root + "/api/songs") as response:
+                    self.assertEqual(response.read(), before)
+                    self.assertEqual(response.headers["ETag"], before_etag)
+            finally:
+                server.shutdown()
+                worker.join(timeout=2)
+
+    def test_rollover_fixture_rejects_unknown_advance_query(self):
+        """Advance accepts only the single documented unchanged query."""
+        with FixtureServer(
+            ("127.0.0.1", 0), FixtureHandler,
+            unpinned=True, rollover_on_command=True,
+        ) as server:
+            worker = threading.Thread(target=server.serve_forever, daemon=True)
+            worker.start()
+            root = f"http://127.0.0.1:{server.server_port}"
+            try:
+                with self.assertRaises(HTTPError) as invalid:
+                    urlopen(root + "/__fixture__/advance-publication?other=1")
+                self.assertEqual(invalid.exception.code, 400)
             finally:
                 server.shutdown()
                 worker.join(timeout=2)
@@ -1972,6 +2325,64 @@ class MockServiceTests(unittest.TestCase):
             self.assertFalse(thread.is_alive(), "The Shop listener stayed online")
         with self.assertRaises(URLError):
             urlopen(base + "/api/shop", timeout=2)
+
+    def test_optional_app_version_and_structured_action_errors(self):
+        """Every callable /api/* route accepts optional appVersion and emits key/action errors."""
+        with urlopen(self.base + "/api/songs?appVersion=2612.15.01") as response:
+            self.assertEqual(json.load(response)["count"], 2)
+        with urlopen(self.base + "/api/account/search?q=Fixture&limit=2&appVersion=2612.15.01") as response:
+            self.assertTrue(json.load(response)["results"])
+        with self.assertRaises(HTTPError) as bad_ver:
+            urlopen(self.base + "/api/songs?appVersion=not-a-version")
+        self.assertEqual(bad_ver.exception.code, 400)
+        self.assertEqual(json.load(bad_ver.exception), {
+            "errorCode": 1001,
+            "errorKey": "invalid_app_version",
+            "action": "show_unexpected_error",
+        })
+
+        try:
+            req = Request(
+                self.base + "/__fixture__/api-error?mode=update-app&minAppVersion=2612.20.01",
+                method="POST",
+            )
+            with urlopen(req) as response:
+                self.assertEqual(json.load(response)["mode"], "update-app")
+            # Callers omitting appVersion stay unaffected (backward compatibility).
+            with urlopen(self.base + "/api/songs") as response:
+                self.assertEqual(json.load(response)["count"], 2)
+            # Callers below minAppVersion receive 426 + update_app action payload.
+            with self.assertRaises(HTTPError) as outdated:
+                urlopen(self.base + "/api/songs?appVersion=2612.15.01")
+            self.assertEqual(outdated.exception.code, 426)
+            self.assertEqual(json.load(outdated.exception), {
+                "errorCode": 2001,
+                "errorKey": "app_update_required",
+                "action": "update_app",
+                "minAppVersion": "2612.20.01",
+            })
+
+            unexpected_req = Request(
+                self.base + "/__fixture__/api-error?mode=unexpected",
+                method="POST",
+            )
+            with urlopen(unexpected_req):
+                pass
+            with self.assertRaises(HTTPError) as unexpected:
+                urlopen(self.base + "/api/features?appVersion=2612.15.01")
+            self.assertEqual(unexpected.exception.code, 500)
+            self.assertEqual(json.load(unexpected.exception), {
+                "errorCode": 1000,
+                "errorKey": "unexpected_error",
+                "action": "show_unexpected_error",
+            })
+        finally:
+            reset_req = Request(
+                self.base + "/__fixture__/api-error?mode=none",
+                method="POST",
+            )
+            with urlopen(reset_req):
+                pass
 
 
 if __name__ == "__main__":

@@ -39,16 +39,18 @@ extension FestivalSession {
     ///
     /// - Parameter grace: Delay before the first independent load.
     func loadArtworkCatalogIfNeeded(grace: Duration = .milliseconds(800)) async {
-        guard artworkPaths.isEmpty else { return }
-        do {
-            try await Task.sleep(for: grace)
-        } catch {
-            return
+        guard sourceArtworkPaths.isEmpty else { return }
+        if !isCatalogLoading, committedCatalogPayload == nil {
+            do {
+                try await Task.sleep(for: grace)
+            } catch {
+                return
+            }
         }
         var delay: Duration = .seconds(2)
-        while !Task.isCancelled && artworkPaths.isEmpty {
+        while !Task.isCancelled && sourceArtworkPaths.isEmpty {
             do {
-                _ = try await catalog()
+                _ = try await currentCatalog()
                 return
             } catch is CancellationError {
                 return
@@ -65,5 +67,15 @@ extension FestivalSession {
             }
             delay = min(delay * 2, .seconds(60))
         }
+    }
+
+    /// Apply a bounded local seed unless a validated catalogue arrived first.
+    func seedDiskArtworkPaths() async {
+        let cached = await artwork.seededPaths()
+        guard sourceArtworkPaths.isEmpty, !cached.isEmpty else { return }
+        var paths = cached
+        let preferred = paths.removeFirst()
+        paths.shuffle()
+        artworkPaths = Array(([preferred] + paths).prefix(100))
     }
 }

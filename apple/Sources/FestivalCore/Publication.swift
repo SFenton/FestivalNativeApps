@@ -34,6 +34,9 @@ public enum FestivalAPIError: LocalizedError, Equatable, Sendable {
     case invalidCatalogue
     case invalidLeaderboard
     case invalidArtwork
+    case artworkNotCached
+    case artworkNetworkBlocked
+    case captivePortalOrUnreachable
     case invalidShop
     case invalidSongFilter
     case invalidPathData
@@ -46,6 +49,7 @@ public enum FestivalAPIError: LocalizedError, Equatable, Sendable {
     case invalidBandProfile
     case invalidBandSearchQuery
     case invalidBandSearch
+    case actionRequired(ServiceActionError, httpStatus: Int)
     case httpStatus(Int)
     case unexpectedNotModified
     case unavailable(retryAfter: String?)
@@ -73,6 +77,12 @@ public enum FestivalAPIError: LocalizedError, Equatable, Sendable {
             "That song or chart is unavailable."
         case .invalidArtwork:
             "Album artwork could not be displayed."
+        case .artworkNotCached:
+            "Album artwork is not cached on this device."
+        case .artworkNetworkBlocked:
+            "Album artwork is waiting for an allowed network connection."
+        case .captivePortalOrUnreachable:
+            "This network needs attention before artwork can be downloaded."
         case .invalidShop:
             "The Item Shop data could not be read. Try again."
         case .invalidSongFilter:
@@ -97,6 +107,13 @@ public enum FestivalAPIError: LocalizedError, Equatable, Sendable {
             "Enter 2 to 200 characters to search bands."
         case .invalidBandSearch:
             "Band search returned unreadable data. Try again."
+        case let .actionRequired(actionError, _):
+            switch actionError.action {
+            case .updateApp:
+                "A newer version of Festival Score Tracker is required to use this feature. Update the app to continue."
+            case .showUnexpectedError:
+                "An unexpected error occurred (Error \(actionError.errorCode)). Try again later."
+            }
         case let .httpStatus(status):
             if status == 404 {
                 "That song or chart is no longer available."

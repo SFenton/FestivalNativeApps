@@ -13,7 +13,7 @@ import FestivalDesign
 /// score history is a section of this page (batch 6.39), after Intensity: the best five
 /// scores, with View All Scores opening the separate ``PlayerHistoryScreen`` (issue #324).
 struct SongDetailScreen: View {
-    let song: Song
+    @State private var song: Song
     let session: FestivalSession
     let visibleInstruments: Set<Instrument>
     /// Settings → Filter invalid scores: hide over-threshold scores in the previews.
@@ -130,7 +130,7 @@ struct SongDetailScreen: View {
         song: Song, session: FestivalSession,
         visibleInstruments: Set<Instrument> = Set(Instrument.allCases)
     ) {
-        self.song = song
+        _song = State(initialValue: song)
         self.session = session
         self.visibleInstruments = visibleInstruments
     }
@@ -138,6 +138,15 @@ struct SongDetailScreen: View {
     var body: some View {
         let _ = MainThreadStallMonitor.count("songdetail.body")
         detailContent.festivalTitleDisplayMode(.inline)
+            .task(id: session.catalogRevision) {
+                guard let payload = session.committedCatalogPayload,
+                      !payload.isStale,
+                      payload.observedPublicationId == session.publicationId,
+                      let current = payload.catalog.songs.first(where: {
+                          $0.songId == song.songId
+                      }) else { return }
+                song = current
+            }
     }
 
     /// Branded detail beneath platform-owned compact back navigation: a spinner until

@@ -54,6 +54,7 @@ final class UKAccordionView<Value: Equatable>: UIView {
     ///
     /// - Parameter value: The value to show, nil to close.
     func follow(_ value: Value?) {
+        guard value != state.target else { return }
         sequence?.cancel()
         state.request(value)
         let reduceMotion = UKAccessibility.reduceMotion
