@@ -65,6 +65,8 @@ public sealed partial class MarqueeText : Panel
     // Invisible MinLines-line text in the same style: its height is the wrapped text's reserved height.
     private readonly TextBlock lineProbe = new() { TextWrapping = TextWrapping.NoWrap, Opacity = 0, Text = "\u00A0" };
     private static readonly DateTimeOffset Epoch = DateTimeOffset.UnixEpoch;
+    private static CompositionPropertySet? clock;
+    private static double clockCycle;
     private double naturalWidth;
     private double trackDistance;
     private double? syncDistance;
@@ -296,23 +298,41 @@ public sealed partial class MarqueeText : Panel
         foreach (var element in new UIElement[] { primary, copy })
         {
             var visual = ElementCompositionPreview.GetElementVisual(element);
-            var compositor = visual.Compositor;
-            var animation = compositor.CreateScalarKeyFrameAnimation();
-            var linear = compositor.CreateLinearEasingFunction();
-            animation.InsertKeyFrame(0f, 0f, linear);
-            animation.InsertKeyFrame(0.05f, 0f, linear);
-            animation.InsertKeyFrame(0.95f, -distance, linear);
-            animation.InsertKeyFrame(1f, -distance, linear);
-            animation.Duration = TimeSpan.FromSeconds(CycleSeconds);
-            animation.IterationBehavior = AnimationIterationBehavior.Forever;
+            var animation = visual.Compositor.CreateExpressionAnimation(
+                "-distance * Clamp((clock.Progress - 0.05) / 0.9, 0, 1)");
+            animation.SetReferenceParameter("clock", SharedClock(visual.Compositor));
+            animation.SetScalarParameter("distance", distance);
             visual.Properties.InsertVector3("Translation", Vector3.Zero);
             ElementCompositionPreview.SetIsTranslationEnabled(element, true);
             visual.StartAnimation("Translation.X", animation);
             animating = true;
-            // Web epoch-based negative animation-delay: every marquee sits at the same point of the shared cycle.
-            if (visual.TryGetAnimationController("Translation.X") is { } controller)
-                controller.Progress = (float)((DateTimeOffset.UtcNow - Epoch).TotalSeconds % CycleSeconds / CycleSeconds);
         }
+    }
+
+    /// <summary>
+    /// The one cycle clock every marquee follows (<c>Progress</c> 0→1 per <see cref="CycleSeconds"/>, phased from the
+    /// web epoch like its negative <c>animation-delay</c>). Each line's track is an expression of it with a 5% dwell at
+    /// each end, so lines that start in different UI frames still move in lockstep (pattern <c>song-header</c> R2, #719):
+    /// separate per-line animations started at their own batch commits drifted apart by the UI-thread delay between them.
+    /// </summary>
+    /// <param name="compositor">The window's compositor.</param>
+    /// <returns>The running clock.</returns>
+    private static CompositionPropertySet SharedClock(Compositor compositor)
+    {
+        if (clock is not null && clock.Compositor == compositor && clockCycle == CycleSeconds) return clock;
+        clock = compositor.CreatePropertySet();
+        clockCycle = CycleSeconds;
+        clock.InsertScalar("Progress", 0f);
+        var animation = compositor.CreateScalarKeyFrameAnimation();
+        var linear = compositor.CreateLinearEasingFunction();
+        animation.InsertKeyFrame(0f, 0f, linear);
+        animation.InsertKeyFrame(1f, 1f, linear);
+        animation.Duration = TimeSpan.FromSeconds(CycleSeconds);
+        animation.IterationBehavior = AnimationIterationBehavior.Forever;
+        clock.StartAnimation("Progress", animation);
+        if (clock.TryGetAnimationController("Progress") is { } controller)
+            controller.Progress = (float)((DateTimeOffset.UtcNow - Epoch).TotalSeconds % CycleSeconds / CycleSeconds);
+        return clock;
     }
 
     /// <summary>Stops scrolling and restores the ellipsized text (normally driven automatically).</summary>
