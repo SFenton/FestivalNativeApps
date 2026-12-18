@@ -59,6 +59,8 @@ private struct RivalDualDetailContent: View {
 
     @State private var state: RivalsLoadState<RivalDetailResponse> = .loading
     @State private var songsById: [String: Song] = [:]
+    @State private var loadGeneration = 0
+    @State private var lastSyncToken: SyncRefreshToken?
     private var visible = VisibleInstrumentsReader()
 
     init(session: FestivalSession, rivalId: String, name: String?, scope: RivalScope?, route: AppRoute) {
@@ -111,18 +113,35 @@ private struct RivalDualDetailContent: View {
             }
         }
         .task { await load() }
+        .task(id: session.syncToken(for: [.publication, .selectedPlayerScores, .selectedBandScores, .offlineData])) {
+            let token = session.syncToken(for: [.publication, .selectedPlayerScores, .selectedBandScores, .offlineData])
+            guard let previous = lastSyncToken else {
+                lastSyncToken = token
+                return
+            }
+            guard previous != token else { return }
+            lastSyncToken = token
+            await InPlaceRefreshTask.run { await load(); await loadSongLookup() }
+        }
         .task { await loadSongLookup() }
     }
 
     @MainActor
     private func load() async {
-        state = .loading
+        let isBackground = InPlaceRefreshTask.isBackground
+        loadGeneration += 1
+        let generation = loadGeneration
+        if !isBackground { state = .loading }
         do {
-            state = .loaded(try await session.rivalDetail(
+            let response = try await session.rivalDetail(
                 forScope: scope, rivalId: rivalId, visibleInstruments: visible.instruments
-            ))
+            )
+            guard !Task.isCancelled, loadGeneration == generation else { return }
+            state = .loaded(response)
         } catch is CancellationError {
         } catch {
+            guard !Task.isCancelled, loadGeneration == generation else { return }
+            if isBackground, case .loaded = state { return }
             state = .failed(ServiceIssue(error))
         }
     }

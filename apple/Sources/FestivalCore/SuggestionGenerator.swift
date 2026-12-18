@@ -83,7 +83,7 @@ public final class SuggestionGenerator {
     private var rng: SuggestionRng
     private let disableSkipping: Bool
     private let fixedDisplayCount: Int?
-    private let currentSeason: Int
+    private var currentSeason: Int
 
     private var songs: [Song] = []
     /// `songs` indexed by `Song.songId`, built alongside `songs` in `setSource` so the
@@ -98,6 +98,8 @@ public final class SuggestionGenerator {
     private var emitted = Set<String>()
     private var pipelines: [() -> [SuggestionCategory]] = []
     private var initialized = false
+    private var queuedRivalIDs = Set<String>()
+    private var queuedGenericRivals = false
 
     private var sessionShownSongs = Set<String>()
     private var recentSongIds: [String] = []
@@ -139,6 +141,13 @@ public final class SuggestionGenerator {
         }
     }
 
+    /// Updates the current published season used by subsequent stale-song pipelines.
+    ///
+    /// - Parameter season: Effective season number (`0` disables stale categories).
+    public func setCurrentSeason(_ season: Int) {
+        currentSeason = season
+    }
+
     /// Inject rival data for the `song_rival_*` pipelines. Pass nil to disable them.
     ///
     /// Ported from the web `SuggestionGenerator.setRivalData`: called *before* the pipeline
@@ -157,6 +166,21 @@ public final class SuggestionGenerator {
         var additions = rivalPipelines(data)
         shuffleInPlace(&additions)
         pipelines = additions + pipelines
+        queuedGenericRivals = true
+        queuedRivalIDs.formUnion(data.songRivals.map(\.accountId))
+    }
+
+    /// Reconciles a live rival index without reshuffling or duplicating queued pipelines.
+    public func updateRivalDataInPlace(_ data: RivalDataIndex?) {
+        rivalData = data
+        guard initialized, let data else { return }
+        if !queuedGenericRivals {
+            pipelines.append(contentsOf: genericRivalPipelines())
+            queuedGenericRivals = true
+        }
+        for rival in data.songRivals where queuedRivalIDs.insert(rival.accountId).inserted {
+            pipelines.append(contentsOf: rivalPipelines(rival.accountId))
+        }
     }
 
     /// A catalogue row by ID, or nil if it's left the catalogue (web `findSong`).
@@ -188,6 +212,8 @@ public final class SuggestionGenerator {
     /// current source, so the same songs can resurface (web "Start New Mix").
     public func resetForEndless() {
         initialized = false
+        queuedRivalIDs = []
+        queuedGenericRivals = false
         pipelines = []
         emitted.removeAll()
         sessionShownSongs.removeAll()
@@ -263,6 +289,8 @@ public final class SuggestionGenerator {
         // see that method's doc comment.
         if let rivalData {
             list.append(contentsOf: rivalPipelines(rivalData))
+            queuedGenericRivals = true
+            queuedRivalIDs = Set(rivalData.songRivals.map(\.accountId))
         }
 
         shuffleInPlace(&list)
@@ -276,21 +304,29 @@ public final class SuggestionGenerator {
     /// - Parameter data: Rival data to close over (same instance as `self.rivalData`).
     /// - Returns: Unshuffled closures, in the same order the web builds them.
     private func rivalPipelines(_ data: RivalDataIndex) -> [() -> [SuggestionCategory]] {
-        var list: [() -> [SuggestionCategory]] = [
+        var list = genericRivalPipelines()
+        for rival in data.songRivals { list.append(contentsOf: rivalPipelines(rival.accountId)) }
+        return list
+    }
+
+    private func genericRivalPipelines() -> [() -> [SuggestionCategory]] {
+        [
             { [unowned self] in self.songRivalBattleground() },
             { [unowned self] in self.songRivalNearFc() },
             { [unowned self] in self.songRivalStale() },
             { [unowned self] in self.songRivalStarGains() },
             { [unowned self] in self.songRivalPctPush() },
         ]
-        for rival in data.songRivals {
-            list.append({ [unowned self] in self.songRivalGap(rivalId: rival.accountId) })
-            list.append({ [unowned self] in self.songRivalProtect(rivalId: rival.accountId) })
-            list.append({ [unowned self] in self.songRivalSpotlight(rivalId: rival.accountId) })
-            list.append({ [unowned self] in self.songRivalSlipping(rivalId: rival.accountId) })
-            list.append({ [unowned self] in self.songRivalDominate(rivalId: rival.accountId) })
-        }
-        return list
+    }
+
+    private func rivalPipelines(_ rivalId: String) -> [() -> [SuggestionCategory]] {
+        [
+            { [unowned self] in self.songRivalGap(rivalId: rivalId) },
+            { [unowned self] in self.songRivalProtect(rivalId: rivalId) },
+            { [unowned self] in self.songRivalSpotlight(rivalId: rivalId) },
+            { [unowned self] in self.songRivalSlipping(rivalId: rivalId) },
+            { [unowned self] in self.songRivalDominate(rivalId: rivalId) },
+        ]
     }
 
     // MARK: - Shared helpers
@@ -319,7 +355,7 @@ public final class SuggestionGenerator {
         return Double(rank) / Double(total)
     }
 
-    private static func percentileBucket(_ rawPct: Double) -> Int? {
+    public static func percentileBucket(_ rawPct: Double) -> Int? {
         guard rawPct > 0 else { return nil }
         var topPct = rawPct * 100
         topPct = min(max(topPct, 1), 100)
@@ -331,7 +367,7 @@ public final class SuggestionGenerator {
         return percentileThresholds[index - 1]
     }
 
-    private static func isNearNextBracket(_ rawPct: Double) -> Bool {
+    public static func isNearNextBracket(_ rawPct: Double) -> Bool {
         guard let bucket = percentileBucket(rawPct), bucket > 1 else { return false }
         guard let next = nextLowerThreshold(bucket) else { return false }
         let topPct = rawPct * 100

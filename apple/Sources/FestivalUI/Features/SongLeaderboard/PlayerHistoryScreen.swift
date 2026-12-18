@@ -27,6 +27,9 @@ struct PlayerHistoryScreen: View {
 
     @State private var state: LoadState = .loading
     @State private var lastRequest: RequestKey?
+    @State private var settledKey: RequestKey?
+    @State private var loadGeneration = 0
+    @State private var lastSyncToken: SyncRefreshToken?
     @State private var sortMode: PlayerScoreSortMode
     @State private var sortAscending: Bool
     @State private var sortPresented = false
@@ -58,7 +61,7 @@ struct PlayerHistoryScreen: View {
 
     private struct RequestKey: Hashable {
         let accountId: String
-        let publicationRevision: Int
+
     }
 
     /// Create the page.
@@ -78,7 +81,7 @@ struct PlayerHistoryScreen: View {
 
     private var requestKey: RequestKey? {
         guard let accountId = session.selectedPlayer?.accountId else { return nil }
-        return RequestKey(accountId: accountId, publicationRevision: session.publicationRevision)
+        return RequestKey(accountId: accountId)
     }
 
     /// The chart's scores, when loaded and available.
@@ -127,9 +130,21 @@ struct PlayerHistoryScreen: View {
             }
             .rankingsListRailClearance(layout)
             // Loaded rows stagger in once; later recycling shows them instantly.
-            .task(id: entries?.count) {
+            .task(id: session.syncToken(for: [.publication, .selectedPlayerScores, .offlineData])) {
+                let token = session.syncToken(for: [.publication, .selectedPlayerScores, .offlineData])
+                guard let previous = lastSyncToken else {
+                    lastSyncToken = token
+                    return
+                }
+                guard previous != token else { return }
+                lastSyncToken = token
+                await InPlaceRefreshTask.run { await load() }
+            }
+            .task(id: requestKey) {
                 staggerSettled = false
-                guard let count = entries?.count, count > 0 else { return }
+            }
+            .task(id: (entries?.isEmpty == false)) {
+                guard !staggerSettled, let count = entries?.count, count > 0 else { return }
                 await FadeStagger.settle(afterRevealing: count) { staggerSettled = true }
             }
         }
@@ -228,19 +243,36 @@ struct PlayerHistoryScreen: View {
         let sorted = PlayerScoreHistorySort.sorted(entries, mode: sortMode, ascending: sortAscending)
         let best = PlayerScoreHistorySort.highScoreIndex(in: sorted)
         let seasonColumn = ScoreRowSeasonPolicy.showsColumn(.historyList, width: Double(width))
-        ForEach(Array(sorted.enumerated()), id: \.offset) { index, entry in
+        let keyed = Self.keyedRows(sorted)
+        ForEach(keyed, id: \.id) { row in
             ScoreHistoryListRow(
-                entry: entry, isBest: index == best, seasonColumn: seasonColumn,
+                entry: row.entry, isBest: row.index == best, seasonColumn: seasonColumn,
                 currentSeason: session.catalogCurrentSeason
             )
-            .accessibilityIdentifier("fst.history.row.\(index)")
-            .detailStaggeredFadeIn(index: index, settled: staggerSettled)
+            .accessibilityIdentifier("fst.history.row.\(row.index)")
+            .detailStaggeredFadeIn(index: row.index, settled: staggerSettled)
             .listRowInsets(EdgeInsets(top: Self.rowVerticalInset, leading: 16, bottom: Self.rowVerticalInset, trailing: 16))
             .listRowBackground(Color.clear)
             .listRowSeparator(.hidden)
         }
         // One score column for every row, like the web's `scoreWidth` (#594).
         .leaderboardSectionColumns(.scoreHistory(entries.map(\.newScore)))
+    }
+
+    private struct KeyedHistoryRow {
+        let id: String
+        let index: Int
+        let entry: ScoreHistoryEntry
+    }
+
+    private static func keyedRows(_ sorted: [ScoreHistoryEntry]) -> [KeyedHistoryRow] {
+        var occurrences: [String: Int] = [:]
+        return sorted.enumerated().map { index, entry in
+            let base = "\(entry.songId)|\(entry.instrument)|\(entry.season ?? -1)|\(entry.changedAt)|\(entry.newScore)"
+            let occurrence = occurrences[base, default: 0]
+            occurrences[base] = occurrence + 1
+            return KeyedHistoryRow(id: "\(base)|\(occurrence)", index: index, entry: entry)
+        }
     }
 
     // MARK: States
@@ -345,17 +377,22 @@ struct PlayerHistoryScreen: View {
     private func load() async {
         guard let accountId = session.selectedPlayer?.accountId else { return }
         let requested = requestKey
+        let isBackground = InPlaceRefreshTask.isBackground
+        loadGeneration += 1
+        let generation = loadGeneration
         lastRequest = requested
-        state = .loading
+        if !isBackground { state = .loading }
         do {
             let payload = try await session.songHistory(accountId: accountId, songId: song.songId)
             try Task.checkCancellation()
-            guard requested == requestKey else { return }
+            guard requested == requestKey, loadGeneration == generation else { return }
+            settledKey = requested
             state = .loaded(payload)
         } catch is CancellationError {
         } catch let error as URLError where error.code == .cancelled {
         } catch {
-            if requested == requestKey {
+            if requested == requestKey, loadGeneration == generation {
+                if isBackground, settledKey == requested, case .loaded = state { return }
                 state = .failed(ServiceIssue(error))
             }
         }

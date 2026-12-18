@@ -84,5 +84,6 @@ struct BandsScreen: View {
         .festivalBackground(.carousel, session: session)
         .festivalNavigationTitle("Bands")
         .accessibilityIdentifier("fst.bands.screen")
+        .task(id: session.syncToken(for: [.publication, .selectedPlayerScores, .selectedBandScores, .songs, .offlineData])) {}
     }
 }

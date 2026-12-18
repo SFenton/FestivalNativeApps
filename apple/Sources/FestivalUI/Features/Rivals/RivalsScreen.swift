@@ -235,6 +235,8 @@ struct RivalCommonSection: View {
     @State private var state: RivalsLoadState<(above: [RivalSummary], below: [RivalSummary])> = .loading
     /// Skips the reload `.task(id:)` starts on every reappearance (#39, #410).
     @State private var gate = ReappearanceLoadGate<RivalsSectionLoadKey<[Instrument]>>()
+    @State private var lastSyncToken: SyncRefreshToken?
+    @State private var loadGeneration = 0
 
     private let previewCount = 3
 
@@ -243,10 +245,21 @@ struct RivalCommonSection: View {
     }
 
     var body: some View {
-        content.task(id: loadKey) {
-            guard gate.needsLoad(for: loadKey) else { return }
-            await load()
-        }
+        content
+            .task(id: loadKey) {
+                guard gate.needsLoad(for: loadKey) else { return }
+                await load()
+            }
+            .task(id: session.syncToken(for: [.publication, .selectedPlayerScores, .selectedBandScores, .offlineData])) {
+                let token = session.syncToken(for: [.publication, .selectedPlayerScores, .selectedBandScores, .offlineData])
+                guard let previous = lastSyncToken else {
+                    lastSyncToken = token
+                    return
+                }
+                guard previous != token else { return }
+                lastSyncToken = token
+                await InPlaceRefreshTask.run { await load() }
+            }
     }
 
     @ViewBuilder private var content: some View {
@@ -317,7 +330,10 @@ struct RivalCommonSection: View {
     @MainActor
     private func load() async {
         let key = loadKey
-        state = .loading
+        let isBackground = InPlaceRefreshTask.isBackground
+        loadGeneration += 1
+        let generation = loadGeneration
+        if !isBackground { state = .loading }
         var lists: [RivalsListResponse] = []
         // Sequential rather than a `TaskGroup`, matching `combinedRivalDetail`: at
         // most a handful of instruments, and this keeps every read on the
@@ -335,9 +351,12 @@ struct RivalCommonSection: View {
         } catch is CancellationError {
             return
         } catch {
+            guard !Task.isCancelled, loadGeneration == generation, loadKey == key else { return }
+            if isBackground, case .loaded = state { return }
             state = .failed(ServiceIssue(error))
             return
         }
+        guard !Task.isCancelled, loadGeneration == generation, loadKey == key else { return }
         state = .loaded(RivalCommonRivals.intersect(lists))
         gate.markLoaded(key)
     }
@@ -353,6 +372,8 @@ struct RivalComboSection: View {
     @State private var state: RivalsLoadState<RivalsListResponse> = .loading
     /// Skips the reload `.task(id:)` starts on every reappearance (#39, #410).
     @State private var gate = ReappearanceLoadGate<RivalsSectionLoadKey<String>>()
+    @State private var lastSyncToken: SyncRefreshToken?
+    @State private var loadGeneration = 0
 
     private let previewCount = 3
 
@@ -361,10 +382,21 @@ struct RivalComboSection: View {
     }
 
     var body: some View {
-        content.task(id: loadKey) {
-            guard gate.needsLoad(for: loadKey) else { return }
-            await load()
-        }
+        content
+            .task(id: loadKey) {
+                guard gate.needsLoad(for: loadKey) else { return }
+                await load()
+            }
+            .task(id: session.syncToken(for: [.publication, .selectedPlayerScores, .selectedBandScores, .offlineData])) {
+                let token = session.syncToken(for: [.publication, .selectedPlayerScores, .selectedBandScores, .offlineData])
+                guard let previous = lastSyncToken else {
+                    lastSyncToken = token
+                    return
+                }
+                guard previous != token else { return }
+                lastSyncToken = token
+                await InPlaceRefreshTask.run { await load() }
+            }
     }
 
     @ViewBuilder private var content: some View {
@@ -437,12 +469,19 @@ struct RivalComboSection: View {
     @MainActor
     private func load() async {
         let key = loadKey
-        state = .loading
+        let isBackground = InPlaceRefreshTask.isBackground
+        loadGeneration += 1
+        let generation = loadGeneration
+        if !isBackground { state = .loading }
         do {
-            state = .loaded(try await session.rivalsComboList(token: scope.token))
+            let response = try await session.rivalsComboList(token: scope.token)
+            guard !Task.isCancelled, loadGeneration == generation, loadKey == key else { return }
+            state = .loaded(response)
             gate.markLoaded(key)
         } catch is CancellationError {
         } catch {
+            guard !Task.isCancelled, loadGeneration == generation, loadKey == key else { return }
+            if isBackground, case .loaded = state { return }
             state = .failed(ServiceIssue(error))
         }
     }
@@ -463,6 +502,8 @@ struct RivalInstrumentSongSection: View {
     /// Skips the reload `.task(id:)` starts on every reappearance (Back from a pushed
     /// page), which flashed the rows to a spinner and shifted the page (#39).
     @State private var gate = ReappearanceLoadGate<RivalsSectionLoadKey<Instrument>>()
+    @State private var lastSyncToken: SyncRefreshToken?
+    @State private var loadGeneration = 0
 
     private var loadKey: RivalsSectionLoadKey<Instrument> {
         RivalsSectionLoadKey(instrument, session: session)
@@ -476,17 +517,34 @@ struct RivalInstrumentSongSection: View {
             guard gate.needsLoad(for: loadKey) else { return }
             await load()
         }
+        .task(id: session.syncToken(for: [.publication, .selectedPlayerScores, .selectedBandScores, .offlineData])) {
+            let token = session.syncToken(for: [.publication, .selectedPlayerScores, .selectedBandScores, .offlineData])
+            guard let previous = lastSyncToken else {
+                lastSyncToken = token
+                return
+            }
+            guard previous != token else { return }
+            lastSyncToken = token
+            await InPlaceRefreshTask.run { await load() }
+        }
     }
 
     @MainActor
     private func load() async {
         let key = loadKey
-        state = .loading
+        let isBackground = InPlaceRefreshTask.isBackground
+        loadGeneration += 1
+        let generation = loadGeneration
+        if !isBackground { state = .loading }
         do {
-            state = .loaded(try await session.rivalsList(instrument: instrument))
+            let response = try await session.rivalsList(instrument: instrument)
+            guard !Task.isCancelled, loadGeneration == generation, loadKey == key else { return }
+            state = .loaded(response)
             gate.markLoaded(key)
         } catch is CancellationError {
         } catch {
+            guard !Task.isCancelled, loadGeneration == generation, loadKey == key else { return }
+            if isBackground, case .loaded = state { return }
             state = .failed(ServiceIssue(error))
         }
     }
@@ -722,6 +780,8 @@ struct RivalInstrumentLeaderboardSection: View {
     @State private var state: RivalsLoadState<LeaderboardRivalsListResponse> = .loading
     /// Skips the reload `.task(id:)` starts on every reappearance (#39, #410).
     @State private var gate = ReappearanceLoadGate<RivalsSectionLoadKey<TaskKey>>()
+    @State private var lastSyncToken: SyncRefreshToken?
+    @State private var loadGeneration = 0
 
     private let previewCount = 3
 
@@ -730,10 +790,21 @@ struct RivalInstrumentLeaderboardSection: View {
     }
 
     var body: some View {
-        content.task(id: loadKey) {
-            guard gate.needsLoad(for: loadKey) else { return }
-            await load()
-        }
+        content
+            .task(id: loadKey) {
+                guard gate.needsLoad(for: loadKey) else { return }
+                await load()
+            }
+            .task(id: session.syncToken(for: [.publication, .selectedPlayerScores, .selectedBandScores, .offlineData])) {
+                let token = session.syncToken(for: [.publication, .selectedPlayerScores, .selectedBandScores, .offlineData])
+                guard let previous = lastSyncToken else {
+                    lastSyncToken = token
+                    return
+                }
+                guard previous != token else { return }
+                lastSyncToken = token
+                await InPlaceRefreshTask.run { await load() }
+            }
     }
 
     @ViewBuilder private var content: some View {
@@ -819,12 +890,19 @@ struct RivalInstrumentLeaderboardSection: View {
     @MainActor
     private func load() async {
         let key = loadKey
-        state = .loading
+        let isBackground = InPlaceRefreshTask.isBackground
+        loadGeneration += 1
+        let generation = loadGeneration
+        if !isBackground { state = .loading }
         do {
-            state = .loaded(try await session.leaderboardRivals(instrument: instrument, rankBy: rankBy))
+            let response = try await session.leaderboardRivals(instrument: instrument, rankBy: rankBy)
+            guard !Task.isCancelled, loadGeneration == generation, loadKey == key else { return }
+            state = .loaded(response)
             gate.markLoaded(key)
         } catch is CancellationError {
         } catch {
+            guard !Task.isCancelled, loadGeneration == generation, loadKey == key else { return }
+            if isBackground, case .loaded = state { return }
             state = .failed(ServiceIssue(error))
         }
     }
@@ -840,7 +918,7 @@ struct RivalInstrumentLeaderboardSection: View {
 struct RivalsSectionLoadKey<Scope: Hashable & Sendable>: Hashable, Sendable {
     let scope: Scope
     let accountId: String?
-    let publicationRevision: Int
+
 
     /// Build the key from the section's scope and the session's current state.
     ///
@@ -851,7 +929,7 @@ struct RivalsSectionLoadKey<Scope: Hashable & Sendable>: Hashable, Sendable {
     init(_ scope: Scope, session: FestivalSession) {
         self.scope = scope
         accountId = session.selectedPlayer?.accountId
-        publicationRevision = session.publicationRevision
+
     }
 }
 

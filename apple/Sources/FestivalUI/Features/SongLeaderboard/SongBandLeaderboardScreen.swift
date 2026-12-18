@@ -66,6 +66,9 @@ struct SongBandLeaderboardContent: View {
     @Binding var bandType: BandType
     @State private var page: Int
     @State private var state: RankLoadState<Shown> = .loading
+    @State private var settledKey: RequestKey?
+    @State private var loadGeneration = 0
+    @State private var lastSyncToken: SyncRefreshToken?
     /// The last loaded page and the request it answered: keeps the footer and pager in
     /// place while the next page loads, so only the rows reload (issue #93).
     @State private var shown: Shown?
@@ -345,6 +348,16 @@ struct SongBandLeaderboardContent: View {
         .onChange(of: bandType) { _, _ in
             focusPending = false
             page = 1
+        }
+        .task(id: session.syncToken(for: [.publication, .offlineData])) {
+            let token = session.syncToken(for: [.publication, .offlineData])
+            guard let previous = lastSyncToken else {
+                lastSyncToken = token
+                return
+            }
+            guard previous != token else { return }
+            lastSyncToken = token
+            await InPlaceRefreshTask.run { await load() }
         }
         .task(id: requestKey) { await load() }
     }
@@ -654,14 +667,17 @@ struct SongBandLeaderboardContent: View {
     /// Load the current page, rejecting late responses from a previous selection.
     private func load() async {
         let requested = requestKey
-        state = .loading
+        let isBackground = InPlaceRefreshTask.isBackground
+        loadGeneration += 1
+        let generation = loadGeneration
+        if !isBackground { state = .loading }
         do {
             let payload = try await session.songBandLeaderboard(
                 songId: song.songId, bandType: requested.bandType, page: requested.page, pageSize: 25,
                 accountId: requested.accountId
             )
             try Task.checkCancellation()
-            guard requested == requestKey else { return }
+            guard requested == requestKey, loadGeneration == generation else { return }
             let corrected = min(max(1, requested.page), payload.leaderboard.pageCount)
             if corrected != requested.page {
                 page = corrected
@@ -669,13 +685,15 @@ struct SongBandLeaderboardContent: View {
             }
             let result = Shown(key: requested, payload: payload)
             shown = result
+            settledKey = requested
             state = .loaded(result)
         } catch is CancellationError {
             return
         } catch let error as URLError where error.code == .cancelled {
             return
         } catch {
-            guard requested == requestKey else { return }
+            guard requested == requestKey, loadGeneration == generation else { return }
+            if isBackground, settledKey == requested, case .loaded = state { return }
             state = .failed(ServiceIssue(error))
         }
     }

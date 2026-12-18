@@ -14,6 +14,8 @@ struct SongScorePreview: View {
     @State private var state: LoadState
     @State private var loadedKey: RequestKey?
     @State private var adoptedPreload = false
+    @State private var loadGeneration = 0
+    @State private var lastSyncToken: SyncRefreshToken?
     /// Width of the rows column (the web card), for the season column (issue #32).
     @State private var cardWidth: CGFloat = 0
     private let usesLiveClient: Bool
@@ -22,13 +24,12 @@ struct SongScorePreview: View {
     private let hasPreload: Bool
 
     private struct RequestKey: Equatable {
-        let publicationRevision: Int
+
         let leeway: Double?
     }
 
     private var requestKey: RequestKey {
         RequestKey(
-            publicationRevision: session.publicationRevision,
             leeway: filterInvalidScores ? (leeway * 10).rounded() / 10 : nil
         )
     }
@@ -104,6 +105,17 @@ struct SongScorePreview: View {
         // read heading by heading, then row by row across both cards (#490).
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("fst.song-detail.card.\(instrument.rawValue)")
+        .task(id: session.syncToken(for: [.publication, .selectedPlayerScores, .selectedBandScores, .songs, .offlineData])) {
+            let token = session.syncToken(for: [.publication, .selectedPlayerScores, .selectedBandScores, .songs, .offlineData])
+            guard let previous = lastSyncToken else {
+                lastSyncToken = token
+                return
+            }
+            guard previous != token else { return }
+            lastSyncToken = token
+            guard usesLiveClient else { return }
+            await InPlaceRefreshTask.run { await load() }
+        }
         .task(id: requestKey) {
             guard usesLiveClient else { return }
             // `.task` re-runs every time the card reappears (e.g. popping back from the
@@ -199,7 +211,8 @@ struct SongScorePreview: View {
         let displayed = Array(payload.leaderboard.entries.prefix(10))
         // Web `filterPlayerScores`: with Filter Invalid Scores on, the selected player's
         // row shows their best valid score at the leeway, or nothing.
-        let raw = session.selectedPlayerScores[song.songId]?[instrument]
+        let raw = session.hasCurrentPlayerScores(forCatalogue: payload.observedPublicationId)
+            ? session.selectedPlayerScores[song.songId]?[instrument] : nil
         let spotlight = SongPreviewSpotlightPolicy.footerEntry(
             selected: session.selectedPlayer,
             score: requestKey.leeway.map { leeway in
@@ -313,14 +326,17 @@ struct SongScorePreview: View {
     /// Refresh one chart only when visible or after an explicit retry.
     private func load() async {
         let requested = requestKey
-        state = .loading
+        let isBackground = InPlaceRefreshTask.isBackground
+        loadGeneration += 1
+        let generation = loadGeneration
+        if !isBackground { state = .loading }
         do {
             let payload = try await session.leaderboard(
                 songId: song.songId, instrument: instrument,
                 page: 1, top: 10, leeway: requested.leeway
             )
             try Task.checkCancellation()
-            guard requested == requestKey else { return }
+            guard requested == requestKey, loadGeneration == generation else { return }
             state = .loaded(payload)
             loadedKey = requested
         } catch is CancellationError {
@@ -328,7 +344,8 @@ struct SongScorePreview: View {
         } catch let error as URLError where error.code == .cancelled {
             return
         } catch {
-            guard !Task.isCancelled, requested == requestKey else { return }
+            guard !Task.isCancelled, requested == requestKey, loadGeneration == generation else { return }
+            if isBackground, loadedKey == requested, case .loaded = state { return }
             state = .failed(error.localizedDescription)
         }
     }

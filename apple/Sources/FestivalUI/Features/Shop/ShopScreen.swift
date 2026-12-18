@@ -54,6 +54,8 @@ struct ShopScreen: View {
     @State private var state = LoadState.loading
     @State private var retryRevision = 0
     @State private var loadedKey: RequestKey?
+    @State private var loadGeneration = 0
+    @State private var lastSyncToken: SyncRefreshToken?
     /// First staggered reveal finished; recycled rows then appear without fading.
     @State private var staggerSettled = false
     /// Artwork grid width (Mac ↑/↓ step one grid row).
@@ -80,14 +82,13 @@ struct ShopScreen: View {
     }
 
     private struct RequestKey: Equatable {
-        let publicationRevision: Int
+
         let visible: Bool
         let retryRevision: Int
     }
 
     private var requestKey: RequestKey {
         RequestKey(
-            publicationRevision: session.publicationRevision,
             visible: isVisible, retryRevision: retryRevision
         )
     }
@@ -117,6 +118,19 @@ struct ShopScreen: View {
     /// The saved sort, normalized to the Item Shop's modes.
     private var appliedSort: ShopSortChoice {
         ShopSortChoice(mode: sortMode, ascending: sortAscending)
+    }
+
+    /// Validated catalogue rows that match both the loaded Shop feed and the session's
+    /// current publication; empty on mismatch so Shop badges never combine with stale rows.
+    private func coherentSongs(for snapshot: ShopSnapshot) -> [String: Song] {
+        guard snapshot.songDetailsError == nil,
+              let catalogueObservation = snapshot.catalogueObservation,
+              SongShopPublicationPolicy.matches(
+                  catalogue: catalogueObservation,
+                  shop: snapshot.payload.observedPublicationId,
+                  current: session.publicationId
+              ) else { return [:] }
+        return snapshot.songsById
     }
 
     /// Filter, then sort, a loaded Shop's offers (pattern `catalogue-sort` R2, R7).
@@ -167,7 +181,7 @@ struct ShopScreen: View {
                     // The settle timer starts at the gate's reveal, not at the load.
                     .task {
                         await FadeStagger.settle(
-                            afterRevealing: appliedFilter.filtered(snapshot.payload.sortedSongs).count
+                            afterRevealing: snapshot.payload.sortedSongs.count
                         ) {
                             staggerSettled = true
                         }
@@ -231,11 +245,28 @@ struct ShopScreen: View {
                 preferredMode = grid ? .grid : .list
             } : nil
         ))
+        .task(id: session.syncToken(for: [.shop, .songs, .publication])) {
+            let token = session.syncToken(for: [.shop, .songs, .publication])
+            guard isVisible, case .loaded = state else { return }
+            guard let previous = lastSyncToken else {
+                lastSyncToken = token
+                return
+            }
+            guard previous != token else { return }
+            await InPlaceRefreshTask.run { await load() }
+        }
         .task(id: requestKey) {
             guard isVisible else { return }
             // Returning from Song Detail re-runs `.task`; keep the loaded list instead
-            // of flashing the spinner and re-priming art (jitter on Back).
-            if case .loaded = state, loadedKey == requestKey { return }
+            // of flashing the spinner and re-priming art (jitter on Back), unless a sync
+            // revision arrived while hidden.
+            if case .loaded = state, loadedKey == requestKey {
+                let current = session.syncToken(for: [.shop, .songs, .publication])
+                if lastSyncToken != current {
+                    await InPlaceRefreshTask.run { await load() }
+                }
+                return
+            }
             await load()
         }
     }
@@ -243,16 +274,24 @@ struct ShopScreen: View {
     /// Load shop first, then disclose a separately failed detail-catalog read.
     private func load() async {
         let requested = requestKey
-        state = .loading
+        let isBackground = InPlaceRefreshTask.isBackground
+        let startedToken = session.syncToken(for: [.shop, .songs, .publication])
+        loadGeneration += 1
+        let generation = loadGeneration
+        if !isBackground { state = .loading }
         do {
             let feed = try await session.shop()
             try Task.checkCancellation()
             if feed.sortedSongs.isEmpty {
-                guard requested == requestKey else { return }
+                guard requested == requestKey, loadGeneration == generation else { return }
                 state = .loaded(ShopSnapshot(
                     payload: feed, songsById: [:], songDetailsError: nil
                 ))
                 loadedKey = requested
+                lastSyncToken = startedToken
+                if isVisible, session.syncToken(for: [.shop, .songs, .publication]) != startedToken {
+                    await InPlaceRefreshTask.run { await load() }
+                }
                 return
             }
             // Warm the first screen's covers while the catalogue loads, so rows
@@ -273,10 +312,18 @@ struct ShopScreen: View {
                 let catalog = try await session.catalog()
                 try Task.checkCancellation()
                 catalogueObservation = catalog.observedPublicationId
-                songsById = Dictionary(
-                    catalog.catalog.songs.map { ($0.songId, $0) },
-                    uniquingKeysWith: { first, _ in first }
-                )
+                if SongShopPublicationPolicy.matches(
+                    catalogue: catalog.observedPublicationId,
+                    shop: feed.observedPublicationId,
+                    current: session.publicationId
+                ) {
+                    songsById = Dictionary(
+                        catalog.catalog.songs.map { ($0.songId, $0) },
+                        uniquingKeysWith: { first, _ in first }
+                    )
+                } else {
+                    detailsError = "Waiting for the catalogue to match the current Item Shop publication."
+                }
             } catch is CancellationError {
                 return
             } catch let error as URLError where error.code == .cancelled {
@@ -285,18 +332,23 @@ struct ShopScreen: View {
                 detailsError = error.localizedDescription
             }
             await primed
-            guard !Task.isCancelled, requested == requestKey else { return }
+            guard !Task.isCancelled, requested == requestKey, loadGeneration == generation else { return }
             state = .loaded(ShopSnapshot(
                 payload: feed, songsById: songsById, songDetailsError: detailsError,
                 catalogueObservation: catalogueObservation
             ))
             loadedKey = requested
+            lastSyncToken = startedToken
+            if isVisible, session.syncToken(for: [.shop, .songs, .publication]) != startedToken {
+                await InPlaceRefreshTask.run { await load() }
+            }
         } catch is CancellationError {
             return
         } catch let error as URLError where error.code == .cancelled {
             return
         } catch {
-            guard !Task.isCancelled, requested == requestKey else { return }
+            guard !Task.isCancelled, requested == requestKey, loadGeneration == generation else { return }
+            if isBackground, loadedKey == requested, case .loaded = state { return }
             state = .failed(ServiceIssue(error))
         }
     }
@@ -373,7 +425,7 @@ struct ShopScreen: View {
                             }
                         }
                         .macKeyboardRows(
-                            columns: columns, Self.keyRows(offers, catalogue: snapshot.songsById, grid: false)
+                            columns: columns, Self.keyRows(offers, catalogue: coherentSongs(for: snapshot), grid: false)
                         )
                         .padding(.horizontal, 16)
                         .padding(.vertical, 8)
@@ -402,7 +454,7 @@ struct ShopScreen: View {
                             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { gridWidth = $0 }
                             .macKeyboardRows(
                                 columns: ShopGridPolicy.columnCount(width: gridWidth, layout: layout),
-                                Self.keyRows(offers, catalogue: snapshot.songsById, grid: true)
+                                Self.keyRows(offers, catalogue: coherentSongs(for: snapshot), grid: true)
                             )
                         }
                         .padding(16)
@@ -580,6 +632,13 @@ struct ShopScreen: View {
                 symbol: "exclamationmark.triangle"
             )
             .accessibilityIdentifier("fst.shop.song-details-error")
+        } else if snapshot.catalogueObservation != nil, coherentSongs(for: snapshot).isEmpty,
+                  !snapshot.songsById.isEmpty {
+            FreshnessDisclosure(
+                message: "Song details unavailable: Waiting for the catalogue to match the current Item Shop publication.",
+                symbol: "exclamationmark.triangle"
+            )
+            .accessibilityIdentifier("fst.shop.song-details-error")
         }
     }
 
@@ -617,7 +676,7 @@ struct ShopScreen: View {
     private func listOffer(_ offer: ShopSong, snapshot: ShopSnapshot) -> some View {
         let large = dynamicTypeSize.isAccessibilitySize
         let row = ShopRowPolicy.row(
-            for: offer, catalogue: snapshot.songsById,
+            for: offer, catalogue: coherentSongs(for: snapshot),
             hidden: hideShop, highlightingDisabled: disableHighlights,
             reservesBag: !large
         )
@@ -694,7 +753,7 @@ struct ShopScreen: View {
     ///   - snapshot: Optional current-catalog song for native Detail navigation.
     /// - Returns: One square artwork card.
     private func gridOffer(_ offer: ShopSong, snapshot: ShopSnapshot) -> some View {
-        let song = snapshot.songsById[offer.songId]
+        let song = coherentSongs(for: snapshot)[offer.songId]
         return GeometryReader { geometry in
             Link(destination: offer.shopUrl) {
                 ZStack(alignment: .bottomLeading) {

@@ -278,39 +278,39 @@ public struct MacRootView: View {
         case .rivals:
             listDetail(.rivals, destination: destination) { _ in
                 RivalsScreen(session: session, showsRootTrailingItems: true)
-                    .refreshesOnPublication(session: session)
+                    .refreshesOnPublication(session: session, adopt: { _ in true })
                     .firstRun(.rivals, session: session)
                     .id(session.selectedPlayer?.accountId)
             }
         case .leaderboards:
             listDetail(.leaderboards, destination: destination) { _ in
                 LeaderboardsScreen(session: session)
-                    .refreshesOnPublication(session: session)
+                    .refreshesOnPublication(session: session, adopt: { _ in true })
                     .firstRun(.leaderboards, session: session)
             }
         case .suggestions:
             stack(destination) {
                 SuggestionsScreen(session: session, visibleInstruments: visibleInstruments)
-                    .refreshesOnPublication(session: session)
+                    .refreshesOnPublication(session: session, adopt: { _ in true })
                     .firstRun(.suggestions, session: session)
             }
         case .statistics:
             stack(destination) {
                 StatisticsScreen(session: session)
-                    .refreshesOnPublication(session: session)
+                    .refreshesOnPublication(session: session, adopt: { _ in true })
                     .firstRun(.statistics, session: session)
             }
         case .compete:
             // Its rival rows open Rival Detail beside it (issue #369).
             listDetail(.compete, destination: destination) { _ in
                 CompeteScreen(session: session)
-                    .refreshesOnPublication(session: session)
+                    .refreshesOnPublication(session: session, adopt: { _ in true })
                     .firstRun(.compete, session: session)
             }
         case .shop:
             stack(destination) {
                 ShopScreen(session: session, isVisible: navigation.currentPath.isEmpty)
-                    .refreshesOnPublication(session: session)
+                    .refreshesOnPublication(session: session, adopt: { _ in true })
                     .firstRun(.shop, session: session)
             }
         }

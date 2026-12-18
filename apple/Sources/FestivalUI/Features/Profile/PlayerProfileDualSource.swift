@@ -97,11 +97,14 @@ struct PlayerRankHistoryPage: View {
         let accountId: String
         let instrument: Instrument
         let retry: Int
-        let publicationRevision: Int
+
     }
 
     @State private var phase = Phase.loading
     @State private var retryRevision = 0
+    @State private var settledKey: LoadKey?
+    @State private var loadGeneration = 0
+    @State private var lastSyncToken: SyncRefreshToken?
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @AppStorage("fst.accessibility.reduceMotion") private var appReduceMotion = false
 
@@ -131,9 +134,18 @@ struct PlayerRankHistoryPage: View {
             }
         }
         .accessibilityIdentifier("fst.dual.rank-history.\(instrument.rawValue)")
+        .task(id: session.syncToken(for: [.publication, .selectedPlayerScores, .selectedBandScores, .songs, .offlineData])) {
+            let token = session.syncToken(for: [.publication, .selectedPlayerScores, .selectedBandScores, .songs, .offlineData])
+            guard let previous = lastSyncToken else {
+                lastSyncToken = token
+                return
+            }
+            guard previous != token else { return }
+            lastSyncToken = token
+            await InPlaceRefreshTask.run { await load() }
+        }
         .task(id: LoadKey(
             accountId: accountId, instrument: instrument, retry: retryRevision,
-            publicationRevision: session.publicationRevision
         )) {
             await load()
         }
@@ -141,17 +153,26 @@ struct PlayerRankHistoryPage: View {
 
     /// Read the pure rank-history GET, never player-stats.
     private func load() async {
-        phase = .loading
+        let key = LoadKey(accountId: accountId, instrument: instrument, retry: retryRevision)
+        let isBackground = InPlaceRefreshTask.isBackground
+        loadGeneration += 1
+        let generation = loadGeneration
+        if !isBackground { phase = .loading }
         do {
             let history = try await session.playerRankHistory(instrument: instrument, accountId: accountId)
             try Task.checkCancellation()
+            guard loadGeneration == generation,
+                  LoadKey(accountId: accountId, instrument: instrument, retry: retryRevision) == key else { return }
+            settledKey = key
             phase = .loaded(history.rankedChronological)
         } catch is CancellationError {
             return
         } catch let error as URLError where error.code == .cancelled {
             return
         } catch {
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, loadGeneration == generation,
+                  LoadKey(accountId: accountId, instrument: instrument, retry: retryRevision) == key else { return }
+            if isBackground, settledKey == key, case .loaded = phase { return }
             phase = .failed(ServiceIssue(error))
         }
     }

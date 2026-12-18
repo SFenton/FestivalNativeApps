@@ -176,6 +176,13 @@ final class UKSongsHeaderSubtitleController {
         render()
     }
 
+    /// Updates an already committed count without advertising a new page load.
+    func synchronize(_ subtitle: String) {
+        if state.phase == .hidden { state.revealFirst(subtitle, now: now, cold: true) }
+        else { state.finishWork(subtitle, revealReady: true, now: now) }
+        render()
+    }
+
     /// Starts or updates work and returns the latest-wins revision.
     @discardableResult
     func begin(

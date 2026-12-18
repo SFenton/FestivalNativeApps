@@ -235,6 +235,7 @@ def run_guards(pattern: dict[str, Any], root: Path, report: Report,
                 candidates = (
                     (text.count("\n", 0, match.start()) + 1, match.group(0))
                     for match in regex.finditer(text)
+                    if not COMMENT.match(lines[text.count("\n", 0, match.start())])
                 )
             else:
                 candidates = (

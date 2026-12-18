@@ -49,6 +49,7 @@ final class UKFullRankingsViewController: UIViewController, UKPageToolsProviding
     private var selectedRowHeight: CGFloat = 0
     private var pager: UKRankingsPagerView?
     private var coveredPosition: (key: RequestKey, viewport: CGSize, offset: CGPoint)?
+    private var syncObserver: UKSyncRefreshObserver?
 
     /// Creates the screen for an instrument's board.
     ///
@@ -174,6 +175,12 @@ final class UKFullRankingsViewController: UIViewController, UKPageToolsProviding
             let id = session.selectedPlayer?.accountId
             selectedPlayerChanged(id)
         }
+        syncObserver = UKSyncRefreshObserver(session: session, domains: [.publication, .offlineData], view: view) { [weak self] in
+            guard let self, self.shownEntries != nil else { return false }
+            self.startLoad(background: true)
+            self.startSpotlight(background: true)
+            return true
+        }
         lastRankBy = rankBy
         startLoad()
         startSpotlight()
@@ -181,6 +188,7 @@ final class UKFullRankingsViewController: UIViewController, UKPageToolsProviding
 
     override func viewIsAppearing(_ animated: Bool) {
         super.viewIsAppearing(animated)
+        syncObserver?.viewWillAppear()
         guard let position = coveredPosition else { return }
         coveredPosition = nil
         guard ukWindowLayout.pose == .folded, position.key == requestKey else { return }
@@ -325,13 +333,15 @@ final class UKFullRankingsViewController: UIViewController, UKPageToolsProviding
 
     // MARK: Loading
 
-    private func startLoad() {
+    private func startLoad(background: Bool = false) {
         loadTask?.cancel()
         let requested = requestKey
-        state = .loading
-        render()
-        boardView.reserveChromeForLoading()
-        boardView.gate.update(key: requested, isLoading: true)
+        if !background {
+            state = .loading
+            render()
+            boardView.reserveChromeForLoading()
+            boardView.gate.update(key: requested, isLoading: true)
+        }
         loadTask = Task { [weak self] in
             guard let self else { return }
             do {
@@ -351,7 +361,8 @@ final class UKFullRankingsViewController: UIViewController, UKPageToolsProviding
                 state = .loaded(payload)
                 boardView.gate.update(key: requested, isLoading: false)
                 revealChromeIfReady()
-                render()
+                syncObserver?.flushIfNeeded()
+                render(refreshReason: background ? .backgroundSync : .userIntentChange)
                 revealFocusIfNeeded(payload)
             } catch is CancellationError {
                 return
@@ -359,20 +370,20 @@ final class UKFullRankingsViewController: UIViewController, UKPageToolsProviding
                 return
             } catch {
                 guard requested == requestKey else { return }
-                state = .failed(ServiceIssue(error))
+                if !background || shownEntries == nil { state = .failed(ServiceIssue(error)) }
                 boardView.gate.update(key: requested, isLoading: false)
-                render()
+                render(refreshReason: background ? .backgroundSync : .userIntentChange)
             }
         }
     }
 
-    private func startSpotlight() {
+    private func startSpotlight(background: Bool = false) {
         spotlightTask?.cancel()
         guard let accountId = session.selectedPlayer?.accountId else {
             spotlightState = .loading
             return
         }
-        spotlightState = .loading
+        if !background { spotlightState = .loading }
         spotlightTask = Task { [weak self] in
             guard let self else { return }
             do {
@@ -382,9 +393,14 @@ final class UKFullRankingsViewController: UIViewController, UKPageToolsProviding
             } catch is CancellationError {
                 return
             } catch {
-                spotlightState = .failed(ServiceIssue(error))
+                if !background {
+                    spotlightState = .failed(ServiceIssue(error))
+                } else if case .loaded = spotlightState {
+                } else {
+                    spotlightState = .failed(ServiceIssue(error))
+                }
             }
-            render()
+            render(refreshReason: background ? .backgroundSync : .userIntentChange)
         }
     }
 
@@ -477,7 +493,7 @@ final class UKFullRankingsViewController: UIViewController, UKPageToolsProviding
         return !boardView.collectionView.visibleCells.isEmpty
     }
 
-    private func render() {
+    private func render(refreshReason: InPlaceRefreshReason = .userIntentChange) {
         guard isViewLoaded else { return }
         ukSetPageTitle(
             pageTitle, mode: .inline, titleIcon: combo == nil ? instrument : nil,
@@ -527,7 +543,7 @@ final class UKFullRankingsViewController: UIViewController, UKPageToolsProviding
         let footer = (shownEntries != nil && showsFooter(placement)) ? makeFooter(columns: columns) : nil
         let pinned = footer.map { pins($0) } ?? true
         if let footer, !pinned { tails.append(("footer", footer)) }
-        boardView.setContent(headViews: heads, rowItems: rows, tailViews: tails)
+        boardView.setContent(headViews: heads, rowItems: rows, tailViews: tails, refreshReason: refreshReason)
         applyStatus(statusView)
         applyChrome(footer: pinned ? footer : nil)
     }

@@ -41,6 +41,8 @@ struct BandDetailScreen: View {
     @AppStorage(ExperimentalRanks.storageKey) private var experimentalRanks = ExperimentalRanks.defaultValue
     @State private var songsById: [String: Song] = [:]
     @State private var quickLinks = QuickLinksController()
+    @State private var lastSyncToken: SyncRefreshToken?
+    @State private var loadGeneration = 0
     /// History card width, so the chart opens on its final page size.
     @State private var historyCardWidth: CGFloat = 0
     @Environment(\.deviceLayout) private var layout
@@ -130,8 +132,30 @@ struct BandDetailScreen: View {
         .onChange(of: selectedRankBy) { _, metric in
             PagePreferenceStore().set(PagePreferences.bandDetailRankBy, metric)
         }
-        .task(id: teamKey) { await loadDetail() }
-        .task { await loadSongLookup() }
+        .task(id: teamKey) {
+            loadGeneration += 1
+            let generation = loadGeneration
+            await loadDetail(generation: generation)
+        }
+        .task {
+            await loadSongLookup(generation: loadGeneration)
+        }
+        .task(id: SyncTaskTrigger(token: session.syncToken(for: Self.syncDomains), isLoaded: isDetailLoaded)) {
+            let token = session.syncToken(for: Self.syncDomains)
+            guard case .loaded = detailState else { return }
+            guard let previous = lastSyncToken else {
+                lastSyncToken = token
+                return
+            }
+            guard previous != token else { return }
+            var delaySeconds: UInt64 = 2
+            while !Task.isCancelled, lastSyncToken != token,
+                  session.syncToken(for: Self.syncDomains) == token {
+                if await refreshInPlace() { break }
+                try? await Task.sleep(nanoseconds: delaySeconds * 1_000_000_000)
+                delaySeconds = min(delaySeconds * 2, 30)
+            }
+        }
     }
 
     // MARK: Unresolvable bandId
@@ -186,9 +210,17 @@ struct BandDetailScreen: View {
             }
             .quickLinks(quickLinks, title: "Quick Links")
             .festivalRefreshable {
-                await loadDetail(force: true)
-                await loadHistory()
-                await loadSongs()
+                loadGeneration += 1
+                let generation = loadGeneration
+                let startedToken = session.syncToken(for: Self.syncDomains)
+                let detailOK = await loadDetail(force: true, generation: generation)
+                let historyOK = await loadHistory(generation: generation)
+                let songsOK = await loadSongs(generation: generation)
+                let lookupOK = await loadSongLookup(generation: generation)
+                if detailOK && historyOK && songsOK && lookupOK,
+                   !Task.isCancelled, generation == loadGeneration {
+                    lastSyncToken = startedToken
+                }
             }
         }
     }
@@ -489,53 +521,133 @@ struct BandDetailScreen: View {
 
     // MARK: Loading
 
+    private struct SyncTaskTrigger: Equatable {
+        let token: SyncRefreshToken
+        let isLoaded: Bool
+    }
+
+    private var isDetailLoaded: Bool {
+        if case .loaded = detailState { return true }
+        return false
+    }
+
+    private static let syncDomains: [SyncRefreshDomain] = [
+        .publication, .selectedPlayerScores, .selectedBandScores, .songs, .offlineData,
+    ]
+
     /// Load the band's ranking row, then its history and songs.
     ///
-    /// - Parameter force: Reissue every read (pull-to-refresh) rather than only
-    ///   the first attempt.
-    private func loadDetail(force: Bool = false) async {
-        guard let bandType, let teamKey, !teamKey.isEmpty else { return }
-        if force { detailState = .loading }
+    /// - Parameters:
+    ///   - force: Reissue every read (pull-to-refresh) rather than only the first attempt.
+    ///   - generation: Generation token guarding against superseded responses overwriting newer state.
+    @discardableResult
+    private func loadDetail(force: Bool = false, generation: Int? = nil) async -> Bool {
+        guard let bandType, let teamKey, !teamKey.isEmpty else { return false }
+        let expectedGeneration: Int
+        if let generation {
+            expectedGeneration = generation
+        } else if force {
+            loadGeneration += 1
+            expectedGeneration = loadGeneration
+        } else {
+            expectedGeneration = loadGeneration
+        }
+        let startedToken = session.syncToken(for: Self.syncDomains)
+        if force, case .loaded = detailState {} else if force { detailState = .loading }
         do {
             let payload = try await session.bandProfile(bandType: bandType, teamKey: teamKey)
+            try Task.checkCancellation()
+            guard expectedGeneration == loadGeneration else { return false }
             totalRankedTeams = payload.totalRankedTeams
             detailState = .loaded(payload.detail)
+            if !InPlaceRefreshTask.isBackground {
+                lastSyncToken = startedToken
+            }
+            return true
         } catch {
-            detailState = .failed(ServiceIssue(error))
+            guard !Task.isCancelled, expectedGeneration == loadGeneration else { return false }
+            if case .loaded = detailState {} else { detailState = .failed(ServiceIssue(error)) }
+            return false
         }
     }
 
-    private func loadHistory() async {
-        guard let bandType, let teamKey, !teamKey.isEmpty else { return }
-        historyState = .loading
+    @discardableResult
+    private func loadHistory(generation: Int? = nil) async -> Bool {
+        guard let bandType, let teamKey, !teamKey.isEmpty else { return false }
+        let expectedGeneration = generation ?? loadGeneration
+        if case .loaded = historyState {} else { historyState = .loading }
         do {
             let payload = try await session.bandRankHistory(bandType: bandType, teamKey: teamKey)
+            try Task.checkCancellation()
+            guard expectedGeneration == loadGeneration else { return false }
             historyState = .loaded(payload.response)
+            return true
         } catch {
-            historyState = .failed(ServiceIssue(error))
+            guard !Task.isCancelled, expectedGeneration == loadGeneration else { return false }
+            if case .loaded = historyState {} else { historyState = .failed(ServiceIssue(error)) }
+            return false
         }
     }
 
-    private func loadSongs() async {
-        guard let bandType, let teamKey, !teamKey.isEmpty else { return }
-        songsState = .loading
+    @discardableResult
+    private func loadSongs(generation: Int? = nil) async -> Bool {
+        guard let bandType, let teamKey, !teamKey.isEmpty else { return false }
+        let expectedGeneration = generation ?? loadGeneration
+        if case .loaded = songsState {} else { songsState = .loading }
         do {
             let payload = try await session.bandSongExtremes(bandType: bandType, teamKey: teamKey)
+            try Task.checkCancellation()
+            guard expectedGeneration == loadGeneration else { return false }
             songsState = .loaded(payload.response)
+            return true
         } catch {
-            songsState = .failed(ServiceIssue(error))
+            guard !Task.isCancelled, expectedGeneration == loadGeneration else { return false }
+            if case .loaded = songsState {} else { songsState = .failed(ServiceIssue(error)) }
+            return false
         }
+    }
+
+    @discardableResult
+    private func refreshInPlace() async -> Bool {
+        guard case .loaded = detailState else { return false }
+        loadGeneration += 1
+        let generation = loadGeneration
+        let startedToken = session.syncToken(for: Self.syncDomains)
+        var allSucceeded = false
+        await InPlaceRefreshTask.run {
+            allSucceeded = await withTaskGroup(of: Bool.self) { group in
+                group.addTask { await loadDetail(generation: generation) }
+                group.addTask { await loadHistory(generation: generation) }
+                group.addTask { await loadSongs(generation: generation) }
+                group.addTask { await loadSongLookup(generation: generation) }
+                var ok = true
+                for await result in group { ok = ok && result }
+                return ok
+            }
+        }
+        guard allSucceeded, !Task.isCancelled, generation == loadGeneration else { return false }
+        lastSyncToken = startedToken
+        return true
     }
 
     /// Build the songId → catalog lookup used to enrich Best/Worst Songs rows.
     ///
-    /// Best-effort: a failed or not-yet-loaded catalogue leaves rows on the raw
-    /// `songId` fallback rather than blocking or erroring the rest of the page.
-    private func loadSongLookup() async {
-        guard let payload = try? await session.catalog() else { return }
-        songsById = Dictionary(
-            payload.catalog.songs.map { ($0.songId, $0) }, uniquingKeysWith: { first, _ in first }
-        )
+    /// Best-effort on initial load: a failed or not-yet-loaded catalogue leaves rows on the raw
+    /// `songId` fallback, while background refresh tracks its outcome so stale metadata retries.
+    @discardableResult
+    private func loadSongLookup(generation: Int? = nil) async -> Bool {
+        let expectedGeneration = generation ?? loadGeneration
+        do {
+            let payload = try await session.catalog()
+            try Task.checkCancellation()
+            guard expectedGeneration == loadGeneration else { return false }
+            songsById = Dictionary(
+                payload.catalog.songs.map { ($0.songId, $0) }, uniquingKeysWith: { first, _ in first }
+            )
+            return true
+        } catch {
+            return false
+        }
     }
 }
 

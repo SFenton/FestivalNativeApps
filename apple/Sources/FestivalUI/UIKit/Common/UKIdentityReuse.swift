@@ -66,7 +66,17 @@ protocol UKBindingKeyed: AnyObject {
 
     /// The last fully rendered key. `nil` means the hierarchy has not been built.
     var ukLastBindingKey: UKBindingKey? { get set }
+    /// Stable logical identity; it survives UIKit's reuse preparation.
+    var ukLastBindingIdentity: AnyHashable? { get set }
 }
+
+extension UKBindingKeyed {
+    /// Default implementation for legacy binding-only consumers.
+    var ukLastBindingIdentity: AnyHashable? { get { nil } set {} }
+}
+
+/// Whether a new binding builds a cell, rebinds another identity, or updates the same identity.
+enum UKBindingChange: Equatable { case initial, rebind, update }
 
 @MainActor
 extension UKBindingKeyed {
@@ -79,6 +89,16 @@ extension UKBindingKeyed {
         guard ukLastBindingKey != key else { return false }
         ukLastBindingKey = key
         return true
+    }
+
+    /// Records the logical identity and reports whether a mutable subtree can crossfade.
+    func ukBindingChange(key: UKBindingKey, identity: AnyHashable?) -> UKBindingChange {
+        let oldIdentity = ukLastBindingIdentity
+        let hadKey = ukLastBindingKey != nil
+        ukLastBindingIdentity = identity
+        guard ukBindingDidChange(key) else { return hadKey && oldIdentity == identity ? .update : .initial }
+        guard hadKey else { return .initial }
+        return oldIdentity == identity ? .update : .rebind
     }
 }
 
@@ -200,5 +220,12 @@ struct UKIdentityLRU<Identity: Hashable, Value> {
     /// Removes every retained value.
     mutating func removeAll() {
         entries.removeAll(keepingCapacity: true)
+    }
+
+    /// Evicts just one identity without invalidating unchanged mounted values.
+    @discardableResult
+    mutating func remove(_ identity: Identity) -> Value? {
+        guard let index = entries.firstIndex(where: { $0.identity == identity }) else { return nil }
+        return entries.remove(at: index).value
     }
 }

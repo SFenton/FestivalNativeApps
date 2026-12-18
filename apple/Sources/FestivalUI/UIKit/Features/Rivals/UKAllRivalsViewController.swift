@@ -33,7 +33,15 @@ final class UKAllRivalsViewController:
     >?
     private var fadeObserver: UKAccessibilityObserver?
     private var bucketViews: [AllRivalsBucketSection: UIView] = [:]
+    private var bucketGroups: [AllRivalsBucketSection: UKGroupSectionView] = [:]
+    private var rowViews: [String: UKRivalRowView] = [:]
+    private var renderedRowsByBucket: [AllRivalsBucketSection: [Row]] = [:]
     private var collectionView: UICollectionView { scrollView as! UICollectionView }
+    private var syncObserver: UKSyncRefreshObserver?
+    private var currentLoadTask: Task<Void, Never>?
+    private var loadGeneration = 0
+    private var hasRows = false
+    private var hasSettledState = false
 
     /// Creates the page.
     ///
@@ -151,6 +159,22 @@ final class UKAllRivalsViewController:
     }
 
     override func build() {
+        currentLoadTask?.cancel()
+        currentLoadTask = nil
+        loadGeneration += 1
+        bucketViews = [:]
+        bucketGroups = [:]
+        rowViews = [:]
+        renderedRowsByBucket = [:]
+        hasRows = false
+        hasSettledState = false
+        dataSource?.apply(NSDiffableDataSourceSnapshot(), animatingDifferences: false)
+        syncObserver = UKSyncRefreshObserver(session: session, domains: [.publication, .selectedPlayerScores, .selectedBandScores, .offlineData], view: view) { [weak self] in
+            guard let self, self.session.selectedPlayer != nil else { return }
+            let instruments = AllRivalsScreen.instruments(for: self.scope)
+            guard !instruments.isEmpty else { return }
+            self.load(scope: self.scope, instruments: instruments, background: true)
+        }
         let scope = scope
         let title = AllRivalsScreen.title(for: scope)
         ukSetPageTitle(
@@ -176,19 +200,35 @@ final class UKAllRivalsViewController:
         load(scope: scope, instruments: instruments)
     }
 
-    private func load(scope: RivalScope, instruments: [Instrument]) {
-        showLoading("Loading rivals")
-        runTask { [weak self] in
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        syncObserver?.viewWillAppear()
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        syncObserver?.viewDidAppear()
+    }
+
+    private func load(scope: RivalScope, instruments: [Instrument], background: Bool = false) {
+        currentLoadTask?.cancel()
+        loadGeneration += 1
+        let generation = loadGeneration
+        if !hasRows && !background { showLoading("Loading rivals") }
+        let task = Task { @MainActor [weak self] in
             guard let self else { return }
             do {
                 let rows = try await Self.rows(
-                    session: self.session, scope: scope, instruments: instruments
+                    session: self.session, scope: scope, instruments: instruments, background: background
                 )
-                guard !Task.isCancelled else { return }
-                self.show(rows, scope: scope)
+                guard !Task.isCancelled, self.loadGeneration == generation else { return }
+                self.show(rows, scope: scope, background: background)
             } catch is CancellationError {
+            } catch let error as URLError where error.code == .cancelled {
             } catch {
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, self.loadGeneration == generation else { return }
+                if background && self.hasSettledState { return }
+                self.hasSettledState = true
                 self.showStatus(
                     ServiceIssue(error), title: "Rivals Unavailable", scope: nil
                 ) { [weak self] in
@@ -196,11 +236,13 @@ final class UKAllRivalsViewController:
                 }
             }
         }
+        currentLoadTask = task
+        tasks = [task]
     }
 
     /// The scope's rivals, above first.
     private static func rows(
-        session: FestivalSession, scope: RivalScope, instruments: [Instrument]
+        session: FestivalSession, scope: RivalScope, instruments: [Instrument], background: Bool
     ) async throws -> [Row] {
         func make<Rival: RivalRowDisplayable>(
             _ above: [Rival], _ below: [Rival]
@@ -211,10 +253,20 @@ final class UKAllRivalsViewController:
         switch scope {
         case .song where AllRivalsScreen.isCommon(scope):
             var lists: [RivalsListResponse] = []
+            var firstError: (any Error)?
             for instrument in instruments {
-                if let list = try? await session.rivalsList(instrument: instrument) {
-                    lists.append(list)
+                do {
+                    lists.append(try await session.rivalsList(instrument: instrument))
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch let error as URLError where error.code == .cancelled {
+                    throw CancellationError()
+                } catch {
+                    if firstError == nil { firstError = error }
                 }
+            }
+            if let firstError, lists.isEmpty || background {
+                throw firstError
             }
             let result = RivalCommonRivals.intersect(lists)
             return make(result.above, result.below)
@@ -234,47 +286,112 @@ final class UKAllRivalsViewController:
         }
     }
 
-    private func show(_ rows: [Row], scope: RivalScope) {
+    private func show(_ rows: [Row], scope: RivalScope, background: Bool) {
+        let first = !hasRows
+        hasRows = !rows.isEmpty
+        hasSettledState = true
         guard !rows.isEmpty else {
+            bucketViews = [:]
+            bucketGroups = [:]
+            rowViews = [:]
+            renderedRowsByBucket = [:]
+            dataSource?.apply(NSDiffableDataSourceSnapshot(), animatingDifferences: false)
             showEmpty(
                 "No Rivals Yet", systemImage: "person.2.slash",
                 subtitle: "No rivals have been found for this scope yet."
             )
             return
         }
-        clearScrollReflowAnchors()
-        clearQuickLinks()
-        showScroll()
+        if first { showScroll() }
         let context = context
         let buckets = AllRivalsBucket.group(rows, direction: \.direction)
-        bucketViews = [:]
+        let activeSections = Set(buckets.map(\.section))
+        let activeAccountIds = Set(rows.map(\.accountId))
+        for section in bucketViews.keys where !activeSections.contains(section) {
+            bucketViews.removeValue(forKey: section)
+            bucketGroups.removeValue(forKey: section)
+            renderedRowsByBucket.removeValue(forKey: section)
+        }
+        for accountId in rowViews.keys where !activeAccountIds.contains(accountId) {
+            rowViews.removeValue(forKey: accountId)
+        }
+
+        clearScrollReflowAnchors()
         for bucket in buckets {
-            let bucketRows = bucket.rows.map { row in
-                let view = UKRivalRowView(
-                    displayName: row.displayName,
-                    behindCount: row.behindCount,
-                    aheadCount: row.aheadCount,
-                    direction: row.direction,
-                    identifier: "fst.all-rivals.row.\(row.accountId)"
-                )
-                let route = AppRoute.rivalDetail(
-                    rivalId: row.accountId, name: row.displayName, scope: scope
-                )
-                view.onSelect = { [weak self, weak navigator = context.navigator] in
-                    guard let self else { return }
-                    if self.ukSplitPane == .trailing {
-                        navigator?.push(route)
-                    } else {
-                        navigator?.selectDetail(route)
-                    }
-                }
-                return view
+            let previousRows = renderedRowsByBucket[bucket.section]
+            let group: UKGroupSectionView
+            let card: UIView
+            if let existingGroup = bucketGroups[bucket.section], let existingCard = bucketViews[bucket.section] {
+                group = existingGroup
+                card = existingCard
+            } else {
+                group = UKGroupSectionView()
+                card = group.ukPadded()
+                bucketGroups[bucket.section] = group
+                bucketViews[bucket.section] = card
             }
-            let card = UKRivalCards.section(rows: bucketRows)
-            bucketViews[bucket.section] = card
+            if previousRows != bucket.rows {
+                let bucketRowViews = bucket.rows.map { row -> UKRivalRowView in
+                    let view: UKRivalRowView
+                    if let existing = rowViews[row.accountId] {
+                        existing.update(
+                            displayName: row.displayName,
+                            behindCount: row.behindCount,
+                            aheadCount: row.aheadCount,
+                            direction: row.direction
+                        )
+                        view = existing
+                    } else {
+                        let created = UKRivalRowView(
+                            displayName: row.displayName,
+                            behindCount: row.behindCount,
+                            aheadCount: row.aheadCount,
+                            direction: row.direction,
+                            identifier: "fst.all-rivals.row.\(row.accountId)"
+                        )
+                        rowViews[row.accountId] = created
+                        view = created
+                    }
+                    let route = AppRoute.rivalDetail(
+                        rivalId: row.accountId, name: row.displayName, scope: scope
+                    )
+                    view.onSelect = { [weak self, weak navigator = context.navigator] in
+                        guard let self else { return }
+                        if self.ukSplitPane == .trailing {
+                            navigator?.push(route)
+                        } else {
+                            navigator?.selectDetail(route)
+                        }
+                    }
+                    return view
+                }
+                if previousRows?.map(\.accountId) != bucket.rows.map(\.accountId) {
+                    group.setRows(bucketRowViews)
+                }
+                renderedRowsByBucket[bucket.section] = bucket.rows
+            }
             registerScrollReflowAnchor(
                 "fst.all-rivals.section.\(bucket.id)", view: card
             )
+        }
+
+        let currentSections = dataSource?.snapshot().sectionIdentifiers ?? []
+        let nextSections = buckets.map(\.section)
+        let registerQuickLinks: () -> Void = { [weak self] in
+            guard let self else { return }
+            self.clearQuickLinks()
+            for bucket in buckets {
+                guard let card = self.bucketViews[bucket.section] else { continue }
+                self.registerQuickLink(bucket.section.quickLink, view: card)
+                if first { UKFadeIn.fadeIn(card) }
+            }
+        }
+        if !first, currentSections == nextSections {
+            collectionView.collectionViewLayout.invalidateLayout()
+            collectionView.layoutIfNeeded()
+            updateRowFade()
+            registerQuickLinks()
+            return
         }
 
         var snapshot = NSDiffableDataSourceSnapshot<
@@ -284,16 +401,19 @@ final class UKAllRivalsViewController:
             snapshot.appendSections([bucket.section])
             snapshot.appendItems([bucket.section], toSection: bucket.section)
         }
-        snapshot.reconfigureItems(snapshot.itemIdentifiers)
-        dataSource?.apply(snapshot, animatingDifferences: false) { [weak self] in
+        let motion = InPlaceRefreshMotion.resolve(
+            reason: background ? .backgroundSync : .initialLoad,
+            hasLoadedContent: !first,
+            reduceMotion: UKAccessibility.reduceMotion,
+            stillBackground: UKAccessibility.stillBackground,
+            keepFades: DebugAnimationOverride.keepFades,
+            fadeInEnabled: !UKAccessibility.reduceMotion
+        )
+        dataSource?.apply(snapshot, animatingDifferences: motion.animatesDifferences) { [weak self] in
             guard let self else { return }
             self.collectionView.layoutIfNeeded()
             self.updateRowFade()
-            for bucket in buckets {
-                guard let card = self.bucketViews[bucket.section] else { continue }
-                self.registerQuickLink(bucket.section.quickLink, view: card)
-                UKFadeIn.fadeIn(card)
-            }
+            registerQuickLinks()
         }
     }
 

@@ -41,6 +41,8 @@ struct PublicationRefreshBoundary<Content: View>: View {
     let onReveal: (() -> Void)?
     /// Silently consumes a publication whose already-rendered content is unchanged.
     let adopt: (@MainActor (Int) -> Bool)?
+    /// Asynchronously prepares coherent data while keeping mounted content visible.
+    let prepareAndAdopt: (@MainActor (Int) async -> Bool)?
     /// Whether the faded-out page stays mounted under the spinner. A page whose rows are a
     /// UIKit-backed `List` passes false: `accessibilityHidden` does not reach those rows, so
     /// VoiceOver could still read the old publication's rows under the spinner.
@@ -79,12 +81,14 @@ struct PublicationRefreshBoundary<Content: View>: View {
         prepare: ((Int) async -> Void)? = nil,
         onReveal: (() -> Void)? = nil,
         adopt: (@MainActor (Int) -> Bool)? = nil,
+        prepareAndAdopt: (@MainActor (Int) async -> Bool)? = nil,
         @ViewBuilder content: @escaping () -> Content
     ) {
         self.session = session
         self.prepare = prepare
         self.onReveal = onReveal
         self.adopt = adopt
+        self.prepareAndAdopt = prepareAndAdopt
         self.retainsHiddenContent = retainsHiddenContent
         self.content = content
         _transition = State(initialValue: PublicationRefreshTransition(revision: session.publicationRevision))
@@ -142,11 +146,27 @@ struct PublicationRefreshBoundary<Content: View>: View {
         }
         .transformPreference(FestivalPageTitleKey.self) { $0 = nil }
         .onChange(of: session.publicationRevision) { _, revision in
-            if transition.canAdoptSilently(revision), adopt?(revision) == true {
-                update { _ = $0.adoptSilently(revision) }
+            if transition.canAdoptSilently(revision), let adopt {
+                if adopt(revision) {
+                    adoptSilently(revision)
+                } else {
+                    update { $0.publicationChanged(to: revision) }
+                }
                 return
             }
+            if prepareAndAdopt != nil, transition.canAdoptSilently(revision) { return }
             update { $0.publicationChanged(to: revision) }
+        }
+        .task(id: session.syncToken(for: [.publication])) {
+            let revision = session.publicationRevision
+            guard let prepareAndAdopt, transition.canAdoptSilently(revision) else { return }
+            let adopted = await prepareAndAdopt(revision)
+            guard !Task.isCancelled, session.publicationRevision == revision else { return }
+            if adopted {
+                adoptSilently(revision)
+            } else {
+                update { $0.publicationChanged(to: revision) }
+            }
         }
         .onChange(of: anchorsFocus) { _, anchors in
             if !anchors { focus = PublicationRefreshFocus() }
@@ -264,6 +284,7 @@ struct PublicationRefreshBoundary<Content: View>: View {
                 focus.refreshStarted(focusInPage: inside)
                 if inside { PublicationRefreshAnnouncer.gate.focusClaimed(for: next.targetRevision) }
             }
+
         } else if reveals {
             focus.contentRevealed()
         }
@@ -276,6 +297,14 @@ struct PublicationRefreshBoundary<Content: View>: View {
             if reveals { onReveal?() }
             transition = next
         }
+    }
+
+    private func adoptSilently(_ revision: Int) {
+        let motion = InPlaceRefreshMotion.swiftUIAnimation(
+            reduceMotion: reduceMotion, stillBackground: DebugAnimationOverride.stillBackground,
+            keepFades: DebugAnimationOverride.keepFades, fadeInEnabled: fadeEnabled
+        )
+        withAnimation(motion) { update { _ = $0.adoptSilently(revision) } }
     }
 
     /// - Parameter duration: A duration.
@@ -393,7 +422,9 @@ extension View {
     ///
     /// - Parameter session: Shared app session.
     /// - Returns: The page inside a publication refresh boundary.
-    func refreshesOnPublication(session: FestivalSession) -> some View {
-        PublicationRefreshBoundary(session: session) { self }
+    func refreshesOnPublication(
+        session: FestivalSession, adopt: (@MainActor (Int) -> Bool)? = nil
+    ) -> some View {
+        PublicationRefreshBoundary(session: session, adopt: adopt) { self }
     }
 }

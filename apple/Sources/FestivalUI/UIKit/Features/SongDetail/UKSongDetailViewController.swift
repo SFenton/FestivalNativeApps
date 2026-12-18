@@ -24,7 +24,7 @@ protocol UKSongPreviewCard: UIView {
 final class UKSongDetailViewController:
     UIViewController, UKPageToolsProviding, UKBackgroundProviding, UIScrollViewDelegate,
     UKPageMenuProviding, UKScrollReflowSource {
-    private let song: Song
+    private var song: Song
     private let context: UKContext
     private var session: FestivalSession { context.session }
 
@@ -49,19 +49,19 @@ final class UKSongDetailViewController:
 
     /// What the page's first-appearance reads depend on.
     private struct GateKey: Hashable {
-        let publicationRevision: Int
+
         let accountId: String?
         let leeway: Double?
     }
 
     /// What the band previews depend on (not leeway: band scores are unfiltered).
     private struct BandKey: Hashable {
-        let publicationRevision: Int
+
         let accountId: String?
     }
 
     private struct ShopTaskKey: Equatable {
-        let publicationRevision: Int
+
         let hidden: Bool
         let contentShown: Bool
     }
@@ -70,10 +70,14 @@ final class UKSongDetailViewController:
     private let scrollView = UKControlScrollView()
     private let contentStack = UIStackView()
     private var hero: UIView?
+    private var heroArt: UKArtworkTileView?
     private var heroTitle: UKMarqueeLabel?
+    private var heroArtist: UKMarqueeLabel?
+    private var heroYearLabel: UKLabel?
     private let shopErrorHolder = UIView()
-    private var intensity: UIView?
+    private var intensity: UIStackView?
     private var intensityHeader: UIView?
+    private var intensityCard: UIView?
     private var historyHolder = UIView()
     private var historyView: UKSongScoreHistoryView?
     private var cardViews: [Instrument: UKSongScorePreviewView] = [:]
@@ -141,7 +145,7 @@ final class UKSongDetailViewController:
         let filter = UKSettings.bool("fst.settings.filterInvalidScores", default: false)
         let leeway = UserDefaults.standard.object(forKey: "fst.settings.leeway") as? Double ?? 1.0
         return GateKey(
-            publicationRevision: session.publicationRevision, accountId: session.selectedPlayer?.accountId,
+            accountId: session.selectedPlayer?.accountId,
             leeway: filter ? (leeway * 10).rounded() / 10 : nil
         )
     }
@@ -336,12 +340,27 @@ final class UKSongDetailViewController:
     /// Everything the page reads from the session: a new publication or profile restarts the
     /// gate, a Shop change updates the tools and the error line.
     private func sessionChanged() {
-        _ = session.publicationRevision
+        _ = session.syncToken(for: [.publication, .songs, .shop, .selectedPlayerScores, .selectedBandScores, .offlineData])
         _ = session.selectedPlayer?.accountId
         _ = session.shopOffersById[song.songId]
         _ = session.shopError
         _ = session.currentShop?.publicationId
         guard isViewLoaded else { return }
+        if let latest = session.committedCatalog?.catalog.songs.first(where: { $0.songId == song.songId }),
+           latest != song {
+            let previous = song
+            song = latest
+            updateSongMetadata(from: previous)
+        }
+        if ready {
+            gateTask?.cancel()
+            gateTask = Task { @MainActor [weak self] in
+                guard let self else { return }
+                await self.loadHistory()
+                await self.loadBandsIfNeeded(force: true)
+                self.applyHistory()
+            }
+        }
         gateChanged()
         shopTaskMaybeChanged()
         refreshShopError()
@@ -507,20 +526,22 @@ final class UKSongDetailViewController:
         prepareFirstContent(for: key)
     }
 
-    private func loadBandsIfNeeded() async {
-        let key = BandKey(publicationRevision: session.publicationRevision, accountId: session.selectedPlayer?.accountId)
-        guard bandKey != key else { return }
+    private func loadBandsIfNeeded(force: Bool = false) async {
+        let key = BandKey(accountId: session.selectedPlayer?.accountId)
+        guard force || bandKey != key else { return }
         guard let state = await SongBandPreviewLoader.load(session: session, songId: song.songId, accountId: key.accountId) else { return }
+        if force, case .failed = state, case .loaded = bandPreviews { return }
         bandPreviews = state
         bandKey = key
         for view in bandViews.values { view.state = state }
     }
 
     private func reloadBands() async {
-        bandPreviews = .loading
-        bandKey = nil
-        for view in bandViews.values { view.state = .loading }
-        await loadBandsIfNeeded()
+        if case .loaded = bandPreviews {} else {
+            bandPreviews = .loading
+            for view in bandViews.values { view.state = .loading }
+        }
+        await loadBandsIfNeeded(force: true)
     }
 
     private func loadHistory() async {
@@ -534,12 +555,12 @@ final class UKSongDetailViewController:
             historyEntries = payload.state == .available ? payload.response.history.filter { $0.songId == song.songId } : []
         } catch {
             guard !Task.isCancelled else { return }
-            historyEntries = []
+            if !(ready && !historyEntries.isEmpty) { historyEntries = [] }
         }
     }
 
     private func shopTaskMaybeChanged() {
-        let key = ShopTaskKey(publicationRevision: session.publicationRevision, hidden: hideShop, contentShown: ready)
+        let key = ShopTaskKey(hidden: hideShop, contentShown: ready)
         guard key != shopTaskKey else { return }
         shopTaskKey = key
         guard ready else { return }
@@ -621,7 +642,7 @@ final class UKSongDetailViewController:
             refreshShopError()
             fadeContent()
         } else { rebuildContent() }
-        shopTaskKey = ShopTaskKey(publicationRevision: session.publicationRevision, hidden: hideShop, contentShown: true)
+        shopTaskKey = ShopTaskKey(hidden: hideShop, contentShown: true)
         ukPageToolsDidChange()
         refreshQuickLinks()
     }
@@ -720,14 +741,15 @@ final class UKSongDetailViewController:
     private func makeHero() -> UIView {
         let art = UKArtworkTileView(size: 96)
         art.configure(raw: song.albumArt, session: session)
-        var details: [UIView] = []
-        if let year = song.year {
-            details.append(UKLabel(year.formatted(.number.grouping(.never))))
-        }
+        heroArt = art
+        let yearLabel = UKLabel(song.year.map { $0.formatted(.number.grouping(.never)) })
+        yearLabel.isHidden = song.year == nil
+        heroYearLabel = yearLabel
         let text = UKSongHeaderTextView(
-            title: song.title, artist: song.artist, titleFont: UKFont.font(.title1, weight: .bold), spacing: 8, details: details
+            title: song.title, artist: song.artist, titleFont: UKFont.font(.title1, weight: .bold), spacing: 8, details: [yearLabel]
         )
         heroTitle = text.titleView
+        heroArtist = text.artistView
         let row = UIStackView(arrangedSubviews: [art, text])
         row.spacing = 16
         row.alignment = .top
@@ -741,9 +763,62 @@ final class UKSongDetailViewController:
         // The page's h1: the rotor's first heading.
         holder.isAccessibilityElement = true
         holder.accessibilityTraits = .header
-        holder.accessibilityLabel = ([song.title, song.artist] + details.compactMap { ($0 as? UILabel)?.text }).joined(separator: ", ")
+        holder.accessibilityLabel = heroAccessibilityLabel(for: song)
         holder.accessibilityIdentifier = "fst.song-detail.hero-title"
         return holder
+    }
+
+    private func heroAccessibilityLabel(for song: Song) -> String {
+        var parts = [song.title, song.artist]
+        if let year = song.year { parts.append(year.formatted(.number.grouping(.never))) }
+        return parts.joined(separator: ", ")
+    }
+
+    private func updateSongMetadata(from previous: Song) {
+        let motion = InPlaceRefreshMotion.resolve(
+            reason: .backgroundSync, hasLoadedContent: ready,
+            reduceMotion: UKAccessibility.reduceMotion || UIAccessibility.isVoiceOverRunning,
+            stillBackground: DebugAnimationOverride.stillBackground,
+            keepFades: DebugAnimationOverride.keepFades,
+            fadeInEnabled: UKFadeIn.isEnabled
+        )
+        if song.title != previous.title {
+            if let heroTitle {
+                UKInPlaceValueUpdater.crossfade(heroTitle, motion: motion) { heroTitle.text = self.song.title }
+            }
+            ukSetPageTitle(
+                song.title, mode: .inline,
+                keepsNavigationBarVisible: true, managesCustomTitleView: true
+            )
+        }
+        if song.artist != previous.artist, let heroArtist {
+            UKInPlaceValueUpdater.crossfade(heroArtist, motion: motion) { heroArtist.text = self.song.artist }
+        }
+        if song.year != previous.year, let heroYearLabel {
+            let text = song.year.map { $0.formatted(.number.grouping(.never)) }
+            UKInPlaceValueUpdater.crossfade(heroYearLabel, motion: motion) {
+                heroYearLabel.text = text
+                heroYearLabel.isHidden = text == nil
+            }
+        }
+        if song.albumArt != previous.albumArt {
+            heroArt?.configure(raw: song.albumArt, session: session)
+        }
+        hero?.accessibilityLabel = heroAccessibilityLabel(for: song)
+        if song.title != previous.title || song.artist != previous.artist
+            || song.year != previous.year || song.albumArt != previous.albumArt {
+            applyBarTitle(animated: false)
+        }
+        if song.difficulty != previous.difficulty || song.usesKeyboardIcon != previous.usesKeyboardIcon,
+           let intensity {
+            let nextCard = makeIntensityCard()
+            if let previousCard = intensityCard {
+                intensity.removeArrangedSubview(previousCard)
+                previousCard.removeFromSuperview()
+            }
+            intensityCard = nextCard
+            intensity.addArrangedSubview(nextCard)
+        }
     }
 
     private func measureHeroTitle() {
@@ -851,6 +926,18 @@ final class UKSongDetailViewController:
     private func makeIntensity() -> UIView {
         let header = UKSectionHeaderView("Intensity")
         intensityHeader = header
+        let card = makeIntensityCard()
+        intensityCard = card
+        let column = UIStackView(arrangedSubviews: [header, card])
+        column.axis = .vertical
+        column.spacing = 12
+        column.accessibilityContainerType = .semanticGroup
+        column.accessibilityIdentifier = "fst.song-detail.intensity"
+        intensity = column
+        return column
+    }
+
+    private func makeIntensityCard() -> UIView {
         let iconSide: CGFloat = 22
         let cells: [UIView] = Instrument.allCases.compactMap { instrument in
             guard SongDetailPlan.charted(song).contains(instrument), let level = song.difficulty?.chartedValue(for: instrument) else { return nil }
@@ -884,13 +971,7 @@ final class UKSongDetailViewController:
             rows.addArrangedSubview(pair)
         }
         card.embed(rows, insets: UIEdgeInsets(top: 14, left: 14, bottom: 14, right: 14))
-        let column = UIStackView(arrangedSubviews: [header, card])
-        column.axis = .vertical
-        column.spacing = 12
-        column.accessibilityContainerType = .semanticGroup
-        column.accessibilityIdentifier = "fst.song-detail.intensity"
-        intensity = column
-        return column
+        return card
     }
 
     // MARK: Score History

@@ -31,6 +31,20 @@ final class UKGlobalSearchViewController:
         case title(GlobalSearchScope, first: Bool)
         case failure(GlobalSearchScope)
         case cards([CardID])
+
+        var logicalIDs: [String] {
+            switch self {
+            case let .title(scope, _): ["title:\(scope.rawValue)"]
+            case let .failure(scope): ["failure:\(scope.rawValue)"]
+            case let .cards(cards): cards.map { card in
+                switch card {
+                case let .song(id): "song:\(id)"
+                case let .player(id): "player:\(id)"
+                case let .band(id): "band:\(id)"
+                }
+            }
+            }
+        }
     }
 
     private enum EntranceID: Hashable {
@@ -91,6 +105,13 @@ final class UKGlobalSearchViewController:
     private var appearedItems: Set<EntranceID> = []
     private var entranceSettleTask: Task<Void, Never>?
     private var accessibilityObserver: UKAccessibilityObserver?
+    private var diff = UKDiffableRefreshCoordinator<Int, Item, String>()
+    private var displayedSongs: [String: Song] = [:]
+    private var displayedPlayers: [String: PlayerSearchResult] = [:]
+    private var displayedBands: [String: BandSearchResult] = [:]
+    private var displayedSongIssue: ServiceIssue?
+    private var displayedPlayerIssue: ServiceIssue?
+    private var displayedBandIssue: ServiceIssue?
 
     /// Creates a search page.
     ///
@@ -123,6 +144,7 @@ final class UKGlobalSearchViewController:
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        diff.observeSettle(collection)
         view.backgroundColor = .clear
         view.accessibilityIdentifier = ids("surface")
         navigationItem.largeTitleDisplayMode = GlobalSearchTitleStyle.resolve(asTab: asTab) == .inlineLarge ? .inline : .always
@@ -392,12 +414,11 @@ final class UKGlobalSearchViewController:
             case let .failure(scope):
                 let issue: ServiceIssue? = {
                     switch scope {
-                    case .songs: if case let .failed(issue) = model.songState { return issue }
-                    case .players: if case let .failed(issue) = model.playerState { return issue }
-                    case .bands: if case let .failed(issue) = model.bandState { return issue }
-                    case .all: break
+                    case .songs: return displayedSongIssue
+                    case .players: return displayedPlayerIssue
+                    case .bands: return displayedBandIssue
+                    case .all: return nil
                     }
-                    return nil
                 }()
                 guard let issue else { return }
                 let status = UKServiceStatusInlineView(
@@ -417,6 +438,14 @@ final class UKGlobalSearchViewController:
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         guard scrollView.isDragging || scrollView.isDecelerating else { return }
         entranceScope.noteContentOffset(scrollView.contentOffset.y)
+    }
+
+    func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+        if !decelerate { diff.scrollInteractionDidSettle() }
+    }
+
+    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+        diff.scrollInteractionDidSettle()
     }
 
     func ukScrollReflowPosition(in scrollView: UIScrollView) -> UKScrollReflowPosition? {
@@ -474,7 +503,7 @@ final class UKGlobalSearchViewController:
     ) -> UKSearchResultCardInput? {
         switch id {
         case let .song(id):
-            guard let song = model.songs.first(where: { $0.id == id }) else { return nil }
+            guard let song = displayedSongs[id] else { return nil }
             let subtitle = GlobalSearchResults.subtitle(for: song)
             return UKSearchResultCardInput(
                 content: .song(song, session: session) { [open] in open(.songDetail(song)) },
@@ -482,7 +511,7 @@ final class UKGlobalSearchViewController:
                 identifier: ids("result.song"), label: "\(song.title), \(subtitle)"
             )
         case let .player(id):
-            guard let player = model.players.first(where: { $0.accountId == id }) else { return nil }
+            guard let player = displayedPlayers[id] else { return nil }
             return UKSearchResultCardInput(
                 content: .player(player) { [session, open] in
                     if session.selectedPlayer?.accountId == player.accountId {
@@ -495,7 +524,7 @@ final class UKGlobalSearchViewController:
                 identifier: ids.player(player.accountId), label: player.displayName
             )
         case let .band(id):
-            guard let band = model.bands.first(where: { $0.id == id }) else { return nil }
+            guard let band = displayedBands[id] else { return nil }
             return UKSearchResultCardInput(
                 content: .band(band, onOpen: open), rowInsets: rowInsets,
                 identifier: ids("result.band"), label: PlayerBandRow.spokenLabel(band)
@@ -569,15 +598,15 @@ final class UKGlobalSearchViewController:
         }
         bottomField?.text = query
 
-        hint.isHidden = true
-        spinner.isHidden = true
-        emptyState.isHidden = true
+        var showsHint = false
+        var showsSpinner = false
+        var showsEmptyState = false
         var items: [Item] = []
         if !hasQuery {
             hint.text = GlobalSearch.enterQueryHint(for: scope, targets: model.targets)
-            hint.isHidden = false
+            showsHint = true
         } else if searching {
-            spinner.isHidden = false
+            showsSpinner = true
         } else if empty, let state = GlobalSearch.emptyState(scope: scope, query: query, targets: model.targets) {
             // The shared empty state (empty-error-states R5/R8), read as one element (#299).
             emptyState.subviews.forEach { $0.removeFromSuperview() }
@@ -594,7 +623,7 @@ final class UKGlobalSearchViewController:
                 emptyView.leadingAnchor.constraint(equalTo: emptyState.leadingAnchor),
                 emptyView.trailingAnchor.constraint(equalTo: emptyState.trailingAnchor),
             ])
-            emptyState.isHidden = false
+            showsEmptyState = true
         } else {
             for section in scope.sections(in: model.targets) {
                 let shown = GlobalSearch.showsSectionTitle(section, scope: scope, outcomes: outcomes)
@@ -625,37 +654,121 @@ final class UKGlobalSearchViewController:
                 items += rows
             }
         }
+        let nextSongs = Dictionary(model.songs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let nextPlayers = Dictionary(model.players.map { ($0.accountId, $0) }, uniquingKeysWith: { first, _ in first })
+        let nextBands = Dictionary(model.bands.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let nextSongIssue: ServiceIssue? = {
+            if case let .failed(issue) = model.songState { return issue }; return nil
+        }()
+        let nextPlayerIssue: ServiceIssue? = {
+            if case let .failed(issue) = model.playerState { return issue }; return nil
+        }()
+        let nextBandIssue: ServiceIssue? = {
+            if case let .failed(issue) = model.bandState { return issue }; return nil
+        }()
+        let commitDisplayed: () -> Void = { [weak self] in
+            guard let self else { return }
+            self.displayedSongs = nextSongs
+            self.displayedPlayers = nextPlayers
+            self.displayedBands = nextBands
+            self.displayedSongIssue = nextSongIssue
+            self.displayedPlayerIssue = nextPlayerIssue
+            self.displayedBandIssue = nextBandIssue
+        }
         updateEntrances(for: items, reflowing: reflowing)
         var snapshot = NSDiffableDataSourceSnapshot<Int, Item>()
         snapshot.appendSections([0])
         snapshot.appendItems(items, toSection: 0)
-        if reflowing, let previous = dataSource?.snapshot() {
-            snapshot.reconfigureItems(items.filter {
-                previous.indexOfItem($0) != nil
+        if let dataSource {
+            let old = dataSource.snapshot().itemIdentifiers
+            let previous = old.flatMap(\.logicalIDs)
+            let next = items.flatMap(\.logicalIDs)
+            let captureVisible: () -> [String] = { [weak self] in
+                guard let self else { return [] }
+                return self.collection.indexPathsForVisibleItems.sorted()
+                    .compactMap { dataSource.itemIdentifier(for: $0) }
+                    .flatMap(\.logicalIDs)
+            }
+            let captureFocus: () -> String? = { [weak self] in
+                guard let self,
+                      let path = UKInPlaceRefresh.focusedIndexPath(in: self.collection),
+                      let item = dataSource.itemIdentifier(for: path) else { return nil }
+                let ids = item.logicalIDs
+                if let cell = self.collection.cellForItem(at: path) as? UKSearchContentCell,
+                   let slotIndex = cell.focusedCardIndex(), ids.indices.contains(slotIndex) {
+                    return ids[slotIndex]
+                }
+                return ids.first
+            }
+            let visible = captureVisible()
+            let anchor = visible.first
+            let focusedID = captureFocus()
+            let changed = items.filter { old.contains($0) }
+            diff.apply(snapshot, to: dataSource, collectionView: collection, old: previous, new: next,
+                       visible: visible, anchor: anchor, changedItems: changed,
+                       reason: (reflowing || model.lastUpdateWasBackground) ? .backgroundSync : .userIntentChange,
+                       anchorY: { [weak self] id in
+                guard let self,
+                      let item = dataSource.snapshot().itemIdentifiers.first(where: { $0.logicalIDs.contains(id) }),
+                      let path = dataSource.indexPath(for: item),
+                      let frame = self.collection.layoutAttributesForItem(at: path)?.frame else { return nil }
+                return self.collection.convert(frame, to: self.view).minY
+            }, focus: focusedID, focusView: { [weak self] id in
+                guard let self,
+                      let item = dataSource.snapshot().itemIdentifiers.first(where: { $0.logicalIDs.contains(id) }),
+                      let path = dataSource.indexPath(for: item) else { return nil }
+                if let cell = self.collection.cellForItem(at: path) as? UKSearchContentCell,
+                   let slotIndex = item.logicalIDs.firstIndex(of: id),
+                   let card = cell.cardView(at: slotIndex) {
+                    return card
+                }
+                return self.collection.cellForItem(at: path)
+            }, emptyFallbackView: { [weak self] in
+                guard let self else { return nil }
+                return self.emptyState.isHidden ? self.view : self.emptyState
+            }, captureVisible: captureVisible, captureAnchor: { captureVisible().first },
+               captureFocus: captureFocus, willApply: commitDisplayed, onApplied: { [weak self] in
+                guard let self else { return }
+                self.hint.isHidden = !showsHint
+                self.spinner.isHidden = !showsSpinner
+                self.emptyState.isHidden = !showsEmptyState
+                self.resultsHost.isHidden = items.isEmpty
             })
+        } else {
+            commitDisplayed()
+            hint.isHidden = !showsHint
+            spinner.isHidden = !showsSpinner
+            emptyState.isHidden = !showsEmptyState
+            resultsHost.isHidden = items.isEmpty
         }
-        if !reflowing, let previous = dataSource?.snapshot(),
-           previous.itemIdentifiers != snapshot.itemIdentifiers {
-            collection.ukScrollReflowIntentDidChange()
-        }
-        dataSource?.apply(snapshot, animatingDifferences: false)
-        resultsHost.isHidden = items.isEmpty
-        if !reflowing { scheduleAnnouncement(model.resultAnnouncement) }
+        if !reflowing, !model.lastUpdateWasBackground { scheduleAnnouncement(model.resultAnnouncement) }
     }
 
     private func updateEntrances(for items: [Item], reflowing: Bool) {
         let key = model.songs.map { CardID.song($0.id) }
             + model.players.map { CardID.player($0.accountId) }
             + model.bands.map { CardID.band($0.id) }
+        let suppressEntrance = reflowing || model.lastUpdateWasBackground
         if !items.isEmpty, entranceKey != key {
+            let retained = entranceKey != nil
             entranceKey = key
-            appearedItems.removeAll()
-            entranceScope.noteContentOffset(collection.contentOffset.y)
-            entranceScope.reset()
-            entranceSettleTask?.cancel()
-            let count = GlobalSearch.staggerSlotTotal(scope: model.scope, outcomes: model.outcomes, targets: model.targets)
-            entranceSettleTask = Task { [weak self] in
-                await FadeStagger.settle(afterRevealing: count) { self?.entranceScope.close() }
+            if suppressEntrance {
+                entranceSettleTask?.cancel()
+                entranceScope.close()
+            } else {
+                if retained {
+                    appearedItems = appearedItems.filter { id in
+                        if case let .card(card) = id { return key.contains(card) }
+                        return true
+                    }
+                } else { appearedItems.removeAll() }
+                entranceScope.noteContentOffset(collection.contentOffset.y)
+                entranceScope.reset()
+                entranceSettleTask?.cancel()
+                let count = GlobalSearch.staggerSlotTotal(scope: model.scope, outcomes: model.outcomes, targets: model.targets)
+                entranceSettleTask = Task { [weak self] in
+                    await FadeStagger.settle(afterRevealing: count) { self?.entranceScope.close() }
+                }
             }
         }
         entranceSlots = [:]
@@ -667,7 +780,7 @@ final class UKGlobalSearchViewController:
             case let .cards(cards): cards.map(EntranceID.card)
             }
             for id in ids {
-                if reflowing { appearedItems.insert(id) }
+                if suppressEntrance { appearedItems.insert(id) }
                 entranceSlots[id] = next
                 next += 1
             }
@@ -696,8 +809,10 @@ final class UKGlobalSearchViewController:
         catalogueTask?.cancel()
         let model = model
         let session = session
-        catalogueTask = Task { @MainActor in
+        catalogueTask = Task { @MainActor [weak self] in
+            guard let self else { return }
             await model.refreshSongsAfterCatalogueRevision(session: session)
+            guard !Task.isCancelled else { return }
             self.render()
         }
     }
@@ -858,6 +973,16 @@ final class UKSearchCardsRow: UIView, UKWidthDependent {
         slots.forEach { $0.prepareForReuse() }
     }
 
+    func focusedSlotIndex() -> Int? {
+        guard let focused = UIAccessibility.focusedElement(using: .notificationVoiceOver) as? UIView else { return nil }
+        return slots.prefix(shownSlotCount).firstIndex(where: { focused.isDescendant(of: $0) })
+    }
+
+    func slotView(at index: Int) -> UIView? {
+        guard index >= 0, index < shownSlotCount, index < slots.count else { return nil }
+        return slots[index]
+    }
+
     #if DEBUG
     /// Current cards in visual and VoiceOver order, for hosted accessibility assertions.
     var debugResultViews: [UIView] {
@@ -873,6 +998,10 @@ private final class UKSearchContentCell: UKSelfSizingCell {
     private var insets: UIEdgeInsets = .zero
     private var hostConstraints: [NSLayoutConstraint] = []
     private var entrances: [(UIView, Task<Void, Never>)] = []
+
+    func focusedCardIndex() -> Int? { cards?.focusedSlotIndex() }
+
+    func cardView(at index: Int) -> UIView? { cards?.slotView(at: index) }
 
     /// Pins the content inside the row's own insets.
     ///

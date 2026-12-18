@@ -76,6 +76,9 @@ struct SongsScreen: View, Equatable {
     @Environment(\.openProfile) private var openProfile
     @Environment(\.deviceLayout) private var deviceLayout
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @Environment(\.festivalFadeInEnabled) private var fadeEnabled
+    @AppStorage("fst.accessibility.reduceMotion") private var appReduceMotion = false
     /// Song to scroll back to after an iPhone Duo fold/unfold rebuilt this list (`/duo` D6).
     /// The anchor this instance already scrolled to.
     @AppStorage(PagePreferences.songsSortModeKey) private var sortMode = SongSortMode.title
@@ -120,7 +123,7 @@ struct SongsScreen: View, Equatable {
 
     /// Restart a single catalogue task on publication or tab/route visibility changes.
     private struct CatalogueTaskKey: Equatable {
-        let publicationRevision: Int
+        let token: SyncRefreshToken
         let visible: Bool
     }
 
@@ -134,7 +137,7 @@ struct SongsScreen: View, Equatable {
     }
 
     private struct ShopTaskKey: Equatable {
-        let publicationRevision: Int
+        let token: SyncRefreshToken
         let visible: Bool
         let hidden: Bool
         let retryRevision: Int
@@ -142,7 +145,7 @@ struct SongsScreen: View, Equatable {
 
     private struct ProfileTaskKey: Equatable {
         let selectionRevision: Int
-        let publicationRevision: Int
+        let token: SyncRefreshToken
         let visible: Bool
     }
 
@@ -269,7 +272,6 @@ struct SongsScreen: View, Equatable {
     /// The active header work status, ordered by publication/manual/filter/loading priority.
     private var headerWorkStatus: SongsHeaderSubtitleTransition.Status? {
         if manualHeaderRefresh { return .refreshing }
-        if session.publicationRevision != shownRevision { return .updating }
         if searchText != settledSearch || liveFilterWork == .filtering { return .filtering }
         if let liveFilterWork { return liveFilterWork }
         if case .loading = state { return .loading }
@@ -583,17 +585,23 @@ struct SongsScreen: View, Equatable {
         // publication is read by the refresh boundary's `prepare`, once the old list has
         // faded out, so the fading list never draws new rows.
         .task(id: CatalogueTaskKey(
-            publicationRevision: shownRevision, visible: isVisible
+            token: session.syncToken(for: [.songs, .publication]), visible: isVisible
         )) {
             guard isVisible else { return }
             switch state {
             case .loading, .failed:
                 await reload()
             case let .loaded(payload):
-                if shownRevision == session.publicationRevision,
-                   let current = session.publicationId,
-                   payload.observedPublicationId != current {
-                    await reload()
+                if let committed = session.committedCatalogPayload,
+                   SongsCatalogSource.canApplyQuietUpdate(committed, publicationId: session.publicationId,
+                       pendingPublicationId: session.pendingPublicationId) {
+                    if payload != committed {
+                        state = .loaded(committed)
+                        shownRevision = session.publicationRevision
+                        appliedCatalogRevision = session.catalogRevision
+                    }
+                } else if let current = session.publicationId, payload.observedPublicationId != current {
+                    await reload(publicationRefresh: true)
                 }
             }
         }
@@ -630,7 +638,7 @@ struct SongsScreen: View, Equatable {
             appliedCatalogRevision = session.catalogRevision
         }
         .task(id: ShopTaskKey(
-            publicationRevision: session.publicationRevision,
+            token: session.syncToken(for: [.shop, .publication]),
             visible: isVisible, hidden: hideShop, retryRevision: shopRetryRevision
         )) {
             guard isVisible && !hideShop else { return }
@@ -642,7 +650,7 @@ struct SongsScreen: View, Equatable {
         }
         .task(id: ProfileTaskKey(
             selectionRevision: session.selectionRevision,
-            publicationRevision: session.publicationRevision,
+            token: session.syncToken(for: [.selectedPlayerScores, .selectedBandScores, .publication]),
             visible: isVisible
         )) {
             guard isVisible else { return }
@@ -1556,15 +1564,27 @@ struct SongsScreen: View, Equatable {
         guard case .loaded = state, !manualHeaderRefresh,
               let committed = session.committedCatalogPayload,
               SongsCatalogSource.canApplyQuietUpdate(committed, publicationId: session.publicationId,
-                  pendingPublicationId: session.pendingPublicationId),
-              let renderedVisibleInputs = renderedBox.inputs else {
+                  pendingPublicationId: session.pendingPublicationId) else {
             return false
         }
+        guard (session.selectedPlayer == nil || session.hasCurrentPlayerScores(forCatalogue: committed.observedPublicationId)
+               || session.playerLoadState == .syncing),
+              (session.selectedBand == nil || session.hasCurrentBandScores(forCatalogue: committed.observedPublicationId)
+               || session.bandLoadState == .syncing) else { return false }
         let nextInputs = SongsVisibleInputs.make(
             pipeline: pipeline(for: committed), payload: committed
         )
-        guard renderedVisibleInputs == nextInputs else { return false }
-        state = .loaded(committed)
+        let motion = InPlaceRefreshMotion.swiftUIAnimation(
+            reduceMotion: systemReduceMotion || appReduceMotion,
+            stillBackground: DebugAnimationOverride.stillBackground,
+            keepFades: DebugAnimationOverride.keepFades,
+            fadeInEnabled: fadeEnabled
+        )
+        if let motion {
+            withAnimation(motion) { state = .loaded(committed) }
+        } else {
+            state = .loaded(committed)
+        }
         shownRevision = revision
         appliedCatalogRevision = session.catalogRevision
         renderedBox.inputs = nextInputs
@@ -1777,7 +1797,7 @@ private struct SongsHeaderSubtitleView: View {
                 return
             }
             if transition.phase == .subtitle, transition.displayedSubtitle != subtitle {
-                transition.begin(.updating, pendingSubtitle: subtitle, now: now)
+                transition.finishWork(subtitle, revealReady: true, now: now)
             }
             if status == nil { transition.finishWork(subtitle, revealReady: true, now: now) }
             return

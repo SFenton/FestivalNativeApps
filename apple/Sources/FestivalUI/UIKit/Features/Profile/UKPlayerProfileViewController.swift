@@ -2,7 +2,6 @@
 import FestivalCore
 import FestivalDesign
 import UIKit
-
 // MARK: - Player profile
 
 /// `/player/:accountId` and the Statistics hub: a player's profile, ported from
@@ -26,7 +25,6 @@ class UKPlayerProfileViewController: UKProfileScrollViewController, UKPageMenuPr
     private struct LoadKey: Hashable {
         let accountId: String
         let retry: Int
-        let publicationRevision: Int
     }
 
     private struct InstrumentViews {
@@ -41,6 +39,13 @@ class UKPlayerProfileViewController: UKProfileScrollViewController, UKPageMenuPr
         var instruments: [Instrument]
         var filterInvalid: Bool
         var leeway: Double
+    }
+
+    private struct NoticeState: Equatable {
+        var identityMessage: String?
+        var identityId: String?
+        var actionError: String?
+        var isPresent: Bool { identityMessage != nil || actionError != nil }
     }
 
     // MARK: Inputs
@@ -62,12 +67,16 @@ class UKPlayerProfileViewController: UKProfileScrollViewController, UKPageMenuPr
     private var actionError: String?
     private var identityBarItem: UIBarButtonItem?
     private var overviewGrid: UKStatGridView?
+    private var overviewSection: UIView?
+    private var noticeSection: UKGroupSectionView?
     private var instrumentViews: [Instrument: InstrumentViews] = [:]
     private var bandsSection: UIView?
     private var renderedSignature: Signature?
-    private var renderedNoticePresence = false
+    private var renderedNoticeState = NoticeState()
     private var renderedAccountId: String?
     private var settingsTask: Task<Void, Never>?
+    private var syncObserver: UKSyncRefreshObserver?
+    private var mountedAccountId: String?
     private lazy var sessionObserver = PlayerProfileSessionObserver { [weak self] in
         self?.sessionChanged($0)
     }
@@ -117,7 +126,7 @@ class UKPlayerProfileViewController: UKProfileScrollViewController, UKPageMenuPr
     }
 
     private var loadKey: LoadKey? {
-        accountId.map { LoadKey(accountId: $0, retry: retryRevision, publicationRevision: session.publicationRevision) }
+        accountId.map { LoadKey(accountId: $0, retry: retryRevision) }
     }
 
     private static let instrumentToggles: [(Instrument, String)] = [
@@ -169,13 +178,18 @@ class UKPlayerProfileViewController: UKProfileScrollViewController, UKPageMenuPr
         super.viewDidLoad()
         installQuickLinks()
         render()
+        syncObserver = UKSyncRefreshObserver(session: session, domains: [.publication, .selectedPlayerScores, .selectedBandScores, .songs, .offlineData], view: view) { [weak self] in
+            guard let self, let key = self.loadKey, self.loadedKey == key else { return false }
+            self.startLoad(key, background: true)
+            return true
+        }
         observations.observe { [weak self] in
             guard let self else { return }
             self.sessionObserver.receive(PlayerProfileSessionInput(
                 fixedAccountId: self.fixedAccountId, statistics: self.statistics,
                 selectedPlayer: self.session.selectedPlayer,
                 publicationId: self.session.publicationId,
-                publicationRevision: self.session.publicationRevision
+                sync: self.session.syncToken(for: [.publication, .selectedPlayerScores, .selectedBandScores, .songs, .offlineData])
             ))
         }
         settingsTask = Task { @MainActor [weak self] in
@@ -189,6 +203,7 @@ class UKPlayerProfileViewController: UKProfileScrollViewController, UKPageMenuPr
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         if ukRoute != nil { ukInstallAccountItems() }
+        syncObserver?.viewWillAppear()
         // Back from a pushed page keeps the shown ranks: the key is unchanged, so nothing reloads.
         loadIfNeeded()
     }
@@ -237,8 +252,7 @@ class UKPlayerProfileViewController: UKProfileScrollViewController, UKPageMenuPr
         }
         let key = id.map {
             LoadKey(
-                accountId: $0, retry: retryRevision,
-                publicationRevision: input.publicationRevision
+                accountId: $0, retry: retryRevision
             )
         }
         if let key, loadedKey != key, loadedKey != nil || loadTask == nil {
@@ -260,6 +274,14 @@ class UKPlayerProfileViewController: UKProfileScrollViewController, UKPageMenuPr
         actionError = nil
         rankPreloads = [:]
         historyPreloads = [:]
+        mountedAccountId = nil
+        overviewGrid = nil
+        overviewSection = nil
+        noticeSection = nil
+        bandsSection = nil
+        renderedNoticeState = NoticeState()
+        instrumentViews = [:]
+        resetProfileBody()
         render()
         loadIfNeeded()
     }
@@ -277,16 +299,21 @@ class UKPlayerProfileViewController: UKProfileScrollViewController, UKPageMenuPr
 
     private var loadTaskKey: LoadKey?
 
-    private func startLoad(_ key: LoadKey) {
+    private func startLoad(_ key: LoadKey, background: Bool = false) {
         loadTask?.cancel()
         loadTaskKey = key
         renderedAccountId = key.accountId
-        phase = .loading
-        render()
+        if !background {
+            phase = .loading
+            render()
+        }
         loadTask = Task { @MainActor [weak self] in
             guard let self else { return }
-            await self.load(key)
-            if !Task.isCancelled, self.loadFinished { self.loadedKey = key }
+            await self.load(key, background: background)
+            if !Task.isCancelled, self.loadFinished {
+                self.loadedKey = key
+                self.syncObserver?.flushIfNeeded()
+            }
             if self.loadTaskKey == key { self.loadTaskKey = nil }
         }
     }
@@ -300,7 +327,7 @@ class UKPlayerProfileViewController: UKProfileScrollViewController, UKPageMenuPr
 
     /// Read the public profile without selecting or persisting it, with the catalogue
     /// alongside, then every played visible instrument's ranking and rank history.
-    private func load(_ key: LoadKey) async {
+    private func load(_ key: LoadKey, background: Bool = false) async {
         do {
             let loaded = try await PlayerProfileLoader.load(
                 session: session, accountId: key.accountId, instruments: visibleInstruments
@@ -308,22 +335,26 @@ class UKPlayerProfileViewController: UKProfileScrollViewController, UKPageMenuPr
             guard !Task.isCancelled else { return }
             songsById = loaded.songsById
             guard let payload = loaded.payload else {
-                phase = .syncing
-                render()
+                if !background {
+                    phase = .syncing
+                    render()
+                }
                 return
             }
             rankPreloads = loaded.extras.ranks
             historyPreloads = loaded.extras.histories
             phase = .available(payload)
-            render(fadeIn: true)
+            render(fadeIn: !background)
         } catch is CancellationError {
             return
         } catch let error as URLError where error.code == .cancelled {
             return
         } catch {
             guard !Task.isCancelled else { return }
-            phase = .failed(ServiceIssue(error))
-            render()
+            if !background || !loadFinished {
+                phase = .failed(ServiceIssue(error))
+                render()
+            }
         }
     }
 
@@ -403,13 +434,56 @@ class UKPlayerProfileViewController: UKProfileScrollViewController, UKPageMenuPr
         let offset = scrollView.contentOffset
         let payload = effective(raw)
         let notice = identityNotice(payload)
+        let noticeState = NoticeState(
+            identityMessage: notice?.message,
+            identityId: notice?.accessibilityIdentifier,
+            actionError: actionError
+        )
         renderedSignature = signature
-        renderedNoticePresence = notice != nil || actionError != nil
-        instrumentViews = [:]
+        let instruments = visibleInstruments
+        let headers = (noticeState.isPresent ? ["notice"] : []) + ["overview", "instruments"]
+        let cardIDs = instruments.map(\.rawValue)
+        let instrumentModesMatch = instruments.allSatisfy { instrument in
+            guard let views = instrumentViews[instrument] else { return false }
+            let isEmpty = payload.profile.instrumentStats(instrument).songsPlayed == 0
+            return isEmpty == (views.stats == nil)
+        }
+        if mountedAccountId == accountId, instrumentModesMatch,
+           hasProfileBody(headers: headers, cards: cardIDs, footers: ["bands"]) {
+            if noticeState.isPresent, noticeState != renderedNoticeState {
+                _ = noticesCard(notice)
+            }
+            renderedNoticeState = noticeState
+            overviewGrid?.setTiles(overallTiles(payload))
+            for instrument in instruments {
+                guard let views = instrumentViews[instrument] else { continue }
+                let stats = payload.profile.instrumentStats(instrument)
+                views.stats?.update(tiles: PlayerProfileTiles.instrument(payload.profile, stats: stats, link: tileLink))
+                if let rank = rankPreloads[instrument] { views.stats?.update(rank: rank) }
+                views.history?.update(historyPreloads[instrument])
+                views.percentiles?.update(payload.profile.percentileBuckets(instrument))
+            }
+            refreshLinks()
+            return
+        }
+        if mountedAccountId != accountId {
+            instrumentViews = [:]
+            overviewSection = nil
+            overviewGrid = nil
+            bandsSection = nil
+            noticeSection = nil
+        }
+        renderedNoticeState = noticeState
         var sections: [UIView] = []
         var anchors: [(QuickLinkSection, UIView)] = []
-        if renderedNoticePresence { sections.append(noticesCard(notice)) }
-        let overview = overallSection(payload)
+        if noticeState.isPresent {
+            sections.append(noticesCard(notice))
+        } else {
+            noticeSection = nil
+        }
+        let overview = overviewSection ?? overallSection(payload)
+        overviewSection = overview
+        overviewGrid?.setTiles(overallTiles(payload))
         sections.append(overview)
         anchors.append((QuickLinkSection(id: "global", title: "Global Statistics", icon: .system("chart.bar.fill")), overview))
         let header = UKSectionHeaderView(
@@ -418,7 +492,6 @@ class UKPlayerProfileViewController: UKProfileScrollViewController, UKPageMenuPr
             usesSwiftUILeading: true, hingeProvider: hingeProvider
         )
         sections.append(UKProfileInset(header, horizontal: UKProfileMetrics.headerInset))
-        let instruments = visibleInstruments
         let tiles = instruments.map { instrumentSection(payload, instrument: $0, accountId: accountId) }
         let histories = instruments.map { instrumentViews[$0]?.history }
         for instrument in instruments {
@@ -445,21 +518,28 @@ class UKPlayerProfileViewController: UKProfileScrollViewController, UKPageMenuPr
             }
         }
         // Web `PlayerContent` appends the bands after the instrument sections: inline, not behind a link.
-        let bands = UKPlayerBandsPreviewSectionView(
+        let bands = bandsSection ?? UKPlayerBandsPreviewSectionView(
             session: session, accountId: accountId, displayName: displayName, routeDisplayName: routeDisplayName,
             layoutProvider: { [weak self] in self?.layout ?? .standardPhone },
             navigate: { [weak self] route in self?.context.navigator?.push(route) }
         )
         bandsSection = bands
         anchors.append((QuickLinkSection(id: "bands", title: "Bands", icon: .system("person.3.fill")), bands))
-        let grid = setProfileBody(UKProfilePageBody(
+        let grid = reconcileProfileBody(UKProfilePageBody(
             header: sections,
             cards: tiles,
             cardFits: { index, width, traits in
                 histories[index]?.fitsColumn(width: width, traits: traits) ?? true
             },
             footer: [bands]
-        ), fadeIn: fadeIn)
+        ), headerIDs: headers, cardIDs: cardIDs, footerIDs: ["bands"],
+            motion: .resolve(reason: fadeIn ? .initialLoad : .backgroundSync, hasLoadedContent: !fadeIn,
+                reduceMotion: UKAccessibility.reduceMotion, stillBackground: DebugAnimationOverride.stillBackground,
+                keepFades: DebugAnimationOverride.keepFades, fadeInEnabled: UKFadeIn.isEnabled))
+        if fadeIn {
+            for (index, section) in (sections + tiles + [bands]).enumerated() { UKFadeIn.fadeIn(section, staggerIndex: index) }
+        }
+        mountedAccountId = accountId
         scrollView.accessibilityIdentifier = "fst.player.available"
         setQuickLinks(anchors)
         for views in instrumentViews.values {
@@ -492,7 +572,8 @@ class UKPlayerProfileViewController: UKProfileScrollViewController, UKPageMenuPr
     /// Selection-pause notice and Select/Switch error, in one card shown only while either
     /// applies. The page title already names the player, so there is no avatar or name here.
     private func noticesCard(_ notice: PlayerProfileIdentityNotice?) -> UIView {
-        let section = UKGroupSectionView(rows: .flush(separatorInset: 16))
+        let section = noticeSection ?? UKGroupSectionView(rows: .flush(separatorInset: 16))
+        noticeSection = section
         var rows: [UIView] = []
         if let notice { rows.append(ukProfileNoticeRow(text: notice.message, identifier: notice.accessibilityIdentifier)) }
         if let actionError { rows.append(ukProfileNoticeRow(text: actionError, identifier: "fst.player.action-error")) }
@@ -532,6 +613,14 @@ class UKPlayerProfileViewController: UKProfileScrollViewController, UKPageMenuPr
     /// card). The header sits above its card, never inside it.
     private func instrumentSection(_ payload: PlayerProfilePayload, instrument: Instrument, accountId: String) -> UIView {
         let stats = payload.profile.instrumentStats(instrument)
+        if let existing = instrumentViews[instrument], (stats.songsPlayed == 0) == (existing.stats == nil) {
+            existing.stats?.update(tiles: PlayerProfileTiles.instrument(payload.profile, stats: stats, link: tileLink))
+            if let rank = rankPreloads[instrument] { existing.stats?.update(rank: rank) }
+            existing.history?.update(historyPreloads[instrument])
+            existing.percentiles?.update(payload.profile.percentileBuckets(instrument))
+            return existing.container
+        }
+        if instrumentViews[instrument] != nil { forgetProfileCard(instrument.rawValue) }
         var views: [UIView] = [UKProfileInstrumentHeader(instrument)]
         var entry = InstrumentViews(container: UIView())
         if stats.songsPlayed == 0 {
@@ -574,11 +663,24 @@ class UKPlayerProfileViewController: UKProfileScrollViewController, UKPageMenuPr
             return
         }
         let payload = effective(raw)
-        let noticePresence = identityNotice(payload) != nil || actionError != nil
-        if noticePresence != renderedNoticePresence {
+        let notice = identityNotice(payload)
+        let noticeState = NoticeState(
+            identityMessage: notice?.message,
+            identityId: notice?.accessibilityIdentifier,
+            actionError: actionError
+        )
+        let modesMatch = visibleInstruments.allSatisfy { instrument in
+            guard let views = instrumentViews[instrument] else { return false }
+            return (payload.profile.instrumentStats(instrument).songsPlayed == 0) == (views.stats == nil)
+        }
+        if noticeState.isPresent != renderedNoticeState.isPresent || !modesMatch {
             renderAvailable(fadeIn: false)
             updateBar()
             return
+        }
+        if noticeState.isPresent, noticeState != renderedNoticeState {
+            _ = noticesCard(notice)
+            renderedNoticeState = noticeState
         }
         overviewGrid?.setTiles(overallTiles(payload))
         for (instrument, views) in instrumentViews {

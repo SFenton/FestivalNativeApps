@@ -44,7 +44,7 @@ struct InstrumentStatsCard: View {
         let accountId: String
         let instrument: Instrument
         let retry: Int
-        let publicationRevision: Int
+
     }
 
     @State private var phase: Phase
@@ -52,6 +52,8 @@ struct InstrumentStatsCard: View {
     /// `LoadKey` whose read finished; a reappearance with the same key (Back from a
     /// pushed page restarts `.task(id:)`) keeps the shown ranks instead of reloading.
     @State private var loadedKey: LoadKey?
+    @State private var loadGeneration = 0
+    @State private var lastSyncToken: SyncRefreshToken?
     /// The page already read this ranking: the first `.task` adopts it without a request.
     private let hasPreload: Bool
 
@@ -84,7 +86,6 @@ struct InstrumentStatsCard: View {
     private var loadKey: LoadKey {
         LoadKey(
             accountId: accountId, instrument: instrument, retry: retryRevision,
-            publicationRevision: session.publicationRevision
         )
     }
 
@@ -106,6 +107,16 @@ struct InstrumentStatsCard: View {
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("fst.player.global-rank.\(instrument.rawValue).error")
             }
+        }
+        .task(id: session.syncToken(for: [.publication, .selectedPlayerScores, .selectedBandScores, .songs, .offlineData])) {
+            let token = session.syncToken(for: [.publication, .selectedPlayerScores, .selectedBandScores, .songs, .offlineData])
+            guard let previous = lastSyncToken else {
+                lastSyncToken = token
+                return
+            }
+            guard previous != token else { return }
+            lastSyncToken = token
+            await InPlaceRefreshTask.run { await load(resetting: false) }
         }
         .task(id: loadKey) {
             guard loadedKey != loadKey else { return }
@@ -142,22 +153,29 @@ struct InstrumentStatsCard: View {
     ///   for the same account (retry, new publication) keeps the old values until the
     ///   new ones arrive.
     private func load(resetting: Bool) async {
-        if resetting || !loadFinished { phase = .loading }
+        let key = loadKey
+        let isBackground = InPlaceRefreshTask.isBackground
+        loadGeneration += 1
+        let generation = loadGeneration
+        if (resetting || !loadFinished) && !isBackground { phase = .loading }
         do {
             let payload = try await session.playerInstrumentRanking(instrument: instrument, accountId: accountId)
             try Task.checkCancellation()
+            guard loadGeneration == generation, loadKey == key else { return }
             switch payload.state {
             case .available:
                 phase = payload.ranking.map(Phase.available) ?? .unranked
             case .unranked:
                 phase = .unranked
             }
+            loadedKey = key
         } catch is CancellationError {
             return
         } catch let error as URLError where error.code == .cancelled {
             return
         } catch {
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, loadGeneration == generation, loadKey == key else { return }
+            if isBackground, loadedKey == key, loadFinished { return }
             phase = .failed(error.localizedDescription)
         }
     }

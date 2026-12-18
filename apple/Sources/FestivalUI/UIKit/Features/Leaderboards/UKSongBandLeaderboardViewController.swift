@@ -32,6 +32,7 @@ final class UKSongBandLeaderboardViewController: UKSongBoardViewController, UKPa
     private let observations = UKObservationBag()
     private var lastAccount: String??
     private var lastRevealedKey: String?
+    private var syncObserver: UKSyncRefreshObserver?
     private lazy var bandSizeRailItem = makeBandSizeItem()
 
     /// Creates the screen.
@@ -150,6 +151,11 @@ final class UKSongBandLeaderboardViewController: UKSongBoardViewController, UKPa
     override func boardDidLoad() {
         updatePinnedTitle()
         boardView.gate.onChromeReveal = { [weak self] in self?.revealChromeIfReady() }
+        syncObserver = UKSyncRefreshObserver(session: session, domains: [.publication, .offlineData], view: view) { [weak self] in
+            guard let self, self.shown != nil else { return false }
+            self.startLoad(background: true)
+            return true
+        }
         observations.observe { [weak self] in
             guard let self else { return }
             let id = session.selectedPlayer?.accountId
@@ -167,16 +173,23 @@ final class UKSongBandLeaderboardViewController: UKSongBoardViewController, UKPa
     }
     override func layoutKeyChanged() { render() }
 
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        syncObserver?.viewWillAppear()
+    }
+
     // MARK: Loading
 
-    private func startLoad() {
+    private func startLoad(background: Bool = false) {
         loadTask?.cancel()
         let requested = requestKey
         let boardChanged = shown != nil && chromePayload == nil
-        prepareScrollForReload(boardChanged: boardChanged)
-        state = .loading
-        boardView.gate.update(key: requested, isLoading: true)
-        render()
+        if !background {
+            prepareScrollForReload(boardChanged: boardChanged)
+            state = .loading
+            boardView.gate.update(key: requested, isLoading: true)
+            render()
+        }
         loadTask = Task { [weak self] in
             guard let self else { return }
             do {
@@ -196,16 +209,17 @@ final class UKSongBandLeaderboardViewController: UKSongBoardViewController, UKPa
                 state = .loaded(payload)
                 boardView.gate.update(key: requested, isLoading: false)
                 revealChromeIfReady()
-                render()
+                syncObserver?.flushIfNeeded()
+                render(refreshReason: background ? .backgroundSync : .userIntentChange)
             } catch is CancellationError {
                 return
             } catch let error as URLError where error.code == .cancelled {
                 return
             } catch {
                 guard requested == requestKey else { return }
-                state = .failed(ServiceIssue(error))
+                if !background || shown == nil { state = .failed(ServiceIssue(error)) }
                 boardView.gate.update(key: requested, isLoading: false)
-                render()
+                render(refreshReason: background ? .backgroundSync : .userIntentChange)
             }
         }
     }
@@ -239,7 +253,7 @@ final class UKSongBandLeaderboardViewController: UKSongBoardViewController, UKPa
         )
     }
 
-    private func render() {
+    private func render(refreshReason: InPlaceRefreshReason = .userIntentChange) {
         guard isViewLoaded else { return }
         let columns = footerColumns()
         updatePinnedTitle()
@@ -300,7 +314,8 @@ final class UKSongBandLeaderboardViewController: UKSongBoardViewController, UKPa
         let pinned = footer.map { pins($0) } ?? true
         if let footer, !pinned, shownPayload != nil { tails.append(("footer", footer)) }
         boardView.setContent(
-            headViews: heads, rowItems: rows, tailViews: tails, keepingHeadUnderBar: headerHidden ? "header" : nil
+            headViews: heads, rowItems: rows, tailViews: tails,
+            keepingHeadUnderBar: headerHidden ? "header" : nil, refreshReason: refreshReason
         )
         applyChrome(
             footer: footer, pinned: pinned,

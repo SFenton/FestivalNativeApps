@@ -75,7 +75,7 @@ final class UKSongScorePreviewView: UIView, UKSongPreviewCard {
     typealias LoadState = SongScorePreview.LoadState
 
     private struct RequestKey: Equatable {
-        let publicationRevision: Int
+
         let leeway: Double?
     }
 
@@ -153,7 +153,7 @@ final class UKSongScorePreviewView: UIView, UKSongPreviewCard {
         let filter = UKSettings.bool("fst.settings.filterInvalidScores", default: false)
         let leeway = UserDefaults.standard.object(forKey: "fst.settings.leeway") as? Double ?? 1.0
         return RequestKey(
-            publicationRevision: context.session.publicationRevision, leeway: filter ? (leeway * 10).rounded() / 10 : nil
+            leeway: filter ? (leeway * 10).rounded() / 10 : nil
         )
     }
 
@@ -161,11 +161,12 @@ final class UKSongScorePreviewView: UIView, UKSongPreviewCard {
     /// the current season) and re-evaluates the read for a new publication.
     private func sessionChanged() {
         let session = context.session
-        _ = session.publicationRevision
+        _ = session.syncToken(for: [.publication, .selectedPlayerScores, .selectedBandScores, .offlineData])
         _ = session.selectedPlayer
         _ = session.selectedPlayerScores[song.songId]?[instrument]
         _ = session.catalogCurrentSeason
         guard started else { return }
+        if case .loaded = state { reload(); return }
         evaluate()
         render()
     }
@@ -201,8 +202,7 @@ final class UKSongScorePreviewView: UIView, UKSongPreviewCard {
 
     private func load() async {
         let requested = requestKey
-        state = .loading
-        render()
+        if case .loaded = state {} else { state = .loading; render() }
         do {
             let payload = try await context.session.leaderboard(
                 songId: song.songId, instrument: instrument, page: 1, top: 10, leeway: requested.leeway
@@ -217,7 +217,7 @@ final class UKSongScorePreviewView: UIView, UKSongPreviewCard {
             return
         } catch {
             guard !Task.isCancelled, requested == requestKey else { return }
-            state = .failed(error.localizedDescription)
+            if case .loaded = state {} else { state = .failed(error.localizedDescription) }
         }
         task = nil
         loadingKey = nil
@@ -325,7 +325,8 @@ final class UKSongScorePreviewView: UIView, UKSongPreviewCard {
         let session = context.session
         let displayed = Array(payload.leaderboard.entries.prefix(10))
         let key = requestKey
-        let raw = session.selectedPlayerScores[song.songId]?[instrument]
+        let raw = session.hasCurrentPlayerScores(forCatalogue: payload.observedPublicationId)
+            ? session.selectedPlayerScores[song.songId]?[instrument] : nil
         let spotlight = SongPreviewSpotlightPolicy.footerEntry(
             selected: session.selectedPlayer,
             score: key.leeway.map { leeway in

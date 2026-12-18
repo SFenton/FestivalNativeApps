@@ -66,6 +66,11 @@ struct FullRankingsScreen: View {
     /// Counts the reload gate's reveals: each revealed page re-arms ``fadeScope`` (web
     /// `resetRush` on paginate).
     @State private var rowsReveal = 0
+    @State private var lastSyncToken: SyncRefreshToken?
+    @State private var settledKey: RequestKey?
+    @State private var loadGeneration = 0
+    @State private var settledSpotlightKey: SpotlightKey?
+    @State private var spotlightGeneration = 0
     /// Columns of rows: two on a full-width page in wide landscape, never on a split's
     /// sub-page (pattern `wide-columns`, issue #353).
     @State private var columns = 1
@@ -431,6 +436,19 @@ struct FullRankingsScreen: View {
         }
         .task(id: requestKey) { await load() }
         .task(id: spotlightKey) { await loadSpotlight() }
+        .task(id: session.syncToken(for: [.publication, .offlineData])) {
+            let token = session.syncToken(for: [.publication, .offlineData])
+            guard let previous = lastSyncToken else {
+                lastSyncToken = token
+                return
+            }
+            guard previous != token else { return }
+            lastSyncToken = token
+            await InPlaceRefreshTask.run {
+                await load()
+                await loadSpotlight()
+            }
+        }
     }
 
     /// Start a new board on page 1 without the previous board's counts or rows.
@@ -659,13 +677,26 @@ struct FullRankingsScreen: View {
     /// Read the selected player's own row on this instrument's board.
     private func loadSpotlight() async {
         guard let accountId = session.selectedPlayer?.accountId else { return }
-        spotlightState = .loading
+        let requested = spotlightKey
+        let isBackground = InPlaceRefreshTask.isBackground
+        spotlightGeneration += 1
+        let generation = spotlightGeneration
+        if !isBackground { spotlightState = .loading }
         do {
             let payload = try await session.playerRanking(
                 scope: scope, accountId: accountId, rankBy: rankBy
             )
+            try Task.checkCancellation()
+            guard requested == spotlightKey, spotlightGeneration == generation else { return }
+            settledSpotlightKey = requested
             spotlightState = .loaded(payload)
+        } catch is CancellationError {
+            return
+        } catch let error as URLError where error.code == .cancelled {
+            return
         } catch {
+            guard requested == spotlightKey, spotlightGeneration == generation else { return }
+            if isBackground, settledSpotlightKey == requested, case .loaded = spotlightState { return }
             spotlightState = .failed(ServiceIssue(error))
         }
     }
@@ -721,15 +752,18 @@ struct FullRankingsScreen: View {
     /// Load the current page, rejecting late responses from a previous selection.
     private func load() async {
         let requested = requestKey
+        let isBackground = InPlaceRefreshTask.isBackground
+        loadGeneration += 1
+        let generation = loadGeneration
         lastRequest = requested
-        state = .loading
+        if !isBackground { state = .loading }
         do {
             let payload = try await session.rankings(
                 scope: combo.map(RankingScope.combo) ?? .instrument(requested.instrument),
                 rankBy: requested.rankBy, page: requested.page, pageSize: Self.pageSize
             )
             try Task.checkCancellation()
-            guard requested == requestKey else { return }
+            guard requested == requestKey, loadGeneration == generation else { return }
             let corrected = min(max(1, requested.page), max(1, payload.rankings.pageCount))
             if corrected != requested.page {
                 page = corrected
@@ -740,13 +774,15 @@ struct FullRankingsScreen: View {
                 totalPages: payload.rankings.pageCount
             )
             shownEntries = payload.rankings.entries
+            settledKey = requested
             state = .loaded(payload)
         } catch is CancellationError {
             return
         } catch let error as URLError where error.code == .cancelled {
             return
         } catch {
-            guard requested == requestKey else { return }
+            guard requested == requestKey, loadGeneration == generation else { return }
+            if isBackground, settledKey == requested, case .loaded = state { return }
             state = .failed(ServiceIssue(error))
         }
     }

@@ -20,6 +20,10 @@ final class UKSongBandPreviewView: UIView, UKSongPreviewCard {
     private let header = UIView()
     private let body = UIView()
     private(set) var currentBody: UIView?
+    private var loadedSection: UKGroupSectionView?
+    private var rowsByID: [String: UKSongBandRowView] = [:]
+    private var rowIDs: [String] = []
+    private var renderedLoaded = false
 
     /// The shared band read's state; setting it redraws the section.
     var state: SongBandPreviewState {
@@ -79,6 +83,8 @@ final class UKSongBandPreviewView: UIView, UKSongPreviewCard {
     private func render() {
         var subtitle: String?
         if case let .loaded(response) = state { subtitle = SongDetailPlan.bandSubtitle(response, bandType: bandType) }
+        if renderedLoaded, case .loading = state { return }
+        if renderedLoaded, case .failed = state { return }
         subtitleLabel.text = subtitle
         subtitleLabel.isHidden = subtitle == nil
         header.accessibilityLabel = [bandType.label, subtitle].compactMap { $0 }.joined(separator: ", ")
@@ -105,8 +111,10 @@ final class UKSongBandPreviewView: UIView, UKSongPreviewCard {
             status.accessibilityIdentifier = "fst.song-detail.band-error.\(bandType.rawValue)"
             next = status
         case let .loaded(response):
+            renderedLoaded = true
             next = rows(response.preview(for: bandType))
         }
+        if currentBody === next { return }
         currentBody?.removeFromSuperview()
         next.translatesAutoresizingMaskIntoConstraints = false
         body.addSubview(next)
@@ -121,6 +129,12 @@ final class UKSongBandPreviewView: UIView, UKSongPreviewCard {
         let displayed = Array(preview.entries.prefix(10))
         let footer = preview.footerEntry
         if displayed.isEmpty && footer == nil {
+            if let section = loadedSection {
+                section.removeFromSuperview()
+                loadedSection = nil
+                rowIDs = []
+                rowsByID.removeAll()
+            }
             let card = UKCardView(cornerRadius: 12)
             let text = UKLabel("When \(bandType.label) scores are submitted for this song, they will show up here on the next leaderboard update.")
             text.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
@@ -128,36 +142,55 @@ final class UKSongBandPreviewView: UIView, UKSongPreviewCard {
             card.accessibilityIdentifier = "fst.song-detail.band-empty.\(bandType.rawValue)"
             return card
         }
-        let section = UKGroupSectionView(rows: .flush(separatorInset: 12))
+        let section = loadedSection ?? UKGroupSectionView(rows: .flush(separatorInset: 12))
+        let isNew = loadedSection == nil
+        loadedSection = section
         var views: [UKSongBandRowView] = displayed.enumerated().map { index, entry in
-            makeRow(entry, highlighted: preview.isSelected(entry), route: nil)
-                .identified("fst.song-detail.band-row.\(bandType.rawValue).\(index)")
+            let id = entry.bandId.isEmpty ? entry.teamKey : entry.bandId
+            let row = rowsByID[id] ?? makeRow(entry, highlighted: preview.isSelected(entry), route: nil)
+            row.update(entry: entry, highlighted: preview.isSelected(entry), route: nil)
+            return row.identified("fst.song-detail.band-row.\(bandType.rawValue).\(index)")
         }
         if let footer {
-            views.append(makeRow(
+            let id = footer.bandId.isEmpty ? footer.teamKey : footer.bandId
+            let route = SongBandRowNavigation.previewRoute(for: footer, song: song, bandType: bandType, isAppended: true)
+            let row = rowsByID[id] ?? makeRow(
                 footer, highlighted: true,
-                route: SongBandRowNavigation.previewRoute(for: footer, song: song, bandType: bandType, isAppended: true)
-            ).identified("fst.song-detail.band-selected.\(bandType.rawValue)"))
+                route: route
+            )
+            row.update(entry: footer, highlighted: true, route: route)
+            views.append(row.identified("fst.song-detail.band-selected.\(bandType.rawValue)"))
         }
-        section.setRows(views)
+        let ids = displayed.map { $0.bandId.isEmpty ? $0.teamKey : $0.bandId }
+            + (footer.map { [$0.bandId.isEmpty ? $0.teamKey : $0.bandId] } ?? [])
+        if ids != rowIDs || isNew {
+            section.setRows(views)
+            rowIDs = ids
+        }
+        let wanted = Set(ids)
+        rowsByID = rowsByID.filter { wanted.contains($0.key) }
+        for (id, view) in zip(ids, views) { rowsByID[id] = view }
         let entries = displayed.map { (entry: $0, highlighted: preview.isSelected($0)) }
             + (footer.map { [(entry: $0, highlighted: true)] } ?? [])
-        section.observeWidth { [views] width, traits in
+        section.observeWidth { [weak self] width, traits in
+            guard let self else { return }
             let layout = UKSongBandScoreFooterView.layout(for: entries, cardWidth: width, traits: traits)
-            views.forEach { $0.applyFooterLayout(layout, traits: traits) }
+            self.rowIDs.compactMap { self.rowsByID[$0] }.forEach { $0.applyFooterLayout(layout, traits: traits) }
         }
-        section.setAction(UKPurpleActionButton(
-            title: ViewAllCta.viewFullLeaderboard, card: bandType.label,
-            identifier: "fst.song-detail.band-leaderboard.\(bandType.rawValue)",
-            detail: .songBandLeaderboard(song, bandType: bandType.rawValue), context: context
-        ))
+        if isNew {
+            section.setAction(UKPurpleActionButton(
+                title: ViewAllCta.viewFullLeaderboard, card: bandType.label,
+                identifier: "fst.song-detail.band-leaderboard.\(bandType.rawValue)",
+                detail: .songBandLeaderboard(song, bandType: bandType.rawValue), context: context
+            ))
+        }
         return section
     }
 
     private func makeRow(_ entry: SongBandLeaderboardEntry, highlighted: Bool, route: AppRoute?) -> UKSongBandRowView {
         let row = UKSongBandRowView(entry: entry, highlighted: highlighted, route: route)
-        row.onTap = { [weak self, route = row.route] in
-            guard let navigator = self?.context.navigator else { return }
+        row.onTap = { [weak self, weak row] in
+            guard let navigator = self?.context.navigator, let route = row?.route else { return }
             if case .songBandLeaderboard = route { navigator.selectDetail(route) } else { navigator.push(route) }
         }
         return row
@@ -172,12 +205,12 @@ final class UKSongBandPreviewView: UIView, UKSongPreviewCard {
 /// place in the full board).
 final class UKSongBandRowView: UIControl {
     /// Where a tap goes.
-    let route: AppRoute
+    private(set) var route: AppRoute
     /// Called on a tap.
     var onTap: (() -> Void)?
-    private let isHighlightedBand: Bool
-    private let entry: SongBandLeaderboardEntry
-    private let bandHighlighted: Bool
+    private var isHighlightedBand: Bool
+    private var entry: SongBandLeaderboardEntry
+    private var bandHighlighted: Bool
     private let contents = UKSongBandCardContentsView()
     private var footerLayout: UKSongBandScoreFooterView.Layout
 
@@ -224,6 +257,19 @@ final class UKSongBandRowView: UIControl {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    /// Updates a surviving row, including its route and accessibility label.
+    func update(entry: SongBandLeaderboardEntry, highlighted: Bool, route: AppRoute?) {
+        self.entry = entry
+        self.route = route ?? SongBandRowNavigation.bandRoute(entry)
+        isHighlightedBand = highlighted
+        bandHighlighted = highlighted
+        backgroundColor = highlighted ? UIColor(red: 75 / 255, green: 15 / 255, blue: 99 / 255, alpha: 0.75) : .clear
+        accessibilityLabel = SongBandPreviewText.spokenLabel(entry, selected: highlighted)
+        accessibilityHint = SongBandRowNavigation.hint(for: self.route)
+        contents.apply(entry: entry, highlighted: highlighted, wrapsMembers: UKFont.isAccessibilitySize(traitCollection),
+                       footerLayout: footerLayout, traits: traitCollection)
+    }
 
     /// Apply the section's shared footer fit without replacing the row or its action.
     ///

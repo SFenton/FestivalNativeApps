@@ -208,6 +208,14 @@ final class UKPlayerPercentileTableCardView: UIView {
     /// Re-evaluates which rows link (the page's selection or identity changed).
     func refreshLinks() { rebuild() }
 
+    /// Updates the mounted table while retaining its card.
+    func update(_ buckets: [PlayerPercentileBucket]) {
+        guard self.buckets != buckets else { return }
+        self.buckets = buckets
+        isHidden = buckets.isEmpty
+        rebuild()
+    }
+
     /// Limits the card to a measured best-first row prefix without rebuilding row views.
     ///
     /// - Parameter count: Visible rows, or nil to restore the production table.
@@ -424,8 +432,10 @@ final class UKInstrumentStatsCardView: UIView, UKWidthDependent {
     /// - Parameters:
     ///   - tiles: New profile tiles, when they changed.
     ///   - linkFilter: New link rule, when it changed.
-    func update(tiles: [StatTile]? = nil, linkFilter: ((PlayerStatLink?) -> PlayerStatLink?)? = nil) {
+    func update(tiles: [StatTile]? = nil, rank: InstrumentStatsCard.Phase? = nil,
+                linkFilter: ((PlayerStatLink?) -> PlayerStatLink?)? = nil) {
         if let tiles { baseTiles = tiles }
+        if let rank { phase = rank }
         if let linkFilter { self.linkFilter = linkFilter }
         refresh()
     }

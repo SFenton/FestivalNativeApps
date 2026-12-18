@@ -9,7 +9,7 @@ struct PlayerProfileSessionInput: Equatable {
     let accountId: String?
     let selectedPlayer: SelectedPlayerIdentity?
     let publicationId: Int?
-    let publicationRevision: Int
+    let sync: SyncRefreshToken
 
     /// Captures only the business inputs Profile renders or uses for navigation.
     ///
@@ -18,15 +18,15 @@ struct PlayerProfileSessionInput: Equatable {
     ///   - statistics: Whether the page follows the selected account.
     ///   - selectedPlayer: The currently selected player.
     ///   - publicationId: The observed service publication.
-    ///   - publicationRevision: The local publication-generation revision.
+    ///   - sync: The requested publication and score domains.
     init(
         fixedAccountId: String?, statistics: Bool,
-        selectedPlayer: SelectedPlayerIdentity?, publicationId: Int?, publicationRevision: Int
+        selectedPlayer: SelectedPlayerIdentity?, publicationId: Int?, sync: SyncRefreshToken
     ) {
         accountId = statistics ? selectedPlayer?.accountId : fixedAccountId
         self.selectedPlayer = selectedPlayer
         self.publicationId = publicationId
-        self.publicationRevision = publicationRevision
+        self.sync = sync
     }
 }
 

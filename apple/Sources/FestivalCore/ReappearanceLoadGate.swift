@@ -14,6 +14,8 @@ import Foundation
 /// leaves the gate open so the next appearance (or Retry) tries again, and a new key
 /// (another instrument, account or publication) always loads.
 public struct ReappearanceLoadGate<Key: Equatable & Sendable>: Equatable, Sendable {
+    /// Background refreshes preserve rendered content; user intent keeps the load swap.
+    public enum RefreshKind: Equatable, Sendable { case userIntent, background }
     /// The key whose read last succeeded, or nil before the first success.
     public private(set) var loadedKey: Key?
 
@@ -26,6 +28,14 @@ public struct ReappearanceLoadGate<Key: Equatable & Sendable>: Equatable, Sendab
     /// - Returns: False only when `key` already loaded successfully.
     public func needsLoad(for key: Key) -> Bool {
         loadedKey != key
+    }
+
+    /// - Parameters:
+    ///   - key: The view's current key.
+    ///   - kind: Whether this refresh was explicitly requested by the reader.
+    /// - Returns: Whether the gate should replace rendered content with a spinner.
+    public func needsLoad(for key: Key, kind: RefreshKind) -> Bool {
+        kind == .userIntent && needsLoad(for: key)
     }
 
     /// Record that `key` loaded successfully; later appearances with it skip the load.

@@ -4,6 +4,30 @@
   "webRoot": "FortniteFestivalWeb/src",
   "patterns": [
     {
+      "id": "in-place-refresh",
+      "title": "Silent in-place refresh",
+      "status": "current",
+      "doc": ".agents/patterns/in-place-refresh.md",
+      "summary": "Coherent Apple publication and sync updates reconcile mounted rows/cards silently while preserving provenance, scroll anchors and accessibility focus.",
+      "keywords": ["refresh", "publication", "diff", "sync", "anchor"],
+      "web": [],
+      "canonical": {"apple": [
+        {"path": "apple/Sources/FestivalCore/InPlaceRefreshPolicy.swift", "symbol": "InPlaceDiffPlan"},
+        {"path": "apple/Sources/FestivalCore/SyncRefreshDomain.swift", "symbol": "SyncRefreshToken"},
+        {"path": "apple/Sources/FestivalUI/Common/InPlaceRefresh.swift", "symbol": "swiftUIAnimation"},
+        {"path": "apple/Sources/FestivalUI/Common/PublicationRefreshBoundary.swift", "symbol": "PublicationRefreshBoundary"},
+        {"path": "apple/Sources/FestivalUI/UIKit/Common/UKInPlaceRefresh.swift", "symbol": "UKDiffableRefreshCoordinator"},
+        {"path": "apple/Sources/FestivalUI/UIKit/Common/UKIdentityReuse.swift", "symbol": "UKBindingKeyed"}
+      ], "android": [], "windows": []},
+      "guards": [
+        {"id": "no-reload-data", "glob": "apple/Sources/FestivalUI/UIKit/**/*.swift", "regex": "\\.reloadData\\(\\)", "allow": ["apple/Sources/FestivalUI/UIKit/Common/UKCarousel.swift"], "message": "Use diffable snapshots, never reloadData, for in-place updates."},
+        {"id": "no-unauthorized-reload-items", "glob": "apple/Sources/FestivalUI/UIKit/**/*.swift", "regex": "\\.reloadItems\\(", "allow": ["apple/Sources/FestivalUI/UIKit/Common/UKInPlaceRefresh.swift", "apple/Sources/FestivalUI/UIKit/Features/Songs/UKShopViewController.swift"], "message": "Only cell-class swaps may reload items."},
+        {"id": "no-pub-rev-in-loadkey", "glob": "apple/Sources/FestivalUI/**/*.swift", "regex": "struct\\s+\\w*(?:LoadKey|RequestKey|GateKey|BandKey|TaskKey|BindingKey|SwitchKey|SessionInput)[^{]*\\{[^}]*(?:publicationRevision|publication\\s*:)|\\.task\\(id:\\s*session\\.publicationRevision\\)", "multiline": true, "allow": ["apple/Sources/FestivalUI/Background/FestivalBackgroundHost.swift"], "message": "Publication-only load keys must use explicit in-place domain observation."}
+      ],
+      "related": {"patterns": ["load-transition", "list-cell-reuse"], "controls": [], "pages": ["songs", "shop"]},
+      "supersedes": [], "supersededBy": null, "issues": []
+    },
+    {
       "id": "offline-availability",
       "title": "Offline availability",
       "status": "current",

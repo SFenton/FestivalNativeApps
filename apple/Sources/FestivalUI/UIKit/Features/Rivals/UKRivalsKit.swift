@@ -29,7 +29,7 @@ enum UKRivalsInstruments {
 struct UKRivalsHubLoadKey: Hashable, Sendable {
     let instruments: [Instrument]
     let accountId: String?
-    let publicationRevision: Int
+
     let rankBy: RivalRankMetric
 
     /// Creates a key from the selected account, publication and current controls.
@@ -43,7 +43,7 @@ struct UKRivalsHubLoadKey: Hashable, Sendable {
         self.instruments = instruments
         self.rankBy = rankBy
         accountId = session.selectedPlayer?.accountId
-        publicationRevision = session.publicationRevision
+
     }
 }
 
@@ -76,7 +76,8 @@ final class UKRivalsHubModel {
     /// Global-leaderboard neighbors for each visible instrument.
     private(set) var leaderboards: [Instrument: RivalsLoadState<LeaderboardRivalsListResponse>] = [:]
     @ObservationIgnored private var reappearance = ReappearanceLoadGate<UKRivalsHubLoadKey>()
-    @ObservationIgnored private var inFlight: Set<ReadID> = []
+    @ObservationIgnored private var inFlight: [ReadID: Int] = [:]
+    @ObservationIgnored private var refreshGeneration = 0
 
     /// Whether the page gate still waits for eligible reads to settle.
     ///
@@ -122,14 +123,16 @@ final class UKRivalsHubModel {
         guard reappearance.needsLoad(for: key) else { return }
         if self.key != key {
             self.key = key
+            refreshGeneration += 1
             songs = [:]
             combo = nil
             leaderboards = [:]
-            inFlight = []
+            inFlight = [:]
         }
-        let reads = eligibleReads(for: key).filter { !inFlight.contains($0) && !isLoaded($0) }
+        let generation = refreshGeneration
+        let reads = eligibleReads(for: key).filter { inFlight[$0] == nil && !isLoaded($0) }
         await read(reads, key: key, session: session)
-        if isComplete(for: key) { reappearance.markLoaded(key) }
+        if self.key == key, self.refreshGeneration == generation, isComplete(for: key) { reappearance.markLoaded(key) }
     }
 
     /// Retries only Common Rivals' failed underlying instrument reads.
@@ -156,6 +159,67 @@ final class UKRivalsHubModel {
         await read([.leaderboard(instrument)], key: key, session: session)
     }
 
+    /// Refreshes eligible mounted cards without hiding their last coherent values.
+    func refreshInPlace(_ key: UKRivalsHubLoadKey, session: FestivalSession) async {
+        guard self.key == key else { return }
+        refreshGeneration += 1
+        let generation = refreshGeneration
+        inFlight = [:]
+        let reads = eligibleReads(for: key)
+        guard !reads.isEmpty else { return }
+        for read in reads { inFlight[read] = generation }
+        await withTaskGroup(of: Read.self) { group in
+            for read in reads {
+                switch read {
+                case let .song(instrument):
+                    group.addTask {
+                        do { return .song(instrument, .success(try await session.rivalsList(instrument: instrument))) }
+                        catch { return .song(instrument, .failure(error)) }
+                    }
+                case let .combo(token):
+                    group.addTask {
+                        do { return .combo(token, .success(try await session.rivalsComboList(token: token))) }
+                        catch { return .combo(token, .failure(error)) }
+                    }
+                case let .leaderboard(instrument):
+                    group.addTask {
+                        do {
+                            return .leaderboard(
+                                instrument,
+                                .success(try await session.leaderboardRivals(instrument: instrument, rankBy: key.rankBy))
+                            )
+                        } catch {
+                            return .leaderboard(instrument, .failure(error))
+                        }
+                    }
+                }
+            }
+            for await result in group {
+                clearInFlight(result, generation: generation)
+                guard self.key == key && self.refreshGeneration == generation else { continue }
+                switch result {
+                case let .song(instrument, .success(response)): songs[instrument] = .loaded(response)
+                case let .combo(_, .success(response)): combo = .loaded(response)
+                case let .leaderboard(instrument, .success(response)): leaderboards[instrument] = .loaded(response)
+                case let .song(instrument, .failure(error)):
+                    if !isLoaded(.song(instrument)) {
+                        songs[instrument] = Self.isCancellation(error) ? nil : .failed(ServiceIssue(error))
+                    }
+                case let .combo(_, .failure(error)):
+                    if case .loaded = combo { break }
+                    combo = Self.isCancellation(error) ? nil : .failed(ServiceIssue(error))
+                case let .leaderboard(instrument, .failure(error)):
+                    if !isLoaded(.leaderboard(instrument)) {
+                        leaderboards[instrument] = Self.isCancellation(error) ? nil : .failed(ServiceIssue(error))
+                    }
+                }
+            }
+        }
+        if self.key == key, self.refreshGeneration == generation, isComplete(for: key) {
+            reappearance.markLoaded(key)
+        }
+    }
+
     private func eligibleReads(for key: UKRivalsHubLoadKey) -> [ReadID] {
         var reads: [ReadID] = []
         for instrument in key.instruments {
@@ -170,13 +234,14 @@ final class UKRivalsHubModel {
 
     private func read(_ requested: [ReadID], key: UKRivalsHubLoadKey, session: FestivalSession) async {
         guard self.key == key else { return }
+        let generation = refreshGeneration
         var reads: [ReadID] = []
-        for read in requested where !reads.contains(read) && !inFlight.contains(read) && isEligible(read, for: key) {
+        for read in requested where !reads.contains(read) && inFlight[read] == nil && isEligible(read, for: key) {
             reads.append(read)
         }
         guard !reads.isEmpty else { return }
         for read in reads {
-            inFlight.insert(read)
+            inFlight[read] = generation
             switch read {
             case let .song(instrument): songs[instrument] = .loading
             case .combo: combo = .loading
@@ -209,29 +274,44 @@ final class UKRivalsHubModel {
                     }
                 }
             }
-            for await result in group where self.key == key { apply(result) }
+            for await result in group {
+                if self.key == key && self.refreshGeneration == generation {
+                    apply(result, generation: generation)
+                } else {
+                    clearInFlight(result, generation: generation)
+                }
+            }
         }
-        if isComplete(for: key) { reappearance.markLoaded(key) }
+        if self.key == key, self.refreshGeneration == generation, isComplete(for: key) {
+            reappearance.markLoaded(key)
+        }
     }
 
-    private func apply(_ read: Read) {
+    private func clearInFlight(_ read: Read, generation: Int) {
+        let id: ReadID = switch read {
+        case let .song(instrument, _): .song(instrument)
+        case let .combo(token, _): .combo(token)
+        case let .leaderboard(instrument, _): .leaderboard(instrument)
+        }
+        if inFlight[id] == generation { inFlight.removeValue(forKey: id) }
+    }
+
+    private func apply(_ read: Read, generation: Int) {
+        clearInFlight(read, generation: generation)
         switch read {
         case let .song(instrument, result):
-            inFlight.remove(.song(instrument))
             switch result {
             case let .success(response): songs[instrument] = .loaded(response)
             case let .failure(error) where Self.isCancellation(error): songs[instrument] = nil
             case let .failure(error): songs[instrument] = .failed(ServiceIssue(error))
             }
-        case let .combo(token, result):
-            inFlight.remove(.combo(token))
+        case let .combo(_, result):
             switch result {
             case let .success(response): combo = .loaded(response)
             case let .failure(error) where Self.isCancellation(error): combo = nil
             case let .failure(error): combo = .failed(ServiceIssue(error))
             }
         case let .leaderboard(instrument, result):
-            inFlight.remove(.leaderboard(instrument))
             switch result {
             case let .success(response): leaderboards[instrument] = .loaded(response)
             case let .failure(error) where Self.isCancellation(error): leaderboards[instrument] = nil
@@ -382,6 +462,14 @@ final class UKRivalStatusPill: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
+    /// Updates the pill's text and status colors in place.
+    func update(text: String, tint: UIColor) {
+        label.text = text
+        label.textColor = Self.readable(tint)
+        backgroundColor = tint.withAlphaComponent(0.16)
+        layer.borderColor = tint.withAlphaComponent(0.4).cgColor
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
         layer.cornerRadius = bounds.height / 2
@@ -436,11 +524,18 @@ final class UKFittingStack: UIStackView {
     private static let horizontalSpacing: CGFloat = 6
     private static let verticalSpacing: CGFloat = 4
     private let widthMode: WidthMode
-    private let pillBenchmark: RivalPillWidthBenchmark?
+    private var pillBenchmark: RivalPillWidthBenchmark?
     private let contentViews: [UIView]
     private let trailingSpacer = UIView()
     private var pillWidthConstraints: [NSLayoutConstraint] = []
     private var settledWidth: CGFloat = 0
+
+    /// Updates the shared equal-width pill benchmark in place.
+    func updateBenchmark(_ benchmark: RivalPillWidthBenchmark?) {
+        pillBenchmark = benchmark
+        settledWidth = 0
+        setNeedsLayout()
+    }
 
     /// Creates a width-fitting stack.
     ///
@@ -582,6 +677,10 @@ final class UKFittingStack: UIStackView {
 /// name, the "N ahead" and "N behind" pills (stacked at accessibility sizes) and a
 /// chevron. One button element with the combined label.
 final class UKRivalRowView: UIControl {
+    private let dot = UIView()
+    private let nameLabel: UKRowLabel
+    private let aheadPill: UKRivalStatusPill
+    private let behindPill: UKRivalStatusPill
     private let pills = UIStackView()
     private let pillSpacer = UIView()
     private var splitObservation: UKObservation?
@@ -598,23 +697,24 @@ final class UKRivalRowView: UIControl {
     ///   - direction: Whether the rival is above or below the player.
     ///   - identifier: Accessibility identifier.
     init(displayName: String?, behindCount: Int, aheadCount: Int, direction: RivalDirection, identifier: String) {
+        let copy = RivalRowCopy(name: displayName, behindCount: behindCount, aheadCount: aheadCount)
+        nameLabel = UKRowLabel(copy.name, font: UKFont.font(.body, weight: .semibold))
+        aheadPill = UKRivalStatusPill(copy.aheadPill, tint: BrandUIColors.statusGreen)
+        behindPill = UKRivalStatusPill(copy.behindPill, tint: BrandUIColors.statusRed)
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
-        let copy = RivalRowCopy(name: displayName, behindCount: behindCount, aheadCount: aheadCount)
-        let dot = UIView()
         dot.backgroundColor = direction == .below ? BrandUIColors.statusGreen : BrandUIColors.statusRed
         dot.layer.cornerRadius = 4
         dot.isUserInteractionEnabled = false
         dot.translatesAutoresizingMaskIntoConstraints = false
-        let name = UKRowLabel(copy.name, font: UKFont.font(.body, weight: .semibold))
-        name.isUserInteractionEnabled = false
-        pills.addArrangedSubview(UKRivalStatusPill(copy.aheadPill, tint: BrandUIColors.statusGreen))
-        pills.addArrangedSubview(UKRivalStatusPill(copy.behindPill, tint: BrandUIColors.statusRed))
+        nameLabel.isUserInteractionEnabled = false
+        pills.addArrangedSubview(aheadPill)
+        pills.addArrangedSubview(behindPill)
         pills.addArrangedSubview(pillSpacer)
         pills.spacing = 6
         pills.alignment = .leading
         pills.isUserInteractionEnabled = false
-        let column = UIStackView(arrangedSubviews: [name, pills])
+        let column = UIStackView(arrangedSubviews: [nameLabel, pills])
         column.axis = .vertical
         column.spacing = 6
         column.alignment = .fill
@@ -648,6 +748,16 @@ final class UKRivalRowView: UIControl {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    /// Updates displayed rival fields in place without recreating the row view.
+    func update(displayName: String?, behindCount: Int, aheadCount: Int, direction: RivalDirection) {
+        let copy = RivalRowCopy(name: displayName, behindCount: behindCount, aheadCount: aheadCount)
+        dot.backgroundColor = direction == .below ? BrandUIColors.statusGreen : BrandUIColors.statusRed
+        nameLabel.text = copy.name
+        aheadPill.label.text = copy.aheadPill
+        behindPill.label.text = copy.behindPill
+        accessibilityLabel = copy.accessibilityLabel
+    }
 
     override var isHighlighted: Bool { didSet { alpha = isHighlighted ? 0.6 : 1 } }
 
@@ -684,6 +794,17 @@ final class UKRivalSongRowView: UIControl {
     private(set) var pillsStack: UKFittingStack?
     /// The fixed-width trailing rank-delta column.
     private(set) var deltaColumn: UIView?
+    private let artView: UKArtworkTileView
+    private var currentAlbumArt: String?
+    private let leadingStack: UIStackView
+    private var instrumentIconView: UKInstrumentIconView?
+    private var currentInstrument: Instrument?
+    private let titleLabel: UKRowLabel?
+    private var artistLabel: UKRowLabel?
+    private let textColumn: UIStackView
+    private let deltaSymbol: UIImageView
+    private let deltaMagnitude: UILabel
+    private let isRedacted: Bool
 
     /// Called when the row is pressed (only when the song is in the catalogue).
     var onSelect: (() -> Void)?
@@ -705,35 +826,52 @@ final class UKRivalSongRowView: UIControl {
         redactsSongText: Bool = false,
         pillBenchmark: RivalPillWidthBenchmark? = nil
     ) {
+        let art = UKArtworkTileView(size: Self.artSize)
+        artView = art
+        currentAlbumArt = albumArt
+        isRedacted = redactsSongText
+        let leading = UIStackView(arrangedSubviews: [art])
+        leadingStack = leading
+        let titleView: UIView
+        if redactsSongText {
+            titleView = UKRivalSongTextRedaction(width: 154, height: 12)
+            titleLabel = nil
+        } else {
+            let label = UKRowLabel(
+                song.title ?? song.songId, font: UKFont.font(.body, weight: .semibold)
+            )
+            titleView = label
+            titleLabel = label
+        }
+        let column = UIStackView(arrangedSubviews: [titleView])
+        textColumn = column
+        let symbol = UIImageView()
+        let magnitude = UKLabel("", style: .caption2, weight: .semibold, color: BrandUIColors.textPrimary, lines: 1, alignment: .center)
+        deltaSymbol = symbol
+        deltaMagnitude = magnitude
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         let standing = RivalSongStanding(rankDelta: song.rankDelta)
-        let art = UKArtworkTileView(size: Self.artSize)
         art.configure(raw: albumArt, session: session)
-        let leading = UIStackView(arrangedSubviews: [art])
         leading.axis = .vertical
         leading.spacing = 6
         leading.alignment = .center
         if let instrument = Instrument(rawValue: song.instrument) {
-            leading.addArrangedSubview(UKInstrumentIconView(instrument, size: 22, hidesFromAccessibility: true))
+            let icon = UKInstrumentIconView(instrument, size: 22, hidesFromAccessibility: true)
+            leading.addArrangedSubview(icon)
+            instrumentIconView = icon
+            currentInstrument = instrument
         }
         leading.widthAnchor.constraint(equalToConstant: Self.artSize).isActive = true
-        let title: UIView
-        if redactsSongText {
-            title = UKRivalSongTextRedaction(width: 154, height: 12)
-        } else {
-            title = UKRowLabel(
-                song.title ?? song.songId, font: UKFont.font(.body, weight: .semibold)
-            )
-        }
-        let column = UIStackView(arrangedSubviews: [title])
         column.axis = .vertical
         column.spacing = 4
         column.alignment = .fill
         if redactsSongText {
             column.addArrangedSubview(UKRivalSongTextRedaction(width: 108, height: 10))
         } else if let artist = song.artist {
-            column.addArrangedSubview(UKRowLabel(artist, font: UKFont.font(.caption1)))
+            let label = UKRowLabel(artist, font: UKFont.font(.caption1))
+            column.addArrangedSubview(label)
+            artistLabel = label
         }
         let player = UKRivalStatusPill(
             "#\(song.userRank) \(playerName)",
@@ -766,8 +904,8 @@ final class UKRivalSongRowView: UIControl {
         pillsStack = pills
         column.setContentHuggingPriority(.defaultLow, for: .horizontal)
         column.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        let delta = Self.deltaBadge(
-            song.rankDelta, traits: traitCollection
+        let delta = Self.makeDeltaBadge(
+            symbol: symbol, magnitude: magnitude, delta: song.rankDelta, traits: traitCollection
         )
         deltaColumn = delta
         let row = UIStackView(arrangedSubviews: [leading, column, delta])
@@ -798,6 +936,59 @@ final class UKRivalSongRowView: UIControl {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
+    /// Updates displayed comparison fields in place without recreating the row view.
+    func update(
+        song: RivalSongComparison, albumArt: String?, session: FestivalSession,
+        playerName: String, rivalName: String, opensSong: Bool,
+        pillBenchmark: RivalPillWidthBenchmark? = nil
+    ) {
+        if currentAlbumArt != albumArt {
+            currentAlbumArt = albumArt
+            artView.configure(raw: albumArt, session: session)
+        }
+        let nextInstrument = Instrument(rawValue: song.instrument)
+        if currentInstrument != nextInstrument {
+            instrumentIconView?.removeFromSuperview()
+            instrumentIconView = nil
+            currentInstrument = nextInstrument
+            if let nextInstrument {
+                let icon = UKInstrumentIconView(nextInstrument, size: 22, hidesFromAccessibility: true)
+                leadingStack.addArrangedSubview(icon)
+                instrumentIconView = icon
+            }
+        }
+        if !isRedacted {
+            titleLabel?.text = song.title ?? song.songId
+            if let artist = song.artist {
+                if let artistLabel {
+                    artistLabel.text = artist
+                } else {
+                    let label = UKRowLabel(artist, font: UKFont.font(.caption1))
+                    let insertIndex = min(1, textColumn.arrangedSubviews.count)
+                    textColumn.insertArrangedSubview(label, at: insertIndex)
+                    artistLabel = label
+                }
+            } else if let artistLabel {
+                artistLabel.removeFromSuperview()
+                self.artistLabel = nil
+            }
+        }
+        let standing = RivalSongStanding(rankDelta: song.rankDelta)
+        playerPill?.update(text: "#\(song.userRank) \(playerName)", tint: Self.tint(standing, player: true))
+        rivalPill?.update(text: "#\(song.rivalRank) \(rivalName)", tint: Self.tint(standing, player: false))
+        let effectiveBenchmark = pillBenchmark ?? RivalPillWidthBenchmark(
+            playerName: playerName,
+            rivalName: rivalName,
+            maxUserRank: song.userRank,
+            maxRivalRank: song.rivalRank
+        )
+        pillsStack?.updateBenchmark(effectiveBenchmark)
+        Self.applyDelta(song.rankDelta, symbol: deltaSymbol, magnitude: deltaMagnitude)
+        accessibilityLabel = RivalSongRowContent.accessibilityLabel(for: song, rivalName: rivalName)
+        accessibilityTraits = opensSong ? .button : .staticText
+        isEnabled = opensSong
+    }
+
     override var isHighlighted: Bool { didSet { alpha = isHighlighted ? 0.6 : 1 } }
 
     private static func tint(_ standing: RivalSongStanding, player: Bool) -> UIColor {
@@ -808,18 +999,22 @@ final class UKRivalSongRowView: UIControl {
         }
     }
 
-    private static func deltaBadge(
-        _ delta: Int, traits: UITraitCollection
-    ) -> UIView {
+    private static func applyDelta(_ delta: Int, symbol: UIImageView, magnitude: UILabel) {
         let color: UIColor = delta == 0 ? BrandUIColors.textPrimary : (delta > 0 ? BrandUIColors.statusGreen : BrandUIColors.statusRed)
         let readable = UKRivalStatusPill.readable(color)
-        let symbol = UIImageView(image: UIImage(systemName: delta == 0 ? "equal" : (delta > 0 ? "arrow.up" : "arrow.down")))
-        symbol.preferredSymbolConfiguration = UIImage.SymbolConfiguration(font: UKFont.font(.caption1, weight: .bold))
+        symbol.image = UIImage(systemName: delta == 0 ? "equal" : (delta > 0 ? "arrow.up" : "arrow.down"))
         symbol.tintColor = readable
+        magnitude.text = "\(abs(delta))"
+        magnitude.textColor = readable
+    }
+
+    private static func makeDeltaBadge(
+        symbol: UIImageView, magnitude: UILabel, delta: Int, traits: UITraitCollection
+    ) -> UIView {
+        symbol.preferredSymbolConfiguration = UIImage.SymbolConfiguration(font: UKFont.font(.caption1, weight: .bold))
         symbol.contentMode = .scaleAspectFit
-        let magnitude = UKLabel("\(abs(delta))", style: .caption2, weight: .semibold, color: readable, lines: 1, alignment: .center)
-        let font = Self.deltaFont(traits: traits)
-        magnitude.font = font
+        magnitude.font = Self.deltaFont(traits: traits)
+        applyDelta(delta, symbol: symbol, magnitude: magnitude)
         let stack = UIStackView(arrangedSubviews: [symbol, magnitude])
         stack.axis = .vertical
         stack.alignment = .center

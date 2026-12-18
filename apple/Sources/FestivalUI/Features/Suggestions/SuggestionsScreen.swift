@@ -151,10 +151,8 @@ struct SuggestionsScreen: View {
             viewModel.invalidate()
             await viewModel.ensureLoaded(session: session)
         }
-        .task(id: session.publicationRevision) {
-            guard handledPublicationRevision != session.publicationRevision else { return }
-            handledPublicationRevision = session.publicationRevision
-            await viewModel.ensureLoaded(session: session)
+        .task(id: session.syncToken(for: [.publication, .songs, .selectedPlayerScores, .selectedBandScores, .offlineData])) {
+            await viewModel.refreshInPlace(session: session)
         }
     }
 
@@ -275,7 +273,8 @@ struct SuggestionsScreen: View {
         ForEach(categories) { category in
             SuggestionCategoryCardView(
                 category: category, session: session,
-                currentSeason: viewModel.currentSeason, visibleInstruments: visibleInstruments
+                currentSeason: viewModel.currentSeason, visibleInstruments: visibleInstruments,
+                scoresBySong: viewModel.renderedScores
             )
                 .padding(.horizontal, horizontalPadding)
                 // Web `getCardDelay`: the first screenful staggers 125 ms apart.

@@ -27,9 +27,12 @@ final class UKBandsViewController: UKProfileScrollViewController {
     }
 
     private var built = false
+    private var selectedID: String?
 
     private func rebuild() {
         let player = session.selectedPlayer
+        if built, selectedID == player?.accountId { return }
+        selectedID = player?.accountId
         let rows: FestivalGroupRows = .flush(separatorInset: FestivalGroupRows.padded.separatorInset)
         var sections: [UIView] = []
         if let player {

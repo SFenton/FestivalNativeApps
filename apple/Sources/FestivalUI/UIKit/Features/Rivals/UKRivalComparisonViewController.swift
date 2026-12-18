@@ -19,6 +19,76 @@ class UKRivalComparisonViewController: UKRivalsPageViewController, UKPageMenuPro
     lazy var chromeGate = UKChromeRevealGate(owner: self)
     private var songsById: [String: Song] = [:]
     private let profileIdentifier: String
+    private var syncObserver: UKSyncRefreshObserver?
+    private var loadTask: Task<Void, Never>?
+    private var loadGeneration = 0
+    private var renderedDetail = false
+    private let cards = UKInPlaceStackReconciler<String>()
+    var cardGrid: UKProfileColumnGrid?
+    private var mountedIDs: [String] = []
+
+    /// Reuses surviving comparison cards while updating their contents in place.
+    func reconcileCards(_ ids: [String], make: (String) -> UIView, update: (String, UIView) -> Void) {
+        let motion = InPlaceRefreshMotion.resolve(reason: .backgroundSync, hasLoadedContent: true,
+            reduceMotion: UKAccessibility.reduceMotion, stillBackground: DebugAnimationOverride.stillBackground,
+            keepFades: DebugAnimationOverride.keepFades, fadeInEnabled: UKFadeIn.isEnabled)
+        if let grid = cardGrid {
+            for (id, view) in zip(mountedIDs, grid.cellViews) where cards.view(for: id) == nil { cards.remember(id, view: view) }
+            cards.reconcile(ids, in: grid.reconcileStack, make: make, update: update, motion: motion)
+            grid.setCells(ids.compactMap { cards.view(for: $0) })
+        } else {
+            let grid = pairedCardGrid(ids.map(make))
+            for (id, view) in zip(ids, grid.cellViews) { cards.remember(id, view: view) }
+            add(grid)
+            cardGrid = grid
+        }
+        mountedIDs = ids
+    }
+
+    /// Whether a comparison already played its entrance.
+    var isMountedComparison: Bool { renderedDetail }
+    func markComparisonMounted() { renderedDetail = true }
+    func mountedCard(_ id: String) -> UIView? { cards.view(for: id) }
+
+    /// Updates a mounted song row in place without rebuilding the view.
+    func updateSongRow(
+        _ row: UKRivalSongRowView,
+        song: RivalSongComparison,
+        rivalName: String,
+        pillBenchmark: RivalPillWidthBenchmark
+    ) {
+        let match = songsById[song.songId]
+        row.update(
+            song: song, albumArt: match?.albumArt, session: session,
+            playerName: session.selectedPlayer?.displayName ?? "You",
+            rivalName: rivalName, opensSong: match != nil,
+            pillBenchmark: pillBenchmark
+        )
+        if let match {
+            row.onSelect = { [weak navigator = context.navigator] in navigator?.push(.songDetail(match)) }
+        } else {
+            row.onSelect = nil
+        }
+    }
+
+    /// Creates a new mounted song row.
+    func makeSongRow(
+        _ song: RivalSongComparison,
+        rivalName: String,
+        pillBenchmark: RivalPillWidthBenchmark
+    ) -> UKRivalSongRowView {
+        let match = songsById[song.songId]
+        let row = UKRivalSongRowView(
+            song: song, albumArt: match?.albumArt, session: session,
+            playerName: session.selectedPlayer?.displayName ?? "You",
+            rivalName: rivalName, opensSong: match != nil,
+            pillBenchmark: pillBenchmark
+        )
+        if let match {
+            row.onSelect = { [weak navigator = context.navigator] in navigator?.push(.songDetail(match)) }
+        }
+        return row
+    }
 
     /// Creates the page.
     ///
@@ -67,9 +137,31 @@ class UKRivalComparisonViewController: UKRivalsPageViewController, UKPageMenuPro
         context.navigator?.push(.player(accountId: rivalId, displayName: displayName))
     }
 
+    /// Drops every retained card view and resets the grid when leaving or emptying the list.
+    func clearComparisonCards() {
+        cards.removeAll()
+        cardGrid = nil
+        mountedIDs = []
+        renderedDetail = false
+    }
+
     override func reloadPage() {
+        loadTask?.cancel()
+        loadTask = nil
+        loadGeneration += 1
         chromeGate.reset()
+        clearComparisonCards()
         super.reloadPage()
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        syncObserver?.viewWillAppear()
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        syncObserver?.viewDidAppear()
     }
 
     /// Reads the rival detail and the catalogue lookup, then calls ``didLoad(_:)``.
@@ -77,58 +169,50 @@ class UKRivalComparisonViewController: UKRivalsPageViewController, UKPageMenuPro
     /// - Parameters:
     ///   - loadingLabel: Spoken label of the spinner.
     func loadDetail(loadingLabel: String) {
-        chromeGate.reset()
-        showLoading(loadingLabel)
+        if syncObserver == nil {
+            syncObserver = UKSyncRefreshObserver(session: session, domains: [.publication, .selectedPlayerScores, .selectedBandScores, .offlineData], view: view) { [weak self] in
+                guard let self, self.detail != nil else { return false }
+                self.loadDetail(loadingLabel: loadingLabel)
+                return true
+            }
+        }
+        if detail == nil {
+            chromeGate.reset()
+            showLoading(loadingLabel)
+        }
         let scope = scope
         let visible = UKRivalsInstruments.visible()
-        runTask { [weak self] in
+        loadTask?.cancel()
+        loadGeneration += 1
+        let generation = loadGeneration
+        let task = Task { @MainActor [weak self] in
             guard let self else { return }
             do {
                 let response = try await self.session.rivalDetail(forScope: scope, rivalId: self.rivalId, visibleInstruments: visible)
                 if let payload = try? await self.session.catalog() {
+                    guard !Task.isCancelled, self.loadGeneration == generation else { return }
                     self.songsById = Dictionary(
                         payload.catalog.songs.map { ($0.songId, $0) }, uniquingKeysWith: { first, _ in first }
                     )
                 }
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, self.loadGeneration == generation else { return }
                 self.detail = response
                 self.didLoad(response)
                 self.chromeGate.revealIfReady(self.detail != nil)
+                self.syncObserver?.flushIfNeeded()
             } catch is CancellationError {
             } catch {
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, self.loadGeneration == generation else { return }
+                guard self.detail == nil else { return }
                 self.showStatus(ServiceIssue(error), title: "Rivals Unavailable") { [weak self] in self?.loadDetail(loadingLabel: loadingLabel) }
             }
         }
+        loadTask = task
+        tasks.append(task)
     }
 
     /// Builds the loaded page. Subclasses override.
     func didLoad(_ detail: RivalDetailResponse) {}
-
-    /// A song row; a button when the song is in the catalogue.
-    ///
-    /// - Parameters:
-    ///   - song: The comparison.
-    ///   - rivalName: The rival's display name.
-    ///   - pillBenchmark: Shared chip-width benchmark across sibling rows and cards.
-    /// - Returns: The row.
-    func songRow(
-        _ song: RivalSongComparison,
-        rivalName: String,
-        pillBenchmark: RivalPillWidthBenchmark
-    ) -> UIView {
-        let match = songsById[song.songId]
-        let row = UKRivalSongRowView(
-            song: song, albumArt: match?.albumArt, session: session,
-            playerName: session.selectedPlayer?.displayName ?? "You",
-            rivalName: rivalName, opensSong: match != nil,
-            pillBenchmark: pillBenchmark
-        )
-        if let match {
-            row.onSelect = { [weak navigator = context.navigator] in navigator?.push(.songDetail(match)) }
-        }
-        return row
-    }
 }
 
 // MARK: - Rival Detail
@@ -137,6 +221,56 @@ class UKRivalComparisonViewController: UKRivalsPageViewController, UKPageMenuPro
 /// (``RivalDetailScreen``): the rival's name over the list they belong to, then one card per
 /// category (up to five songs, ending in View All), each with its own Quick Links entry.
 final class UKRivalDetailViewController: UKRivalComparisonViewController {
+    @MainActor
+    private final class MountedCategoryCard {
+        let group: UKGroupSectionView
+        let padded: UIView
+        private var rows: [String: UKRivalSongRowView] = [:]
+        private var orderedKeys: [String] = []
+        private var actionKey: String?
+
+        init(title: String, subtitle: String) {
+            let group = UKGroupSectionView(title, subtitle: subtitle)
+            self.group = group
+            padded = group.ukPadded()
+        }
+
+        func update(
+            songs: [RivalSongComparison],
+            owner: UKRivalDetailViewController,
+            rivalName: String,
+            pillBenchmark: RivalPillWidthBenchmark,
+            actionKey: String,
+            makeAction: () -> UIView
+        ) {
+            let nextKeys = songs.map { "\($0.songId)|\($0.instrument)" }
+            let activeSet = Set(nextKeys)
+            for key in rows.keys where !activeSet.contains(key) {
+                rows.removeValue(forKey: key)
+            }
+            let orderedViews = songs.map { song -> UKRivalSongRowView in
+                let rowKey = "\(song.songId)|\(song.instrument)"
+                if let existing = rows[rowKey] {
+                    owner.updateSongRow(existing, song: song, rivalName: rivalName, pillBenchmark: pillBenchmark)
+                    return existing
+                }
+                let created = owner.makeSongRow(song, rivalName: rivalName, pillBenchmark: pillBenchmark)
+                rows[rowKey] = created
+                return created
+            }
+            if orderedKeys != nextKeys {
+                group.setRows(orderedViews)
+                orderedKeys = nextKeys
+            }
+            if self.actionKey != actionKey {
+                group.setAction(makeAction())
+                self.actionKey = actionKey
+            }
+        }
+    }
+
+    private var mountedCategoryCards: [String: MountedCategoryCard] = [:]
+
     /// Creates the page.
     ///
     /// - Parameters:
@@ -157,6 +291,11 @@ final class UKRivalDetailViewController: UKRivalComparisonViewController {
 
     private var pageTitle: String { displayName ?? "Rival" }
 
+    override func reloadPage() {
+        mountedCategoryCards.removeAll()
+        super.reloadPage()
+    }
+
     override func build() {
         ukSetPageTitle(
             pageTitle,
@@ -176,12 +315,13 @@ final class UKRivalDetailViewController: UKRivalComparisonViewController {
     override func didLoad(_ detail: RivalDetailResponse) {
         let categories = RivalCategorization.categorize(detail.songs)
         guard !categories.isEmpty else {
+            mountedCategoryCards.removeAll()
+            clearComparisonCards()
             showEmpty("No Shared Songs", systemImage: "music.note.list", subtitle: "You and this rival don't share any scored songs yet.")
             chromeGate.revealIfReady(self.detail != nil)
             return
         }
         showScroll()
-        column.arrangedSubviews.forEach { $0.removeFromSuperview() }
         clearQuickLinks()
         column.spacing = 12
         ukSetPageTitle(
@@ -199,23 +339,49 @@ final class UKRivalDetailViewController: UKRivalComparisonViewController {
             rivalName: rivalName,
             songs: categories.flatMap { Array($0.songs.prefix(5)) }
         )
-        var cards: [UIView] = []
-        for (index, category) in categories.enumerated() {
-            let group = UKGroupSectionView(category.title, subtitle: category.subtitle)
-            group.setRows(category.songs.prefix(5).map {
-                songRow($0, rivalName: rivalName, pillBenchmark: pillBenchmark)
-            })
-            group.setAction(UKPurpleActionButton(title: ViewAllCta.viewAll, card: category.title
-            , identifier: "fst.rival-detail.category.\(category.key).view-all") { [weak self] in
-                guard let self else { return }
-                self.context.navigator?.push(.rivalry(rivalId: self.rivalId, mode: category.key, name: detail.rival.displayName ?? self.routeName, scope: scope))
-            })
-            let padded = group.ukPadded()
-            cards.append(padded)
-            registerQuickLink(category.quickLinkSection, view: padded)
-            UKFadeIn.fadeIn(padded, staggerIndex: index)
+        let activeKeys = Set(categories.map(\.key))
+        for key in mountedCategoryCards.keys where !activeKeys.contains(key) {
+            mountedCategoryCards.removeValue(forKey: key)
         }
-        add(pairedCardGrid(cards, rowSpacing: 20))
+        let categoriesByKey = Dictionary(uniqueKeysWithValues: categories.map { ($0.key, $0) })
+        let indexByKey = Dictionary(uniqueKeysWithValues: categories.enumerated().map { ($0.element.key, $0.offset) })
+        let configureCard: (String, MountedCategoryCard) -> Void = { [weak self] key, card in
+            guard let self, let category = categoriesByKey[key] else { return }
+            let actionName = detail.rival.displayName ?? self.routeName ?? ""
+            let actionKey = "\(category.key)|\(category.title)|\(actionName)|\(String(describing: scope))"
+            card.update(
+                songs: Array(category.songs.prefix(5)),
+                owner: self,
+                rivalName: rivalName,
+                pillBenchmark: pillBenchmark,
+                actionKey: actionKey
+            ) { [weak self] in
+                UKPurpleActionButton(
+                    title: ViewAllCta.viewAll, card: category.title,
+                    identifier: "fst.rival-detail.category.\(category.key).view-all"
+                ) { [weak self] in
+                    guard let self else { return }
+                    self.context.navigator?.push(.rivalry(rivalId: self.rivalId, mode: category.key, name: detail.rival.displayName ?? self.routeName, scope: scope))
+                }
+            }
+        }
+        reconcileCards(categories.map(\.key), make: { key in
+            let category = categoriesByKey[key]!
+            let card = MountedCategoryCard(title: category.title, subtitle: category.subtitle)
+            configureCard(key, card)
+            mountedCategoryCards[key] = card
+            if !isMountedComparison, let index = indexByKey[key] {
+                UKFadeIn.fadeIn(card.padded, staggerIndex: index)
+            }
+            return card.padded
+        }, update: { key, _ in
+            guard let card = mountedCategoryCards[key] else { return }
+            configureCard(key, card)
+        })
+        for category in categories {
+            if let host = mountedCard(category.key) { registerQuickLink(category.quickLinkSection, view: host) }
+        }
+        markComparisonMounted()
         chromeGate.revealIfReady(self.detail != nil)
     }
 }
@@ -225,7 +391,19 @@ final class UKRivalDetailViewController: UKRivalComparisonViewController {
 /// `/rivals/:rivalId/rivalry`: the full song list of one category (``RivalryScreen``), led by
 /// the section name over the rival's name. One flat list, so no Quick Links.
 final class UKRivalryViewController: UKRivalComparisonViewController {
+    @MainActor
+    private final class MountedSongCard {
+        let row: UKRivalSongRowView
+        let view: UIView
+
+        init(row: UKRivalSongRowView) {
+            self.row = row
+            view = UKRivalCards.section(rows: [row])
+        }
+    }
+
     private let mode: String
+    private var mountedSongCards: [String: MountedSongCard] = [:]
 
     /// Creates the page.
     ///
@@ -248,6 +426,11 @@ final class UKRivalryViewController: UKRivalComparisonViewController {
     private var pageTitle: String { RivalryScreen.title(for: mode) }
     private var subtitle: String { RivalryScreen.subtitle(rivalName: displayName) }
 
+    override func reloadPage() {
+        mountedSongCards.removeAll()
+        super.reloadPage()
+    }
+
     override func build() {
         ukSetPageTitle(
             pageTitle,
@@ -264,12 +447,13 @@ final class UKRivalryViewController: UKRivalComparisonViewController {
 
     override func didLoad(_ detail: RivalDetailResponse) {
         guard let category = RivalCategorization.categorize(detail.songs).first(where: { $0.key == mode }), !category.songs.isEmpty else {
+            mountedSongCards.removeAll()
+            clearComparisonCards()
             showEmpty("No Songs", systemImage: "music.note.list", subtitle: "There are no songs in this category.")
             chromeGate.revealIfReady(self.detail != nil)
             return
         }
         showScroll()
-        column.arrangedSubviews.forEach { $0.removeFromSuperview() }
         column.spacing = 12
         ukSetPageTitle(
             pageTitle,
@@ -284,14 +468,25 @@ final class UKRivalryViewController: UKRivalComparisonViewController {
             rivalName: rivalName,
             songs: category.songs
         )
-        let cards = category.songs.map { song in
-            let row = songRow(song, rivalName: rivalName, pillBenchmark: pillBenchmark)
-            row.accessibilityIdentifier = "fst.rivalry.song.\(song.songId)"
-            return UKRivalCards.section(rows: [row])
+        let ids = category.songs.map { "\($0.songId)|\($0.instrument)" }
+        let songsByKey = Dictionary(zip(ids, category.songs), uniquingKeysWith: { first, _ in first })
+        let activeSet = Set(ids)
+        for key in mountedSongCards.keys where !activeSet.contains(key) {
+            mountedSongCards.removeValue(forKey: key)
         }
-        let grid = pairedCardGrid(cards)
-        add(grid)
-        UKFadeIn.fadeIn(grid)
+        reconcileCards(ids, make: { key in
+            guard let song = songsByKey[key] else { return UIView() }
+            let row = makeSongRow(song, rivalName: rivalName, pillBenchmark: pillBenchmark)
+            row.accessibilityIdentifier = "fst.rivalry.song.\(song.songId)"
+            let card = MountedSongCard(row: row)
+            mountedSongCards[key] = card
+            return card.view
+        }, update: { key, _ in
+            guard let song = songsByKey[key], let card = mountedSongCards[key] else { return }
+            updateSongRow(card.row, song: song, rivalName: rivalName, pillBenchmark: pillBenchmark)
+            card.row.accessibilityIdentifier = "fst.rivalry.song.\(song.songId)"
+        })
+        if !isMountedComparison { UKFadeIn.fadeIn(cardGrid ?? UIView()); markComparisonMounted() }
         chromeGate.revealIfReady(self.detail != nil)
     }
 }

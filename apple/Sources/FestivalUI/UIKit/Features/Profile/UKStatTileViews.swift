@@ -190,6 +190,7 @@ final class UKStatGridView: UIView, UKWidthDependent {
     private(set) var tileViews: [UKStatTileView] = []
     private var accessible: Bool
     private var preparedWidth: CGFloat = 0
+    private let reconciler = UKInPlaceStackReconciler<String>()
     /// Maximum complete source-ordered rows to expose; nil preserves every production tile.
     var maxRows: Int? {
         didSet { updateVisibleCells() }
@@ -263,16 +264,23 @@ final class UKStatGridView: UIView, UKWidthDependent {
     ///
     /// - Parameter tiles: The tiles in display order.
     func setTiles(_ tiles: [StatTile]) {
-        if tiles.map(\.id) == tileViews.map(\.tile.id) {
-            for (view, tile) in zip(tileViews, tiles) { view.apply(tile) }
-            updateVisibleCells()
-            return
-        }
-        tileViews = tiles.map { tile in
+        let motion = InPlaceRefreshMotion.resolve(reason: .backgroundSync, hasLoadedContent: true,
+            reduceMotion: UKAccessibility.reduceMotion, stillBackground: DebugAnimationOverride.stillBackground,
+            keepFades: DebugAnimationOverride.keepFades, fadeInEnabled: UKFadeIn.isEnabled)
+        let ids = tiles.map(\.id)
+        reconciler.reconcile(ids, in: grid.reconcileStack, make: { id in
+            let tile = tiles[ids.firstIndex(of: id)!]
             let view = UKStatTileView(tile: tile, scope: scope, identifierPrefix: identifierPrefix)
             view.onSelect = onSelect
             return view
-        }
+        }, update: { id, view in
+            guard let tile = tiles.first(where: { $0.id == id }), let view = view as? UKStatTileView else { return }
+            view.onSelect = onSelect
+            if UKInPlaceRefresh.isReconcilingInPlace {
+                UKInPlaceValueUpdater.crossfade(view, motion: motion) { view.apply(tile) }
+            } else { view.apply(tile) }
+        }, motion: motion)
+        tileViews = ids.compactMap { reconciler.view(for: $0) as? UKStatTileView }
         updateVisibleCells()
     }
 

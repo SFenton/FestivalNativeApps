@@ -37,6 +37,7 @@ final class UKBandRankingsViewController: UIViewController, UKPageToolsProviding
     private var statusHost: UIView?
     private var lastFitKey = ""
     private var pageTopScrollEdge: UKScrollEdge?
+    private var syncObserver: UKSyncRefreshObserver?
 
     /// Creates the screen.
     ///
@@ -108,7 +109,17 @@ final class UKBandRankingsViewController: UIViewController, UKPageToolsProviding
         boardView.gate.onChromeReveal = { [weak self] in self?.revealChromeIfReady() }
         chromeGate.onChange = { [weak self] _ in self?.applyChrome() }
         lastRankBy = rankBy
+        syncObserver = UKSyncRefreshObserver(session: session, domains: [.publication, .offlineData], view: view) { [weak self] in
+            guard let self, self.board != nil else { return false }
+            self.startLoad(background: true)
+            return true
+        }
         startLoad()
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        syncObserver?.viewWillAppear()
     }
 
     // MARK: Tools
@@ -235,12 +246,14 @@ final class UKBandRankingsViewController: UIViewController, UKPageToolsProviding
 
     // MARK: Loading
 
-    private func startLoad() {
+    private func startLoad(background: Bool = false) {
         loadTask?.cancel()
         let requested = requestKey
-        state = .loading
-        boardView.gate.update(key: requested, isLoading: true)
-        render()
+        if !background {
+            state = .loading
+            boardView.gate.update(key: requested, isLoading: true)
+            render()
+        }
         loadTask = Task { [weak self] in
             guard let self else { return }
             do {
@@ -260,23 +273,24 @@ final class UKBandRankingsViewController: UIViewController, UKPageToolsProviding
                 state = .loaded(payload)
                 boardView.gate.update(key: requested, isLoading: false)
                 revealChromeIfReady()
-                render()
+                syncObserver?.flushIfNeeded()
+                render(refreshReason: background ? .backgroundSync : .userIntentChange)
             } catch is CancellationError {
                 return
             } catch let error as URLError where error.code == .cancelled {
                 return
             } catch {
                 guard requested == requestKey else { return }
-                state = .failed(ServiceIssue(error))
+                if !background || board == nil { state = .failed(ServiceIssue(error)) }
                 boardView.gate.update(key: requested, isLoading: false)
-                render()
+                render(refreshReason: background ? .backgroundSync : .userIntentChange)
             }
         }
     }
 
     // MARK: Render
 
-    private func render() {
+    private func render(refreshReason: InPlaceRefreshReason = .userIntentChange) {
         guard isViewLoaded else { return }
         var heads: [(id: String, view: UIView)] = []
         var rows: [(id: String, row: UKLeaderboardRow)] = []
@@ -301,7 +315,7 @@ final class UKBandRankingsViewController: UIViewController, UKPageToolsProviding
             }
             rows = makeRows(payload, columns: columns)
         }
-        boardView.setContent(headViews: heads, rowItems: rows)
+        boardView.setContent(headViews: heads, rowItems: rows, refreshReason: refreshReason)
         statusHost?.removeFromSuperview()
         statusHost = status
         if let status {

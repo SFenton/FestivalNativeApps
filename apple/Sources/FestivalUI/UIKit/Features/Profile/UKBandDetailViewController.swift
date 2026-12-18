@@ -42,12 +42,23 @@ final class UKBandDetailViewController: UKProfileScrollViewController, UKPageMen
     private var renderedExperimental: Bool?
     private var rankByItem: UIBarButtonItem?
     private var statisticsGrid: UKStatGridView?
+    private var summaryGrid: UKStatGridView?
+    private var subtitleLabel: UKLabel?
+    private var memberGrid: UKProfileColumnGrid?
+    private let memberReconciler = UKInPlaceStackReconciler<String>()
+    private let memberStack = UIStackView()
     private let historyHost = UKProfileHost()
     private let bestSongsHost = UKProfileHost()
     private let worstSongsHost = UKProfileHost()
     private weak var cardGrid: UKProfileColumnGrid?
     private weak var historyChart: UKRankHistoryChartView?
     private let refresh = UIRefreshControl()
+    private var syncObserver: UKSyncRefreshObserver?
+    private var mounted = false
+    private var renderedRankBy: BandRankingMetric?
+    private var statisticsTilesSignature: [String] = []
+    private var bestSongSignature: [String] = []
+    private var worstSongSignature: [String] = []
 
     private var experimentalRanks: Bool {
         UKSettings.bool(ExperimentalRanks.storageKey, default: ExperimentalRanks.defaultValue)
@@ -119,6 +130,12 @@ final class UKBandDetailViewController: UKProfileScrollViewController, UKPageMen
             }
         }
         render()
+        syncObserver = UKSyncRefreshObserver(session: session, domains: [.publication, .selectedPlayerScores, .selectedBandScores, .songs, .offlineData], view: view) { [weak self] in
+            guard let self, self.loaded else { return false }
+            self.loadDetail()
+            self.loadSongLookup()
+            return true
+        }
         if isResolvable {
             loadDetail()
             loadSongLookup()
@@ -127,6 +144,7 @@ final class UKBandDetailViewController: UKProfileScrollViewController, UKPageMen
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        syncObserver?.viewWillAppear()
         if ukRoute != nil { ukInstallAccountItems() }
         UKRefreshCommands.shared.register(self) { [weak self] in await self?.refreshAll() }
     }
@@ -194,12 +212,22 @@ final class UKBandDetailViewController: UKProfileScrollViewController, UKPageMen
     }
 
     private func renderLoaded(_ detail: BandDetail) {
+        if mounted {
+            if let bandType { subtitleLabel?.text = BandPageFormatting.subtitle(bandType: bandType, appearances: detail.songsPlayed) }
+            summaryGrid?.setTiles(BandDetailScreen.summaryTiles(detail, bandType: bandType))
+            statisticsGrid?.setTiles(statisticsTiles(detail))
+            updateMembers(detail)
+            renderHistory()
+            renderSongs()
+            return
+        }
         var header: [UIView] = []
         if let bandType {
             let label = UKLabel(
                 BandPageFormatting.subtitle(bandType: bandType, appearances: detail.songsPlayed), style: .subheadline, weight: .semibold
             )
             label.accessibilityIdentifier = "fst.band.subtitle"
+            subtitleLabel = label
             header.append(UKProfileInset(label, horizontal: UKProfileMetrics.headerInset, bottom: -8))
         }
         let members = membersSection(detail)
@@ -209,7 +237,7 @@ final class UKBandDetailViewController: UKProfileScrollViewController, UKPageMen
         let (bestSongs, worstSongs) = songsCells()
         let cards = [members, summary, statistics, history, bestSongs, worstSongs]
         let historyIndex = cards.firstIndex { $0 === history }
-        cardGrid = setProfileBody(UKProfilePageBody(
+        cardGrid = reconcileProfileBody(UKProfilePageBody(
             header: header,
             cards: cards,
             cardFits: { [weak self] index, width, traits in
@@ -217,7 +245,15 @@ final class UKBandDetailViewController: UKProfileScrollViewController, UKPageMen
                 guard index == historyIndex else { return true }
                 return self?.historyChart?.fitsColumn(cardWidth: width, traits: traits) ?? true
             }
-        ), fadeIn: true)
+        ), headerIDs: header.isEmpty ? [] : ["subtitle"],
+            cardIDs: ["members", "summary", "statistics", "history", "best", "worst"], footerIDs: [],
+            motion: .resolve(reason: .initialLoad, hasLoadedContent: false, reduceMotion: true,
+                stillBackground: false, keepFades: false, fadeInEnabled: false))
+        if !mounted {
+            for (index, view) in ([header, cards].flatMap { $0 }).enumerated() { UKFadeIn.fadeIn(view, staggerIndex: index) }
+        }
+        mounted = true
+        renderedRankBy = nil
         setQuickLinks([
             (QuickLinkSection(id: "members", title: "Members", icon: .system("person.3.fill")), members),
             (QuickLinkSection(id: "summary", title: "Summary", icon: .system("list.bullet")), summary),
@@ -243,18 +279,35 @@ final class UKBandDetailViewController: UKProfileScrollViewController, UKPageMen
     private func membersSection(_ detail: BandDetail) -> UIView {
         let grid = UKProfileColumnGrid(columns: .adaptive(minimum: BandMemberCard.minimumWidth), spacing: 8)
         grid.layoutProvider = { [weak self] in self?.layout ?? .standardPhone }
-        grid.setCells(detail.members.map { member in
-            UKBandMemberCardView(member: member) { [weak self] route in self?.context.navigator?.push(route) }
-        })
+        memberGrid = grid
+        updateMembers(detail)
         let section = UKProfileSection([heading("Members"), grid], spacing: 8)
         section.ukContain(identifier: "fst.band.members-section")
         return section
+    }
+
+    private func updateMembers(_ detail: BandDetail) {
+        guard let grid = memberGrid else { return }
+        let ids = detail.members.map(\.accountId)
+        let motion = InPlaceRefreshMotion.resolve(reason: .backgroundSync, hasLoadedContent: true,
+            reduceMotion: UKAccessibility.reduceMotion, stillBackground: DebugAnimationOverride.stillBackground,
+            keepFades: DebugAnimationOverride.keepFades, fadeInEnabled: UKFadeIn.isEnabled)
+        memberReconciler.reconcile(ids, in: memberStack, make: { id in
+            let member = detail.members.first { $0.accountId == id }!
+            return UKBandMemberCardView(member: member) { [weak self] route in self?.context.navigator?.push(route) }
+        }, update: { id, view in
+            if let member = detail.members.first(where: { $0.accountId == id }), let view = view as? UKBandMemberCardView {
+                view.update(member)
+            }
+        }, motion: motion)
+        grid.setCells(ids.compactMap { memberReconciler.view(for: $0) })
     }
 
     // MARK: Summary and statistics
 
     private func summarySection(_ detail: BandDetail) -> UIView {
         let grid = makeGrid(BandDetailScreen.summaryTiles(detail, bandType: bandType), scope: "summary")
+        summaryGrid = grid
         let section = UKProfileSection([heading("Band Summary"), grid], spacing: 8)
         section.ukContain(identifier: "fst.band.summary-section")
         return section
@@ -309,8 +362,6 @@ final class UKBandDetailViewController: UKProfileScrollViewController, UKPageMen
 
     private func renderHistory() {
         guard case .loaded = detailState else { return }
-        historyChart = nil
-        historyHost.subviews.forEach { $0.removeFromSuperview() }
         let history: BandRankHistoryResponse?
         if case let .loaded(response) = historyState { history = response } else { history = nil }
         let flushChart: Bool
@@ -319,6 +370,15 @@ final class UKBandDetailViewController: UKProfileScrollViewController, UKPageMen
         } else {
             flushChart = false
         }
+        if case let .loaded(history) = historyState, let chart = historyChart, renderedRankBy == rankBy {
+            let points = history.rankedChronological(for: rankBy)
+            if !points.isEmpty {
+                chart.update(RankHistoryCharts.points(points, metric: rankBy, totalRankedTeams: totalRankedTeams))
+                return
+            }
+        }
+        historyChart = nil
+        historyHost.subviews.forEach { $0.removeFromSuperview() }
         let section = UKGroupSectionView(
             header: UKSectionHeaderView(
                 "Band Rank History", subtitle: historySubtitle(history), usesSwiftUILeading: true
@@ -345,6 +405,7 @@ final class UKBandDetailViewController: UKProfileScrollViewController, UKPageMen
                     initialCardWidth: historyWidth
                 )
                 historyChart = chart
+                renderedRankBy = rankBy
                 section.setRows([chart])
             }
         }
@@ -364,6 +425,13 @@ final class UKBandDetailViewController: UKProfileScrollViewController, UKPageMen
 
     private func renderSongs() {
         guard case .loaded = detailState else { return }
+        if case let .loaded(extremes) = songsState {
+            let best = extremes.best.map { "\($0.songId)|\(songsById[$0.songId]?.title ?? "")|\($0.percentile)" }
+            let worst = extremes.worst.map { "\($0.songId)|\(songsById[$0.songId]?.title ?? "")|\($0.percentile)" }
+            if best == bestSongSignature, worst == worstSongSignature { return }
+            bestSongSignature = best
+            worstSongSignature = worst
+        }
         bestSongsHost.subviews.forEach { $0.removeFromSuperview() }
         worstSongsHost.subviews.forEach { $0.removeFromSuperview() }
         bestSongsHost.ukPin(songList(
@@ -469,8 +537,8 @@ final class UKBandDetailViewController: UKProfileScrollViewController, UKPageMen
     private func loadDetail(force: Bool = false) {
         guard let bandType, let teamKey, !teamKey.isEmpty else { return }
         detailTask?.cancel()
-        if force || !loaded { detailState = .loading }
-        if force { render() }
+        if !loaded { detailState = .loading }
+        if force, !loaded { render() }
         detailTask = Task { @MainActor [weak self] in
             guard let self else { return }
             await self.readDetail(bandType: bandType, teamKey: teamKey)
@@ -490,22 +558,21 @@ final class UKBandDetailViewController: UKProfileScrollViewController, UKPageMen
             detailState = .loaded(payload.detail)
             render()
             loadHistory()
+            syncObserver?.flushIfNeeded()
             loadSongs()
         } catch is CancellationError {
             return
         } catch let error as URLError where error.code == .cancelled {
             return
         } catch {
-            detailState = .failed(ServiceIssue(error))
-            render()
+            if !loaded { detailState = .failed(ServiceIssue(error)); render() }
         }
     }
 
     private func loadHistory() {
         guard let bandType, let teamKey, !teamKey.isEmpty else { return }
         historyTask?.cancel()
-        historyState = .loading
-        renderHistory()
+        if case .loaded = historyState {} else { historyState = .loading; renderHistory() }
         historyTask = Task { @MainActor [weak self] in
             guard let self else { return }
             await self.readHistory(bandType: bandType, teamKey: teamKey)
@@ -520,7 +587,7 @@ final class UKBandDetailViewController: UKProfileScrollViewController, UKPageMen
         } catch is CancellationError {
             return
         } catch {
-            historyState = .failed(ServiceIssue(error))
+            if case .loaded = historyState {} else { historyState = .failed(ServiceIssue(error)) }
         }
         renderHistory()
     }
@@ -528,8 +595,7 @@ final class UKBandDetailViewController: UKProfileScrollViewController, UKPageMen
     private func loadSongs() {
         guard let bandType, let teamKey, !teamKey.isEmpty else { return }
         songsTask?.cancel()
-        songsState = .loading
-        renderSongs()
+        if case .loaded = songsState {} else { songsState = .loading; renderSongs() }
         songsTask = Task { @MainActor [weak self] in
             guard let self else { return }
             await self.readSongs(bandType: bandType, teamKey: teamKey)
@@ -544,7 +610,7 @@ final class UKBandDetailViewController: UKProfileScrollViewController, UKPageMen
         } catch is CancellationError {
             return
         } catch {
-            songsState = .failed(ServiceIssue(error))
+            if case .loaded = songsState {} else { songsState = .failed(ServiceIssue(error)) }
         }
         renderSongs()
         if case let .loaded(detail) = detailState { statisticsGrid?.setTiles(statisticsTiles(detail)) }
@@ -570,8 +636,7 @@ final class UKBandDetailViewController: UKProfileScrollViewController, UKPageMen
 
     private func refreshAll() async {
         guard let bandType, let teamKey, !teamKey.isEmpty else { return }
-        detailState = .loading
-        render()
+        if !loaded { detailState = .loading; render() }
         await readDetail(bandType: bandType, teamKey: teamKey)
     }
 }
@@ -581,8 +646,10 @@ final class UKBandDetailViewController: UKProfileScrollViewController, UKPageMen
 /// Web `BandMemberCard` (``BandMemberCard``): the member's name over their instrument icons
 /// (32 pt) and a chevron, on the shared band-row card, opening their profile.
 final class UKBandMemberCardView: UIControl {
-    private let member: BandMember
+    private var member: BandMember
     private let onOpen: (AppRoute) -> Void
+    private let name = UKRowLabel("", font: UKFont.font(.body, weight: .bold))
+    private let icons = UIStackView()
 
     /// Creates the card.
     ///
@@ -597,16 +664,15 @@ final class UKBandMemberCardView: UIControl {
         let card = UKCardView(cornerRadius: UKProfileMetrics.rowCornerRadius)
         card.isUserInteractionEnabled = false
         ukPin(card)
-        let name = UKRowLabel(member.resolvedName, font: UKFont.font(.body, weight: .bold))
+        name.text = member.resolvedName
         var column: [UIView] = [name]
-        if !member.chartedInstruments.isEmpty {
-            let icons = UIStackView(arrangedSubviews: member.chartedInstruments.map {
-                UKInstrumentIconView($0, size: 32, hidesFromAccessibility: true)
-            })
-            icons.spacing = 6
-            let holder = UIStackView(arrangedSubviews: [icons, UIView()])
-            column.append(holder)
-        }
+        member.chartedInstruments.map {
+            UKInstrumentIconView($0, size: 32, hidesFromAccessibility: true)
+        }.forEach(icons.addArrangedSubview)
+        icons.spacing = 6
+        let holder = UIStackView(arrangedSubviews: [icons, UIView()])
+        holder.isHidden = member.chartedInstruments.isEmpty
+        column.append(holder)
         let details = UIStackView(arrangedSubviews: column)
         details.axis = .vertical
         details.spacing = 8
@@ -633,6 +699,20 @@ final class UKBandMemberCardView: UIControl {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    /// Updates metadata on a surviving member row.
+    func update(_ member: BandMember) {
+        if self.member.chartedInstruments != member.chartedInstruments {
+            icons.arrangedSubviews.forEach { $0.removeFromSuperview() }
+            member.chartedInstruments.map { UKInstrumentIconView($0, size: 32, hidesFromAccessibility: true) }
+                .forEach(icons.addArrangedSubview)
+            icons.superview?.isHidden = member.chartedInstruments.isEmpty
+        }
+        self.member = member
+        name.text = member.resolvedName
+        accessibilityLabel = BandMemberCard.spokenLabel(member)
+        accessibilityHint = "Opens player profile"
+    }
 
     override var isHighlighted: Bool {
         didSet { alpha = isHighlighted ? 0.7 : 1 }

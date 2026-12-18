@@ -26,6 +26,14 @@ final class UKCompeteViewController: UKRivalsPageViewController {
     private var entrances: [(UIView, Int)] = []
     private var initialLinks: (UIView, UIView)?
     private var cardGrids: [UKProfileColumnGrid] = []
+    private var syncObserver: UKSyncRefreshObserver?
+    private var sections = UKInPlaceStackReconciler<String>()
+    private var leaderboardCards = UKInPlaceStackReconciler<RankingScope>()
+    private var rivalCards = UKInPlaceStackReconciler<RankingScope>()
+    private var leaderboardGrid: UKProfileColumnGrid?
+    private var rivalGrid: UKProfileColumnGrid?
+    private var mounted = false
+    private var lastRenderedKey: CompetePageLoadKey?
 
     override var columnInsets: (top: CGFloat, bottom: CGFloat) { (12, 12) }
     override var columnSpacing: CGFloat { 24 }
@@ -44,11 +52,28 @@ final class UKCompeteViewController: UKRivalsPageViewController {
     override var settingsSignature: AnyHashable { UKRivalsInstruments.visible() }
 
     override func build() {
+        mounted = false
+        leaderboardGrid = nil
+        rivalGrid = nil
+        lastRenderedKey = nil
+        sections = UKInPlaceStackReconciler()
+        leaderboardCards = UKInPlaceStackReconciler()
+        rivalCards = UKInPlaceStackReconciler()
+        syncObserver = UKSyncRefreshObserver(session: session, domains: [.publication, .selectedPlayerScores, .selectedBandScores, .offlineData], view: view) { [weak self] in
+            guard let self, self.revealed else { return false }
+            self.runTask { [weak self] in
+                guard let self else { return }
+                await self.model.refreshInPlace(session: self.session)
+                self.render(background: true)
+            }
+            return true
+        }
         guard session.selectedPlayer != nil else {
             gate = nil
             showChooseProfile()
             return
         }
+
         makeQuickLinks()
         let key = CompetePageLoadKey(instruments: UKRivalsInstruments.visible(), session: session)
         self.key = key
@@ -87,6 +112,11 @@ final class UKCompeteViewController: UKRivalsPageViewController {
                 self.loadSettled()
             }
         }
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        syncObserver?.viewWillAppear()
     }
 
     override func viewDidLayoutSubviews() {
@@ -132,6 +162,7 @@ final class UKCompeteViewController: UKRivalsPageViewController {
         } else {
             render()
         }
+        syncObserver?.flushIfNeeded()
     }
 
     private func retry() {
@@ -143,13 +174,16 @@ final class UKCompeteViewController: UKRivalsPageViewController {
 
     // MARK: Render
 
-    private func render() {
+    private func render(background: Bool = false) {
         guard let key else { return }
-        clearScrollReflowAnchors()
-        column.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        cardGrids = []
-        clearQuickLinks()
+        let reconcile = background && mounted && lastRenderedKey == key
+        if !reconcile {
+            clearScrollReflowAnchors()
+            cardGrids = []
+            clearQuickLinks()
+        }
         if let issue = model.fullPageIssue(for: key) {
+            guard !background || !mounted else { return }
             // Web: every leaderboard failing shows one page-wide error.
             scrollView.isHidden = true
             let status = UKServiceStatusView(issue, title: "Compete unavailable", scope: "compete") { [weak self] in self?.retry() }
@@ -159,13 +193,50 @@ final class UKCompeteViewController: UKRivalsPageViewController {
             return
         }
         scrollView.isHidden = false
-        needsInitialOffset = true
+        needsInitialOffset = !revealed && !mounted
+        if reconcile {
+            updateSectionCards(key)
+            return
+        }
         let leaderboards = leaderboardsSection(key)
         let rivals = rivalsSection(key)
-        add(leaderboards)
-        add(rivals)
+        sections.reconcile(["leaderboards", "rivals"], in: column, make: { $0 == "leaderboards" ? leaderboards : rivals },
+                           update: { _, _ in }, motion: .resolve(reason: .initialLoad, hasLoadedContent: false, reduceMotion: true,
+                               stillBackground: false, keepFades: false, fadeInEnabled: false))
+        mounted = true
+        lastRenderedKey = key
         if preparing { initialLinks = (leaderboards, rivals) } else { publishSections(leaderboards, rivals) }
         prepareCardGrids()
+    }
+
+    private func updateSectionCards(_ key: CompetePageLoadKey) {
+        let motion = InPlaceRefreshMotion.resolve(reason: .backgroundSync, hasLoadedContent: true,
+            reduceMotion: UKAccessibility.reduceMotion, stillBackground: DebugAnimationOverride.stillBackground,
+            keepFades: DebugAnimationOverride.keepFades, fadeInEnabled: UKFadeIn.isEnabled)
+        if let grid = leaderboardGrid {
+            for (scope, view) in zip(key.scopes, grid.cellViews) where leaderboardCards.view(for: scope) == nil {
+                leaderboardCards.remember(scope, view: view)
+            }
+            leaderboardCards.reconcile(key.scopes, in: grid.reconcileStack, make: { scope in
+                self.leaderboardCard(scope: scope, index: 0)
+            }, update: { scope, view in
+                guard let host = view as? UKCompeteLeaderboardHost else { return }
+                host.update(self.leaderboardBody(scope: scope))
+            }, motion: motion)
+            grid.setCells(key.scopes.compactMap { leaderboardCards.view(for: $0) })
+        }
+        if let grid = rivalGrid {
+            for (scope, view) in zip(key.scopes, grid.cellViews) where rivalCards.view(for: scope) == nil {
+                rivalCards.remember(scope, view: view)
+            }
+            rivalCards.reconcile(key.scopes, in: grid.reconcileStack, make: { scope in
+                self.rivalCard(scope: scope, index: 0)
+            }, update: { scope, view in
+                guard let card = view as? UKCompeteRivalHost else { return }
+                card.update(scope: scope, state: self.model.rivals[scope] ?? .loading, context: self.context)
+            }, motion: motion)
+            grid.setCells(key.scopes.compactMap { rivalCards.view(for: $0) })
+        }
     }
 
     private func publishSections(_ leaderboards: UIView, _ rivals: UIView) {
@@ -174,7 +245,7 @@ final class UKCompeteViewController: UKRivalsPageViewController {
     }
 
     private func enter(_ view: UIView, index: Int) {
-        if preparing { entrances.append((view, index)) } else { UKFadeIn.fadeIn(view, staggerIndex: index) }
+        if preparing { entrances.append((view, index)) } else if !revealed { UKFadeIn.fadeIn(view, staggerIndex: index) }
     }
 
     private func sectionHeader(_ title: String, index: Int) -> UIView {
@@ -193,14 +264,16 @@ final class UKCompeteViewController: UKRivalsPageViewController {
         } else {
             let cards = key.scopes.enumerated().map { index, scope -> UIView in
                 guard preparing else { return leaderboardCard(scope: scope, index: 1 + index) }
-                let slot = UIView()
+                let slot = leaderboardCard(scope: scope, index: 1 + index)
                 pendingCards.append { [weak self] in
-                    guard let self else { return }
-                    slot.ukPin(self.leaderboardCard(scope: scope, index: 1 + index))
+                    guard let self, let host = slot as? UKCompeteLeaderboardHost else { return }
+                    host.update(self.leaderboardBody(scope: scope))
                 }
                 return slot
             }
-            views.append(cardGrid(cards))
+            let grid = cardGrid(cards)
+            leaderboardGrid = grid
+            views.append(grid)
         }
         return UKProfileSection(views, spacing: 12)
     }
@@ -215,23 +288,15 @@ final class UKCompeteViewController: UKRivalsPageViewController {
         } else {
             let cards = key.scopes.enumerated().compactMap { offset, scope -> UIView? in
                 let make = { [weak self] () -> UIView? in
-                    guard let self, let card = UKRivalCards.songCard(
-                        scope: scope, state: self.model.rivals[scope] ?? .loading,
-                        emptyMessage: "No rivals found for \(scope.label) yet.", context: self.context,
-                        viewAllSelectsDetail: true, retry: { [weak self] in self?.retry() }
-                    ) else { return nil }
-                    let identifier = "fst.compete.rival-card.\(scope.id)"
-                    card.ukContain(identifier: identifier)
-                    self.registerScrollReflowAnchor(identifier, view: card)
-                    self.enter(card, index: header + 1 + offset)
-                    return card
+                    guard let self else { return nil }
+                    return self.rivalCard(scope: scope, index: header + 1 + offset)
                 }
                 guard preparing else { return make() }
-                let slot = UIView()
-                pendingCards.append { if let card = make() { slot.ukPin(card) } }
-                return slot
+                return make()
             }
-            views.append(cardGrid(cards))
+            let grid = cardGrid(cards)
+            rivalGrid = grid
+            views.append(grid)
         }
         return UKProfileSection(views, spacing: 12)
     }
@@ -242,6 +307,15 @@ final class UKCompeteViewController: UKRivalsPageViewController {
         grid.setCells(cards)
         cardGrids.append(grid)
         return grid
+    }
+
+    private func rivalCard(scope: RankingScope, index: Int) -> UIView {
+        let card = UKCompeteRivalHost(scope: scope, state: model.rivals[scope] ?? .loading, context: context) { [weak self] in self?.retry() }
+        let identifier = "fst.compete.rival-card.\(scope.id)"
+        card.ukContain(identifier: identifier)
+        registerScrollReflowAnchor(identifier, view: card)
+        enter(card, index: index)
+        return card
     }
 
     private func prepareCardGrids() {
@@ -273,6 +347,16 @@ final class UKCompeteViewController: UKRivalsPageViewController {
 
     private func leaderboardCard(scope: RankingScope, index: Int) -> UIView {
         let header = UKInstrumentSectionHeaderView(scope: scope)
+        let body = leaderboardBody(scope: scope)
+        let padded = UKCompeteLeaderboardHost(header: header, body: body)
+        let identifier = "fst.compete.leaderboard-card.\(scope.id)"
+        padded.ukContain(identifier: identifier)
+        registerScrollReflowAnchor(identifier, view: padded)
+        enter(padded, index: index)
+        return padded
+    }
+
+    private func leaderboardBody(scope: RankingScope) -> UIView {
         let state = model.boards[scope] ?? .loading
         let body: UIView
         switch state {
@@ -286,15 +370,7 @@ final class UKCompeteViewController: UKRivalsPageViewController {
         case let .loaded(payload):
             body = boardCard(scope: scope, payload: payload)
         }
-        let stack = UIStackView(arrangedSubviews: [header, body])
-        stack.axis = .vertical
-        stack.spacing = 8
-        let padded = stack.ukPadded()
-        let identifier = "fst.compete.leaderboard-card.\(scope.id)"
-        padded.ukContain(identifier: identifier)
-        registerScrollReflowAnchor(identifier, view: padded)
-        enter(padded, index: index)
-        return padded
+        return body
     }
 
     private func noteCard(_ content: UIView) -> UIView {
@@ -348,6 +424,57 @@ final class UKCompeteViewController: UKRivalsPageViewController {
             identifier: "fst.compete.leaderboard-card.\(scope.id).view-all"
         ) { [weak navigator = context.navigator, route = fullBoardRoute(scope)] in navigator?.selectDetail(route) })
         return group
+    }
+}
+
+/// A retained leaderboard card; only its data body changes on a silent refresh.
+private final class UKCompeteLeaderboardHost: UIView {
+    private let stack = UIStackView()
+    init(header: UIView, body: UIView) {
+        super.init(frame: .zero)
+        stack.axis = .vertical
+        stack.spacing = 8
+        stack.addArrangedSubview(header)
+        stack.addArrangedSubview(body)
+        ukPin(stack, insets: UIEdgeInsets(top: 0, left: 16, bottom: 0, right: 16))
+    }
+    required init(coder: NSCoder) { fatalError("init(coder:) is not used") }
+    func update(_ body: UIView) {
+        guard let old = stack.arrangedSubviews.last else { return }
+        stack.removeArrangedSubview(old); old.removeFromSuperview(); stack.addArrangedSubview(body)
+    }
+}
+
+/// A retained rivals card and its stable header, with a replaceable data body.
+private final class UKCompeteRivalHost: UIView {
+    private enum Key: Equatable {
+        case loading(RankingScope)
+        case failed(RankingScope, String)
+        case loaded(RankingScope, RivalsListResponse)
+    }
+    private var current: UIView?
+    private var key: Key?
+    private let retry: () -> Void
+    init(scope: RankingScope, state: RivalsLoadState<RivalsListResponse>, context: UKContext, retry: @escaping () -> Void) {
+        self.retry = retry
+        super.init(frame: .zero)
+        update(scope: scope, state: state, context: context)
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+    func update(scope: RankingScope, state: RivalsLoadState<RivalsListResponse>, context: UKContext) {
+        let signature: Key
+        switch state {
+        case .loading: signature = .loading(scope)
+        case let .failed(issue): signature = .failed(scope, String(describing: issue))
+        case let .loaded(response): signature = .loaded(scope, response)
+        }
+        guard signature != key else { return }
+        key = signature
+        let next = UKRivalCards.songCard(scope: scope, state: state, emptyMessage: "No rivals found for \(scope.label) yet.",
+            context: context, viewAllSelectsDetail: true, retry: retry) ?? UIView()
+        current?.removeFromSuperview()
+        ukPin(next)
+        current = next
     }
 }
 #endif

@@ -42,6 +42,8 @@ struct LeaderboardsScreen: View {
     /// 6.41). A Rank By, instrument or player change fades the cards out and back in
     /// (issue #71); pull to refresh leaves this alone so the cards stay up.
     @State private var settledKey: String?
+    @State private var lastSyncToken: SyncRefreshToken?
+    @State private var loadGeneration = 0
     /// The overview's measured width, or nil before its first layout.
     @State private var contentWidth: CGFloat?
     /// ``minimumCardWidth`` scaled with Dynamic Type, so larger text drops to one column.
@@ -188,6 +190,21 @@ struct LeaderboardsScreen: View {
         .festivalPageTool(token: rankBy, order: PageToolOrder.primary, isEnabled: experimentalRanks) {
             RankByMenu(selection: rankByBinding)
         }
+        .task(id: session.syncToken(for: [.publication, .offlineData])) {
+            let token = session.syncToken(for: [.publication, .offlineData])
+            guard let previous = lastSyncToken else {
+                lastSyncToken = token
+                return
+            }
+            guard previous != token else { return }
+            lastSyncToken = token
+            let key = reloadKey
+            var committed = false
+            await InPlaceRefreshTask.run { committed = await loadAll() }
+            guard committed, !Task.isCancelled, reloadKey == key else { return }
+            if settledKey != key { settledKey = key }
+            if allCardsLoaded { loadedKey = key }
+        }
         .task(id: reloadKey) {
             // `.task` restarts on every reappearance (e.g. Back from a player). Reloading
             // then reset all cards and re-rendered the page and its toolbar for ~0.5 s,
@@ -198,8 +215,8 @@ struct LeaderboardsScreen: View {
                 return
             }
             let key = reloadKey
-            await loadAll()
-            guard !Task.isCancelled else { return }
+            let committed = await loadAll()
+            guard committed, !Task.isCancelled, reloadKey == key else { return }
             settledKey = key
             if allCardsLoaded { loadedKey = key }
         }
@@ -572,14 +589,51 @@ struct LeaderboardsScreen: View {
 
     /// Read every card in parallel and apply the results together (no card pops in on
     /// its own; a metric change keeps the old cards until the new ones are ready).
-    private func loadAll() async {
+    @discardableResult
+    private func loadAll() async -> Bool {
+        let key = reloadKey
+        let isBackground = InPlaceRefreshTask.isBackground
+        loadGeneration += 1
+        let generation = loadGeneration
         let cards = await LeaderboardsPreloader.load(
             session: session, instruments: visibleInstruments, rankBy: rankBy, bandMetric: rankBy.bandMetric
         )
-        guard !Task.isCancelled else { return }
-        instrumentStates = cards.instruments
-        bandStates = cards.bands
-        spotlightStates = cards.spotlights
+        guard !Task.isCancelled, reloadKey == key, loadGeneration == generation else { return false }
+        let canRetainMounted = isBackground && settledKey == key
+        if canRetainMounted {
+            var mergedInstruments: [Instrument: RankLoadState<RankingsPayload>] = [:]
+            var mergedSpotlights: [Instrument: RankLoadState<PlayerInstrumentRankingPayload>] = [:]
+            for (instrument, nextState) in cards.instruments {
+                if case .failed = nextState, case .loaded = instrumentStates[instrument] {
+                    mergedInstruments[instrument] = instrumentStates[instrument]
+                    mergedSpotlights[instrument] = spotlightStates[instrument]
+                } else {
+                    mergedInstruments[instrument] = nextState
+                    if let nextSpotlight = cards.spotlights[instrument], case .failed = nextSpotlight,
+                       case .loaded = spotlightStates[instrument] {
+                        mergedSpotlights[instrument] = spotlightStates[instrument]
+                    } else {
+                        mergedSpotlights[instrument] = cards.spotlights[instrument]
+                    }
+                }
+            }
+            var mergedBands: [BandType: RankLoadState<BandRankingsPayload>] = [:]
+            for (bandType, nextState) in cards.bands {
+                if case .failed = nextState, case .loaded = bandStates[bandType] {
+                    mergedBands[bandType] = bandStates[bandType]
+                } else {
+                    mergedBands[bandType] = nextState
+                }
+            }
+            instrumentStates = mergedInstruments
+            bandStates = mergedBands
+            spotlightStates = mergedSpotlights
+        } else {
+            instrumentStates = cards.instruments
+            bandStates = cards.bands
+            spotlightStates = cards.spotlights
+        }
+        return true
     }
 
     /// Load one instrument's top-ten card.
@@ -588,7 +642,7 @@ struct LeaderboardsScreen: View {
     ///   - instrument: Chart to request.
     ///   - rankBy: Selected sort metric.
     private func loadInstrument(_ instrument: Instrument, rankBy: RankingMetric) async {
-        instrumentStates[instrument] = .loading
+        if !InPlaceRefreshTask.isBackground { instrumentStates[instrument] = .loading }
         do {
             let payload = try await session.rankings(
                 instrument: instrument, rankBy: rankBy, page: 1, pageSize: 10
@@ -603,6 +657,7 @@ struct LeaderboardsScreen: View {
                 spotlightStates[instrument] = nil
             }
         } catch {
+            if InPlaceRefreshTask.isBackground, case .loaded = instrumentStates[instrument] { return }
             instrumentStates[instrument] = .failed(ServiceIssue(error))
         }
     }
@@ -616,13 +671,14 @@ struct LeaderboardsScreen: View {
             spotlightStates[instrument] = nil
             return
         }
-        spotlightStates[instrument] = .loading
+        if !InPlaceRefreshTask.isBackground { spotlightStates[instrument] = .loading }
         do {
             let payload = try await session.playerInstrumentRanking(
                 instrument: instrument, accountId: accountId
             )
             spotlightStates[instrument] = .loaded(payload)
         } catch {
+            if InPlaceRefreshTask.isBackground, case .loaded = spotlightStates[instrument] { return }
             spotlightStates[instrument] = .failed(ServiceIssue(error))
         }
     }
@@ -633,13 +689,14 @@ struct LeaderboardsScreen: View {
     ///   - bandType: Band size to request.
     ///   - rankBy: Selected sort metric, already narrowed to band-safe cases.
     private func loadBand(_ bandType: BandType, rankBy: BandRankingMetric) async {
-        bandStates[bandType] = .loading
+        if !InPlaceRefreshTask.isBackground { bandStates[bandType] = .loading }
         do {
             let payload = try await session.bandRankings(
                 bandType: bandType, rankBy: rankBy, page: 1, pageSize: 10
             )
             bandStates[bandType] = .loaded(payload)
         } catch {
+            if InPlaceRefreshTask.isBackground, case .loaded = bandStates[bandType] { return }
             bandStates[bandType] = .failed(ServiceIssue(error))
         }
     }

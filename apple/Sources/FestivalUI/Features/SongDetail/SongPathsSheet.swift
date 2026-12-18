@@ -26,6 +26,8 @@ struct SongPathsSheet: View {
     /// announces (the first load is not).
     @State private var announcesSwitches = false
     @State private var retryRevision = 0
+    @State private var loadGenerations: [PathDisplayMode: Int] = [:]
+    @State private var lastSyncToken: SyncRefreshToken?
     @State private var zoom: CGFloat = 1
     @State private var pinchOrigin: CGFloat = 1
     @State private var warningPresented = false
@@ -50,7 +52,7 @@ struct SongPathsSheet: View {
         let instrument: Instrument
         let difficulty: PathDifficulty
         let display: PathDisplayMode
-        let publicationRevision: Int
+
         let retryRevision: Int
         /// The form is on screen; an inactive key clears it instead of loading.
         let active: Bool
@@ -61,7 +63,7 @@ struct SongPathsSheet: View {
         let instrument: Instrument
         let difficulty: PathDifficulty
         let mode: PathViewMode
-        let publicationRevision: Int
+
         let retryRevision: Int
     }
 
@@ -77,7 +79,7 @@ struct SongPathsSheet: View {
     private func requestKey(for display: PathDisplayMode) -> RequestKey {
         RequestKey(
             instrument: instrument, difficulty: difficulty, display: display,
-            publicationRevision: session.publicationRevision, retryRevision: retryRevision,
+            retryRevision: retryRevision,
             active: shownMode.displays.contains(display)
         )
     }
@@ -85,7 +87,7 @@ struct SongPathsSheet: View {
     private var switchKey: SwitchKey {
         SwitchKey(
             instrument: instrument, difficulty: difficulty, mode: shownMode,
-            publicationRevision: session.publicationRevision, retryRevision: retryRevision
+            retryRevision: retryRevision
         )
     }
 
@@ -134,6 +136,19 @@ struct SongPathsSheet: View {
         // Full-bleed page sizing at every width: the zoomable image/table benefits from
         // the extra room on Duo unfolded/iPad rather than a centered form card.
         .festivalSheet(.large, sizing: .page)
+        .task(id: session.syncToken(for: [.publication, .selectedPlayerScores, .selectedBandScores, .songs, .offlineData])) {
+            let token = session.syncToken(for: [.publication, .selectedPlayerScores, .selectedBandScores, .songs, .offlineData])
+            guard let previous = lastSyncToken else {
+                lastSyncToken = token
+                return
+            }
+            guard previous != token else { return }
+            lastSyncToken = token
+            await InPlaceRefreshTask.run {
+                await loadPath(.image)
+                await loadPath(.text)
+            }
+        }
         .task(id: requestKey(for: .image)) { await loadPath(.image) }
         .task(id: requestKey(for: .text)) { await loadPath(.text) }
         .onChange(of: switchKey) { announcesSwitches = true }
@@ -524,10 +539,39 @@ struct SongPathsSheet: View {
     /// - Parameter display: Image or text.
     private func loadPath(_ display: PathDisplayMode) async {
         let requested = requestKey(for: display)
+        let isBackground = InPlaceRefreshTask.isBackground
+        loadGenerations[display, default: 0] += 1
+        let generation = loadGenerations[display, default: 0]
         guard requested.active else {
-            shown[display] = nil
-            spinnerHidden.remove(display)
-            if display == .image { resetZoom() }
+            if !isBackground {
+                shown[display] = nil
+                spinnerHidden.remove(display)
+                if display == .image { resetZoom() }
+            }
+            return
+        }
+        if isBackground {
+            let hasLoadedContent: Bool = switch shown[display] {
+            case .image, .text: true
+            case .failed, nil: false
+            }
+            do {
+                let content = try await Self.fetch(requested, song: song, session: session)
+                try Task.checkCancellation()
+                guard loadGenerations[display] == generation,
+                      requestKey(for: display) == requested else { return }
+                if case .failed = content, hasLoadedContent { return }
+                let animation = InPlaceRefreshMotion.swiftUIAnimation(
+                    reduceMotion: systemReduceMotion || appReduceMotion,
+                    stillBackground: false, keepFades: false, fadeInEnabled: true
+                )
+                withAnimation(animation) {
+                    shown[display] = content
+                    _ = spinnerHidden.insert(display)
+                }
+            } catch {
+                // Cancelled by a newer selection or sync; keep mounted content intact.
+            }
             return
         }
         let timing = Self.switchTiming(
@@ -539,7 +583,7 @@ struct SongPathsSheet: View {
             try await PathSwitchTransition.run(
                 timing: timing, contentShown: shown[display] != nil, clock: ContinuousClock(),
                 load: { try await Self.fetch(requested, song: song, session: session) },
-                apply: { step in apply(step, for: requested, timing: timing) }
+                apply: { step in apply(step, for: requested, generation: generation, timing: timing) }
             )
         } catch {
             // Cancelled by a newer selection, which now owns the pane.
@@ -577,9 +621,10 @@ struct SongPathsSheet: View {
     ///   - timing: Fade duration (zero swaps instantly for Reduce Motion).
     private func apply(
         _ step: PathSwitchTransition.Step<LoadState>, for requested: RequestKey,
-        timing: PathSwitchTransition.Timing
+        generation: Int, timing: PathSwitchTransition.Timing
     ) {
         let display = requested.display
+        guard loadGenerations[display] == generation, requestKey(for: display) == requested else { return }
         let fade: Animation? = timing.fadeSeconds > 0 ? .easeInOut(duration: timing.fadeSeconds) : nil
         switch step {
         case .hideContent:
@@ -595,7 +640,6 @@ struct SongPathsSheet: View {
         case .hideSpinner:
             withAnimation(fade) { _ = spinnerHidden.insert(display) }
         case let .showContent(content):
-            guard requestKey(for: display) == requested else { return }
             withAnimation(fade) { shown[display] = content }
             if announces(display), let spoken = Self.loadedAnnouncement(content, for: requested) {
                 AccessibilityNotification.Announcement(spoken).post()

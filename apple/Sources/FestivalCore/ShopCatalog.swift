@@ -125,7 +125,7 @@ public enum ShopPresentationPolicy {
 }
 
 /// Shop bytes decoded without treating an observed publication as response proof.
-public struct ShopPayload: Sendable {
+public struct ShopPayload: Sendable, Equatable {
     public let shop: ShopResponse
     public let sortedSongs: [ShopSong]
     public let publicationId: Int?

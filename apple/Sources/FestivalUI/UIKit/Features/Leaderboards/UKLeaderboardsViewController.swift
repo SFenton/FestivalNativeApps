@@ -45,6 +45,13 @@ final class UKCardRowControl: UIControl {
     override var isHighlighted: Bool {
         didSet { alpha = isHighlighted ? 0.55 : 1 }
     }
+
+    /// Updates the selected band highlight and tap handler in place without replacing the row view.
+    func update(selectedBand: Bool, onTap: (() -> Void)?) {
+        band.isHidden = !selectedBand
+        self.onTap = onTap
+        isUserInteractionEnabled = onTap != nil
+    }
 }
 
 // MARK: - Leaderboards
@@ -71,7 +78,23 @@ final class UKLeaderboardsViewController:
     private var loadedKey: String?
     private var settledKey: String?
     private var loadTask: Task<Void, Never>?
+    private final class RetainedCard {
+        let id: String
+        let container: UIStackView
+        let section: UKGroupSectionView
+        var rowControls: [String: (control: UKCardRowControl, rowView: UKRankingRowView)] = [:]
+        var orderedRows: [UIView] = []
+        var actionButton: UKPurpleActionButton?
+
+        init(id: String, container: UIStackView, section: UKGroupSectionView) {
+            self.id = id
+            self.container = container
+            self.section = section
+        }
+    }
+
     private var cards: [String: UIView] = [:]
+    private var retainedCards: [String: RetainedCard] = [:]
     private var cardWidthUpdates: [String: (CGFloat) -> Void] = [:]
     private let observations = UKObservationBag()
     nonisolated(unsafe) private var settingsObserver: NSObjectProtocol?
@@ -82,6 +105,8 @@ final class UKLeaderboardsViewController:
     private var gridGeneration = 0
     private var mountedGrid: Grid?
     private lazy var chromeGate = UKChromeRevealGate(owner: self)
+    private var syncObserver: UKSyncRefreshObserver?
+    private var hasDeferredBackgroundRender = false
 
     /// Narrowest card the two-column grid may draw at the default text size.
     private static let minimumCardWidth = LeaderboardsScreen.minimumCardWidth
@@ -188,6 +213,12 @@ final class UKLeaderboardsViewController:
             lastSelectedID = .some(id)
             if !first { keyMayHaveChanged() }
         }
+        syncObserver = UKSyncRefreshObserver(session: session, domains: [.publication, .offlineData], view: view) { [weak self] in
+            guard let self, self.loadedKey == self.reloadKey || (self.settledKey == self.reloadKey && self.anyCardLoaded) else { return false }
+            self.loadTask?.cancel()
+            self.loadTask = Task { @MainActor [weak self] in await self?.loadAll() }
+            return true
+        }
         gate.onReveal = { [weak self] in
             self?.revealChromeIfReady()
         }
@@ -196,6 +227,7 @@ final class UKLeaderboardsViewController:
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        syncObserver?.viewWillAppear()
         if chromeGate.isRevealed { quickLinks.didAppear() }
         UKRefreshCommands.shared.register(self) { [weak self] in await self?.loadAll() }
     }
@@ -280,7 +312,7 @@ final class UKLeaderboardsViewController:
         gate.update(key: key, isLoading: settledKey != key)
         if loadedKey == key {
             settledKey = key
-            renderCards()
+            renderCards(background: true)
             prepareCardLinks()
             gate.update(key: key, isLoading: false)
             revealChromeIfReady()
@@ -295,6 +327,7 @@ final class UKLeaderboardsViewController:
             if allCardsLoaded { loadedKey = key }
             prepareCardLinks()
             gate.update(key: key, isLoading: false)
+            syncObserver?.flushIfNeeded()
             revealChromeIfReady()
         }
     }
@@ -343,9 +376,15 @@ final class UKLeaderboardsViewController:
             session: session, instruments: visibleInstruments, rankBy: rankBy, bandMetric: rankBy.bandMetric
         )
         guard !Task.isCancelled else { return }
-        instrumentStates = result.instruments
-        bandStates = result.bands
-        spotlightStates = result.spotlights
+        if loadedKey == reloadKey || (settledKey == reloadKey && anyCardLoaded) {
+            instrumentStates = retainingLoaded(result.instruments, previous: instrumentStates)
+            bandStates = retainingLoaded(result.bands, previous: bandStates)
+            spotlightStates = retainingLoaded(result.spotlights, previous: spotlightStates)
+        } else {
+            instrumentStates = result.instruments
+            bandStates = result.bands
+            spotlightStates = result.spotlights
+        }
         if preparesOpening, cards.isEmpty, settledKey == nil, !lastLayoutKey.isEmpty, viewIfLoaded?.window != nil,
            let grid = startGrid() {
             let generation = gridGeneration
@@ -358,13 +397,22 @@ final class UKLeaderboardsViewController:
             }
             quickLinks.scrollViewDidScroll()
         } else {
-            renderCards()
+            renderCards(background: loadedKey == reloadKey || (settledKey == reloadKey && anyCardLoaded))
         }
     }
 
+    private func retainingLoaded<ID: Hashable, P>(
+        _ next: [ID: RankLoadState<P>], previous: [ID: RankLoadState<P>]
+    ) -> [ID: RankLoadState<P>] {
+        var retained = next
+        for (id, value) in next {
+            if case .failed = value, case let .loaded(payload)? = previous[id] { retained[id] = .loaded(payload) }
+        }
+        return retained
+    }
+
     private func loadInstrument(_ instrument: Instrument) async {
-        instrumentStates[instrument] = .loading
-        renderCards()
+        if case .loaded = instrumentStates[instrument] {} else { instrumentStates[instrument] = .loading; renderCards() }
         do {
             let payload = try await session.rankings(instrument: instrument, rankBy: rankBy, page: 1, pageSize: 10)
             instrumentStates[instrument] = .loaded(payload)
@@ -375,7 +423,7 @@ final class UKLeaderboardsViewController:
                 spotlightStates[instrument] = nil
             }
         } catch {
-            instrumentStates[instrument] = .failed(ServiceIssue(error))
+            if case .loaded = instrumentStates[instrument] {} else { instrumentStates[instrument] = .failed(ServiceIssue(error)) }
         }
         renderCards()
     }
@@ -394,12 +442,11 @@ final class UKLeaderboardsViewController:
     }
 
     private func loadBand(_ bandType: BandType) async {
-        bandStates[bandType] = .loading
-        renderCards()
+        if case .loaded = bandStates[bandType] {} else { bandStates[bandType] = .loading; renderCards() }
         do {
             bandStates[bandType] = .loaded(try await session.bandRankings(bandType: bandType, rankBy: rankBy.bandMetric, page: 1, pageSize: 10))
         } catch {
-            bandStates[bandType] = .failed(ServiceIssue(error))
+            if case .loaded = bandStates[bandType] {} else { bandStates[bandType] = .failed(ServiceIssue(error)) }
         }
         renderCards()
     }
@@ -459,10 +506,62 @@ final class UKLeaderboardsViewController:
         }
     }
 
-    private func renderCards() {
+    private func renderCards(background: Bool = false) {
+        if background, let grid = mountedGrid, !cards.isEmpty {
+            if scrollView.isTracking || scrollView.isDragging || scrollView.isDecelerating || scrollView.isScrollAnimating {
+                hasDeferredBackgroundRender = true
+                return
+            }
+            hasDeferredBackgroundRender = false
+            let ids = grid.instruments.map { LeaderboardsScreen.quickLink(for: $0).id }
+                + grid.bands.map { LeaderboardsScreen.quickLink(for: $0).id }
+            guard ids.allSatisfy({ retainedCards[$0] != nil }) else { return }
+            guard let next = startGrid() else { return }
+            let visibleRect = scrollView.bounds.inset(by: scrollView.adjustedContentInset)
+            let anchor: (view: UIView, offsetFromTop: CGFloat)? = ids
+                .compactMap { id -> (UIView, CGRect)? in
+                    guard let cardView = retainedCards[id]?.container, cardView.window != nil else { return nil }
+                    let frame = cardView.convert(cardView.bounds, to: scrollView)
+                    guard frame.intersects(visibleRect) else { return nil }
+                    return (cardView, frame)
+                }
+                .min(by: { $0.1.minY < $1.1.minY })
+                .map { ($0.0, $0.1.minY - scrollView.contentOffset.y) }
+            UIView.performWithoutAnimation {
+                for instrument in grid.instruments {
+                    let id = LeaderboardsScreen.quickLink(for: instrument).id
+                    if let retained = retainedCards[id] {
+                        populateInstrumentCard(retained, instrument: instrument, width: next.cardWidth)
+                    }
+                }
+                for bandType in grid.bands {
+                    let id = LeaderboardsScreen.quickLink(for: bandType).id
+                    if let retained = retainedCards[id] {
+                        populateBandCard(retained, bandType: bandType, width: next.cardWidth)
+                    }
+                }
+                if let anchor, scrollView.window != nil {
+                    view.layoutIfNeeded()
+                    let newMinY = anchor.view.convert(anchor.view.bounds, to: scrollView).minY
+                    let minY = -scrollView.adjustedContentInset.top
+                    let maxY = max(
+                        minY,
+                        scrollView.contentSize.height - scrollView.bounds.height + scrollView.adjustedContentInset.bottom
+                    )
+                    let targetY = min(max(newMinY - anchor.offsetFromTop, minY), maxY)
+                    if abs(scrollView.contentOffset.y - targetY) > 0.5 {
+                        scrollView.setContentOffset(CGPoint(x: scrollView.contentOffset.x, y: targetY), animated: false)
+                    }
+                }
+            }
+            quickLinks.scrollViewDidScroll()
+            return
+        }
+        hasDeferredBackgroundRender = false
         mountedGrid = nil
         content.arrangedSubviews.forEach { content.removeArrangedSubview($0); $0.removeFromSuperview() }
         cards.removeAll()
+        retainedCards.removeAll()
         cardWidthUpdates.removeAll()
         guard let grid = startGrid() else { return }
         for start in stride(from: 0, to: grid.count, by: grid.columns) { appendRow(startingAt: start, in: grid) }
@@ -540,24 +639,46 @@ final class UKLeaderboardsViewController:
 
     private func finishCard(
         id: String, containerIdentifier: String, header: UIView, section: UKGroupSectionView
-    ) -> UIView {
+    ) -> RetainedCard {
         let stack = UIStackView(arrangedSubviews: [header, section])
         stack.axis = .vertical
         stack.spacing = UKInstrumentSectionHeaderView.spacingToCard
         stack.isAccessibilityElement = false
         stack.accessibilityContainerType = .semanticGroup
         stack.accessibilityIdentifier = containerIdentifier
+        let retained = RetainedCard(id: id, container: stack, section: section)
         cards[id] = stack
-        return stack
+        retainedCards[id] = retained
+        return retained
     }
 
     private func instrumentCard(_ instrument: Instrument, width: CGFloat) -> UIView {
+        let quick = LeaderboardsScreen.quickLink(for: instrument)
+        let retained = retainedCards[quick.id] ?? finishCard(
+            id: quick.id, containerIdentifier: "fst.leaderboards.card.\(instrument.rawValue)",
+            header: cardHeader(instrument.label, instrument: instrument),
+            section: UKGroupSectionView(nil, rows: .flush(separatorInset: UKLeaderboardMetrics.horizontalPadding))
+        )
+        populateInstrumentCard(retained, instrument: instrument, width: width)
+        return retained.container
+    }
+
+    private func populateInstrumentCard(_ retained: RetainedCard, instrument: Instrument, width: CGFloat) {
+        let focused = UIAccessibility.isVoiceOverRunning
+            ? (UIAccessibility.focusedElement(using: .notificationVoiceOver) as? UIView) : nil
+        let hadFocusInSection = focused.map { $0.isDescendant(of: retained.section) } ?? false
+        let focusedRowIndex = focused.flatMap { view in
+            retained.orderedRows.firstIndex { view === $0 || view.isDescendant(of: $0) }
+        }
+        let focusedWasAction = focused.map { view in
+            retained.actionButton.map { view === $0 || view.isDescendant(of: $0) } ?? false
+        } ?? false
         let state = instrumentStates[instrument] ?? .loading
-        let section = UKGroupSectionView(nil, rows: .flush(separatorInset: UKLeaderboardMetrics.horizontalPadding))
         var rows: [UIView] = []
         var action: UIView?
         var fittedContents: [UKRankingRowView] = []
         var fitUpdater: ((CGFloat) -> Void)?
+        var survivingKeys = Set<String>()
         let metric = rankBy
         switch state {
         case .loading:
@@ -583,17 +704,33 @@ final class UKLeaderboardsViewController:
             } else {
                 for entry in entries {
                     let selected = isSelectedAccount(entry.accountId)
-                    let row = UKRankingRowView()
-                    row.apply(UKRankingRowModels.account(entry: entry, metric: metric, isSelected: selected, columns: columns))
-                    fittedContents.append(row)
+                    let rowKey = entry.hasAccount
+                        ? "entry:\(entry.accountId)"
+                        : "entry:\(entry.rank):\(AccountRankingRow.displayName(entry))"
+                    survivingKeys.insert(rowKey)
+                    let model = UKRankingRowModels.account(entry: entry, metric: metric, isSelected: selected, columns: columns)
                     let route = AccountRankingRow.route(entry)
-                    rows.append(UKCardRowControl(content: row, selectedBand: selected, onTap: entry.hasAccount ? { [weak self] in
+                    let tap: (() -> Void)? = entry.hasAccount ? { [weak self] in
                         self?.context.navigator?.selectDetail(route)
-                    } : nil))
+                    } : nil
+                    let pair: (control: UKCardRowControl, rowView: UKRankingRowView)
+                    if let existing = retained.rowControls[rowKey] {
+                        existing.rowView.apply(model)
+                        existing.control.update(selectedBand: selected, onTap: tap)
+                        pair = existing
+                    } else {
+                        let row = UKRankingRowView()
+                        row.apply(model)
+                        let control = UKCardRowControl(content: row, selectedBand: selected, onTap: tap)
+                        pair = (control, row)
+                        retained.rowControls[rowKey] = pair
+                    }
+                    fittedContents.append(pair.rowView)
+                    rows.append(pair.control)
                 }
                 rows += spotlightRows(
                     instrument: instrument, placement: placement, columns: columns,
-                    fittedContents: &fittedContents
+                    retained: retained, survivingKeys: &survivingKeys, fittedContents: &fittedContents
                 )
                 fitUpdater = { [weak self, fitRows, fittedContents] width in
                     guard let self else { return }
@@ -609,21 +746,71 @@ final class UKLeaderboardsViewController:
                     )
                     fittedContents.forEach { $0.applyColumns(fitted) }
                 }
-                action = UKPurpleActionButton(
-                    title: RankingsCountText.viewAllRankings(totalAccounts: payload.rankings.totalAccounts), card: instrument.label,
-                    identifier: "fst.leaderboards.card.\(instrument.rawValue).view-all",
-                    detail: .fullRankings(instrument: instrument, rankBy: metric.rawValue), context: context
-                )
+                let actionTitle = RankingsCountText.viewAllRankings(totalAccounts: payload.rankings.totalAccounts)
+                let detail: AppRoute = .fullRankings(instrument: instrument, rankBy: metric.rawValue)
+                if let existingAction = retained.actionButton {
+                    existingAction.update(title: actionTitle, card: instrument.label, detail: detail, context: context)
+                    action = existingAction
+                } else {
+                    let button = UKPurpleActionButton(
+                        title: actionTitle, card: instrument.label,
+                        identifier: "fst.leaderboards.card.\(instrument.rawValue).view-all",
+                        detail: detail, context: context
+                    )
+                    retained.actionButton = button
+                    action = button
+                }
             }
         }
-        section.setRows(rows)
-        section.setAction(action)
-        let quick = LeaderboardsScreen.quickLink(for: instrument)
-        cardWidthUpdates[quick.id] = fitUpdater ?? { _ in }
-        return finishCard(
-            id: quick.id, containerIdentifier: "fst.leaderboards.card.\(instrument.rawValue)",
-            header: cardHeader(instrument.label, instrument: instrument), section: section
-        )
+        for stale in retained.rowControls.keys where !survivingKeys.contains(stale) {
+            retained.rowControls.removeValue(forKey: stale)
+        }
+        if action == nil { retained.actionButton = nil }
+        let previousRows = retained.orderedRows
+        retained.section.setRows(rows)
+        retained.section.setAction(action)
+        retained.orderedRows = rows
+        cardWidthUpdates[retained.id] = fitUpdater ?? { _ in }
+        if hadFocusInSection, focused?.isDescendant(of: retained.section) != true {
+            UIAccessibility.post(
+                notification: .layoutChanged,
+                argument: focusFallback(
+                    focusedRowIndex: focusedRowIndex,
+                    focusedWasAction: focusedWasAction,
+                    previousRows: previousRows,
+                    newRows: rows,
+                    container: retained.container
+                )
+            )
+        }
+    }
+
+    private func focusFallback(
+        focusedRowIndex: Int?,
+        focusedWasAction: Bool,
+        previousRows: [UIView],
+        newRows: [UIView],
+        container: UIView
+    ) -> Any {
+        if let idx = focusedRowIndex, !newRows.isEmpty {
+            let surviving = Set(newRows.map(ObjectIdentifier.init))
+            let maxDelta = max(idx, previousRows.count - 1 - idx)
+            if maxDelta > 0 {
+                for delta in 1...maxDelta {
+                    let nextIdx = idx + delta
+                    if nextIdx < previousRows.count, surviving.contains(ObjectIdentifier(previousRows[nextIdx])) {
+                        return previousRows[nextIdx]
+                    }
+                    let prevIdx = idx - delta
+                    if prevIdx >= 0, surviving.contains(ObjectIdentifier(previousRows[prevIdx])) {
+                        return previousRows[prevIdx]
+                    }
+                }
+            }
+            return newRows[min(idx, newRows.count - 1)]
+        }
+        if focusedWasAction { return newRows.last ?? container }
+        return newRows.first ?? container
     }
 
     private func spotlightPlacement(instrument: Instrument, entries: [AccountRankingEntry]) -> RankingSpotlightPlacement? {
@@ -640,7 +827,8 @@ final class UKLeaderboardsViewController:
 
     private func spotlightRows(
         instrument: Instrument, placement: RankingSpotlightPlacement?,
-        columns: LeaderboardRowColumns?, fittedContents: inout [UKRankingRowView]
+        columns: LeaderboardRowColumns?, retained: RetainedCard,
+        survivingKeys: inout Set<String>, fittedContents: inout [UKRankingRowView]
     ) -> [UIView] {
         guard let placement else { return [] }
         switch placement {
@@ -651,7 +839,7 @@ final class UKLeaderboardsViewController:
                 let inline = UKServiceStatusInlineView(issue, scope: "leaderboards.spotlight.\(instrument.rawValue)") { [weak self] in
                     Task {
                         await self?.loadSpotlight(instrument)
-                        self?.renderCards()
+                        self?.renderCards(background: true)
                     }
                 }
                 return [ukPadded(inline, UIEdgeInsets(top: 8, left: 14, bottom: 8, right: 14))]
@@ -660,26 +848,59 @@ final class UKLeaderboardsViewController:
         case .unranked:
             return [ukCardMessage("Not yet ranked on \(instrument.label).", identifier: "fst.leaderboards.card.\(instrument.rawValue).spotlight.unranked")]
         case let .footer(entry):
+            let rowKey = "spotlight:\(entry.accountId)"
+            survivingKeys.insert(rowKey)
             var model = UKRankingRowModels.account(entry: entry, metric: rankBy, isSelected: true, columns: columns)
             model.identifier = "fst.leaderboards.card.\(instrument.rawValue).spotlight"
-            let row = UKRankingRowView()
-            row.apply(model)
-            fittedContents.append(row)
             let route = AccountRankingRow.route(entry)
-            return [UKCardRowControl(content: row, selectedBand: true, onTap: entry.hasAccount ? { [weak self] in
+            let tap: (() -> Void)? = entry.hasAccount ? { [weak self] in
                 self?.context.navigator?.selectDetail(route)
-            } : nil)]
+            } : nil
+            let pair: (control: UKCardRowControl, rowView: UKRankingRowView)
+            if let existing = retained.rowControls[rowKey] {
+                existing.rowView.apply(model)
+                existing.control.update(selectedBand: true, onTap: tap)
+                pair = existing
+            } else {
+                let row = UKRankingRowView()
+                row.apply(model)
+                let control = UKCardRowControl(content: row, selectedBand: true, onTap: tap)
+                pair = (control, row)
+                retained.rowControls[rowKey] = pair
+            }
+            fittedContents.append(pair.rowView)
+            return [pair.control]
         }
     }
 
     private func bandCard(_ bandType: BandType, width: CGFloat) -> UIView {
+        let id = LeaderboardsScreen.quickLink(for: bandType).id
+        let retained = retainedCards[id] ?? finishCard(
+            id: id, containerIdentifier: "fst.leaderboards.band-card.\(bandType.rawValue)",
+            header: cardHeader(bandType.label, instrument: nil),
+            section: UKGroupSectionView(nil, rows: .flush(separatorInset: UKLeaderboardMetrics.horizontalPadding))
+        )
+        populateBandCard(retained, bandType: bandType, width: width)
+        return retained.container
+    }
+
+    private func populateBandCard(_ retained: RetainedCard, bandType: BandType, width: CGFloat) {
+        let focused = UIAccessibility.isVoiceOverRunning
+            ? (UIAccessibility.focusedElement(using: .notificationVoiceOver) as? UIView) : nil
+        let hadFocusInSection = focused.map { $0.isDescendant(of: retained.section) } ?? false
+        let focusedRowIndex = focused.flatMap { view in
+            retained.orderedRows.firstIndex { view === $0 || view.isDescendant(of: $0) }
+        }
+        let focusedWasAction = focused.map { view in
+            retained.actionButton.map { view === $0 || view.isDescendant(of: $0) } ?? false
+        } ?? false
         let metric = rankBy.bandMetric
         let state = bandStates[bandType] ?? .loading
-        let section = UKGroupSectionView(nil, rows: .flush(separatorInset: UKLeaderboardMetrics.horizontalPadding))
         var rows: [UIView] = []
         var action: UIView?
         var fittedContents: [UKRankingRowView] = []
         var fitUpdater: ((CGFloat) -> Void)?
+        var survivingKeys = Set<String>()
         switch state {
         case .loading:
             rows = skeleton()
@@ -699,19 +920,42 @@ final class UKLeaderboardsViewController:
                     sectionWidth: width, rowInset: 0, pageColumns: 1, traits: traitCollection
                 )
                 for entry in entries {
-                    let row = UKRankingRowView()
-                    row.apply(UKRankingRowModels.band(entry: entry, metric: metric, columns: columns))
-                    fittedContents.append(row)
+                    let rowKey = "band:\(bandType.rawValue):\(entry.teamKey)"
+                    survivingKeys.insert(rowKey)
+                    let model = UKRankingRowModels.band(entry: entry, metric: metric, columns: columns)
                     let route = BandRankingRow.route(entry, bandType: bandType)
-                    rows.append(UKCardRowControl(content: row, selectedBand: false) { [weak self] in
+                    let tap: () -> Void = { [weak self] in
                         self?.context.navigator?.selectDetail(route)
-                    })
+                    }
+                    let pair: (control: UKCardRowControl, rowView: UKRankingRowView)
+                    if let existing = retained.rowControls[rowKey] {
+                        existing.rowView.apply(model)
+                        existing.control.update(selectedBand: false, onTap: tap)
+                        pair = existing
+                    } else {
+                        let row = UKRankingRowView()
+                        row.apply(model)
+                        let control = UKCardRowControl(content: row, selectedBand: false, onTap: tap)
+                        pair = (control, row)
+                        retained.rowControls[rowKey] = pair
+                    }
+                    fittedContents.append(pair.rowView)
+                    rows.append(pair.control)
                 }
-                action = UKPurpleActionButton(
-                    title: RankingsCountText.viewAllBandRankings(totalTeams: payload.rankings.totalTeams), card: bandType.label,
-                    identifier: "fst.leaderboards.band-card.\(bandType.rawValue).view-all",
-                    detail: .bandRankings(bandType: bandType.rawValue), context: context
-                )
+                let actionTitle = RankingsCountText.viewAllBandRankings(totalTeams: payload.rankings.totalTeams)
+                let detail: AppRoute = .bandRankings(bandType: bandType.rawValue)
+                if let existingAction = retained.actionButton {
+                    existingAction.update(title: actionTitle, card: bandType.label, detail: detail, context: context)
+                    action = existingAction
+                } else {
+                    let button = UKPurpleActionButton(
+                        title: actionTitle, card: bandType.label,
+                        identifier: "fst.leaderboards.band-card.\(bandType.rawValue).view-all",
+                        detail: detail, context: context
+                    )
+                    retained.actionButton = button
+                    action = button
+                }
                 fitUpdater = { [weak self, entries, fittedContents] width in
                     guard let self else { return }
                     let fitted = UKRankingRowModels.fittingSongs(
@@ -724,18 +968,50 @@ final class UKLeaderboardsViewController:
                 }
             }
         }
-        section.setRows(rows)
-        section.setAction(action)
-        let id = LeaderboardsScreen.quickLink(for: bandType).id
-        cardWidthUpdates[id] = fitUpdater ?? { _ in }
-        return finishCard(
-            id: id, containerIdentifier: "fst.leaderboards.band-card.\(bandType.rawValue)",
-            header: cardHeader(bandType.label, instrument: nil), section: section
-        )
+        for stale in retained.rowControls.keys where !survivingKeys.contains(stale) {
+            retained.rowControls.removeValue(forKey: stale)
+        }
+        if action == nil { retained.actionButton = nil }
+        let previousRows = retained.orderedRows
+        retained.section.setRows(rows)
+        retained.section.setAction(action)
+        retained.orderedRows = rows
+        cardWidthUpdates[retained.id] = fitUpdater ?? { _ in }
+        if hadFocusInSection, focused?.isDescendant(of: retained.section) != true {
+            UIAccessibility.post(
+                notification: .layoutChanged,
+                argument: focusFallback(
+                    focusedRowIndex: focusedRowIndex,
+                    focusedWasAction: focusedWasAction,
+                    previousRows: previousRows,
+                    newRows: rows,
+                    container: retained.container
+                )
+            )
+        }
     }
 }
 
 extension UKLeaderboardsViewController: UIScrollViewDelegate {
     func scrollViewDidScroll(_ scrollView: UIScrollView) { quickLinks.scrollViewDidScroll() }
+
+    func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+        if !decelerate { flushDeferredBackgroundRender() }
+    }
+
+    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+        flushDeferredBackgroundRender()
+    }
+
+    func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
+        flushDeferredBackgroundRender()
+    }
+
+    private func flushDeferredBackgroundRender() {
+        guard hasDeferredBackgroundRender,
+              !scrollView.isTracking, !scrollView.isDragging,
+              !scrollView.isDecelerating, !scrollView.isScrollAnimating else { return }
+        renderCards(background: true)
+    }
 }
 #endif

@@ -109,6 +109,10 @@ final class FestivalSession {
     var publicationRevision = 0
     /// Quiet same-publication catalogue updates that must preserve page UI state.
     var catalogRevision = 0
+    private(set) var shopSyncRevision = 0
+    private(set) var selectedPlayerScoresSyncRevision = 0
+    private(set) var selectedBandScoresSyncRevision = 0
+    private(set) var offlineDataSyncRevision = 0
     private(set) var artworkCatalogRevision = 0
     @ObservationIgnored
     private(set) var visibleArtworkSettled = false
@@ -188,6 +192,55 @@ final class FestivalSession {
     private(set) var songSettingsResetRevision = 0
     /// The last catalogue's current season; only highlights song-page season pills.
     private(set) var catalogCurrentSeason: Int?
+
+    /// Returns only the requested counters so Observation never invalidates unrelated screens.
+    func syncToken(for domains: [SyncRefreshDomain]) -> SyncRefreshToken {
+        SyncRefreshToken(values: domains.map { domain in
+            switch domain {
+            case .songs: catalogRevision
+            case .shop: shopSyncRevision
+            case .selectedPlayerScores: selectedPlayerScoresSyncRevision
+            case .selectedBandScores: selectedBandScoresSyncRevision
+            case .publication: publicationRevision
+            case .offlineData: offlineDataSyncRevision
+            }
+        })
+    }
+
+    /// Publishes distinct domain changes from the main session or a feature extension.
+    func bumpSyncRevisions(_ domains: Set<SyncRefreshDomain>) {
+        if domains.contains(.songs) { catalogRevision += 1 }
+        if domains.contains(.shop) { shopSyncRevision += 1 }
+        if domains.contains(.selectedPlayerScores) { selectedPlayerScoresSyncRevision += 1 }
+        if domains.contains(.selectedBandScores) { selectedBandScoresSyncRevision += 1 }
+        if domains.contains(.publication) { publicationRevision += 1 }
+        if domains.contains(.offlineData) { offlineDataSyncRevision += 1 }
+    }
+
+    /// Hashes stable logical score contents, independent of dictionary insertion order.
+    private func scoreHash<Value>(_ scores: [String: Value]) -> Int {
+        var hasher = Hasher()
+        for key in scores.keys.sorted() {
+            hasher.combine(key)
+            if let values = scores[key] as? [Instrument: PlayerScore] {
+                for instrument in values.keys.sorted(by: { $0.rawValue < $1.rawValue }) {
+                    hasher.combine(instrument.rawValue)
+                    if let score = values[instrument] { hasher.combine(String(reflecting: score)) }
+                }
+            } else if let value = scores[key] {
+                hasher.combine(String(reflecting: value))
+            }
+        }
+        return hasher.finalize()
+    }
+
+    private var playerScoreSignature: (Int?, Int, Int) {
+        (selectedPlayerScoreObservation, selectedPlayerScores.count, scoreHash(selectedPlayerScores))
+    }
+
+    private var bandScoreSignature: (Int?, Int, Int) {
+        (selectedBandScoreObservation, selectedBandScores.count, scoreHash(selectedBandScores))
+    }
 
     /// Create a session without starting network work during view construction.
     ///
@@ -375,8 +428,12 @@ final class FestivalSession {
         try await observe(publicationId: payload.observedPublicationId, catalog: payload)
         if publicationId == payload.observedPublicationId,
            (forceLive || committedCatalog?.observedPublicationId != payload.observedPublicationId) {
+            let previous = committedCatalog
             committedCatalog = payload
             applyCatalogPresentation(payload)
+            if previous?.catalog != payload.catalog || previous?.isStale != payload.isStale {
+                bumpSyncRevisions([.songs])
+            }
             let candidates = payload.catalog.songs.compactMap(\.albumArt).filter { !$0.isEmpty }
             reconcileArtworkPaths(candidates)
         }
@@ -579,7 +636,7 @@ final class FestivalSession {
             try await observe(publicationId: result.observedPublicationId)
             try Task.checkCancellation()
             if publicationId == result.observedPublicationId {
-                applyShop(result)
+                if applyShop(result) { bumpSyncRevisions([.shop]) }
                 await retainCachedArtworkReferences()
             }
             if result.observedPublicationId != publicationId || pendingPublicationId != nil {
@@ -594,7 +651,7 @@ final class FestivalSession {
                 }
                 if let currentShop { return currentShop }
                 if result.observedPublicationId >= (publicationId ?? 0) {
-                    applyShop(result)
+                    if applyShop(result) { bumpSyncRevisions([.shop]) }
                     await retainCachedArtworkReferences()
                     return result
                 }
@@ -763,6 +820,7 @@ final class FestivalSession {
         let retainedObservation = selectedPlayerScoreObservation
         let retainedLoadState = playerLoadState
         let retainedError = playerError
+        let previousSignature = playerScoreSignature
         let hasCoherentRetained =
             retainedObservation != nil
             && retainedObservation == publicationId
@@ -803,6 +861,7 @@ final class FestivalSession {
                 playerError = nil
                 playerLoadState = .available
             }
+            if previousSignature != playerScoreSignature { bumpSyncRevisions([.selectedPlayerScores]) }
         } catch is CancellationError {
             return
         } catch let error as URLError where error.code == .cancelled {
@@ -810,10 +869,18 @@ final class FestivalSession {
         } catch {
             guard !Task.isCancelled, profileRequestRevision == requestRevision,
                   selectedPlayer == identity else { return }
-            selectedPlayerScores.removeAll()
-            selectedPlayerScoreObservation = nil
-            playerLoadState = .failed(ServiceIssue(error))
-            playerError = error.localizedDescription
+            if hasCoherentRetained {
+                selectedPlayerScores = retainedScores
+                selectedPlayerScoreObservation = retainedObservation
+                playerLoadState = retainedLoadState
+                playerError = retainedError
+            } else {
+                selectedPlayerScores.removeAll()
+                selectedPlayerScoreObservation = nil
+                playerLoadState = .failed(ServiceIssue(error))
+                playerError = error.localizedDescription
+            }
+            if previousSignature != playerScoreSignature { bumpSyncRevisions([.selectedPlayerScores]) }
         }
     }
 
@@ -828,6 +895,7 @@ final class FestivalSession {
         let retainedScores = selectedBandScores
         let retainedObservation = selectedBandScoreObservation
         let retainedLoadState = bandLoadState
+        let previousSignature = bandScoreSignature
         let hasCoherentRetained =
             retainedObservation != nil
             && retainedObservation == publicationId
@@ -860,6 +928,7 @@ final class FestivalSession {
             )
             selectedBandScoreObservation = payload.observedPublicationId
             bandLoadState = .available
+            if previousSignature != bandScoreSignature { bumpSyncRevisions([.selectedBandScores]) }
         } catch is CancellationError {
             return
         } catch let error as URLError where error.code == .cancelled {
@@ -867,9 +936,16 @@ final class FestivalSession {
         } catch {
             guard !Task.isCancelled, bandRequestRevision == requestRevision,
                   selectedBand == band else { return }
-            selectedBandScores.removeAll()
-            selectedBandScoreObservation = nil
-            bandLoadState = .failed(ServiceIssue(error))
+            if hasCoherentRetained {
+                selectedBandScores = retainedScores
+                selectedBandScoreObservation = retainedObservation
+                bandLoadState = retainedLoadState
+            } else {
+                selectedBandScores.removeAll()
+                selectedBandScoreObservation = nil
+                bandLoadState = .failed(ServiceIssue(error))
+            }
+            if previousSignature != bandScoreSignature { bumpSyncRevisions([.selectedBandScores]) }
         }
     }
 
@@ -1745,18 +1821,22 @@ final class FestivalSession {
     ) {
         let promotedStaleCatalogue = committedCatalog?.isStale == true
             && !catalog.isStale
+        let previousCatalogue = committedCatalog
+        let previousShop = currentShop
+        let previousPlayer = playerScoreSignature
+        let previousBand = bandScoreSignature
         publicationId = target
         pendingPublicationId = nil
         committedCatalog = catalog
         atomicCatalogToConsume = catalog
         atomicShopToConsume = shop
         applyCatalogPresentation(catalog)
-        applyShop(shop)
+        let shopChanged = applyShop(shop)
         if let selectedPlayer, let player {
             profileRequestRevision += 1
             if player.state == .syncing {
                 selectedPlayerScores.removeAll()
-                selectedPlayerScoreObservation = target
+                selectedPlayerScoreObservation = nil
                 playerLoadState = .syncing
             } else if let scores = try? player.profile.scoreIndex(
                 requestedAccountId: selectedPlayer.accountId
@@ -1777,10 +1857,14 @@ final class FestivalSession {
                 bandLoadState = .available
             }
         }
-        publicationRevision += 1
-        if promotedStaleCatalogue {
-            catalogRevision += 1
+        var changed: Set<SyncRefreshDomain> = [.publication]
+        if promotedStaleCatalogue || previousCatalogue?.catalog != catalog.catalog {
+            changed.insert(.songs)
         }
+        if shopChanged || previousShop != currentShop { changed.insert(.shop) }
+        if previousPlayer != playerScoreSignature { changed.insert(.selectedPlayerScores) }
+        if previousBand != bandScoreSignature { changed.insert(.selectedBandScores) }
+        bumpSyncRevisions(changed)
         if source == .direct, songsSyncEngine.catalogMode != .legacySongs {
             songsSyncEngine.sync(.publication)
         }
@@ -1804,13 +1888,16 @@ final class FestivalSession {
     }
 
     /// Apply one coherent Shop payload and its ID lookup atomically.
-    private func applyShop(_ result: ShopPayload) {
+    @discardableResult
+    private func applyShop(_ result: ShopPayload) -> Bool {
+        let previous = currentShop
         currentShop = result
         shopOffersById = Dictionary(
             result.shop.songs.map { ($0.songId, $0) },
             uniquingKeysWith: { original, _ in original }
         )
         shopError = nil
+        return previous != currentShop
     }
 
     /// Queue cache eviction for a player or band identity removed from selection.

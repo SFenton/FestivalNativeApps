@@ -27,9 +27,13 @@ final class GlobalSearchModel {
     /// What this surface searches; fixed for its lifetime.
     let targets: GlobalSearchTargets
     /// Text in the search field.
-    var query = ""
+    var query = "" {
+        didSet { if oldValue != query { lastUpdateWasBackground = false } }
+    }
     /// Active scope; "All" by default (HIG: start broad).
-    var scope: GlobalSearchScope = .all
+    var scope: GlobalSearchScope = .all {
+        didSet { if oldValue != scope { lastUpdateWasBackground = false } }
+    }
 
     private(set) var songs: [Song] = []
     private(set) var songState = SectionState.idle
@@ -37,12 +41,13 @@ final class GlobalSearchModel {
     private(set) var playerState = SectionState.idle
     private(set) var bands: [PlayerBandEntry] = []
     private(set) var bandState = SectionState.idle
+    /// True when the latest song-list mutation came from a silent background catalogue revision.
+    private(set) var lastUpdateWasBackground = false
     /// Bumped to rerun the same query (keyboard Search after a failure, or a
     /// service-status automatic retry).
     private(set) var retryRevision = 0
     private var catalogue: [Song]?
-    /// Publication the catalogue was read under; a new publication reloads it.
-    private var catalogueRevision: Int?
+    /// Catalogue revision the visible songs were filtered against.
     private var catalogueSyncRevision = -1
     private var allowsNetworkSearch = true
 
@@ -88,6 +93,7 @@ final class GlobalSearchModel {
 
     /// Run the search again after a failure.
     func retry() {
+        lastUpdateWasBackground = false
         retryRevision += 1
     }
 
@@ -114,6 +120,7 @@ final class GlobalSearchModel {
     ///
     /// - Parameter session: Shared app session (catalogue and API client).
     func search(session: FestivalSession) async {
+        lastUpdateWasBackground = false
         guard let query = GlobalSearch.effectiveQuery(query) else {
             clearResults()
             return
@@ -181,11 +188,13 @@ final class GlobalSearchModel {
     ) {
         switch outcome {
         case let .success(values):
+            lastUpdateWasBackground = false
             rows = values
             state = .ready
         case let .failure(error):
             if error is CancellationError { return }
             if let error = error as? URLError, error.code == .cancelled { return }
+            lastUpdateWasBackground = false
             rows = []
             state = .failed(ServiceIssue(error))
         }
@@ -193,9 +202,8 @@ final class GlobalSearchModel {
 
     /// Filter the local catalogue, loading it once per surface and publication.
     private func searchSongs(_ query: String, session: FestivalSession) async {
-        if catalogue == nil || catalogueRevision != session.publicationRevision
-            || catalogueSyncRevision != session.catalogRevision {
-            songState = .loading
+        if catalogue == nil || catalogueSyncRevision != session.catalogRevision {
+            if catalogue == nil { songState = .loading }
             do {
                 if let current = session.committedCatalogPayload,
                    !current.isStale,
@@ -205,12 +213,10 @@ final class GlobalSearchModel {
                     catalogue = try await session.catalog().catalog.songs
                 }
                 // Read after the load: `catalog()` may itself observe a new publication.
-                catalogueRevision = session.publicationRevision
                 catalogueSyncRevision = session.catalogRevision
             } catch {
                 guard !Task.isCancelled else { return }
-                songs = []
-                songState = .failed(ServiceIssue(error))
+                if catalogue == nil { songState = .failed(ServiceIssue(error)) }
                 return
             }
         }
@@ -229,8 +235,8 @@ final class GlobalSearchModel {
               let payload = session.committedCatalogPayload,
               !payload.isStale,
               payload.observedPublicationId == session.publicationId else { return }
+        if !isSearching { lastUpdateWasBackground = true }
         catalogue = payload.catalog.songs
-        catalogueRevision = session.publicationRevision
         catalogueSyncRevision = session.catalogRevision
         songs = GlobalSearch.songs(in: catalogue ?? [], matching: query)
         songState = .ready
@@ -238,7 +244,7 @@ final class GlobalSearchModel {
 
     /// VoiceOver's result-count summary once the current query's results settle, or nil.
     var resultAnnouncement: String? {
-        guard hasQuery else { return nil }
+        guard hasQuery, !lastUpdateWasBackground else { return nil }
         return GlobalSearch.resultAnnouncement(scope: scope, outcomes: outcomes, targets: targets)
     }
 

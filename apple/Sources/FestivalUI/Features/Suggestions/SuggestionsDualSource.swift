@@ -35,6 +35,8 @@ struct SuggestionsCarouselPane: View {
     @State private var viewModel = SuggestionsViewModel(filter: .defaults())
     @State private var shopGate: ShopGate = .notNeeded
     @State private var handledKey: LoadKey?
+    @State private var loadGeneration = 0
+    @State private var lastSyncToken: SyncRefreshToken?
     @Environment(\.openProfile) private var openProfile
     @AppStorage(PagePreferences.suggestionsFilter.primaryKey) private var filterData = Data()
     @AppStorage("fst.settings.hideShop") private var hideShop = false
@@ -49,10 +51,9 @@ struct SuggestionsCarouselPane: View {
         case failed(ServiceIssue)
     }
 
-    /// Everything that forces a reload.
+    /// Foreground triggers that force a full load.
     private struct LoadKey: Equatable {
         let selection: Int
-        let publication: Int
         let retry: Int
     }
 
@@ -77,8 +78,13 @@ struct SuggestionsCarouselPane: View {
 
     private var title: String { source == .itemShop ? "Item Shop Picks" : "Suggestions" }
 
+    private var syncDomains: [SyncRefreshDomain] {
+        [.publication, .songs, .selectedPlayerScores, .selectedBandScores, .offlineData]
+            + (source == .itemShop ? [.shop] : [])
+    }
+
     private var loadKey: LoadKey {
-        LoadKey(selection: session.selectionRevision, publication: session.publicationRevision, retry: retryRevision)
+        LoadKey(selection: session.selectionRevision, retry: retryRevision)
     }
 
     private var categories: [SuggestionCategory] {
@@ -91,6 +97,16 @@ struct SuggestionsCarouselPane: View {
             identifier: source == .itemShop ? "suggestions.shop" : "suggestions"
         ) {
             content
+        }
+        .task(id: session.syncToken(for: syncDomains)) {
+            let token = session.syncToken(for: syncDomains)
+            guard let previous = lastSyncToken else {
+                lastSyncToken = token
+                return
+            }
+            guard previous != token else { return }
+            lastSyncToken = token
+            await InPlaceRefreshTask.run { await load() }
         }
         .task(id: loadKey) {
             guard handledKey != loadKey else { return }
@@ -192,7 +208,7 @@ struct SuggestionsCarouselPane: View {
             case let .category(category):
                 SuggestionCategoryCardView(
                     category: category, session: session, currentSeason: viewModel.currentSeason,
-                    visibleInstruments: Set(visible.instruments)
+                    visibleInstruments: Set(visible.instruments), scoresBySong: viewModel.renderedScores
                 )
             case .end:
                 endCard
@@ -236,11 +252,16 @@ struct SuggestionsCarouselPane: View {
     @MainActor
     private func load() async {
         guard session.selectedPlayer != nil else { return }
+        let isBackground = InPlaceRefreshTask.isBackground
+        loadGeneration += 1
+        let generation = loadGeneration
         if source == .itemShop {
             guard !hideShop else { return }
-            shopGate = .loading
+            if !isBackground { shopGate = .loading }
             do {
                 let feed = try await session.shop()
+                try Task.checkCancellation()
+                guard loadGeneration == generation, source == .itemShop else { return }
                 let ids = Set(feed.sortedSongs.map(\.songId))
                 guard !ids.isEmpty else {
                     shopGate = .empty
@@ -251,12 +272,16 @@ struct SuggestionsCarouselPane: View {
             } catch is CancellationError {
                 return
             } catch {
-                shopGate = .failed(ServiceIssue(error))
+                guard !Task.isCancelled, loadGeneration == generation, source == .itemShop else { return }
+                if shopGate != .ready { shopGate = .failed(ServiceIssue(error)) }
                 return
             }
-        } else {
-            viewModel.invalidate()
         }
-        await viewModel.ensureLoaded(session: session)
+        guard !Task.isCancelled, loadGeneration == generation else { return }
+        if isBackground {
+            await viewModel.refreshInPlace(session: session)
+        } else {
+            await viewModel.ensureLoaded(session: session)
+        }
     }
 }

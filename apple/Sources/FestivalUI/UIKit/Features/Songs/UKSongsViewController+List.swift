@@ -172,8 +172,8 @@ extension UKSongsViewController: UKContentColumnProviding {
         let songRegistration = UICollectionView.CellRegistration<UKSongRowCell, String> { [weak self] cell, indexPath, id in
             self?.configure(cell, songId: id, at: indexPath)
         }
-        let noticeRegistration = UICollectionView.CellRegistration<UKSongsNoticeCell, Int> { [weak self] cell, _, index in
-            guard let self, self.disclosures.indices.contains(index) else { return }
+        let noticeRegistration = UICollectionView.CellRegistration<UKSongsNoticeCell, UKSongsDisclosureKind> { [weak self] cell, _, kind in
+            guard let self, let index = self.disclosures.firstIndex(where: { UKSongsDisclosureKind($0) == kind }) else { return }
             let disclosure = self.disclosures[index]
             var insets = self.noticeRowInsets
             if disclosure.isPlainProfileAction {
@@ -185,7 +185,7 @@ extension UKSongsViewController: UKContentColumnProviding {
         dataSource = UICollectionViewDiffableDataSource(collectionView: collectionView) { collection, indexPath, item in
             switch item {
             case let .song(id): collection.dequeueConfiguredReusableCell(using: songRegistration, for: indexPath, item: id)
-            case let .notice(index, _): collection.dequeueConfiguredReusableCell(using: noticeRegistration, for: indexPath, item: index)
+            case let .notice(kind): collection.dequeueConfiguredReusableCell(using: noticeRegistration, for: indexPath, item: kind)
             }
         }
 
@@ -331,6 +331,11 @@ extension UKSongsViewController: UKContentColumnProviding {
         guard isVisible, isViewLoaded, dataSource != nil else { return }
         if deferredPublicationRevision != nil {
             pendingRecomputeWhileDeferred = true
+            return
+        }
+        if pendingRefreshReason == .backgroundSync, isUserInteractingWithList {
+            pendingRecomputeWhileDeferred = true
+            beginDeferredPublicationWait()
             return
         }
         if session.publicationRevision != shownRevision, !refreshing {
@@ -489,9 +494,8 @@ extension UKSongsViewController: UKContentColumnProviding {
             return
         }
         guard subtitle != lastHeaderSubtitle else { return }
-        headerTransitionRevision = headerSubtitleController.begin(.updating)
-        headerTransitionPending = true
         lastHeaderSubtitle = subtitle
+        headerSubtitleController.synchronize(subtitle)
         if !workInFlight {
             finishHeaderTransition(subtitle)
         }
@@ -518,6 +522,8 @@ extension UKSongsViewController: UKContentColumnProviding {
             collectionView.isHidden = false
             applySnapshot(pipeline: pipeline)
         default:
+            let hadVoiceOverFocus = !collectionView.isHidden
+                && UKInPlaceRefresh.focusedIndexPath(in: collectionView) != nil
             cancelSongArtworkPrefetches()
             collectionView.isHidden = true
             installStatusView()
@@ -525,7 +531,11 @@ extension UKSongsViewController: UKContentColumnProviding {
             quickLinks = nil
             quickLinksController.discover([])
             lastSnapshotKey = []
+            lastDisclosures = []
             lastRowRenderSignature = nil
+            if hadVoiceOverFocus {
+                UIAccessibility.post(notification: .layoutChanged, argument: statusView ?? view)
+            }
         }
         navigationItem.searchController?.searchBar.isEnabled = true
     }
@@ -536,7 +546,7 @@ extension UKSongsViewController: UKContentColumnProviding {
         var snapshot = NSDiffableDataSourceSnapshot<UKSongsSectionID, UKSongsItem>()
         if !disclosures.isEmpty {
             snapshot.appendSections([.notices])
-            snapshot.appendItems(disclosures.enumerated().map { .notice($0.offset, "\($0.element)") }, toSection: .notices)
+            snapshot.appendItems(disclosures.map { .notice(UKSongsDisclosureKind($0)) }, toSection: .notices)
         }
         if let groups {
             for group in groups {
@@ -550,6 +560,7 @@ extension UKSongsViewController: UKContentColumnProviding {
         }
         let key = snapshot.sectionIdentifiers.map { "\($0)" } + snapshot.itemIdentifiers.map { "\($0)" }
         let layoutChanged = refreshSongLayout(animated: true)
+        let disclosuresChanged = disclosures != lastDisclosures
         let reorderKey = [settings.sortMode.rawValue, String(settings.sortAscending), pipeline.filterAccessibilityValue, instrument?.rawValue ?? "", settledSearch]
         let rowSignature: RowRenderSignature?
         if case let .loaded(payload) = state {
@@ -573,37 +584,116 @@ extension UKSongsViewController: UKContentColumnProviding {
         } else {
             rowSignature = nil
         }
+        let reason = pendingRefreshReason
+        pendingRefreshReason = .userIntentChange
+        let top = reorderKey != lastReorderKey
         let didMutateRows: Bool
+        var animatedDiff = false
         if key != lastSnapshotKey || layoutChanged {
+            let oldSnapshot = dataSource.snapshot()
+            let existing = Set(oldSnapshot.itemIdentifiers)
+            let oldItems = oldSnapshot.itemIdentifiers
+            let newItems = snapshot.itemIdentifiers
+            let visibleItems: [UKSongsItem] = collectionView.indexPathsForVisibleItems
+                .sorted()
+                .compactMap { dataSource.itemIdentifier(for: $0) }
+            let focusedItem = UKInPlaceRefresh.focusedIndexPath(in: collectionView)
+                .flatMap { dataSource.itemIdentifier(for: $0) }
+            let leading = ukScrollReflowPosition(in: collectionView)?.anchor.identifier
+            let anchor = oldItems.first(where: { $0.ukScrollReflowIdentifier == leading }) ?? visibleItems.first
+            let reconfiguredItems = newItems.filter { item in
+                guard existing.contains(item) else { return false }
+                if case .song = item { return true }
+                return layoutChanged || disclosuresChanged
+            }
+            let plan = InPlaceDiffPlan(
+                old: oldItems, new: newItems, visible: visibleItems,
+                anchor: anchor, reconfigured: Set(reconfiguredItems)
+            )
+            let offset = collectionView.contentOffset.y
+            let preMinOffset = -collectionView.adjustedContentInset.top
+            let wasAtTop = offset <= preMinOffset + 0.5
+            let capturedViewportY: CGFloat? = plan.survivingAnchor.flatMap { item in
+                guard let path = dataSource.indexPath(for: item),
+                      let attrs = collectionView.layoutAttributesForItem(at: path) else { return nil }
+                return attrs.frame.minY - offset
+            }
             if key != lastSnapshotKey {
-                collectionView.ukScrollReflowIntentDidChange()
+                if !state.isLoaded { collectionView.ukScrollReflowIntentDidChange() }
                 cancelSongArtworkPrefetches()
                 rebuildSongArtworkLookahead(from: snapshot)
             }
             sectionLandingAnchor = nil
-            let top = reorderKey != lastReorderKey
             lastSnapshotKey = key
-            // A filter can change both membership and the content of surviving cells.
-            let existing = Set(dataSource.snapshot().itemIdentifiers)
-            snapshot.reconfigureItems(snapshot.itemIdentifiers.filter { item in
-                guard existing.contains(item) else { return false }
-                if case .song = item { return true }
-                return layoutChanged
-            })
-            dataSource.apply(snapshot, animatingDifferences: false)
-            if top { scrollToTop() }
+            // A filter or sync can change membership and the content of surviving song or notice cells.
+            if !reconfiguredItems.isEmpty {
+                snapshot.reconfigureItems(reconfiguredItems)
+            }
+            let motion = InPlaceRefreshMotion.resolve(
+                reason: reason, hasLoadedContent: !oldItems.isEmpty,
+                reduceMotion: UKAccessibility.reduceMotion,
+                stillBackground: DebugAnimationOverride.stillBackground,
+                keepFades: DebugAnimationOverride.keepFades,
+                fadeInEnabled: UKFadeIn.isEnabled
+            )
+            animatedDiff = reason == .backgroundSync && !top && !layoutChanged
+                && !oldItems.isEmpty && plan.animatesStructure
+                && motion.animatesDifferences && !UIAccessibility.isVoiceOverRunning
+            UKInPlaceRefresh.reconcile {
+                if animatedDiff {
+                    dataSource.apply(snapshot, animatingDifferences: true)
+                } else {
+                    UIView.performWithoutAnimation {
+                        dataSource.apply(snapshot, animatingDifferences: false)
+                        collectionView.layoutIfNeeded()
+                        if reason == .backgroundSync, !top,
+                           let capturedViewportY, let anchorItem = plan.survivingAnchor,
+                           let path = dataSource.indexPath(for: anchorItem),
+                           let currentFrameMinY = collectionView.layoutAttributesForItem(at: path)?.frame.minY {
+                            let postOffset = collectionView.contentOffset.y
+                            let postMinOffset = -collectionView.adjustedContentInset.top
+                            let postMaxOffset = max(
+                                postMinOffset,
+                                collectionView.contentSize.height - collectionView.bounds.height
+                                    + collectionView.adjustedContentInset.bottom
+                            )
+                            let currentViewportY = currentFrameMinY - postOffset
+                            collectionView.contentOffset.y = plan.clampedTargetOffset(
+                                capturedViewportY: capturedViewportY, currentViewportY: currentViewportY,
+                                currentOffset: postOffset, minOffset: postMinOffset,
+                                maxOffset: postMaxOffset, wasAtTop: wasAtTop
+                            )
+                        }
+                    }
+                }
+            }
+            UKInPlaceRefresh.postFocusFallbackIfDeleted(
+                focus: focusedItem, old: oldItems, new: newItems,
+                viewForItem: { [weak self] item in
+                    guard let self, let path = self.dataSource.indexPath(for: item) else { return nil }
+                    return self.collectionView.cellForItem(at: path)
+                },
+                emptyFallbackView: { [weak self] in self?.collectionView }
+            )
+            if top, lastReorderKey != [] { scrollToTop() }
             didMutateRows = true
-        } else if rowSignature == nil || rowSignature != lastRowRenderSignature {
-            reconfigureRows()
+        } else if rowSignature == nil || rowSignature != lastRowRenderSignature || disclosuresChanged {
+            let songsChanged = rowSignature == nil || rowSignature != lastRowRenderSignature
+            reconfigureItems(
+                includeSongs: songsChanged,
+                includeNotices: disclosuresChanged,
+                preserveAnchor: reason == .backgroundSync && !top && disclosuresChanged
+            )
             didMutateRows = true
         } else {
             didMutateRows = false
         }
+        lastDisclosures = disclosures
         lastRowRenderSignature = rowSignature
         lastReorderKey = reorderKey
         if didMutateRows {
             configureQuickLinksAndIndex(pipeline: pipeline)
-            collectionView.layoutIfNeeded()
+            if !animatedDiff { collectionView.layoutIfNeeded() }
             lookAheadSongArtworkForVisibleWindow()
             sectionBarNeedsUpdate()
         }
@@ -685,12 +775,62 @@ extension UKSongsViewController: UKContentColumnProviding {
 
     /// Re-binds the visible rows after the session or settings changed under them.
     func reconfigureRows() {
+        reconfigureItems(includeSongs: true, includeNotices: false)
+    }
+
+    private func reconfigureItems(includeSongs: Bool, includeNotices: Bool, preserveAnchor: Bool = false) {
         guard dataSource != nil else { return }
         var snapshot = dataSource.snapshot()
-        let songs = snapshot.itemIdentifiers.filter { if case .song = $0 { true } else { false } }
-        guard !songs.isEmpty else { return }
-        snapshot.reconfigureItems(songs)
-        dataSource.apply(snapshot, animatingDifferences: false)
+        let allItems = snapshot.itemIdentifiers
+        let items = allItems.filter { item in
+            switch item {
+            case .song: includeSongs
+            case .notice: includeNotices
+            }
+        }
+        guard !items.isEmpty else { return }
+        let visibleItems: [UKSongsItem] = collectionView.indexPathsForVisibleItems
+            .sorted()
+            .compactMap { dataSource.itemIdentifier(for: $0) }
+        let leading = ukScrollReflowPosition(in: collectionView)?.anchor.identifier
+        let anchor = allItems.first(where: { $0.ukScrollReflowIdentifier == leading }) ?? visibleItems.first
+        let plan = InPlaceDiffPlan(
+            old: allItems, new: allItems, visible: visibleItems,
+            anchor: anchor, reconfigured: Set(items)
+        )
+        let preOffset = collectionView.contentOffset.y
+        let preMinOffset = -collectionView.adjustedContentInset.top
+        let wasAtTop = preOffset <= preMinOffset + 0.5
+        let capturedViewportY: CGFloat? = preserveAnchor ? plan.survivingAnchor.flatMap { item in
+            guard let path = dataSource.indexPath(for: item),
+                  let attrs = collectionView.layoutAttributesForItem(at: path) else { return nil }
+            return attrs.frame.minY - preOffset
+        } : nil
+        snapshot.reconfigureItems(items)
+        UKInPlaceRefresh.reconcile {
+            UIView.performWithoutAnimation {
+                dataSource.apply(snapshot, animatingDifferences: false)
+                if preserveAnchor, let capturedViewportY, let anchorItem = plan.survivingAnchor {
+                    collectionView.layoutIfNeeded()
+                    if let path = dataSource.indexPath(for: anchorItem),
+                       let currentFrameMinY = collectionView.layoutAttributesForItem(at: path)?.frame.minY {
+                        let postOffset = collectionView.contentOffset.y
+                        let postMinOffset = -collectionView.adjustedContentInset.top
+                        let postMaxOffset = max(
+                            postMinOffset,
+                            collectionView.contentSize.height - collectionView.bounds.height
+                                + collectionView.adjustedContentInset.bottom
+                        )
+                        let currentViewportY = currentFrameMinY - postOffset
+                        collectionView.contentOffset.y = plan.clampedTargetOffset(
+                            capturedViewportY: capturedViewportY, currentViewportY: currentViewportY,
+                            currentOffset: postOffset, minOffset: postMinOffset,
+                            maxOffset: postMaxOffset, wasAtTop: wasAtTop
+                        )
+                    }
+                }
+            }
+        }
     }
 
     func scrollToTop() {
@@ -911,7 +1051,7 @@ extension UKSongsViewController.Presented {
 extension UKSongsItem {
     var ukScrollReflowIdentifier: String {
         switch self {
-        case let .notice(index, token): "notice:\(index):\(token)"
+        case let .notice(kind): "notice:\(kind)"
         case let .song(identifier): "song:\(identifier)"
         }
     }

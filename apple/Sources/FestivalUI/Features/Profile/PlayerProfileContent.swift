@@ -95,6 +95,9 @@ struct PlayerProfileContent: View {
 
     @State private var phase = PlayerProfilePhase.loading
     @State private var retryRevision = 0
+    @State private var loadGeneration = 0
+    @State private var lastSyncToken: SyncRefreshToken?
+    @State private var settledKey: LoadKey?
     /// `LoadKey` whose read finished (successfully or as a known "syncing" state); a
     /// reappearance with the same key skips reloading. `PlayerProfileContent` backs
     /// both the Statistics tab root and the pushed `/player/:accountId` route, both
@@ -134,11 +137,11 @@ struct PlayerProfileContent: View {
     private struct LoadKey: Hashable {
         let accountId: String
         let retry: Int
-        let publicationRevision: Int
+
     }
 
     private var loadKey: LoadKey {
-        LoadKey(accountId: accountId, retry: retryRevision, publicationRevision: session.publicationRevision)
+        LoadKey(accountId: accountId, retry: retryRevision)
     }
 
     /// Whether `phase` reflects a finished read worth remembering in `loadedKey`
@@ -228,11 +231,33 @@ struct PlayerProfileContent: View {
         content
             .festivalNavigationTitle(displayName)
             .festivalTitleDisplayMode(.large)
-            .task(id: loadKey) {
-                guard loadedKey != loadKey else { return }
+            .task(id: session.syncToken(for: [.publication, .selectedPlayerScores, .selectedBandScores, .songs, .offlineData])) {
+                let token = session.syncToken(for: [.publication, .selectedPlayerScores, .selectedBandScores, .songs, .offlineData])
+                guard let previous = lastSyncToken else {
+                    lastSyncToken = token
+                    return
+                }
+                guard previous != token else { return }
+                lastSyncToken = token
                 let key = loadKey
-                await load()
-                if !Task.isCancelled && loadFinished { loadedKey = key }
+                var committed = false
+                await InPlaceRefreshTask.run { committed = await load() }
+                if committed, !Task.isCancelled, loadKey == key, loadFinished {
+                    settledKey = key
+                    loadedKey = key
+                }
+            }
+            .task(id: loadKey) {
+                guard loadedKey != loadKey else {
+                    settledKey = loadKey
+                    return
+                }
+                let key = loadKey
+                let committed = await load()
+                if committed, !Task.isCancelled, loadKey == key, loadFinished {
+                    settledKey = key
+                    loadedKey = key
+                }
             }
             .confirmationDialog(
                 "Switch selected profile?", isPresented: $switchPending,
@@ -600,27 +625,40 @@ struct PlayerProfileContent: View {
     /// instrument's ranking and rank history, and only then show the page (web
     /// `PlayerPage` `dataReady`). Rankings are preloaded from the raw scores, so turning
     /// the filter off later finds them ready.
-    private func load() async {
-        phase = .loading
+    @discardableResult
+    private func load() async -> Bool {
+        let key = loadKey
+        let isBackground = InPlaceRefreshTask.isBackground
+        loadGeneration += 1
+        let generation = loadGeneration
+        let canRetain = isBackground && settledKey == key
+        if !canRetain { phase = .loading }
         do {
             let loaded = try await PlayerProfileLoader.load(
                 session: session, accountId: accountId, instruments: visibleInstruments
             )
+            guard !Task.isCancelled, loadKey == key, loadGeneration == generation else { return false }
             songsById = loaded.songsById
             guard let payload = loaded.payload else {
+                if canRetain, case .available = phase { return false }
                 phase = .syncing
-                return
+                settledKey = key
+                return true
             }
             rankPreloads = loaded.extras.ranks
             historyPreloads = loaded.extras.histories
             phase = .available(payload)
+            settledKey = key
+            return true
         } catch is CancellationError {
-            return
+            return false
         } catch let error as URLError where error.code == .cancelled {
-            return
+            return false
         } catch {
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, loadKey == key, loadGeneration == generation else { return false }
+            if canRetain, case .available = phase { return false }
             phase = .failed(ServiceIssue(error))
+            return true
         }
     }
 }

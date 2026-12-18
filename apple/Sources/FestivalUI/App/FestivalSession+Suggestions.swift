@@ -110,6 +110,11 @@ enum SuggestionsPaginationPolicy {
             return true
         }
 
+        /// Releases a claimed token when the request could not advance (e.g. unreconciled sync).
+        mutating func release(_ token: Token) {
+            if latest == token { latest = nil }
+        }
+
         /// Forgets the previous boundary for a rebuilt list.
         mutating func reset() {
             latest = nil
@@ -163,6 +168,11 @@ actor SuggestionPageSource {
     private var bufferedCount = 0
     private var exhausted = false
     private var refillTask: Task<Void, Never>?
+    private var rivalIndex: RivalDataIndex?
+    private var latestSongs: [Song] = []
+    private var latestScores: [String: [Instrument: PlayerScore]] = [:]
+    private var latestSeason: Int
+    private var hasSource = false
 
     /// Starts at the mix generation belonging to this player and catalogue.
     init(
@@ -176,6 +186,7 @@ actor SuggestionPageSource {
         generator = SuggestionGenerator(options: options)
         self.generation = generation
         self.lookahead = max(0, lookahead)
+        latestSeason = season
     }
 
     /// Builds catalogue and rival indexes from the same immutable source snapshot.
@@ -183,9 +194,305 @@ actor SuggestionPageSource {
         songs: [Song], candidates: Set<String>?,
         scores: [String: [Instrument: PlayerScore]], rivals: RivalsAllResponse?
     ) {
-        generator.setSource(songs: candidates.map { ids in songs.filter { ids.contains($0.songId) } } ?? songs,
-                            scoresIndex: scores)
-        if let rivals { generator.setRivalData(RivalDataIndex.build(from: rivals)) }
+        let scoped = candidates.map { ids in songs.filter { ids.contains($0.songId) } } ?? songs
+        latestSongs = scoped
+        latestScores = scores
+        hasSource = true
+        generator.setSource(songs: scoped, scoresIndex: scores)
+        if let rivals {
+            rivalIndex = RivalDataIndex.build(from: rivals)
+            generator.setRivalData(rivalIndex)
+        }
+    }
+
+    /// Updates the existing generator and lookahead without rebuilding its shuffled queue.
+    @discardableResult
+    func reconcile(
+        songs: [Song], candidates: Set<String>?, scores: [String: [Instrument: PlayerScore]],
+        rivals: RivalsAllResponse?, currentSeason: Int = 0
+    ) -> Int {
+        let scoped = candidates.map { ids in songs.filter { ids.contains($0.songId) } } ?? songs
+        let effectiveSeason = SuggestionSeason.effective(currentSeason: currentSeason, scores: scores)
+        latestSongs = scoped
+        latestScores = scores
+        latestSeason = effectiveSeason
+        hasSource = true
+        generator.setSource(songs: scoped, scoresIndex: scores)
+        generator.setCurrentSeason(effectiveSeason)
+        if let rivals { rivalIndex = RivalDataIndex.build(from: rivals) }
+        generator.updateRivalDataInPlace(rivalIndex)
+        buffer = buffer.map {
+            $0.compactMap {
+                Self.project($0, songs: scoped, scores: scores, rivals: rivalIndex, currentSeason: effectiveSeason)
+            }
+        }.filter { !$0.isEmpty }
+        return effectiveSeason
+    }
+
+    /// Projects a rendered category onto newer catalogue/score values without changing occurrence IDs,
+    /// dropping rows whose song left the catalogue or no longer satisfies the category's criteria.
+    static func project(
+        _ category: SuggestionCategory, songs: [Song], scores: [String: [Instrument: PlayerScore]],
+        rivals: RivalDataIndex? = nil, currentSeason: Int = 0
+    ) -> SuggestionCategory? {
+        let byId = Dictionary(songs.map { ($0.songId, $0) }, uniquingKeysWith: { first, _ in first })
+        let effectiveSeason = SuggestionSeason.effective(currentSeason: currentSeason, scores: scores)
+        let rows = category.songs.compactMap { item -> SuggestionSongItem? in
+            guard let song = byId[item.song.songId] else { return nil }
+            let songScores = scores[song.songId] ?? [:]
+            let instrument = item.instrument ?? category.instrument
+            let score = instrument.flatMap { songScores[$0] }
+            let closestRival = instrument.flatMap { rivals?.closestRivalBySong[RivalDataIndex.closestKey(song.songId, $0)] }
+            let match: RivalSongMatch? = {
+                guard let rivals else { return nil }
+                if category.type == .songRivals {
+                    let isNamedClosest = category.key == "song_rival_near_fc"
+                        || category.key == "song_rival_star_gains"
+                        || category.key == "song_rival_pct_push"
+                    if isNamedClosest {
+                        guard let expectedId = item.rivalAccountId,
+                              let closestRival,
+                              closestRival.rival.accountId == expectedId else { return nil }
+                        return closestRival
+                    }
+                    if category.key == "song_rival_battleground" || category.key == "song_rival_stale" {
+                        return closestRival
+                    }
+                }
+                if let rivalId = item.rivalAccountId {
+                    return rivals.byRival[rivalId]?.first(where: { $0.songId == song.songId && $0.instrument == instrument })
+                }
+                return closestRival
+            }()
+            if category.type == .songRivals, rivals != nil, match == nil { return nil }
+            guard Self.stillMatches(
+                category: category, song: song, instrument: instrument, score: score,
+                songScores: songScores, rivals: rivals, rivalMatch: match, currentSeason: effectiveSeason
+            ) else {
+                return nil
+            }
+            let displayScore: PlayerScore? = {
+                if let score { return score }
+                if category.type == .varietyPack || category.type == .artistEssentials {
+                    return songScores[.lead] ?? songScores[.drums]
+                }
+                return nil
+            }()
+            let percentile: String? = {
+                guard item.percentileDisplay != nil else { return nil }
+                if let displayScore, let rank = displayScore.rank, let total = displayScore.totalEntries {
+                    return ScoreFormatting.percentileBucket(rank: rank, totalEntries: total)
+                }
+                if category.type == .pctImprove, instrument == nil,
+                   let uniform = Self.uniformPercentileBucket(in: songScores) {
+                    return "Top \(uniform)%"
+                }
+                return nil
+            }()
+            return SuggestionSongItem(song: song, instrument: item.instrument, stars: displayScore?.stars,
+                percent: displayScore?.accuracy.map { $0 / 10_000 }, fullCombo: displayScore?.isFullCombo,
+                percentileDisplay: percentile,
+                rivalName: match?.rival.displayName ?? (rivals == nil ? item.rivalName : nil),
+                rivalAccountId: match?.rival.accountId ?? (rivals == nil ? item.rivalAccountId : nil),
+                rivalRankDelta: match?.rankDelta ?? (rivals == nil ? item.rivalRankDelta : nil))
+        }
+
+        guard !rows.isEmpty else { return nil }
+        return SuggestionCategory(key: category.key, title: category.title, description: category.description,
+            type: category.type, instrument: category.instrument, songs: rows)
+    }
+
+    private static func rawPercentile(_ score: PlayerScore) -> Double? {
+        guard let rank = score.rank, let total = score.totalEntries, rank > 0, total > 0 else { return nil }
+        return Double(rank) / Double(total)
+    }
+
+    private static func uniformPercentileBucket(in songScores: [Instrument: PlayerScore]) -> Int? {
+        let buckets = Instrument.allCases.compactMap { instrument -> Int? in
+            guard let score = songScores[instrument], let raw = rawPercentile(score) else { return nil }
+            return SuggestionGenerator.percentileBucket(raw)
+        }
+        guard buckets.count >= 2, let first = buckets.first, buckets.allSatisfy({ $0 == first }) else { return nil }
+        return first
+    }
+
+    private static func parsedMinSeasonsAgo(for key: String) -> Int {
+        guard let suffix = key.split(separator: "_").last else { return 1 }
+        if suffix == "5plus" { return 5 }
+        return Int(suffix) ?? 1
+    }
+
+    private static func parsedBucketSuffix(for key: String) -> Int? {
+        guard let suffix = key.split(separator: "_").last else { return nil }
+        return Int(suffix)
+    }
+
+    private static func stillMatches(
+        category: SuggestionCategory, song: Song, instrument: Instrument?,
+        score: PlayerScore?, songScores: [Instrument: PlayerScore],
+        rivals: RivalDataIndex?, rivalMatch: RivalSongMatch?, currentSeason: Int
+    ) -> Bool {
+        let key = category.key
+        switch category.type {
+        case .nearFC:
+            guard let score, score.isFullCombo != true else { return false }
+            let stars = score.stars ?? 0
+            let accuracy = score.accuracy ?? 0
+            if key.hasPrefix("near_fc_any") {
+                return stars == 6 && accuracy >= 950_000
+            }
+            if key.hasPrefix("near_fc_relaxed") {
+                return stars >= 5 && accuracy >= 920_000
+            }
+            if key.hasPrefix("samename_nearfc") {
+                return stars == 6 && accuracy >= 900_000
+            }
+            return stars == 6
+        case .starProgress:
+            guard let score else { return false }
+            let stars = score.stars ?? 0
+            if key.hasPrefix("almost_six_star") {
+                return stars == 5 && (score.accuracy ?? 0) >= 900_000
+            }
+            if key.hasPrefix("star_gains") {
+                return stars >= 3 && stars < 6
+            }
+            return stars >= 1 && stars < 6
+        case .unplayed, .artistDiscover:
+            if let instrument {
+                guard song.supports(instrument) else { return false }
+                guard let score else { return true }
+                return (score.stars ?? 0) == 0
+            }
+            return songScores.isEmpty
+        case .almostElite:
+            guard let score, let raw = rawPercentile(score),
+                  let bucket = SuggestionGenerator.percentileBucket(raw) else { return false }
+            return (2...5).contains(bucket)
+        case .percentilePush:
+            guard let score, let raw = rawPercentile(score) else { return false }
+            return SuggestionGenerator.isNearNextBracket(raw)
+        case .pctImprove:
+            if key == "same_pct_improve" {
+                guard let bucket = uniformPercentileBucket(in: songScores) else { return false }
+                return bucket > 1
+            }
+            if key.hasPrefix("same_pct_"), let target = parsedBucketSuffix(for: key) {
+                return uniformPercentileBucket(in: songScores) == target
+            }
+            if key.hasPrefix("pct_improve_"), let target = parsedBucketSuffix(for: key) {
+                guard let score, let raw = rawPercentile(score) else { return false }
+                return SuggestionGenerator.percentileBucket(raw) == target
+            }
+            guard let score, let raw = rawPercentile(score),
+                  let bucket = SuggestionGenerator.percentileBucket(raw) else { return false }
+            return bucket > 1
+        case .stale:
+            guard currentSeason > 0 else { return false }
+            let minSeasons = parsedMinSeasonsAgo(for: key)
+            let season: Int
+            if instrument != nil {
+                season = score?.season ?? 0
+            } else {
+                season = Instrument.allCases.compactMap { songScores[$0]?.season }.max() ?? 0
+            }
+            guard season > 0 else { return false }
+            return currentSeason - season >= minSeasons
+        case .nearMax:
+            guard let score, score.score > 0, let instrument,
+                  let maxScore = song.maxScore(for: instrument), maxScore > 0 else { return false }
+            let gap = maxScore - score.score
+            if key.hasPrefix("near_max_5k") { return gap > 0 && gap <= 5_000 }
+            if key.hasPrefix("near_max_10k") { return gap > 5_000 && gap <= 10_000 }
+            if key.hasPrefix("near_max_15k") { return gap > 10_000 && gap <= 15_000 }
+            return gap > 0
+        case .songRivals:
+            if key.hasPrefix("song_rival_gap_") {
+                if rivals != nil { guard let rivalMatch, rivalMatch.rankDelta < 0 else { return false } }
+                return true
+            }
+            if key.hasPrefix("song_rival_protect_") {
+                if rivals != nil { guard let rivalMatch, rivalMatch.rankDelta > 0 else { return false } }
+                return true
+            }
+            if key.hasPrefix("song_rival_slipping_") {
+                if rivals != nil { guard let rivalMatch, rivalMatch.rankDelta < -20 else { return false } }
+                return true
+            }
+            if key.hasPrefix("song_rival_dominate_") {
+                if rivals != nil { guard let rivalMatch, rivalMatch.rankDelta > 30 else { return false } }
+                return true
+            }
+            if key == "song_rival_battleground" {
+                guard let instrument else { return false }
+                if let rivals {
+                    let count = rivals.byRival.values.reduce(into: 0) { acc, matches in
+                        if matches.contains(where: { $0.songId == song.songId && $0.instrument == instrument && abs($0.rankDelta) <= 10 }) {
+                            acc += 1
+                        }
+                    }
+                    guard count >= 2 else { return false }
+                }
+                return true
+            }
+            if key == "song_rival_near_fc" {
+                guard let score, (score.stars ?? 0) >= 5, (score.accuracy ?? 0) >= 920_000,
+                      score.isFullCombo != true else { return false }
+                if rivals != nil { guard rivalMatch != nil else { return false } }
+                return true
+            }
+            if key == "song_rival_stale" {
+                guard currentSeason > 0, let score, let season = score.season, season > 0,
+                      currentSeason - season >= 2 else { return false }
+                if rivals != nil { guard let rivalMatch, rivalMatch.rankDelta < 0 else { return false } }
+                return true
+            }
+            if key == "song_rival_star_gains" {
+                guard let score, let stars = score.stars, (3...5).contains(stars) else { return false }
+                if rivals != nil { guard let rivalMatch, rivalMatch.rankDelta < 0 else { return false } }
+                return true
+            }
+            if key == "song_rival_pct_push" {
+                guard let score, let raw = rawPercentile(score),
+                      let bucket = SuggestionGenerator.percentileBucket(raw), bucket > 1 else { return false }
+                if rivals != nil { guard let rivalMatch, rivalMatch.rankDelta < 0 else { return false } }
+                return true
+            }
+            if key.hasPrefix("song_rival_spotlight_") {
+                if rivals != nil { guard rivalMatch != nil else { return false } }
+                return true
+            }
+            return true
+        case .varietyPack, .artistEssentials, .sameName:
+            return true
+        }
+    }
+
+    /// Projects rendered categories with the same rival index as the retained lookahead.
+    func project(
+        _ categories: [SuggestionCategory], songs: [Song],
+        scores: [String: [Instrument: PlayerScore]], currentSeason: Int = 0
+    ) -> [SuggestionCategory] {
+        categories.compactMap {
+            Self.project($0, songs: songs, scores: scores, rivals: rivalIndex, currentSeason: currentSeason)
+        }
+    }
+
+    /// Restores an unconsumed page to the front of the lookahead buffer when a caller aborts before appending.
+    /// Projects against the latest reconciled source so a concurrent publication rollover never leaves stale rows buffered.
+    func prependUnconsumed(_ page: [SuggestionCategory], generation expectedGeneration: Int) {
+        guard !page.isEmpty, expectedGeneration == generation else { return }
+        let reconciled: [SuggestionCategory]
+        if hasSource {
+            reconciled = page.compactMap {
+                Self.project($0, songs: latestSongs, scores: latestScores, rivals: rivalIndex, currentSeason: latestSeason)
+            }
+        } else {
+            reconciled = page
+        }
+        guard !reconciled.isEmpty else { return }
+        buffer.insert(reconciled, at: 0)
+        exhausted = false
     }
 
     /// Advances the seeded mix; a delayed request from a superseded mix consumes nothing.
@@ -292,13 +599,20 @@ final class SuggestionsViewModel {
     /// Observed publication the candidate IDs were read from; the catalogue must match it.
     @ObservationIgnored
     private var candidatePublicationId: Int?
+    @ObservationIgnored
+    private var candidateChangePending = false
     /// True while the candidate feed and the catalogue come from different publications:
     /// nothing is generated until they match again (paused, never re-labelled).
     private(set) var candidatesPaused = false
+    /// Publication-matched player score snapshot for the currently mounted `categories`.
+    /// Prevents retained rows from projecting a newer publication's score index before reconciliation.
+    private(set) var renderedScores: [String: [Instrument: PlayerScore]] = [:]
     @ObservationIgnored
     private var generator: SuggestionPageSource?
     @ObservationIgnored
     private var sourceIdentity: String?
+    @ObservationIgnored
+    private var reconciledSyncToken: SyncRefreshToken?
     @ObservationIgnored
     private weak var sourceSession: FestivalSession?
     @ObservationIgnored
@@ -327,7 +641,7 @@ final class SuggestionsViewModel {
         guard songIds != candidateSongIds || publicationId != candidatePublicationId else { return }
         candidateSongIds = songIds
         candidatePublicationId = songIds == nil ? nil : publicationId
-        invalidate()
+        if generator != nil { candidateChangePending = true } else { invalidate() }
     }
 
     /// Identity of the (player, catalogue) pair the current generator was built from.
@@ -369,22 +683,33 @@ final class SuggestionsViewModel {
         do {
             let payload = try await session.catalog()
             guard session.selectedPlayer?.accountId == player.accountId, session.playerLoadState == .available else { return }
-            if let required = candidatePublicationId, required != payload.observedPublicationId {
-                generator = nil
-                sourceIdentity = nil
-                categories = []
-                latestBatchIds = []
-                mixGeneration += 1
-                isLoadingMore = false
+            if candidateSongIds != nil, candidatePublicationId != payload.observedPublicationId {
+                if generator == nil {
+                    categories = []
+                    latestBatchIds = []
+                    renderedScores = [:]
+                    mixGeneration += 1
+                    isLoadingMore = false
+                }
                 candidatesPaused = true
                 loadState = .loaded
                 return
             }
             candidatesPaused = false
+            if candidateChangePending, generator != nil {
+                candidateChangePending = false
+                await refreshInPlace(session: session)
+                return
+            }
             let identity = Self.identity(
                 accountId: player.accountId, observedPublicationId: payload.observedPublicationId
             )
             if identity != sourceIdentity {
+                if generator != nil, sourceIdentity?.hasPrefix("\(player.accountId)|") == true {
+                    await refreshInPlace(session: session)
+                    return
+                }
+                guard session.hasCurrentPlayerScores(forCatalogue: payload.observedPublicationId) else { return }
                 sourceIdentity = identity
                 mixGeneration += 1
                 isLoadingMore = false
@@ -392,12 +717,9 @@ final class SuggestionsViewModel {
                 generator = nil
                 categories = []
                 latestBatchIds = []
+                renderedScores = [:]
                 hasMore = true
                 loadState = .loading
-                let season = SuggestionSeason.effective(
-                    currentSeason: payload.catalog.currentSeason, scores: session.selectedPlayerScores
-                )
-                currentSeason = season
                 #if DEBUG
                 let lookahead = Self.debugBatchDelay == nil
                     ? SuggestionsPaginationPolicy.lookaheadBatches
@@ -405,20 +727,75 @@ final class SuggestionsViewModel {
                 #else
                 let lookahead = SuggestionsPaginationPolicy.lookaheadBatches
                 #endif
-                let engine = SuggestionPageSource(
-                    season: season,
-                    generation: requestedMixGeneration,
-                    fixedDisplayCount: fixedDisplayCount,
-                    lookahead: lookahead
-                )
-                let scores = session.selectedPlayerScores, candidates = candidateSongIds
+                let syncDomains: [SyncRefreshDomain] = [
+                    .publication, .songs, .selectedPlayerScores, .selectedBandScores, .offlineData,
+                ]
+                let candidates = candidateSongIds
+                let candidatePub = candidatePublicationId
                 let rivals = await rivalsAll(session: session, accountId: player.accountId)
                 guard mixGeneration == requestedMixGeneration, sourceIdentity == identity else { return }
-                await engine.prepare(songs: payload.catalog.songs, candidates: candidates, scores: scores, rivals: rivals)
-                guard mixGeneration == requestedMixGeneration, sourceIdentity == identity else { return }
-                guard session.selectedPlayer?.accountId == player.accountId,
-                      session.publicationId == payload.observedPublicationId else { invalidate(); return }
+                guard candidateSongIds == candidates, candidatePublicationId == candidatePub,
+                      session.selectedPlayer?.accountId == player.accountId,
+                      session.publicationId == payload.observedPublicationId,
+                      session.playerLoadState == .available,
+                      session.hasCurrentPlayerScores(forCatalogue: payload.observedPublicationId) else {
+                    if candidateSongIds != nil, candidatePublicationId != payload.observedPublicationId {
+                        candidatesPaused = true
+                        sourceIdentity = nil
+                        loadState = .loaded
+                    } else {
+                        invalidate()
+                    }
+                    return
+                }
+                var builtEngine: SuggestionPageSource?
+                var builtScores: [String: [Instrument: PlayerScore]] = [:]
+                var builtSeason = payload.catalog.currentSeason
+                var builtSyncToken: SyncRefreshToken?
+                for _ in 0..<2 {
+                    let scores = session.selectedPlayerScores
+                    let token = session.syncToken(for: syncDomains)
+                    let season = SuggestionSeason.effective(
+                        currentSeason: payload.catalog.currentSeason, scores: scores
+                    )
+                    let engine = SuggestionPageSource(
+                        season: season,
+                        generation: requestedMixGeneration,
+                        fixedDisplayCount: fixedDisplayCount,
+                        lookahead: lookahead
+                    )
+                    await engine.prepare(songs: payload.catalog.songs, candidates: candidates, scores: scores, rivals: rivals)
+                    guard mixGeneration == requestedMixGeneration, sourceIdentity == identity else { return }
+                    guard candidateSongIds == candidates, candidatePublicationId == candidatePub,
+                          session.selectedPlayer?.accountId == player.accountId,
+                          session.publicationId == payload.observedPublicationId,
+                          session.playerLoadState == .available,
+                          session.hasCurrentPlayerScores(forCatalogue: payload.observedPublicationId) else {
+                        if candidateSongIds != nil, candidatePublicationId != payload.observedPublicationId {
+                            candidatesPaused = true
+                            sourceIdentity = nil
+                            loadState = .loaded
+                        } else {
+                            invalidate()
+                        }
+                        return
+                    }
+                    if token == session.syncToken(for: syncDomains), session.selectedPlayerScores == scores {
+                        builtEngine = engine
+                        builtScores = scores
+                        builtSeason = season
+                        builtSyncToken = token
+                        break
+                    }
+                }
+                guard let engine = builtEngine, let builtSyncToken else {
+                    invalidate()
+                    return
+                }
+                currentSeason = builtSeason
                 sourceSession = session
+                renderedScores = builtScores
+                reconciledSyncToken = builtSyncToken
                 generator = engine
             }
             if categories.isEmpty {
@@ -432,6 +809,69 @@ final class SuggestionsViewModel {
         }
     }
 
+    /// Reconciles a mounted mix and lookahead; only identity or explicit mix changes recreate it.
+    func refreshInPlace(session: FestivalSession) async {
+        guard let player = session.selectedPlayer else { return }
+        guard let generator, let sourceIdentity,
+              let catalogue = session.committedCatalogPayload,
+              !catalogue.isStale, catalogue.observedPublicationId == session.publicationId,
+              sourceIdentity.hasPrefix("\(player.accountId)|") else {
+            await ensureLoaded(session: session)
+            return
+        }
+        let candidates = candidateSongIds
+        let candidatePub = candidatePublicationId
+        if candidates != nil, candidatePub != catalogue.observedPublicationId {
+            candidatesPaused = true
+            return
+        }
+        candidatesPaused = false
+        guard session.playerLoadState == .available,
+              session.hasCurrentPlayerScores(forCatalogue: catalogue.observedPublicationId) else { return }
+        let token = session.syncToken(for: [.publication, .songs, .selectedPlayerScores, .selectedBandScores, .offlineData])
+        let rivals = await rivalsAll(session: session, accountId: player.accountId)
+        guard token == session.syncToken(for: [.publication, .songs, .selectedPlayerScores, .selectedBandScores, .offlineData]),
+              self.generator === generator,
+              session.selectedPlayer?.accountId == player.accountId,
+              session.publicationId == catalogue.observedPublicationId,
+              session.playerLoadState == .available,
+              session.hasCurrentPlayerScores(forCatalogue: catalogue.observedPublicationId),
+              candidateSongIds == candidates,
+              candidatePublicationId == candidatePub else {
+            if candidateSongIds != nil, candidatePublicationId != catalogue.observedPublicationId {
+                candidatesPaused = true
+            }
+            return
+        }
+        let scores = session.selectedPlayerScores
+        let seasonInput = session.catalogCurrentSeason ?? 0
+        let effectiveSeason = await generator.reconcile(songs: catalogue.catalog.songs, candidates: candidates,
+            scores: scores, rivals: rivals, currentSeason: seasonInput)
+        let songs = candidates.map { ids in catalogue.catalog.songs.filter { ids.contains($0.songId) } }
+            ?? catalogue.catalog.songs
+        let next = await generator.project(categories, songs: songs, scores: scores, currentSeason: effectiveSeason)
+        guard token == session.syncToken(for: [.publication, .songs, .selectedPlayerScores, .selectedBandScores, .offlineData]),
+              self.generator === generator,
+              session.selectedPlayer?.accountId == player.accountId,
+              session.publicationId == catalogue.observedPublicationId,
+              session.playerLoadState == .available,
+              session.hasCurrentPlayerScores(forCatalogue: catalogue.observedPublicationId),
+              session.selectedPlayerScores == scores,
+              candidateSongIds == candidates,
+              candidatePublicationId == candidatePub else {
+            if candidateSongIds != nil, candidatePublicationId != catalogue.observedPublicationId {
+                candidatesPaused = true
+            }
+            return
+        }
+        currentSeason = effectiveSeason
+        renderedScores = scores
+        reconciledSyncToken = token
+        if next != categories { categories = next }
+        self.sourceIdentity = Self.identity(accountId: player.accountId, observedPublicationId: catalogue.observedPublicationId)
+        loadState = .loaded
+    }
+
     /// Generate and append one more page of categories.
     func loadMore() async {
         await loadMore(expectedMixGeneration: mixGeneration)
@@ -443,6 +883,25 @@ final class SuggestionsViewModel {
     ///   prefetch or viewport callback.
     func loadMore(expectedMixGeneration: Int) async {
         guard expectedMixGeneration == mixGeneration, let generator, hasMore, !isLoadingMore else { return }
+        guard let session = sourceSession, let player = session.selectedPlayer,
+              let sourceIdentity, sourceIdentity.hasPrefix("\(player.accountId)|") else {
+            invalidate()
+            return
+        }
+        // Check publication and reconciled sync-token coherence before consuming a page from the generator
+        // so neither a rollover nor an unreconciled same-publication score update can append stale rows.
+        let syncDomains: [SyncRefreshDomain] = [
+            .publication, .songs, .selectedPlayerScores, .selectedBandScores, .offlineData,
+        ]
+        guard let expectedPublication = session.publicationId,
+              sourceIdentity == Self.identity(accountId: player.accountId, observedPublicationId: expectedPublication),
+              let expectedSyncToken = reconciledSyncToken,
+              session.syncToken(for: syncDomains) == expectedSyncToken,
+              !candidatesPaused else {
+            return
+        }
+        let expectedPlayerId = player.accountId
+        let expectedIdentity = sourceIdentity
         isLoadingMore = true
         defer { if expectedMixGeneration == mixGeneration { isLoadingMore = false } }
         #if DEBUG
@@ -457,9 +916,21 @@ final class SuggestionsViewModel {
         #endif
         guard let next = await generator.next(Self.pageSize, generation: expectedMixGeneration),
               mixGeneration == expectedMixGeneration, self.generator === generator else { return }
-        guard let session = sourceSession, let player = session.selectedPlayer, let publication = session.publicationId,
-              sourceIdentity == Self.identity(accountId: player.accountId, observedPublicationId: publication)
-        else { invalidate(); return }
+        guard let currentSession = sourceSession, let currentPlayer = currentSession.selectedPlayer,
+              currentPlayer.accountId == expectedPlayerId,
+              let currentIdentity = self.sourceIdentity, currentIdentity.hasPrefix("\(currentPlayer.accountId)|") else {
+            invalidate()
+            return
+        }
+        guard let currentPub = currentSession.publicationId,
+              currentPub == expectedPublication,
+              currentIdentity == expectedIdentity,
+              reconciledSyncToken == expectedSyncToken,
+              currentSession.syncToken(for: syncDomains) == expectedSyncToken,
+              !candidatesPaused else {
+            await generator.prependUnconsumed(next, generation: expectedMixGeneration)
+            return
+        }
         if next.isEmpty {
             hasMore = false
         } else {
@@ -491,9 +962,11 @@ final class SuggestionsViewModel {
         isLoadingMore = false
         generator = nil
         sourceIdentity = nil
+        reconciledSyncToken = nil
         sourceSession = nil
         categories = []
         latestBatchIds = []
+        renderedScores = [:]
         hasMore = true
         loadState = .idle
     }

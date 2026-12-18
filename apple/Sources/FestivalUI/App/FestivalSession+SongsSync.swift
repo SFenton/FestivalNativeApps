@@ -61,7 +61,7 @@ extension FestivalSession {
             if previous == nil || previous?.catalog != payload.catalog
                 || previous?.isStale != payload.isStale {
                 applyCatalogPresentation(payload)
-                catalogRevision += 1
+                bumpSyncRevisions([.songs])
                 let candidates = payload.catalog.songs.compactMap(\.albumArt).filter {
                     !$0.isEmpty
                 }
@@ -76,7 +76,7 @@ extension FestivalSession {
                 return publicationId == payload.observedPublicationId
             }
             applyCatalogPresentation(payload)
-            catalogRevision += 1
+            bumpSyncRevisions([.songs])
             let candidates = payload.catalog.songs.compactMap(\.albumArt).filter {
                 !$0.isEmpty
             }

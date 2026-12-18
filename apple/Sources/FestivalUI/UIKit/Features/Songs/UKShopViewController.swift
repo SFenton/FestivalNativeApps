@@ -19,7 +19,7 @@ final class UKShopGridCell: UICollectionViewCell, UKBindingKeyed {
         let isNew: Bool
         let highlight: ShopHighlight?
         let session: ObjectIdentifier
-        let publicationRevision: Int
+
         let traits: UKRenderedTraitInputs
 
         @MainActor
@@ -34,7 +34,7 @@ final class UKShopGridCell: UICollectionViewCell, UKBindingKeyed {
             isNew = offer.isNew
             self.highlight = highlight
             self.session = ObjectIdentifier(session)
-            publicationRevision = session.publicationRevision
+
             self.traits = UKRenderedTraitInputs(traits)
         }
     }
@@ -318,7 +318,17 @@ final class UKShopViewController:
     }
 
     private enum ShopSection: Hashable { case notices, offers }
-    private enum ShopItem: Hashable { case notice(Int), offer(String) }
+    private enum ShopNoticeKind: Hashable, Sendable { case sortPaused, detailsError }
+    private enum ShopItem: Hashable, Sendable {
+        case notice(ShopNoticeKind), offer(String)
+
+        var reflowIdentifier: String {
+            switch self {
+            case let .notice(kind): "notice:\(kind)"
+            case let .offer(id): "offer:\(id)"
+            }
+        }
+    }
 
     private struct OfferLayout: Equatable {
         let mode: ShopViewMode
@@ -332,10 +342,20 @@ final class UKShopViewController:
     private var state = LoadState.loading
     private var retryRevision = 0
     private var loadedKey: [Int]?
+    private var syncObserver: UKSyncRefreshObserver?
     private var isVisible = false
     private var loadTask: Task<Void, Never>?
+    private var loadGeneration = 0
+    private var pendingRefreshReason: InPlaceRefreshReason = .userIntentChange
     private var offers: [ShopSong] = []
     private var disclosureItems: [(String, String, String?)] = []
+    private var lastDisclosureKeys: [String] = []
+    private var lastSyncToken: SyncRefreshToken?
+    private var lastSortChoice: ShopSortChoice?
+    private var lastOfferFilter: ShopOfferFilter?
+    private var deferredBackgroundRecompute = false
+    private var deferredRecomputeTask: Task<Void, Never>?
+    private var reflowSettleObserver: NSObjectProtocol?
     private var statusView: UIView?
     private var tools: [UKPageTool] = []
     private var toolsToken: [String] = []
@@ -391,6 +411,27 @@ final class UKShopViewController:
     }
     private var listColumns: Int { isAX ? 1 : WideColumns.count(layout: ukLayout) }
 
+    /// Validated catalogue rows that match both the loaded Shop feed and the session's
+    /// current publication; empty on mismatch so Shop badges never combine with stale rows.
+    private func coherentSongs(for snapshot: Snapshot) -> [String: Song] {
+        guard snapshot.songDetailsError == nil,
+              let catalogueObservation = snapshot.catalogueObservation,
+              SongShopPublicationPolicy.matches(
+                  catalogue: catalogueObservation,
+                  shop: snapshot.payload.observedPublicationId,
+                  current: session.publicationId
+              ) else { return [:] }
+        return snapshot.songsById
+    }
+
+    private var isUserInteractingWithShop: Bool {
+        collectionView.isTracking
+            || collectionView.isDragging
+            || collectionView.isDecelerating
+            || collectionView.ukScrollReflowIsActive
+            || presentedViewController != nil
+    }
+
     private func displayedOffers(_ snapshot: Snapshot) -> ShopOfferSort.Result {
         ShopOfferSort.sorted(
             appliedFilter.filtered(snapshot.payload.sortedSongs), by: appliedSort,
@@ -438,6 +479,13 @@ final class UKShopViewController:
             _ = context.shell?.layout
             recompute()
         }
+        syncObserver = UKSyncRefreshObserver(session: session, domains: [.shop, .songs, .publication], view: view) { [weak self] in
+            guard let self else { return }
+            self.startLoad(force: false, background: true)
+        }
+        reflowSettleObserver = collectionView.ukScrollReflowOnSettle { [weak self] in
+            self?.flushDeferredBackgroundRecomputeIfSettled()
+        }
         defaultsObserver = NotificationCenter.default.addObserver(
             forName: UKSettings.didChange, object: nil, queue: .main
         ) { [weak self] _ in
@@ -449,13 +497,22 @@ final class UKShopViewController:
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         isVisible = true
+        syncObserver?.viewWillAppear()
         UKRefreshCommands.shared.register(self) { [weak self] in self?.retryRevision += 1; self?.startLoad(force: true) }
         startLoad(force: false)
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        syncObserver?.viewDidAppear()
     }
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         isVisible = false
+        deferredRecomputeTask?.cancel()
+        deferredRecomputeTask = nil
+        deferredBackgroundRecompute = false
         UKRefreshCommands.shared.unregister(self)
     }
 
@@ -476,7 +533,7 @@ final class UKShopViewController:
                   let frame = collection.layoutAttributesForItem(at: indexPath)?.frame,
                   frame.maxY > top, frame.minY < bottom else { return nil }
             let identifier = switch item {
-            case let .notice(index): "notice:\(index)"
+            case let .notice(kind): "notice:\(kind)"
             case let .offer(id): "offer:\(id)"
             }
             return (identifier, frame)
@@ -498,7 +555,7 @@ final class UKShopViewController:
               let dataSource,
               let item = dataSource.snapshot().itemIdentifiers.first(where: {
                   switch $0 {
-                  case let .notice(index): anchor.identifier == "notice:\(index)"
+                  case let .notice(kind): anchor.identifier == "notice:\(kind)"
                   case let .offer(id): anchor.identifier == "offer:\(id)"
                   }
               }),
@@ -508,24 +565,36 @@ final class UKShopViewController:
 
     // MARK: Load
 
-    private func startLoad(force: Bool) {
+    private func startLoad(force: Bool, background: Bool = false) {
         guard isVisible else { return }
-        let key = [session.publicationRevision, retryRevision]
-        if !force, case .loaded = state, loadedKey == key { return }
+        let key = [retryRevision]
+        let token = session.syncToken(for: [.shop, .songs, .publication])
+        if !force, case .loaded = state, loadedKey == key,
+           !background || lastSyncToken == token { return }
         loadTask?.cancel()
-        loadTask = Task { @MainActor [weak self] in await self?.load(key: key) }
+        loadGeneration += 1
+        let generation = loadGeneration
+        if background { lastSyncToken = token }
+        loadTask = Task { @MainActor [weak self] in
+            await self?.load(key: key, background: background, generation: generation)
+        }
     }
 
-    private func load(key: [Int]) async {
-        stopOfferEntrances()
-        state = .loading
-        recompute()
+    private func load(key: [Int], background: Bool, generation: Int) async {
+        if !background {
+            stopOfferEntrances()
+            state = .loading
+            pendingRefreshReason = .userIntentChange
+            recompute()
+        }
         do {
             let feed = try await session.shop()
             try Task.checkCancellation()
+            guard loadGeneration == generation else { return }
             if feed.sortedSongs.isEmpty {
                 state = .loaded(Snapshot(payload: feed, songsById: [:], songDetailsError: nil))
                 loadedKey = key
+                pendingRefreshReason = background ? .backgroundSync : .userIntentChange
                 recompute()
                 return
             }
@@ -540,7 +609,15 @@ final class UKShopViewController:
                 let catalog = try await session.catalog()
                 try Task.checkCancellation()
                 observed = catalog.observedPublicationId
-                songsById = Dictionary(catalog.catalog.songs.map { ($0.songId, $0) }, uniquingKeysWith: { first, _ in first })
+                if SongShopPublicationPolicy.matches(
+                    catalogue: catalog.observedPublicationId,
+                    shop: feed.observedPublicationId,
+                    current: session.publicationId
+                ) {
+                    songsById = Dictionary(catalog.catalog.songs.map { ($0.songId, $0) }, uniquingKeysWith: { first, _ in first })
+                } else {
+                    detailsError = "Waiting for the catalogue to match the current Item Shop publication."
+                }
             } catch is CancellationError {
                 return
             } catch let error as URLError where error.code == .cancelled {
@@ -549,16 +626,19 @@ final class UKShopViewController:
                 detailsError = error.localizedDescription
             }
             await primed
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, loadGeneration == generation else { return }
             state = .loaded(Snapshot(payload: feed, songsById: songsById, songDetailsError: detailsError, catalogueObservation: observed))
             loadedKey = key
+            pendingRefreshReason = background ? .backgroundSync : .userIntentChange
         } catch is CancellationError {
             return
         } catch let error as URLError where error.code == .cancelled {
             return
         } catch {
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, loadGeneration == generation else { return }
+            if background, case .loaded = state { return }
             state = .failed(ServiceIssue(error))
+            pendingRefreshReason = background ? .backgroundSync : .userIntentChange
         }
         recompute()
     }
@@ -661,7 +741,8 @@ final class UKShopViewController:
             self?.configureRow(cell, songId: id, index: indexPath.item)
         }
         let gridRegistration = UICollectionView.CellRegistration<UKShopGridCell, String> { [weak self] cell, _, id in self?.configureGrid(cell, songId: id) }
-        let noticeRegistration = UICollectionView.CellRegistration<UKSongsNoticeCell, Int> { [weak self] cell, _, index in
+        let noticeRegistration = UICollectionView.CellRegistration<UKSongsNoticeCell, ShopNoticeKind> { [weak self] cell, _, kind in
+            let index = kind == .sortPaused ? 0 : (self?.disclosureItems.count == 2 ? 1 : 0)
             guard let self, self.disclosureItems.indices.contains(index) else { return }
             let item = self.disclosureItems[index]
             let view = UKFreshnessDisclosureView(message: item.0, symbol: item.1)
@@ -670,7 +751,7 @@ final class UKShopViewController:
         }
         dataSource = UICollectionViewDiffableDataSource(collectionView: collectionView) { [weak self] collection, indexPath, item in
             switch item {
-            case let .notice(index): return collection.dequeueConfiguredReusableCell(using: noticeRegistration, for: indexPath, item: index)
+            case let .notice(kind): return collection.dequeueConfiguredReusableCell(using: noticeRegistration, for: indexPath, item: kind)
             case let .offer(id):
                 if self?.viewMode == .grid { return collection.dequeueConfiguredReusableCell(using: gridRegistration, for: indexPath, item: id) }
                 return collection.dequeueConfiguredReusableCell(using: rowRegistration, for: indexPath, item: id)
@@ -685,7 +766,7 @@ final class UKShopViewController:
     private func estimatedOfferHeight(_ layout: OfferLayout) -> CGFloat {
         guard let snapshot = snapshotValue, let offer = offers.first else { return 72 }
         let row = ShopRowPolicy.row(
-            for: offer, catalogue: snapshot.songsById,
+            for: offer, catalogue: coherentSongs(for: snapshot),
             hidden: hideShop, highlightingDisabled: disableHighlights, reservesBag: !isAX
         )
         var input = UKSongRowInput(song: row.song, instrument: nil, session: session)
@@ -707,7 +788,7 @@ final class UKShopViewController:
         guard let snapshot = snapshotValue, let offer = offers.first(where: { $0.songId == songId }) else { return }
         let large = isAX
         let row = ShopRowPolicy.row(
-            for: offer, catalogue: snapshot.songsById, hidden: hideShop, highlightingDisabled: disableHighlights, reservesBag: !large
+            for: offer, catalogue: coherentSongs(for: snapshot), hidden: hideShop, highlightingDisabled: disableHighlights, reservesBag: !large
         )
         var input = UKSongRowInput(song: row.song, instrument: nil, session: session)
         input.highContrast = UKAccessibility.moreContrast || traitCollection.accessibilityContrast == .high
@@ -720,8 +801,12 @@ final class UKShopViewController:
         cell.configure(input, width: width, traits: collectionView.traitCollection)
         cell.rowOpens = row.detailSong != nil
         cell.rowIdentifierOverride = row.detailSong != nil ? "fst.shop.song.\(offer.songId)" : "fst.shop.row.\(offer.songId)"
-        let detail = row.detailSong
-        cell.onOpen = { [weak self] in if let detail { self?.context.navigator?.push(.songDetail(detail)) } }
+        let songId = offer.songId
+        cell.onOpen = { [weak self] in
+            guard let self, let snapshot = self.snapshotValue,
+                  let detail = self.coherentSongs(for: snapshot)[songId] else { return }
+            self.context.navigator?.push(.songDetail(detail))
+        }
         let url = offer.shopUrl
         cell.shopLink = UKSongRowCell.ShopLink(
             label: "\(offer.title), Open Official Item Shop", identifier: "fst.shop.external.\(offer.songId)",
@@ -798,6 +883,41 @@ final class UKShopViewController:
         entranceScope.noteContentOffset(scrollView.contentOffset.y)
     }
 
+    func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+        if !decelerate { flushDeferredBackgroundRecomputeIfSettled() }
+    }
+
+    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+        flushDeferredBackgroundRecomputeIfSettled()
+    }
+
+    private func beginDeferredBackgroundRecomputeWait() {
+        deferredRecomputeTask?.cancel()
+        deferredRecomputeTask = Task { @MainActor [weak self] in
+            var settledPolls = 0
+            while !Task.isCancelled, let self {
+                try? await Task.sleep(for: .milliseconds(50))
+                guard !Task.isCancelled else { return }
+                if self.isUserInteractingWithShop {
+                    settledPolls = 0
+                } else {
+                    settledPolls += 1
+                }
+                if settledPolls >= 2 { break }
+            }
+            guard !Task.isCancelled, let self, self.isVisible, self.deferredBackgroundRecompute else { return }
+            self.deferredRecomputeTask = nil
+            self.deferredBackgroundRecompute = false
+            self.pendingRefreshReason = .backgroundSync
+            self.recompute()
+        }
+    }
+
+    private func flushDeferredBackgroundRecomputeIfSettled() {
+        guard deferredBackgroundRecompute, isVisible, !isUserInteractingWithShop else { return }
+        beginDeferredBackgroundRecomputeWait()
+    }
+
     /// Gives the short Shop fixture a measured scroll range for mode-reset journeys.
     private func updateScrollRoomProbe() {
         #if DEBUG
@@ -830,7 +950,7 @@ final class UKShopViewController:
               let snapshot = snapshotValue else { return }
         if viewMode == .grid {
             presentShop(offer.shopUrl)
-        } else if let song = snapshot.songsById[offer.songId] {
+        } else if let song = coherentSongs(for: snapshot)[offer.songId] {
             context.navigator?.push(.songDetail(song))
         }
     }
@@ -838,15 +958,18 @@ final class UKShopViewController:
     func collectionView(_ collectionView: UICollectionView, contextMenuConfigurationForItemAt indexPath: IndexPath, point: CGPoint) -> UIContextMenuConfiguration? {
         guard viewMode == .grid, case let .offer(id)? = dataSource.itemIdentifier(for: indexPath),
               let offer = offers.first(where: { $0.songId == id }) else { return nil }
-        let song = snapshotValue?.songsById[offer.songId]
+        let songId = offer.songId
+        let hasCoherentSong = snapshotValue.flatMap { coherentSongs(for: $0)[songId] } != nil
         return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
             var actions: [UIMenuElement] = []
-            if let song {
-                actions.append(UIAction(title: "View Song Details", image: UIImage(systemName: "music.note")) { _ in
-                    self?.context.navigator?.push(.songDetail(song))
+            if hasCoherentSong {
+                actions.append(UIAction(title: "View Song Details", image: UIImage(systemName: "music.note")) { [weak self] _ in
+                    guard let self, let snapshot = self.snapshotValue,
+                          let current = self.coherentSongs(for: snapshot)[songId] else { return }
+                    self.context.navigator?.push(.songDetail(current))
                 })
             }
-            actions.append(UIAction(title: "Open Official Item Shop", image: UIImage(systemName: "bag")) { _ in
+            actions.append(UIAction(title: "Open Official Item Shop", image: UIImage(systemName: "bag")) { [weak self] _ in
                 self?.presentShop(offer.shopUrl)
             })
             return UIMenu(children: actions)
@@ -857,10 +980,21 @@ final class UKShopViewController:
 
     private func recompute() {
         guard isViewLoaded, dataSource != nil else { return }
+        if pendingRefreshReason == .backgroundSync, isUserInteractingWithShop {
+            deferredBackgroundRecompute = true
+            beginDeferredBackgroundRecomputeWait()
+            return
+        }
+        deferredBackgroundRecompute = false
+        deferredRecomputeTask?.cancel()
+        deferredRecomputeTask = nil
         bindContentScrollView(collectionView)
         let layout = offerLayout
         let modeChanged = layout.mode != lastOfferLayout?.mode
         if modeChanged { stopOfferEntrances() }
+        let preHideFocusedItem: ShopItem? = !collectionView.isHidden
+            ? UKInPlaceRefresh.focusedIndexPath(in: collectionView).flatMap { dataSource.itemIdentifier(for: $0) }
+            : nil
         statusView?.removeFromSuperview()
         statusView = nil
         disclosureItems = []
@@ -881,6 +1015,13 @@ final class UKShopViewController:
             if result.paused { disclosureItems.append((ShopScreen.sortPausedMessage, "arrow.up.arrow.down", "fst.shop.sort-paused")) }
             if let error = loaded.songDetailsError {
                 disclosureItems.append(("Song details unavailable: \(error)", "exclamationmark.triangle", "fst.shop.song-details-error"))
+            } else if loaded.catalogueObservation != nil, coherentSongs(for: loaded).isEmpty,
+                      !loaded.songsById.isEmpty {
+                disclosureItems.append((
+                    "Song details unavailable: Waiting for the catalogue to match the current Item Shop publication.",
+                    "exclamationmark.triangle",
+                    "fst.shop.song-details-error"
+                ))
             }
             if loaded.payload.sortedSongs.isEmpty {
                 collectionView.isHidden = true
@@ -912,23 +1053,63 @@ final class UKShopViewController:
                 collectionView.isHidden = false
                 if !disclosureItems.isEmpty {
                     snapshot.appendSections([.notices])
-                    snapshot.appendItems(disclosureItems.indices.map { .notice($0) }, toSection: .notices)
+                    snapshot.appendItems(disclosureItems.map { item in
+                        .notice(item.2 == "fst.shop.sort-paused" ? .sortPaused : .detailsError)
+                    }, toSection: .notices)
                 }
                 snapshot.appendSections([.offers])
                 snapshot.appendItems(offers.map { .offer($0.songId) }, toSection: .offers)
             }
         }
         let items = snapshot.itemIdentifiers.map { "\($0)" } + disclosureItems.map(\.0)
+        let disclosureKeys = disclosureItems.map { "\($0.0)|\($0.1)|\($0.2 ?? "")" }
+        let disclosuresChanged = disclosureKeys != lastDisclosureKeys
+        let sortOrFilterChanged = (lastSortChoice != nil && lastSortChoice != appliedSort)
+            || (lastOfferFilter != nil && lastOfferFilter != appliedFilter)
+        let scrollToTopIntent = modeChanged || sortOrFilterChanged
+        let reason = pendingRefreshReason
+        pendingRefreshReason = .userIntentChange
+        if scrollToTopIntent { collectionView.ukScrollReflowIntentDidChange() }
         if layout != lastOfferLayout || items != lastItems {
             let reordered = items != lastItems
-            if modeChanged || reordered { collectionView.ukScrollReflowIntentDidChange() }
+            let oldSnapshot = dataSource.snapshot()
+            let oldItems = oldSnapshot.itemIdentifiers
+            let newItems = snapshot.itemIdentifiers
+            let retained = Set(oldItems)
+            let visibleItems: [ShopItem] = collectionView.indexPathsForVisibleItems
+                .sorted()
+                .compactMap { dataSource.itemIdentifier(for: $0) }
+            let focusedItem = preHideFocusedItem ?? UKInPlaceRefresh.focusedIndexPath(in: collectionView)
+                .flatMap { dataSource.itemIdentifier(for: $0) }
+            let leading = ukScrollReflowPosition(in: collectionView)?.anchor.identifier
+            let anchor = oldItems.first(where: { $0.reflowIdentifier == leading }) ?? visibleItems.first
+            let reconfiguredItems = newItems.filter { item in
+                guard retained.contains(item) else { return false }
+                if modeChanged, case .offer = item { return false }
+                if case .notice = item { return disclosuresChanged || layout != lastOfferLayout }
+                return true
+            }
+            let plan = InPlaceDiffPlan(
+                old: oldItems, new: newItems, visible: visibleItems,
+                anchor: anchor, reconfigured: Set(reconfiguredItems)
+            )
+            let preOffset = collectionView.contentOffset.y
+            let preMinOffset = -collectionView.adjustedContentInset.top
+            let wasAtTop = preOffset <= preMinOffset + 0.5
+            let capturedViewportY: CGFloat? = plan.survivingAnchor.flatMap { item in
+                guard let path = dataSource.indexPath(for: item),
+                      let attrs = collectionView.layoutAttributesForItem(at: path) else { return nil }
+                return attrs.frame.minY - preOffset
+            }
             if modeChanged {
                 // The same offer uses a different cell and action when List becomes Grid.
-                let retained = Set(dataSource.snapshot().itemIdentifiers)
                 snapshot.reloadItems(snapshot.itemIdentifiers.filter {
                     if case .offer = $0 { return retained.contains($0) }
                     return false
                 })
+            }
+            if !reconfiguredItems.isEmpty {
+                snapshot.reconfigureItems(reconfiguredItems)
             }
             let refitsHinge = !reordered && !modeChanged && lastOfferLayout?.columns == layout.columns
                 && lastOfferLayout?.fold != layout.fold
@@ -937,21 +1118,74 @@ final class UKShopViewController:
             if refitsHinge {
                 collectionView.refitHorizontalColumns(animated: true)
             } else {
-                collectionView.collectionViewLayout.invalidateLayout()
-                dataSource.apply(snapshot, animatingDifferences: false)
-            }
-            if modeChanged || reordered,
-               collectionView.contentOffset.y > -collectionView.adjustedContentInset.top {
-                UIView.performWithoutAnimation {
-                    collectionView.setContentOffset(CGPoint(x: 0, y: -collectionView.adjustedContentInset.top), animated: false)
+                let motion = InPlaceRefreshMotion.resolve(
+                    reason: reason, hasLoadedContent: !oldItems.isEmpty,
+                    reduceMotion: UKAccessibility.reduceMotion,
+                    stillBackground: DebugAnimationOverride.stillBackground,
+                    keepFades: DebugAnimationOverride.keepFades,
+                    fadeInEnabled: UKFadeIn.isEnabled
+                )
+                let animatedDiff = reason == .backgroundSync && !scrollToTopIntent && !modeChanged
+                    && !oldItems.isEmpty && plan.animatesStructure
+                    && motion.animatesDifferences && !UIAccessibility.isVoiceOverRunning
+                if animatedDiff {
+                    UKInPlaceRefresh.reconcile {
+                        dataSource.apply(snapshot, animatingDifferences: true)
+                    }
+                } else {
+                    collectionView.collectionViewLayout.invalidateLayout()
+                    UKInPlaceRefresh.reconcile {
+                        UIView.performWithoutAnimation {
+                            dataSource.apply(snapshot, animatingDifferences: false)
+                            collectionView.layoutIfNeeded()
+                            if reason == .backgroundSync, !scrollToTopIntent, !oldItems.isEmpty,
+                               let capturedViewportY, let anchorItem = plan.survivingAnchor,
+                               let path = dataSource.indexPath(for: anchorItem),
+                               let currentFrameMinY = collectionView.layoutAttributesForItem(at: path)?.frame.minY {
+                                let postOffset = collectionView.contentOffset.y
+                                let postMinOffset = -collectionView.adjustedContentInset.top
+                                let postMaxOffset = max(
+                                    postMinOffset,
+                                    collectionView.contentSize.height - collectionView.bounds.height
+                                        + collectionView.adjustedContentInset.bottom
+                                )
+                                let currentViewportY = currentFrameMinY - postOffset
+                                collectionView.contentOffset.y = plan.clampedTargetOffset(
+                                    capturedViewportY: capturedViewportY, currentViewportY: currentViewportY,
+                                    currentOffset: postOffset, minOffset: postMinOffset,
+                                    maxOffset: postMaxOffset, wasAtTop: wasAtTop
+                                )
+                            }
+                        }
+                    }
                 }
-                entranceScope.noteContentOffset(collectionView.contentOffset.y)
+                UKInPlaceRefresh.postFocusFallbackIfDeleted(
+                    focus: focusedItem, old: oldItems, new: newItems,
+                    viewForItem: { [weak self] item in
+                        guard let self, let path = self.dataSource.indexPath(for: item) else { return nil }
+                        return self.collectionView.cellForItem(at: path)
+                    },
+                    emptyFallbackView: { [weak self] in
+                        guard let self else { return nil }
+                        return self.collectionView.isHidden ? (self.statusView ?? self.view) : self.collectionView
+                    }
+                )
             }
         } else if !snapshot.itemIdentifiers.isEmpty {
             var current = dataSource.snapshot()
             current.reconfigureItems(current.itemIdentifiers)
-            dataSource.apply(current, animatingDifferences: false)
+            UKInPlaceRefresh.reconcile { dataSource.apply(current, animatingDifferences: false) }
         }
+        if scrollToTopIntent, !collectionView.isHidden,
+           collectionView.contentOffset.y > -collectionView.adjustedContentInset.top {
+            UIView.performWithoutAnimation {
+                collectionView.setContentOffset(CGPoint(x: 0, y: -collectionView.adjustedContentInset.top), animated: false)
+            }
+            entranceScope.noteContentOffset(collectionView.contentOffset.y)
+        }
+        lastDisclosureKeys = disclosureKeys
+        lastSortChoice = appliedSort
+        lastOfferFilter = appliedFilter
         gate.update(key: "offers", isLoading: state.isLoading)
         if gate.showsContent {
             chromeGate.revealIfReady(snapshotValue != nil)

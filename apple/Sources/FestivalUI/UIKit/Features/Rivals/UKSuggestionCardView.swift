@@ -172,6 +172,7 @@ final class UKSuggestionSongRowView: UIButton {
     private var categoryInstrument: Instrument?
     private var currentSeason: Int?
     private var visibleInstruments: Set<Instrument>
+    private var scoresBySong: [String: [Instrument: PlayerScore]]?
     private let presentation: Presentation
     private var defersArtwork: Bool
     private let guideRegularWidth: Bool?
@@ -209,7 +210,9 @@ final class UKSuggestionSongRowView: UIButton {
     ///   - defersArtwork: Wait for the containing batch to expose the card before loading its cover.
     init(
         item: SuggestionSongItem, session: FestivalSession, categoryKey: String, categoryInstrument: Instrument?,
-        currentSeason: Int?, visibleInstruments: Set<Instrument>, presentation: Presentation = .live,
+        currentSeason: Int?, visibleInstruments: Set<Instrument>,
+        scoresBySong: [String: [Instrument: PlayerScore]]? = nil,
+        presentation: Presentation = .live,
         contentInsets: NSDirectionalEdgeInsets = .zero, defersArtwork: Bool = false,
         guideRegularWidth: Bool? = nil, guideRowWidth: CGFloat? = nil,
         guideIdentifierPrefix: String? = nil
@@ -220,6 +223,7 @@ final class UKSuggestionSongRowView: UIButton {
         self.categoryInstrument = categoryInstrument
         self.currentSeason = currentSeason
         self.visibleInstruments = visibleInstruments
+        self.scoresBySong = scoresBySong
         self.presentation = presentation
         self.defersArtwork = defersArtwork
         self.guideRegularWidth = guideRegularWidth
@@ -351,13 +355,15 @@ final class UKSuggestionSongRowView: UIButton {
     }
 
     /// Rebinds one collection slot in place. The owning cell assigns the new navigation action.
-    func bind(_ next: SuggestionSongItem, key: String, season: Int?, instruments: Set<Instrument>) {
+    func bind(_ next: SuggestionSongItem, key: String, season: Int?, instruments: Set<Instrument>,
+              scoresBySong: [String: [Instrument: PlayerScore]]? = nil) {
         let previous = compactMetadataValue
         item = next
         categoryKey = key
         categoryInstrument = SuggestionRowLayout.categoryInstrument(key)
         currentSeason = season
         visibleInstruments = instruments
+        self.scoresBySong = scoresBySong
         accessibilityIdentifier = "fst.suggestions.row.\(next.id)"
         guard let info = compactInfo, let value = compactMetadataValue,
               !UKFont.isAccessibilitySize(traitCollection) else { rebuild(); return }
@@ -533,7 +539,7 @@ final class UKSuggestionSongRowView: UIButton {
         case .instrumentChips:
             let badges = SongInstrumentStatusPolicy.badges(
                 for: item.song, visibleInstruments: visibleInstruments,
-                scores: presentation.isGuide ? [:] : session.selectedPlayerScores[songId] ?? [:]
+                scores: presentation.isGuide ? [:] : songScores
             )
             let chips = UKSuggestionStatusChips(songId: songId, badges: badges, keyboard: item.song.usesKeyboardIcon, traits: traitCollection)
             return (chips, [badges.map(\.announcement).joined(separator: "; ")])
@@ -555,9 +561,17 @@ final class UKSuggestionSongRowView: UIButton {
         return UKInstrumentIconView(rowInstrument, size: 28)
     }
 
+    private var songScores: [Instrument: PlayerScore] {
+        if let scoresBySong { return scoresBySong[item.song.songId] ?? [:] }
+        guard session.hasCurrentPlayerScores(
+            forCatalogue: session.committedCatalogPayload?.observedPublicationId ?? session.publicationId
+        ) else { return [:] }
+        return session.selectedPlayerScores[item.song.songId] ?? [:]
+    }
+
     private var seasonAchieved: Int? {
         guard !presentation.isGuide else { return nil }
-        let scores = session.selectedPlayerScores[item.song.songId] ?? [:]
+        let scores = songScores
         if let rowInstrument { return scores[rowInstrument]?.season }
         return scores.values.compactMap(\.season).max()
     }
@@ -629,11 +643,14 @@ final class UKSuggestionCardView: UIView {
     ///   - defersArtwork: Keep the real rows without starting offscreen demand loads.
     convenience init(
         category: SuggestionCategory, context: UKContext, currentSeason: Int?,
-        visibleInstruments: Set<Instrument>, defersArtwork: Bool = false
+        visibleInstruments: Set<Instrument>,
+        scoresBySong: [String: [Instrument: PlayerScore]]? = nil,
+        defersArtwork: Bool = false
     ) {
         self.init(
             category: category, session: context.session, currentSeason: currentSeason,
-            visibleInstruments: visibleInstruments, defersArtwork: defersArtwork
+            visibleInstruments: visibleInstruments, scoresBySong: scoresBySong,
+            defersArtwork: defersArtwork
         ) { [weak navigator = context.navigator] song in
             navigator?.push(.songDetail(song))
         }
@@ -652,6 +669,7 @@ final class UKSuggestionCardView: UIView {
     init(
         category: SuggestionCategory, session: FestivalSession, currentSeason: Int? = nil,
         visibleInstruments: Set<Instrument> = Set(Instrument.allCases),
+        scoresBySong: [String: [Instrument: PlayerScore]]? = nil,
         presentation: UKSuggestionSongRowView.Presentation = .live, defersArtwork: Bool = false,
         guideRegularWidth: Bool? = nil, guideRowWidth: CGFloat? = nil,
         guideIdentifierPrefix: String? = nil, onSelect: ((Song) -> Void)? = nil
@@ -676,7 +694,8 @@ final class UKSuggestionCardView: UIView {
         group.setRows(category.songs.enumerated().map { index, item in
             let row = UKSuggestionSongRowView(
                 item: item, session: session, categoryKey: category.key, categoryInstrument: categoryInstrument,
-                currentSeason: currentSeason, visibleInstruments: visibleInstruments, presentation: presentation,
+                currentSeason: currentSeason, visibleInstruments: visibleInstruments,
+                scoresBySong: scoresBySong, presentation: presentation,
                 contentInsets: Self.rowInsets, defersArtwork: defersArtwork,
                 guideRegularWidth: guideRegularWidth, guideRowWidth: guideRowWidth,
                 guideIdentifierPrefix: guideIdentifierPrefix.map { "\($0).row.\(index)" }

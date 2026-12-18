@@ -34,6 +34,9 @@ struct RivalDetailScreen: View {
     @AppStorage(ExperimentalRanks.storageKey) private var experimentalRanks = ExperimentalRanks.defaultValue
     @State private var state: RivalsLoadState<RivalDetailResponse> = .loading
     @State private var songsById: [String: Song] = [:]
+    @State private var settledKey: RivalDetailTaskKey?
+    @State private var loadGeneration = 0
+    @State private var lastSyncToken: SyncRefreshToken?
     @State private var quickLinks = QuickLinksController()
     /// The in-list title has scrolled under the bar: the bar shows the compact title.
     @State private var titleHidden = false
@@ -149,6 +152,16 @@ struct RivalDetailScreen: View {
         .macProfilePageCommands(ProfilePageMenuCommands(viewRivalProfile: {
             pushRoute?(.player(accountId: rivalId, displayName: displayName))
         }))
+        .task(id: session.syncToken(for: [.publication, .selectedPlayerScores, .selectedBandScores, .offlineData])) {
+            let token = session.syncToken(for: [.publication, .selectedPlayerScores, .selectedBandScores, .offlineData])
+            guard let previous = lastSyncToken else {
+                lastSyncToken = token
+                return
+            }
+            guard previous != token else { return }
+            lastSyncToken = token
+            await InPlaceRefreshTask.run { await load(); await loadSongLookup() }
+        }
         .task(id: RivalDetailTaskKey(rivalId: rivalId, scope: scope)) { await load() }
         .task { await loadSongLookup() }
     }
@@ -251,13 +264,24 @@ struct RivalDetailScreen: View {
 
     @MainActor
     private func load() async {
-        state = .loading
+        let key = RivalDetailTaskKey(rivalId: rivalId, scope: scope)
+        let isBackground = InPlaceRefreshTask.isBackground
+        loadGeneration += 1
+        let generation = loadGeneration
+        if !isBackground { state = .loading }
         do {
-            state = .loaded(try await session.rivalDetail(
+            let response = try await session.rivalDetail(
                 forScope: scope, rivalId: rivalId, visibleInstruments: visible.instruments
-            ))
+            )
+            guard !Task.isCancelled, loadGeneration == generation,
+                  RivalDetailTaskKey(rivalId: rivalId, scope: scope) == key else { return }
+            settledKey = key
+            state = .loaded(response)
         } catch is CancellationError {
         } catch {
+            guard !Task.isCancelled, loadGeneration == generation,
+                  RivalDetailTaskKey(rivalId: rivalId, scope: scope) == key else { return }
+            if isBackground, settledKey == key, case .loaded = state { return }
             state = .failed(ServiceIssue(error))
         }
     }

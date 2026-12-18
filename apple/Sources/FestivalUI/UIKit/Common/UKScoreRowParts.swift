@@ -707,6 +707,16 @@ final class UKPurpleActionButton: UIControl {
         splitObservation = UKSplitSelection.bind(self, to: detail, in: context)
     }
 
+    /// Updates the button's visible title, spoken card context and detail route in place.
+    func update(title: String, card: String?, detail: AppRoute, context: UKContext) {
+        titleLabel.text = title
+        accessibilityLabel = PurpleActionName.spoken(title, card: card)
+        onTap = { [weak navigator = context.navigator] in
+            navigator?.selectDetail(detail)
+        }
+        splitObservation = UKSplitSelection.bind(self, to: detail, in: context)
+    }
+
     override var isHighlighted: Bool {
         didSet { alpha = isHighlighted ? 0.7 : 1 }
     }

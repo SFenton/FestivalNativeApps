@@ -56,6 +56,9 @@ struct SoloLeaderboardScreen: View {
     /// The selected player's row height and the board's, for ``SelectedRowPinning`` (R12).
     @State private var selectedRowHeight: CGFloat = 0
     @State private var boardHeight: CGFloat = 0
+    @State private var lastSyncToken: SyncRefreshToken?
+    @State private var settledKey: RequestKey?
+    @State private var loadGeneration = 0
 
     /// The group card's inset above its first row and below its last (rows inside it
     /// abut); the pinned chrome still rests ``rowGap`` below the card.
@@ -93,13 +96,13 @@ struct SoloLeaderboardScreen: View {
 
     private struct RequestKey: Hashable {
         let page: Int
-        let publicationRevision: Int
+
         let leeway: Double?
     }
 
     private var requestKey: RequestKey {
         RequestKey(
-            page: page, publicationRevision: session.publicationRevision,
+            page: page,
             leeway: filterInvalidScores ? (leeway * 10).rounded() / 10 : nil
         )
     }
@@ -352,6 +355,16 @@ struct SoloLeaderboardScreen: View {
                 await loadPage()
             }
         }
+        .task(id: session.syncToken(for: [.publication, .offlineData])) {
+            let token = session.syncToken(for: [.publication, .offlineData])
+            guard let previous = lastSyncToken else {
+                lastSyncToken = token
+                return
+            }
+            guard previous != token else { return }
+            lastSyncToken = token
+            await InPlaceRefreshTask.run { await loadPage() }
+        }
     }
 
     // MARK: Rows
@@ -540,6 +553,7 @@ struct SoloLeaderboardScreen: View {
     /// score index; nil without a selected player or a ranked score here.
     private func selectedPlayerEntry() -> LeaderboardEntry? {
         guard let selected = session.selectedPlayer,
+              session.hasCurrentPlayerScores(forCatalogue: shownPayload?.observedPublicationId ?? session.publicationId),
               let score = session.selectedPlayerScores[song.songId]?[instrument],
               let rank = score.rank else { return nil }
         return LeaderboardEntry(
@@ -663,15 +677,18 @@ struct SoloLeaderboardScreen: View {
     /// Load a specific page and reject late responses from a previous selection.
     private func loadPage() async {
         let requested = requestKey
+        let isBackground = InPlaceRefreshTask.isBackground
+        loadGeneration += 1
+        let generation = loadGeneration
         lastRequest = requested
-        state = .loading
+        if !isBackground { state = .loading }
         do {
             let payload = try await session.leaderboard(
                 songId: song.songId, instrument: instrument,
                 page: requested.page, leeway: requested.leeway
             )
             try Task.checkCancellation()
-            guard requested == requestKey else { return }
+            guard requested == requestKey, loadGeneration == generation else { return }
             let corrected = LeaderboardPaging.corrected(
                 requested: requested.page, totalPages: payload.leaderboard.pageCount
             )
@@ -680,13 +697,15 @@ struct SoloLeaderboardScreen: View {
                 return
             }
             shownPayload = payload
+            settledKey = requested
             state = .loaded(payload)
         } catch is CancellationError {
-            if requested == requestKey { state = .loading }
+            if requested == requestKey, loadGeneration == generation, !isBackground { state = .loading }
         } catch let error as URLError where error.code == .cancelled {
-            if requested == requestKey { state = .loading }
+            if requested == requestKey, loadGeneration == generation, !isBackground { state = .loading }
         } catch {
-            if requested == requestKey {
+            if requested == requestKey, loadGeneration == generation {
+                if isBackground, settledKey == requested, case .loaded = state { return }
                 state = .failed(ServiceIssue(error))
             }
         }
@@ -698,7 +717,7 @@ struct SoloLeaderboardScreen: View {
     ///   - destination: One-based page inside the loaded chart's bounds.
     ///   - focusSelected: Bring the selected player's row into view once it loads.
     private func move(to destination: Int, focusSelected: Bool = false) {
-        state = .loading
+        if !InPlaceRefreshTask.isBackground { state = .loading }
         focusPending = focusSelected
         page = destination
         if !path.isEmpty {

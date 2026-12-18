@@ -20,6 +20,7 @@ struct CompeteScreen: View {
     let session: FestivalSession
     @State private var quickLinks = QuickLinksController()
     @State private var model = CompeteHubModel()
+    @State private var lastSyncToken: SyncRefreshToken?
     @Environment(\.openProfile) private var openProfile
     @Environment(\.deviceLayout) private var layout
     private var visible = VisibleInstrumentsReader()
@@ -70,6 +71,16 @@ struct CompeteScreen: View {
             }
         }
         .task(id: key) { await model.load(key, session: session) }
+        .task(id: session.syncToken(for: [.publication, .selectedPlayerScores, .selectedBandScores, .offlineData])) {
+            let token = session.syncToken(for: [.publication, .selectedPlayerScores, .selectedBandScores, .offlineData])
+            guard let previous = lastSyncToken else {
+                lastSyncToken = token
+                return
+            }
+            guard previous != token else { return }
+            lastSyncToken = token
+            await InPlaceRefreshTask.run { await model.refreshInPlace(session: session) }
+        }
         // The page gate starts over for another account, so it never reveals the previous
         // account's cards (`.agents/platforms/apple/architecture.md`, "Per-entity screens").
         .id(session.selectedPlayer?.accountId)

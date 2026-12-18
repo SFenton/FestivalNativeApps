@@ -108,6 +108,7 @@ final class UKSuggestionsViewController:
     private enum Section: Hashable { case cards, continuations, footer }
     private enum Item: Hashable {
         case categories([String])
+        case compactBatch(Int)
         case heading(String)
         case song(String, String)
         case footer
@@ -115,7 +116,7 @@ final class UKSuggestionsViewController:
         var continuationCategory: String? {
             switch self {
             case .heading(let id), .song(let id, _): id
-            case .categories, .footer: nil
+            case .categories, .compactBatch, .footer: nil
             }
         }
     }
@@ -158,7 +159,10 @@ final class UKSuggestionsViewController:
 
     private var renderedCategories: [String: SuggestionCategory] = [:]
     private var renderedInstruments: Set<Instrument> = []
-    private var renderedRevision: Int?
+    private var renderedScores: [String: [Instrument: PlayerScore]] = [:]
+    private var renderedSeason: Int?
+    private var compactBatchIDs: [String] = []
+    private var renderedRevision: SyncRefreshToken?
     private var initialBatch: (mix: Int, batch: Int)?
     private var fadeIndexes: [String: Int] = [:]
     private var entered: Set<String> = []
@@ -189,6 +193,7 @@ final class UKSuggestionsViewController:
     private var loadMoreFooter: UKLoadMoreFooter?
     private var zeroYieldAppends = 0
     private var boundaryPaused = false
+    private var hasDeferredSyncRefresh = false
     private var artworkVisible = false
     private var artworkDirection: SongsArtworkDirection = .forward
     private var lastArtworkOffset: CGFloat?
@@ -203,7 +208,7 @@ final class UKSuggestionsViewController:
     private var didForceLoadMoreBoundary = false
     #endif
     nonisolated(unsafe) private var artworkObservers: [NSObjectProtocol] = []
-    private var handledPublication: Int?
+    private var handledSync: SyncRefreshToken?
 
     enum ContinuationReason: String {
         case scroll, prefetch, settle, fling, chain, fill, boundary
@@ -286,14 +291,14 @@ final class UKSuggestionsViewController:
         observations.observe { [weak self] in self?.refreshState() }
         observations.observe { [weak self] in
             guard let self else { return }
-            let revision = self.session.publicationRevision
-            guard self.handledPublication != revision else { return }
-            self.handledPublication = revision
+            let token = self.session.syncToken(for: [.publication, .songs, .selectedPlayerScores, .selectedBandScores, .offlineData])
+            guard self.handledSync != token else { return }
+            self.handledSync = token
             self.cancelArtworkWindow()
             guard self.mode == .list else { return }
             self.runTask { [weak self] in
                 guard let self else { return }
-                await self.viewModel.ensureLoaded(session: self.session)
+                await self.viewModel.refreshInPlace(session: self.session)
             }
         }
     }
@@ -370,10 +375,15 @@ final class UKSuggestionsViewController:
     private func scrollIdentifier(_ item: Item) -> String? {
         switch item {
         case let .categories(ids): "categories:\(ids.joined(separator: ","))"
+        case let .compactBatch(index): "compact:\(index)"
         case let .heading(id): "heading:\(id)"
         case let .song(category, song): "song:\(category):\(song)"
         case .footer: "footer"
         }
+    }
+
+    private func item(for group: [SuggestionCategory], index: Int) -> Item {
+        usesCompactRows && index == 0 ? .compactBatch(0) : .categories(group.map(\.id))
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -625,19 +635,17 @@ final class UKSuggestionsViewController:
     private func updateList() {
         // A publication notification can precede its replacement catalogue. Do not fit the old
         // mix against new score/artwork state and then fit the real replacement a second time.
-        if let renderedRevision, renderedRevision != session.publicationRevision,
-           renderedBoundary?.mixGeneration == viewModel.mixGeneration, !viewModel.categories.isEmpty {
-            viewModel.invalidate()
-        }
         let token = SuggestionsPaginationPolicy.Token(
             mixGeneration: viewModel.mixGeneration, batchGeneration: viewModel.batchGeneration,
             filter: viewModel.filter, visibleInstruments: visibleInstruments
         )
+        let currentSync = session.syncToken(for: [.publication, .songs, .selectedPlayerScores, .selectedBandScores, .offlineData])
+        let nextVisible = viewModel.visibleCategories(appVisibleInstruments: visibleInstruments)
         let sameView = renderedBoundary.map {
             $0.mixGeneration == token.mixGeneration
                 && $0.filter == token.filter
                 && $0.visibleInstruments == token.visibleInstruments
-        } == true && renderedRevision == session.publicationRevision
+        } == true && renderedRevision == currentSync && renderedScores == viewModel.renderedScores && visibleList == nextVisible
         if loadMoreFooter?.isActive == true, !sameView {
             loadMoreFooter?.reset()
         }
@@ -648,9 +656,11 @@ final class UKSuggestionsViewController:
             loadMoreFooter?.contentReady()
             return
         }
-        if renderedBoundary == token, renderedRevision == session.publicationRevision,
+        if renderedBoundary == token, renderedRevision == currentSync,
+           renderedScores == viewModel.renderedScores, visibleList == nextVisible,
            groupSize == desiredGroupSize, footer == renderedFooter, !collection.isHidden,
            inner == nil, viewModel.loadState == .loaded, dataSource != nil {
+            hasDeferredSyncRefresh = false
             loadMoreFooter?.update(
                 hasMore: footer.more,
                 isLoading: viewModel.isLoadingMore,
@@ -658,11 +668,36 @@ final class UKSuggestionsViewController:
             )
             return
         }
+        let existingChangedOrRemoved = renderedBoundary != nil && (
+            renderedRevision != currentSync
+                || renderedScores != viewModel.renderedScores
+                || !visibleList.allSatisfy { old in
+                    nextVisible.first(where: { $0.id == old.id }) == old
+                }
+        )
+        let isBackgroundStructuralUpdate = renderedBoundary != nil
+            && renderedBoundary?.mixGeneration == token.mixGeneration
+            && renderedBoundary?.filter == token.filter
+            && renderedBoundary?.visibleInstruments == token.visibleInstruments
+            && groupSize == desiredGroupSize
+            && existingChangedOrRemoved
+            && !collection.isHidden && inner == nil && viewModel.loadState == .loaded && dataSource != nil
+        if isBackgroundStructuralUpdate,
+           collection.isTracking || collection.isDragging || collection.isDecelerating || collection.isScrollAnimating {
+            hasDeferredSyncRefresh = true
+            return
+        }
+        hasDeferredSyncRefresh = false
         cancelCardWarmup()
         #if DEBUG
         let measurement = UIKitLayoutCostProbe.begin(.suggestionListUpdate)
         defer { UIKitLayoutCostProbe.end(measurement) }
         #endif
+        let hadVoiceOverFocusInCollection = UIAccessibility.isVoiceOverRunning
+            && !collection.isHidden
+            && collection.window != nil
+            && (UIAccessibility.focusedElement(using: .notificationVoiceOver) as? UIView)
+                .map { $0.isDescendant(of: collection) } == true
         gate?.update(key: session.selectedPlayer?.accountId ?? "", isLoading: isFirstPageLoading)
         if gate?.showsContent == true {
             revealFirstPage()
@@ -737,9 +772,19 @@ final class UKSuggestionsViewController:
                 }
                 renderedBoundary = token
                 renderedFooter = footer
-                if fillEligible { scheduleContinuationCheck() }
+                renderedRevision = currentSync
+                renderedScores = viewModel.renderedScores
+                renderedSeason = viewModel.currentSeason
+                renderedCategories = [:]
+                if existingChangedOrRemoved {
+                    continuationClaims.release(token)
+                }
+                if fillEligible || existingChangedOrRemoved { scheduleContinuationCheck() }
             } else {
                 renderedBoundary = nil
+            }
+            if hadVoiceOverFocusInCollection {
+                UIAccessibility.post(notification: .layoutChanged, argument: inner ?? view)
             }
             cancelArtworkWindow()
             return
@@ -753,14 +798,63 @@ final class UKSuggestionsViewController:
             beginBatchEntrance(generation: generation, count: fadeIndexes.count)
         }
         let instruments = visibleInstruments
-        let inputsChanged = renderedInstruments != instruments || renderedRevision != session.publicationRevision
-        if inputsChanged {
+        let inputsChanged = renderedInstruments != instruments
+        let seasonChanged = renderedSeason != viewModel.currentSeason
+        let globalInputsChanged = inputsChanged || seasonChanged
+        let changedSongIDs: Set<String> = {
+            guard !globalInputsChanged, renderedScores != viewModel.renderedScores else { return [] }
+            var diff = Set<String>()
+            let old = renderedScores
+            let new = viewModel.renderedScores
+            for (id, scores) in old where new[id] != scores { diff.insert(id) }
+            for (id, scores) in new where old[id] != scores { diff.insert(id) }
+            return diff
+        }()
+        let categoryScoreChanged: (SuggestionCategory) -> Bool = { category in
+            !changedSongIDs.isEmpty && category.songs.contains { changedSongIDs.contains($0.song.songId) }
+        }
+        let previousItems = dataSource.snapshot().itemIdentifiers
+        let existing = Set(previousItems)
+        var focusedItem: Item?
+        var focusedIndex: Int?
+        var focusedCompactCard: (id: String, index: Int)?
+        if UIAccessibility.isVoiceOverRunning, !collection.isHidden, collection.window != nil,
+           let focusedView = UIAccessibility.focusedElement(using: .notificationVoiceOver) as? UIView {
+            for cell in collection.visibleCells where focusedView === cell || focusedView.isDescendant(of: cell) {
+                if let path = collection.indexPath(for: cell),
+                   let item = dataSource.itemIdentifier(for: path) {
+                    focusedItem = item
+                    focusedIndex = previousItems.firstIndex(of: item)
+                    if case .compactBatch = item, let batchCell = cell as? UKSuggestionInitialBatchCell {
+                        for (idx, cardView) in batchCell.cards.enumerated()
+                        where focusedView === cardView || focusedView.isDescendant(of: cardView) {
+                            if idx < compactBatchIDs.count {
+                                focusedCompactCard = (compactBatchIDs[idx], idx)
+                            }
+                            break
+                        }
+                    }
+                    break
+                }
+            }
+        }
+        if globalInputsChanged {
             cards.removeAll()
             heights.removeAll()
             rowHeights.removeAll()
         }
-        let previousItems = dataSource.snapshot().itemIdentifiers
-        let existing = Set(previousItems)
+        let currentById = Dictionary(viewModel.categories.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        for (id, category) in renderedCategories {
+            let current = currentById[id]
+            if current != category || current.map(categoryScoreChanged) == true {
+                cards.remove(id)?.view.removeFromSuperview()
+                heights[.categories([id])] = nil
+                heights[.compactBatch(0)] = nil
+            }
+        }
+        for id in cards.identities.subtracting(Set(viewModel.categories.map(\.id))) {
+            cards.remove(id)?.view.removeFromSuperview()
+        }
         groupSize = desiredGroupSize
         let first: [SuggestionCategory]
         if usesCompactRows, viewModel.categories.count > groupSize, visibleList.count < viewModel.categories.count {
@@ -770,32 +864,47 @@ final class UKSuggestionsViewController:
         } else {
             first = Array(visibleList.prefix(groupSize))
         }
+        let previousCompactBatchIDs = compactBatchIDs
+        compactBatchIDs = usesCompactRows ? first.map(\.id) : []
+        let compactBatchChanged = usesCompactRows && previousCompactBatchIDs != compactBatchIDs
+        if compactBatchChanged { heights[.compactBatch(0)] = nil }
         let groups = (first.isEmpty ? [] : [first]) + (usesCompactRows ? [] : visibleList.dropFirst(first.count).map { [$0] })
         logicalIndices = Dictionary(uniqueKeysWithValues: visibleList.enumerated().map { ($1.id, $0) })
         previousVisible.removeAll()
-        let changedCards = groups.compactMap { group -> Item? in
-            let item = Item.categories(group.map(\.id))
-            return existing.contains(item) && (inputsChanged || group.contains { renderedCategories[$0.id] != $0 }) ? item : nil
+        let changedCards = groups.enumerated().compactMap { index, group -> Item? in
+            let item = item(for: group, index: index)
+            let batchChanged = index == 0 && compactBatchChanged
+            return existing.contains(item) && (
+                globalInputsChanged || batchChanged
+                    || group.contains { renderedCategories[$0.id] != $0 || categoryScoreChanged($0) }
+            ) ? item : nil
         }
         let continuations = usesCompactRows ? visibleList.dropFirst(first.count) : []
         var changed = changedCards
         let rows: [Item] = continuations.flatMap { category -> [Item] in
             let items: [Item] = [.heading(category.id)] + category.songs.map { .song(category.id, $0.id) }
-            if inputsChanged || renderedCategories[category.id] != category {
+            if globalInputsChanged || renderedCategories[category.id] != category {
                 headings[category.id] = nil
                 changed.append(contentsOf: items.filter(existing.contains))
+            } else if categoryScoreChanged(category) {
+                let affectedSongs: [Item] = category.songs.compactMap { item in
+                    changedSongIDs.contains(item.song.songId) ? .song(category.id, item.id) : nil
+                }
+                changed.append(contentsOf: affectedSongs.filter(existing.contains))
             }
             return items
         }
         renderedCategories = Dictionary(uniqueKeysWithValues: visibleList.map { ($0.id, $0) })
         renderedInstruments = instruments
-        renderedRevision = session.publicationRevision
+        renderedScores = viewModel.renderedScores
+        renderedSeason = viewModel.currentSeason
+        renderedRevision = currentSync
         var snapshot = NSDiffableDataSourceSnapshot<Section, Item>()
         snapshot.appendSections(usesCompactRows ? [.cards, .continuations, .footer] : [.cards, .footer])
-        snapshot.appendItems(groups.map { .categories($0.map(\.id)) }, toSection: .cards)
+        snapshot.appendItems(groups.enumerated().map { index, group in item(for: group, index: index) }, toSection: .cards)
         if usesCompactRows { snapshot.appendItems(rows, toSection: .continuations) }
         if !footer.more { snapshot.appendItems([.footer], toSection: .footer) }
-        if inputsChanged || Set(snapshot.itemIdentifiers) != existing {
+        if inputsChanged {
             collection.ukScrollReflowIntentDidChange()
         }
         let reconfiguredFooter: [Item] = existing.contains(.footer)
@@ -833,6 +942,72 @@ final class UKSuggestionsViewController:
                 let displacement = collection.contentOffset.y - offset.y
                 if growth > 1, abs(displacement - growth) <= 1 {
                     collection.setContentOffset(offset, animated: false)
+                }
+            }
+        } else if (!appendedBatch || existingChangedOrRemoved), !inputsChanged, renderedBoundary != nil,
+                  !collection.isHidden, collection.window != nil, !previousItems.isEmpty {
+            let anchorCandidates: [(item: Item, offsetFromTop: CGFloat)] = collection.indexPathsForVisibleItems
+                .sorted()
+                .compactMap { path in
+                    guard let item = dataSource.itemIdentifier(for: path),
+                          let frame = collection.layoutAttributesForItem(at: path)?.frame else { return nil }
+                    return (item, frame.minY - collection.contentOffset.y)
+                }
+            UIView.performWithoutAnimation {
+                dataSource.apply(snapshot, animatingDifferences: false)
+                collection.layoutIfNeeded()
+                for candidate in anchorCandidates {
+                    guard let newPath = dataSource.indexPath(for: candidate.item),
+                          let newFrame = collection.layoutAttributesForItem(at: newPath)?.frame else { continue }
+                    let minY = -collection.adjustedContentInset.top
+                    let maxY = max(
+                        minY,
+                        collection.contentSize.height - collection.bounds.height + collection.adjustedContentInset.bottom
+                    )
+                    let targetY = min(max(newFrame.minY - candidate.offsetFromTop, minY), maxY)
+                    if abs(collection.contentOffset.y - targetY) > 0.5 {
+                        collection.setContentOffset(CGPoint(x: collection.contentOffset.x, y: targetY), animated: false)
+                    }
+                    break
+                }
+            }
+            if UIAccessibility.isVoiceOverRunning {
+                if let focusedCompactCard {
+                    if let batchPath = dataSource.indexPath(for: .compactBatch(0)),
+                       let batchCell = collection.cellForItem(at: batchPath) as? UKSuggestionInitialBatchCell,
+                       !batchCell.cards.isEmpty {
+                        if let survivingIdx = compactBatchIDs.firstIndex(of: focusedCompactCard.id),
+                           survivingIdx < batchCell.cards.count {
+                            let currentFocused = UIAccessibility.focusedElement(using: .notificationVoiceOver) as? UIView
+                            let targetCard = batchCell.cards[survivingIdx]
+                            if currentFocused?.isDescendant(of: targetCard) != true && currentFocused !== targetCard {
+                                UIAccessibility.post(notification: .layoutChanged, argument: targetCard)
+                            }
+                        } else {
+                            let fallbackCard = batchCell.cards[min(focusedCompactCard.index, batchCell.cards.count - 1)]
+                            UIAccessibility.post(notification: .layoutChanged, argument: fallbackCard)
+                        }
+                    } else {
+                        let newItems = snapshot.itemIdentifiers
+                        if let idx = focusedIndex, !newItems.isEmpty {
+                            let fallbackItem = newItems[min(idx, newItems.count - 1)]
+                            let target: Any = dataSource.indexPath(for: fallbackItem)
+                                .flatMap { collection.cellForItem(at: $0) } ?? collection
+                            UIAccessibility.post(notification: .layoutChanged, argument: target)
+                        } else {
+                            UIAccessibility.post(notification: .layoutChanged, argument: collection)
+                        }
+                    }
+                } else if let focusedItem, dataSource.indexPath(for: focusedItem) == nil {
+                    let newItems = snapshot.itemIdentifiers
+                    if let idx = focusedIndex, !newItems.isEmpty {
+                        let fallbackItem = newItems[min(idx, newItems.count - 1)]
+                        let target: Any = dataSource.indexPath(for: fallbackItem)
+                            .flatMap { collection.cellForItem(at: $0) } ?? collection
+                        UIAccessibility.post(notification: .layoutChanged, argument: target)
+                    } else {
+                        UIAccessibility.post(notification: .layoutChanged, argument: collection)
+                    }
                 }
             }
         } else {
@@ -881,7 +1056,7 @@ final class UKSuggestionsViewController:
             enabled: showsCollection && viewModel.loadState == .loaded
         )
         updateArtworkWindow()
-        if fillEligible { scheduleContinuationCheck() }
+        if fillEligible || existingChangedOrRemoved { scheduleContinuationCheck() }
         #if DEBUG
         forceLoadMoreBoundaryIfRequested()
         #endif
@@ -919,7 +1094,11 @@ final class UKSuggestionsViewController:
                 let (song, segment) = self.continuationSong(id: songID, categoryID: id)
                 let reuse = "suggestions.row.\(SuggestionRowLayout.forCategory(id))"
                 let cell = collection.dequeueReusableCell(withReuseIdentifier: reuse, for: indexPath) as! UKSuggestionContinuationCell
-                cell.bind(song, key: id, segment: segment, context: self.context, season: self.viewModel.currentSeason, instruments: self.renderedInstruments)
+                cell.bind(
+                    song, key: id, segment: segment, context: self.context,
+                    season: self.viewModel.currentSeason, instruments: self.renderedInstruments,
+                    scoresBySong: self.viewModel.renderedScores
+                )
                 return cell
             case let .categories(ids):
                 if ids.count > 1 {
@@ -936,6 +1115,14 @@ final class UKSuggestionsViewController:
                     cell.show(card)
                     card.beginDeferredArtwork()
                 }
+                return cell
+            case .compactBatch:
+                let ids = self.compactBatchIDs
+                let cell = collection.dequeueReusableCell(
+                    withReuseIdentifier: UKSuggestionInitialBatchCell.reuse, for: indexPath
+                ) as! UKSuggestionInitialBatchCell
+                cell.didPositionCards = { [weak self] in self?.refreshVisibleBatch() }
+                cell.show(ids.compactMap { self.renderedCategories[$0] }.map { self.card(for: $0, defersArtwork: true) })
                 return cell
             case .footer:
                 let cell = collection.dequeueReusableCell(withReuseIdentifier: UKSuggestionFooterCell.reuse, for: indexPath) as! UKSuggestionFooterCell
@@ -954,7 +1141,9 @@ final class UKSuggestionsViewController:
         defer { UIKitLayoutCostProbe.end(measurement) }
         #endif
         let card = UKSuggestionCardView(
-            category: category, context: context, currentSeason: viewModel.currentSeason, visibleInstruments: visibleInstruments, defersArtwork: defersArtwork
+            category: category, context: context, currentSeason: viewModel.currentSeason,
+            visibleInstruments: visibleInstruments, scoresBySong: viewModel.renderedScores,
+            defersArtwork: defersArtwork
         )
         let protected = cards.count >= cards.capacity ? protectedCardIDs() : []
         let evicted = cards.set(CachedCard(category: category, view: card), for: category.id, protected: protected)
@@ -972,6 +1161,8 @@ final class UKSuggestionsViewController:
                 if let index = logicalIndices[categoryID] { visibleIndices.append(index) }
             } else if case let .categories(ids) = item {
                 visibleIndices.append(contentsOf: ids.compactMap { logicalIndices[$0] })
+            } else if case .compactBatch = item {
+                visibleIndices.append(contentsOf: compactBatchIDs.compactMap { logicalIndices[$0] })
             }
         }
         guard let first = visibleIndices.min(), let last = visibleIndices.max() else { return [] }
@@ -1020,6 +1211,7 @@ final class UKSuggestionsViewController:
         guard appendedBatch, canWarmCards() else { return }
         let previousIDs = Set(existing.flatMap {
             if case let .categories(ids) = $0 { return ids }
+            if case .compactBatch = $0 { return compactBatchIDs }
             return []
         })
         let pending = SuggestionCardWarmupPolicy.appended(
@@ -1217,6 +1409,12 @@ final class UKSuggestionsViewController:
                 let view = card(for: category, defersArtwork: true)
                 return sum + view.fittedHeight(at: width, traits: collectionView.traitCollection)
             }
+        case .compactBatch:
+            let ids = compactBatchIDs
+            height = ids.reduce(CGFloat(max(0, ids.count - 1)) * UKSuggestionInitialBatchCell.spacing) { sum, id in
+                guard let category = renderedCategories[id] else { return sum }
+                return sum + card(for: category, defersArtwork: true).fittedHeight(at: width, traits: collectionView.traitCollection)
+            }
         case .heading(let id):
             height = 8 + UKSelfSizing.fittingHeight(of: heading(for: id), width: max(1, width - 8))
         case .song(let categoryID, let songID):
@@ -1226,7 +1424,8 @@ final class UKSuggestionsViewController:
             if let key, let cached = rowHeights[key] { body = cached }
             else {
                 let row = UKSuggestionContinuationCell.makeRow(song, key: categoryID, context: context,
-                                                               season: viewModel.currentSeason, instruments: renderedInstruments)
+                                                               season: viewModel.currentSeason, instruments: renderedInstruments,
+                                                               scoresBySong: viewModel.renderedScores)
                 body = UKSuggestionContinuationCell.fittedBody(of: row, width: width)
                 if let key { rowHeights[key] = body }
             }
@@ -1277,6 +1476,7 @@ final class UKSuggestionsViewController:
         let index = indexPaths.compactMap { path -> Int? in
             guard let item = dataSource?.itemIdentifier(for: path) else { return nil }
             if let id = item.continuationCategory { return logicalIndices[id] }
+            if case .compactBatch = item { return 0 }
             guard case let .categories(ids) = item, ids.count == 1,
                   let id = ids.first else { return nil }
             return logicalIndices[id]
@@ -1346,6 +1546,7 @@ final class UKSuggestionsViewController:
             loadMoreFooter?.noteSettled()
             prefetchSettledFirstBatch()
             scheduleContinuationCheck()
+            flushDeferredSyncRefreshIfNeeded()
         }
     }
 
@@ -1354,6 +1555,20 @@ final class UKSuggestionsViewController:
         loadMoreFooter?.noteSettled()
         prefetchSettledFirstBatch()
         scheduleContinuationCheck()
+        flushDeferredSyncRefreshIfNeeded()
+    }
+
+    func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
+        guard scrollView === collection else { return }
+        flushDeferredSyncRefreshIfNeeded()
+    }
+
+    private func flushDeferredSyncRefreshIfNeeded() {
+        guard hasDeferredSyncRefresh,
+              !collection.isTracking, !collection.isDragging,
+              !collection.isDecelerating, !collection.isScrollAnimating else { return }
+        hasDeferredSyncRefresh = false
+        sync()
     }
 
     /// UIKit prefetches cells, not the ten logical cards inside the first compact cell.
@@ -1362,7 +1577,7 @@ final class UKSuggestionsViewController:
         guard let drag = groupedDrag else { return }
         groupedDrag = nil
         guard usesCompactRows, canWarmCards(), gate?.contentView.isUserInteractionEnabled == true,
-              drag.boundary == renderedBoundary, renderedRevision == session.publicationRevision,
+              drag.boundary == renderedBoundary, renderedRevision == session.syncToken(for: [.publication, .songs, .selectedPlayerScores, .selectedBandScores, .offlineData]),
               session.selectedPlayer?.accountId == loadedAccountId,
               visibleList.count == groupSize, collection.contentOffset.y > drag.start,
               let last = previousVisible.max(),
@@ -1420,7 +1635,10 @@ final class UKSuggestionsViewController:
                 visible.insert(index)
                 continue
             }
-            guard case let .categories(ids) = item else { continue }
+            let ids: [String]
+            if case let .categories(values) = item { ids = values }
+            else if case .compactBatch = item { ids = compactBatchIDs }
+            else { continue }
             if let batch = cell as? UKSuggestionInitialBatchCell {
                 let viewport = collection.convert(collection.bounds, to: batch.contentView)
                 for (id, card) in zip(ids, batch.cards) where !card.frame.isEmpty && viewport.intersects(card.frame) {
@@ -1458,7 +1676,11 @@ final class UKSuggestionsViewController:
 
     /// Fades a card from the first batch once, without replaying on reuse.
     private func enterSuggestion(_ cell: UICollectionViewCell, at indexPath: IndexPath) {
-        guard indexPath.section == 0, case let .categories(ids) = dataSource?.itemIdentifier(for: indexPath) else { return }
+        guard indexPath.section == 0, let item = dataSource?.itemIdentifier(for: indexPath) else { return }
+        let ids: [String]
+        if case let .categories(values) = item { ids = values }
+        else if case .compactBatch = item { ids = compactBatchIDs }
+        else { return }
         if ids.count == 1, let id = ids.first { enterCard(id, view: cell.contentView) }
     }
 
@@ -1503,6 +1725,9 @@ final class UKSuggestionsViewController:
         cancelCardWarmup()
         cancelContinuationCheck()
         renderedBoundary = nil
+        renderedScores.removeAll()
+        renderedSeason = nil
+        compactBatchIDs.removeAll()
         cancelArtworkWindow()
         lastArtworkOffset = nil
         artworkDirection = .forward
@@ -1682,8 +1907,17 @@ final class UKSuggestionsViewController:
                 filter: self.viewModel.filter,
                 visibleInstruments: self.visibleInstruments
             )
-            guard current == token, self.renderedBoundary == token else { return }
+            guard current == token, self.renderedBoundary == token else {
+                self.continuationClaims.release(token)
+                return
+            }
             await self.viewModel.loadMore(expectedMixGeneration: token.mixGeneration)
+            if self.viewModel.mixGeneration == token.mixGeneration,
+               self.viewModel.batchGeneration == token.batchGeneration,
+               self.viewModel.hasMore,
+               !self.viewModel.isLoadingMore {
+                self.continuationClaims.release(token)
+            }
         }
     }
 }

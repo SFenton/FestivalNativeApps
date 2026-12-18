@@ -59,7 +59,7 @@ struct PlayerRankHistoryCard: View {
         let accountId: String
         let instrument: Instrument
         let retry: Int
-        let publicationRevision: Int
+
     }
 
     @State private var phase: Phase
@@ -67,6 +67,8 @@ struct PlayerRankHistoryCard: View {
     /// `LoadKey` whose read succeeded. `.task(id:)` restarts on every reappearance (Back
     /// from a pushed page), which used to reset to loading and collapse the card.
     @State private var loadedKey: LoadKey?
+    @State private var loadGeneration = 0
+    @State private var lastSyncToken: SyncRefreshToken?
     /// The page already read this history: the first `.task` adopts it without a request.
     private let hasPreload: Bool
 
@@ -95,7 +97,6 @@ struct PlayerRankHistoryCard: View {
     private var loadKey: LoadKey {
         LoadKey(
             accountId: accountId, instrument: instrument, retry: retryRevision,
-            publicationRevision: session.publicationRevision
         )
     }
 
@@ -141,6 +142,16 @@ struct PlayerRankHistoryCard: View {
             }
         }
         .onGeometryChange(for: CGFloat.self, of: { $0.size.width.rounded() }) { cardWidth = $0 }
+        .task(id: session.syncToken(for: [.publication, .selectedPlayerScores, .selectedBandScores, .songs, .offlineData])) {
+            let token = session.syncToken(for: [.publication, .selectedPlayerScores, .selectedBandScores, .songs, .offlineData])
+            guard let previous = lastSyncToken else {
+                lastSyncToken = token
+                return
+            }
+            guard previous != token else { return }
+            lastSyncToken = token
+            await InPlaceRefreshTask.run { _ = await load(resetting: false) }
+        }
         .task(id: loadKey) {
             guard loadedKey != loadKey else { return }
             let key = loadKey
@@ -160,20 +171,27 @@ struct PlayerRankHistoryCard: View {
     ///   reload for the same account keeps the shown chart until the new one arrives.
     /// - Returns: Whether the read succeeded.
     private func load(resetting: Bool) async -> Bool {
-        if resetting { phase = .loading }
+        let key = loadKey
+        let isBackground = InPlaceRefreshTask.isBackground
+        loadGeneration += 1
+        let generation = loadGeneration
+        if (resetting) && !isBackground { phase = .loading }
         do {
             let history = try await session.playerRankHistory(
                 instrument: instrument, accountId: accountId
             )
             try Task.checkCancellation()
+            guard loadGeneration == generation, loadKey == key else { return false }
             phase = .loaded(history.rankedChronological)
+            loadedKey = key
             return true
         } catch is CancellationError {
             return false
         } catch let error as URLError where error.code == .cancelled {
             return false
         } catch {
-            guard !Task.isCancelled else { return false }
+            guard !Task.isCancelled, loadGeneration == generation, loadKey == key else { return false }
+            if isBackground, loadedKey == key, case .loaded = phase { return true }
             phase = .failed(ServiceIssue(error))
             return false
         }

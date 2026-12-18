@@ -14,6 +14,9 @@ struct BandRankingsScreen: View {
     @AppStorage(ExperimentalRanks.storageKey) private var experimentalRanks = ExperimentalRanks.defaultValue
     @State private var page = 1
     @State private var state: RankLoadState<BandRankingsPayload> = .loading
+    @State private var settledKey: RequestKey?
+    @State private var loadGeneration = 0
+    @State private var lastSyncToken: SyncRefreshToken?
     /// Ranked-team count and page count for the current size and metric, kept
     /// across page loads (no pager/subtitle flicker); cleared on a size/metric change.
     @State private var board: BoardSummary?
@@ -195,6 +198,16 @@ struct BandRankingsScreen: View {
             page = 1
             board = nil
         }
+        .task(id: session.syncToken(for: [.publication, .offlineData])) {
+            let token = session.syncToken(for: [.publication, .offlineData])
+            guard let previous = lastSyncToken else {
+                lastSyncToken = token
+                return
+            }
+            guard previous != token else { return }
+            lastSyncToken = token
+            await InPlaceRefreshTask.run { await load() }
+        }
         .task(id: requestKey) { await load() }
     }
 
@@ -241,14 +254,17 @@ struct BandRankingsScreen: View {
     /// Load the current page, rejecting late responses from a previous selection.
     private func load() async {
         let requested = requestKey
-        state = .loading
+        let isBackground = InPlaceRefreshTask.isBackground
+        loadGeneration += 1
+        let generation = loadGeneration
+        if !isBackground { state = .loading }
         do {
             let payload = try await session.bandRankings(
                 bandType: requested.bandType, rankBy: requested.rankBy,
                 page: requested.page, pageSize: PlayerStatLinks.bandRankingsPageSize
             )
             try Task.checkCancellation()
-            guard requested == requestKey else { return }
+            guard requested == requestKey, loadGeneration == generation else { return }
             let corrected = min(max(1, requested.page), max(1, payload.rankings.pageCount))
             if corrected != requested.page {
                 page = corrected
@@ -258,13 +274,15 @@ struct BandRankingsScreen: View {
                 totalTeams: payload.rankings.totalTeams,
                 totalPages: payload.rankings.pageCount
             )
+            settledKey = requested
             state = .loaded(payload)
         } catch is CancellationError {
             return
         } catch let error as URLError where error.code == .cancelled {
             return
         } catch {
-            guard requested == requestKey else { return }
+            guard requested == requestKey, loadGeneration == generation else { return }
+            if isBackground, settledKey == requested, case .loaded = state { return }
             state = .failed(ServiceIssue(error))
         }
     }

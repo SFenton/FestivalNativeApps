@@ -78,6 +78,7 @@ final class UKPlayerBandsViewController:
         )
     }
     private var layoutObservation: UKObservation?
+    private var syncObserver: UKSyncRefreshObserver?
 
     private var requestKey: RequestKey { RequestKey(accountId: accountId, group: group, page: page) }
     private var batchSize: Int {
@@ -132,7 +133,17 @@ final class UKPlayerBandsViewController:
         layoutObservation = UKObservation { [weak self] in
             self?.updatePagerAnchor()
         }
+        syncObserver = UKSyncRefreshObserver(session: context.session, domains: [.publication, .selectedPlayerScores, .selectedBandScores, .songs, .offlineData], view: view) { [weak self] in
+            guard let self, case .loaded = self.state else { return false }
+            self.load(background: true)
+            return true
+        }
         load()
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        syncObserver?.viewWillAppear()
     }
 
     override func viewDidLayoutSubviews() {
@@ -330,13 +341,15 @@ final class UKPlayerBandsViewController:
     }
 
     /// Load the current page, rejecting late responses from a previous selection.
-    private func load() {
+    private func load(background: Bool = false) {
         loadTask?.cancel()
         let requested = requestKey
-        state = .loading
-        staggerSettled = false
-        settleTask?.cancel()
-        render()
+        if !background {
+            state = .loading
+            staggerSettled = false
+            settleTask?.cancel()
+            render()
+        }
         loadTask = Task { @MainActor [weak self] in
             guard let self else { return }
             do {
@@ -352,13 +365,15 @@ final class UKPlayerBandsViewController:
                     return
                 }
                 self.state = .loaded(payload)
+                self.syncObserver?.flushIfNeeded()
             } catch is CancellationError {
                 return
             } catch let error as URLError where error.code == .cancelled {
                 return
             } catch {
                 guard requested == self.requestKey else { return }
-                self.state = .failed(ServiceIssue(error))
+                if !background { self.state = .failed(ServiceIssue(error)) }
+                else if case .loaded = self.state {} else { self.state = .failed(ServiceIssue(error)) }
             }
             self.render()
         }
@@ -420,7 +435,7 @@ final class UKPlayerBandsViewController:
         snapshot.appendItems(batches)
         snapshot.reconfigureItems(batches.filter(existing.contains))
         dataSource?.apply(snapshot, animatingDifferences: false)
-        if resettingOffset {
+        if resettingOffset, !staggerSettled {
             collection.ukScrollReflowIntentDidChange()
             collection.setContentOffset(CGPoint(x: 0, y: -collection.adjustedContentInset.top), animated: false)
         }

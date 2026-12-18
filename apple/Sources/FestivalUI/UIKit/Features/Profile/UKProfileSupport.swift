@@ -211,6 +211,9 @@ final class UKProfileColumnGrid: UIView, UKWidthDependent {
     private let stackedRowSpacing: CGFloat?
     private let stretches: Bool
     private let rows = UIStackView()
+    /// The stable, non-visual stack used by identity-based reconciliation.
+    private let identities = UIStackView()
+    var reconcileStack: UIStackView { identities }
     private var cells: [UIView] = []
     private var plan: Plan?
     private var plannedLayout: DeviceLayout?
@@ -261,6 +264,10 @@ final class UKProfileColumnGrid: UIView, UKWidthDependent {
     /// - Parameter newCells: The views, in reading order.
     func setCells(_ newCells: [UIView]) {
         stopReflow()
+        let previous = cells
+        if previous.count == newCells.count && zip(previous, newCells).allSatisfy({ $0 === $1 }) { return }
+        let retained = Set(newCells.map(ObjectIdentifier.init))
+        for cell in previous where !retained.contains(ObjectIdentifier(cell)) { cell.removeFromSuperview() }
         cells = newCells
         replan(force: true)
     }

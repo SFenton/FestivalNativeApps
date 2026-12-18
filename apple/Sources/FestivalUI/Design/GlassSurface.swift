@@ -148,6 +148,18 @@ struct FestivalGlassModifier<S: Shape>: ViewModifier {
     let interactive: Bool
     private var settings = FestivalGlassSettings()
 
+    /// Creates a surface modifier with an independently initialized settings property.
+    ///
+    /// - Parameters:
+    ///   - role: Semantic surface role.
+    ///   - shape: Shape to clip and outline.
+    ///   - interactive: Whether glass should respond to touches.
+    init(role: FestivalGlassRole, shape: S, interactive: Bool) {
+        self.role = role
+        self.shape = shape
+        self.interactive = interactive
+    }
+
     /// Pick system glass when available and allowed, otherwise an opaque-enough fallback.
     ///
     /// - Parameter content: Surface content to decorate.

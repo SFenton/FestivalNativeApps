@@ -196,7 +196,9 @@ struct UKSongsPublicationRefreshTests {
             }
         }
         songs.cancelDeferredPublication()
-        #expect(songs.publicationMayHaveChanged() == .refreshing)
+        #expect(songs.publicationMayHaveChanged() == .silent)
+        #expect(songs.visibleSongs.first?.title == "Fixture Orbit (v8)")
+        #expect(!songs.refreshing)
     }
 
     @Test("Song row BindingKey ignores provenance-only catalogue observation changes")

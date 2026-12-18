@@ -44,6 +44,14 @@ enum RouteSongRefresh: Equatable {
     /// The current catalogue could not be read.
     case failed(ServiceIssue)
 
+    /// Retains coherent route content on transient errors without entering the R9 fallback.
+    func afterError(_ issue: ServiceIssue) -> (state: Self, adopt: Bool) {
+        switch self {
+        case .route, .current: (self, true)
+        case .missing, .failed: (.failed(issue), false)
+        }
+    }
+
     /// Re-resolve a song ID against a catalogue read for the session's publication.
     ///
     /// - Parameters:
