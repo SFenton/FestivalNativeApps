@@ -194,6 +194,51 @@ struct BottomSearchFieldPlacementTests {
         #expect(BottomSearchFieldPlacement.fieldHeight(for: .tabBar) == 62)
     }
 
+    @Test func bottomScrollInsetReservesClearanceAboveTheDuoField() {
+        #expect(BottomSearchFieldPlacement.scrollBottomInset(
+            containerMaxY: 678, fieldMinY: 606, fieldHeight: 48, safeAreaBottom: 34
+        ) == 46)
+        #expect(BottomSearchFieldPlacement.scrollBottomInset(
+            containerMaxY: 466, fieldMinY: 400, fieldHeight: 48, safeAreaBottom: 21
+        ) == 53)
+        #expect(BottomSearchFieldPlacement.scrollBottomInset(
+            containerMaxY: 669, fieldMinY: 597, fieldHeight: 48, safeAreaBottom: 20
+        ) == 60)
+        #expect(BottomSearchFieldPlacement.scrollBottomInset(
+            containerMaxY: 678, fieldMinY: 590, fieldHeight: 64, safeAreaBottom: 34
+        ) == 62)
+        #expect(BottomSearchFieldPlacement.scrollBottomInset(
+            containerMaxY: 678, fieldMinY: 340, fieldHeight: 48, safeAreaBottom: 34
+        ) == 312)
+        #expect(BottomSearchFieldPlacement.scrollBottomInset(
+            containerMaxY: 678, fieldMinY: 606, fieldHeight: 48, safeAreaBottom: 34, clearance: 4
+        ) == 42)
+    }
+
+    @Test func bottomScrollInsetGuardsUnlaidGeometryAndClampsToTheSafeArea() {
+        #expect(BottomSearchFieldPlacement.scrollBottomInset(
+            containerMaxY: 678, fieldMinY: 0, fieldHeight: 0, safeAreaBottom: 34
+        ) == 0)
+        #expect(BottomSearchFieldPlacement.scrollBottomInset(
+            containerMaxY: 0, fieldMinY: 0, fieldHeight: 48, safeAreaBottom: 34
+        ) == 0)
+        #expect(BottomSearchFieldPlacement.scrollBottomInset(
+            containerMaxY: 678, fieldMinY: 678, fieldHeight: 48, safeAreaBottom: 34
+        ) == 0)
+        #expect(BottomSearchFieldPlacement.scrollBottomInset(
+            containerMaxY: 678, fieldMinY: 700, fieldHeight: 48, safeAreaBottom: 34
+        ) == 0)
+        #expect(BottomSearchFieldPlacement.scrollBottomInset(
+            containerMaxY: 678, fieldMinY: 652, fieldHeight: 48, safeAreaBottom: 34
+        ) == 0)
+        #expect(BottomSearchFieldPlacement.scrollBottomInset(
+            containerMaxY: 678, fieldMinY: 652, fieldHeight: 48, safeAreaBottom: 50
+        ) == 0)
+        #expect(BottomSearchFieldPlacement.scrollBottomInset(
+            containerMaxY: 678, fieldMinY: 606, fieldHeight: 48, safeAreaBottom: 80
+        ) == 0)
+    }
+
     @Test func pageToolsShareTheSearchRowsHeightAndWidth() {
         #expect(PageToolMetrics.rowControlHeight(for: .verticalBar(.trailing)) == 48)
         #expect(PageToolMetrics.rowControlHeight(for: .verticalBar(.leading)) == 48)

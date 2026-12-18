@@ -69,6 +69,111 @@ struct UKBottomSearchFieldAccessibilityTests {
         #expect(field.accessibilityLabel == "Filter Songs")
     }
 
+    @Test("The bottom field scroll inset guards pre-layout and hidden geometry")
+    func bottomFieldScrollInsetGuardsPreLayoutAndHidden() {
+        let container = UIView(frame: CGRect(x: 0, y: 0, width: 466, height: 678))
+        let field = UKBottomSearchField(
+            prompt: "Filter Songs", label: "Filter Songs",
+            identifier: "fst.test.filter-field", clearIdentifier: "fst.test.filter-clear"
+        )
+        container.addSubview(field)
+        #expect(field.bounds.height == 0)
+        #expect(field.scrollBottomInset(in: container) == 0)
+        field.frame = CGRect(x: 16, y: 606, width: 224, height: 48)
+        field.layoutIfNeeded()
+        let frame = container.convert(field.bounds, from: field)
+        #expect(field.scrollBottomInset(in: container) == BottomSearchFieldPlacement.scrollBottomInset(
+            containerMaxY: container.bounds.maxY, fieldMinY: frame.minY,
+            fieldHeight: frame.height, safeAreaBottom: container.safeAreaInsets.bottom
+        ))
+        #expect(field.scrollBottomInset(in: container) > 0)
+        field.isHidden = true
+        #expect(field.scrollBottomInset(in: container) == 0)
+    }
+
+    @Test("The last Songs row rests clear of the folded Duo bottom filter row at Large and AX5")
+    func songsLastRowClearsBottomFilterRowOnFoldedDuo() async throws {
+        let oldFades = UKFadeIn.isEnabled
+        UKFadeIn.isEnabled = false
+        defer { UKFadeIn.isEnabled = oldFades }
+        for category in [UIContentSizeCategory.large, .accessibilityExtraExtraExtraLarge] {
+            let (songs, _, _, window) = makeSongsHost()
+            defer { window.isHidden = true }
+            songs.traitOverrides.preferredContentSizeCategory = category
+            songs.updateTraitsIfNeeded()
+            songs.state = .loaded(try scrollableSongsPayload())
+            songs.recompute()
+            try await waitForContent(songs)
+            songs.view.setNeedsLayout()
+            songs.view.layoutIfNeeded()
+            let field = try #require(songs.bottomField)
+            let actions = try #require(songs.bottomFilterActions)
+            #expect(abs(songs.collectionView.contentInset.bottom - field.scrollBottomInset(in: songs.view)) <= 0.5)
+            let top = -songs.collectionView.adjustedContentInset.top
+            for _ in 0..<3 {
+                songs.view.setNeedsLayout()
+                songs.view.layoutIfNeeded()
+                #expect(abs(songs.collectionView.contentOffset.y - top) <= 0.5)
+            }
+            scrollToSettledEnd(songs)
+            try assertLastSongClears(field, actions, in: songs)
+            #expect(field.field.accessibilityTraits.contains(.searchField))
+            #expect(field.field.accessibilityLabel == "Filter Songs")
+            #expect(field.bounds.height >= 44)
+            let controls = actions.orderedAccessibilityElements
+            #expect(Array(controls.compactMap(\.accessibilityIdentifier).prefix(2)) == ["fst.songs.sort", "fst.songs.filter"])
+            for control in controls.prefix(2) {
+                #expect(control.accessibilityTraits.contains(.button))
+                #expect(control.accessibilityLabel?.isEmpty == false)
+                #expect(control.bounds.width >= 44 && control.bounds.height >= 44)
+                #expect(abs(control.bounds.height - field.bounds.height) <= 0.5)
+            }
+        }
+
+        let (lifted, _, _, liftWindow) = makeSongsHost()
+        defer { liftWindow.isHidden = true }
+        lifted.traitOverrides.preferredContentSizeCategory = .large
+        lifted.updateTraitsIfNeeded()
+        lifted.state = .loaded(try scrollableSongsPayload())
+        lifted.recompute()
+        try await waitForContent(lifted)
+        lifted.view.setNeedsLayout()
+        lifted.view.layoutIfNeeded()
+        let field = try #require(lifted.bottomField)
+        let actions = try #require(lifted.bottomFilterActions)
+        scrollToSettledEnd(lifted)
+        let priorInset = lifted.collectionView.contentInset.bottom
+        field.transform = CGAffineTransform(translationX: 0, y: -120)
+        lifted.layoutChrome()
+        #expect(lifted.collectionView.contentInset.bottom > priorInset + 100)
+        lifted.collectionView.layoutIfNeeded()
+        try assertLastSongClears(field, actions, in: lifted)
+        field.transform = .identity
+
+        let (growing, _, _, growthWindow) = makeSongsHost()
+        defer { growthWindow.isHidden = true }
+        growing.traitOverrides.preferredContentSizeCategory = .large
+        growing.updateTraitsIfNeeded()
+        growing.state = .loaded(try scrollableSongsPayload())
+        growing.recompute()
+        try await waitForContent(growing)
+        growing.view.setNeedsLayout()
+        growing.view.layoutIfNeeded()
+        scrollToSettledEnd(growing)
+        #expect(growing.isRestingAtBottomEnd)
+        let growthInset = growing.collectionView.contentInset.bottom
+        growing.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
+        growing.updateTraitsIfNeeded()
+        growing.view.setNeedsLayout()
+        growing.view.layoutIfNeeded()
+        try await Task.sleep(for: .milliseconds(50))
+        growing.view.layoutIfNeeded()
+        #expect(growing.collectionView.contentInset.bottom > growthInset)
+        let growingField = try #require(growing.bottomField)
+        let growingActions = try #require(growing.bottomFilterActions)
+        try assertLastSongClears(growingField, growingActions, in: growing)
+    }
+
     @Test("Songs keeps the Duo filter row aligned from loading through the catalogue")
     func songsLoadingColumnIsStable() throws {
         let catalogue = try JSONDecoder().decode(SongsResponse.self, from: Data("""
@@ -458,6 +563,54 @@ struct UKBottomSearchFieldAccessibilityTests {
         ]}
         """.utf8))
         return CatalogPayload(catalog: catalogue, publicationId: 7, observedPublicationId: 7, isStale: false)
+    }
+
+    private func scrollableSongsPayload() throws -> CatalogPayload {
+        let rows = (0..<20).map { index in
+            """
+            {"songId":"scroll-\(index)","title":"Song \(String(format: "%02d", index))",
+             "artist":"Artist","year":2000,"difficulty":{"guitar":2}}
+            """
+        }.joined(separator: ",")
+        let catalogue = try JSONDecoder().decode(SongsResponse.self, from: Data(
+            "{\"count\":20,\"currentSeason\":9,\"songs\":[\(rows)]}".utf8
+        ))
+        return CatalogPayload(catalog: catalogue, publicationId: 7, observedPublicationId: 7, isStale: false)
+    }
+
+    private func scrollToSettledEnd(_ songs: UKSongsViewController) {
+        var priorHeight: CGFloat = -1
+        for _ in 0..<6 {
+            songs.collectionView.setContentOffset(
+                CGPoint(x: songs.collectionView.contentOffset.x, y: songs.bottomEndOffset), animated: false
+            )
+            songs.collectionView.layoutIfNeeded()
+            let height = songs.collectionView.contentSize.height
+            if abs(height - priorHeight) <= 0.5, songs.isRestingAtBottomEnd { break }
+            priorHeight = height
+        }
+    }
+
+    private func lastSongCell(in songs: UKSongsViewController) -> UKSongRowCell? {
+        let snapshot = songs.dataSource.snapshot()
+        guard let item = snapshot.itemIdentifiers.last(where: {
+            if case .song = $0 { true } else { false }
+        }), let index = songs.dataSource.indexPath(for: item) else { return nil }
+        return songs.collectionView.cellForItem(at: index) as? UKSongRowCell
+    }
+
+    private func assertLastSongClears(
+        _ field: UKBottomSearchField, _ actions: UKSongsFilterActions, in songs: UKSongsViewController
+    ) throws {
+        let cell = try #require(lastSongCell(in: songs))
+        let last = songs.view.convert(cell.bounds, from: cell)
+        let fieldFrame = songs.view.convert(field.bounds, from: field)
+        let actionFrame = songs.view.convert(actions.bounds, from: actions)
+        #expect(fieldFrame.minY - last.maxY >= BottomSearchFieldPlacement.rowPadding + 2 - 0.5)
+        #expect(last.intersection(fieldFrame).isEmpty)
+        #expect(last.intersection(actionFrame).isEmpty)
+        #expect(last.maxY < actionFrame.minY)
+        #expect(last.maxY < fieldFrame.minY)
     }
 
     private func makeSongsHost() -> (UKSongsViewController, UKRootViewController, UKShellState, UIWindow) {

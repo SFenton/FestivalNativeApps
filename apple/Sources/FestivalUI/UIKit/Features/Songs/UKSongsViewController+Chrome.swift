@@ -587,14 +587,48 @@ extension UKSongsViewController {
     /// The top of the collection view's unobscured region, in page coordinates.
     private var barTop: CGFloat { collectionViewportTop + sectionPinInset }
 
+    /// The collection view's maximum resting vertical content offset.
+    var bottomEndOffset: CGFloat {
+        max(
+            -collectionView.adjustedContentInset.top,
+            collectionView.contentSize.height - collectionView.bounds.height + collectionView.adjustedContentInset.bottom
+        )
+    }
+
+    /// Whether the list is settled at its bottom end (and actually scrolled past the top).
+    var isRestingAtBottomEnd: Bool {
+        !collectionView.isTracking
+            && !collectionView.isDecelerating
+            && !collectionView.ukScrollReflowIsActive
+            && collectionView.contentOffset.y > -collectionView.adjustedContentInset.top + 1
+            && abs(collectionView.contentOffset.y - bottomEndOffset) <= 1
+    }
+
+    /// Advances an idle list back to its resting bottom end after chrome or text-size growth.
+    func restoreBottomEndIfIdle() {
+        guard lastPlacement == .bottom,
+              !collectionView.isTracking,
+              !collectionView.isDecelerating,
+              !collectionView.ukScrollReflowIsActive else { return }
+        for _ in 0..<3 {
+            let end = bottomEndOffset
+            guard abs(collectionView.contentOffset.y - end) > 0.5 else { break }
+            collectionView.setContentOffset(
+                CGPoint(x: collectionView.contentOffset.x, y: end),
+                animated: false
+            )
+            collectionView.layoutIfNeeded()
+        }
+    }
+
     func layoutChrome() {
-        if let field = bottomField, !field.isHidden {
-            let inset = max(0, view.bounds.maxY - view.convert(field.bounds, from: field).minY - view.safeAreaInsets.bottom)
-            if collectionView.contentInset.bottom != inset {
-                collectionView.contentInset.bottom = inset
+        let inset = bottomField?.scrollBottomInset(in: view) ?? 0
+        if abs(collectionView.contentInset.bottom - inset) > 0.5 {
+            let keepsEnd = inset > 0 && isRestingAtBottomEnd
+            collectionView.contentInset.bottom = inset
+            if keepsEnd {
+                restoreBottomEndIfIdle()
             }
-        } else if collectionView.contentInset.bottom != 0 {
-            collectionView.contentInset.bottom = 0
         }
         layoutIndex()
     }
