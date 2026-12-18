@@ -62,6 +62,107 @@ final class SongsBottomFilterFieldJourneyTests: XCTestCase {
                                     "The rendered query must scale at AX5")
     }
 
+    /// The last catalogue row rests above the field and actions at Large and AX5.
+    ///
+    /// Requires `tools/mock_service.py --large-catalogue`; the two-song default fixture
+    /// does not scroll and skips cleanly rather than masquerading as end-of-list evidence.
+    @MainActor
+    func testLastSongRowRestsClearOfBottomFilterRowDuoFolded() throws {
+        continueAfterFailure = false
+        for (typeSize, name) in [(Self.standard, "standard"), (Self.ax5, "ax5")] {
+            let app = try launchSongs(typeSize: typeSize)
+            defer { app.terminate() }
+            let field = app.descendants(matching: .any)[Self.fieldID]
+            let window = app.windows.firstMatch.frame
+            let beforeScroll = try bottomVisibleRow(in: app, field: field.frame)
+            let rail = app.descendants(matching: .any)["fst.songs.section-index"]
+            let hasRail = rail.exists && rail.frame.height > 0
+            if hasRail {
+                rail.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.96)).tap()
+                _ = XCTWaiter.wait(for: [XCTestExpectation(description: "rail jump")], timeout: 0.5)
+            }
+            let initial = try bottomVisibleRow(in: app, field: field.frame)
+            var didScroll = Self.rowsMoved(from: beforeScroll, to: initial)
+            var previous = initial
+            var settled = false
+            for pass in 0..<(hasRail ? 15 : 45) {
+                let fieldFrame = field.frame
+                let navBottom = app.navigationBars.firstMatch.frame.maxY
+                let x = fieldFrame.minX + fieldFrame.width * 0.35
+                let startY = fieldFrame.minY - 32
+                let endY = max(navBottom + 32, window.minY + 120)
+                let start = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: startY))
+                let end = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: endY))
+                start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.15)
+                _ = XCTWaiter.wait(for: [XCTestExpectation(description: "scroll settles")], timeout: 0.35)
+                let current = try bottomVisibleRow(in: app, field: field.frame)
+                if Self.rowsMoved(from: previous, to: current) {
+                    didScroll = true
+                    previous = current
+                    continue
+                }
+                if !didScroll {
+                    if pass == 0 {
+                        let allRows = try allSongRows(in: app)
+                        if allRows.allSatisfy({ $0.frame.maxY < field.frame.minY - 80 }) {
+                            throw XCTSkip("Catalogue too short to scroll; use mock_service.py --large-catalogue.")
+                        }
+                    }
+                    XCTFail("Songs list did not scroll from \(String(describing: beforeScroll?.identifier)) at \(name)")
+                }
+                let rowsBelow = try allSongRows(in: app).filter { row in
+                    guard let current else { return false }
+                    return row.frame.minY > current.frame.minY + 0.5
+                }
+                if rowsBelow.isEmpty {
+                    settled = true
+                    break
+                }
+                previous = current
+            }
+            XCTAssertTrue(didScroll, "Songs list never scrolled toward the end at \(name)")
+            XCTAssertTrue(settled, "Songs did not settle at the end at \(name)")
+            let last = try XCTUnwrap(try bottomVisibleRow(in: app, field: field.frame))
+            let rowsBelowLast = try allSongRows(in: app).filter { $0.frame.minY > last.frame.minY + 0.5 }
+            XCTAssertTrue(rowsBelowLast.isEmpty,
+                          "Found song rows below \(last.identifier) at \(name): \(rowsBelowLast.map(\.identifier))")
+            if hasRail {
+                let adjustable = app.descendants(matching: .any)["fst.songs.section-index.adjustable"]
+                if adjustable.exists, let section = adjustable.value as? String, !section.isEmpty {
+                    XCTAssertNotEqual(section, "#", "Section index stayed at start section '#' at \(name)")
+                }
+            }
+            let lastRow = app.descendants(matching: .any)[last.identifier]
+            let clearance = field.frame.minY - lastRow.frame.maxY
+            XCTAssertGreaterThanOrEqual(clearance, 8,
+                                        "Last row \(lastRow.frame) is too close to \(field.frame) at \(name)")
+            XCTAssertLessThanOrEqual(clearance, 24,
+                                     "Last row \(lastRow.frame) did not rest near the bottom chrome \(field.frame) at \(name)")
+            XCTAssertGreaterThanOrEqual(lastRow.frame.height, 44)
+            XCTAssertTrue(lastRow.isHittable, "Last song row is not hittable at \(name)")
+            var identifiers = [last.identifier]
+            #if FST_UIKIT_PORT
+            identifiers += ["fst.songs.sort", "fst.songs.filter"]
+            for identifier in ["fst.songs.sort", "fst.songs.filter"] {
+                let action = app.buttons[identifier]
+                XCTAssertGreaterThanOrEqual(action.frame.minY - lastRow.frame.maxY, 8,
+                                            "Last row \(lastRow.frame) is too close to \(identifier) \(action.frame)")
+            }
+            #endif
+            let (entries, dump) = try walk(app, name: "songs-duo-last-row-\(name)")
+            let lastIndex = try XCTUnwrap(entries.firstIndex { $0.identifier == last.identifier })
+            let fieldIndex = try XCTUnwrap(entries.firstIndex { $0.identifier == Self.fieldID })
+            XCTAssertLessThan(lastIndex, fieldIndex, "Last row reads after the field\n\(dump)")
+            #if FST_UIKIT_PORT
+            for identifier in ["fst.songs.sort", "fst.songs.filter"] {
+                let index = try XCTUnwrap(entries.firstIndex { $0.identifier == identifier })
+                XCTAssertLessThan(lastIndex, index, "Last row reads after \(identifier)\n\(dump)")
+            }
+            #endif
+            try audit(app, name: "last-row-\(name)", extraIdentifiers: identifiers)
+        }
+    }
+
     // MARK: - Checks
 
     /// Launch Songs in the folded Duo window at `typeSize` and check the bottom field.
@@ -257,15 +358,14 @@ final class SongsBottomFilterFieldJourneyTests: XCTestCase {
         }
     }
 
-    /// The scoped audit: only the field and Clear Search (other regions have their own
-    /// journeys).
+    /// The scoped audit: field and Clear Search, plus any requested row or companion actions.
     @MainActor
-    private func audit(_ app: XCUIApplication, name: String) throws {
+    private func audit(_ app: XCUIApplication, name: String, extraIdentifiers: [String] = []) throws {
         let types: XCUIAccessibilityAuditType = [.hitRegion, .sufficientElementDescription, .dynamicType, .textClipped]
         var issues: [String] = []
         try SongsUITestSupport.performAuditRetryingTimeout(app, types, name: name, reset: { issues = [] }) { issue in
             guard let element = issue.element,
-                  [Self.fieldID, Self.clearID].contains(element.identifier) else { return true }
+                  ([Self.fieldID, Self.clearID] + extraIdentifiers).contains(element.identifier) else { return true }
             if issue.auditType == .textClipped, element.identifier == Self.fieldID,
                issue.detailedDescription.contains("may be clipped at larger Dynamic Type sizes") {
                 // The actual placeholder and typed query are checked in both Large and AX5.
@@ -279,6 +379,34 @@ final class SongsBottomFilterFieldJourneyTests: XCTestCase {
     }
 
     // MARK: - Launch and walk
+
+    /// All rendered song rows in the current hierarchy, including any extending under chrome.
+    @MainActor
+    private func allSongRows(in app: XCUIApplication) throws -> [XCUIElementSnapshot] {
+        let nodes = try FestivalApp.snapshotNodes(in: app) { _ in true }
+        return nodes.filter { $0.identifier.hasPrefix("fst.songs.row.") && $0.frame.width > 0 }
+    }
+
+    /// Whether two bottom-visible row snapshots reflect vertical scroll progress.
+    private static func rowsMoved(from previous: XCUIElementSnapshot?, to current: XCUIElementSnapshot?) -> Bool {
+        guard let previous, let current else { return previous?.identifier != current?.identifier }
+        return previous.identifier != current.identifier || abs(previous.frame.maxY - current.frame.maxY) > 1
+    }
+
+    /// The bottom-most rendered song whose top is above the field, not an offscreen snapshot node.
+    @MainActor
+    private func bottomVisibleRow(in app: XCUIApplication, field: CGRect) throws -> XCUIElementSnapshot? {
+        try visibleRows(in: app, field: field).max { $0.frame.minY < $1.frame.minY }
+    }
+
+    /// Rows intersecting the usable list area; the field itself is excluded.
+    @MainActor
+    private func visibleRows(in app: XCUIApplication, field: CGRect) throws -> [XCUIElementSnapshot] {
+        let navBottom = app.navigationBars.firstMatch.frame.maxY
+        return try allSongRows(in: app).filter {
+            $0.frame.minY < field.minY && $0.frame.maxY > navBottom
+        }
+    }
 
     /// Launch Songs with no selected player on the folded Duo.
     ///

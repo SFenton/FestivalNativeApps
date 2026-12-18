@@ -241,6 +241,26 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
         applyPrompt(prompt)
     }
 
+    /// The bottom scroll-view content inset that keeps scrolled content clear of this field.
+    ///
+    /// Assumes the scroll view extends to `container`'s bottom edge with automatic safe-area
+    /// inset adjustment (`contentInsetAdjustmentBehavior = .automatic`), so its bottom
+    /// safe-area adjustment equals `container.safeAreaInsets.bottom`.
+    ///
+    /// - Parameter container: The host page view whose coordinates and safe area bound the
+    ///   scroll view.
+    /// - Returns: Additional bottom content inset in points, or `0` before layout or while hidden.
+    func scrollBottomInset(in container: UIView) -> CGFloat {
+        guard !isHidden else { return 0 }
+        let frameInContainer = container.convert(bounds, from: self)
+        return BottomSearchFieldPlacement.scrollBottomInset(
+            containerMaxY: container.bounds.maxY,
+            fieldMinY: frameInContainer.minY,
+            fieldHeight: frameInContainer.height,
+            safeAreaBottom: container.safeAreaInsets.bottom
+        )
+    }
+
     private func applyPrompt(_ prompt: String) {
         UKSearchFieldAppearance.setPrompt(prompt, on: field)
     }
