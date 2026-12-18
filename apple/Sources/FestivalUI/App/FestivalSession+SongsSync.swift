@@ -2,6 +2,23 @@ import Foundation
 import FestivalCore
 
 extension FestivalSession {
+    /// Publishes Songs' durable file size and row count without depending on artwork sync.
+    func refreshSongsStorage(retainKnownWhenEmpty: Bool = false) async {
+        let generation = syncStorage.nextGeneration()
+        let snapshot = await songsStore.snapshot()
+        let bytes = songsStore.rootDirectory.map {
+            (try? FileManager.default.attributesOfItem(atPath: $0.appendingPathComponent("snapshot.json").path)[.size] as? NSNumber)?.int64Value ?? 0
+        } ?? 0
+        if retainKnownWhenEmpty, !SyncStorageModel.canClear(bytes: bytes, itemCount: snapshot.totalCount),
+           let previous = syncStorage.domains[.songs],
+           SyncStorageModel.canClear(bytes: previous.bytes, itemCount: previous.itemCount) {
+            return
+        }
+        syncStorage.publish(.songs, bytes: bytes, itemCount: snapshot.totalCount, generation: generation)
+    }
+}
+
+extension FestivalSession {
     /// Install a cold durable snapshot without observing its publication.
     func loadSongsFromDisk() async {
         guard committedCatalog == nil,

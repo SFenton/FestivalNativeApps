@@ -1,4 +1,5 @@
 import CryptoKit
+import Darwin
 import Foundation
 import Testing
 @testable import FestivalCore
@@ -667,4 +668,30 @@ private func artworkV2Root() -> URL {
 
     #expect(report.removedTrashDirectories == 0)
     #expect(FileManager.default.fileExists(atPath: activeTrash.path))
+}
+
+@Test func clearArtworkReturnsFalseWhenSyncDirectoryIsInaccessible() async throws {
+    let root = artworkV2Root()
+    let syncRoot = root.deletingLastPathComponent().deletingLastPathComponent()
+    let appRoot = syncRoot.deletingLastPathComponent()
+    defer {
+        try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: syncRoot.path)
+        try? FileManager.default.removeItem(at: appRoot)
+    }
+    let data = try artworkFixture()
+    let sha = artworkSHA(data)
+    let store = ArtworkDiskStore(rootDirectory: root, startupHygiene: .manual)
+    try await store.store(data, sha256: sha, raw: "eacces-art.png", contentType: "image/png")
+    await store.flush()
+    let beforeBytes = await store.usage().bytes
+    #expect(beforeBytes > 0)
+
+    try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: syncRoot.path)
+    let cleared = await store.clearArtwork()
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: syncRoot.path)
+
+    if geteuid() != 0 {
+        #expect(!cleared)
+        #expect(await store.usage().bytes == beforeBytes)
+    }
 }

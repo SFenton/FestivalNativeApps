@@ -57,3 +57,33 @@ private func catalogPayload(
     ) == .ignoreFixture)
 }
 
+@Test func songsQuietRecoveryAcceptsOnlyCurrentLivePublication() {
+    let live = catalogPayload(publication: 8)
+    #expect(SongsCatalogSource.canApplyQuietUpdate(live, publicationId: 8, pendingPublicationId: nil))
+    #expect(!SongsCatalogSource.canApplyQuietUpdate(live, publicationId: 9, pendingPublicationId: nil))
+    #expect(!SongsCatalogSource.canApplyQuietUpdate(live, publicationId: 8, pendingPublicationId: 9))
+    #expect(!SongsCatalogSource.canApplyQuietUpdate(live, publicationId: nil, pendingPublicationId: nil))
+    #expect(!SongsCatalogSource.canApplyQuietUpdate(catalogPayload(publication: 8, stale: true),
+        publicationId: 8, pendingPublicationId: nil))
+    #expect(!SongsCatalogSource.canApplyQuietUpdate(nil, publicationId: 8, pendingPublicationId: nil))
+}
+
+@Test func songsQuietRecoveryRejectsPublicationRolloverObservedDuringWait() {
+    let candidate = catalogPayload(publication: 8)
+    #expect(SongsCatalogSource.canApplyQuietUpdate(candidate, publicationId: 8, pendingPublicationId: nil))
+    #expect(!SongsCatalogSource.canApplyQuietUpdate(candidate, publicationId: 9, pendingPublicationId: nil))
+    #expect(!SongsCatalogSource.canApplyQuietUpdate(candidate, publicationId: 8, pendingPublicationId: 9))
+    #expect(!SongsCatalogSource.canApplyQuietUpdate(catalogPayload(publication: 8, stale: true),
+        publicationId: 8, pendingPublicationId: nil))
+}
+
+@Test func songsReloadRejectsPublicationRolloverWhilePrimingArtwork() {
+    let live = catalogPayload(publication: 8)
+    let disk = catalogPayload(publication: 8, stale: true)
+    #expect(SongsCatalogSource.canAdoptReloadedPayload(live, publicationId: 8, pendingPublicationId: nil, revision: 2, startedRevision: 1))
+    #expect(!SongsCatalogSource.canAdoptReloadedPayload(live, publicationId: 9, pendingPublicationId: nil, revision: 2, startedRevision: 1))
+    #expect(!SongsCatalogSource.canAdoptReloadedPayload(live, publicationId: 8, pendingPublicationId: 9, revision: 2, startedRevision: 1))
+    #expect(SongsCatalogSource.canAdoptReloadedPayload(disk, publicationId: nil, pendingPublicationId: nil, revision: 1, startedRevision: 1))
+    #expect(!SongsCatalogSource.canAdoptReloadedPayload(disk, publicationId: nil, pendingPublicationId: nil, revision: 2, startedRevision: 1))
+    #expect(!SongsCatalogSource.canAdoptReloadedPayload(disk, publicationId: 8, pendingPublicationId: nil, revision: 1, startedRevision: 1))
+}

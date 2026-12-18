@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import Testing
 @testable import FestivalCore
@@ -186,3 +187,31 @@ private func songsDomain(
     #expect(disk.catalog.songs.map(\.songId) == ["newer-synced"])
 }
 
+@Test func songsSyncStoreClearReturnsFalseWhenSyncDirectoryIsInaccessible() async throws {
+    let syncRoot = FileManager.default.temporaryDirectory
+        .appendingPathComponent("fst-songs-eacces-\(UUID().uuidString)")
+        .appendingPathComponent("Sync", isDirectory: true)
+    let appRoot = syncRoot.deletingLastPathComponent()
+    defer {
+        try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: syncRoot.path)
+        try? FileManager.default.removeItem(at: appRoot)
+    }
+    let root = syncRoot
+        .appendingPathComponent("Songs", isDirectory: true)
+        .appendingPathComponent("v1", isDirectory: true)
+    let store = SongsSyncStore(rootDirectory: root)
+    _ = try await store.apply(
+        songsDomain([songsSyncItem("eacces-song")], publicationId: 12),
+        cursor: "s1.eacces", etag: "\"eacces\""
+    )
+    await store.flushPersistence()
+
+    try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: syncRoot.path)
+    let cleared = await store.clear()
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: syncRoot.path)
+
+    if geteuid() != 0 {
+        #expect(!cleared)
+        #expect(await store.snapshot().totalCount == 1)
+    }
+}

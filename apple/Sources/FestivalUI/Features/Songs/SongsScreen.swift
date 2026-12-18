@@ -389,8 +389,15 @@ struct SongsScreen: View, Equatable {
             case .loading:
                 EmptyView()
             case let .failed(issue):
-                ServiceStatusView(issue, title: "Songs unavailable") {
-                    Task { await reload(userInitiated: true) }
+                if issue == .offline, let availability = OfflineSyncAvailability.resolve(surface: .songs,
+                    connectivity: session.syncActivity.connectivity, isDomainEnabled: true,
+                    hasCommittedSnapshot: session.committedCatalogPayload != nil,
+                    excludedInstrument: nil, hasPublicationProvenancePause: session.pendingPublicationId != nil) {
+                    OfflineSyncUnavailableView(availability: availability)
+                } else {
+                    ServiceStatusView(issue, title: "Songs unavailable") {
+                        Task { await reload(userInitiated: true) }
+                    }
                 }
             case let .loaded(payload):
                 let _ = captureRenderedVisibleInputs(for: payload)
@@ -599,15 +606,18 @@ struct SongsScreen: View, Equatable {
         )) {
             guard session.catalogRevision > appliedCatalogRevision, isVisible,
                   !manualHeaderRefresh, searchText == settledSearch,
-                  !state.isFailed,
-                  let payload = session.committedCatalogPayload,
-                  !payload.isStale else {
+                  SongsCatalogSource.canApplyQuietUpdate(session.committedCatalogPayload, publicationId: session.publicationId,
+                      pendingPublicationId: session.pendingPublicationId) else {
                 return
             }
             while session.isCatalogLoading {
                 try? await Task.sleep(for: .milliseconds(50))
                 guard !Task.isCancelled else { return }
             }
+            guard isVisible, !manualHeaderRefresh, searchText == settledSearch,
+                  let payload = session.committedCatalogPayload,
+                  SongsCatalogSource.canApplyQuietUpdate(payload, publicationId: session.publicationId,
+                      pendingPublicationId: session.pendingPublicationId) else { return }
             if case let .loaded(displayed) = state,
                displayed.catalog == payload.catalog,
                displayed.isStale == payload.isStale,
@@ -616,6 +626,7 @@ struct SongsScreen: View, Equatable {
                 return
             }
             state = .loaded(payload)
+            refreshFailure = nil
             appliedCatalogRevision = session.catalogRevision
         }
         .task(id: ShopTaskKey(
@@ -1544,8 +1555,8 @@ struct SongsScreen: View, Equatable {
     private func adoptPublication(_ revision: Int) -> Bool {
         guard case .loaded = state, !manualHeaderRefresh,
               let committed = session.committedCatalogPayload,
-              !committed.isStale,
-              committed.observedPublicationId == session.publicationId,
+              SongsCatalogSource.canApplyQuietUpdate(committed, publicationId: session.publicationId,
+                  pendingPublicationId: session.pendingPublicationId),
               let renderedVisibleInputs = renderedBox.inputs else {
             return false
         }
@@ -1595,6 +1606,7 @@ struct SongsScreen: View, Equatable {
     private func reload(
         publicationRefresh: Bool = false, userInitiated: Bool = false
     ) async {
+        let startedRevision = session.publicationRevision
         let prior: CatalogPayload?
         if case let .loaded(payload) = state {
             prior = payload
@@ -1624,9 +1636,45 @@ struct SongsScreen: View, Equatable {
                 await primeFirstArtwork(for: updated)
                 try Task.checkCancellation()
             }
+            var adopted = updated
+            if !SongsCatalogSource.canAdoptReloadedPayload(adopted, publicationId: session.publicationId,
+                pendingPublicationId: session.pendingPublicationId, revision: session.publicationRevision,
+                startedRevision: startedRevision) {
+                guard prior == nil else { return }
+                await session.awaitPublicationStaging()
+                try Task.checkCancellation()
+                guard session.publicationRevision == startedRevision else { return }
+                if let committed = session.committedCatalog,
+                   SongsCatalogSource.canAdoptReloadedPayload(committed, publicationId: session.publicationId,
+                       pendingPublicationId: session.pendingPublicationId, revision: session.publicationRevision,
+                       startedRevision: startedRevision) {
+                    adopted = committed
+                } else if !SongsCatalogSource.canAdoptReloadedPayload(adopted, publicationId: session.publicationId,
+                    pendingPublicationId: session.pendingPublicationId, revision: session.publicationRevision,
+                    startedRevision: startedRevision) {
+                    let refreshed = try await session.currentCatalog()
+                    try Task.checkCancellation()
+                    await session.awaitPublicationStaging()
+                    try Task.checkCancellation()
+                    guard session.publicationRevision == startedRevision else { return }
+                    if let committed = session.committedCatalog,
+                       SongsCatalogSource.canAdoptReloadedPayload(committed, publicationId: session.publicationId,
+                           pendingPublicationId: session.pendingPublicationId, revision: session.publicationRevision,
+                           startedRevision: startedRevision) {
+                        adopted = committed
+                    } else if SongsCatalogSource.canAdoptReloadedPayload(refreshed, publicationId: session.publicationId,
+                        pendingPublicationId: session.pendingPublicationId, revision: session.publicationRevision,
+                        startedRevision: startedRevision) {
+                        adopted = refreshed
+                    } else {
+                        state = .failed(.unavailable(retryAfter: nil))
+                        return
+                    }
+                }
+            }
             if prior == nil { fadeLoadedAt = .now }
             withAnimation(publicationRefresh ? nil : .easeInOut(duration: 0.2)) {
-                state = .loaded(updated)
+                state = .loaded(adopted)
             }
             refreshFailure = nil
         } catch is CancellationError {

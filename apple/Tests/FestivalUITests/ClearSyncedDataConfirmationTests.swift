@@ -19,9 +19,9 @@ import Testing
     #expect(ClearAllSyncedDataConfirmation.confirmID ==
         "fst.settings.sync.clear-all.confirm")
     #expect(ClearAllSyncedDataConfirmation.message(syncEnabled: true) ==
-        "This will clear your song list and album art from your local device and trigger a re-sync. "
+        "This will clear your song list, album art, and synced offline data from your local device and re-sync enabled items. "
             + "Are you sure you want to continue?")
     #expect(ClearAllSyncedDataConfirmation.message(syncEnabled: false) ==
-        "This will clear your song list and album art from your local device and re-sync your song list. "
+        "This will clear your song list, album art, and synced offline data from your local device and re-sync your song list and enabled offline data. "
             + "Are you sure you want to continue?")
 }

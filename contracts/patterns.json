@@ -4,6 +4,26 @@
   "webRoot": "FortniteFestivalWeb/src",
   "patterns": [
     {
+      "id": "offline-availability",
+      "title": "Offline availability",
+      "status": "current",
+      "doc": ".agents/patterns/offline-availability.md",
+      "summary": "One offline status and actionable sentence, with publication pauses and committed snapshots taking precedence.",
+      "keywords": ["offline", "sync", "unavailable"],
+      "web": [],
+      "canonical": {"apple": [
+        {"path": "apple/Sources/FestivalCore/OfflineSyncCopy.swift", "symbol": "OfflineSyncAvailability"},
+        {"path": "apple/Sources/FestivalUI/Common/OfflineSyncUnavailableView.swift", "symbol": "OfflineSyncUnavailableView"},
+        {"path": "apple/Sources/FestivalUI/UIKit/Common/UKOfflineSyncUnavailableView.swift", "symbol": "UKOfflineSyncUnavailableView"}
+      ], "android": [], "windows": []},
+      "guards": [
+        {"id": "offline-single-component", "glob": "apple/Sources/FestivalUI/**/*.swift", "regex": "(?:struct|class|final\\s+class)\\s+(?:UK)?\\w*Offline\\w*Unavailable\\w*View\\b", "allow": ["apple/Sources/FestivalUI/Common/OfflineSyncUnavailableView.swift", "apple/Sources/FestivalUI/UIKit/Common/UKOfflineSyncUnavailableView.swift"], "message": "Offline surfaces use the one canonical offline status, never a parallel view."},
+        {"id": "sync-offline-guard", "glob": "apple/Sources/FestivalUI/Features/Settings/*.swift", "regex": "SyncEnableGuard\\.decision", "allow": ["apple/Sources/FestivalUI/Features/Settings/UnifiedSyncSettings.swift"], "message": "Use SyncEnableGuard in the shared sync settings implementation."}
+      ],
+      "related": {"patterns": ["empty-error-states", "settings-toggle-row"], "controls": ["service-status"], "pages": ["settings"]},
+      "supersedes": [], "supersededBy": null, "issues": []
+    },
+    {
       "id": "artwork-background",
       "title": "Artwork background",
       "status": "current",
@@ -94,6 +114,13 @@
         ]
       },
       "guards": [
+        {
+          "id": "sync-single-settings-bar",
+          "glob": "apple/Sources/FestivalUI/**/*.swift",
+          "regex": "fst\\.settings\\.sync\\.progress",
+          "allow": ["apple/Sources/FestivalUI/Features/Settings/UnifiedSyncSettings.swift", "apple/Sources/FestivalUI/UIKit/Features/Settings/UKArtworkCacheSettings.swift"],
+          "message": "One general Sync Settings progress bar; Album Art has no separate bar."
+        },
         {
           "id": "apple-uikit-settings-no-parallel-progress",
           "glob": "apple/Sources/FestivalUI/UIKit/Features/Settings/UKSettingsViewController.swift",
@@ -1687,7 +1714,14 @@
           "allow": [
             "apple/Sources/FestivalUI/App/Shell/RootChrome.swift"
           ],
-          "message": "Only the shell's profile item hides its toolbar glass, through profileItemBackground (page-tools-and-nav-chrome R8)."
+          "message": "Only RootChrome.swift hides toolbar glass: profileItemBackground for Profile and syncIndicatorItemBackground for the idle sync slot (page-tools-and-nav-chrome R8/R44)."
+        },
+        {
+          "id": "sync-activity-single-owner",
+          "glob": "apple/Sources/FestivalUI/UIKit/**/*.swift",
+          "regex": "UKSyncActivityIndicator\\(",
+          "allow": ["apple/Sources/FestivalUI/UIKit/App/Chrome/UKRootChrome.swift"],
+          "message": "The root chrome alone creates the UIKit sync indicator."
         },
         {
           "id": "apple-nav-bar-visible",

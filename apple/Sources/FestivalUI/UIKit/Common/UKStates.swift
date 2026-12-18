@@ -33,11 +33,18 @@ final class UKCentredFillView: UKScrollView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        guard bounds.width > 0 else { return }
-        let container = convert(bounds, to: nil)
-        let region = FoldAvoidingPlacement.region(
-            container: window == nil ? CGRect(origin: .zero, size: bounds.size) : container, fold: hingeProvider?()
+        let visibleWidth = max(bounds.width - adjustedContentInset.left - adjustedContentInset.right, 0)
+        let visibleHeight = max(bounds.height - adjustedContentInset.top - adjustedContentInset.bottom, 0)
+        guard visibleWidth > 0 else { return }
+        let visible = CGRect(
+            x: bounds.origin.x + adjustedContentInset.left,
+            y: bounds.origin.y + adjustedContentInset.top,
+            width: visibleWidth,
+            height: visibleHeight
         )
+        let container = window == nil ? CGRect(origin: .zero, size: visible.size) : convert(visible, to: nil)
+        // FoldAvoidingPlacement.region returns coordinates local to `visible` (0..<visibleWidth, 0..<visibleHeight).
+        let region = FoldAvoidingPlacement.region(container: container, fold: hingeProvider?())
         let width = max(region.width - padding * 2, 1)
         let fitted = contentContainer.systemLayoutSizeFitting(
             CGSize(width: width, height: UIView.layoutFittingCompressedSize.height),
@@ -45,8 +52,18 @@ final class UKCentredFillView: UKScrollView {
         )
         let top = region.minY + max(padding, (region.height - fitted.height) / 2)
         contentContainer.frame = CGRect(x: region.minX + padding, y: top, width: width, height: fitted.height)
-        contentSize = CGSize(width: bounds.width, height: max(bounds.height, top + fitted.height + padding))
-        alwaysBounceVertical = contentSize.height > bounds.height + 0.5
+        contentSize = CGSize(width: visibleWidth, height: max(visibleHeight, top + fitted.height + padding))
+        alwaysBounceVertical = contentSize.height > visibleHeight + 0.5
+    }
+
+    override func adjustedContentInsetDidChange() {
+        super.adjustedContentInsetDidChange()
+        setNeedsLayout()
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        setNeedsLayout()
     }
 }
 
@@ -200,11 +217,12 @@ final class UKStateSubtitleLabel: UILabel {
 final class UKLoadingView: UIView {
     /// Spinner size (SwiftUI control size).
     enum Size {
-        case micro, small, medium, large
+        case micro, navHeader, small, medium, large
 
         var metrics: FestivalArcMetrics.Size {
             switch self {
             case .micro: FestivalArcMetrics.inlineSubtitle
+            case .navHeader: FestivalArcMetrics.navHeader
             case .small: FestivalArcMetrics.small
             case .medium: FestivalArcMetrics.medium
             case .large: FestivalArcMetrics.large
@@ -463,14 +481,20 @@ final class UKServiceStatusView: UIView {
     private let issue: ServiceIssue
     private let scope: String
     private let retry: () -> Void
+    private var action: StatusAction? = nil
+    private var messageOverride: String? = nil
     private let fallbackTitle: String
     private let countdownLabel = UKLabel(style: .body, monospacedDigit: true, lines: 0, alignment: .center)
     private let retryButton = UIButton(type: .system)
-    private let scroll = UKScrollView()
+    private let scroll: UKScrollView
     private var task: Task<Void, Never>?
     private var remaining: Int?
     /// Clock the countdown sleeps on (a test clock in tests).
     var clock: any Clock<Duration> = ContinuousClock()
+    var hingeProvider: (() -> CGRect?)? {
+        get { (scroll as? UKCentredFillView)?.hingeProvider }
+        set { (scroll as? UKCentredFillView)?.hingeProvider = newValue; scroll.setNeedsLayout() }
+    }
 
     /// Creates the status view.
     ///
@@ -480,11 +504,16 @@ final class UKServiceStatusView: UIView {
     ///   - scope: Backoff scope (defaults to the title).
     ///   - systemImage: Symbol override.
     ///   - retry: Called by the button and when the countdown ends.
-    init(_ issue: ServiceIssue, title: String, scope: String? = nil, systemImage: String? = nil, retry: @escaping () -> Void) {
+    init(_ issue: ServiceIssue, title: String, scope: String? = nil, systemImage: String? = nil, retry: @escaping () -> Void,
+         message: String? = nil, action: StatusAction? = nil, titleIdentifier: String = "fst.service-status.title",
+         messageIdentifier: String = "fst.service-status.message") {
         self.issue = issue
         self.scope = scope ?? title
         self.retry = retry
         self.fallbackTitle = title
+        self.messageOverride = message
+        self.action = action
+        scroll = message == nil ? UKScrollView() : UKCentredFillView(padding: 24)
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         let heading = issue.title ?? title
@@ -497,8 +526,9 @@ final class UKServiceStatusView: UIView {
             symbol.addSymbolEffect(.pulse, options: .repeating)
         }
         let titleLabel = UKLabel(heading, style: .title2, weight: .bold, alignment: .center).asHeader()
-        titleLabel.accessibilityIdentifier = "fst.service-status.title"
-        let message = UKLabel(issue.message, style: .body, alignment: .center)
+        titleLabel.accessibilityIdentifier = titleIdentifier
+        let messageLabel = UKLabel(message ?? issue.message, style: .body, alignment: .center)
+        messageLabel.accessibilityIdentifier = messageIdentifier
         countdownLabel.accessibilityIdentifier = "fst.service-status.countdown"
         countdownLabel.isHidden = true
         var configuration = UIButton.Configuration.plain()
@@ -507,7 +537,7 @@ final class UKServiceStatusView: UIView {
         configuration.background.cornerRadius = 10
         configuration.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12)
         configureRetryButton(&configuration)
-        let stack = UIStackView(arrangedSubviews: [symbol, titleLabel, message, countdownLabel, retryButton])
+        let stack = UIStackView(arrangedSubviews: [symbol, titleLabel, messageLabel, countdownLabel, retryButton])
         stack.axis = .vertical
         stack.alignment = .center
         stack.spacing = 16
@@ -515,19 +545,31 @@ final class UKServiceStatusView: UIView {
         scroll.translatesAutoresizingMaskIntoConstraints = false
         scroll.alwaysBounceVertical = false
         addSubview(scroll)
-        scroll.addSubview(stack)
+        if let fill = scroll as? UKCentredFillView {
+            fill.contentContainer.addSubview(stack)
+            NSLayoutConstraint.activate([
+                stack.leadingAnchor.constraint(equalTo: fill.contentContainer.leadingAnchor),
+                stack.trailingAnchor.constraint(equalTo: fill.contentContainer.trailingAnchor),
+                stack.topAnchor.constraint(equalTo: fill.contentContainer.topAnchor),
+                stack.bottomAnchor.constraint(equalTo: fill.contentContainer.bottomAnchor),
+            ])
+        } else {
+            scroll.addSubview(stack)
+            NSLayoutConstraint.activate([
+                stack.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor, constant: 24),
+                stack.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor, constant: -24),
+                stack.topAnchor.constraint(greaterThanOrEqualTo: scroll.contentLayoutGuide.topAnchor, constant: 24),
+                stack.bottomAnchor.constraint(lessThanOrEqualTo: scroll.contentLayoutGuide.bottomAnchor, constant: -24),
+                stack.centerYAnchor.constraint(equalTo: scroll.contentLayoutGuide.centerYAnchor),
+                stack.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -48),
+                scroll.contentLayoutGuide.heightAnchor.constraint(greaterThanOrEqualTo: scroll.frameLayoutGuide.heightAnchor),
+            ])
+        }
         let holder = UILayoutGuide()
         scroll.addLayoutGuide(holder)
         NSLayoutConstraint.activate([
             scroll.leadingAnchor.constraint(equalTo: leadingAnchor), scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
             scroll.topAnchor.constraint(equalTo: topAnchor), scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
-            stack.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor, constant: 24),
-            stack.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor, constant: -24),
-            stack.topAnchor.constraint(greaterThanOrEqualTo: scroll.contentLayoutGuide.topAnchor, constant: 24),
-            stack.bottomAnchor.constraint(lessThanOrEqualTo: scroll.contentLayoutGuide.bottomAnchor, constant: -24),
-            stack.centerYAnchor.constraint(equalTo: scroll.contentLayoutGuide.centerYAnchor),
-            stack.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -48),
-            scroll.contentLayoutGuide.heightAnchor.constraint(greaterThanOrEqualTo: scroll.frameLayoutGuide.heightAnchor),
         ])
         retryButton.configuration = configuration
         updateRetryTitle()
@@ -537,8 +579,11 @@ final class UKServiceStatusView: UIView {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
     private func configureRetryButton(_ configuration: inout UIButton.Configuration) {
-        retryButton.accessibilityIdentifier = "fst.service-status.retry"
-        retryButton.addAction(UIAction { [weak self] _ in self?.retry() }, for: .primaryActionTriggered)
+        retryButton.accessibilityIdentifier = action?.identifier ?? "fst.service-status.retry"
+        retryButton.isHidden = action?.title == nil && action != nil
+        retryButton.addAction(UIAction { [weak self] _ in
+            if let handler = self?.action?.handler { handler() } else { self?.retry() }
+        }, for: .primaryActionTriggered)
         retryButton.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
             retryButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 44),
@@ -548,7 +593,7 @@ final class UKServiceStatusView: UIView {
 
     private func updateRetryTitle() {
         var configuration = retryButton.configuration ?? .plain()
-        configuration.title = remaining == nil ? "Retry" : "Retry Now"
+        configuration.title = action?.title ?? (remaining == nil ? "Retry" : "Retry Now")
         configuration.titleTextAttributesTransformer = UKFont.titleTransformer(.body)
         retryButton.configuration = configuration
         retryButton.titleLabel?.adjustsFontForContentSizeCategory = true
@@ -597,6 +642,9 @@ final class UKServiceStatusInlineView: UIView {
     private let countdown = UKLabel(style: .footnote, monospacedDigit: true)
     private let retryButton = UIButton(type: .system)
     private let showsRetryButton: Bool
+    private var action: StatusAction?
+    private var messageOverride: String?
+    private let systemImage: String?
     private var task: Task<Void, Never>?
     private var remaining: Int?
     private var horizontalConstraints: [NSLayoutConstraint] = []
@@ -605,6 +653,10 @@ final class UKServiceStatusInlineView: UIView {
     private var firstLineAlignment: NSLayoutConstraint?
     /// Clock the countdown sleeps on (a test clock in tests).
     var clock: any Clock<Duration> = ContinuousClock()
+    private var spokenTitleAndMessage: String {
+        guard let messageOverride, !messageOverride.isEmpty, messageOverride != titleText else { return titleText }
+        return titleText.hasSuffix(".") ? "\(titleText) \(messageOverride)" : "\(titleText). \(messageOverride)"
+    }
 
     /// Creates the inline status.
     ///
@@ -614,24 +666,37 @@ final class UKServiceStatusInlineView: UIView {
     ///   - showsRetryButton: Show the Retry button.
     ///   - fallbackTitle: Text when the issue has no title.
     ///   - retry: Called by the button and when the countdown ends.
-    init(_ issue: ServiceIssue, scope: String, showsRetryButton: Bool = true, fallbackTitle: String? = nil, retry: @escaping () -> Void) {
+    init(_ issue: ServiceIssue, scope: String, showsRetryButton: Bool = true, fallbackTitle: String? = nil, retry: @escaping () -> Void,
+         action: StatusAction? = nil, message: String? = nil, systemImage: String? = nil, titleIdentifier: String = "fst.service-status.title",
+         messageIdentifier: String = "fst.service-status.message") {
         self.issue = issue
         self.scope = scope
         self.retry = retry
         self.showsRetryButton = showsRetryButton
+        self.action = action
+        self.messageOverride = message
+        self.systemImage = systemImage
         titleText = issue.title ?? fallbackTitle ?? issue.message
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         accessibilityContainerType = .semanticGroup
         accessibilityIdentifier = "fst.service-status.inline"
-        let symbol = UIImageView(image: UIImage(systemName: ServiceStatusView.symbolName(for: issue)))
+        let symbol = UIImageView(image: UIImage(systemName: systemImage ?? ServiceStatusView.symbolName(for: issue)))
         symbol.tintColor = BrandUIColors.gold
         symbol.setContentHuggingPriority(.required, for: .horizontal)
         symbol.setContentCompressionResistancePriority(.required, for: .horizontal)
         symbol.isAccessibilityElement = false
         let title = UKLabel(titleText, style: .footnote)
+        title.accessibilityIdentifier = titleIdentifier
         countdown.isHidden = true
-        let texts = UIStackView(arrangedSubviews: [title, countdown])
+        var textViews: [UIView] = [title]
+        if let message {
+            let body = UKLabel(message, style: .footnote)
+            body.accessibilityIdentifier = messageIdentifier
+            textViews.append(body)
+        }
+        textViews.append(countdown)
+        let texts = UIStackView(arrangedSubviews: textViews)
         texts.axis = .vertical
         texts.spacing = 2
         let lead = UIStackView(arrangedSubviews: [symbol, texts])
@@ -642,14 +707,16 @@ final class UKServiceStatusInlineView: UIView {
         addSubview(lead)
         lead.leadingAnchor.constraint(equalTo: leadingAnchor).isActive = true
         if showsRetryButton {
-            retryButton.accessibilityIdentifier = "fst.service-status.retry"
-            retryButton.addAction(UIAction { [weak self] _ in self?.retry() }, for: .primaryActionTriggered)
+            retryButton.accessibilityIdentifier = action?.identifier ?? "fst.service-status.retry"
+            retryButton.addAction(UIAction { [weak self] _ in
+                if let handler = self?.action?.handler { handler() } else { self?.retry() }
+            }, for: .primaryActionTriggered)
             retryButton.translatesAutoresizingMaskIntoConstraints = false
             retryButton.setContentHuggingPriority(.defaultHigh, for: .horizontal)
             retryButton.setContentCompressionResistancePriority(.required, for: .horizontal)
             retryButton.setContentCompressionResistancePriority(.required, for: .vertical)
             addSubview(retryButton)
-            accessibilityElements = [title, countdown, retryButton]
+            accessibilityElements = textViews + [retryButton]
             NSLayoutConstraint.activate([
                 retryButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 44),
                 retryButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
@@ -685,7 +752,7 @@ final class UKServiceStatusInlineView: UIView {
         } else {
             isAccessibilityElement = true
             accessibilityTraits = .staticText
-            accessibilityLabel = titleText
+            accessibilityLabel = spokenTitleAndMessage
             NSLayoutConstraint.activate([
                 lead.trailingAnchor.constraint(equalTo: trailingAnchor),
                 lead.topAnchor.constraint(equalTo: topAnchor),
@@ -719,7 +786,7 @@ final class UKServiceStatusInlineView: UIView {
         var configuration = UIButton.Configuration.plain()
         configuration.contentInsets = .zero
         configuration.baseForegroundColor = BrandUIColors.accentBlue
-        configuration.title = remaining == nil ? "Retry" : "Retry Now"
+        configuration.title = action?.title ?? (remaining == nil ? "Retry" : "Retry Now")
         configuration.titleTextAttributesTransformer = UKFont.titleTransformer(.footnote, weight: .semibold)
         retryButton.configuration = configuration
         retryButton.titleLabel?.adjustsFontForContentSizeCategory = true
@@ -749,7 +816,7 @@ final class UKServiceStatusInlineView: UIView {
         if showsRetryButton {
             if changed { updateRetryTitle() }
         } else {
-            accessibilityLabel = seconds.map { "\(titleText). Trying again automatically in \($0) seconds." } ?? titleText
+            accessibilityLabel = seconds.map { "\(spokenTitleAndMessage) Trying again automatically in \($0) seconds." } ?? spokenTitleAndMessage
         }
     }
 }

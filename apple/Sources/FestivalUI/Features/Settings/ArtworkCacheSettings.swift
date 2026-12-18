@@ -6,7 +6,7 @@ import FestivalDesign
 struct ArtworkSyncPresentation: Equatable {
     let title: String
     let count: String
-    let percent: Double
+    let percent: Double?
     let spokenValue: String
     let footnote: String?
 
@@ -167,9 +167,19 @@ enum ClearSyncedDataConfirmation {
             : "This will clear your album art from your local device. "
                 + "Are you sure you want to continue?"
     }
+
+    static func announcement(
+        cleared: Bool, syncEnabled: Bool, connectivity: SyncConnectivityState
+    ) -> String {
+        guard cleared else { return "Couldn’t clear album art. Try again." }
+        guard syncEnabled else { return "Album art cleared." }
+        return connectivity == .offline
+            ? "Album art cleared. Album art will re-sync when you are online."
+            : "Album art cleared. Re-syncing album art."
+    }
 }
 
-/// Shared copy and identifiers for clearing both always-on Songs and artwork data.
+/// Shared copy and identifiers for clearing all synced offline data (Songs, album art, and structured offline domains).
 enum ClearAllSyncedDataConfirmation {
     static let title = "Clear All Synced Data?"
     static let cancelLabel = "Cancel"
@@ -179,10 +189,22 @@ enum ClearAllSyncedDataConfirmation {
 
     static func message(syncEnabled: Bool) -> String {
         syncEnabled
-            ? "This will clear your song list and album art from your local device and trigger a re-sync. "
+            ? "This will clear your song list, album art, and synced offline data from your local device and re-sync enabled items. "
                 + "Are you sure you want to continue?"
-            : "This will clear your song list and album art from your local device and re-sync your song list. "
+            : "This will clear your song list, album art, and synced offline data from your local device and re-sync your song list and enabled offline data. "
                 + "Are you sure you want to continue?"
+    }
+
+    static func announcement(
+        cleared: Bool, syncEnabled: Bool, connectivity: SyncConnectivityState
+    ) -> String {
+        guard cleared else { return "Couldn’t clear all synced data. Try again." }
+        if connectivity == .offline {
+            return "Synced data cleared. Enabled items will re-sync when you are online."
+        }
+        return syncEnabled
+            ? "Synced data cleared. Re-syncing song list, album art, and enabled offline data."
+            : "Synced data cleared. Re-syncing song list and enabled offline data."
     }
 }
 
@@ -209,10 +231,14 @@ struct ArtworkCacheSettingsRows: View {
     @State private var revealedThisRun = false
     @State private var showingDisableConfirmation = false
     @State private var showingClearConfirmation = false
+    @State private var clearDomain: SyncDomainID?
+    @State private var clearError = false
+    @State private var clearErrorFocusID: String?
     @State private var clearSource: ClearSource = .storage
     @State private var focusReturn: AccessibilityFocusRequest?
     @State private var focusToken = 0
     @State private var accordion = FestivalAccordionState<Bool>(nil)
+    @FocusState private var keyboardFocusedControl: String?
 
     private enum ClearSource: Equatable {
         case storage
@@ -269,11 +295,17 @@ struct ArtworkCacheSettingsRows: View {
         }
     }
 
+    private var clearDomainMessage: String {
+        let enabled = clearDomain.flatMap { SyncDomainSettings.setting(for: $0)?.value() } ?? false
+        return ClearStructuredSyncConfirmation.message(
+            connectivity: session.syncActivity.connectivity,
+            enabled: enabled
+        )
+    }
+
     var body: some View {
         VStack(spacing: 28) {
-            FestivalGlassSection(
-                "Sync", headerIdentifier: "fst.settings.sync.section.sync"
-            ) {
+            UnifiedSyncSettings(session: session, albumArt: AnyView(
                 ConfirmableSettingsToggle(
                     title: "Album Art Sync",
                     detail: "Keep album art on this device so any card or background that "
@@ -284,16 +316,7 @@ struct ArtworkCacheSettingsRows: View {
                     showingDisableConfirmation = true
                 }
                 .accessibilityIdentifier("fst.settings.sync")
-                .festivalAccordion(
-                    $accordion,
-                    follows: syncEnabled && showsProgress ? true : nil
-                )
-                FestivalAccordionContent(accordion) {
-                    if let presentation {
-                        syncProgress(presentation)
-                    }
-                }
-            }
+            ), isVisible: isVisible, focusedControl: $keyboardFocusedControl)
             FestivalGlassSection(
                 "Network Settings",
                 headerIdentifier: "fst.settings.sync.section.network"
@@ -311,11 +334,23 @@ struct ArtworkCacheSettingsRows: View {
                 "Manage Storage",
                 headerIdentifier: "fst.settings.sync.section.storage"
             ) {
+                SettingsStorageRow(session: session, domain: .songs, enabled: false) {}
                 SettingsStorageRow(
                     session: session,
-                    enabled: session.syncStorage.bytes > 0 && !session.isClearingSyncedArtwork
+                    enabled: SyncStorageModel.canClear(bytes: session.syncStorage.bytes, itemCount: session.syncStorage.count)
+                        && !session.isClearingSyncedArtwork,
+                    focusedControl: $keyboardFocusedControl
                 ) {
                     requestClear(from: .storage)
+                }
+                ForEach(SyncDomainID.allCases.filter { $0 != .songs && $0 != .albumArt }, id: \.self) { domain in
+                    let snapshot = session.syncStorage.snapshot(domain)
+                    SettingsStorageRow(session: session, domain: domain,
+                        enabled: SyncStorageModel.canClear(bytes: snapshot.bytes, itemCount: snapshot.itemCount)
+                            && !session.isClearingSyncedData,
+                        focusedControl: $keyboardFocusedControl) {
+                        clearDomain = domain
+                    }
                 }
             }
             SettingsDestructiveBlock(
@@ -323,10 +358,12 @@ struct ArtworkCacheSettingsRows: View {
                 subtitle: "Remove everything Festival Score Tracker has synced to this device.",
                 buttonTitle: "Clear All Synced Data",
                 identifier: "fst.settings.sync.clear-all",
-                enabled: !session.isClearingSyncedArtwork
+                enabled: SyncStorageModel.canClearAll(isClearing: session.isClearingSyncedData),
+                focusedControl: $keyboardFocusedControl
             ) {
                 requestClear(from: .all)
             }
+            SyncSettingsClearError(message: session.syncClearError)
         }
         .task(id: appearanceKey) {
             guard syncEnabled else {
@@ -365,14 +402,7 @@ struct ArtworkCacheSettingsRows: View {
                 break
             }
         }
-        .onChange(of: progress.phase) { old, new in
-            if isVisible, ArtworkSyncPresentation.shouldAnnounceCompletion(
-                old: old, new: new, revealed: revealedThisRun
-            ) {
-                AccessibilityNotification.Announcement(
-                    "Sync complete."
-                ).post()
-            }
+        .onChange(of: progress.phase) { _, new in
             switch new {
             case .complete, .disabled, .idle:
                 revealedThisRun = false
@@ -395,6 +425,7 @@ struct ArtworkCacheSettingsRows: View {
             .accessibilityIdentifier(DisableAlbumArtSyncConfirmation.cancelID)
             Button(DisableAlbumArtSyncConfirmation.confirmLabel, role: .destructive) {
                 syncEnabled = false
+                session.stopArtworkSync()
                 returnFocus(to: "fst.settings.sync")
             }
             .accessibilityIdentifier(DisableAlbumArtSyncConfirmation.confirmID)
@@ -416,6 +447,40 @@ struct ArtworkCacheSettingsRows: View {
         } message: {
             Text(clearSource.message(syncEnabled: syncEnabled))
         }
+        .alert(clearDomain.map(ClearStructuredSyncConfirmation.title) ?? "", isPresented: Binding(
+            get: { clearDomain != nil }, set: { if !$0 { clearDomain = nil } }
+        )) {
+            Button(ClearStructuredSyncConfirmation.cancelLabel, role: .cancel) {
+                if let domain = clearDomain { returnFocus(to: "fst.settings.sync-storage.\(domain.rawValue).clear") }
+            }
+            Button(ClearStructuredSyncConfirmation.confirmLabel, role: .destructive) {
+                if let domain = clearDomain { Task { @MainActor in
+                    let cleared = await session.clearOfflineDomain(domain)
+                    session.recordSyncClearResult(cleared, message: "Couldn’t clear \(domain.areaName). Try again.")
+                    let targetID = cleared
+                        ? "fst.settings.sync-storage.\(domain.rawValue)"
+                        : "fst.settings.sync-storage.\(domain.rawValue).clear"
+                    if !cleared {
+                        clearErrorFocusID = targetID
+                        clearError = true
+                    } else {
+                        returnFocus(to: targetID)
+                    }
+                } }
+                clearDomain = nil
+            }
+            .accessibilityIdentifier(clearDomain.map(ClearStructuredSyncConfirmation.confirmID) ?? "")
+        } message: {
+            Text(clearDomainMessage)
+        }
+        .alert("Couldn’t clear synced data", isPresented: $clearError) {
+            Button("OK", role: .cancel) {
+                if let target = clearErrorFocusID {
+                    clearErrorFocusID = nil
+                    returnFocus(to: target)
+                }
+            }
+        } message: { Text("Try again.") }
         .accessibilityFocusMove(focusReturn)
     }
 
@@ -447,11 +512,10 @@ struct ArtworkCacheSettingsRows: View {
         .accessibilityLabel(presentation.title)
         .accessibilityValue(presentation.spokenValue)
         .accessibilityAddTraits([.isStaticText, .updatesFrequently])
-        .accessibilityIdentifier("fst.settings.sync.progress")
     }
 
     private func requestClear(from source: ClearSource) {
-        guard !session.isClearingSyncedArtwork else { return }
+        guard !(source == .all ? session.isClearingSyncedData : session.isClearingSyncedArtwork) else { return }
         clearSource = source
         showingClearConfirmation = true
     }
@@ -466,26 +530,29 @@ struct ArtworkCacheSettingsRows: View {
             } else {
                 cleared = await session.clearAllSyncedData()
             }
-            returnFocus(to: source.confirmedFocusID)
-            let announcement: String
-            if source == .storage {
-                announcement = cleared
-                    ? (wasSyncEnabled
-                        ? "Album art cleared. Re-syncing album art."
-                        : "Album art cleared.")
-                    : "Couldn’t clear album art. Try again."
-            } else if cleared {
-                announcement = wasSyncEnabled
-                    ? "Synced data cleared. Re-syncing song list and album art."
-                    : "Synced data cleared. Re-syncing song list."
+            session.recordSyncClearResult(cleared, message: source == .all
+                ? "Couldn’t clear all synced data. Try again." : "Couldn’t clear album art. Try again.")
+            if cleared {
+                returnFocus(to: source.confirmedFocusID)
             } else {
-                announcement = "Couldn’t clear all synced data. Try again."
+                clearErrorFocusID = source.openerID
+                clearError = true
             }
+            let announcement = source == .storage
+                ? ClearSyncedDataConfirmation.announcement(
+                    cleared: cleared, syncEnabled: wasSyncEnabled,
+                    connectivity: session.syncActivity.connectivity
+                )
+                : ClearAllSyncedDataConfirmation.announcement(
+                    cleared: cleared, syncEnabled: wasSyncEnabled,
+                    connectivity: session.syncActivity.connectivity
+                )
             AccessibilityNotification.Announcement(announcement).post()
         }
     }
 
     private func returnFocus(to identifier: String) {
+        keyboardFocusedControl = identifier
         focusToken += 1
         focusReturn = AccessibilityFocusRequest(
             target: .identifier(identifier), screenChanged: false, token: focusToken
@@ -529,10 +596,10 @@ struct ArtworkCacheSettingsRows: View {
 
     private var syncCellularDetail: String {
         #if os(macOS)
-        return "Download your full album art library over cellular networks and Personal Hotspots. "
+        return "Download full synced data over cellular networks and Personal Hotspots. "
             + "When off, the full sync waits for Wi-Fi."
         #else
-        return "Download your full album art library over cellular networks. "
+        return "Download full synced data over cellular networks. "
             + "When off, the full sync waits for Wi-Fi."
         #endif
     }
@@ -548,40 +615,73 @@ struct ArtworkCacheSettingsRows: View {
     }
 }
 
+/// The last clear failure remains visible until any subsequent clear succeeds.
+struct SyncSettingsClearError: View {
+    let message: String?
+
+    var body: some View {
+        if let message {
+            Text(message)
+                .font(.subheadline)
+                .foregroundStyle(BrandTokens.gold)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityIdentifier("fst.settings.sync.clear-error")
+                .accessibilityAddTraits(.isStaticText)
+        }
+    }
+}
+
 /// A read-only storage value with a sibling destructive clear action.
 struct SettingsStorageRow: View {
     let session: FestivalSession
+    var domain: SyncDomainID? = nil
     let enabled: Bool
+    var focusedControl: FocusState<String?>.Binding? = nil
     let clear: () -> Void
+    private var resolved: SyncDomainID { domain ?? .albumArt }
+    private var title: String { resolved == .songs ? "Songs Catalogue" : resolved == .albumArt ? "Album Art Storage" : "\(resolved.areaName) Storage" }
+    private var identifier: String { resolved == .albumArt ? "fst.settings.sync-storage" : "fst.settings.sync-storage.\(resolved.rawValue)" }
+    private var bytes: String { resolved == .albumArt ? session.syncStorage.formatted : SyncStorageModel.formatted(session.syncStorage.snapshot(resolved).bytes) }
+    private var count: String? {
+        if resolved == .albumArt { return session.syncStorage.coverCountText }
+        return session.syncStorage.snapshot(resolved).itemCount.map { SyncStorageModel.itemCountText(resolved, $0) }
+    }
+    private var spoken: String { count.map { "\(bytes), \($0)" } ?? bytes }
 
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
             SettingsValueRow(
-                "Album Art Storage",
-                detail: session.syncStorage.coverCountText,
-                spokenValue: session.syncStorage.formatted,
-                identifier: "fst.settings.sync-storage"
+                title,
+                detail: count,
+                spokenValue: spoken,
+                identifier: identifier
             ) {
-                Text(session.syncStorage.formatted)
+                Text(bytes)
                     .font(.body)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            Button(action: clear) {
-                Image(systemName: "trash")
-                    .font(.body.weight(.semibold))
+            .focusable(focusedControl != nil)
+            .optionalFocused(focusedControl, equals: identifier)
+            if resolved != .songs {
+                Button(action: clear) {
+                    Image(systemName: "trash")
+                        .font(.body.weight(.semibold))
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(FestivalSheetActionColor.destructive)
+                .frame(minWidth: targetSize, minHeight: targetSize)
+                .contentShape(Rectangle())
+                .opacity(enabled ? 1 : 0.4)
+                .disabled(!enabled)
+                .accessibilityLabel("Clear \(resolved == .albumArt ? "Album Art" : resolved.areaName)")
+                .accessibilityHint(resolved == .albumArt ? "Removes album art saved on this device." : "Removes saved data on this device.")
+                .accessibilityIdentifier("\(identifier).clear")
+                .optionalFocused(focusedControl, equals: "\(identifier).clear")
+                #if os(macOS)
+                .help("Clear \(resolved == .albumArt ? "Album Art" : resolved.areaName)")
+                #endif
             }
-            .buttonStyle(.plain)
-            .foregroundStyle(FestivalSheetActionColor.destructive)
-            .frame(minWidth: targetSize, minHeight: targetSize)
-            .contentShape(Rectangle())
-            .opacity(enabled ? 1 : 0.4)
-            .disabled(!enabled)
-            .accessibilityLabel("Clear Album Art")
-            .accessibilityHint("Removes album art saved on this device.")
-            .accessibilityIdentifier("fst.settings.sync-storage.clear")
-            #if os(macOS)
-            .help("Clear Album Art")
-            #endif
         }
     }
 
@@ -601,6 +701,7 @@ struct SettingsDestructiveBlock: View {
     let buttonTitle: String
     let identifier: String
     let enabled: Bool
+    var focusedControl: FocusState<String?>.Binding? = nil
     let action: () -> Void
 
     var body: some View {
@@ -618,6 +719,18 @@ struct SettingsDestructiveBlock: View {
             .foregroundStyle(.white)
             .disabled(!enabled)
             .accessibilityIdentifier(identifier)
+            .optionalFocused(focusedControl, equals: identifier)
+        }
+    }
+}
+
+private extension View {
+    @ViewBuilder
+    func optionalFocused(_ binding: FocusState<String?>.Binding?, equals value: String) -> some View {
+        if let binding {
+            focused(binding, equals: value)
+        } else {
+            self
         }
     }
 }

@@ -520,15 +520,28 @@ public actor ArtworkDiskStore {
         generation += 1
         manifestTask?.cancel()
         manifestTask = nil
-        manifest = Manifest()
-        readIndex.reset()
-        currentUsage = 0
-        emitUsage()
+        let reset = {
+            self.manifest = Manifest()
+            self.readIndex.reset()
+            self.currentUsage = 0
+            self.emitUsage()
+        }
         let source = Self.hasCanonicalArtworkLayout(rootDirectory)
             ? rootDirectory.deletingLastPathComponent()
             : rootDirectory
         let parent = syncRootDirectory.deletingLastPathComponent()
-        guard fileManager.fileExists(atPath: source.path) else { return true }
+        var statBuf = stat()
+        if Darwin.lstat(source.path, &statBuf) != 0 {
+            let code = errno
+            if code == ENOENT || code == ENOTDIR {
+                reset()
+                return true
+            }
+            Self.log.error("Artwork clear failed: lstat errno=\(code)")
+            emitUsage()
+            scheduleManifest()
+            return false
+        }
         let trash = parent.appendingPathComponent(
             "Sync.trash-Artwork-\(UUID().uuidString)", isDirectory: true
         )
@@ -536,6 +549,7 @@ public actor ArtworkDiskStore {
         _ = Self.activeTrashLock.withLock { $0.insert(trashPath) }
         do {
             try Self.atomicReplace(from: source, to: trash)
+            reset()
             Task.detached(priority: .utility) {
                 try? FileManager.default.removeItem(at: trash)
                 _ = Self.activeTrashLock.withLock { $0.remove(trashPath) }
@@ -545,11 +559,14 @@ public actor ArtworkDiskStore {
             _ = Self.activeTrashLock.withLock { $0.remove(trashPath) }
             do {
                 try fileManager.removeItem(at: source)
+                reset()
                 return true
             } catch let removeError {
                 Self.log.error(
                     "Artwork clear failed: rename=\(error.localizedDescription) remove=\(removeError.localizedDescription)"
                 )
+                emitUsage()
+                scheduleManifest()
                 return false
             }
         }

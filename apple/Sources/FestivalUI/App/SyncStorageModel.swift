@@ -14,6 +14,67 @@ final class SyncStorageModel {
 
     private(set) var bytes: Int64 = 0
     private(set) var count = 0
+    struct DomainStorageSnapshot: Equatable {
+        var bytes: Int64 = 0
+        var itemCount: Int?
+        var generation: UInt64 = 0
+    }
+    private(set) var domains: [SyncDomainID: DomainStorageSnapshot] = [:]
+    @ObservationIgnored private var minimumDomains: [SyncDomainID: UInt64] = [:]
+    @ObservationIgnored private var domainTimes: [SyncDomainID: ContinuousClock.Instant] = [:]
+    @ObservationIgnored private var domainTasks: [SyncDomainID: Task<Void, Never>] = [:]
+    @ObservationIgnored private var localGeneration: UInt64 = 0
+    func snapshot(_ domain: SyncDomainID) -> DomainStorageSnapshot { domains[domain] ?? .init() }
+    /// Zero-byte files are still retained data and must keep their destructive action available.
+    static func canClear(bytes: Int64, itemCount: Int?) -> Bool {
+        bytes > 0 || (itemCount ?? 0) > 0
+    }
+
+    /// The global clear remains available at zero; it also clears always-on Songs.
+    static func canClearAll(isClearing: Bool) -> Bool { !isClearing }
+
+    /// Allocate strictly local, increasing revisions, independent of service publications.
+    func nextGeneration() -> UInt64 { localGeneration += 1; return localGeneration }
+    func publish(_ domain: SyncDomainID, bytes: Int64, itemCount: Int?, generation: UInt64) {
+        guard generation >= (minimumDomains[domain] ?? 0),
+              generation >= snapshot(domain).generation else { return }
+        localGeneration = max(localGeneration, generation)
+        domains[domain] = .init(bytes: bytes, itemCount: itemCount, generation: generation)
+        domainTimes[domain] = .now
+    }
+    func enqueue(_ domain: SyncDomainID, bytes: Int64, itemCount: Int?, generation: UInt64) {
+        guard generation >= (minimumDomains[domain] ?? 0) else { return }
+        if domainTimes[domain].map({ ContinuousClock.now - $0 >= .milliseconds(250) }) ?? true {
+            publish(domain, bytes: bytes, itemCount: itemCount, generation: generation); return
+        }
+        domainTasks[domain]?.cancel()
+        domainTasks[domain] = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled else { return }
+            self?.publish(domain, bytes: bytes, itemCount: itemCount, generation: generation)
+        }
+    }
+    func reset(domain: SyncDomainID, minimumGeneration: UInt64? = nil) {
+        domainTasks[domain]?.cancel()
+        domainTasks[domain] = nil
+        let next = minimumGeneration ?? (max(localGeneration, snapshot(domain).generation) + 1)
+        localGeneration = max(localGeneration, next)
+        minimumDomains[domain] = max(minimumDomains[domain] ?? 0, next)
+        domains[domain] = .init(generation: next)
+    }
+    static func formatted(_ bytes: Int64) -> String {
+        let formatter = ByteCountFormatter()
+        formatter.countStyle = .file
+        formatter.allowedUnits = [.useBytes, .useKB, .useMB, .useGB]
+        formatter.allowsNonnumericFormatting = false
+        return formatter.string(fromByteCount: bytes)
+    }
+
+    /// One readable item count for a structured domain or the Songs catalogue.
+    static func itemCountText(_ domain: SyncDomainID, _ count: Int) -> String {
+        if domain == .songs { return count == 1 ? "1 song" : "\(count) songs" }
+        return "\(count)"
+    }
     @ObservationIgnored
     private let tasks = OSAllocatedUnfairLock<TaskHandles>(initialState: .init())
     @ObservationIgnored
@@ -81,6 +142,15 @@ final class SyncStorageModel {
         pendingSnapshot = nil
         guard snapshot.generation >= minimumGeneration else { return }
         publish(snapshot)
+    }
+
+    /// Keep a known failed-clear total when the owner cannot currently report retained bytes.
+    func retainArtworkStorage(after snapshot: ArtworkStorageSnapshot) {
+        if snapshot.bytes == 0, snapshot.count == 0, Self.canClear(bytes: bytes, itemCount: count) {
+            publishNow(.init(bytes: bytes, count: count, generation: snapshot.generation))
+        } else {
+            publishNow(snapshot)
+        }
     }
 
     /// Synchronously reset the displayed state and reject earlier disk generations.

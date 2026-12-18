@@ -85,6 +85,10 @@ struct ServiceStatusView: View {
     /// State-specific SF Symbol (a paused or syncing region), or nil for the issue's own.
     let systemImage: String?
     let retry: () -> Void
+    var action: StatusAction? = nil
+    var message: String? = nil
+    var titleIdentifier = "fst.service-status.title"
+    var messageIdentifier = "fst.service-status.message"
 
     @State private var remaining: Int?
     @Environment(\.serviceRetryClock) private var clock
@@ -102,13 +106,19 @@ struct ServiceStatusView: View {
     ///   - retry: Reloads the screen; also called when the countdown ends.
     init(
         _ issue: ServiceIssue, title: String, scope: String? = nil,
-        systemImage: String? = nil, retry: @escaping () -> Void
+        systemImage: String? = nil, retry: @escaping () -> Void,
+        message: String? = nil, action: StatusAction? = nil,
+        titleIdentifier: String = "fst.service-status.title", messageIdentifier: String = "fst.service-status.message"
     ) {
         self.issue = issue
         fallbackTitle = title
         self.scope = scope ?? title
         self.systemImage = systemImage
         self.retry = retry
+        self.message = message
+        self.action = action
+        self.titleIdentifier = titleIdentifier
+        self.messageIdentifier = messageIdentifier
     }
 
     private var reduceMotion: Bool { appReduceMotion || systemReduceMotion }
@@ -125,16 +135,17 @@ struct ServiceStatusView: View {
                         .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityAddTraits(.isHeader)
-                        .accessibilityIdentifier("fst.service-status.title")
-                    Text(issue.message)
+                        .accessibilityIdentifier(titleIdentifier)
+                    Text(message ?? issue.message)
                         .font(.body)
                         .foregroundStyle(FestivalText.primary)
                         .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier(messageIdentifier)
                     if let remaining {
                         countdown(remaining)
                     }
-                    retryButton
+                    if action?.title != nil || action == nil { retryButton }
                 }
                 .padding(24)
                 .frame(maxWidth: .infinity)
@@ -191,8 +202,8 @@ struct ServiceStatusView: View {
     }
 
     private var retryButton: some View {
-        Button(action: retry) {
-            Text(remaining == nil ? "Retry" : "Retry Now")
+        Button(action: action?.handler ?? retry) {
+            Text(action?.title ?? (remaining == nil ? "Retry" : "Retry Now"))
                 .font(.body)
                 .foregroundStyle(BrandTokens.textPrimary)
                 .frame(minWidth: 44, minHeight: 44)
@@ -200,7 +211,7 @@ struct ServiceStatusView: View {
                 .background(BrandTokens.cardBackground, in: RoundedRectangle(cornerRadius: 10))
         }
         .buttonStyle(.plain)
-        .accessibilityIdentifier("fst.service-status.retry")
+        .accessibilityIdentifier(action?.identifier ?? "fst.service-status.retry")
     }
 
     // MARK: - Behavior
@@ -255,6 +266,11 @@ struct ServiceStatusInline: View {
     /// Names what failed when the issue has no title of its own (e.g. "Players
     /// unavailable"), for sections without a heading.
     let fallbackTitle: String?
+    var message: String? = nil
+    var action: StatusAction? = nil
+    var systemImage: String?
+    var titleIdentifier = "fst.service-status.title"
+    var messageIdentifier = "fst.service-status.message"
 
     @State private var remaining: Int?
     @Environment(\.serviceRetryClock) private var clock
@@ -270,13 +286,20 @@ struct ServiceStatusInline: View {
     ///   - fallbackTitle: Shown instead of the message when the issue has no title.
     init(
         _ issue: ServiceIssue, scope: String, showsRetryButton: Bool = true,
-        fallbackTitle: String? = nil, retry: @escaping () -> Void
+        fallbackTitle: String? = nil, retry: @escaping () -> Void,
+        message: String? = nil, action: StatusAction? = nil, systemImage: String? = nil,
+        titleIdentifier: String = "fst.service-status.title", messageIdentifier: String = "fst.service-status.message"
     ) {
         self.issue = issue
         self.scope = scope
         self.retry = retry
         self.showsRetryButton = showsRetryButton
         self.fallbackTitle = fallbackTitle
+        self.message = message
+        self.action = action
+        self.systemImage = systemImage
+        self.titleIdentifier = titleIdentifier
+        self.messageIdentifier = messageIdentifier
     }
 
     var body: some View {
@@ -289,14 +312,18 @@ struct ServiceStatusInline: View {
             : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 10))
         layout {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Image(systemName: ServiceStatusView.symbolName(for: issue))
+                Image(systemName: systemImage ?? ServiceStatusView.symbolName(for: issue))
                     .foregroundStyle(BrandTokens.gold)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(issue.title ?? fallbackTitle ?? issue.message)
+                    Text(issue.title ?? fallbackTitle ?? message ?? issue.message)
                         .font(.footnote)
                         .foregroundStyle(FestivalText.primary)
                         .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier(titleIdentifier)
+                    if let message {
+                        Text(message).font(.footnote).accessibilityIdentifier(messageIdentifier)
+                    }
                     if let remaining {
                         Text("Trying again in \(ServiceStatusView.clock(remaining))")
                             .font(.footnote.monospacedDigit())
@@ -308,7 +335,7 @@ struct ServiceStatusInline: View {
             if !stacked {
                 Spacer(minLength: 8)
             }
-            if showsRetryButton {
+            if showsRetryButton && (action?.title != nil || action == nil) {
                 retryButton
             }
         }
@@ -327,23 +354,23 @@ struct ServiceStatusInline: View {
     /// Retry, a 44×44 pt target on iOS/iPadOS (HIG Accessibility: "Strive for the
     /// platform's recommended minimum control size").
     private var retryButton: some View {
-        let title = remaining == nil ? "Retry" : "Retry Now"
+        let title = action?.title ?? (remaining == nil ? "Retry" : "Retry Now")
         #if os(macOS)
         // The system push button keeps its own size (HIG macOS default 28×28 pt).
-        return Button(title, action: retry)
+        return Button(title, action: action?.handler ?? retry)
             .font(.footnote.weight(.semibold))
             .frame(minHeight: 44)
-            .accessibilityIdentifier("fst.service-status.retry")
+            .accessibilityIdentifier(action?.identifier ?? "fst.service-status.retry")
         #else
         // The frame sits inside the label, as `SectionViewAllLink`'s does: outside it
         // only padded the layout and left a text-sized target (#463).
-        return Button(action: retry) {
+        return Button(action: action?.handler ?? retry) {
             Text(title)
                 .font(.footnote.weight(.semibold))
                 .frame(minWidth: 44, minHeight: 44)
                 .contentShape(Rectangle())
         }
-        .accessibilityIdentifier("fst.service-status.retry")
+        .accessibilityIdentifier(action?.identifier ?? "fst.service-status.retry")
         #endif
     }
 }

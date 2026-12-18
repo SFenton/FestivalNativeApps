@@ -296,11 +296,17 @@ enum UKRootChrome {
                RootChromeTrailingGroups.separatesAccount(chrome: chrome) {
                 ordered.append(installation.fixedSpace)
             }
+            if !page.isEmpty, account.isEmpty, #available(iOS 26.0, *) {
+                ordered.append(installation.fixedSpace)
+            }
+            ordered.append(installation.syncActivity)
+            if !account.isEmpty { ordered.append(installation.syncSpacer) }
             ordered += account
             let trailing = Array(ordered.reversed())
             if !sameObjects(item.rightBarButtonItems ?? [], trailing) {
                 item.rightBarButtonItems = trailing
             }
+            installation.syncIndicator.setVisible(actions.chromeSession.syncActivity.indicatorVisible, animated: false)
         }
     }
 
@@ -326,7 +332,7 @@ enum UKRootChrome {
             if item.leadingItemGroups.isEmpty { item.leftItemsSupplementBackButton = false }
         }
         if (item.rightBarButtonItems ?? []).contains(where: installation.owns) {
-            item.rightBarButtonItems = []
+            item.rightBarButtonItems = (item.rightBarButtonItems ?? []).filter { !installation.owns($0) }
         }
     }
 
@@ -407,6 +413,9 @@ final class UKRootChromeInstallation {
     let profile = UIBarButtonItem(title: nil, image: nil, target: nil, action: nil)
     var stashedLeftBarButtonItems: [UIBarButtonItem]?
     let fixedSpace: UIBarButtonItem
+    let syncSpacer: UIBarButtonItem
+    let syncIndicator: UKSyncActivityIndicator
+    let syncActivity: UIBarButtonItem
     let pageRepresentative: UIBarButtonItem
     let pageGroup: UIBarButtonItemGroup
     let accountGroup = UIBarButtonItemGroup(barButtonItems: [], representativeItem: nil)
@@ -416,10 +425,25 @@ final class UKRootChromeInstallation {
     private var leadingItems: [String: UIBarButtonItem] = [:]
 
     init() {
+        let indicator = UKSyncActivityIndicator()
+        syncIndicator = indicator
         if #available(iOS 26.0, *) {
             fixedSpace = UIBarButtonItem.fixedSpace()
+            syncSpacer = UIBarButtonItem.fixedSpace(8)
         } else {
             fixedSpace = UIBarButtonItem(barButtonSystemItem: .fixedSpace, target: nil, action: nil)
+            let spacer = UIBarButtonItem(barButtonSystemItem: .fixedSpace, target: nil, action: nil)
+            spacer.width = 8
+            syncSpacer = spacer
+        }
+        let activity = UIBarButtonItem(customView: indicator)
+        syncActivity = activity
+        activity.width = 24
+        activity.isEnabled = false
+        if #available(iOS 26.0, *) {
+            activity.hidesSharedBackground = true
+            activity.sharesBackground = false
+            activity.identifier = "fst.shell.sync-activity"
         }
         let representative = UIBarButtonItem(
             title: "More", image: UIImage(systemName: "ellipsis"), target: nil, action: nil
@@ -489,7 +513,8 @@ final class UKRootChromeInstallation {
     /// - Parameter item: The possible shell-owned item.
     /// - Returns: True for page, account, drawer or separating items installed here.
     func owns(_ item: UIBarButtonItem) -> Bool {
-        if item === drawer || item === bell || item === profile || item === fixedSpace {
+        if item === drawer || item === bell || item === profile || item === fixedSpace
+            || item === syncActivity || item === syncSpacer {
             return true
         }
         return pageItems.values.contains { $0 === item }
@@ -565,4 +590,67 @@ final class UKRootChromeInstallation {
         }
     }
 }
+
+/// Non-interactive, zero-layout-shift header activity.
+@MainActor
+final class UKSyncActivityIndicator: UIView {
+    private let arc = UKArcView(size: .navHeader)
+    private var activity: UIActivityIndicatorView?
+    private var visible = false
+    private var transitionToken = UUID()
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        translatesAutoresizingMaskIntoConstraints = false
+        isUserInteractionEnabled = false
+        addSubview(arc)
+        NSLayoutConstraint.activate([
+            widthAnchor.constraint(equalToConstant: 24), heightAnchor.constraint(equalToConstant: 24),
+            arc.centerXAnchor.constraint(equalTo: centerXAnchor), arc.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+        arc.isAccessibilityElement = false
+        arc.exposeAsActivityIndicator(label: "Syncing", identifier: "fst.shell.sync-activity")
+        arc.isAccessibilityElement = false
+        activity = arc.subviews.compactMap { $0 as? UIActivityIndicatorView }.first
+        activity?.isAccessibilityElement = false
+        accessibilityElements = []
+        alpha = 0
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+    func setVisible(_ next: Bool, animated: Bool) {
+        if !next && !animated {
+            transitionToken = UUID()
+            layer.removeAllAnimations()
+            visible = false
+            activity?.isAccessibilityElement = false
+            accessibilityElements = []
+            UIView.performWithoutAnimation {
+                alpha = 0
+            }
+            return
+        }
+        guard visible != next else { return }
+        transitionToken = UUID()
+        let token = transitionToken
+        visible = next
+        activity?.isAccessibilityElement = next
+        if let activity, next { accessibilityElements = [activity] } else { accessibilityElements = [] }
+        let apply = { self.alpha = next ? 1 : 0 }
+        if animated && !UKAccessibility.reduceMotion {
+            UIView.animate(
+                withDuration: next ? SyncActivityIndicatorTransition.fadeInDuration
+                    : SyncActivityIndicatorTransition.fadeOutDuration,
+                delay: 0,
+                options: [.beginFromCurrentState],
+                animations: apply
+            ) { [weak self] finished in
+                guard let self, finished, self.transitionToken == token else { return }
+                self.alpha = next ? 1 : 0
+            }
+        } else {
+            layer.removeAllAnimations()
+            UIView.performWithoutAnimation(apply)
+        }
+    }
+}
+typealias UKSyncActivityView = UKSyncActivityIndicator
 #endif

@@ -36,6 +36,72 @@ struct UKSongsPublicationRefreshTests {
         #expect(songs.reloadKey == before)
     }
 
+    @Test("A failed cold Songs page recovers from a matching live catalogue revision")
+    func failedColdPageRecoversFromMatchingCatalogue() async throws {
+        let session = FestivalSession(factory: { throw FestivalAPIError.invalidResource })
+        let songs = UKSongsViewController(context: UKContext(session: session))
+        songs.loadViewIfNeeded()
+        songs.isVisible = true
+        songs.state = .failed(.offline)
+        songs.refreshFailure = "old failure"
+        session.publicationId = 8
+        session.committedCatalog = publicationTestPayload(title: "Recovered", publication: 8)
+        session.catalogRevision = 1
+        songs.catalogRevisionMayHaveChanged()
+        for _ in 0..<30 {
+            if songs.state.isLoaded { break }
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(songs.state.isLoaded)
+        #expect(songs.visibleSongs.first?.title == "Recovered")
+        #expect(songs.refreshFailure == nil)
+        #expect(songs.lastCatalogRevision == 1)
+        songs.cancelTasks()
+    }
+
+    @Test("A failed cold Songs page never adopts a stale or pending publication")
+    func failedColdPageWaitsForPublication() async throws {
+        let session = FestivalSession(factory: { throw FestivalAPIError.invalidResource })
+        let songs = UKSongsViewController(context: UKContext(session: session))
+        songs.loadViewIfNeeded()
+        songs.isVisible = true
+        songs.state = .failed(.offline)
+        session.publicationId = 8
+        session.pendingPublicationId = 9
+        session.committedCatalog = publicationTestPayload(title: "Older", publication: 8)
+        session.catalogRevision = 1
+        songs.catalogRevisionMayHaveChanged()
+        try? await Task.sleep(for: .milliseconds(40))
+        #expect(!songs.state.isLoaded)
+        #expect(songs.lastCatalogRevision == 0)
+        songs.cancelTasks()
+    }
+
+    @Test("A rollover after quiet-update waiting never adopts the previously matching rows")
+    func quietUpdateRechecksAfterWaiting() async throws {
+        let session = FestivalSession(factory: { throw FestivalAPIError.invalidResource })
+        let songs = UKSongsViewController(context: UKContext(session: session))
+        songs.loadViewIfNeeded()
+        songs.isVisible = true
+        let older = publicationTestPayload(title: "Older", publication: 8)
+        songs.state = .loaded(older)
+        songs.recompute()
+        songs.searchText = "typing"
+        songs.settledSearch = ""
+        session.publicationId = 8
+        session.committedCatalog = publicationTestPayload(title: "Previously matching", publication: 8)
+        session.catalogRevision = 1
+        songs.catalogRevisionMayHaveChanged()
+        try? await Task.sleep(for: .milliseconds(20))
+        session.publicationId = 9
+        session.pendingPublicationId = 10
+        songs.searchText = ""
+        try? await Task.sleep(for: .milliseconds(100))
+        #expect(songs.visibleSongs.first?.title == "Older")
+        #expect(songs.lastCatalogRevision == 0)
+        songs.cancelTasks()
+    }
+
     @Test("Unchanged publication advances state without entering the R9 reload gate")
     func silentAdoptionDoesNotRefresh() {
         let session = FestivalSession(factory: {

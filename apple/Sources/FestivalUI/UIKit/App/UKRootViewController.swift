@@ -155,6 +155,22 @@ final class UKRootViewController: UIViewController {
         observations.observe { [weak self] in self?.sessionChanged() }
         observations.observe { [weak self] in self?.refreshChromeFromState() }
         observations.observe { [weak self] in self?.refreshNotifications() }
+        observations.observe { [weak self] in
+            guard let self else { return }
+            let activity = self.session.syncActivity
+            _ = activity.isBusy
+            _ = activity.indicatorVisible
+            _ = activity.indicatorHidesImmediately
+            _ = activity.isManualSyncInFlight
+            _ = activity.connectivity
+            _ = activity.headerAccessibilityLabel
+            for controller in self.chromeControllers.allObjects {
+                if let indicator = controller.navigationItem.rightBarButtonItems?.compactMap({ $0.customView as? UKSyncActivityIndicator }).first {
+                    indicator.setVisible(activity.indicatorVisible,
+                        animated: activity.indicatorVisible || !activity.indicatorHidesImmediately)
+                }
+            }
+        }
         NotificationCenter.default.addObserver(
             self, selector: #selector(settingsChanged), name: UKSettings.didChange, object: nil
         )
@@ -197,6 +213,7 @@ final class UKRootViewController: UIViewController {
         session.acquireLiveUpdates(liveToken)
         guard let scene = notification.object as? UIWindowScene,
               scene === view.window?.windowScene else { return }
+        session.syncActivity.sceneBackgrounded(false)
         backgroundRegistration.reclaim()
         guard needsNotificationRefreshOnForeground else { return }
         needsNotificationRefreshOnForeground = false
@@ -206,6 +223,7 @@ final class UKRootViewController: UIViewController {
     @objc private func sceneBackground(_ notification: Notification) {
         session.releaseLiveUpdates(liveToken)
         guard let scene = notification.object as? UIWindowScene, scene === view.window?.windowScene else { return }
+        session.syncActivity.sceneBackgrounded(true)
         needsNotificationRefreshOnForeground = true
     }
 

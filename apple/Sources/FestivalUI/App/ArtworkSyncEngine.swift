@@ -21,7 +21,47 @@ enum SyncFailureKind: Equatable, Sendable {
 /// Bounded, foreground-only bulk synchronization over the user-controlled disk cache.
 @MainActor
 @Observable
-final class SyncCoordinator {
+final class SyncCoordinator: SyncDomainEngine {
+    var domain: SyncDomainID { .albumArt }
+    var activity: SyncDomainActivity {
+        if manualActivity {
+            if case .syncing = progress.phase, progress.total > 0 {
+                return .syncing(.init(completed: progress.cached, total: progress.total))
+            }
+            return .syncing(nil)
+        }
+        switch progress.phase {
+        case .disabled: return .disabled
+        case .idle: return .idle(lastCompleted: nil)
+        case .complete: return .idle(lastCompleted: completionDate)
+        case .syncing: return .syncing(progress.total == 0 ? nil : .init(completed: progress.cached, total: progress.total))
+        case let .paused(reason):
+            return .paused(SyncPauseReason(rawValue: reason.rawValue) ?? .unreachable)
+        }
+    }
+    var isColdOrBulk: Bool {
+        if manualActivity { return true }
+        guard case .syncing = progress.phase else { return false }
+        return progress.total > 0 && (progress.cached == 0 || progress.total - progress.cached >= 10)
+    }
+    var lastCompleted: Date? { progress.phase == .complete ? completionDate : nil }
+    @ObservationIgnored private var manualActivity = false
+    @ObservationIgnored private var manualSyncPending = false
+    func syncNow() {
+        backoffTask?.cancel(); backoffTask = nil; backoffUntil = nil
+        probedSyncThisLaunch = false
+        manualActivity = true
+        if activePassTask != nil {
+            manualSyncPending = true
+            rerunRequested = true
+            publish(.init(phase: .syncing), force: true)
+        } else {
+            manualSyncPending = false
+            publish(.init(phase: .syncing), force: true)
+            refresh()
+        }
+    }
+    func clear() async -> SyncClearResult { await session?.clearSyncedArtwork() == true ? .cleared : .failed("Couldn’t clear album art.") }
     nonisolated static let maxConcurrentWorkers = 4
     struct Inputs: Equatable, Sendable {
         let sceneActive: Bool
@@ -119,6 +159,7 @@ final class SyncCoordinator {
     )
     private(set) var syncStartedAt: ContinuousClock.Instant?
     private(set) var progress = ArtworkSyncProgress(phase: .disabled)
+    @ObservationIgnored private var completionDate: Date?
     var hasScheduledRetry: Bool { backoffTask != nil }
     /// Debug journeys can seed a stable Settings snapshot without a live sync pass.
     var settingsProgress: ArtworkSyncProgress {
@@ -230,6 +271,7 @@ final class SyncCoordinator {
                         self.observedSyncEnabled = syncEnabled
                         self.observedSyncOnCellular = syncOnCellular
                         self.observedImageArtOnCellular = imageArtOnCellular
+                        if !syncEnabled { self.session?.stopArtworkSync() }
                         self.cancelActivePassForPolicyChange()
                         self.scheduleEvaluation()
                     } else if backgroundEvent {
@@ -408,6 +450,8 @@ final class SyncCoordinator {
 
     /// Invalidate every in-flight pass before an explicit synced-data clear.
     func cancelForClear() {
+        manualActivity = false
+        manualSyncPending = false
         passGeneration &+= 1
         rerunRequested = false
         defaultsCoalescing?.cancel()
@@ -480,6 +524,13 @@ extension ArtworkSyncEngine {
             rerunRequested = true
             return
         }
+        if manualSyncPending {
+            backoffTask?.cancel()
+            backoffTask = nil
+            backoffUntil = nil
+            probedSyncThisLaunch = false
+            manualSyncPending = false
+        }
         defaultsCoalescing = nil
         passGeneration &+= 1
         let generation = passGeneration
@@ -496,6 +547,8 @@ extension ArtworkSyncEngine {
     }
 
     func cancelActivePassForPolicyChange() {
+        manualActivity = false
+        manualSyncPending = false
         passGeneration &+= 1
         activePassTask?.cancel()
         activePassTask = nil
@@ -1304,6 +1357,11 @@ private extension ArtworkSyncEngine {
             }
         } else {
             syncStartedAt = nil
+        }
+        if value.phase == .complete, progress.phase != .complete { completionDate = .now }
+        if value.phase != .syncing {
+            if manualSyncPending { return }
+            manualActivity = false
         }
         progress = value
     }

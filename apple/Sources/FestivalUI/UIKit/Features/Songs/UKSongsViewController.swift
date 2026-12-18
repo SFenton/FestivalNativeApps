@@ -634,8 +634,8 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
         guard isVisible, revision != shownRevision, !refreshing else { return .none }
         if case .loaded = state,
            let committed = session.committedCatalogPayload,
-           !committed.isStale,
-           committed.observedPublicationId == session.publicationId,
+           SongsCatalogSource.canApplyQuietUpdate(committed, publicationId: session.publicationId,
+               pendingPublicationId: session.pendingPublicationId),
            let renderedVisibleInputs {
             let nextPipeline = SongsPipeline(
                 session: session, payload: committed, settings: settings,
@@ -795,6 +795,7 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
     func reloadCatalogue(
         publicationRefresh: Bool = false, userInitiated: Bool = false
     ) async {
+        let startedRevision = session.publicationRevision
         if !publicationRefresh, !state.isLoading {
             // A retry after failure without user input reads as loading; a pull or a loaded
             // catalogue's reload reads as refreshing.
@@ -835,7 +836,44 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
                 await SongsPipeline.primeFirstArtwork(for: updated, session: session, instrument: instrument, settings: settings)
                 try Task.checkCancellation()
             }
-            state = .loaded(updated)
+            var adopted = updated
+            if !SongsCatalogSource.canAdoptReloadedPayload(adopted, publicationId: session.publicationId,
+                pendingPublicationId: session.pendingPublicationId, revision: session.publicationRevision,
+                startedRevision: startedRevision) {
+                guard prior == nil else { return }
+                await session.awaitPublicationStaging()
+                try Task.checkCancellation()
+                guard session.publicationRevision == startedRevision else { return }
+                if let committed = session.committedCatalog,
+                   SongsCatalogSource.canAdoptReloadedPayload(committed, publicationId: session.publicationId,
+                       pendingPublicationId: session.pendingPublicationId, revision: session.publicationRevision,
+                       startedRevision: startedRevision) {
+                    adopted = committed
+                } else if !SongsCatalogSource.canAdoptReloadedPayload(adopted, publicationId: session.publicationId,
+                    pendingPublicationId: session.pendingPublicationId, revision: session.publicationRevision,
+                    startedRevision: startedRevision) {
+                    let refreshed = try await session.currentCatalog()
+                    try Task.checkCancellation()
+                    await session.awaitPublicationStaging()
+                    try Task.checkCancellation()
+                    guard session.publicationRevision == startedRevision else { return }
+                    if let committed = session.committedCatalog,
+                       SongsCatalogSource.canAdoptReloadedPayload(committed, publicationId: session.publicationId,
+                           pendingPublicationId: session.pendingPublicationId, revision: session.publicationRevision,
+                           startedRevision: startedRevision) {
+                        adopted = committed
+                    } else if SongsCatalogSource.canAdoptReloadedPayload(refreshed, publicationId: session.publicationId,
+                        pendingPublicationId: session.pendingPublicationId, revision: session.publicationRevision,
+                        startedRevision: startedRevision) {
+                        adopted = refreshed
+                    } else {
+                        state = .failed(.unavailable(retryAfter: nil))
+                        recompute()
+                        return
+                    }
+                }
+            }
+            state = .loaded(adopted)
             refreshFailure = nil
         } catch is CancellationError {
             return
@@ -854,7 +892,7 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
     }
 
     /// Apply same-publication deltas in place, waiting for active user input to stop.
-    private func catalogRevisionMayHaveChanged() {
+    func catalogRevisionMayHaveChanged() {
         let revision = session.catalogRevision
         guard isVisible, revision != lastCatalogRevision else { return }
         if deferredPublicationRevision != nil {
@@ -868,17 +906,18 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
             guard let self else { return }
             while !Task.isCancelled {
                 let busy = self.refreshing || self.searchText != self.settledSearch
-                    || self.isUserInteractingWithList
+                    || self.isUserInteractingWithList || self.session.isCatalogLoading
                 if !busy { break }
                 try? await Task.sleep(for: .milliseconds(50))
             }
             guard !Task.isCancelled,
-                  self.state.isLoading || self.state.isLoaded,
+                  self.isVisible, !self.refreshing, self.searchText == self.settledSearch,
                   let payload = self.session.committedCatalogPayload,
-                  !payload.isStale,
-                  payload.observedPublicationId == self.session.publicationId else {
+                  SongsCatalogSource.canApplyQuietUpdate(payload, publicationId: self.session.publicationId,
+                      pendingPublicationId: self.session.pendingPublicationId) else {
                 return
             }
+            let revision = self.session.catalogRevision
             if case let .loaded(displayed) = self.state,
                displayed.catalog == payload.catalog,
                displayed.isStale == payload.isStale,
@@ -888,6 +927,7 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
             }
             self.lastCatalogRevision = revision
             self.state = .loaded(payload)
+            self.refreshFailure = nil
             self.recompute()
         }
     }

@@ -407,6 +407,8 @@ def check_sync_settings_v4_guards(root: Path, report: Report) -> None:
          "clearArtwork", r"Sync\.trash-Artwork-\\\("),
         ("apple/Sources/FestivalCore/SongsSyncStore.swift",
          "clear", r"Sync\.trash-Songs-\\\("),
+        ("apple/Sources/FestivalUI/App/OfflineSyncStore.swift",
+         "clear", r"Sync\.trash-"),
     )
     for disk_rel, function, trash_pattern in stores:
         disk = root / disk_rel

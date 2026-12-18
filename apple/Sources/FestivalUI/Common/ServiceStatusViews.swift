@@ -80,10 +80,14 @@ struct ServiceUnavailableView: View {
     /// State-specific SF Symbol, or nil for the generic warning glyph.
     var systemImage: String?
     let retry: () -> Void
+    var action: StatusAction? = nil
+    var titleIdentifier = "fst.service-status.title"
+    var messageIdentifier = "fst.service-status.message"
 
     var body: some View {
         ServiceStatusView(
-            .other(message: message), title: title, systemImage: systemImage, retry: retry
+            .other(message: message), title: title, systemImage: systemImage, retry: retry, action: action,
+            titleIdentifier: titleIdentifier, messageIdentifier: messageIdentifier
         )
     }
 }

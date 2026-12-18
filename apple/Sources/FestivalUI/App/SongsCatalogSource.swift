@@ -39,5 +39,25 @@ struct SongsCatalogSource {
         }
         return .initial
     }
+
+    /// A failed or loading Songs view may recover only from the current live publication.
+    static func canApplyQuietUpdate(
+        _ payload: CatalogPayload?, publicationId: Int?, pendingPublicationId: Int?
+    ) -> Bool {
+        guard let payload, !payload.isStale, pendingPublicationId == nil,
+              let publicationId else { return false }
+        return payload.observedPublicationId == publicationId
+    }
+
+    /// Allow an initial disk catalogue only before any publication rollover; a reload
+    /// suspended for artwork must never replace rows with another publication's bytes.
+    static func canAdoptReloadedPayload(
+        _ payload: CatalogPayload, publicationId: Int?, pendingPublicationId: Int?,
+        revision: Int, startedRevision: Int
+    ) -> Bool {
+        guard pendingPublicationId == nil else { return false }
+        if payload.isStale { return publicationId == nil && revision == startedRevision }
+        return publicationId == nil || payload.observedPublicationId == publicationId
+    }
 }
 

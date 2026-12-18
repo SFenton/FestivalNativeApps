@@ -90,6 +90,11 @@ public struct MacRootView: View {
             UserDefaults.standard.set(SettingsPane.paths.rawValue, forKey: SettingsPane.storageKey)
             openSettings()
         })
+        .environment(\.openSyncSettings, OpenSyncSettingsAction { request in
+            if let request { UserDefaults.standard.set(request.storedValue, forKey: SyncSettingsFocusRequest.storageKey) }
+            UserDefaults.standard.set(SettingsPane.sync.rawValue, forKey: SettingsPane.storageKey)
+            openSettings()
+        })
         // The model reads its visible rows live, so the captured flag never goes stale.
         .environment(\.profileButtonAction, ProfileButtonHandler(statisticsVisible: true) {
             navigation.pressProfileButton(hasPlayer: session.selectedPlayer != nil)
@@ -395,6 +400,11 @@ struct MacGlobalToolbarItems: ToolbarContent {
     let model: MacAppModel
 
     var body: some ToolbarContent {
+        ToolbarItem(placement: .primaryAction) {
+            FestivalNavSyncIndicator(visible: model.session.syncActivity.indicatorVisible,
+                hidesImmediately: model.session.syncActivity.indicatorHidesImmediately)
+        }
+        .syncIndicatorItemBackground()
         ToolbarItemGroup(placement: .primaryAction) {
             // "Search Festival", like Edit › Search Festival…: Songs' inline filter field
             // is the toolbar's system "Search" item, so two items named "Search" were

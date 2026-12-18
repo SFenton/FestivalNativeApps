@@ -168,6 +168,7 @@
     },
     {
       "id": "service-status",
+      "hig": ["https://developer.apple.com/design/human-interface-guidelines/accessibility", "https://developer.apple.com/design/human-interface-guidelines/progress-indicators"],
       "status": "pending",
       "source": "FortniteFestivalWeb/src/api/client.ts:119",
       "states": ["scrape-freeze-countdown", "scrape-freeze-retrying", "unavailable", "offline", "syncing", "not-found", "other", "inline"],

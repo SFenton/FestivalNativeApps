@@ -12,6 +12,7 @@ final class UKArtworkCacheSettingsRows {
     let imageArtCellularToggle: UKSettingsToggleRow
     let storageRow: UKSettingsStorageRow
     var onStorageStateChanged: (() -> Void)?
+    var onClearResult: ((Bool, String) -> Void)?
     var announce: (String) -> Void = {
         UIAccessibility.post(notification: .announcement, argument: $0)
     }
@@ -44,7 +45,7 @@ final class UKArtworkCacheSettingsRows {
         accordion = UKSettingsAccordionRow(isOpen: false) { progressView }
         cellularToggle = UKSettingsToggleRow(
             title: "Sync on Cellular",
-            detail: "Download your full album art library over cellular networks. "
+            detail: "Download full synced data over cellular networks. "
                 + "When off, the full sync waits for Wi-Fi.",
             key: "fst.settings.syncOnCellular",
             default: false,
@@ -68,7 +69,7 @@ final class UKArtworkCacheSettingsRows {
             )
         }
         toggle.confirmsChange = { !$0 && UKSettings.syncAlbumArt }
-        toggle.onConfirmationRequested = { [weak self] in
+        toggle.onConfirmationRequested = { [weak self] _ in
             self?.confirmDisableAlbumArtSync()
         }
         toggle.onChange = { [weak self] _ in
@@ -102,10 +103,10 @@ final class UKArtworkCacheSettingsRows {
             session.syncStorage.formatted, detail: session.syncStorage.coverCountText
         )
         storageRow.setEnabled(
-            session.syncStorage.bytes > 0 && !session.isClearingSyncedArtwork
+            SyncStorageModel.canClear(bytes: session.syncStorage.bytes, itemCount: session.syncStorage.count)
+                && !session.isClearingSyncedArtwork
         )
         onStorageStateChanged?()
-        announceCompletionIfNeeded(progress.phase)
         guard UKSettings.bool("fst.settings.syncEnabled", default: true),
               let presentation = ArtworkSyncPresentation.content(
                 for: progress,
@@ -210,6 +211,7 @@ final class UKArtworkCacheSettingsRows {
 
     private func turnOffAlbumArtSyncNow() {
         UKSettingsStore.set(false, forKey: "fst.settings.syncEnabled")
+        session.stopArtworkSync()
         collapseImmediatelyIfNeeded()
         refresh()
         session.artworkSyncEngine.refresh()
@@ -264,22 +266,18 @@ final class UKArtworkCacheSettingsRows {
                 }
                 self.refresh()
                 UIAccessibility.post(
-                    notification: .layoutChanged, argument: confirmFocus
+                    notification: .layoutChanged, argument: cleared ? confirmFocus : source
                 )
-                let announcement: String
-                if !clearsAll {
-                    announcement = cleared
-                        ? (syncEnabled
-                            ? "Album art cleared. Re-syncing album art."
-                            : "Album art cleared.")
-                        : "Couldn’t clear album art. Try again."
-                } else if cleared {
-                    announcement = syncEnabled
-                        ? "Synced data cleared. Re-syncing song list and album art."
-                        : "Synced data cleared. Re-syncing song list."
-                } else {
-                    announcement = "Couldn’t clear all synced data. Try again."
-                }
+                let announcement = clearsAll
+                    ? ClearAllSyncedDataConfirmation.announcement(
+                        cleared: cleared, syncEnabled: syncEnabled,
+                        connectivity: self.session.syncActivity.connectivity
+                    )
+                    : ClearSyncedDataConfirmation.announcement(
+                        cleared: cleared, syncEnabled: syncEnabled,
+                        connectivity: self.session.syncActivity.connectivity
+                    )
+                self.onClearResult?(cleared, announcement)
                 self.announce(announcement)
             }
         })
@@ -359,23 +357,27 @@ final class UKArtworkCacheSettingsRows {
 /// A canonical value row with one sibling, explicitly destructive clear action.
 @MainActor
 final class UKSettingsStorageRow: UIView {
-    let valueRow = UKSettingsValueRow(
-        "Album Art Storage",
-        value: "0 KB",
-        identifier: "fst.settings.sync-storage"
-    )
+    let domain: SyncDomainID?
+    let valueRow: UKSettingsValueRow
     let clearButton = UIButton(type: .system)
     var onClear: (() -> Void)?
 
-    init() {
+    init(domain: SyncDomainID? = nil) {
+        self.domain = domain
+        let title = domain == .songs ? "Songs Catalogue" : domain == nil || domain == .albumArt ? "Album Art Storage" : "\(domain!.areaName) Storage"
+        let identifier = domain == nil || domain == .albumArt ? "fst.settings.sync-storage" : "fst.settings.sync-storage.\(domain!.rawValue)"
+        valueRow = UKSettingsValueRow(title, value: "0 B", identifier: identifier)
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         let trashIcon = UIImage(systemName: "trash")
         clearButton.setImage(trashIcon, for: .normal)
         clearButton.tintColor = UKModalStyle.destructive
         clearButton.accessibilityLabel = "Clear Album Art"
-        clearButton.accessibilityHint = "Removes album art saved on this device."
-        clearButton.accessibilityIdentifier = "fst.settings.sync-storage.clear"
+        clearButton.accessibilityHint = domain == nil || domain == .albumArt
+            ? "Removes album art saved on this device." : "Removes saved data on this device."
+        clearButton.accessibilityIdentifier = "\(identifier).clear"
+        clearButton.accessibilityLabel = "Clear \(domain?.areaName ?? "Album Art")"
+        clearButton.isHidden = domain == .songs
         clearButton.showsLargeContentViewer = true
         clearButton.largeContentTitle = "Clear Album Art"
         clearButton.largeContentImage = trashIcon
@@ -399,7 +401,7 @@ final class UKSettingsStorageRow: UIView {
             stack.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
         isAccessibilityElement = false
-        accessibilityElements = [valueRow, clearButton]
+        accessibilityElements = domain == .songs ? [valueRow] : [valueRow, clearButton]
     }
 
     @available(*, unavailable)
@@ -464,5 +466,7 @@ final class UKArtworkCacheProgressView: UIView {
         accessibilityLabel = presentation.title
         accessibilityValue = presentation.spokenValue
     }
+
+    func setBarVisible(_ visible: Bool) { bar.isHidden = !visible }
 }
 #endif

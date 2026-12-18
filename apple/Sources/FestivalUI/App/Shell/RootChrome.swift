@@ -79,10 +79,21 @@ struct OpenAppSettingsAction: Equatable {
     static func == (lhs: Self, rhs: Self) -> Bool { true }
 }
 
+/// Opens the Sync Settings pane, including when the Mac Settings window is already open.
+struct OpenSyncSettingsAction: Equatable {
+    let handler: @MainActor (SyncSettingsFocusRequest?) -> Void
+    @MainActor func callAsFunction(_ request: SyncSettingsFocusRequest? = nil) { handler(request) }
+    @MainActor func callAsFunction(_ domain: SyncDomainID?) {
+        handler(domain.map(SyncSettingsFocusRequest.init(domain:)))
+    }
+    static func == (lhs: Self, rhs: Self) -> Bool { true }
+}
+
 extension EnvironmentValues {
     /// Opens Settings; nil outside the root shell (hosted tests), where callers hide
     /// their Settings action.
     @Entry var openAppSettings: OpenAppSettingsAction? = nil
+    @Entry var openSyncSettings: OpenSyncSettingsAction? = nil
     /// Opens the profile selection sheet owned by the root shell.
     @Entry var openProfile = OpenProfileAction(handler: {})
     /// The profile button (avatar) press: the selected player's Statistics page, or the
@@ -286,6 +297,16 @@ extension ToolbarContent {
         } else {
             visibilityPriority(.automatic)
         }
+    }
+}
+#endif
+
+#if os(macOS)
+extension ToolbarContent {
+    /// The idle sync item must not produce an empty Liquid Glass bubble beside Search.
+    @ToolbarContentBuilder
+    func syncIndicatorItemBackground() -> some ToolbarContent {
+        if #available(macOS 26.0, *) { sharedBackgroundVisibility(.hidden) } else { self }
     }
 }
 #endif

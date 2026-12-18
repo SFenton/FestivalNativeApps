@@ -24,6 +24,7 @@ final class UKSettingsViewController: UKSettingsScrollPage {
     private var toggles: [() -> Void] = []
     private var refreshers: [() -> Void] = []
     private var artworkCacheSettings: [UKArtworkCacheSettingsRows] = []
+    private var unifiedSyncSettings: UKUnifiedSyncSettings?
     private var serviceInfo: UKSettingsServiceInfoSection?
     private var serviceVersion: String?
     private var serviceVersionFailed = false
@@ -38,6 +39,7 @@ final class UKSettingsViewController: UKSettingsScrollPage {
     private var feedbackSent = FeedbackSentPresentation()
     private var feedbackRows: [FeedbackKind: UIView] = [:]
     private weak var rootTopicGrid: UKProfileColumnGrid?
+    private let resetSyncNotice = UKLabel("Sync settings weren't re-enabled while offline.", style: .footnote)
 
     /// Creates the page.
     ///
@@ -112,6 +114,7 @@ final class UKSettingsViewController: UKSettingsScrollPage {
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         updateOpenDetail()
+        unifiedSyncSettings?.focusRequested()
     }
 
     override func viewDidDisappear(_ animated: Bool) {
@@ -285,28 +288,34 @@ final class UKSettingsViewController: UKSettingsScrollPage {
         )
         let artworkCache = UKArtworkCacheSettingsRows(session: context.session, presenter: self)
         artworkCacheSettings.append(artworkCache)
+        let unified = UKUnifiedSyncSettings(session: context.session, presenter: self, artwork: artworkCache.toggle)
+        unifiedSyncSettings = unified
+        artworkCache.onClearResult = { [weak unified] cleared, message in
+            unified?.recordClearResult(cleared, message: message, announce: false)
+        }
         syncSection.setRows([
-            artworkCache.toggle,
-            artworkCache.accordion,
+            unified.overview, unified.accordion, unified.now, unified.clearErrorRow,
         ])
         networkSection.setRows([
             artworkCache.cellularToggle,
             artworkCache.imageArtCellularToggle,
         ])
-        storageSection.setRows([artworkCache.storageRow])
+        storageSection.setRows([unified.storage.first { $0.domain == .songs }!, artworkCache.storageRow]
+            + unified.storage.filter { $0.domain != .songs && $0.domain != .albumArt })
+        refreshers.append { [weak unified] in unified?.sync() }
         let clearBlock = UKSettingsButtons.destructiveBlock(
             title: "Clear Synced Data",
             subtitle: "Remove everything Festival Score Tracker has synced to this device.",
             buttonTitle: "Clear All Synced Data",
             identifier: "fst.settings.sync.clear-all",
-            enabled: !context.session.isClearingSyncedArtwork
+            enabled: SyncStorageModel.canClearAll(isClearing: context.session.isClearingSyncedData)
         ) { [weak artworkCache] source in
             artworkCache?.confirmClear(
                 from: source, confirmFocus: source, clearsAll: true
             )
         }
         let refreshClear = { [weak clearButton = clearBlock.button, weak session = context.session] in
-            let enabled = !(session?.isClearingSyncedArtwork ?? false)
+            let enabled = SyncStorageModel.canClearAll(isClearing: session?.isClearingSyncedData ?? false)
             if let clearButton {
                 clearButton.isEnabled = enabled
             }
@@ -316,6 +325,7 @@ final class UKSettingsViewController: UKSettingsScrollPage {
         refreshClear()
         return [
             ("sync-section", syncSection),
+            ("areas-section", unified.areas),
             ("network-section", networkSection),
             ("storage-section", storageSection),
             ("clear-synced-data", clearBlock.view),
@@ -760,7 +770,7 @@ final class UKSettingsViewController: UKSettingsScrollPage {
     // MARK: Reset
 
     private func resetBlock() -> UIView {
-        UKSettingsButtons.destructiveBlock(
+        let block = UKSettingsButtons.destructiveBlock(
             title: "Reset Settings",
             subtitle: "Restore all settings to their default values.",
             buttonTitle: "Reset App Settings",
@@ -768,6 +778,12 @@ final class UKSettingsViewController: UKSettingsScrollPage {
         ) { [weak self] button in
             self?.confirmReset(from: button)
         }.view
+        resetSyncNotice.isHidden = true
+        resetSyncNotice.accessibilityIdentifier = "fst.settings.sync.reset-offline"
+        let stack = UIStackView(arrangedSubviews: [block, resetSyncNotice])
+        stack.axis = .vertical
+        stack.spacing = 8
+        return stack
     }
 
     private func confirmReset(from source: UIView) {
@@ -786,7 +802,11 @@ final class UKSettingsViewController: UKSettingsScrollPage {
 
     /// Restore app settings only, never a selected profile or Songs navigation.
     func resetAppSettings() {
-        SettingsRegistry.resetAll()
+        let result = SettingsRegistry.resetAll(connectivity: context.session.syncActivity.connectivity)
+        resetSyncNotice.isHidden = !result.skippedOfflineSyncDomains
+        if result.skippedOfflineSyncDomains {
+            UIAccessibility.post(notification: .announcement, argument: "Sync settings weren't re-enabled while offline.")
+        }
         syncAll()
     }
 }

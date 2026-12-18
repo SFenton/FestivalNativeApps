@@ -3,6 +3,8 @@ import SwiftUI
 import Observation
 #if os(iOS)
 import UIKit
+#elseif os(macOS)
+import AppKit
 #endif
 
 // MARK: - Focus requests
@@ -108,7 +110,7 @@ final class AccessibilityFocusTrace {
 // MARK: - Anchor
 
 extension View {
-    /// Move assistive-technology focus when `request` changes (iOS; a no-op on macOS).
+    /// Move assistive-technology focus when `request` changes (iOS and macOS).
     ///
     /// The anchor fills the modified view, so a `.topHeading` request searches exactly
     /// its frame. The move waits out the presentation (0.5 s) and runs only while an
@@ -119,6 +121,8 @@ extension View {
     func accessibilityFocusMove(_ request: AccessibilityFocusRequest?) -> some View {
         #if os(iOS)
         background { AccessibilityFocusAnchor(request: request).accessibilityHidden(true) }
+        #elseif os(macOS)
+        background { MacAccessibilityFocusAnchor(request: request).accessibilityHidden(true) }
         #else
         self
         #endif
@@ -248,6 +252,151 @@ struct AccessibilityFocusAnchor: UIViewRepresentable {
                 // Also the subviews: a SwiftUI hosting view vends its own nodes but not the
                 // UIKit views it hosts (navigation bars, toolbar buttons).
                 if let view = object as? UIView, !object.isAccessibilityElement {
+                    for child in view.subviews { visit(child, depth: depth + 1) }
+                }
+            }
+            visit(root, depth: 0)
+            return out
+        }
+    }
+}
+#elseif os(macOS)
+/// AppKit side of ``SwiftUI/View/accessibilityFocusMove(_:)``: walks the window's
+/// accessibility hierarchy and moves VoiceOver/keyboard focus to the requested target.
+struct MacAccessibilityFocusAnchor: NSViewRepresentable {
+    let request: AccessibilityFocusRequest?
+
+    func makeNSView(context: Context) -> AnchorView {
+        let view = AnchorView()
+        view.setAccessibilityElement(false)
+        return view
+    }
+
+    func updateNSView(_ view: AnchorView, context: Context) {
+        guard let request, request != view.handled else { return }
+        view.handled = request
+        view.schedule(request, attempt: 0)
+    }
+
+    @MainActor
+    final class AnchorView: NSView {
+        var handled: AccessibilityFocusRequest?
+
+        /// Try after the presentation, then up to ``AccessibilityFocusRequest/retryLimit`` more
+        /// times while the target is missing.
+        func schedule(_ request: AccessibilityFocusRequest, attempt: Int) {
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: attempt == 0
+                    ? AccessibilityFocusRequest.firstAttemptDelay : AccessibilityFocusRequest.retryDelay)
+                guard let self, self.handled == request else { return }
+                guard NSWorkspace.shared.isVoiceOverEnabled || NSWorkspace.shared.isSwitchControlEnabled
+                    || AccessibilityFocusTrace.isEnabled else { return }
+                if !self.move(request) {
+                    if attempt < AccessibilityFocusRequest.retryLimit {
+                        self.schedule(request, attempt: attempt + 1)
+                    } else if let contentView = self.window?.contentView {
+                        let names = Self.elements(in: contentView).compactMap { element -> String? in
+                            let id = Self.identifier(of: element)
+                            let label = Self.label(of: element)
+                            return id.isEmpty ? nil : "\(id)=\(label.prefix(20))"
+                        }
+                        AccessibilityFocusTrace.shared.record("missing: \(names.prefix(40).joined(separator: "; "))")
+                    }
+                }
+            }
+        }
+
+        /// Move focus to the requested element and post the AppKit accessibility notification.
+        ///
+        /// - Returns: False when no element matched yet.
+        @discardableResult
+        func move(_ request: AccessibilityFocusRequest) -> Bool {
+            guard let window, let root = window.contentView else { return false }
+            let elements = Self.elements(in: root)
+            let chosen: NSObject?
+            switch request.target {
+            case .topHeading:
+                let rectInWindow = convert(bounds, to: nil)
+                let region = window.convertToScreen(rectInWindow)
+                let candidates = elements.map { element in
+                    AccessibilityFocusChoice.Candidate(
+                        label: Self.label(of: element),
+                        identifier: Self.identifier(of: element),
+                        frame: Self.frame(of: element),
+                        isHeading: Self.isHeading(element)
+                    )
+                }
+                chosen = AccessibilityFocusChoice.topHeading(candidates, in: region).map { elements[$0] }
+            case .identifier(let id, let fallbackLabel):
+                chosen = elements.first { Self.identifier(of: $0) == id }
+                    ?? fallbackLabel.flatMap { label in
+                        elements.first { Self.label(of: $0) == label }
+                    }
+            }
+            guard let chosen else { return false }
+            if let responder = chosen as? NSResponder, responder.acceptsFirstResponder {
+                window.makeFirstResponder(responder)
+            }
+            if let element = chosen as? NSAccessibilityProtocol {
+                element.setAccessibilityFocused(true)
+            }
+            NSAccessibility.post(
+                element: chosen,
+                notification: request.screenChanged ? .focusedUIElementChanged : .layoutChanged
+            )
+            if !request.screenChanged {
+                NSAccessibility.post(element: chosen, notification: .focusedUIElementChanged)
+            }
+            let kind: String
+            switch request.target {
+            case .topHeading: kind = request.screenChanged ? "heading" : "heading-layout"
+            case .identifier(let id, _): kind = id
+            }
+            AccessibilityFocusTrace.shared.record("\(kind): \(Self.label(of: chosen))")
+            return true
+        }
+
+        private static func identifier(of element: NSObject) -> String {
+            if let proto = element as? NSAccessibilityElementProtocol,
+               let id = proto.accessibilityIdentifier?(), !id.isEmpty {
+                return id
+            }
+            if let view = element as? NSView, let raw = view.identifier?.rawValue, !raw.isEmpty {
+                return raw
+            }
+            return ""
+        }
+
+        private static func label(of element: NSObject) -> String {
+            if let proto = element as? NSAccessibilityProtocol {
+                if let label = proto.accessibilityLabel(), !label.isEmpty { return label }
+                if let title = proto.accessibilityTitle(), !title.isEmpty { return title }
+            }
+            return ""
+        }
+
+        private static func frame(of element: NSObject) -> CGRect {
+            (element as? NSAccessibilityElementProtocol)?.accessibilityFrame() ?? .zero
+        }
+
+        private static func isHeading(_ element: NSObject) -> Bool {
+            guard let proto = element as? NSAccessibilityProtocol else { return false }
+            return proto.accessibilityRole() == .staticText && proto.accessibilitySubrole()?.rawValue == "AXHeading"
+        }
+
+        /// Depth-first walk of accessibility elements and subviews under `root`.
+        private static func elements(in root: NSView) -> [NSObject] {
+            var out: [NSObject] = []
+            var seen = Set<ObjectIdentifier>()
+            func visit(_ object: NSObject, depth: Int) {
+                guard depth < 80, seen.insert(ObjectIdentifier(object)).inserted else { return }
+                if let view = object as? NSView, view.isHidden || view.alphaValue < 0.01 { return }
+                out.append(object)
+                if let proto = object as? NSAccessibilityProtocol,
+                   let children = proto.accessibilityChildren() as? [NSObject] {
+                    for child in children { visit(child, depth: depth + 1) }
+                }
+                if let view = object as? NSView {
                     for child in view.subviews { visit(child, depth: depth + 1) }
                 }
             }
