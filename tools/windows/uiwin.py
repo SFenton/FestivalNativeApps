@@ -333,8 +333,9 @@ def parse_step(step: str) -> dict:
     ``pin:<sel>`` records the element's window-relative rectangle and ``assertpinned:<sel>`` (same selector, later in
     the same ``drive``) fails unless it is unchanged within 1 px, e.g. a toolbar that must stay put while a list scrolls;
     ``assertmarquee:<sel>|moving|<epx>`` fails unless the element is at most ``<epx>`` effective pixels high (one line)
-    and its pixels change across three captures 1.2 s apart (a scrolling marquee), and ``assertmarquee:<sel>|static|<epx>``
-    unless it is one line, unchanged across the captures and ends in an ellipsis, and ``assertmarquee:<sel>|wrapped|<epx>``
+    and its pixels change between captures 1.2 s apart, taken until it moves for up to one whole 8 s marquee cycle (a
+    lockstep header's shorter line is blank for seconds of each cycle, issue #718), and ``assertmarquee:<sel>|static|<epx>``
+    unless it is one line, unchanged across three captures and ends in an ellipsis, and ``assertmarquee:<sel>|wrapped|<epx>``
     unless it is at least ``<epx>`` high (wrapped onto more lines) and unchanged (song headers, issue #315; R3 large text),
     and ``assertmarquee:<sel>|fits|<epx>`` unless it is one line, unchanged and not ellipsized (a line short enough for its
     column); ``assertmarqueesync:<sel>|<sel>`` crops both lines from captures about 150 ms apart for up to 9 s and fails
