@@ -45,6 +45,14 @@ public struct BandMember: Decodable, Sendable, Equatable, Identifiable {
 
     public var id: String { accountId }
 
+    /// Offline-store construction from already-normalized member columns.
+    public init(accountId: String, displayName: String?, instruments: [String], score: Int?,
+                accuracy: Int?, isFullCombo: Bool?, stars: Int?, difficulty: Int?, season: Int?) {
+        self.accountId = accountId; self.displayName = displayName; self.instruments = instruments
+        self.score = score; self.accuracy = accuracy; self.isFullCombo = isFullCombo
+        self.stars = stars; self.difficulty = difficulty; self.season = season
+    }
+
     /// Instruments this member is charted on, dropping any the app doesn't render.
     public var chartedInstruments: [Instrument] {
         instruments.compactMap(Instrument.init(rawValue:))
@@ -464,6 +472,16 @@ public struct SongBandLeaderboardEntry: Decodable, Sendable, Equatable, Identifi
     public let endTime: String?
 
     public var id: String { "\(bandId.isEmpty ? teamKey : bandId):\(rank)" }
+
+    /// Offline-store construction from already-normalized native values.
+    public init(bandId: String, bandType: String, teamKey: String, comboId: String?, members: [BandMember],
+                score: Int, rank: Int, accuracy: Int, isFullCombo: Bool, stars: Int, season: Int,
+                difficulty: Int, percentile: Double, endTime: String?) {
+        self.bandId = bandId; self.bandType = bandType; self.teamKey = teamKey; self.comboId = comboId
+        self.members = members; self.score = score; self.rank = rank; self.accuracy = accuracy
+        self.isFullCombo = isFullCombo; self.stars = stars; self.season = season
+        self.difficulty = difficulty; self.percentile = percentile; self.endTime = endTime
+    }
 
     /// Joined member names, matching `PlayerBandEntry.membersLabel`.
     public var membersLabel: String {

@@ -7,20 +7,37 @@ struct SyncHintDispatcher {
     let session: FestivalSession
 
     func dispatch(_ hint: SyncHint) async {
+        let previousPublication = session.publicationId
+        var publicationAdvanced = false
         if hint.isHello {
             if hint.publicationId == nil
                 || hint.publicationId != session.publicationId {
                 _ = try? await session.refreshPublication()
+                publicationAdvanced = session.publicationId != previousPublication
             }
         } else if let publicationId = hint.publicationId,
                   publicationId > (session.publicationId ?? 0) {
             _ = try? await session.refreshPublication()
+            publicationAdvanced = session.publicationId != previousPublication
         }
         if hint.positions["songs"] != nil {
             session.songsSyncEngine.hint(hint)
         }
         if hint.positions["artwork"] != nil {
             session.artworkSyncEngine.hint(hint, spreadMs: hint.spreadMs)
+        }
+        if hint.version == 1 {
+            if hint.isHello || publicationAdvanced || hint.positions["songs"] != nil {
+                session.offlineGlobalSyncEngine.syncIfNotBackedOff()
+                session.offlineSubjectSyncEngine.syncIfNotBackedOff()
+            }
+        } else {
+            if hint.positions.keys.contains(where: { $0.hasPrefix("offline-") && $0 != "offline-subjects" }) {
+                session.offlineGlobalSyncEngine.hint(hint)
+            }
+            if hint.positions["offline-subjects"] != nil {
+                session.offlineSubjectSyncEngine.hint(hint)
+            }
         }
     }
 }

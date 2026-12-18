@@ -17,13 +17,19 @@ protocol SyncDomainEngine: AnyObject {
     var activity: SyncDomainActivity { get }
     var lastCompleted: Date? { get }
     var isColdOrBulk: Bool { get }
+    var isRunning: Bool { get }
     func syncNow()
+    func syncIfNotBackedOff()
     func cancelForClear()
     func clear() async -> SyncClearResult
+    func clear(_ domain: SyncDomainID) async -> SyncClearResult
 }
 
 extension SyncDomainEngine {
     var isColdOrBulk: Bool { false }
+    var isRunning: Bool { false }
+    func syncIfNotBackedOff() { syncNow() }
+    func clear(_ domain: SyncDomainID) async -> SyncClearResult { await clear() }
 }
 
 @MainActor
@@ -65,9 +71,9 @@ final class SyncActivityCenter {
     @ObservationIgnored private var instrumentsTask: Task<Void, Never>?
     @ObservationIgnored private var instrumentProbeTask: Task<Set<Instrument>, Never>?
     @ObservationIgnored private var instrumentProbe: @MainActor () async -> Set<Instrument>
-    @ObservationIgnored private var instrumentClear: @MainActor (Set<Instrument>) throws -> Void
+    @ObservationIgnored private var instrumentClear: @MainActor (Set<Instrument>) async throws -> Void
     @ObservationIgnored private var instrumentTrashSweep: @MainActor () throws -> Void
-    @ObservationIgnored private var instrumentStorage: @MainActor () -> Void
+    @ObservationIgnored private var instrumentStorage: @MainActor () async -> Void
     @ObservationIgnored private var disabledDomainReconciler: (@MainActor () async -> Void)?
     @ObservationIgnored private var appliedInstruments: SyncInstrumentSnapshot
     @ObservationIgnored private var pendingInstruments: SyncInstrumentSnapshot
@@ -81,7 +87,7 @@ final class SyncActivityCenter {
     @ObservationIgnored private var clearingDepth: [SyncDomainID: Int] = [:]
     @ObservationIgnored private var indicatorTask: Task<Void, Never>?
     @ObservationIgnored private var indicatorState = SyncActivityIndicatorTransition.hidden
-    @ObservationIgnored private var sceneBackgrounded = false
+    private var sceneBackgrounded = false
     @ObservationIgnored private var lifecycleObservers: [NSObjectProtocol] = []
     private(set) var indicatorVisible = false
     private(set) var indicatorHidesImmediately = true
@@ -95,12 +101,13 @@ final class SyncActivityCenter {
     var registeredDomains: Set<SyncDomainID> { Set(engines.keys) }
     var isBusy: Bool { !progress.activeDomains.isEmpty }
     var headerAccessibilityLabel: String { isBusy ? "Syncing offline data" : "Syncing" }
+    var isSceneBackgrounded: Bool { sceneBackgrounded }
 
     init(connectivity: (any SyncConnectivitySource)? = nil,
          instrumentProbe: @escaping @MainActor () async -> Set<Instrument> = { [] },
-         instrumentClear: @escaping @MainActor (Set<Instrument>) throws -> Void = { _ in },
+         instrumentClear: @escaping @MainActor (Set<Instrument>) async throws -> Void = { _ in },
          instrumentTrashSweep: @escaping @MainActor () throws -> Void = {},
-         instrumentStorage: @escaping @MainActor () -> Void = {},
+         instrumentStorage: @escaping @MainActor () async -> Void = {},
          instrumentDebounce: Duration = SyncActivityCenter.defaultInstrumentDebounce) {
         connectivitySource = connectivity ?? ArtworkConnectivitySource()
         self.instrumentDebounce = instrumentDebounce
@@ -185,7 +192,7 @@ final class SyncActivityCenter {
         }
         if !isClearing(domain), connectivity == .online, let engine = engines[domain] {
             pendingReconnectDomains.remove(domain)
-            engine.syncNow()
+            engine.syncIfNotBackedOff()
         } else {
             pendingReconnectDomains.insert(domain)
         }
@@ -194,7 +201,7 @@ final class SyncActivityCenter {
     func syncNow() {
         guard connectivity != .offline, !isManualSyncInFlight else { return }
         if needsInstrumentPruneRetry {
-            _ = applyInstrumentPolicy(resync: false)
+            Task { @MainActor in _ = await self.applyInstrumentPolicy(resync: false) }
         }
         if let reconciler = disabledDomainReconciler {
             Task { @MainActor in await reconciler() }
@@ -219,7 +226,7 @@ final class SyncActivityCenter {
 
     func engine(_ domain: SyncDomainID) -> (any SyncDomainEngine)? { engines[domain] }
 
-    func setInstrumentStorage(_ update: @escaping @MainActor () -> Void) { instrumentStorage = update }
+    func setInstrumentStorage(_ update: @escaping @MainActor () async -> Void) { instrumentStorage = update }
 
     func setDisabledDomainReconciler(_ reconciler: @escaping @MainActor () async -> Void) {
         disabledDomainReconciler = reconciler
@@ -237,6 +244,17 @@ final class SyncActivityCenter {
     func clearOffline() async -> Bool {
         let results = await clearOfflineDomains()
         return results.values.allSatisfy { $0 == .cleared }
+    }
+
+    /// Cancel the five structured facades without running redundant SQLite clears.
+    func cancelOfflineForRootClear() {
+        for domain in SyncDomainID.allCases where domain != .songs && domain != .albumArt {
+            engines[domain]?.cancelForClear()
+        }
+        isManualSyncInFlight = false
+        manualDomains.removeAll()
+        lastRunWasManual = false
+        updateIndicator(force: true)
     }
 
     /// Return each engine's result so Clear All can retain failed domains independently.
@@ -276,11 +294,11 @@ final class SyncActivityCenter {
                 try? await Task.sleep(for: delay)
             }
             guard !Task.isCancelled, let self else { return }
-            let applied = self.applyInstrumentPolicy(resync: true)
+            let applied = await self.applyInstrumentPolicy(resync: true)
             let synced = await self.probeSyncedInstruments()
             guard !Task.isCancelled else { return }
             if applied {
-                self.reconcileDiskInstruments(synced)
+                await self.reconcileDiskInstruments(synced)
             } else {
                 self.setSyncedInstruments(synced)
             }
@@ -289,7 +307,7 @@ final class SyncActivityCenter {
 
     /// Returns `false` only when pruning or trash cleanup threw so the same tick does not double-attempt disk cleanup.
     @discardableResult
-    private func applyInstrumentPolicy(resync: Bool) -> Bool {
+    private func applyInstrumentPolicy(resync: Bool) async -> Bool {
         let current = SyncInstrumentSnapshot.current()
         pendingInstruments = current
         let previous = appliedInstruments
@@ -302,8 +320,12 @@ final class SyncActivityCenter {
         if current.enabled, scopeChanged {
             let excluded = current.onlySelected
                 ? Set(Instrument.allCases).subtracting(current.visible) : []
+            let cancelledGlobal = !excluded.isEmpty && engines[.topSongLeaderboards] != nil
+            if cancelledGlobal {
+                engines[.topSongLeaderboards]?.cancelForClear()
+            }
             do {
-                try instrumentClear(excluded)
+                try await instrumentClear(excluded)
                 try instrumentTrashSweep()
                 instrumentClearError = nil
                 needsInstrumentPruneRetry = false
@@ -315,9 +337,12 @@ final class SyncActivityCenter {
                 instrumentClearError = error.localizedDescription
                 Self.log.error("Couldn’t clear excluded instruments: \(error.localizedDescription)")
             }
-            instrumentStorage()
-            if succeeded, resync, policyChanged {
+            await instrumentStorage()
+            if succeeded, (resync && policyChanged) || cancelledGlobal {
                 scheduleResyncWhenOnline(.topSongLeaderboards)
+            }
+            if cancelledGlobal {
+                scheduleResyncWhenOnline(.topGlobalLeaderboards)
             }
         } else if needsInstrumentPruneRetry {
             do {
@@ -331,7 +356,7 @@ final class SyncActivityCenter {
                 instrumentClearError = error.localizedDescription
                 Self.log.error("Couldn’t clean up pruned instrument trash: \(error.localizedDescription)")
             }
-            instrumentStorage()
+            await instrumentStorage()
         } else {
             appliedInstruments = current
         }
@@ -341,7 +366,7 @@ final class SyncActivityCenter {
     }
 
     /// Prune excluded instruments and orphaned trash still on disk (for example after termination mid-debounce or failed unlink).
-    private func reconcileDiskInstruments(_ synced: Set<Instrument>) {
+    private func reconcileDiskInstruments(_ synced: Set<Instrument>) async {
         let current = SyncInstrumentSnapshot.current()
         let excluded: Set<Instrument> = (current.enabled && current.onlySelected)
             ? Set(Instrument.allCases).subtracting(current.visible)
@@ -361,27 +386,37 @@ final class SyncActivityCenter {
                 needsInstrumentPruneRetry = true
                 instrumentClearError = error.localizedDescription
                 Self.log.error("Couldn’t clean up pruned instrument trash: \(error.localizedDescription)")
-                instrumentStorage()
+                await instrumentStorage()
                 setSyncedInstruments(synced)
                 refresh()
             }
             return
         }
+        let cancelledGlobal = engines[.topSongLeaderboards] != nil
+        engines[.topSongLeaderboards]?.cancelForClear()
+        var succeeded = false
         do {
-            try instrumentClear(excluded)
+            try await instrumentClear(excluded)
             instrumentClearError = nil
             needsInstrumentPruneRetry = false
             appliedInstruments = current
-            instrumentStorage()
+            await instrumentStorage()
             setSyncedInstruments(synced.subtracting(excluded))
+            succeeded = true
         } catch {
             needsInstrumentPruneRetry = true
             instrumentClearError = error.localizedDescription
             Self.log.error("Couldn’t clear excluded instruments: \(error.localizedDescription)")
-            instrumentStorage()
+            await instrumentStorage()
             setSyncedInstruments(synced)
         }
         refresh()
+        if cancelledGlobal {
+            if succeeded {
+                scheduleResyncWhenOnline(.topSongLeaderboards)
+            }
+            scheduleResyncWhenOnline(.topGlobalLeaderboards)
+        }
     }
 
     /// Resolve actual disk inventory before a proposed pruning operation can commit.
@@ -411,6 +446,9 @@ final class SyncActivityCenter {
             let wasEnabled = structuredDomainEnabled[domain] ?? nowEnabled
             structuredDomainEnabled[domain] = nowEnabled
             if !wasEnabled, nowEnabled { reenabledDomains.insert(domain) }
+            if wasEnabled, !nowEnabled, let reconciler = disabledDomainReconciler {
+                Task { @MainActor in await reconciler() }
+            }
         }
         pendingReconnectDomains = pendingReconnectDomains.filter {
             SyncDomainSettings.setting(for: $0)?.value() == true
@@ -437,7 +475,7 @@ final class SyncActivityCenter {
             }
             if let engine = engines[domain] {
                 pendingReconnectDomains.remove(domain)
-                engine.syncNow()
+                engine.syncIfNotBackedOff()
             }
         }
     }

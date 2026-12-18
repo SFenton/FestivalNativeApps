@@ -37,12 +37,15 @@
       "web": [],
       "canonical": {"apple": [
         {"path": "apple/Sources/FestivalCore/OfflineSyncCopy.swift", "symbol": "OfflineSyncAvailability"},
+        {"path": "apple/Sources/FestivalCore/OfflineSQLiteStore.swift", "symbol": "OfflineSQLiteStore"},
         {"path": "apple/Sources/FestivalUI/Common/OfflineSyncUnavailableView.swift", "symbol": "OfflineSyncUnavailableView"},
         {"path": "apple/Sources/FestivalUI/UIKit/Common/UKOfflineSyncUnavailableView.swift", "symbol": "UKOfflineSyncUnavailableView"}
       ], "android": [], "windows": []},
       "guards": [
         {"id": "offline-single-component", "glob": "apple/Sources/FestivalUI/**/*.swift", "regex": "(?:struct|class|final\\s+class)\\s+(?:UK)?\\w*Offline\\w*Unavailable\\w*View\\b", "allow": ["apple/Sources/FestivalUI/Common/OfflineSyncUnavailableView.swift", "apple/Sources/FestivalUI/UIKit/Common/UKOfflineSyncUnavailableView.swift"], "message": "Offline surfaces use the one canonical offline status, never a parallel view."},
-        {"id": "sync-offline-guard", "glob": "apple/Sources/FestivalUI/Features/Settings/*.swift", "regex": "SyncEnableGuard\\.decision", "allow": ["apple/Sources/FestivalUI/Features/Settings/UnifiedSyncSettings.swift"], "message": "Use SyncEnableGuard in the shared sync settings implementation."}
+        {"id": "sync-offline-guard", "glob": "apple/Sources/FestivalUI/Features/Settings/*.swift", "regex": "SyncEnableGuard\\.decision", "allow": ["apple/Sources/FestivalUI/Features/Settings/UnifiedSyncSettings.swift"], "message": "Use SyncEnableGuard in the shared sync settings implementation."},
+        {"id": "meta-ledger", "glob": "apple/Sources/**/*.swift", "regex": "DELETE FROM meta\\b(?![ \\t]+WHERE[ \\t]+key\\b)", "message": "Delete only named meta ledger keys, never reserved subject or local metadata."},
+        {"id": "offline-network-policy", "glob": "apple/Sources/FestivalUI/App/Offline*SyncEngine.swift", "regex": "ArtworkNetworkGate", "message": "Structured offline engines never consult the artwork network gate."}
       ],
       "related": {"patterns": ["empty-error-states", "settings-toggle-row"], "controls": ["service-status"], "pages": ["settings"]},
       "supersedes": [], "supersededBy": null, "issues": []

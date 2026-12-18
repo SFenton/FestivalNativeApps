@@ -94,6 +94,7 @@ public final class MacAppModel {
         )
         session.startSongsSync()
         session.startArtworkSync()
+        session.startOfflineSync()
         self.init(
             session: session, storage: initial == nil ? .standard : nil,
             initial: initial, initialRoute: initialRoute

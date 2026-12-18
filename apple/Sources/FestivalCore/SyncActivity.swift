@@ -30,7 +30,7 @@ public enum SyncConnectivityState: Equatable, Sendable { case unknown, online, o
 /// All existing artwork pause reasons, with a stable cross-domain precedence.
 public enum SyncPauseReason: String, Codable, Equatable, Hashable, Sendable {
     case offline, waitingForWiFi, lowDataMode, lowPowerMode, backgrounded
-    case backoff, signInRequired, unreachable, timedOut, itemsUnavailable
+    case backoff, signInRequired, unreachable, timedOut, itemsUnavailable, unsupported
 
     public var precedence: Int {
         switch self {
@@ -44,6 +44,7 @@ public enum SyncPauseReason: String, Codable, Equatable, Hashable, Sendable {
         case .timedOut: 7
         case .backoff: 8
         case .itemsUnavailable: 9
+        case .unsupported: 10
         }
     }
 
@@ -82,6 +83,8 @@ public enum SyncPauseReason: String, Codable, Equatable, Hashable, Sendable {
                     : "\(count) covers couldn’t be downloaded. Sync will try again later."
             }
             return "Some items couldn’t be downloaded. Sync will try again later."
+        case .unsupported:
+            return "This server does not support offline sync for this category yet."
         }
     }
 }
@@ -227,6 +230,15 @@ public struct SyncEnableAction: Equatable, Sendable {
 
 /// Structured offline network policy; Songs never uses this policy.
 public enum SyncNetworkPolicy {
+    public static func pause(bytes: Int64, satisfied: Bool, cellular: Bool, syncOnCellular: Bool,
+                             lowData: Bool, lowPower: Bool, foreground: Bool = true) -> SyncPauseReason? {
+        if !satisfied { return .offline }
+        if !foreground { return .backgrounded }
+        if bytes > 16_000_000 && cellular && !syncOnCellular { return .waitingForWiFi }
+        if bytes > 16_000_000 && lowData { return .lowDataMode }
+        if bytes > 8_000_000 && lowPower { return .lowPowerMode }
+        return nil
+    }
     public static func allows(bytes: Int64, satisfied: Bool, cellular: Bool, syncOnCellular: Bool,
                               lowData: Bool, lowPower: Bool) -> Bool {
         guard satisfied else { return false }

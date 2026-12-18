@@ -59,7 +59,8 @@ final class FestivalSession {
     let syncStateStore: SyncStateStore
     let syncStorage = SyncStorageModel()
     let syncActivity: SyncActivityCenter
-    @ObservationIgnored let offlineSyncStore: OfflineSyncStore
+    @ObservationIgnored let offlineStore: OfflineSQLiteStore
+    @ObservationIgnored let offlineReadStore: OfflineReadStore
     @ObservationIgnored
     let songsStore: SongsSyncStore
     @ObservationIgnored
@@ -143,6 +144,8 @@ final class FestivalSession {
     @ObservationIgnored
     private var pendingDisabledDomainClears = Set<SyncDomainID>()
     @ObservationIgnored
+    private var recoveredFullOfflineStoreDomains = Set<SyncDomainID>()
+    @ObservationIgnored
     private var needsOfflineTrashSweep = false
     @ObservationIgnored
     private var inFlightClearAllTask: Task<(overall: Bool, domains: [SyncDomainID: Bool]), Never>?
@@ -161,6 +164,10 @@ final class FestivalSession {
     private var artworkSyncStartTask: Task<Void, Never>?
     @ObservationIgnored
     lazy var songsSyncEngine = SongsSyncEngine(session: self)
+    @ObservationIgnored
+    lazy var offlineGlobalSyncEngine = OfflineGlobalSyncEngine(session: self)
+    @ObservationIgnored
+    lazy var offlineSubjectSyncEngine = OfflineSubjectSyncEngine(session: self)
     @ObservationIgnored
     nonisolated(unsafe) private var artworkSettingsObserver: NSObjectProtocol?
     @ObservationIgnored
@@ -268,6 +275,7 @@ final class FestivalSession {
         artwork: ArtworkCache = ArtworkCache(),
         syncStateStore: SyncStateStore? = nil,
         songsStore: SongsSyncStore? = nil,
+        offlineStore: OfflineSQLiteStore? = nil,
         artworkPrefetchConcurrency: Int = 6,
         artworkPrefetchQueueLimit: Int = 48,
         selectionStorage: UserDefaults? = nil,
@@ -287,24 +295,51 @@ final class FestivalSession {
             SongsSyncStore.hasCanonicalSongsLayout(root)
                 ? root.deletingLastPathComponent().deletingLastPathComponent()
                     .appendingPathComponent("Offline", isDirectory: true)
+                    .appendingPathComponent("v1", isDirectory: true)
                 : nil
         }
-        let offlineStore = OfflineSyncStore(root: offlineRoot)
-        self.offlineSyncStore = offlineStore
+        let offlineStore = offlineStore ?? OfflineSQLiteStore(rootDirectory: offlineRoot)
+        self.offlineStore = offlineStore
+        self.offlineReadStore = offlineStore.readStore
         self.syncActivity = SyncActivityCenter(connectivity: syncConnectivity,
-            instrumentProbe: { offlineStore.syncedInstruments() },
-            instrumentClear: { try offlineStore.clear(excludedInstruments: $0) },
-            instrumentTrashSweep: { try offlineStore.clear(orphanedTrashFor: .topSongLeaderboards) })
+            instrumentProbe: { await offlineStore.syncedSoloBoardInstruments() },
+            instrumentClear: { excluded in try await offlineStore.shrinkSoloBoards(keeping: Set(Instrument.allCases).subtracting(excluded)) })
         self.artworkPrefetchConcurrency = max(1, artworkPrefetchConcurrency)
         self.artworkPrefetchQueueLimit = max(1, artworkPrefetchQueueLimit)
         self.selectionStorage = selectionStorage
         self.artworkSettingsStorage = artworkSettingsStorage
         syncActivity.register(artworkSyncEngine)
         syncActivity.register(songsSyncEngine)
-        syncActivity.setInstrumentStorage { [weak self] in self?.refreshOfflineInstrumentStorage() }
+        syncActivity.register(OfflineDomainEngineFacade(domain: .topSongLeaderboards, owner: offlineGlobalSyncEngine,
+            state: { [weak self] in self?.offlineGlobalSyncEngine.activity(for: .topSongLeaderboards) ?? .idle(lastCompleted: nil) },
+            completed: { [weak self] in self?.offlineGlobalSyncEngine.lastCompleted },
+            cold: { [weak self] in self?.offlineGlobalSyncEngine.isColdOrBulk ?? false },
+            running: { [weak self] in self?.offlineGlobalSyncEngine.isRunning(for: .topSongLeaderboards) ?? false }))
+        syncActivity.register(OfflineDomainEngineFacade(domain: .topGlobalLeaderboards, owner: offlineGlobalSyncEngine,
+            state: { [weak self] in self?.offlineGlobalSyncEngine.activity(for: .topGlobalLeaderboards) ?? .idle(lastCompleted: nil) },
+            completed: { [weak self] in self?.offlineGlobalSyncEngine.lastCompleted },
+            cold: { [weak self] in self?.offlineGlobalSyncEngine.isColdOrBulk ?? false },
+            running: { [weak self] in self?.offlineGlobalSyncEngine.isRunning(for: .topGlobalLeaderboards) ?? false }))
+        syncActivity.register(OfflineDomainEngineFacade(domain: .selectedProfileScores, owner: offlineSubjectSyncEngine,
+            state: { [weak self] in self?.offlineSubjectSyncEngine.activity(for: .selectedProfileScores) ?? .idle(lastCompleted: nil) },
+            completed: { [weak self] in self?.offlineSubjectSyncEngine.lastCompleted }, cold: { false },
+            running: { [weak self] in self?.offlineSubjectSyncEngine.isRunning(for: .selectedProfileScores) ?? false }))
+        syncActivity.register(OfflineDomainEngineFacade(domain: .selectedProfileRivals, owner: offlineSubjectSyncEngine,
+            state: { [weak self] in self?.offlineSubjectSyncEngine.activity(for: .selectedProfileRivals) ?? .idle(lastCompleted: nil) },
+            completed: { [weak self] in self?.offlineSubjectSyncEngine.lastCompleted }, cold: { false },
+            running: { [weak self] in self?.offlineSubjectSyncEngine.isRunning(for: .selectedProfileRivals) ?? false }))
+        syncActivity.register(OfflineSuggestionsDomainFacade())
+        syncActivity.setInstrumentStorage { [weak self] in await self?.refreshOfflineInstrumentStorage() }
         syncActivity.setDisabledDomainReconciler { [weak self] in await self?.reconcileDisabledOfflineDomains() }
-        reconcileOfflineStorageOnLaunch()
-        refreshOfflineStorage()
+        offlineStore.setCorruptRecoveryHandler { [weak self] in
+            await MainActor.run {
+                self?.handleCorruptOfflineStoreRecovery()
+            }
+        }
+        Task { @MainActor [weak self] in
+            await self?.reconcileDisabledOfflineDomains()
+            await self?.refreshOfflineStorage()
+        }
         thumbnails.totalCostLimit = 24_000_000
         if let debugSelectedBand, (try? debugSelectedBand.validate()) != nil {
             selectedBand = debugSelectedBand
@@ -748,8 +783,10 @@ final class FestivalSession {
         let stored = try JSONEncoder().encode(identity)
         selectionStorage?.set(stored, forKey: SelectedPlayerIdentity.storageKey)
         let previous = songsProfileScope
+        let selectionChanged = selectedPlayer?.accountId != identity.accountId || selectedBand != nil
         profileRequestRevision += 1
-        clearSelectedBand()
+        if selectionChanged { offlineSubjectSyncEngine.invalidateSelectionEpoch() }
+        clearSelectedBand(notifySyncEngine: false)
         selectedPlayer = identity
         selectedPlayerScores = scores
         selectedPlayerScoreObservation = payload.observedPublicationId
@@ -757,6 +794,7 @@ final class FestivalSession {
         playerError = nil
         resetSongSettingsIfNeeded(from: previous)
         selectionRevision += 1
+        offlineSubjectSyncEngine.handleSelectionChange()
     }
 
     /// Remove identity and process-only scores while keeping app Settings intact, and
@@ -766,6 +804,7 @@ final class FestivalSession {
         let identity = selectedPlayer
         selectionStorage?.removeObject(forKey: SelectedPlayerIdentity.storageKey)
         profileRequestRevision += 1
+        if identity != nil { offlineSubjectSyncEngine.invalidateSelectionEpoch() }
         selectedPlayer = nil
         selectedPlayerScores.removeAll()
         selectedPlayerScoreObservation = nil
@@ -773,6 +812,7 @@ final class FestivalSession {
         playerError = nil
         resetSongSettingsIfNeeded(from: previous)
         selectionRevision += 1
+        offlineSubjectSyncEngine.handleSelectionChange()
         if let identity { purgeSnapshots(containing: identity.accountId) }
     }
 
@@ -964,14 +1004,18 @@ final class FestivalSession {
     }
 
     /// Drop the in-memory band selection and its index.
-    private func clearSelectedBand() {
+    private func clearSelectedBand(notifySyncEngine: Bool = true) {
         let previousBand = selectedBand
         bandRequestRevision += 1
+        if previousBand != nil { offlineSubjectSyncEngine.invalidateSelectionEpoch() }
         selectedBand = nil
         selectedBandScores.removeAll()
         selectedBandScoreObservation = nil
         bandLoadState = .none
-        if let previousBand { purgeSnapshots(containing: previousBand.teamKey) }
+        if let previousBand {
+            purgeSnapshots(containing: previousBand.teamKey)
+            if notifySyncEngine { offlineSubjectSyncEngine.handleSelectionChange() }
+        }
     }
 
     /// Apply selected scores only to Songs from the same current observation.
@@ -1124,6 +1168,29 @@ final class FestivalSession {
         return artworkCleared
     }
 
+    /// Cancel both structured engines, clear cached ETags, reset metrics, and reschedule
+    /// all enabled structured domains whenever corruption recovery replaces the entire SQLite database.
+    private func handleCorruptOfflineStoreRecovery() {
+        let sqliteDomains: [SyncDomainID] = [
+            .topSongLeaderboards, .topGlobalLeaderboards, .selectedProfileScores, .selectedProfileRivals,
+        ]
+        offlineGlobalSyncEngine.cancelForClear()
+        offlineSubjectSyncEngine.cancelForClear()
+        for candidate in sqliteDomains {
+            pendingDisabledDomainClears.remove(candidate)
+            syncStorage.reset(domain: candidate, minimumGeneration: syncStorage.nextGeneration())
+        }
+        bumpSyncRevisions([.offlineData, .selectedPlayerScores, .selectedBandScores])
+        guard inFlightClearAllTask == nil else { return }
+        if !clearingOfflineDomains.isEmpty {
+            recoveredFullOfflineStoreDomains.formUnion(clearingOfflineDomains)
+            return
+        }
+        for candidate in sqliteDomains where SyncDomainSettings.setting(for: candidate)?.value() == true {
+            syncActivity.scheduleResyncWhenOnline(candidate)
+        }
+    }
+
     /// Clear only one structured domain, joining any in-flight clear and re-syncing only when enabled and online.
     @discardableResult
     func clearOfflineDomain(_ domain: SyncDomainID) async -> Bool {
@@ -1135,38 +1202,71 @@ final class FestivalSession {
             return await clearAll.value.domains[domain] == true
         }
         clearingOfflineDomains.insert(domain)
+        recoveredFullOfflineStoreDomains.remove(domain)
         syncActivity.beginClearing([domain])
+        let sibling: SyncDomainID? = switch domain {
+        case .topSongLeaderboards: .topGlobalLeaderboards
+        case .topGlobalLeaderboards: .topSongLeaderboards
+        case .selectedProfileScores: .selectedProfileRivals
+        case .selectedProfileRivals: .selectedProfileScores
+        default: nil
+        }
+        let sqliteDomains: [SyncDomainID] = [
+            .topSongLeaderboards, .topGlobalLeaderboards, .selectedProfileScores, .selectedProfileRivals,
+        ]
         let task = Task<Bool, Never> { @MainActor in
+            var recoveredWholeStore = false
             defer {
+                recoveredFullOfflineStoreDomains.remove(domain)
                 inFlightOfflineDomainClears.removeValue(forKey: domain)
                 clearingOfflineDomains.remove(domain)
                 syncActivity.finishClearing([domain])
+                if recoveredWholeStore {
+                    for candidate in sqliteDomains where candidate != domain {
+                        if SyncDomainSettings.setting(for: candidate)?.value() == true {
+                            syncActivity.scheduleResyncWhenOnline(candidate)
+                        }
+                    }
+                } else if let sibling, SyncDomainSettings.setting(for: sibling)?.value() == true {
+                    syncActivity.scheduleResyncWhenOnline(sibling)
+                }
             }
             let result = await syncActivity.clear(domain)
+            recoveredWholeStore = recoveredFullOfflineStoreDomains.remove(domain) != nil
             if case let .failed(message) = result {
                 Self.log.error("Couldn’t clear \(domain.rawValue): \(message)")
                 if SyncDomainSettings.setting(for: domain)?.value() == false {
                     pendingDisabledDomainClears.insert(domain)
                 }
-                refreshOfflineStorage([domain], retainKnownWhenEmpty: true)
+                await refreshOfflineStorage([domain], retainKnownWhenEmpty: true)
                 return false
             }
             if case .busy = result {
                 if SyncDomainSettings.setting(for: domain)?.value() == false {
                     pendingDisabledDomainClears.insert(domain)
                 }
-                refreshOfflineStorage([domain], retainKnownWhenEmpty: true)
+                await refreshOfflineStorage([domain], retainKnownWhenEmpty: true)
                 return false
             }
-            guard offlineSyncStore.clear(domain) else {
-                if SyncDomainSettings.setting(for: domain)?.value() == false {
-                    pendingDisabledDomainClears.insert(domain)
+            if recoveredWholeStore {
+                for candidate in sqliteDomains {
+                    pendingDisabledDomainClears.remove(candidate)
+                    syncStorage.reset(domain: candidate, minimumGeneration: syncStorage.nextGeneration())
                 }
-                refreshOfflineStorage([domain], retainKnownWhenEmpty: true)
-                return false
+                bumpSyncRevisions([.offlineData, .selectedPlayerScores, .selectedBandScores])
+            } else {
+                pendingDisabledDomainClears.remove(domain)
+                syncStorage.reset(domain: domain, minimumGeneration: syncStorage.nextGeneration())
+                let otherStructured = SyncDomainID.allCases.filter {
+                    $0 != .songs && $0 != .albumArt && $0 != domain
+                }
+                await refreshOfflineStorage(otherStructured)
+                var revisions: Set<SyncRefreshDomain> = [.offlineData]
+                if domain == .selectedProfileScores || domain == .selectedProfileRivals {
+                    revisions.formUnion([.selectedPlayerScores, .selectedBandScores])
+                }
+                bumpSyncRevisions(revisions)
             }
-            pendingDisabledDomainClears.remove(domain)
-            syncStorage.reset(domain: domain)
             if SyncDomainSettings.setting(for: domain)?.value() == true {
                 syncActivity.scheduleResyncWhenOnline(domain)
             }
@@ -1176,57 +1276,46 @@ final class FestivalSession {
         return await task.value
     }
 
-    /// Remove leftover structured domain files or orphaned trash left behind by termination or failed clears.
-    private func reconcileOfflineStorageOnLaunch() {
-        do {
-            try offlineSyncStore.clear(orphanedTrashFor: nil)
-            needsOfflineTrashSweep = false
-        } catch {
-            needsOfflineTrashSweep = true
-            Self.log.error("Orphaned offline trash sweep failed on launch: \(error.localizedDescription)")
-        }
-        for domain in SyncDomainID.allCases where domain != .songs && domain != .albumArt {
-            guard SyncDomainSettings.setting(for: domain)?.value() == false else { continue }
-            guard offlineSyncStore.hasResidualData(for: domain) else { continue }
-            if !offlineSyncStore.clear(domain) {
-                pendingDisabledDomainClears.insert(domain)
-            }
-        }
-    }
-
     /// Retry failed disabled-domain clears and orphaned trash cleanup on foreground, registration, or reconnect.
     func reconcileDisabledOfflineDomains() async {
-        if needsOfflineTrashSweep {
-            do {
-                try offlineSyncStore.clear(orphanedTrashFor: nil)
-                needsOfflineTrashSweep = false
-            } catch {
-                Self.log.error("Orphaned offline trash sweep retry failed: \(error.localizedDescription)")
-            }
-        }
         let structuredDomains = SyncDomainID.allCases.filter { $0 != .songs && $0 != .albumArt }
+        let metrics = await offlineStore.storageMetrics()
+        let bothLeaderboardsDisabled =
+            !SyncDomainSettings.topSongLeaderboards.value()
+            && !SyncDomainSettings.topGlobalLeaderboards.value()
         for domain in structuredDomains {
             guard SyncDomainSettings.setting(for: domain)?.value() == false else {
                 pendingDisabledDomainClears.remove(domain)
                 continue
             }
+            let engineRunning = syncActivity.engine(domain)?.isRunning == true
+            let hasStored = await offlineStore.hasStoredState(for: domain)
+            var hasOrphanedShared = false
+            if bothLeaderboardsDisabled, domain == .topGlobalLeaderboards {
+                hasOrphanedShared = await offlineStore.hasStoredSharedGlobalState()
+            }
             guard pendingDisabledDomainClears.contains(domain)
-                || offlineSyncStore.hasResidualData(for: domain) else { continue }
+                || engineRunning
+                || hasStored
+                || hasOrphanedShared
+                || (metrics[domain]?.itemCount ?? 0) > 0
+                || (metrics[domain]?.bytes ?? 0) > 0 else { continue }
             _ = await clearOfflineDomain(domain)
         }
     }
 
     /// Refresh the structured storage total after instrument pruning, independently of Songs.
-    private func refreshOfflineInstrumentStorage() {
-        refreshOfflineStorage([.topSongLeaderboards])
+    func refreshOfflineInstrumentStorage() async {
+        await refreshOfflineStorage([.topSongLeaderboards])
     }
 
     /// Hydrate durable structured metrics before Settings can first render after launch.
-    private func refreshOfflineStorage(_ domains: [SyncDomainID] = SyncDomainID.allCases.filter {
+    func refreshOfflineStorage(_ domains: [SyncDomainID] = SyncDomainID.allCases.filter {
         $0 != .songs && $0 != .albumArt
-    }, retainKnownWhenEmpty: Bool = false) {
+    }, retainKnownWhenEmpty: Bool = false) async {
+        let metrics = await offlineStore.storageMetrics()
         for domain in domains {
-            guard let snapshot = offlineSyncStore.storageIfReadable(domain) else { continue }
+            let snapshot = metrics[domain] ?? (bytes: 0, itemCount: 0)
             if retainKnownWhenEmpty, !SyncStorageModel.canClear(bytes: snapshot.bytes, itemCount: snapshot.itemCount),
                let previous = syncStorage.domains[domain],
                SyncStorageModel.canClear(bytes: previous.bytes, itemCount: previous.itemCount) {
@@ -1266,7 +1355,7 @@ final class FestivalSession {
             }
             artworkSyncEngine.cancelForClear()
             songsSyncEngine.cancelForClear()
-            let offlineResults = await syncActivity.clearOfflineDomains()
+            syncActivity.cancelOfflineForRootClear()
             cancelSyncObjectLoads()
             cancelAllArtworkPrefetches()
             cancelThumbnailLoads()
@@ -1282,35 +1371,25 @@ final class FestivalSession {
             songsCleared = await songsStore.clear()
             if songsCleared { syncStorage.reset(domain: .songs) }
             else { await refreshSongsStorage(retainKnownWhenEmpty: true) }
-            let allEnginesCleared = structuredDomains.allSatisfy { offlineResults[$0] == .cleared }
+            let rootCleared = await offlineStore.clear()
             var domainDiskCleared: [SyncDomainID: Bool] = [:]
-            if allEnginesCleared {
-                let rootCleared = offlineSyncStore.clear()
-                for domain in structuredDomains { domainDiskCleared[domain] = rootCleared }
-            } else {
-                for domain in structuredDomains {
-                    if offlineResults[domain] == .cleared {
-                        domainDiskCleared[domain] = offlineSyncStore.clear(domain)
-                    } else {
-                        domainDiskCleared[domain] = false
-                    }
-                }
-            }
+            for domain in structuredDomains { domainDiskCleared[domain] = rootCleared }
             var domainCleared: [SyncDomainID: Bool] = [:]
             for domain in structuredDomains {
-                let cleared = domainDiskCleared[domain] == true && offlineResults[domain] == .cleared
+                let cleared = domainDiskCleared[domain] == true
                 domainCleared[domain] = cleared
                 if cleared {
                     pendingDisabledDomainClears.remove(domain)
-                    syncStorage.reset(domain: domain)
+                    syncStorage.reset(domain: domain, minimumGeneration: syncStorage.nextGeneration())
                 } else {
                     if SyncDomainSettings.setting(for: domain)?.value() == false {
                         pendingDisabledDomainClears.insert(domain)
                     }
-                    refreshOfflineStorage([domain], retainKnownWhenEmpty: true)
+                    await refreshOfflineStorage([domain], retainKnownWhenEmpty: true)
                 }
             }
             let allOfflineCleared = structuredDomains.allSatisfy { domainCleared[$0] == true }
+            bumpSyncRevisions([.offlineData, .selectedPlayerScores, .selectedBandScores])
             for domain in structuredDomains where SyncDomainSettings.setting(for: domain)?.value() == true
                 && domainCleared[domain] == true {
                 syncActivity.scheduleResyncWhenOnline(domain)

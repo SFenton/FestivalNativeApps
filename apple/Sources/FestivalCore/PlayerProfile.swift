@@ -120,6 +120,27 @@ public struct PlayerScore: Decodable, Equatable, Sendable {
     public let lastPlayedAt: String?
     public let validLastPlayedAt: String?
 
+    /// Offline-store internal construction; accuracy is already on the native scale.
+    public init(stored row: [Any?], flags: OfflineScoreFlags) {
+        func int(_ i: Int) -> Int? { (row[i] as? Int64).map(Int.init) }
+        func double(_ i: Int) -> Double? { row[i] as? Double }
+        func string(_ i: Int) -> String? { row[i] as? String }
+        songId = string(0) ?? ""
+        let instrumentIndex = int(1) ?? 0
+        instrument = Instrument.allCases.indices.contains(instrumentIndex) ? Instrument.allCases[instrumentIndex] : .lead
+        score = int(2) ?? 0
+        accuracy = int(3).flatMap { $0 == -1 ? nil : Double($0) }
+        isFullCombo = flags.isFullCombo; stars = flags.stars; season = int(5)
+        difficulty = flags.difficulty < 0 ? nil : Double(flags.difficulty)
+        rank = int(6); totalEntries = int(7); percentile = double(8)
+        endTime = string(9); lastPlayedAt = string(10); minLeeway = double(11)
+        validScores = (row[12] as? Data).flatMap { try? JSONDecoder().decode([PlayerValidScoreVariant].self, from: $0) }
+        isValid = int(13).map { $0 != 0 }; validScore = int(14)
+        validAccuracy = int(15).flatMap { $0 == -1 ? nil : Double($0) }
+        validIsFullCombo = int(16).map { $0 != 0 }; validStars = int(17)
+        validRank = int(18); validTotalEntries = int(19); validLastPlayedAt = string(20)
+    }
+
     private enum CodingKeys: String, CodingKey {
         case songId = "si", instrument = "ins", score = "sc", accuracy = "acc"
         case isFullCombo = "fc", stars = "st", season = "sn", difficulty = "dif"

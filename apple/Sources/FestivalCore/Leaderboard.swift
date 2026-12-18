@@ -60,6 +60,13 @@ public struct LeaderboardResponse: Decodable, Sendable, Equatable {
     public let localEntries: Int?
     public let entries: [LeaderboardEntry]
 
+    /// Offline-store construction, with already-normalized native values.
+    public init(songId: String, instrument: String, showLeaderboardEntryTotals: Bool?, count: Int,
+                totalEntries: Int, localEntries: Int?, entries: [LeaderboardEntry]) {
+        self.songId = songId; self.instrument = instrument; self.showLeaderboardEntryTotals = showLeaderboardEntryTotals
+        self.count = count; self.totalEntries = totalEntries; self.localEntries = localEntries; self.entries = entries
+    }
+
     /// Compute at least one page using the service's local/total fallback.
     ///
     /// - Returns: Number of 25-row pages, even when the current response is empty.

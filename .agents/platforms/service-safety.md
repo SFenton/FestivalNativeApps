@@ -29,6 +29,7 @@
 
 - Songs use only the keyless operational `GET /api/sync?appVersion=&domains=songs[&cursor=]` read and may use expensive/constrained networks regardless of Album Art Sync, Low Data or Low Power. The 16 MiB response cap and 20/60 s request/resource bounds are client-side; never attach publication, player, band or privileged headers.
 - `wss://…/api/sync/ws?v=1` (`ws://` only on loopback) is anonymous and receive-only with a 64 KiB frame cap. Apple sends no frames, cookies, credentials or profile data. A hello still re-reads `/api/publication`; a changed hint only refreshes publication when its ID advances.
+- Structured offline sync uses `SyncNetworkPolicy` independently of Album Art Sync: at most 8 MiB is allowed on a satisfied foreground path; 8–16 MiB requires Low Power off; above 16 MiB also requires an unconstrained, non-cellular or explicitly allowed cellular path. `v=2` is tried first and falls back immediately to `v=1` on 400/404/426; only a `v=1` rejection enters legacy.
 - A 404/400/426 upgrades to the six-hour `/api/ws` fallback; 429/503 uses poll mode with retry delay. The app never opens the Songs sync socket and `/api/ws` at the same time.
 - Explicit `songs` items are validated as `/api/songs` records. Client bytes remain server-projected lossless JSON; the digest uses the server's `(songId, sha256)` pairs and is never recomputed from re-serialized Song values.
 

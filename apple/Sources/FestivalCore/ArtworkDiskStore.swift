@@ -974,6 +974,10 @@ private extension ArtworkDiskStore {
             let path = entry.standardizedFileURL.path
             let active = activeTrashLock.withLock { $0.contains(path) }
             guard !active else { continue }
+            if entry.lastPathComponent.hasPrefix("Sync.trash-Offline-"),
+               !FileManager.default.fileExists(atPath: parent.appendingPathComponent("Sync/Offline").path) {
+                continue
+            }
             if (try? FileManager.default.removeItem(at: entry)) != nil {
                 removed += 1
             }

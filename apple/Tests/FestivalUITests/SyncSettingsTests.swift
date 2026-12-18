@@ -28,6 +28,36 @@ import FestivalCore
     #expect(model.snapshot(.selectedProfileScores).bytes == 0)
 }
 
+@MainActor
+@Test func offlineSQLiteSessionStartsBothEnginesAndKeepsBareSessionsInMemory() async throws {
+    let session = FestivalSession(factory: { throw FestivalAPIError.invalidResource },
+        syncConnectivity: SyncTestConnectivity(.offline))
+    #expect(session.offlineStore.rootDirectory == nil)
+    #expect(session.syncActivity.registeredDomains.contains(.topSongLeaderboards))
+    #expect(session.syncActivity.registeredDomains.contains(.topGlobalLeaderboards))
+    #expect(session.syncActivity.registeredDomains.contains(.selectedProfileScores))
+    #expect(session.syncActivity.registeredDomains.contains(.selectedProfileRivals))
+    #expect(session.syncActivity.registeredDomains.contains(.offlineSuggestions))
+    session.startOfflineSync()
+    #expect(await session.offlineStore.syncedSoloBoardInstruments().isEmpty)
+    #expect(await session.clearOfflineDomain(.offlineSuggestions))
+    #expect(await session.offlineStore.clear())
+}
+
+@MainActor
+@Test func clearAllCancelsStructuredFacadesWithoutPerDomainClears() async {
+    let center = SyncActivityCenter(connectivity: SyncTestConnectivity(.online))
+    let engines = [SyncTestEngine(.selectedProfileScores), SyncTestEngine(.selectedProfileRivals),
+                   SyncTestEngine(.topSongLeaderboards), SyncTestEngine(.topGlobalLeaderboards),
+                   SyncTestEngine(.offlineSuggestions)]
+    for engine in engines { center.register(engine) }
+    center.syncNow()
+    center.cancelOfflineForRootClear()
+    #expect(!center.isManualSyncInFlight)
+    #expect(!center.lastRunWasManual)
+    #expect(engines.allSatisfy { $0.cancelCalls == 1 && $0.clearCalls == 0 })
+}
+
 @MainActor @Observable private final class SyncTestConnectivity: SyncConnectivitySource {
     var state: SyncConnectivityState
     init(_ state: SyncConnectivityState) { self.state = state }
@@ -124,30 +154,6 @@ import FestivalCore
 }
 
 @MainActor
-@Test func offlineStorageHydratesStructuredDomainsSynchronouslyAtSessionStartup() throws {
-    let parent = FileManager.default.temporaryDirectory.appendingPathComponent("fst-ws5-startup-\(UUID())")
-    defer { try? FileManager.default.removeItem(at: parent) }
-    let sync = parent.appendingPathComponent("Sync")
-    let songs = sync.appendingPathComponent("Songs").appendingPathComponent("v1")
-    let scores = sync.appendingPathComponent("Offline").appendingPathComponent(SyncDomainID.selectedProfileScores.rawValue)
-    let nested = sync.appendingPathComponent("Offline").appendingPathComponent(SyncDomainID.selectedProfileRivals.rawValue)
-        .appendingPathComponent("nested")
-    try FileManager.default.createDirectory(at: songs, withIntermediateDirectories: true)
-    try FileManager.default.createDirectory(at: scores, withIntermediateDirectories: true)
-    try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
-    try Data([1, 2, 3]).write(to: scores.appendingPathComponent("data.json"))
-    try Data([1, 2]).write(to: scores.appendingPathComponent("extra.json"))
-    try Data([1, 2, 3, 4]).write(to: nested.appendingPathComponent("data.json"))
-    let session = FestivalSession(factory: { throw FestivalAPIError.invalidResource },
-        songsStore: SongsSyncStore(rootDirectory: songs))
-    #expect(session.syncStorage.snapshot(.selectedProfileScores).bytes == 5)
-    #expect(session.syncStorage.snapshot(.selectedProfileScores).itemCount == 2)
-    #expect(session.syncStorage.snapshot(.selectedProfileRivals).bytes == 4)
-    #expect(session.syncStorage.snapshot(.selectedProfileRivals).itemCount == 1)
-    #expect(session.syncStorage.snapshot(.topSongLeaderboards).bytes == 0)
-}
-
-@MainActor
 @Test func syncClearFailurePersistsUntilAnotherClearSucceeds() {
     let session = FestivalSession(factory: { throw FestivalAPIError.invalidResource })
     let first = "Couldn’t clear all synced data. Try again."
@@ -158,66 +164,6 @@ import FestivalCore
     #expect(session.syncClearError == second)
     session.recordSyncClearResult(true, message: "")
     #expect(session.syncClearError == nil)
-}
-
-@MainActor
-@Test func offlineInstrumentInventoryIsConservativeWhenUnreadableOrMissing() throws {
-    let parent = FileManager.default.temporaryDirectory.appendingPathComponent("fst-ws5-inventory-\(UUID())")
-    defer { try? FileManager.default.removeItem(at: parent) }
-    let root = parent.appendingPathComponent("Offline")
-    let domain = root.appendingPathComponent(SyncDomainID.topSongLeaderboards.rawValue)
-    let store = OfflineSyncStore(root: root)
-    #expect(store.syncedInstruments().isEmpty)
-    try FileManager.default.createDirectory(at: domain, withIntermediateDirectories: true)
-    #expect(store.syncedInstruments().isEmpty)
-    try Data([1, 2, 3]).write(to: domain.appendingPathComponent("unrecognized.json"))
-    #expect(store.syncedInstruments() == Set(Instrument.allCases))
-    let unreadable = OfflineSyncStore(root: root, fileManager: FailingInstrumentInventoryFileManager())
-    #expect(unreadable.syncedInstruments() == Set(Instrument.allCases))
-    let inaccessible = OfflineSyncStore(root: root, fileManager: FailingInstrumentInventoryFileManager(
-        error: POSIXError(.EACCES), reportsExisting: false))
-    #expect(inaccessible.syncedInstruments() == Set(Instrument.allCases))
-    let missing = OfflineSyncStore(root: root, fileManager: FailingInstrumentInventoryFileManager(
-        error: CocoaError(.fileReadNoSuchFile), reportsExisting: false))
-    #expect(missing.syncedInstruments().isEmpty)
-    let posixMissing = OfflineSyncStore(root: root, fileManager: FailingInstrumentInventoryFileManager(
-        error: POSIXError(.ENOENT), reportsExisting: false))
-    #expect(posixMissing.syncedInstruments().isEmpty)
-}
-
-private final class FailingInstrumentInventoryFileManager: FileManager, @unchecked Sendable {
-    private let error: any Error
-    private let reportsExisting: Bool
-    init(error: any Error = CocoaError(.fileReadUnknown), reportsExisting: Bool = true) {
-        self.error = error
-        self.reportsExisting = reportsExisting
-        super.init()
-    }
-    override func fileExists(atPath path: String) -> Bool { reportsExisting }
-    override func contentsOfDirectory(at url: URL, includingPropertiesForKeys keys: [URLResourceKey]?,
-                                      options mask: FileManager.DirectoryEnumerationOptions = []) throws -> [URL] {
-        throw error
-    }
-}
-
-@MainActor
-@Test func inaccessibleInstrumentDirectoryNeverBypassesPruningConfirmation() throws {
-    let parent = FileManager.default.temporaryDirectory.appendingPathComponent("fst-ws5-permission-\(UUID())")
-    let root = parent.appendingPathComponent("Offline")
-    let domain = root.appendingPathComponent(SyncDomainID.topSongLeaderboards.rawValue)
-    defer {
-        try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: domain.path)
-        try? FileManager.default.removeItem(at: parent)
-    }
-    try FileManager.default.createDirectory(at: domain, withIntermediateDirectories: true)
-    try Data([1]).write(to: domain.appendingPathComponent("lead.json"))
-    try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: domain.path)
-    if (try? FileManager.default.contentsOfDirectory(at: domain, includingPropertiesForKeys: nil)) == nil {
-        #expect(OfflineSyncStore(root: root).syncedInstruments() == Set(Instrument.allCases))
-    }
-    let deterministic = OfflineSyncStore(root: root, fileManager: FailingInstrumentInventoryFileManager(
-        error: POSIXError(.EACCES), reportsExisting: false))
-    #expect(deterministic.syncedInstruments() == Set(Instrument.allCases))
 }
 
 @MainActor
@@ -297,49 +243,6 @@ private final class FailingInstrumentInventoryFileManager: FileManager, @uncheck
 }
 
 @MainActor
-@Test func clearOfflineDomainAndClearAllPreserveDiskStorageWhenEngineReportsBusyOrFailed() async throws {
-    let base = FileManager.default.temporaryDirectory.appendingPathComponent("fst-clear-retain-\(UUID())")
-    let syncRoot = base.appendingPathComponent("Sync", isDirectory: true)
-    let songsRoot = syncRoot.appendingPathComponent("Songs/v1", isDirectory: true)
-    let offlineRoot = syncRoot.appendingPathComponent("Offline", isDirectory: true)
-    defer { try? FileManager.default.removeItem(at: base) }
-
-    let scoresDir = offlineRoot.appendingPathComponent(SyncDomainID.selectedProfileScores.rawValue, isDirectory: true)
-    let rivalsDir = offlineRoot.appendingPathComponent(SyncDomainID.selectedProfileRivals.rawValue, isDirectory: true)
-    try FileManager.default.createDirectory(at: scoresDir, withIntermediateDirectories: true)
-    try FileManager.default.createDirectory(at: rivalsDir, withIntermediateDirectories: true)
-    let scoresFile = scoresDir.appendingPathComponent("scores.bin")
-    let rivalsFile = rivalsDir.appendingPathComponent("rivals.bin")
-    try Data([1, 2, 3]).write(to: scoresFile)
-    try Data([4, 5, 6]).write(to: rivalsFile)
-
-    let session = FestivalSession(
-        factory: { throw FestivalAPIError.invalidResource },
-        songsStore: SongsSyncStore(rootDirectory: songsRoot),
-        syncConnectivity: SyncTestConnectivity(.offline)
-    )
-    let busyEngine = SyncTestEngine(.selectedProfileScores)
-    busyEngine.clearResult = .busy
-    let okEngine = SyncTestEngine(.selectedProfileRivals)
-    okEngine.clearResult = .cleared
-    session.syncActivity.register(busyEngine)
-    session.syncActivity.register(okEngine)
-
-    let singleCleared = await session.clearOfflineDomain(.selectedProfileScores)
-    #expect(!singleCleared)
-    #expect(FileManager.default.fileExists(atPath: scoresFile.path))
-    #expect(session.syncStorage.snapshot(.selectedProfileScores).bytes == 3)
-
-    busyEngine.clearResult = .failed("locked")
-    let allCleared = await session.clearAllSyncedData()
-    #expect(!allCleared)
-    #expect(FileManager.default.fileExists(atPath: scoresFile.path))
-    #expect(session.syncStorage.snapshot(.selectedProfileScores).bytes == 3)
-    #expect(!FileManager.default.fileExists(atPath: rivalsFile.path))
-    #expect(session.syncStorage.snapshot(.selectedProfileRivals).bytes == 0)
-}
-
-@MainActor
 @Test(.serialized) func instrumentClearErrorIsPublishedAndRetriedUntilSuccess() async throws {
     let defaults = UserDefaults.standard
     let key = SyncDomainSettings.selectedInstrumentsOnly.rawValue
@@ -414,61 +317,30 @@ private final class FailingInstrumentInventoryFileManager: FileManager, @uncheck
     #expect(cleared[0].contains(.lead))
     #expect(storageUpdates == 1)
     #expect(!center.hasSyncedHiddenInstruments)
-}
 
-@MainActor
-@Test func offlineStoreDeletesTrashAndReportsCleanupFailure() throws {
-    let parent = FileManager.default.temporaryDirectory.appendingPathComponent("fst-ws5-trash-\(UUID())")
-    defer { try? FileManager.default.removeItem(at: parent) }
-    let root = parent.appendingPathComponent("Offline")
-    let domain = root.appendingPathComponent(SyncDomainID.selectedProfileScores.rawValue)
-    try FileManager.default.createDirectory(at: domain, withIntermediateDirectories: true)
-    try Data([1, 2, 3]).write(to: domain.appendingPathComponent("data.json"))
-    let failing = OfflineSyncStore(root: root, removeTrash: { _ in throw CocoaError(.fileWriteUnknown) })
-    #expect(!failing.clear(.selectedProfileScores))
-    #expect(!FileManager.default.fileExists(atPath: domain.path))
-    #expect(try FileManager.default.contentsOfDirectory(atPath: parent.path).contains { $0.hasPrefix("Sync.trash-selected-scores-") })
-    let store = OfflineSyncStore(root: root)
-    #expect(store.clear(.selectedProfileScores))
-    #expect(try FileManager.default.contentsOfDirectory(atPath: parent.path).allSatisfy { !$0.hasPrefix("Sync.trash-") })
-    try FileManager.default.createDirectory(at: domain, withIntermediateDirectories: true)
-    #expect(store.clear(.selectedProfileScores))
-    #expect(!FileManager.default.fileExists(atPath: domain.path))
-}
-
-@MainActor
-@Test func offlineStoreSweepsOwnedTrashWithRecreatedDataAndFullClear() throws {
-    let parent = FileManager.default.temporaryDirectory.appendingPathComponent("fst-ws5-recreated-\(UUID())")
-    defer { try? FileManager.default.removeItem(at: parent) }
-    let root = parent.appendingPathComponent("Offline")
-    let domain = root.appendingPathComponent(SyncDomainID.selectedProfileScores.rawValue)
-    try FileManager.default.createDirectory(at: domain, withIntermediateDirectories: true)
-    let sibling = parent.appendingPathComponent("Sync.trash-selected-scores-old")
-    try FileManager.default.createDirectory(at: sibling, withIntermediateDirectories: true)
-    try Data([1]).write(to: sibling.appendingPathComponent("old.json"))
-    let store = OfflineSyncStore(root: root)
-    #expect(store.clear(.selectedProfileScores))
-    #expect(!FileManager.default.fileExists(atPath: sibling.path))
-    #expect(!FileManager.default.fileExists(atPath: domain.path))
-    try FileManager.default.createDirectory(at: domain, withIntermediateDirectories: true)
-    let failingTrash = parent.appendingPathComponent("Sync.trash-selected-scores-failing")
-    try FileManager.default.createDirectory(at: failingTrash, withIntermediateDirectories: true)
-    let failing = OfflineSyncStore(root: root, removeTrash: { _ in throw CocoaError(.fileWriteUnknown) })
-    #expect(!failing.clear(.selectedProfileScores))
-    #expect(FileManager.default.fileExists(atPath: domain.path))
-    #expect(store.clear(.selectedProfileScores))
-    let staleDomain = parent.appendingPathComponent("Sync.trash-song-leaderboards-old")
-    let staleRoot = parent.appendingPathComponent("Sync.trash-Offline-old")
-    let unrelated = parent.appendingPathComponent("Sync.trash-Artwork-old")
-    for trash in [staleDomain, staleRoot, unrelated] {
-        try FileManager.default.createDirectory(at: trash, withIntermediateDirectories: true)
+    // When online with registered leaderboard engines, startup reconciliation cancels and restarts enabled global domains.
+    let globalKey = SyncDomainSettings.topGlobalLeaderboards.rawValue
+    let oldGlobal = defaults.object(forKey: globalKey)
+    defer {
+        if let oldGlobal { defaults.set(oldGlobal, forKey: globalKey) } else { defaults.removeObject(forKey: globalKey) }
     }
-    try FileManager.default.createDirectory(at: domain, withIntermediateDirectories: true)
-    #expect(store.clear())
-    #expect(!FileManager.default.fileExists(atPath: root.path))
-    #expect(!FileManager.default.fileExists(atPath: staleDomain.path))
-    #expect(!FileManager.default.fileExists(atPath: staleRoot.path))
-    #expect(FileManager.default.fileExists(atPath: unrelated.path))
+    defaults.set(true, forKey: globalKey)
+    var onlineCleared: [Set<Instrument>] = []
+    let onlineCenter = SyncActivityCenter(
+        connectivity: SyncTestConnectivity(.online),
+        instrumentProbe: { [.lead, .bass] },
+        instrumentClear: { onlineCleared.append($0) },
+        instrumentDebounce: .milliseconds(20)
+    )
+    let songEngine = SyncTestEngine(.topSongLeaderboards)
+    let globalEngine = SyncTestEngine(.topGlobalLeaderboards)
+    onlineCenter.register(songEngine)
+    onlineCenter.register(globalEngine)
+    try await Task.sleep(for: .milliseconds(80))
+    #expect(onlineCleared.count == 1)
+    #expect(songEngine.cancelCalls == 1)
+    #expect(songEngine.syncCalls == 1)
+    #expect(globalEngine.syncCalls == 1)
 }
 
 @MainActor
@@ -717,24 +589,6 @@ private final class FailingInstrumentInventoryFileManager: FileManager, @uncheck
 }
 
 @MainActor
-@Test func instrumentPruningAcquiresExclusiveLeaseBeforeListingDirectory() throws {
-    let parent = FileManager.default.temporaryDirectory.appendingPathComponent("fst-lease-\(UUID().uuidString)")
-    try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
-    defer { try? FileManager.default.removeItem(at: parent) }
-    let root = parent.appendingPathComponent("Offline")
-    let store = OfflineSyncStore(root: root)
-    let heldLease = try #require(SyncRootLease.open(directory: parent))
-    #expect(heldLease.tryExclusive())
-    defer { withExtendedLifetime(heldLease) {} }
-
-    // Even when the domain subdirectory does not exist yet, an active exclusive lease must fail
-    // the prune rather than returning early after an unleased directory listing.
-    #expect(throws: CocoaError.self) {
-        try store.clear(excludedInstruments: [.lead])
-    }
-}
-
-@MainActor
 @Test func clearAnnouncementsReflectDeferredOfflineResync() {
     #expect(ClearAllSyncedDataConfirmation.announcement(cleared: true, syncEnabled: true, connectivity: .offline)
         == "Synced data cleared. Enabled items will re-sync when you are online.")
@@ -754,24 +608,6 @@ private final class FailingInstrumentInventoryFileManager: FileManager, @uncheck
         == "This will clear saved data on this device.")
     #expect(ClearStructuredSyncConfirmation.message(connectivity: .online, enabled: true)
         == "This will clear saved data on this device.")
-}
-
-@MainActor
-@Test func offlineInstrumentPruningRemovesOnlyExcludedFilesAndUpdatesBytes() throws {
-    let parent = FileManager.default.temporaryDirectory.appendingPathComponent("fst-ws5-instruments-\(UUID())")
-    defer { try? FileManager.default.removeItem(at: parent) }
-    let root = parent.appendingPathComponent("Offline")
-    let domain = root.appendingPathComponent(SyncDomainID.topSongLeaderboards.rawValue)
-    try FileManager.default.createDirectory(at: domain, withIntermediateDirectories: true)
-    for instrument in [Instrument.lead, .bass] {
-        try Data([1, 2, 3]).write(to: domain.appendingPathComponent("\(instrument.rawValue).json"))
-    }
-    let store = OfflineSyncStore(root: root)
-    #expect(store.storage(.topSongLeaderboards).bytes == 6)
-    try store.clear(excludedInstruments: [.lead])
-    #expect(store.syncedInstruments() == [.bass])
-    #expect(store.storage(.topSongLeaderboards).bytes == 3)
-    #expect(try FileManager.default.contentsOfDirectory(atPath: parent.path).allSatisfy { !$0.hasPrefix("Sync.trash-") })
 }
 
 @MainActor
@@ -867,86 +703,6 @@ private final class FailingInstrumentInventoryFileManager: FileManager, @uncheck
 }
 
 @MainActor
-@Test func failedClearAllRetainsOnlyFailedDomainStorageAndEnablesRetry() async throws {
-    let parent = FileManager.default.temporaryDirectory.appendingPathComponent("fst-ws5-clear-\(UUID())")
-    defer { try? FileManager.default.removeItem(at: parent) }
-    let sync = parent.appendingPathComponent("Sync")
-    let songs = sync.appendingPathComponent("Songs/v1")
-    let offline = sync.appendingPathComponent("Offline")
-    let scores = offline.appendingPathComponent(SyncDomainID.selectedProfileScores.rawValue)
-    let rivals = offline.appendingPathComponent(SyncDomainID.selectedProfileRivals.rawValue)
-    try FileManager.default.createDirectory(at: songs, withIntermediateDirectories: true)
-    try FileManager.default.createDirectory(at: scores, withIntermediateDirectories: true)
-    try FileManager.default.createDirectory(at: rivals, withIntermediateDirectories: true)
-    try Data([1, 2]).write(to: scores.appendingPathComponent("scores.json"))
-    try Data([3]).write(to: rivals.appendingPathComponent("rivals.json"))
-    let session = FestivalSession(factory: { throw FestivalAPIError.invalidResource },
-        songsStore: SongsSyncStore(rootDirectory: songs), syncConnectivity: SyncTestConnectivity(.offline))
-    let failed = SyncTestEngine(.selectedProfileScores)
-    failed.clearResult = .failed("cleanup failed")
-    let successful = SyncTestEngine(.selectedProfileRivals)
-    session.syncActivity.register(failed)
-    session.syncActivity.register(successful)
-    #expect(session.syncStorage.snapshot(.selectedProfileScores).bytes == 2)
-    #expect(session.syncStorage.snapshot(.selectedProfileRivals).bytes == 1)
-    #expect(await session.clearAllSyncedData() == false)
-    #expect(failed.clearCalls == 1)
-    #expect(successful.clearCalls == 1)
-    let retained = session.syncStorage.snapshot(.selectedProfileScores)
-    #expect(retained.bytes == 2)
-    #expect(retained.itemCount == 1)
-    #expect(SyncStorageModel.canClear(bytes: retained.bytes, itemCount: retained.itemCount))
-    #expect(session.syncStorage.snapshot(.selectedProfileRivals).bytes == 0)
-    #expect(session.syncStorage.snapshot(.selectedProfileRivals).itemCount == nil)
-    #expect(SyncStorageModel.canClearAll(isClearing: session.isClearingSyncedData))
-    failed.clearResult = .cleared
-    #expect(await session.clearOfflineDomain(.selectedProfileScores))
-    #expect(failed.clearCalls == 2)
-    #expect(session.syncStorage.snapshot(.selectedProfileScores).bytes == 0)
-}
-
-@MainActor
-@Test func failedClearAllRetainsActualArtworkSongsAndOfflineDiskTotals() async throws {
-    let parent = FileManager.default.temporaryDirectory.appendingPathComponent("fst-ws5-roots-\(UUID())")
-    let sync = parent.appendingPathComponent("Sync")
-    let songs = sync.appendingPathComponent("Songs/v1")
-    let art = sync.appendingPathComponent("Artwork/v2")
-    let offline = sync.appendingPathComponent("Offline/selected-scores")
-    defer {
-        try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: sync.path)
-        try? FileManager.default.removeItem(at: parent)
-    }
-    try FileManager.default.createDirectory(at: songs, withIntermediateDirectories: true)
-    try FileManager.default.createDirectory(at: offline, withIntermediateDirectories: true)
-    let disk = ArtworkDiskStore(rootDirectory: art)
-    let data = try #require(Data(base64Encoded:
-        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Z2SAAAAAASUVORK5CYII="))
-    try await disk.store(data, for: URL(string: "https://example.com/art.png")!, raw: "art.png",
-        etag: nil, lastModified: nil, contentType: "image/png")
-    let artwork = ArtworkCache(diskStore: disk)
-    try Data([1, 2, 3]).write(to: songs.appendingPathComponent("snapshot.json"))
-    try Data().write(to: offline.appendingPathComponent("zero.json"))
-    let session = FestivalSession(factory: { throw FestivalAPIError.invalidResource }, artwork: artwork,
-        songsStore: SongsSyncStore(rootDirectory: songs), syncConnectivity: SyncTestConnectivity(.offline))
-    await session.refreshSongsStorage()
-    await session.syncStorage.refresh(artwork: artwork)
-    #expect(session.syncStorage.bytes == Int64(data.count))
-    #expect(session.syncStorage.count == 1)
-    #expect(session.syncStorage.snapshot(.selectedProfileScores).itemCount == 1)
-    try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: sync.path)
-    #expect(await session.clearAllSyncedData() == false)
-    #expect(session.syncStorage.bytes == Int64(data.count))
-    #expect(session.syncStorage.count == 1)
-    #expect(await disk.storageSnapshot().count == 1)
-    #expect(session.syncStorage.snapshot(.songs).bytes == 3)
-    #expect(session.syncStorage.snapshot(.selectedProfileScores).bytes == 0)
-    #expect(session.syncStorage.snapshot(.selectedProfileScores).itemCount == 1)
-    #expect(SyncStorageModel.canClear(bytes: session.syncStorage.snapshot(.selectedProfileScores).bytes,
-        itemCount: session.syncStorage.snapshot(.selectedProfileScores).itemCount))
-    #expect(FileManager.default.fileExists(atPath: offline.appendingPathComponent("zero.json").path))
-}
-
-@MainActor
 @Test func zeroByteFilesKeepClearEnabledAcrossAllDomains() {
     #expect(!SyncStorageModel.canClear(bytes: 0, itemCount: nil))
     #expect(!SyncStorageModel.canClear(bytes: 0, itemCount: 0))
@@ -1023,189 +779,5 @@ private actor InstrumentProbeGate {
         continuation?.resume(returning: instruments)
         continuation = nil
     }
-}
-
-@MainActor
-@Test(.serialized) func relaunchReconcilesDisabledStructuredDomainDataAndTrash() throws {
-    let scoresKey = SyncDomainSettings.selectedProfileScores.rawValue
-    let rivalsKey = SyncDomainSettings.selectedProfileRivals.rawValue
-    let previousScores = UserDefaults.standard.object(forKey: scoresKey)
-    let previousRivals = UserDefaults.standard.object(forKey: rivalsKey)
-    UserDefaults.standard.set(false, forKey: scoresKey)
-    UserDefaults.standard.set(true, forKey: rivalsKey)
-    defer {
-        if let previousScores { UserDefaults.standard.set(previousScores, forKey: scoresKey) }
-        else { UserDefaults.standard.removeObject(forKey: scoresKey) }
-        if let previousRivals { UserDefaults.standard.set(previousRivals, forKey: rivalsKey) }
-        else { UserDefaults.standard.removeObject(forKey: rivalsKey) }
-    }
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    defer { try? FileManager.default.removeItem(at: root) }
-    let songs = root.appendingPathComponent("Sync/Songs/v1", isDirectory: true)
-    let syncRoot = root.appendingPathComponent("Sync", isDirectory: true)
-    let scores = syncRoot.appendingPathComponent("Offline/\(SyncDomainID.selectedProfileScores.rawValue)", isDirectory: true)
-    let rivals = syncRoot.appendingPathComponent("Offline/\(SyncDomainID.selectedProfileRivals.rawValue)", isDirectory: true)
-    let orphanTrash = syncRoot.appendingPathComponent("Sync.trash-\(SyncDomainID.selectedProfileScores.rawValue)-orphan")
-    try FileManager.default.createDirectory(at: songs, withIntermediateDirectories: true)
-    try FileManager.default.createDirectory(at: scores, withIntermediateDirectories: true)
-    try FileManager.default.createDirectory(at: rivals, withIntermediateDirectories: true)
-    try Data([1, 2, 3]).write(to: scores.appendingPathComponent("scores.bin"))
-    try Data([4, 5]).write(to: rivals.appendingPathComponent("rivals.bin"))
-    try Data([6, 7]).write(to: orphanTrash)
-
-    let session = FestivalSession(
-        factory: { throw FestivalAPIError.invalidResource },
-        songsStore: SongsSyncStore(rootDirectory: songs),
-        syncConnectivity: SyncTestConnectivity(.offline)
-    )
-    #expect(!FileManager.default.fileExists(atPath: scores.path))
-    #expect(!FileManager.default.fileExists(atPath: orphanTrash.path))
-    #expect(FileManager.default.fileExists(atPath: rivals.appendingPathComponent("rivals.bin").path))
-    #expect(session.syncStorage.snapshot(.selectedProfileScores).bytes == 0)
-    #expect(session.syncStorage.snapshot(.selectedProfileScores).itemCount == nil)
-    #expect(session.syncStorage.snapshot(.selectedProfileRivals).bytes == 2)
-}
-
-@MainActor
-@Test(.serialized) func failedClearForDisabledStructuredDomainRetriesOnForegroundAndReconnect() async throws {
-    let scoresKey = SyncDomainSettings.selectedProfileScores.rawValue
-    let rivalsKey = SyncDomainSettings.selectedProfileRivals.rawValue
-    let previousScores = UserDefaults.standard.object(forKey: scoresKey)
-    let previousRivals = UserDefaults.standard.object(forKey: rivalsKey)
-    UserDefaults.standard.set(true, forKey: scoresKey)
-    UserDefaults.standard.set(true, forKey: rivalsKey)
-    defer {
-        if let previousScores { UserDefaults.standard.set(previousScores, forKey: scoresKey) }
-        else { UserDefaults.standard.removeObject(forKey: scoresKey) }
-        if let previousRivals { UserDefaults.standard.set(previousRivals, forKey: rivalsKey) }
-        else { UserDefaults.standard.removeObject(forKey: rivalsKey) }
-    }
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    defer { try? FileManager.default.removeItem(at: root) }
-    let songs = root.appendingPathComponent("Sync/Songs/v1", isDirectory: true)
-    let scores = root.appendingPathComponent("Sync/Offline/\(SyncDomainID.selectedProfileScores.rawValue)", isDirectory: true)
-    let rivals = root.appendingPathComponent("Sync/Offline/\(SyncDomainID.selectedProfileRivals.rawValue)", isDirectory: true)
-    try FileManager.default.createDirectory(at: songs, withIntermediateDirectories: true)
-    try FileManager.default.createDirectory(at: scores, withIntermediateDirectories: true)
-    try FileManager.default.createDirectory(at: rivals, withIntermediateDirectories: true)
-    let scoresFile = scores.appendingPathComponent("scores.bin")
-    let rivalsFile = rivals.appendingPathComponent("rivals.bin")
-    try Data([1, 2, 3, 4]).write(to: scoresFile)
-    try Data([5, 6]).write(to: rivalsFile)
-
-    let connectivity = SyncTestConnectivity(.offline)
-    let session = FestivalSession(
-        factory: { throw FestivalAPIError.invalidResource },
-        songsStore: SongsSyncStore(rootDirectory: songs),
-        syncConnectivity: connectivity
-    )
-    let scoresEngine = SyncTestEngine(.selectedProfileScores)
-    scoresEngine.clearResult = .failed("transient failure")
-    let rivalsEngine = SyncTestEngine(.selectedProfileRivals)
-    rivalsEngine.clearResult = .failed("transient failure")
-    session.syncActivity.register(scoresEngine)
-    session.syncActivity.register(rivalsEngine)
-
-    UserDefaults.standard.set(false, forKey: scoresKey)
-    #expect(await session.clearOfflineDomain(.selectedProfileScores) == false)
-    #expect(FileManager.default.fileExists(atPath: scoresFile.path))
-
-    scoresEngine.clearResult = .cleared
-    session.syncActivity.sceneBackgrounded(false)
-    for _ in 0..<40 {
-        if !FileManager.default.fileExists(atPath: scoresFile.path) { break }
-        try? await Task.sleep(for: .milliseconds(10))
-    }
-    #expect(!FileManager.default.fileExists(atPath: scoresFile.path))
-    #expect(session.syncStorage.snapshot(.selectedProfileScores).bytes == 0)
-
-    UserDefaults.standard.set(false, forKey: rivalsKey)
-    #expect(await session.clearOfflineDomain(.selectedProfileRivals) == false)
-    #expect(FileManager.default.fileExists(atPath: rivalsFile.path))
-
-    rivalsEngine.clearResult = .cleared
-    connectivity.state = .online
-    for _ in 0..<40 {
-        if !FileManager.default.fileExists(atPath: rivalsFile.path) { break }
-        try? await Task.sleep(for: .milliseconds(10))
-    }
-    #expect(!FileManager.default.fileExists(atPath: rivalsFile.path))
-    #expect(session.syncStorage.snapshot(.selectedProfileRivals).bytes == 0)
-}
-
-@MainActor
-@Test(.serialized) func relaunchSweepsOrphanedInstrumentPruneTrashAndRetriesUntilDeletionSucceeds() async throws {
-    let defaults = UserDefaults.standard
-    let topKey = SyncDomainSettings.topSongLeaderboards.rawValue
-    let onlyKey = SyncDomainSettings.selectedInstrumentsOnly.rawValue
-    let leadKey = "fst.settings.showLead"
-    let bassKey = "fst.settings.showBass"
-    let oldTop = defaults.object(forKey: topKey)
-    let oldOnly = defaults.object(forKey: onlyKey)
-    let oldLead = defaults.object(forKey: leadKey)
-    let oldBass = defaults.object(forKey: bassKey)
-    defer {
-        if let oldTop { defaults.set(oldTop, forKey: topKey) } else { defaults.removeObject(forKey: topKey) }
-        if let oldOnly { defaults.set(oldOnly, forKey: onlyKey) } else { defaults.removeObject(forKey: onlyKey) }
-        if let oldLead { defaults.set(oldLead, forKey: leadKey) } else { defaults.removeObject(forKey: leadKey) }
-        if let oldBass { defaults.set(oldBass, forKey: bassKey) } else { defaults.removeObject(forKey: bassKey) }
-    }
-    defaults.set(true, forKey: topKey)
-    defaults.set(true, forKey: onlyKey)
-    defaults.set(false, forKey: leadKey)
-    defaults.set(true, forKey: bassKey)
-
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    defer { try? FileManager.default.removeItem(at: root) }
-    let syncRoot = root.appendingPathComponent("Sync", isDirectory: true)
-    let offlineRoot = syncRoot.appendingPathComponent("Offline", isDirectory: true)
-    let topSongs = offlineRoot.appendingPathComponent(SyncDomainID.topSongLeaderboards.rawValue, isDirectory: true)
-    try FileManager.default.createDirectory(at: topSongs, withIntermediateDirectories: true)
-    let leadFile = topSongs.appendingPathComponent("\(Instrument.lead.rawValue).bin")
-    let bassFile = topSongs.appendingPathComponent("\(Instrument.bass.rawValue).bin")
-    try Data([1, 2]).write(to: leadFile)
-    try Data([3, 4]).write(to: bassFile)
-
-    var failTrashRemoval = true
-    let store = OfflineSyncStore(root: offlineRoot) { url in
-        if failTrashRemoval { throw CocoaError(.fileWriteNoPermission) }
-        try FileManager.default.removeItem(at: url)
-    }
-
-    // First prune renames lead into Sync.trash-top-song-leaderboards-* and fails removal.
-    var firstPruneFailed = false
-    do { try store.clear(excludedInstruments: [.lead]) } catch { firstPruneFailed = true }
-    #expect(firstPruneFailed)
-    #expect(store.syncedInstruments() == [.bass])
-    let trashPrefix = "Sync.trash-\(SyncDomainID.topSongLeaderboards.rawValue)-"
-    let orphanedBefore = try FileManager.default.contentsOfDirectory(at: syncRoot, includingPropertiesForKeys: nil)
-        .filter { $0.lastPathComponent.hasPrefix(trashPrefix) }
-    #expect(orphanedBefore.count == 1)
-
-    // Relaunch with no excluded instrument left in the domain directory still retries orphaned trash cleanup.
-    let center = SyncActivityCenter(
-        connectivity: SyncTestConnectivity(.offline),
-        instrumentProbe: { store.syncedInstruments() },
-        instrumentClear: { try store.clear(excludedInstruments: $0) },
-        instrumentTrashSweep: { try store.clear(orphanedTrashFor: .topSongLeaderboards) },
-        instrumentDebounce: .milliseconds(10)
-    )
-    for _ in 0..<40 {
-        if center.instrumentClearError != nil { break }
-        try? await Task.sleep(for: .milliseconds(10))
-    }
-    #expect(center.instrumentClearError != nil)
-
-    failTrashRemoval = false
-    center.sceneBackgrounded(false)
-    for _ in 0..<40 {
-        if center.instrumentClearError == nil { break }
-        try? await Task.sleep(for: .milliseconds(10))
-    }
-    #expect(center.instrumentClearError == nil)
-    let orphanedAfter = try FileManager.default.contentsOfDirectory(at: syncRoot, includingPropertiesForKeys: nil)
-        .filter { $0.lastPathComponent.hasPrefix(trashPrefix) }
-    #expect(orphanedAfter.isEmpty)
-    #expect(FileManager.default.fileExists(atPath: bassFile.path))
 }
 
