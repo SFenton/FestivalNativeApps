@@ -128,6 +128,7 @@ internal sealed partial class Driver(UIA3Automation automation, JsonObject respo
                 "sysset" => SysSet(request),
                 "scan" => Scan(FindWindow(request), (string)request["out"]!, (string?)request["scanid"] ?? "scan"),
                 "ellipsis" => Ellipsis((string)request["image"]!, request["rect"]?.AsArray()),
+                "marqueereplay" => MarqueeReplay(request["images"]!.AsArray()),
                 "transient" => Transient((string)request["kind"]!, (int?)(long?)request["hresult"]),
                 _ => throw new ArgumentException($"unknown command {command}"),
             };
@@ -2184,7 +2185,9 @@ internal sealed partial class Driver(UIA3Automation automation, JsonObject respo
     /// <summary>
     /// Single-line marquee check (song headers, issue #315). Fails unless the element is at most <c>epx</c> effective
     /// pixels high (one line, so a wrapping text view fails) and, for <c>moving</c>, its rendered pixels change between
-    /// some two of three captures 1.2 s apart (the shared marquee's 8 s cycle dwells only 0.8 s at its ends), or, for
+    /// some two captures 1.2 s apart within one full marquee cycle (<see cref="SampleMotion"/>: a lockstep header's
+    /// shorter line scrolls the longer line's distance, so its column stays blank for seconds of each 8 s cycle, issue
+    /// #718), or, for
     /// <c>static</c>, all three captures match and the line ends in an ellipsis (see <see cref="EndsInEllipsis"/>), or, for
     /// <c>fits</c> (a line short enough for its column), all three match and it does not end in an ellipsis. For
     /// <c>wrapped</c> (song-header R3, in-page titles at 150%+ text) <c>epx</c> is instead the minimum height (two or
@@ -2207,12 +2210,15 @@ internal sealed partial class Driver(UIA3Automation automation, JsonObject respo
             throw new InvalidOperationException($"{label} is {height:0.#} epx high, more than one line ({maxEpx:0.#} epx)");
         if (wrapped && height < maxEpx)
             throw new InvalidOperationException($"{label} is {height:0.#} epx high, not wrapped ({maxEpx:0.#} epx minimum)");
-        var frames = CaptureThrice(window, step, hwnd);
+        var frames = moving
+            ? SampleMotion(() => Native.PrintWindow(hwnd, Find(window, step).BoundingRectangle), Thread.Sleep, MarqueeFrames, true)
+            : CaptureThrice(window, step, hwnd);
         try
         {
             var changed = ChangedAcross(frames);
-            if (moving && changed < 0.005)
-                throw new InvalidOperationException($"{label} did not scroll ({changed:P2} of its pixels changed in 2.4 s)");
+            if (moving && changed < MovingShare)
+                throw new InvalidOperationException(
+                    $"{label} did not scroll ({changed:P2} of its pixels changed in {(frames.Count - 1) * MotionInterval.TotalSeconds:0.#} s)");
             if (!moving && changed > 0.001)
                 throw new InvalidOperationException($"{label} moved while motion is off ({changed:P2} of its pixels changed)");
             if (mode == "static" && !EndsInEllipsis(frames[0], out var detail))
@@ -2248,7 +2254,7 @@ internal sealed partial class Driver(UIA3Automation automation, JsonObject respo
         try
         {
             var changed = ChangedAcross(frames);
-            if (moving && changed < 0.005)
+            if (moving && changed < MovingShare)
                 throw new InvalidOperationException($"{label} did not move ({changed:P2} of its pixels changed in 2.4 s)");
             if (!moving && changed > 0.001)
                 throw new InvalidOperationException($"{label} moved while motion is off ({changed:P2} of its pixels changed)");
@@ -2269,15 +2275,47 @@ internal sealed partial class Driver(UIA3Automation automation, JsonObject respo
     /// <param name="step">Step with a <c>selector</c>.</param>
     /// <param name="hwnd">Window handle.</param>
     /// <returns>Three captures; the caller disposes them.</returns>
-    private List<Bitmap> CaptureThrice(Window window, JsonObject step, IntPtr hwnd)
+    private List<Bitmap> CaptureThrice(Window window, JsonObject step, IntPtr hwnd) =>
+        SampleMotion(() => Native.PrintWindow(hwnd, Find(window, step).BoundingRectangle), Thread.Sleep, 3, false);
+
+    /// <summary>
+    /// Most captures a <c>moving</c> marquee check takes: (8 − 1) × 1.2 s = 8.4 s spans the app's whole 8 s marquee cycle
+    /// (<c>MarqueeText.CycleSeconds</c>, web <c>MarqueeText</c>), so a line whose column is blank for part of it (a
+    /// lockstep header's shorter line, song-header R2) still shows its text moving in some captures (issue #718).
+    /// </summary>
+    internal const int MarqueeFrames = 8;
+
+    /// <summary>Time between motion captures.</summary>
+    internal static readonly TimeSpan MotionInterval = TimeSpan.FromMilliseconds(1200);
+
+    /// <summary>Smallest share of changed pixels between two captures that counts as motion.</summary>
+    internal const double MovingShare = 0.005;
+
+    /// <summary>
+    /// Takes up to <paramref name="maxFrames"/> captures <see cref="MotionInterval"/> apart. With
+    /// <paramref name="untilMoving"/> it stops early, after at least three captures, once some two of them differ by
+    /// <see cref="MovingShare"/>; otherwise it takes them all.
+    /// </summary>
+    /// <param name="capture">Takes one capture (the caller re-finds the element each time).</param>
+    /// <param name="wait">Waits until the next capture is due.</param>
+    /// <param name="maxFrames">Most captures to take.</param>
+    /// <param name="untilMoving">Stop as soon as motion is seen.</param>
+    /// <returns>The captures; the caller disposes them.</returns>
+    internal static List<Bitmap> SampleMotion(Func<Bitmap> capture, Action<TimeSpan> wait, int maxFrames, bool untilMoving)
     {
         var frames = new List<Bitmap>();
+        var changed = 0.0;
+        var clock = Stopwatch.StartNew();
         try
         {
-            for (var i = 0; i < 3; i++)
+            for (var i = 0; i < maxFrames; i++)
             {
-                if (i > 0) Thread.Sleep(1200);
-                frames.Add(Native.PrintWindow(hwnd, Find(window, step).BoundingRectangle));
+                var due = MotionInterval * i - clock.Elapsed;
+                if (due > TimeSpan.Zero) wait(due);
+                var frame = capture();
+                foreach (var earlier in frames) changed = Math.Max(changed, ChangedShare(earlier, frame));
+                frames.Add(frame);
+                if (untilMoving && frames.Count >= 3 && changed >= MovingShare) break;
             }
             return frames;
         }
@@ -2288,11 +2326,38 @@ internal sealed partial class Driver(UIA3Automation automation, JsonObject respo
         }
     }
 
-    /// <summary>Largest <see cref="ChangedShare"/> between any two of three captures.</summary>
-    /// <param name="frames">Three captures.</param>
+    /// <summary>
+    /// Offline <see cref="SampleMotion"/> replay of saved captures in order (no window, no waiting): lets tool tests
+    /// check a <c>moving</c> marquee verdict on captures from a run.
+    /// </summary>
+    /// <param name="images">PNG paths, one per capture.</param>
+    /// <returns><c>moving</c>, <c>changed</c> and <c>frames</c> (captures read before the verdict).</returns>
+    private static JsonNode MarqueeReplay(JsonArray images)
+    {
+        var next = 0;
+        var frames = SampleMotion(() => new Bitmap((string)images[next++]!), _ => { }, Math.Min(MarqueeFrames, images.Count), true);
+        try
+        {
+            var changed = ChangedAcross(frames);
+            return new JsonObject { ["moving"] = changed >= MovingShare, ["changed"] = Math.Round(changed, 4), ["frames"] = frames.Count };
+        }
+        finally
+        {
+            foreach (var frame in frames) frame.Dispose();
+        }
+    }
+
+    /// <summary>Largest <see cref="ChangedShare"/> between any two captures.</summary>
+    /// <param name="frames">Two or more captures.</param>
     /// <returns>0 (all identical) to 1.</returns>
-    private static double ChangedAcross(IReadOnlyList<Bitmap> frames) =>
-        Math.Max(ChangedShare(frames[0], frames[1]), Math.Max(ChangedShare(frames[1], frames[2]), ChangedShare(frames[0], frames[2])));
+    private static double ChangedAcross(IReadOnlyList<Bitmap> frames)
+    {
+        var changed = 0.0;
+        for (var i = 0; i < frames.Count; i++)
+            for (var j = i + 1; j < frames.Count; j++)
+                changed = Math.Max(changed, ChangedShare(frames[i], frames[j]));
+        return changed;
+    }
 
     /// <summary>Share of pixels whose largest channel differs by more than 32 (1 when the sizes differ).</summary>
     /// <param name="a">First capture.</param>
