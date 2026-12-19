@@ -180,6 +180,15 @@ extension UKRootViewController {
     /// Installs one window-chrome plan for a section stack. During a side-by-side split,
     /// the trailing page is the native display-edge owner; the placeholder can own Settings.
     func refreshChrome(for stack: UKSectionStack) {
+        refreshChrome(for: stack, animation: .none)
+    }
+
+    /// Installs chrome for one stack, animating only when that stack owns the visible account.
+    ///
+    /// - Parameters:
+    ///   - stack: The stack whose chrome changed.
+    ///   - animation: The reason for this install.
+    func refreshChrome(for stack: UKSectionStack, animation: UKChromeAnimation) {
         guard let owner = stack.chromeOwner, let windowPage = stack.chromeWindowPage else { return }
         stack.clearChrome(except: owner)
         placeLeadingRailItems(leadingRailItems(for: stack), on: owner)
@@ -188,7 +197,7 @@ extension UKRootViewController {
             on: owner, actions: self, drawer: stack.chromeShowsDrawer,
             pageItems: chromeItems(for: stack),
             forwardsPageItems: stack.showsSideBySidePages,
-            showsNotifications: provider?.ukShowsNotifications ?? true
+            showsNotifications: provider?.ukShowsNotifications ?? true, animation: animation
         )
         chromeOwners.setObject(owner, forKey: stack)
         chromeControllers.add(owner)
@@ -505,11 +514,13 @@ extension UKRootViewController {
 
     /// The drawer button, page tools and account group on a section root.
     ///
-    /// - Parameter controller: The section root screen.
-    func installRootChrome(on controller: UIViewController) {
+    /// - Parameters:
+    ///   - controller: The section root screen.
+    ///   - animation: The reason for this install.
+    func installRootChrome(on controller: UIViewController, animation: UKChromeAnimation = .none) {
         chromeControllers.add(controller)
         if let stack = stack(containing: controller) {
-            refreshChrome(for: stack)
+            refreshChrome(for: stack, animation: animation)
             return
         }
         let provider = controller as? UKPageToolsProviding
@@ -520,17 +531,19 @@ extension UKRootViewController {
         UKRootChrome.install(
             on: controller, actions: self, drawer: true,
             pageItems: barTools(of: controller),
-            showsNotifications: provider?.ukShowsNotifications ?? true
+            showsNotifications: provider?.ukShowsNotifications ?? true, animation: animation
         )
     }
 
     /// The account group (and the page's tools) on a pushed page.
     ///
-    /// - Parameter controller: The page.
-    func installAccountChrome(on controller: UIViewController) {
+    /// - Parameters:
+    ///   - controller: The page.
+    ///   - animation: The reason for this install.
+    func installAccountChrome(on controller: UIViewController, animation: UKChromeAnimation = .none) {
         chromeControllers.add(controller)
         if let stack = stack(containing: controller) {
-            refreshChrome(for: stack)
+            refreshChrome(for: stack, animation: animation)
             return
         }
         let provider = controller as? UKPageToolsProviding
@@ -541,43 +554,52 @@ extension UKRootViewController {
         UKRootChrome.install(
             on: controller, actions: self, drawer: false,
             pageItems: barTools(of: controller),
-            showsNotifications: provider?.ukShowsNotifications ?? true
+            showsNotifications: provider?.ukShowsNotifications ?? true, animation: animation
         )
         objc_setAssociatedObject(controller, &accountOnlyKey, true, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     }
 
     /// Rebuilds every installed bar (a profile change, a fold, a new unread count).
-    func refreshChrome() {
-        for stack in stacks.values where stack.isViewLoaded { refreshChrome(for: stack) }
+    ///
+    /// - Parameter animation: The reason for this refresh; only the visible owner may animate.
+    func refreshChrome(animation: UKChromeAnimation = .none) {
+        let selectedStack = searchActive ? nil : stacks[selected]
+        for stack in stacks.values where stack.isViewLoaded {
+            refreshChrome(for: stack, animation: stack === selectedStack ? animation : .none)
+        }
         for controller in chromeControllers.allObjects {
             guard stack(containing: controller) == nil else { continue }
             if objc_getAssociatedObject(controller, &accountOnlyKey) as? Bool == true {
-                installAccountChrome(on: controller)
+                installAccountChrome(on: controller, animation: .none)
             } else if controller === searchController, !tabsSearchAsTab {
-                UKRootChrome.install(on: controller, actions: self, drawer: true)
+                UKRootChrome.install(on: controller, actions: self, drawer: true, animation: searchActive ? animation : .none)
             } else {
-                installRootChrome(on: controller)
+                installRootChrome(on: controller, animation: .none)
             }
         }
         updateFloatingTools()
     }
 
-    /// Observation hook: re-installs the bars when the player, avatar or unread count change.
+    /// Observation hook: re-installs bars when the selected identity or unread state changes.
     func refreshChromeFromState() {
-        _ = session.selectedPlayer?.displayName
-        _ = session.notificationsCenter.unreadCount
+        let player = session.selectedPlayer
+        _ = session.selectionRevision
+        _ = player?.accountId
+        _ = player?.displayName
+        _ = session.selectedBand?.id
+        _ = session.notificationsCenter.state
+        _ = session.notificationsCenter.unreadBadgeCount(forAccount: player?.accountId)
         guard isViewLoaded else { return }
-        refreshChrome()
+        refreshChrome(animation: .accountTransition)
     }
 
     /// Refresh the bell on selection, a new publication, or a return from the background.
     func refreshNotifications() {
-        _ = session.selectionRevision
-        _ = session.publicationRevision
         let enabled = UserDefaults.standard.object(forKey: ExperimentalRanks.storageKey) as? Bool
             ?? ExperimentalRanks.defaultValue
         let center = session.notificationsCenter
         let session = session
+        center.prepareForSelection(session.selectedPlayer)
         refreshTask?.cancel()
         refreshTask = Task { @MainActor in
             center.setExperimentalRanks(enabled)

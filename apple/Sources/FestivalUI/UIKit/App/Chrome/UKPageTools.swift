@@ -105,7 +105,7 @@ extension UIViewController {
     var ukPageToolsFloat: Bool { ukShell?.pageToolsUseFloatingRow ?? false }
 
     /// Tells the shell the page's tools changed.
-    func ukPageToolsDidChange() { ukShell?.refreshChrome() }
+    func ukPageToolsDidChange() { ukShell?.refreshChrome(animation: .accountTransition) }
 
     /// Tells the shell the page's primary scrolling viewport changed so bottom scroll-edge
     /// fades rebind automatically.

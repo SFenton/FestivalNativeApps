@@ -152,9 +152,16 @@ final class UKRootViewController: UIViewController {
         refreshLayout(initial: true)
         rebuildSections()
         applyLaunchState()
-        observations.observe { [weak self] in self?.sessionChanged() }
+        observations.observe(
+            track: { [weak self] in
+                guard let self else { return }
+                _ = self.session.selectionRevision
+                _ = self.session.publicationRevision
+            },
+            apply: { [weak self] in self?.refreshNotifications() }
+        )
         observations.observe { [weak self] in self?.refreshChromeFromState() }
-        observations.observe { [weak self] in self?.refreshNotifications() }
+        observations.observe { [weak self] in self?.sessionChanged() }
         NotificationCenter.default.addObserver(
             self, selector: #selector(settingsChanged), name: UKSettings.didChange, object: nil
         )
@@ -239,6 +246,13 @@ final class UKRootViewController: UIViewController {
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
         super.traitCollectionDidChange(previousTraitCollection)
         refreshLayout(initial: false)
+        if let previousTraitCollection,
+           previousTraitCollection.userInterfaceStyle != traitCollection.userInterfaceStyle
+            || previousTraitCollection.accessibilityContrast != traitCollection.accessibilityContrast
+            || previousTraitCollection.layoutDirection != traitCollection.layoutDirection
+            || previousTraitCollection.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory {
+            refreshChrome()
+        }
     }
 
     override func viewWillTransition(to size: CGSize, with coordinator: any UIViewControllerTransitionCoordinator) {
