@@ -51,8 +51,9 @@ final class UKUnifiedSyncSettings {
                 guard let row else { return }
                 self?.request(domain, proposed: proposed, row: row)
             }
-            row.onChange = { [weak self] _ in
+            row.onChange = { [weak self] enabled in
                 self?.session.syncActivity.settingsChanged()
+                if enabled { self?.session.bumpSyncRevisions([.offlineData]) }
                 self?.refresh()
             }
             rows[setting] = row

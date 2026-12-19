@@ -169,6 +169,7 @@ final class FestivalSession {
     var isClearingSyncedData: Bool { isClearingSyncedArtwork || isClearingSongs || !clearingOfflineDomains.isEmpty }
     @ObservationIgnored
     private let artworkSettingsStorage: UserDefaults
+    let syncSettingsStorage: UserDefaults
     @ObservationIgnored
     lazy var artworkSyncEngine = ArtworkSyncEngine(
         session: self,
@@ -286,6 +287,7 @@ final class FestivalSession {
         artworkPrefetchQueueLimit: Int = 48,
         selectionStorage: UserDefaults? = nil,
         artworkSettingsStorage: UserDefaults = .standard,
+        syncSettingsStorage: UserDefaults = .standard,
         syncConnectivity: (any SyncConnectivitySource)? = nil,
         debugSelectedPlayer: SelectedPlayerIdentity? = nil,
         debugSelectedBand: SelectedBandIdentity? = nil,
@@ -307,7 +309,8 @@ final class FestivalSession {
         let offlineStore = offlineStore ?? OfflineSQLiteStore(rootDirectory: offlineRoot)
         self.offlineStore = offlineStore
         self.offlineReadStore = offlineStore.readStore
-        let router = dataRouter ?? DataSourceRouter(source: offlineStore.readStore)
+        self.syncSettingsStorage = syncSettingsStorage
+        let router = dataRouter ?? DataSourceRouter(source: offlineStore.readStore, syncSettingsStorage: syncSettingsStorage)
         self.dataRouter = router
         router.updateConnectivity(syncConnectivity?.state ?? (ArtworkNetworkStatus.shared.pathKnown
             ? (ArtworkNetworkStatus.shared.pathSatisfied ? .online : .offline) : .unknown))
@@ -1636,7 +1639,7 @@ final class FestivalSession {
             recoveredFullOfflineStoreDomains.formUnion(clearingOfflineDomains)
             return
         }
-        for candidate in sqliteDomains where SyncDomainSettings.setting(for: candidate)?.value() == true {
+        for candidate in sqliteDomains where SyncDomainSettings.setting(for: candidate)?.value(in: syncSettingsStorage) == true {
             syncActivity.scheduleResyncWhenOnline(candidate)
         }
     }
@@ -1673,11 +1676,11 @@ final class FestivalSession {
                 syncActivity.finishClearing([domain])
                 if recoveredWholeStore {
                     for candidate in sqliteDomains where candidate != domain {
-                        if SyncDomainSettings.setting(for: candidate)?.value() == true {
+                        if SyncDomainSettings.setting(for: candidate)?.value(in: syncSettingsStorage) == true {
                             syncActivity.scheduleResyncWhenOnline(candidate)
                         }
                     }
-                } else if let sibling, SyncDomainSettings.setting(for: sibling)?.value() == true {
+                } else if let sibling, SyncDomainSettings.setting(for: sibling)?.value(in: syncSettingsStorage) == true {
                     syncActivity.scheduleResyncWhenOnline(sibling)
                 }
             }
@@ -1685,14 +1688,14 @@ final class FestivalSession {
             recoveredWholeStore = recoveredFullOfflineStoreDomains.remove(domain) != nil
             if case let .failed(message) = result {
                 Self.log.error("Couldn’t clear \(domain.rawValue): \(message)")
-                if SyncDomainSettings.setting(for: domain)?.value() == false {
+                if SyncDomainSettings.setting(for: domain)?.value(in: syncSettingsStorage) == false {
                     pendingDisabledDomainClears.insert(domain)
                 }
                 await refreshOfflineStorage([domain], retainKnownWhenEmpty: true)
                 return false
             }
             if case .busy = result {
-                if SyncDomainSettings.setting(for: domain)?.value() == false {
+                if SyncDomainSettings.setting(for: domain)?.value(in: syncSettingsStorage) == false {
                     pendingDisabledDomainClears.insert(domain)
                 }
                 await refreshOfflineStorage([domain], retainKnownWhenEmpty: true)
@@ -1717,7 +1720,7 @@ final class FestivalSession {
                 }
                 bumpSyncRevisions(revisions)
             }
-            if SyncDomainSettings.setting(for: domain)?.value() == true {
+            if SyncDomainSettings.setting(for: domain)?.value(in: syncSettingsStorage) == true {
                 syncActivity.scheduleResyncWhenOnline(domain)
             }
             return true
@@ -1731,10 +1734,10 @@ final class FestivalSession {
         let structuredDomains = SyncDomainID.allCases.filter { $0 != .songs && $0 != .albumArt }
         let metrics = await offlineStore.storageMetrics()
         let bothLeaderboardsDisabled =
-            !SyncDomainSettings.topSongLeaderboards.value()
-            && !SyncDomainSettings.topGlobalLeaderboards.value()
+            !SyncDomainSettings.topSongLeaderboards.value(in: syncSettingsStorage)
+            && !SyncDomainSettings.topGlobalLeaderboards.value(in: syncSettingsStorage)
         for domain in structuredDomains {
-            guard SyncDomainSettings.setting(for: domain)?.value() == false else {
+            guard SyncDomainSettings.setting(for: domain)?.value(in: syncSettingsStorage) == false else {
                 pendingDisabledDomainClears.remove(domain)
                 continue
             }
@@ -1832,7 +1835,7 @@ final class FestivalSession {
                     pendingDisabledDomainClears.remove(domain)
                     syncStorage.reset(domain: domain, minimumGeneration: syncStorage.nextGeneration())
                 } else {
-                    if SyncDomainSettings.setting(for: domain)?.value() == false {
+                    if SyncDomainSettings.setting(for: domain)?.value(in: syncSettingsStorage) == false {
                         pendingDisabledDomainClears.insert(domain)
                     }
                     await refreshOfflineStorage([domain], retainKnownWhenEmpty: true)
@@ -1840,7 +1843,7 @@ final class FestivalSession {
             }
             let allOfflineCleared = structuredDomains.allSatisfy { domainCleared[$0] == true }
             bumpSyncRevisions([.offlineData, .selectedPlayerScores, .selectedBandScores])
-            for domain in structuredDomains where SyncDomainSettings.setting(for: domain)?.value() == true
+            for domain in structuredDomains where SyncDomainSettings.setting(for: domain)?.value(in: syncSettingsStorage) == true
                 && domainCleared[domain] == true {
                 syncActivity.scheduleResyncWhenOnline(domain)
             }

@@ -75,6 +75,25 @@ struct SuggestionsInPlaceReconcileTests {
         #expect(next.allSatisfy { $0.songs.allSatisfy { $0.song.songId == "b" } })
     }
 
+    @Test func bandProjectionPreservesNilInstrumentMetadataAndPrunesInvalidatedRows() throws {
+        let song = try song("a")
+        let original = try JSONDecoder().decode(BandSongPerformanceEntry.self, from: Data("""
+        {"songId":"a","rank":1,"totalEntries":10,"percentile":4.5,"score":100,"accuracy":95,"isFullCombo":false,"stars":5,"season":1}
+        """.utf8))
+        let next = try JSONDecoder().decode(BandSongPerformanceEntry.self, from: Data("""
+        {"songId":"a","rank":1,"totalEntries":10,"percentile":3.5,"score":100,"accuracy":97,"isFullCombo":true,"stars":6,"season":2}
+        """.utf8))
+        let item = SuggestionSongItem(song: song, instrument: nil, stars: 5, percent: 95, fullCombo: false, percentileDisplay: "Top 5%")
+        let category = SuggestionCategory(key: "band_star_progress", title: "Band", description: "Band", type: .starProgress, instrument: nil, songs: [item])
+        let projected = try #require(SuggestionPageSource.project(category, songs: [song], scores: SuggestionBandAdapter.scoresIndex(from: ["a": original], songs: [song]), currentSeason: 2))
+        #expect(projected.songs.first?.instrument == nil)
+        #expect(projected.songs.first?.stars == 5)
+        #expect(projected.songs.first?.percent == 95)
+        #expect(projected.songs.first?.fullCombo == false)
+        #expect(projected.songs.first?.percentileDisplay == "Top 5%")
+        #expect(SuggestionPageSource.project(category, songs: [song], scores: SuggestionBandAdapter.scoresIndex(from: ["a": next], songs: [song]), currentSeason: 2) == nil)
+    }
+
     @MainActor
     @Test func itemShopCandidatesCanChangeWithoutInvalidatingMountedMix() async throws {
         let model = SuggestionsViewModel(filter: SuggestionFilterSettings())
@@ -89,5 +108,98 @@ struct SuggestionsInPlaceReconcileTests {
         let category = try #require(await source.next(1, generation: 1)?.first)
         let projected = await source.project([category], songs: [b], scores: [:])
         #expect(projected.allSatisfy { $0.songs.allSatisfy { $0.song.songId == "b" } })
+    }
+
+    @Test func reconcileWithNilRivalsPurgesRetainedRivalRowsAndStopsFutureRivalCards() async throws {
+        let a = try song("a"), b = try song("b"), c = try song("c"), d = try song("d")
+        let rivals = try JSONDecoder().decode(RivalsAllResponse.self, from: Data(#"""
+        {"accountId":"p1","songs":["a","b","c","d"],"combos":[{"combo":"01","above":[{"accountId":"r1","displayName":"Old Rival","direction":"above","sharedSongCount":4,"aheadCount":4,"behindCount":0,"rivalScore":100,"samples":[{"s":0,"i":"Solo_Guitar","ur":5,"rr":2},{"s":1,"i":"Solo_Guitar","ur":5,"rr":2},{"s":2,"i":"Solo_Guitar","ur":5,"rr":2},{"s":3,"i":"Solo_Guitar","ur":5,"rr":2}]}],"below":[]}]}
+        """#.utf8))
+        let source = SuggestionPageSource(season: 2, generation: 1, fixedDisplayCount: 2, lookahead: 1)
+        await source.prepare(songs: [a, b, c, d], candidates: nil, scores: [:], rivals: rivals)
+        let mounted = await source.next(20, generation: 1) ?? []
+        #expect(mounted.contains { $0.type == .songRivals })
+        await source.settleLookahead()
+
+        // Publication rollover where next publication has disabled/mismatched rivals (rivals == nil).
+        await source.reconcile(songs: [a, b, c, d], candidates: nil, scores: [:], rivals: nil, currentSeason: 2)
+        let projected = await source.project(mounted, songs: [a, b, c, d], scores: [:], currentSeason: 2)
+        #expect(projected.allSatisfy { $0.type != .songRivals })
+        #expect(projected.flatMap(\.songs).allSatisfy { $0.rivalAccountId == nil && $0.rivalName == nil && $0.rivalRankDelta == nil })
+        let subsequent = await source.next(30, generation: 1) ?? []
+        #expect(subsequent.allSatisfy { $0.type != .songRivals })
+    }
+
+    @MainActor
+    @Test func refreshInPlacePreservesMountedBandMixWhileUpdatingMetadataAndPruningRows() async throws {
+        // 90 qualifying near-FC rows ensure deterministic emission (>= 80 fresh pool -> 100% probability).
+        let initialEntries = WS8SuggestionsFixture.deterministicBandEntriesJSON(count: 90)
+        let (session, transport, root) = try await WS8SuggestionsFixture.session(
+            publication: 7, band: true, subjectPublication: 7, bandEntriesJSON: initialEntries, songCount: 180
+        )
+        defer { try? FileManager.default.removeItem(at: root) }
+        let model = SuggestionsViewModel(filter: .defaults(), fixedDisplayCount: 2)
+        await model.ensureLoaded(session: session)
+        #expect(model.loadState == .loaded)
+        #expect(model.categories.count == SuggestionsViewModel.bandPageSize)
+        await model.loadMore()
+        #expect(model.categories.count == 6)
+        let initialMix = model.mixGeneration
+        let initialOrder = model.categories.map(\.key)
+        let initialIDs = model.categories.map(\.id)
+        let nearFcBefore = try #require(model.categories.first { $0.key == "band_near_fc" })
+        let rankImproveBefore = try #require(model.categories.first { $0.key == "band_rank_improve" })
+        #expect(nearFcBefore.songs.count == 2)
+        let keptSongId = nearFcBefore.songs[0].song.songId
+        let prunedSongId = nearFcBefore.songs[1].song.songId
+        let rankSongId = rankImproveBefore.songs[0].song.songId
+        #expect(nearFcBefore.songs[0].percent == 95)
+        #expect(nearFcBefore.songs[0].stars == 5)
+        #expect(nearFcBefore.songs[0].percentileDisplay == "Top 15%")
+        #expect(rankImproveBefore.songs[0].fullCombo == false)
+
+        // Update keptSongId (still near FC, with updated stars/accuracy/percentile),
+        // promote prunedSongId to FC (pruned from band_near_fc),
+        // and update rankSongId to FC (retained in band_rank_improve with updated fullCombo/stars/accuracy) at pub 8.
+        let updatedItems = (1...90).map { i -> String in
+            let id = "s\(i)"
+            if id == keptSongId {
+                return "{\"songId\":\"\(id)\",\"rank\":4,\"totalEntries\":100,\"percentile\":4.5,\"score\":108,\"accuracy\":970000,\"isFullCombo\":false,\"stars\":6,\"season\":1}"
+            }
+            if id == prunedSongId {
+                return "{\"songId\":\"\(id)\",\"rank\":1,\"totalEntries\":100,\"percentile\":1.0,\"score\":120,\"accuracy\":1000000,\"isFullCombo\":true,\"stars\":6,\"season\":2}"
+            }
+            if id == rankSongId {
+                return "{\"songId\":\"\(id)\",\"rank\":14,\"totalEntries\":100,\"percentile\":14.0,\"score\":115,\"accuracy\":1000000,\"isFullCombo\":true,\"stars\":6,\"season\":1}"
+            }
+            return "{\"songId\":\"\(id)\",\"rank\":11,\"totalEntries\":100,\"percentile\":11.0,\"score\":100,\"accuracy\":950000,\"isFullCombo\":false,\"stars\":5,\"season\":1}"
+        }
+        let updatedEntries = "[\(updatedItems.joined(separator: ","))]"
+        try await WS8SuggestionsFixture.advanceOfflineSongs(session, publication: 8, count: 180)
+        try await WS8SuggestionsFixture.seed(session.offlineStore, publication: 8, band: true, bandEntriesJSON: updatedEntries)
+        await session.refreshSelectedBand()
+        await model.refreshInPlace(session: session)
+
+        #expect(model.mixGeneration == initialMix)
+        #expect(model.loadState == .loaded)
+        #expect(model.retainedPause == nil)
+        #expect(model.categories.map(\.key) == initialOrder)
+        #expect(model.categories.map(\.id) == initialIDs)
+        let nearFcAfter = try #require(model.categories.first { $0.key == "band_near_fc" })
+        #expect(nearFcAfter.id == nearFcBefore.id)
+        #expect(nearFcAfter.songs.map(\.song.songId) == [keptSongId])
+        #expect(nearFcAfter.songs.first?.percent == 97)
+        #expect(nearFcAfter.songs.first?.stars == 6)
+        #expect(nearFcAfter.songs.first?.percentileDisplay == "Top 5%")
+        #expect(nearFcAfter.songs.first?.fullCombo == false)
+        #expect(nearFcAfter.songs.first?.instrument == nil)
+        let rankImproveAfter = try #require(model.categories.first { $0.key == "band_rank_improve" })
+        let updatedRankSong = try #require(rankImproveAfter.songs.first { $0.song.songId == rankSongId })
+        #expect(updatedRankSong.fullCombo == true)
+        #expect(updatedRankSong.stars == 6)
+        #expect(updatedRankSong.percent == 100)
+        #expect(updatedRankSong.percentileDisplay == "Top 15%")
+        #expect(updatedRankSong.instrument == nil)
+        #expect(transport.requests == 0)
     }
 }

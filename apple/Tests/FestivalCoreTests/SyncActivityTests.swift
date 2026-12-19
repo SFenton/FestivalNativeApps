@@ -2,8 +2,17 @@ import Foundation
 import Testing
 @testable import FestivalCore
 
+@Test func suggestionsCrossDomainFocusNeverTargetsUntoggleableSongs() {
+    #expect(OfflineSyncAvailability.make(surface: .suggestions, reason: .syncDisabled(.offlineSuggestions)).settingsFocusRequest == .init(domain: .offlineSuggestions))
+    #expect(OfflineSyncAvailability.make(surface: .suggestions, reason: .syncDisabled(.selectedProfileScores)).settingsFocusRequest == .init(domain: .selectedProfileScores))
+    let songs = OfflineSyncAvailability.make(surface: .suggestions, reason: .notYetSynced(.songs))
+    #expect(!songs.showsOpenSettings)
+    #expect(songs.settingsFocusRequest == .init(domain: .offlineSuggestions))
+    #expect(SyncDomainSettings.setting(for: .songs) == nil)
+}
+
 @Test func syncActivityDebouncesAndKeepsMinimumDwell() {
-    let start = Date(timeIntervalSince1970: 10)
+    let start = Date(timeIntervalSinceReferenceDate: 0)
     let pending = SyncActivityState.hidden.advance(isBusy: true, manual: false, forceHideImmediately: false, reduceMotion: false, now: start)
     #expect(pending.state == .pendingReveal(since: start))
     #expect(pending.nextDeadline == start.addingTimeInterval(0.15))

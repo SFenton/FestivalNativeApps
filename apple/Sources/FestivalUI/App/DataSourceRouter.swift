@@ -11,6 +11,7 @@ final class DataSourceRouter {
     }
 
     private let source: any OfflineReadSource
+    let syncSettingsStorage: UserDefaults
     private let clock: @MainActor () -> Date
     private var publish: @MainActor () -> Void
     private var observed: SyncConnectivityState = .unknown
@@ -27,11 +28,14 @@ final class DataSourceRouter {
         return Double(parts.seconds) + Double(parts.attoseconds) / 1_000_000_000_000_000_000
     }
 
-    init(source: any OfflineReadSource, clock: @escaping @MainActor () -> Date = Date.init,
+    init(source: any OfflineReadSource,
+         syncSettingsStorage: UserDefaults = .standard,
+         clock: @escaping @MainActor () -> Date = Date.init,
          settleInterval: Duration = .milliseconds(250),
          latchDuration: Duration = .seconds(30),
          publish: @escaping @MainActor () -> Void = {}) {
         self.source = source
+        self.syncSettingsStorage = syncSettingsStorage
         self.clock = clock
         self.settleInterval = settleInterval
         self.latchDuration = latchDuration
@@ -166,9 +170,9 @@ final class DataSourceRouter {
         var domains = input.domains
         for key in SyncDomainID.allCases where key != .albumArt {
             if input.domains[key] != nil { continue }
-            let enabled = key == .songs || SyncDomainSettings.setting(for: key)?.value() == true
+            let enabled = key == .songs || SyncDomainSettings.setting(for: key)?.value(in: syncSettingsStorage) == true
             let committed = key == .songs ? input.activeCatalogPublicationId : committedPublication(available, domain: key)
-            let charts = key == .topSongLeaderboards && SyncDomainSettings.selectedInstrumentsOnly.value()
+            let charts = key == .topSongLeaderboards && SyncDomainSettings.selectedInstrumentsOnly.value(in: syncSettingsStorage)
                 ? FestivalLaunchResets.visibleInstruments() : nil
             domains[key] = .init(enabled: enabled, committedPublicationId: committed, soloInstruments: charts)
         }
@@ -177,6 +181,9 @@ final class DataSourceRouter {
         if case let .bandProfile(id, type, team) = request, id.isEmpty,
            let type, let team, !team.isEmpty {
             resolvedBandId = await bandId(bandType: type, teamKey: team)
+            if resolvedBandId?.isEmpty != false {
+                resolvedBandId = OfflineBandIdentity.createBandId(bandType: type.rawValue, teamKey: team)
+            }
         }
         let effectiveRequest: OfflineReadRequest
         if let resolvedBandId, case let .bandProfile(_, type, team) = request {
@@ -184,6 +191,16 @@ final class DataSourceRouter {
         } else { effectiveRequest = request }
         if case let .selectedPlayerScores(id) = request { presence = await playerPresence(id, artifacts: request.requiredArtifacts) }
         if case let .selectedBandScores(id) = request { presence = await bandPresence(id, artifacts: request.requiredArtifacts) }
+        if case let .suggestions(.player(id)) = request {
+            presence = await playerPresence(id, artifacts: request.requiredArtifacts)
+            domains[.selectedProfileScores] = .init(enabled: domains[.selectedProfileScores]?.enabled ?? false,
+                committedPublicationId: await subjectPublication("p:\(id)"))
+        }
+        if case let .suggestions(.band(id)) = request {
+            presence = await bandPresence(id, artifacts: request.requiredArtifacts)
+            domains[.selectedProfileScores] = .init(enabled: domains[.selectedProfileScores]?.enabled ?? false,
+                committedPublicationId: await subjectPublication("b:\(id)"))
+        }
         if case let .selectedPlayerScores(id) = request, let publication = await subjectPublication("p:\(id)") {
             domains[.selectedProfileScores] = .init(enabled: domains[.selectedProfileScores]?.enabled ?? false, committedPublicationId: publication)
         }
@@ -228,7 +245,10 @@ final class DataSourceRouter {
             liveObservedPublicationId: input.liveObservedPublicationId, pendingPublicationId: input.pendingPublicationId,
             activeCatalogPublicationId: input.activeCatalogPublicationId, isSelectedSubject: input.isSelectedSubject,
             presence: presence, boardCoverage: board, topN: input.topN, pageSize: input.pageSize)
-        return .init(route: OfflineRoutingPolicy.route(effectiveRequest, resolved), publicationId: domain.flatMap { domains[$0]?.committedPublicationId }, input: resolved)
+        let publication: Int?
+        if case .suggestions = effectiveRequest { publication = domains[.selectedProfileScores]?.committedPublicationId }
+        else { publication = domain.flatMap { domains[$0]?.committedPublicationId } }
+        return .init(route: OfflineRoutingPolicy.route(effectiveRequest, resolved), publicationId: publication, input: resolved)
     }
 
     func playerPresence(_ accountId: String, artifacts: Set<String> = []) async -> OfflineEntityPresence {
@@ -259,7 +279,7 @@ final class DataSourceRouter {
 
     /// Resolves committed global-ranking shards for a player profile's instrument rank links.
     func committedPlayerRankingScopes(instruments: [Instrument], metrics: [String]) async -> Set<String> {
-        guard SyncDomainSettings.topGlobalLeaderboards.value() else { return [] }
+        guard SyncDomainSettings.topGlobalLeaderboards.value(in: syncSettingsStorage) else { return [] }
         let coverage = (try? await read { try $0.domainCoverage() }) ?? OfflineCoverageSnapshot()
         guard coverage.domains["offline-rankings"]?.publicationId != nil else { return [] }
         var committed: Set<String> = []
@@ -277,7 +297,7 @@ final class DataSourceRouter {
 
     /// Resolves committed band-ranking shards for a band detail's metric rank links.
     func committedBandRankingMetrics(bandType: BandType) async -> Set<BandRankingMetric> {
-        guard SyncDomainSettings.topGlobalLeaderboards.value() else { return [] }
+        guard SyncDomainSettings.topGlobalLeaderboards.value(in: syncSettingsStorage) else { return [] }
         let coverage = (try? await read { try $0.domainCoverage() }) ?? OfflineCoverageSnapshot()
         guard coverage.domains["offline-rankings"]?.publicationId != nil else { return [] }
         var committed: Set<BandRankingMetric> = []

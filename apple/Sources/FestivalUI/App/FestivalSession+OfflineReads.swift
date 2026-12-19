@@ -50,7 +50,10 @@ extension FestivalSession {
     /// Resolve a band from a safe team lookup before routing its selected pack.
     func resolvedBandId(_ bandId: String, bandType: BandType, teamKey: String) async -> String {
         if !bandId.isEmpty { return bandId }
-        return await dataRouter.bandId(bandType: bandType, teamKey: teamKey) ?? bandId
+        if let stored = await dataRouter.bandId(bandType: bandType, teamKey: teamKey), !stored.isEmpty {
+            return stored
+        }
+        return OfflineBandIdentity.createBandId(bandType: bandType.rawValue, teamKey: teamKey)
     }
 
     /// Reads one selected score index and its subject publication from one atomic SQLite snapshot,

@@ -59,7 +59,7 @@ enum DrawerMenu {
         var items = [destination(.songs, route: nil)]
         if profile != .none {
             items.append(destination(.suggestions, route: .suggestions))
-            if profile != .player || visibleSections.contains(.statistics) {
+            if profile == .player, visibleSections.contains(.statistics) {
                 items.append(destination(.statistics, route: .statistics))
             }
         }

@@ -74,6 +74,8 @@ final class OfflineShardCodecTests: XCTestCase {
         XCTAssertEqual(OfflineBandIdentity.createBandId(bandType: "Band_Duets", teamKey: "acct-a:acct-sf"), "aed4d696-6c5f-5379-8c62-a01a79cc8e39")
         XCTAssertEqual(OfflineBandIdentity.createBandId(bandType: "Band_Duets", teamKey: "aaa:bbb"), "b4c2d041-0086-5efe-9edf-ffbef4bf7cc2")
         XCTAssertEqual(OfflineBandIdentity.createBandId(bandType: "Band_Quad", teamKey: "0123456789abcdef0123456789abcdef:fedcba9876543210fedcba9876543210"), "b87e6cd0-6566-5e49-9d94-d4852ef7ad15")
+        XCTAssertEqual(OfflineBandIdentity.createBandId(bandType: "Band_Trios", teamKey: "a:b:c"), "9d8a8e94-f882-50e0-85dc-8f6cee403ccc")
+        XCTAssertEqual(OfflineBandIdentity.createBandId(bandType: " Band_Trios\n", teamKey: " a:b:c "), "9d8a8e94-f882-50e0-85dc-8f6cee403ccc")
         XCTAssertEqual(OfflineFNV1a32.hash(""), 0x811c9dc5)
         XCTAssertEqual(OfflineNameFold.fold("  CAFÉ\tA "), "cafe a")
         XCTAssertEqual(OfflineUUIDCodec.uuid(OfflineUUIDCodec.data(UUID(uuidString: "f6cbe362-6e9f-507c-b2c3-81b571fd222e")!))?.uuidString.lowercased(), "f6cbe362-6e9f-507c-b2c3-81b571fd222e")

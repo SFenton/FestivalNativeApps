@@ -17,7 +17,9 @@ extension UKRootViewController {
 
     /// Profile kind driving conditional tabs.
     var profileKind: FestivalProfileKind {
-        session.selectedPlayer == nil && !FestivalLaunch.keepsProfileRoutes ? .none : .player
+        if session.selectedPlayer != nil { return .player }
+        if session.selectedBand != nil { return .band }
+        return FestivalLaunch.keepsProfileRoutes ? .player : .none
     }
 
     // MARK: Hinge
@@ -163,7 +165,9 @@ extension UKRootViewController {
         let hideShop = UKSettings.bool("fst.settings.hideShop", default: false)
         // Item Shop is a Songs subpage on every UIKit size, including the regular iPad
         // flyout. Mac keeps its own sidebar destination through ShellPresentation.
-        let next = applied.sections(profile: profileKind, hideShop: hideShop).filter { $0 != .shop }
+        let profile = profileKind
+        let next = applied.sections(profile: profile, hideShop: hideShop)
+            .filter { $0 != .shop && !(profile == .band && $0 == .statistics) }
         let flyout = applied.navigation == .flyout
         guard next != sections || tabsHidden != flyout || tabsSearchAsTab != !flyout else {
             return

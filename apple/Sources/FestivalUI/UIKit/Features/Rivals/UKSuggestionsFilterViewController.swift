@@ -12,6 +12,7 @@ final class UKSuggestionsFilterViewController: UKModalListViewController {
     private var draft: SuggestionFilterSettings
     private var committed: SuggestionFilterSettings
     private let visibleInstruments: [Instrument]
+    private let mode: SuggestionMode
     private let onChange: (SuggestionFilterSettings) -> Void
     private var instrumentPanels: [Instrument: [UIView]] = [:]
     private var revealedInstrument: Instrument?
@@ -23,10 +24,11 @@ final class UKSuggestionsFilterViewController: UKModalListViewController {
     ///   - applied: The currently saved filter.
     ///   - visibleInstruments: Settings-visible charts, in source order.
     ///   - onChange: Saves each change as it happens.
-    init(applied: SuggestionFilterSettings, visibleInstruments: [Instrument], onChange: @escaping (SuggestionFilterSettings) -> Void) {
+    init(applied: SuggestionFilterSettings, visibleInstruments: [Instrument], mode: SuggestionMode = .solo, onChange: @escaping (SuggestionFilterSettings) -> Void) {
         draft = applied
         committed = applied
         self.visibleInstruments = visibleInstruments
+        self.mode = mode
         self.onChange = onChange
         super.init(nibName: nil, bundle: nil)
         listIdentifier = "fst.suggestions.filter.form"
@@ -36,7 +38,7 @@ final class UKSuggestionsFilterViewController: UKModalListViewController {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
     override func build() {
-        if !visibleInstruments.isEmpty {
+        if mode == .solo, !visibleInstruments.isEmpty {
             let instrumentRows = visibleInstruments.map { instrument in
                 let icon = UKInstrumentIconView(instrument, size: 28, hidesFromAccessibility: true)
                 let label = UIStackView(arrangedSubviews: [icon, UKLabel(instrument.label, usesSwiftUILeading: true)])
@@ -54,7 +56,8 @@ final class UKSuggestionsFilterViewController: UKModalListViewController {
                 fill: Self.categoryFill
             )
         }
-        let generalRows = SuggestionCategoryType.allCases.map { type in
+        let types = mode == .solo ? SuggestionCategoryType.allCases : SuggestionCategoryType.bandCases
+        let generalRows = types.map { type in
             let label = UIStackView(arrangedSubviews: [
                 UKLabel(type.label, wrapsToLayoutWidth: true),
                 UKLabel(type.filterDescription, style: .caption1, wrapsToLayoutWidth: true),
@@ -73,7 +76,7 @@ final class UKSuggestionsFilterViewController: UKModalListViewController {
             "General", rows: generalRows,
             footer: "Turn whole suggestion categories on or off.", fill: Self.categoryFill
         )
-        if !visibleInstruments.isEmpty { addInstrumentSelector() }
+        if mode == .solo, !visibleInstruments.isEmpty { addInstrumentSelector() }
         addResetSection(
             title: "Reset Suggestion Filters",
             hint: "Restore all suggestion filter options to their defaults.",

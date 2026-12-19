@@ -156,7 +156,7 @@ struct UKInPlaceRefreshTests {
           {"bandId":"b","bandType":"Band_Duets","teamKey":"b","members":[],"score":95,"rank":1,"accuracy":900,
            "isFullCombo":false,"stars":5,"season":1,"difficulty":0,"percentile":1}]}]}
         """.utf8))
-        preview.state = .loaded(onlyB)
+        preview.state = .loaded(.init(response: onlyB, publicationId: 1, observedPublicationId: 1, isStale: false))
         #expect(preview.currentBody === body)
         #expect(rows.first?.superview == nil)
         #expect(body.map { descendants($0).compactMap { $0 as? UKSongBandRowView }.first === rows.last } == true)

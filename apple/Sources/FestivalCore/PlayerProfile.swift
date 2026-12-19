@@ -120,6 +120,17 @@ public struct PlayerScore: Decodable, Equatable, Sendable {
     public let lastPlayedAt: String?
     public let validLastPlayedAt: String?
 
+    /// Adapts a band's published song row to the shared Suggestions tracker format.
+    public init(band entry: BandSongPerformanceEntry, accuracy: Double?, percentile: Double?) {
+        songId = entry.songId; instrument = .lead; score = entry.score
+        self.accuracy = accuracy; isFullCombo = entry.isFullCombo ?? false; stars = entry.stars
+        season = entry.season; difficulty = nil; rank = entry.rank; totalEntries = entry.totalEntries
+        self.percentile = percentile; endTime = entry.endTime; lastPlayedAt = nil
+        minLeeway = nil; validScores = nil; isValid = true
+        validScore = nil; validAccuracy = nil; validIsFullCombo = nil
+        validRank = nil; validStars = nil; validTotalEntries = nil; validLastPlayedAt = nil
+    }
+
     /// Offline-store internal construction; accuracy is already on the native scale.
     public init(stored row: [Any?], flags: OfflineScoreFlags) {
         func int(_ i: Int) -> Int? { (row[i] as? Int64).map(Int.init) }

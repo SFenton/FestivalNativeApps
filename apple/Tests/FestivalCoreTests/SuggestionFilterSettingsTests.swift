@@ -2,6 +2,21 @@ import Foundation
 import Testing
 @testable import FestivalCore
 
+@Test func bandFilterActivityAndVisibilityIgnoreSoloInstrumentOverrides() throws {
+    var filter = SuggestionFilterSettings.defaults()
+    filter.setInstrumentEnabled(.lead, enabled: false)
+    filter.setGlobalType(.songRivals, enabled: false)
+    #expect(filter.isActive(mode: .solo))
+    #expect(!filter.isActive(mode: .band()))
+    let category = SuggestionCategory(key: "band_near_fc", title: "", description: "", type: .nearFC,
+        instrument: nil, songs: [SuggestionSongItem(song: try song("a"))])
+    #expect(SuggestionCategoryFilter.visible(category, effectiveInstruments: [], filter: filter) == category)
+    filter.setGlobalType(.nearFC, enabled: false)
+    #expect(filter.isActive(mode: .band()))
+    #expect(SuggestionCategoryFilter.visible(category, effectiveInstruments: [], filter: filter) == nil)
+    #expect(SuggestionCategoryType.bandCases == [.unplayed, .nearFC, .starProgress, .percentilePush, .pctImprove, .stale])
+}
+
 // MARK: - Defaults and persistence
 
 @Test func defaultFilterSettingsAreInactiveAndEnableEverything() {

@@ -27,14 +27,43 @@ struct SuggestionsCarouselPane: View {
         case itemShop
     }
 
+    /// Resolved presentation branch for `SuggestionsCarouselPane.content`.
+    enum DisplayState: Equatable {
+        case noProfile
+        case shopHidden
+        case syncing
+        case failed(ServiceIssue)
+        case shopEmpty
+        case candidatesPaused
+        case offlineUnavailable(OfflineSyncAvailability)
+        case paused(OfflineUnavailability)
+        case loadedEmpty
+        case loadedCarousel(
+            categoryIds: [String], retainedPause: OfflineUnavailability?,
+            hasMore: Bool, showsEndCard: Bool
+        )
+        case loading
+    }
+
     let session: FestivalSession
     let source: Source
     /// Route for the header's "View All", if any.
     var seeAll: AppRoute?
+    #if DEBUG
+    /// Debug snapshot of the pane's rendered branch and underlying mix state for iOS hosted tests.
+    struct DebugProbe: Equatable {
+        let displayState: DisplayState
+        let categoriesCount: Int
+        let hasMore: Bool
+        let hasRetainedPause: Bool
+    }
+    var debugProbe: ((DebugProbe) -> Void)?
+    #endif
 
-    @State private var viewModel = SuggestionsViewModel(filter: .defaults())
+    @State private var viewModel: SuggestionsViewModel
     @State private var shopGate: ShopGate = .notNeeded
     @State private var handledKey: LoadKey?
+    @State private var loadedPlayerId: String?
     @State private var loadGeneration = 0
     @State private var lastSyncToken: SyncRefreshToken?
     @Environment(\.openProfile) private var openProfile
@@ -53,6 +82,7 @@ struct SuggestionsCarouselPane: View {
 
     /// Foreground triggers that force a full load.
     private struct LoadKey: Equatable {
+        let playerId: String?
         let selection: Int
         let retry: Int
     }
@@ -71,10 +101,38 @@ struct SuggestionsCarouselPane: View {
         self.seeAll = seeAll
         _viewModel = State(
             initialValue: SuggestionsViewModel(
-                filter: PagePreferenceStore().value(PagePreferences.suggestionsFilter)
+                filter: PagePreferenceStore(defaults: session.syncSettingsStorage).value(PagePreferences.suggestionsFilter)
             )
         )
     }
+
+    #if DEBUG
+    /// Create a pane with a debug presentation-state observer for iOS hosted tests.
+    init(
+        session: FestivalSession, source: Source, seeAll: AppRoute? = nil,
+        viewModel: SuggestionsViewModel? = nil,
+        debugProbe: ((DebugProbe) -> Void)?
+    ) {
+        self.session = session
+        self.source = source
+        self.seeAll = seeAll
+        self.debugProbe = debugProbe
+        _viewModel = State(
+            initialValue: viewModel ?? SuggestionsViewModel(
+                filter: PagePreferenceStore(defaults: session.syncSettingsStorage).value(PagePreferences.suggestionsFilter)
+            )
+        )
+    }
+
+    private var currentDebugProbe: DebugProbe {
+        DebugProbe(
+            displayState: displayState,
+            categoriesCount: viewModel.categories.count,
+            hasMore: viewModel.hasMore,
+            hasRetainedPause: viewModel.retainedPause != nil
+        )
+    }
+    #endif
 
     private var title: String { source == .itemShop ? "Item Shop Picks" : "Suggestions" }
 
@@ -84,15 +142,67 @@ struct SuggestionsCarouselPane: View {
     }
 
     private var loadKey: LoadKey {
-        LoadKey(selection: session.selectionRevision, retry: retryRevision)
+        LoadKey(playerId: session.selectedPlayer?.accountId, selection: session.selectionRevision, retry: retryRevision)
     }
 
     private var categories: [SuggestionCategory] {
         viewModel.visibleCategories(appVisibleInstruments: Set(visible.instruments))
     }
 
+    private var displayState: DisplayState {
+        if session.selectedPlayer == nil {
+            return .noProfile
+        }
+        if source == .itemShop, hideShop {
+            return .shopHidden
+        }
+        if session.playerLoadState == .syncing {
+            return .syncing
+        }
+        if case let .failed(issue) = session.playerLoadState, !issue.isOfflineUnavailable {
+            return .failed(issue)
+        }
+        if case let .failed(issue) = shopGate {
+            return .failed(issue)
+        }
+        if shopGate == .empty {
+            return .shopEmpty
+        }
+        if viewModel.candidatesPaused {
+            return .candidatesPaused
+        }
+        switch viewModel.loadState {
+        case let .offlineUnavailable(availability):
+            return .offlineUnavailable(availability)
+        case let .paused(unavailability):
+            return .paused(unavailability)
+        case let .failed(issue):
+            return .failed(issue)
+        case .loaded where loadedPlayerId == session.selectedPlayer?.accountId:
+            let visibleCategories = categories
+            if visibleCategories.isEmpty {
+                if let pause = viewModel.retainedPause {
+                    return .paused(pause)
+                }
+                return viewModel.hasMore ? .loading : .loadedEmpty
+            }
+            let pause = viewModel.retainedPause
+            return .loadedCarousel(
+                categoryIds: visibleCategories.map(\.id),
+                retainedPause: pause,
+                hasMore: pause == nil && viewModel.hasMore,
+                showsEndCard: pause == nil && !viewModel.hasMore
+            )
+        default:
+            return .loading
+        }
+    }
+
     var body: some View {
-        DualSourcePane(
+        #if DEBUG
+        let _ = debugProbe?(currentDebugProbe)
+        #endif
+        return DualSourcePane(
             title, systemImage: source == .itemShop ? "bag.fill" : "sparkles", seeAll: seeAll,
             identifier: source == .itemShop ? "suggestions.shop" : "suggestions"
         ) {
@@ -111,18 +221,19 @@ struct SuggestionsCarouselPane: View {
         .task(id: loadKey) {
             guard handledKey != loadKey else { return }
             handledKey = loadKey
-            viewModel.filter = PagePreferenceStore().value(PagePreferences.suggestionsFilter)
+            viewModel.filter = PagePreferenceStore(defaults: session.syncSettingsStorage).value(PagePreferences.suggestionsFilter)
             await load()
         }
         .onChange(of: filterData) { _, _ in
-            viewModel.filter = PagePreferenceStore().value(PagePreferences.suggestionsFilter)
+            viewModel.filter = PagePreferenceStore(defaults: session.syncSettingsStorage).value(PagePreferences.suggestionsFilter)
         }
     }
 
     // MARK: States
 
     @ViewBuilder private var content: some View {
-        if session.selectedPlayer == nil {
+        switch displayState {
+        case .noProfile:
             FestivalEmptyState(
                 "No Profile Selected", systemImage: "sparkles",
                 subtitle: source == .itemShop
@@ -133,12 +244,12 @@ struct SuggestionsCarouselPane: View {
                     .festivalProminentButton()
                     .accessibilityIdentifier("fst.dual.suggestions.choose-profile")
             }
-        } else if source == .itemShop, hideShop {
+        case .shopHidden:
             FestivalEmptyState(
                 "Item Shop Hidden", systemImage: "bag",
                 subtitle: "Turn off Hide Item Shop in Settings to see Item Shop picks."
             )
-        } else if session.playerLoadState == .syncing {
+        case .syncing:
             // Paused, not empty: Retry rereads the player, then this region (R1, R8).
             ServiceUnavailableView(
                 title: "Scores Syncing",
@@ -152,16 +263,14 @@ struct SuggestionsCarouselPane: View {
                 }
             )
             .accessibilityIdentifier("fst.dual.suggestions.syncing")
-        } else if case let .failed(issue) = session.playerLoadState {
+        case let .failed(issue):
             retryable(issue)
-        } else if case let .failed(issue) = shopGate {
-            retryable(issue)
-        } else if shopGate == .empty {
+        case .shopEmpty:
             FestivalEmptyState(
                 "Item Shop Empty", systemImage: "bag",
                 subtitle: "No Festival songs are in the Item Shop right now."
             )
-        } else if viewModel.candidatesPaused {
+        case .candidatesPaused:
             // Publication-paused, not empty: Retry rereads the Shop and song list.
             ServiceUnavailableView(
                 title: "Picks Paused",
@@ -170,23 +279,43 @@ struct SuggestionsCarouselPane: View {
                 retry: { retryRevision += 1 }
             )
             .accessibilityIdentifier("fst.dual.suggestions.paused")
-        } else {
-            switch viewModel.loadState {
-            case let .failed(issue):
-                retryable(issue)
-            case .loaded where categories.isEmpty && !viewModel.hasMore:
-                FestivalEmptyState(
-                    "No Suggestions", systemImage: "sparkles",
-                    subtitle: viewModel.filter.isActive()
-                        ? "No suggestions match your filters."
-                        : "Play some songs to get personalized suggestions."
-                )
-            case .loaded where !categories.isEmpty:
-                carousel
-            default:
-                FestivalLoadingView(accessibilityLabel: "Loading \(title)", placement: .fill)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+        case let .offlineUnavailable(availability):
+            OfflineSyncUnavailableView(availability: availability, placement: .inline)
+        case let .paused(unavailability):
+            ServiceStatusInline(
+                .offlineUnavailable(unavailability),
+                scope: "dual.\(source == .itemShop ? "shop-" : "")suggestions"
+            ) {
+                retryRevision += 1
             }
+            .padding(.horizontal, 16)
+            .accessibilityIdentifier("fst.dual.\(source == .itemShop ? "shop-" : "")suggestions.paused")
+        case .loadedEmpty:
+            FestivalEmptyState(
+                "No Suggestions", systemImage: "sparkles",
+                subtitle: viewModel.filter.isActive()
+                    ? "No suggestions match your filters."
+                    : "Play some songs to get personalized suggestions."
+            )
+        case let .loadedCarousel(_, retainedPause, _, _):
+            if let pause = retainedPause {
+                VStack(alignment: .leading, spacing: 10) {
+                    ServiceStatusInline(
+                        .offlineUnavailable(pause),
+                        scope: "dual.\(source == .itemShop ? "shop-" : "")suggestions"
+                    ) {
+                        retryRevision += 1
+                    }
+                    .padding(.horizontal, 16)
+                    .accessibilityIdentifier("fst.dual.\(source == .itemShop ? "shop-" : "")suggestions.paused")
+                    carousel
+                }
+            } else {
+                carousel
+            }
+        case .loading:
+            FestivalLoadingView(accessibilityLabel: "Loading \(title)", placement: .fill)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
@@ -200,8 +329,10 @@ struct SuggestionsCarouselPane: View {
     /// One card per category, then an end card once the mix is exhausted.
     private var carousel: some View {
         HorizontalCarousel(
-            title, items: categories.map(Card.category) + (viewModel.hasMore ? [] : [.end]),
-            minimumCardWidth: 300, hasMore: viewModel.hasMore,
+            title,
+            items: categories.map(Card.category) + (viewModel.retainedPause == nil && !viewModel.hasMore ? [.end] : []),
+            minimumCardWidth: 300,
+            hasMore: viewModel.retainedPause == nil && viewModel.hasMore,
             onNearEnd: { Task { await viewModel.loadMore() } }
         ) { card in
             switch card {
@@ -251,7 +382,12 @@ struct SuggestionsCarouselPane: View {
     /// Resolve Item Shop candidates when needed, then (re)build the generator.
     @MainActor
     private func load() async {
-        guard session.selectedPlayer != nil else { return }
+        let currentPlayerId = session.selectedPlayer?.accountId
+        if loadedPlayerId != currentPlayerId {
+            loadedPlayerId = currentPlayerId
+            viewModel.invalidate()
+        }
+        guard currentPlayerId != nil else { return }
         let isBackground = InPlaceRefreshTask.isBackground
         loadGeneration += 1
         let generation = loadGeneration

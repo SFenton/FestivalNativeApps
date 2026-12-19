@@ -33,10 +33,15 @@ public struct OfflineSyncAvailability: Equatable, Hashable, Sendable {
 
     /// The Sync Settings control that resolves this offline unavailability state.
     public var settingsFocusRequest: SyncSettingsFocusRequest {
-        if case .instrumentExcluded = reason {
+        switch reason {
+        case .instrumentExcluded:
             return SyncSettingsFocusRequest(setting: .selectedInstrumentsOnly)
+        case let .syncDisabled(domain), let .notYetSynced(domain):
+            if SyncDomainSettings.setting(for: domain) != nil {
+                return SyncSettingsFocusRequest(domain: domain)
+            }
+            return SyncSettingsFocusRequest(domain: surface.domain)
         }
-        return SyncSettingsFocusRequest(domain: surface.domain)
     }
 
     public static func make(surface: OfflineSyncSurface, reason: OfflineSyncReason) -> Self {

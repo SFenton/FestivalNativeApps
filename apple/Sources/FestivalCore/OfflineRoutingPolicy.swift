@@ -22,6 +22,12 @@ public struct OfflineRoutingDomainState: Equatable, Sendable {
     }
 }
 
+/// The selected subject that supplies a derived Suggestions read.
+public enum OfflineSuggestionsSubject: Equatable, Hashable, Sendable {
+    case player(accountId: String)
+    case band(bandId: String)
+}
+
 /// All read requests that can cross the live/committed boundary.
 public enum OfflineReadRequest: Equatable, Sendable {
     case catalog
@@ -46,7 +52,7 @@ public enum OfflineReadRequest: Equatable, Sendable {
     case rivalsLeaderboard(accountId: String)
     case rivalDetail(accountId: String, rivalId: String)
     case rivalry(accountId: String, rivalId: String)
-    case suggestions(accountId: String)
+    case suggestions(OfflineSuggestionsSubject)
     case shop, playerSearch, bandSearch, pathImage, notifications, feedbackSubmit
 
     /// The owning settings domain; profile summaries instead derive their own availability.
@@ -121,6 +127,8 @@ public enum OfflineReadRequest: Equatable, Sendable {
         case .bandSongExtremes: ["b.extremes"]
         case .rivals, .rivalDetail, .rivalry: ["p.rivals_all"]
         case .rivalsLeaderboard: ["p.rivals_lb"]
+        case .suggestions(.player): ["p.scores"]
+        case .suggestions(.band): ["b.song_rows"]
         default: []
         }
     }
@@ -258,6 +266,25 @@ public enum OfflineRoutingPolicy {
                 return .summary(inlineSyncNotice: .make(surface: .selectedProfileScores, reason: reason))
             }
             return sync(.selectedProfileScores, reason)
+        }
+        if case .suggestions = request {
+            if input.domains[.offlineSuggestions]?.enabled == false {
+                return unavailable(.sync(.make(surface: .suggestions, reason: .syncDisabled(.offlineSuggestions))))
+            }
+            guard input.activeCatalogPublicationId != nil else {
+                return unavailable(.sync(.make(surface: .suggestions, reason: .notYetSynced(.songs))))
+            }
+            if input.domains[.selectedProfileScores]?.enabled == false {
+                return unavailable(.sync(.make(surface: .suggestions, reason: .syncDisabled(.selectedProfileScores))))
+            }
+            let scores = input.domains[.selectedProfileScores]?.committedPublicationId
+            guard scores != nil, artifactsAvailable(request, input.presence) else {
+                return unavailable(.sync(.make(surface: .suggestions, reason: .notYetSynced(.selectedProfileScores))))
+            }
+            let provenance = scoreProvenance(request, input, scores, offline)
+            if case .unavailable = provenance { return provenance }
+            if case .live = provenance { return provenance }
+            return fresh(isStale(request, input, scores), offline)
         }
         if domain == nil, !request.isProfile {
             return offline ? .unavailable(.onlineOnly) : .live(fallback: .none)

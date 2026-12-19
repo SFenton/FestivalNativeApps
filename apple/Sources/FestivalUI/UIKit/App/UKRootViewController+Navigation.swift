@@ -159,12 +159,13 @@ extension UKRootViewController {
     func sessionChanged() {
         let player = session.selectedPlayer
         _ = player?.accountId
+        _ = session.selectedBand?.bandType
+        _ = session.selectedBand?.teamKey
         guard isViewLoaded else { return }
         rebuildSections()
-        if player == nil && !FestivalLaunch.keepsProfileRoutes {
-            // Profile-only pages disappear without a player (`ProfileRoutePolicy`).
+        if !FestivalLaunch.keepsProfileRoutes {
             for stack in stacks.values {
-                let resolved = ProfileRoutePolicy.resolve(stack.path, hasPlayer: false)
+                let resolved = ProfileRoutePolicy.resolve(stack.path, profile: profileKind)
                 if resolved != stack.path { stack.setPath(resolved, animated: false) }
             }
         }
@@ -307,6 +308,9 @@ extension UKRootViewController: UKNavigating {
     ///   - route: The route to show.
     ///   - animated: Whether an ownership reset animates.
     func openRoute(_ route: AppRoute, animated: Bool = true) {
+        guard FestivalLaunch.keepsProfileRoutes || ProfileRoutePolicy.allowed(route, for: profileKind) else {
+            return
+        }
         let wasSearching = searchActive
         if wasSearching { searchActive = false }
         guard let owner = FestivalTabPolicy.ownership(

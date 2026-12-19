@@ -63,6 +63,24 @@ final class UKSuggestionInitialBatchCell: UKFittedCardBatchCell<UKSuggestionCard
     }
 }
 
+/// Inline disclosure shown above retained Suggestions cards when a newer publication mismatches.
+private final class UKSuggestionPausedBannerCell: UKSelfSizingCell {
+    static let reuse = "UKSuggestionPausedBannerCell"
+    private var content: UIView?
+
+    func configure(message: String) {
+        content?.removeFromSuperview()
+        let banner = UKFreshnessDisclosureView(
+            message: message,
+            symbol: "pause.circle",
+            identifier: "fst.suggestions.paused"
+        )
+        contentView.addSubview(banner)
+        banner.ukPin(to: contentView)
+        content = banner
+    }
+}
+
 /// The exhausted mix's "seen every suggestion" message with Start New Mix.
 private final class UKSuggestionFooterCell: UKSelfSizingCell {
     static let reuse = "UKSuggestionFooterCell"
@@ -105,8 +123,9 @@ final class UKSuggestionsViewController:
         let view: UKSuggestionCardView
     }
 
-    private enum Section: Hashable { case cards, continuations, footer }
+    private enum Section: Hashable { case banner, cards, continuations, footer }
     private enum Item: Hashable {
+        case pausedBanner
         case categories([String])
         case compactBatch(Int)
         case heading(String)
@@ -116,13 +135,13 @@ final class UKSuggestionsViewController:
         var continuationCategory: String? {
             switch self {
             case .heading(let id), .song(let id, _): id
-            case .categories, .compactBatch, .footer: nil
+            case .pausedBanner, .categories, .compactBatch, .footer: nil
             }
         }
     }
 
     private enum Mode: Equatable {
-        case noProfile, syncing, playerFailed, list
+        case noProfile, syncing, profileFailed, list
     }
 
     private let viewModel: SuggestionsViewModel
@@ -149,12 +168,13 @@ final class UKSuggestionsViewController:
     private var previousVisible: Set<Int> = []
     private var previousDirection: SongsArtworkDirection?
     private var reflowPending = false
+    private var pendingVoiceOverFocusToCollection = false
     private var lastGridBand: HingeBand?
     private var desiredGroupSize: Int {
         collection.traitCollection.preferredContentSizeCategory.isAccessibilityCategory
             || ukLayout.widthClass == .regular
             ? 1
-            : SuggestionsViewModel.pageSize
+            : viewModel.effectivePageSize
     }
 
     private var renderedCategories: [String: SuggestionCategory] = [:]
@@ -163,6 +183,7 @@ final class UKSuggestionsViewController:
     private var renderedSeason: Int?
     private var compactBatchIDs: [String] = []
     private var renderedRevision: SyncRefreshToken?
+    private var renderedRetainedPause: OfflineUnavailability?
     private var initialBatch: (mix: Int, batch: Int)?
     private var fadeIndexes: [String: Int] = [:]
     private var entered: Set<String> = []
@@ -177,7 +198,7 @@ final class UKSuggestionsViewController:
     private var lastReleaseVelocityPointsPerSecond: CGFloat = 0
     private var lastContinuationReason: ContinuationReason?
     private var groupedDrag: (start: CGFloat, boundary: SuggestionsPaginationPolicy.Token)?
-    private var loadedAccountId: String?
+    private var loadedSubjectKey: String?
     private var toolSignature: [Bool] = []
     private let artworkOwner = UUID()
     private var artworkHandles: [String: ArtworkPrefetchHandle] = [:]
@@ -259,7 +280,20 @@ final class UKSuggestionsViewController:
     override var ukChromeRevealGate: UKChromeRevealGate? { chromeGate }
 
     private var visibleInstruments: Set<Instrument> { UKSettings.visibleInstruments() }
-    private var showsFilter: Bool { session.selectedPlayer != nil && session.playerLoadState == .available }
+    override var observedSubjectKey: String? {
+        if let player = session.selectedPlayer { return "p:\(player.accountId)" }
+        if let band = session.selectedBand { return "b:\(band.bandType.rawValue):\(band.teamKey)" }
+        return nil
+    }
+    private var activeMode: SuggestionMode {
+        session.selectedBand != nil && session.selectedPlayer == nil ? .band() : .solo
+    }
+    private var showsFilter: Bool {
+        ((session.selectedPlayer != nil && session.playerLoadState == .available)
+            || (session.selectedBand != nil && session.bandLoadState == .available))
+            && viewModel.loadState == .loaded
+            && viewModel.retainedPause == nil
+    }
 
     // MARK: Lifecycle
 
@@ -303,9 +337,15 @@ final class UKSuggestionsViewController:
         }
     }
 
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        isViewActive = true
+    }
+
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         presentationGeneration &+= 1
+        isViewActive = true
         artworkVisible = true
         if groupSize > 1 { refreshVisibleBatch() }
         loadMoreFooter?.layoutSlot()
@@ -374,6 +414,7 @@ final class UKSuggestionsViewController:
 
     private func scrollIdentifier(_ item: Item) -> String? {
         switch item {
+        case .pausedBanner: "pausedBanner"
         case let .categories(ids): "categories:\(ids.joined(separator: ","))"
         case let .compactBatch(index): "compact:\(index)"
         case let .heading(id): "heading:\(id)"
@@ -388,12 +429,86 @@ final class UKSuggestionsViewController:
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        isViewActive = false
         groupedDrag = nil
+        pendingVoiceOverFocusToCollection = false
         cancelContinuationCheck()
         cancelCardWarmup()
         loadMoreFooter?.reset()
         artworkVisible = false
         cancelArtworkWindow()
+    }
+
+    private var isViewActive = false
+
+    #if DEBUG
+    var debugVoiceOverRunning: (() -> Bool)?
+    var debugFocusedVoiceOverElement: (() -> Any?)?
+    var debugPostAccessibilityNotification: ((UIAccessibility.Notification, Any?) -> Void)?
+    var debugMixState: (categoriesCount: Int, visibleCount: Int, hasMore: Bool, hasRetainedPause: Bool) {
+        (
+            viewModel.categories.count,
+            viewModel.visibleCategories(appVisibleInstruments: visibleInstruments).count,
+            viewModel.hasMore,
+            viewModel.retainedPause != nil
+        )
+    }
+    var debugHasExhaustedFooter: Bool {
+        dataSource?.snapshot().itemIdentifiers.contains(.footer) == true
+    }
+    #endif
+
+    private func isVoiceOverRunning() -> Bool {
+        #if DEBUG
+        if let debugVoiceOverRunning { return debugVoiceOverRunning() }
+        #endif
+        return UKAccessibility.isVoiceOverRunning()
+    }
+
+    private func focusedVoiceOverElement() -> Any? {
+        #if DEBUG
+        if let debugFocusedVoiceOverElement { return debugFocusedVoiceOverElement() }
+        #endif
+        return UKAccessibility.focusedVoiceOverElement()
+    }
+
+    private func postAccessibility(_ notification: UIAccessibility.Notification, argument: Any?) {
+        #if DEBUG
+        if let debugPostAccessibilityNotification {
+            debugPostAccessibilityNotification(notification, argument)
+            return
+        }
+        #endif
+        UKAccessibility.post(notification, argument: argument)
+    }
+
+    private var canTransferVoiceOverFocus: Bool {
+        isVoiceOverRunning()
+            && isViewActive
+            && isViewLoaded
+            && view.window != nil
+            && presentedViewController == nil
+            && (navigationController == nil || navigationController?.topViewController === self)
+    }
+
+    private func isVoiceOverFocusInsidePage(_ element: Any?) -> Bool {
+        if let focusedView = element as? UIView {
+            return focusedView === view || focusedView.isDescendant(of: view)
+        }
+        if let accessible = element as? UIAccessibilityElement {
+            var container = accessible.accessibilityContainer
+            while let current = container {
+                if let containerView = current as? UIView {
+                    return containerView === view || containerView.isDescendant(of: view)
+                }
+                if let nested = current as? UIAccessibilityElement {
+                    container = nested.accessibilityContainer
+                } else {
+                    break
+                }
+            }
+        }
+        return false
     }
 
     override func viewDidDisappear(_ animated: Bool) {
@@ -422,7 +537,7 @@ final class UKSuggestionsViewController:
             cancelArtworkWindow()
             return
         }
-        let visibleItems = collection.indexPathsForVisibleItems.filter { $0.section == 0 }.map(\.item)
+        let visibleItems = collection.indexPathsForVisibleItems.filter { isCardsSection($0.section) }.map(\.item)
         var showing = groupSize > 1 ? previousVisible : Set(visibleItems)
         if let index { showing.insert(index) }
         guard let anchor = artworkDirection == .forward ? showing.max() : showing.min() else {
@@ -471,7 +586,7 @@ final class UKSuggestionsViewController:
         var tool = Self.tool(
             title: "Filter", symbol: PageToolSymbols.filter, identifier: "fst.suggestions.filter-button"
         ) { [weak self] in self?.presentFilter() }
-        UKPageToolAppearance.apply(active: viewModel.filter.isActive(), to: tool.item)
+        UKPageToolAppearance.apply(active: viewModel.filter.isActive(mode: activeMode), to: tool.item)
         tool.verticalBarPlacement = .bottomRail
         tool.showsTitleInBottomRow = true
         return [tool]
@@ -479,11 +594,12 @@ final class UKSuggestionsViewController:
 
     private func presentFilter() {
         let sheet = UKSuggestionsFilterViewController(
-            applied: viewModel.filter, visibleInstruments: Instrument.allCases.filter(visibleInstruments.contains)
+            applied: viewModel.filter, visibleInstruments: Instrument.allCases.filter(visibleInstruments.contains),
+            mode: activeMode
         ) { [weak self] updated in
             guard let self else { return }
             self.viewModel.filter = updated
-            PagePreferenceStore().set(PagePreferences.suggestionsFilter, updated)
+            PagePreferenceStore(defaults: self.session.syncSettingsStorage).set(PagePreferences.suggestionsFilter, updated)
         }
         UKSheet.present(sheet, from: self, title: "Filter Suggestions", closeIdentifier: "fst.suggestions.filter.done")
     }
@@ -495,14 +611,14 @@ final class UKSuggestionsViewController:
         mode = nil
         gate = nil
         inner = nil
-        viewModel.filter = PagePreferenceStore().value(PagePreferences.suggestionsFilter)
-        let accountId = session.selectedPlayer?.accountId
-        if loadedAccountId != accountId {
-            loadedAccountId = accountId
+        viewModel.filter = PagePreferenceStore(defaults: session.syncSettingsStorage).value(PagePreferences.suggestionsFilter)
+        let subjectKey = observedSubjectKey
+        if loadedSubjectKey != subjectKey {
+            loadedSubjectKey = subjectKey
             viewModel.invalidate()
             resetRenderedMix()
         }
-        if accountId != nil {
+        if subjectKey != nil {
             runTask { [weak self] in
                 guard let self else { return }
                 await self.viewModel.ensureLoaded(session: self.session)
@@ -515,17 +631,28 @@ final class UKSuggestionsViewController:
     private func refreshState() {
         guard isViewLoaded else { return }
         let next: Mode
-        if session.selectedPlayer == nil {
-            next = .noProfile
-        } else if session.playerLoadState == .syncing {
-            next = .syncing
-        } else if case .failed = session.playerLoadState {
-            next = .playerFailed
+        if session.selectedPlayer != nil {
+            switch session.playerLoadState {
+            case .syncing: next = .syncing
+            case let .failed(issue) where issue.isOfflineUnavailable: next = .list
+            case .failed: next = .profileFailed
+            default: next = .list
+            }
+        } else if session.selectedBand != nil {
+            switch session.bandLoadState {
+            case .syncing: next = .syncing
+            case let .failed(issue) where issue.isOfflineUnavailable: next = .list
+            case .failed: next = .profileFailed
+            default: next = .list
+            }
         } else {
-            next = .list
+            next = .noProfile
         }
         if next != mode {
-            if next != .list { cancelArtworkWindow() }
+            if next != .list {
+                cancelArtworkWindow()
+                pendingVoiceOverFocusToCollection = false
+            }
             mode = next
             switch next {
             case .noProfile:
@@ -546,11 +673,16 @@ final class UKSuggestionsViewController:
                 }
                 status.accessibilityIdentifier = "fst.suggestions.syncing"
                 showFill(status)
-            case .playerFailed:
-                if case let .failed(issue) = session.playerLoadState {
+            case .profileFailed:
+                if session.selectedPlayer != nil, case let .failed(issue) = session.playerLoadState {
                     showStatus(issue, title: "Could Not Load Player") { [weak self] in
                         guard let self else { return }
                         Task { await self.session.refreshSelectedPlayer() }
+                    }
+                } else if session.selectedBand != nil, case let .failed(issue) = session.bandLoadState {
+                    showStatus(issue, title: "Could Not Load Band") { [weak self] in
+                        guard let self else { return }
+                        Task { await self.session.refreshSelectedBand() }
                     }
                 }
             case .list:
@@ -558,7 +690,7 @@ final class UKSuggestionsViewController:
             }
         }
         if mode == .list { updateList() }
-        let signature = [showsFilter, viewModel.filter.isActive()]
+        let signature = [showsFilter, viewModel.filter.isActive(mode: activeMode)]
         if signature != toolSignature {
             toolSignature = signature
             ukPageToolsDidChange()
@@ -569,7 +701,7 @@ final class UKSuggestionsViewController:
 
     private func installList() {
         renderedBoundary = nil
-        let key = session.selectedPlayer?.accountId
+        let key = loadedSubjectKey
         let gate = UKReloadGate(
             key: key ?? "", isLoading: isFirstPageLoading, spinnerLabel: "Loading Suggestions",
             spinnerIdentifier: "fst.suggestions.loading", prefersDisplayRateOnReload: true
@@ -615,7 +747,7 @@ final class UKSuggestionsViewController:
     private var isFirstPageLoading: Bool {
         switch viewModel.loadState {
         case .idle, .loading: viewModel.categories.isEmpty
-        case .failed, .loaded: false
+        case .failed, .loaded, .paused, .offlineUnavailable: false
         }
     }
 
@@ -627,6 +759,10 @@ final class UKSuggestionsViewController:
     }
 
     private func refresh() async {
+        if viewModel.retainedPause != nil {
+            await viewModel.refreshInPlace(session: session)
+            return
+        }
         viewModel.startNewMix()
         resetRenderedMix()
         await viewModel.ensureLoaded(session: session)
@@ -645,7 +781,8 @@ final class UKSuggestionsViewController:
             $0.mixGeneration == token.mixGeneration
                 && $0.filter == token.filter
                 && $0.visibleInstruments == token.visibleInstruments
-        } == true && renderedRevision == currentSync && renderedScores == viewModel.renderedScores && visibleList == nextVisible
+        } == true && renderedRevision == currentSync && renderedScores == viewModel.renderedScores
+            && renderedRetainedPause == viewModel.retainedPause && visibleList == nextVisible
         if loadMoreFooter?.isActive == true, !sameView {
             loadMoreFooter?.reset()
         }
@@ -658,13 +795,14 @@ final class UKSuggestionsViewController:
         }
         if renderedBoundary == token, renderedRevision == currentSync,
            renderedScores == viewModel.renderedScores, visibleList == nextVisible,
+           renderedRetainedPause == viewModel.retainedPause,
            groupSize == desiredGroupSize, footer == renderedFooter, !collection.isHidden,
            inner == nil, viewModel.loadState == .loaded, dataSource != nil {
             hasDeferredSyncRefresh = false
             loadMoreFooter?.update(
                 hasMore: footer.more,
                 isLoading: viewModel.isLoadingMore,
-                enabled: true
+                enabled: viewModel.retainedPause == nil
             )
             return
         }
@@ -699,12 +837,20 @@ final class UKSuggestionsViewController:
         let measurement = UIKitLayoutCostProbe.begin(.suggestionListUpdate)
         defer { UIKitLayoutCostProbe.end(measurement) }
         #endif
-        let hadVoiceOverFocusInCollection = UIAccessibility.isVoiceOverRunning
-            && !collection.isHidden
+        let rawFocused = isVoiceOverRunning()
+            ? focusedVoiceOverElement()
+            : nil
+        let focusedView = rawFocused as? UIView
+        let focusOwnedByPage = canTransferVoiceOverFocus
+            && (rawFocused == nil || isVoiceOverFocusInsidePage(rawFocused))
+        let hadVoiceOverFocusInCollection = !collection.isHidden
             && collection.window != nil
-            && (UIAccessibility.focusedElement(using: .notificationVoiceOver) as? UIView)
-                .map { $0.isDescendant(of: collection) } == true
-        gate?.update(key: session.selectedPlayer?.accountId ?? "", isLoading: isFirstPageLoading)
+            && focusedView.map { $0 === collection || $0.isDescendant(of: collection) } == true
+        let hadVoiceOverFocusInOverlay = inner.map { overlayView in
+            overlayView.window != nil
+                && (focusedView === overlayView || focusedView?.isDescendant(of: overlayView) == true)
+        } == true
+        gate?.update(key: loadedSubjectKey ?? "", isLoading: isFirstPageLoading)
         if gate?.showsContent == true {
             revealFirstPage()
         }
@@ -715,6 +861,20 @@ final class UKSuggestionsViewController:
         switch viewModel.loadState {
         case .idle, .loading:
             showsCollection = !viewModel.categories.isEmpty
+        case let .offlineUnavailable(availability):
+            let status = UKOfflineSyncUnavailableView(availability, placement: .page, navigator: context.navigator)
+            status.hingeProvider = { [weak self] in self?.ukLayout.splitHinge }
+            status.accessibilityIdentifier = "fst.suggestions.offline-unavailable"
+            overlay(status)
+        case let .paused(unavailability):
+            let status = UKServiceStatusView(.offlineUnavailable(unavailability),
+                title: unavailability.title ?? "Suggestions Paused", retry: { [weak self] in
+                    guard let self else { return }
+                    Task { await self.viewModel.ensureLoaded(session: self.session) }
+                }, navigator: context.navigator)
+            status.hingeProvider = { [weak self] in self?.ukLayout.splitHinge }
+            status.accessibilityIdentifier = "fst.suggestions.paused"
+            overlay(status)
         case let .failed(issue):
             overlay(UKServiceStatusView(issue, title: "Could Not Load Suggestions") { [weak self] in
                 guard let self else { return }
@@ -722,13 +882,28 @@ final class UKSuggestionsViewController:
             })
         case .loaded:
             if visibleList.isEmpty {
-                let empty = UKEmptyStateView(
-                    "No Suggestions", systemImage: "sparkles",
-                    subtitle: viewModel.filter.isActive() ? "No suggestions match your filters." : "Play some songs to get personalized suggestions.",
-                    identifier: "fst.suggestions.no-results"
-                )
-                empty.hingeProvider = { [weak self] in self?.ukLayout.splitHinge }
-                overlay(empty)
+                if let retainedPause = viewModel.retainedPause {
+                    let status = UKServiceStatusView(
+                        .offlineUnavailable(retainedPause),
+                        title: retainedPause.title ?? "Suggestions Paused",
+                        retry: { [weak self] in
+                            guard let self else { return }
+                            Task { await self.viewModel.ensureLoaded(session: self.session) }
+                        },
+                        navigator: context.navigator
+                    )
+                    status.hingeProvider = { [weak self] in self?.ukLayout.splitHinge }
+                    status.accessibilityIdentifier = "fst.suggestions.paused"
+                    overlay(status)
+                } else {
+                    let empty = UKEmptyStateView(
+                        "No Suggestions", systemImage: "sparkles",
+                        subtitle: viewModel.filter.isActive(mode: activeMode) ? "No suggestions match your filters." : "Play some songs to get personalized suggestions.",
+                        identifier: "fst.suggestions.no-results"
+                    )
+                    empty.hingeProvider = { [weak self] in self?.ukLayout.splitHinge }
+                    overlay(empty)
+                }
             } else {
                 showsCollection = true
             }
@@ -768,7 +943,7 @@ final class UKSuggestionsViewController:
                 isLoading: viewModel.isLoadingMore,
                 enabled: false
             )
-            if viewModel.loadState == .loaded, visibleList.isEmpty {
+            if viewModel.loadState == .loaded, viewModel.retainedPause == nil, visibleList.isEmpty {
                 if appendedBatch,
                    lastContinuationReason == .chain || lastContinuationReason == .fill {
                     continuationBudget.noteAppend(
@@ -789,8 +964,22 @@ final class UKSuggestionsViewController:
             } else {
                 renderedBoundary = nil
             }
-            if hadVoiceOverFocusInCollection {
-                UIAccessibility.post(notification: .layoutChanged, argument: inner ?? view)
+            if hadVoiceOverFocusInCollection || hadVoiceOverFocusInOverlay {
+                if inner == nil, case .loading = viewModel.loadState {
+                    pendingVoiceOverFocusToCollection = canTransferVoiceOverFocus
+                } else {
+                    pendingVoiceOverFocusToCollection = false
+                }
+                if canTransferVoiceOverFocus {
+                    postAccessibility(.layoutChanged, argument: inner ?? view)
+                }
+            } else if pendingVoiceOverFocusToCollection, let overlayView = inner {
+                pendingVoiceOverFocusToCollection = false
+                if focusOwnedByPage {
+                    postAccessibility(.layoutChanged, argument: overlayView)
+                }
+            } else if pendingVoiceOverFocusToCollection, !focusOwnedByPage {
+                pendingVoiceOverFocusToCollection = false
             }
             cancelArtworkWindow()
             return
@@ -824,8 +1013,8 @@ final class UKSuggestionsViewController:
         var focusedItem: Item?
         var focusedIndex: Int?
         var focusedCompactCard: (id: String, index: Int)?
-        if UIAccessibility.isVoiceOverRunning, !collection.isHidden, collection.window != nil,
-           let focusedView = UIAccessibility.focusedElement(using: .notificationVoiceOver) as? UIView {
+        if isVoiceOverRunning(), !collection.isHidden, collection.window != nil,
+           let focusedView = focusedVoiceOverElement() as? UIView {
             for cell in collection.visibleCells where focusedView === cell || focusedView.isDescendant(of: cell) {
                 if let path = collection.indexPath(for: cell),
                    let item = dataSource.itemIdentifier(for: path) {
@@ -905,23 +1094,32 @@ final class UKSuggestionsViewController:
         renderedScores = viewModel.renderedScores
         renderedSeason = viewModel.currentSeason
         renderedRevision = currentSync
+        let pauseChanged = renderedRetainedPause != viewModel.retainedPause
+        renderedRetainedPause = viewModel.retainedPause
         var snapshot = NSDiffableDataSourceSnapshot<Section, Item>()
-        snapshot.appendSections(usesCompactRows ? [.cards, .continuations, .footer] : [.cards, .footer])
+        let showsPauseBanner = viewModel.retainedPause != nil
+        var sections: [Section] = showsPauseBanner ? [.banner] : []
+        sections.append(contentsOf: usesCompactRows ? [.cards, .continuations, .footer] : [.cards, .footer])
+        snapshot.appendSections(sections)
+        if showsPauseBanner { snapshot.appendItems([.pausedBanner], toSection: .banner) }
         snapshot.appendItems(groups.enumerated().map { index, group in item(for: group, index: index) }, toSection: .cards)
         if usesCompactRows { snapshot.appendItems(rows, toSection: .continuations) }
-        if !footer.more { snapshot.appendItems([.footer], toSection: .footer) }
+        if !footer.more && !showsPauseBanner { snapshot.appendItems([.footer], toSection: .footer) }
         if inputsChanged {
             collection.ukScrollReflowIntentDidChange()
         }
         let reconfiguredFooter: [Item] = existing.contains(.footer)
             && snapshot.itemIdentifiers.contains(.footer) ? [.footer] : []
-        snapshot.reconfigureItems(changed + reconfiguredFooter)
+        let reconfiguredBanner: [Item] = pauseChanged && existing.contains(.pausedBanner)
+            && snapshot.itemIdentifiers.contains(.pausedBanner) ? [.pausedBanner] : []
+        snapshot.reconfigureItems(changed + reconfiguredFooter + reconfiguredBanner)
         for removed in existing.subtracting(snapshot.itemIdentifiers) {
             heights[removed] = nil
             if case let .heading(id) = removed { headings[id] = nil }
         }
         compactItems = usesCompactRows ? snapshot.sectionIdentifiers.map { snapshot.itemIdentifiers(inSection: $0) } : []
         for id in changed { heights[id] = nil }
+        if pauseChanged { heights[.pausedBanner] = nil }
         heights[.footer] = nil
         if (collection.collectionViewLayout is UICollectionViewFlowLayout) != usesCompactRows {
             collection.setCollectionViewLayout(usesCompactRows ? UKSuggestionCompactLayout() : makeLayout(), animated: false)
@@ -950,7 +1148,8 @@ final class UKSuggestionsViewController:
                     collection.setContentOffset(offset, animated: false)
                 }
             }
-        } else if (!appendedBatch || existingChangedOrRemoved), !inputsChanged, renderedBoundary != nil,
+        } else if (!appendedBatch || existingChangedOrRemoved), !inputsChanged,
+                  !(pauseChanged && showsPauseBanner), renderedBoundary != nil,
                   !collection.isHidden, collection.window != nil, !previousItems.isEmpty {
             let anchorCandidates: [(item: Item, offsetFromTop: CGFloat)] = collection.indexPathsForVisibleItems
                 .sorted()
@@ -977,21 +1176,21 @@ final class UKSuggestionsViewController:
                     break
                 }
             }
-            if UIAccessibility.isVoiceOverRunning {
+            if canTransferVoiceOverFocus {
                 if let focusedCompactCard {
                     if let batchPath = dataSource.indexPath(for: .compactBatch(0)),
                        let batchCell = collection.cellForItem(at: batchPath) as? UKSuggestionInitialBatchCell,
                        !batchCell.cards.isEmpty {
                         if let survivingIdx = compactBatchIDs.firstIndex(of: focusedCompactCard.id),
                            survivingIdx < batchCell.cards.count {
-                            let currentFocused = UIAccessibility.focusedElement(using: .notificationVoiceOver) as? UIView
+                            let currentFocused = focusedVoiceOverElement() as? UIView
                             let targetCard = batchCell.cards[survivingIdx]
                             if currentFocused?.isDescendant(of: targetCard) != true && currentFocused !== targetCard {
-                                UIAccessibility.post(notification: .layoutChanged, argument: targetCard)
+                                postAccessibility(.layoutChanged, argument: targetCard)
                             }
                         } else {
                             let fallbackCard = batchCell.cards[min(focusedCompactCard.index, batchCell.cards.count - 1)]
-                            UIAccessibility.post(notification: .layoutChanged, argument: fallbackCard)
+                            postAccessibility(.layoutChanged, argument: fallbackCard)
                         }
                     } else {
                         let newItems = snapshot.itemIdentifiers
@@ -999,9 +1198,9 @@ final class UKSuggestionsViewController:
                             let fallbackItem = newItems[min(idx, newItems.count - 1)]
                             let target: Any = dataSource.indexPath(for: fallbackItem)
                                 .flatMap { collection.cellForItem(at: $0) } ?? collection
-                            UIAccessibility.post(notification: .layoutChanged, argument: target)
+                            postAccessibility(.layoutChanged, argument: target)
                         } else {
-                            UIAccessibility.post(notification: .layoutChanged, argument: collection)
+                            postAccessibility(.layoutChanged, argument: collection)
                         }
                     }
                 } else if let focusedItem, dataSource.indexPath(for: focusedItem) == nil {
@@ -1010,14 +1209,26 @@ final class UKSuggestionsViewController:
                         let fallbackItem = newItems[min(idx, newItems.count - 1)]
                         let target: Any = dataSource.indexPath(for: fallbackItem)
                             .flatMap { collection.cellForItem(at: $0) } ?? collection
-                        UIAccessibility.post(notification: .layoutChanged, argument: target)
+                        postAccessibility(.layoutChanged, argument: target)
                     } else {
-                        UIAccessibility.post(notification: .layoutChanged, argument: collection)
+                        postAccessibility(.layoutChanged, argument: collection)
                     }
                 }
             }
         } else {
             dataSource.apply(snapshot, animatingDifferences: false)
+        }
+        let hadPendingVoiceOverFocus = pendingVoiceOverFocusToCollection
+        pendingVoiceOverFocusToCollection = false
+        if canTransferVoiceOverFocus,
+           hadVoiceOverFocusInOverlay || (hadPendingVoiceOverFocus && focusOwnedByPage) {
+            collection.layoutIfNeeded()
+            let firstVisible = collection.indexPathsForVisibleItems.sorted().first
+                .flatMap { collection.cellForItem(at: $0) }
+            postAccessibility(.layoutChanged, argument: firstVisible ?? collection)
+        } else if pauseChanged, showsPauseBanner, canTransferVoiceOverFocus, hadVoiceOverFocusInCollection {
+            collection.layoutIfNeeded()
+            postAccessibility(.layoutChanged, argument: nil)
         }
         #if FST_PERF_TOUCH_DRIVER
         let addedHeight = max(0, collection.contentSize.height - previousContentHeight)
@@ -1059,7 +1270,7 @@ final class UKSuggestionsViewController:
         loadMoreFooter?.update(
             hasMore: footer.more,
             isLoading: viewModel.isLoadingMore,
-            enabled: showsCollection && viewModel.loadState == .loaded
+            enabled: showsCollection && viewModel.loadState == .loaded && viewModel.retainedPause == nil
         )
         updateArtworkWindow()
         if fillEligible || existingChangedOrRemoved { scheduleContinuationCheck() }
@@ -1086,12 +1297,21 @@ final class UKSuggestionsViewController:
         for kind: SuggestionRowLayout in [.hidden, .season, .singleInstrument, .percentile, .unfcAccuracy, .rival, .instrumentChips] {
             collection.register(UKSuggestionContinuationCell.self, forCellWithReuseIdentifier: "suggestions.row.\(kind)")
         }
+        collection.register(UKSuggestionPausedBannerCell.self, forCellWithReuseIdentifier: UKSuggestionPausedBannerCell.reuse)
         collection.register(UKSuggestionCell.self, forCellWithReuseIdentifier: UKSuggestionCell.reuse)
         collection.register(UKSuggestionInitialBatchCell.self, forCellWithReuseIdentifier: UKSuggestionInitialBatchCell.reuse)
         collection.register(UKSuggestionFooterCell.self, forCellWithReuseIdentifier: UKSuggestionFooterCell.reuse)
         dataSource = UICollectionViewDiffableDataSource(collectionView: collection) { [weak self] collection, indexPath, item in
             guard let self else { return nil }
             switch item {
+            case .pausedBanner:
+                let cell = collection.dequeueReusableCell(
+                    withReuseIdentifier: UKSuggestionPausedBannerCell.reuse, for: indexPath
+                ) as! UKSuggestionPausedBannerCell
+                let message = self.viewModel.retainedPause?.message
+                    ?? OfflineUnavailability.publicationMismatchPaused(domain: .selectedProfileScores, catalogPub: 0, domainPub: 0).message
+                cell.configure(message: message)
+                return cell
             case let .heading(id):
                 let cell = collection.dequeueReusableCell(withReuseIdentifier: "suggestions.heading", for: indexPath) as! UKSuggestionHeadingCell
                 cell.show(self.heading(for: id))
@@ -1314,11 +1534,21 @@ final class UKSuggestionsViewController:
         )
     }
 
+    private func sectionID(at index: Int) -> Section? {
+        let sections = dataSource?.snapshot().sectionIdentifiers ?? []
+        return sections.indices.contains(index) ? sections[index] : nil
+    }
+
+    private func isCardsSection(_ index: Int) -> Bool {
+        sectionID(at: index) == .cards
+    }
+
     private func makeLayout() -> UICollectionViewLayout {
         UICollectionViewCompositionalLayout { [weak self] sectionIndex, environment in
             let width = environment.container.effectiveContentSize.width
             let isAX = environment.traitCollection.preferredContentSizeCategory.isAccessibilityCategory
-            let grid = sectionIndex == 0
+            let sectionID = self?.sectionID(at: sectionIndex)
+            let grid = sectionID == .cards
                 && !isAX
                 && (self.map { WideColumns.count(layout: $0.ukLayout, width: width) == 2 } ?? false)
             let columns = grid ? 2 : 1
@@ -1346,14 +1576,12 @@ final class UKSuggestionsViewController:
             }
             let section = NSCollectionLayoutSection(group: group)
             section.interGroupSpacing = UKSuggestionInitialBatchCell.spacing
-            let sectionIDs = self?.dataSource?.snapshot().sectionIdentifiers ?? []
-            let sectionID = sectionIDs.indices.contains(sectionIndex) ? sectionIDs[sectionIndex] : nil
             let isEmptyFooter = sectionID == .footer
                 && self?.dataSource?.snapshot().numberOfItems(inSection: .footer) == 0
             section.contentInsets = isEmptyFooter ? .zero : NSDirectionalEdgeInsets(
                 top: sectionIndex == 0 ? 16 : 0,
                 leading: 16,
-                bottom: sectionIndex == 0 ? 20 : 16,
+                bottom: sectionID == .banner ? 12 : (sectionID == .cards ? 20 : 16),
                 trailing: 16
             )
             return section
@@ -1379,19 +1607,23 @@ final class UKSuggestionsViewController:
         guard compactItems.indices.contains(section), !compactItems[section].isEmpty else {
             return .zero
         }
+        let id = sectionID(at: section)
+        let bottom: CGFloat = switch id {
+        case .banner: 12
+        case .cards: UKSuggestionInitialBatchCell.spacing
+        default: section == compactItems.count - 1 ? 16 : 0
+        }
         return .init(
             top: section == 0 ? 16 : 0,
             left: 16,
-            bottom: section == 0
-                ? UKSuggestionInitialBatchCell.spacing
-                : (section == compactItems.count - 1 ? 16 : 0),
+            bottom: bottom,
             right: 16
         )
     }
 
     func collectionView(_ collectionView: UICollectionView, layout: UICollectionViewLayout,
                         minimumLineSpacingForSectionAt section: Int) -> CGFloat {
-        section == 0 ? UKSuggestionInitialBatchCell.spacing : 0
+        isCardsSection(section) ? UKSuggestionInitialBatchCell.spacing : 0
     }
 
     func collectionView(_ collectionView: UICollectionView, layout: UICollectionViewLayout,
@@ -1409,6 +1641,12 @@ final class UKSuggestionsViewController:
         if let height = heights[item] { return .init(width: width, height: height) }
         let height: CGFloat
         switch item {
+        case .pausedBanner:
+            let banner = UKSuggestionPausedBannerCell()
+            let message = viewModel.retainedPause?.message
+                ?? OfflineUnavailability.publicationMismatchPaused(domain: .selectedProfileScores, catalogPub: 0, domainPub: 0).message
+            banner.configure(message: message)
+            height = UKSelfSizing.fittingHeight(of: banner.contentView, width: width)
         case .categories(let ids):
             height = ids.reduce(CGFloat(max(0, ids.count - 1)) * UKSuggestionInitialBatchCell.spacing) { sum, id in
                 guard let category = renderedCategories[id] else { preconditionFailure("Missing Suggestions batch category") }
@@ -1463,12 +1701,12 @@ final class UKSuggestionsViewController:
 
     func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
         #if DEBUG
-        if indexPath.section == 0 {
+        if isCardsSection(indexPath.section) {
             FirstContentProbe.markFirstContent()
         }
         #endif
         enterSuggestion(cell, at: indexPath)
-        if groupSize == 1, indexPath.section == 0 { updateArtworkWindow(entering: indexPath.item) }
+        if groupSize == 1, isCardsSection(indexPath.section) { updateArtworkWindow(entering: indexPath.item) }
         else if groupSize > 1 { refreshVisibleBatch() }
     }
 
@@ -1590,7 +1828,7 @@ final class UKSuggestionsViewController:
         groupedDrag = nil
         guard usesCompactRows, canWarmCards(), gate?.contentView.isUserInteractionEnabled == true,
               drag.boundary == renderedBoundary, renderedRevision == session.syncToken(for: [.publication, .songs, .selectedPlayerScores, .selectedBandScores, .offlineData]),
-              session.selectedPlayer?.accountId == loadedAccountId,
+              observedSubjectKey == loadedSubjectKey,
               visibleList.count == groupSize, collection.contentOffset.y > drag.start,
               let last = previousVisible.max(),
               SuggestionsPaginationPolicy.shouldContinue(
@@ -1688,7 +1926,7 @@ final class UKSuggestionsViewController:
 
     /// Fades a card from the first batch once, without replaying on reuse.
     private func enterSuggestion(_ cell: UICollectionViewCell, at indexPath: IndexPath) {
-        guard indexPath.section == 0, let item = dataSource?.itemIdentifier(for: indexPath) else { return }
+        guard isCardsSection(indexPath.section), let item = dataSource?.itemIdentifier(for: indexPath) else { return }
         let ids: [String]
         if case let .categories(values) = item { ids = values }
         else if case .compactBatch = item { ids = compactBatchIDs }
@@ -1737,6 +1975,7 @@ final class UKSuggestionsViewController:
         cancelCardWarmup()
         cancelContinuationCheck()
         renderedBoundary = nil
+        renderedRetainedPause = nil
         renderedScores.removeAll()
         renderedSeason = nil
         compactBatchIDs.removeAll()
@@ -1872,6 +2111,7 @@ final class UKSuggestionsViewController:
 
     private func canRequestContinuation() -> Bool {
         mode == .list
+            && viewModel.retainedPause == nil
             && (inner == nil || viewModel.loadState == .loaded && visibleList.isEmpty)
             && artworkVisible
             && !FestivalSheetCoverage.shared.isCovered

@@ -2,6 +2,28 @@ import XCTest
 @testable import FestivalCore
 
 final class OfflineRoutingPolicyTests: XCTestCase {
+    func testSuggestionsDerivedDomainPrecedenceForBothSubjects() {
+        for (request, artifact) in [(OfflineReadRequest.suggestions(.player(accountId: "p")), "p.scores"),
+                                   (.suggestions(.band(bandId: "b")), "b.song_rows")] {
+            XCTAssertEqual(request.requiredArtifacts, [artifact])
+            func route(_ connectivity: SyncConnectivityState = .offline, suggestions: Bool = true,
+                       scores: Bool = true, catalog: Int? = 7, publication: Int? = 7,
+                       presence: OfflineEntityPresence = .selectedPack(artifacts: [artifact])) -> OfflineRoute {
+                OfflineRoutingPolicy.route(request, .init(connectivity: connectivity, domains: [
+                    .offlineSuggestions: .init(enabled: suggestions), .selectedProfileScores: .init(enabled: scores, committedPublicationId: publication),
+                ], activeCatalogPublicationId: catalog, isSelectedSubject: true, presence: presence))
+            }
+            XCTAssertEqual(route(suggestions: false), .unavailable(.sync(.make(surface: .suggestions, reason: .syncDisabled(.offlineSuggestions)))))
+            XCTAssertEqual(route(catalog: nil), .unavailable(.sync(.make(surface: .suggestions, reason: .notYetSynced(.songs)))))
+            XCTAssertEqual(route(scores: false), .unavailable(.sync(.make(surface: .suggestions, reason: .syncDisabled(.selectedProfileScores)))))
+            XCTAssertEqual(route(publication: nil), .unavailable(.sync(.make(surface: .suggestions, reason: .notYetSynced(.selectedProfileScores)))))
+            XCTAssertEqual(route(presence: .selectedPack(artifacts: [])), .unavailable(.sync(.make(surface: .suggestions, reason: .notYetSynced(.selectedProfileScores)))))
+            XCTAssertEqual(route(publication: 6), .unavailable(.publicationMismatchPaused(domain: .selectedProfileScores, catalogPub: 7, domainPub: 6)))
+            XCTAssertEqual(route(), .local(stale: false))
+            XCTAssertEqual(route(.online, suggestions: false), .live(fallback: .none))
+        }
+    }
+
     private func input(_ connectivity: SyncConnectivityState = .offline, enabled: Bool = true,
                        publication: Int? = 7, selected: Bool = false, presence: OfflineEntityPresence = .absent,
                        board: OfflineBoardCoverage? = nil, catalog: Int? = nil,

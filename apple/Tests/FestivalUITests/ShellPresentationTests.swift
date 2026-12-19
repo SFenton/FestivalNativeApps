@@ -525,12 +525,14 @@ func drawerCutoutSitsOnThePanel(layout: DeviceLayout) {
     }
 }
 
-/// The player-only Profile action is not a substitute for the drawer's band route.
-@Test func droppedBandStatisticsStaysInDrawer() {
+/// Band profiles do not expose the player-only Statistics page in the drawer.
+@Test func bandDrawerOmitsPlayerOnlyStatistics() {
     let visible = ShellPresentation(navigation: .tabs, usesRegularSectionSet: false).sections(profile: .band)
-    let row = DrawerMenu.browse(profile: .band, visibleSections: visible, hideShop: false)
-        .first { $0.id == FestivalSection.statistics.rawValue }
-    #expect(row?.intent == .push(.statistics))
+    let items = DrawerMenu.browse(profile: .band, visibleSections: visible, hideShop: false)
+    #expect(items.contains { $0.id == FestivalSection.suggestions.rawValue })
+    #expect(!items.contains { $0.id == FestivalSection.statistics.rawValue })
+    #expect(!items.contains { $0.id == FestivalSection.rivals.rawValue })
+    #expect(!items.contains { $0.id == FestivalSection.compete.rawValue })
 }
 
 /// A launch naming a section the phone dropped for Search pushes the drawer's page.
