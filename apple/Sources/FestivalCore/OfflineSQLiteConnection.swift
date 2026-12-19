@@ -8,6 +8,7 @@ import SQLite3
 /// One SQLite statement, with explicit copy lifetimes for bound strings and blobs.
 final class OfflineSQLiteConnection: @unchecked Sendable {
     let handle: OpaquePointer
+    private var statementCache: [String: OpaquePointer] = [:]
     init(path: String, flags: Int32) throws {
         var handle: OpaquePointer?
         guard sqlite3_open_v2(path, &handle, flags, nil) == SQLITE_OK, let opened = handle else {
@@ -16,8 +17,20 @@ final class OfflineSQLiteConnection: @unchecked Sendable {
         }
         self.handle = opened
     }
-    deinit { sqlite3_close(handle) }
+    deinit {
+        clearStatementCache()
+        sqlite3_close(handle)
+    }
+    func clearStatementCache() {
+        for statement in statementCache.values {
+            sqlite3_finalize(statement)
+        }
+        statementCache.removeAll()
+    }
     func exec(_ sql: String) throws {
+        if sql.contains("ATTACH") || sql.contains("DETACH") {
+            clearStatementCache()
+        }
         let result = sqlite3_exec(handle, sql, nil, nil, nil)
         if result != SQLITE_OK { throw Self.error(result) }
     }
@@ -66,10 +79,35 @@ final class OfflineSQLiteConnection: @unchecked Sendable {
         }
     }
     func query(_ sql: String, _ args: [Any?] = []) throws -> [[Any?]] {
-        var statement: OpaquePointer?
-        let result = sqlite3_prepare_v2(handle, sql, -1, &statement, nil)
-        guard result == SQLITE_OK, let statement else { throw Self.error(result) }
-        defer { sqlite3_finalize(statement) }
+        let statement: OpaquePointer
+        let cached: Bool
+        if let existing = statementCache[sql] {
+            statement = existing
+            cached = true
+        } else {
+            var prepared: OpaquePointer?
+            let result = sqlite3_prepare_v2(handle, sql, -1, &prepared, nil)
+            guard result == SQLITE_OK, let opened = prepared else { throw Self.error(result) }
+            statement = opened
+            let cacheable = statementCache.count < 128
+                && !sql.hasPrefix("PRAGMA")
+                && !sql.contains("old.")
+                && !sql.contains(" IN (?")
+            if cacheable {
+                statementCache[sql] = statement
+                cached = true
+            } else {
+                cached = false
+            }
+        }
+        defer {
+            if cached {
+                sqlite3_reset(statement)
+                sqlite3_clear_bindings(statement)
+            } else {
+                sqlite3_finalize(statement)
+            }
+        }
         for (index, value) in args.enumerated() {
             let position = Int32(index + 1)
             let status: Int32

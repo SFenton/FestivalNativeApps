@@ -871,7 +871,10 @@ struct PlayerProfileContent: View {
                     settledKey = key
                     return true
                 }
-                if loaded.selectedReadStamp?.isLocal == true && session.dataRouter.connectivity == .offline {
+                if let stamp = loaded.selectedReadStamp,
+                   stamp.isLocal,
+                   session.dataRouter.connectivity == .offline,
+                   stamp == session.currentSelectedProfileReadStamp(accountId: stamp.accountId, isLocal: true) {
                     songsById = [:]
                     summary = nil
                     summaryNotice = nil

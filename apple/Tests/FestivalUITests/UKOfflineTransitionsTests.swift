@@ -7690,5 +7690,60 @@ struct UKOfflineTransitionsTests {
             _ = try await session.songBandLeaderboard(songId: "song-1", bandType: .duets, page: 3, pageSize: 25)
         }
     }
+
+    @Test func coldOfflineProfileReloadsWhenConcurrentRefreshSelectedPlayerAdvancesReadSeq() async throws {
+        let prevScores = UserDefaults.standard.object(forKey: SyncDomainSettings.selectedProfileScores.rawValue)
+        UserDefaults.standard.set(true, forKey: SyncDomainSettings.selectedProfileScores.rawValue)
+        defer {
+            if let prevScores { UserDefaults.standard.set(prevScores, forKey: SyncDomainSettings.selectedProfileScores.rawValue) }
+            else { UserDefaults.standard.removeObject(forKey: SyncDomainSettings.selectedProfileScores.rawValue) }
+        }
+
+        let store = OfflineSQLiteStore()
+        try await seedLocalSelectedPlayerPack(in: store, publicationId: 123, leadRank: 50)
+        let blocking = UKBlockingOfflineReadSource(store.readStore)
+        let router = DataSourceRouter(source: blocking, settleInterval: .milliseconds(30))
+        router.updateConnectivity(.offline)
+        let transport = UKTransitionTransport()
+        let api = try FestivalAPI(baseURL: URL(string: "https://example.invalid")!, transport: transport)
+        let (songsStore, songsRoot) = try await ukMakeSeededSongsStore(publicationId: 123)
+        defer { try? FileManager.default.removeItem(at: songsRoot) }
+        let defaults = try #require(UserDefaults(suiteName: "fst.uktests.cold-offline-refresh-race.\(UUID().uuidString)"))
+        let savedIdentity = try JSONEncoder().encode(
+            try SelectedPlayerIdentity(searchResult: PlayerSearchResult(accountId: ukSamplePlayerId, displayName: "Ana"))
+        )
+        defaults.set(savedIdentity, forKey: SelectedPlayerIdentity.storageKey)
+        let session = FestivalSession(factory: { api }, songsStore: songsStore, dataRouter: router, selectionStorage: defaults)
+
+        // Suspend the initial Profile's extras read AFTER it has captured stamp(readSeq: 0, isLocal: true).
+        blocking.suspendNextSubjectDocument(artifact: "p.rank_history")
+        let vc = UKPlayerProfileViewController(
+            context: UKContext(session: session),
+            accountId: ukSamplePlayerId,
+            displayName: "Ana"
+        )
+        let window = ukMount(vc)
+        defer { window.isHidden = true }
+        try await ukWait { blocking.isSubjectDocumentSuspended }
+
+        // Concurrent cold-launch refreshSelectedPlayer() commits local scores and advances committedSelectedProfileReadSeq (0 -> 1).
+        await session.refreshSelectedPlayer()
+        #expect(session.playerLoadState == .available)
+        blocking.resumeSubjectDocument()
+
+        // Profile MUST reload cleanly against the new committed read generation instead of rendering `.failed(.offline)`.
+        try await ukWait {
+            ukView("fst.player.global-rank.Solo_Guitar.available", in: vc.view) != nil
+                && vc.loadCompletionCountForTesting >= 2
+        }
+        #expect(ukView("fst.player.error", in: vc.view) == nil)
+        #expect(!transport.requests.contains("/api/player/\(ukSamplePlayerId)"))
+        // Wait briefly for any single background refresh triggered by refreshSelectedPlayer()'s
+        // selectedPlayerScores sync-revision bump, then verify reads stay flat (zero retry loop).
+        try await Task.sleep(for: .milliseconds(80))
+        let readsAfterSettle = blocking.subjectScoresReadCount
+        try await Task.sleep(for: .milliseconds(160))
+        #expect(blocking.subjectScoresReadCount == readsAfterSettle)
+    }
 }
 #endif

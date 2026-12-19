@@ -290,4 +290,104 @@ final class OfflineReadStoreTests: XCTestCase {
         ))
         XCTAssertEqual(dirMemberMatch.response.selectedPlayerEntry?.rank, 3)
     }
+
+    func testRankingsHydrateNormalizedDisplayNamesAndOfflineBandComboPayloads() async throws {
+        let store = OfflineSQLiteStore()
+        let accJSON = Data("""
+        {"fmt":"fstc/1","domain":"offline-dir","shard":"acct:0","pub":22,"dirEpoch":1,"cols":{
+            "ord":[0,1,2],
+            "id":["","00000000000000000000000000000001","00000000000000000000000000000002"],
+            "name":["","Alice","Bob"],
+            "fold":["","alice","bob"]
+        }}
+        """.utf8)
+        let bandJSON = Data("""
+        {"fmt":"fstc/1","domain":"offline-dir","shard":"band:0","pub":22,"dirEpoch":1,"cols":{
+            "ord":[0],
+            "id":["11111111-1111-4111-8111-111111111111"],
+            "type":[0],
+            "teamKey":["t1"],
+            "name":["Alice & Bob"],
+            "fold":["alice & bob"],
+            "memberStart":[0],
+            "memberCount":[2],
+            "member":{"slot":[0,1],"account":[1,2]}
+        }}
+        """.utf8)
+        // Prod offline-rankings sets displayName:null, omits totalChartedSongs on combo, and emits string teamMembers on bands.
+        let soloPayload = #"{"accountId":"00000000000000000000000000000001","displayName":null,"songsPlayed":50,"totalChartedSongs":100,"coverage":0.5,"rawSkillRating":98.5,"adjustedSkillRating":95.0,"adjustedSkillRank":1,"weightedRating":12345.0,"weightedRank":1,"fcRate":0.8,"fcRateRank":1,"totalScore":10000000,"totalScoreRank":1,"maxScorePercent":99.1,"maxScorePercentRank":1,"avgAccuracy":99.5,"fullComboCount":40,"avgStars":5.0,"bestRank":1,"avgRank":5.0}"#
+        let comboPayload = #"{"rank":1,"accountId":"00000000000000000000000000000001","displayName":null,"adjustedRating":95.0,"weightedRating":45678.0,"fcRate":0.8,"totalScore":10000000,"maxScorePercent":99.1,"songsPlayed":50,"fullComboCount":40}"#
+        let bandPayload = #"{"bandId":"11111111-1111-4111-8111-111111111111","teamKey":"t1","teamMembers":["00000000000000000000000000000001","00000000000000000000000000000002"],"songsPlayed":10,"totalChartedSongs":100,"coverage":0.1,"rawSkillRating":99.0,"adjustedSkillRating":95.0,"adjustedSkillRank":1,"weightedRating":9999.0,"weightedRank":1,"fcRate":0.8,"fcRateRank":1,"totalScore":5000000,"totalScoreRank":1,"avgAccuracy":99.9,"fullComboCount":8,"avgStars":5.0,"bestRank":1,"avgRank":1.0}"#
+        let rankJSON = Data("""
+        {"fmt":"fstc/1","domain":"offline-rankings","shard":"rankings/0","pub":22,"dirEpoch":1,"cols":{
+            "scopeKind":[0,0,1],
+            "code":["0","0f","duets"],
+            "metric":[0,0,0],
+            "totalRanked":[500,400,300],
+            "rowStart":[0,1,2],
+            "rowCount":[1,1,1],
+            "stat":{"subject":[1,1,0],"rank":[1,1,1],"score":[10000000,10000000,5000000],"pct":[991000,991000,999000],"fc":[40,40,8],"played":[50,50,10],"payload":[\(soloPayload.debugDescription),\(comboPayload.debugDescription),\(bandPayload.debugDescription)]}
+        }}
+        """.utf8)
+        let profJSON = Data("""
+        {"fmt":"fstc/1","domain":"offline-profiles","shard":"prof:0","pub":22,"dirEpoch":1,"cols":{
+            "scopeKind":[0],
+            "code":["0"],
+            "metric":[0],
+            "totalRanked":[500],
+            "rowStart":[0],
+            "rowCount":[1],
+            "stat":{"subject":[1],"rank":[1],"score":[10000000],"pct":[991000],"fc":[40],"played":[50],"payload":[null]}
+        }}
+        """.utf8)
+        let accRef = OfflineShardRef(shardKey: "acct:0", sha256: String(repeating: "a", count: 64), wireBytes: 10, rawBytes: accJSON.count, rows: 3)
+        let bandRef = OfflineShardRef(shardKey: "band:0", sha256: String(repeating: "b", count: 64), wireBytes: 10, rawBytes: bandJSON.count, rows: 1)
+        let rankRef = OfflineShardRef(shardKey: "rankings/0", sha256: String(repeating: "c", count: 64), wireBytes: 10, rawBytes: rankJSON.count, rows: 3)
+        let profRef = OfflineShardRef(shardKey: "prof:0", sha256: String(repeating: "f", count: 64), wireBytes: 10, rawBytes: profJSON.count, rows: 1)
+        _ = try await store.applyGlobal(.init(
+            manifests: [
+                "offline-dir": .init(status: .ready, position: "e1.22", publicationId: 22, dirEpoch: 1, shards: [accRef, bandRef]),
+                "offline-rankings": .init(status: .ready, position: "e1.22", publicationId: 22, dirEpoch: 1, shards: [rankRef]),
+                "offline-profiles": .init(status: .ready, position: "e1.22", publicationId: 22, dirEpoch: 1, shards: [profRef]),
+            ],
+            shards: [
+                "offline-dir": [
+                    accRef.shardKey: try OfflineShardCodec.decode(accJSON, ref: accRef, domain: "offline-dir", dirEpoch: 1),
+                    bandRef.shardKey: try OfflineShardCodec.decode(bandJSON, ref: bandRef, domain: "offline-dir", dirEpoch: 1),
+                ],
+                "offline-rankings": [
+                    rankRef.shardKey: try OfflineShardCodec.decode(rankJSON, ref: rankRef, domain: "offline-rankings", dirEpoch: 1),
+                ],
+                "offline-profiles": [
+                    profRef.shardKey: try OfflineShardCodec.decode(profJSON, ref: profRef, domain: "offline-profiles", dirEpoch: 1),
+                ],
+            ]
+        ))
+
+        let soloSnap = try XCTUnwrap(try store.readStore.rankingsWithPublication(scope: "0", metric: 0, page: 1, pageSize: 25))
+        XCTAssertEqual(soloSnap.rows.first?.displayName, "Alice")
+        let soloData = Data(try XCTUnwrap(soloSnap.rows.first?.payload).utf8)
+        let decodedSolo = try JSONDecoder().decode(AccountRankingEntry.self, from: soloData)
+            .hydratingDisplayName(soloSnap.rows.first?.displayName)
+        XCTAssertEqual(decodedSolo.displayName, "Alice")
+
+        let comboSnap = try XCTUnwrap(try store.readStore.rankingsWithPublication(scope: "0f", metric: 0, page: 1, pageSize: 25))
+        XCTAssertEqual(comboSnap.rows.first?.displayName, "Alice")
+        let comboData = Data(try XCTUnwrap(comboSnap.rows.first?.payload).utf8)
+        let decodedCombo = try JSONDecoder().decode(ComboRankingEntry.self, from: comboData)
+            .hydratingDisplayName(comboSnap.rows.first?.displayName)
+        XCTAssertEqual(decodedCombo.displayName, "Alice")
+        XCTAssertEqual(decodedCombo.totalChartedSongs, 0)
+
+        let bandSnap = try XCTUnwrap(try store.readStore.bandRankingsWithPublication(scope: "duets", metric: 0, page: 1, pageSize: 25))
+        XCTAssertEqual(bandSnap.rows.first?.memberDisplayNames["00000000000000000000000000000001"], "Alice")
+        XCTAssertEqual(bandSnap.rows.first?.memberDisplayNames["00000000000000000000000000000002"], "Bob")
+        let bandData = Data(try XCTUnwrap(bandSnap.rows.first?.payload).utf8)
+        let decodedBand = try JSONDecoder().decode(BandRankingEntry.self, from: bandData)
+            .hydratingMemberDisplayNames(bandSnap.rows.first?.memberDisplayNames ?? [:])
+        XCTAssertEqual(decodedBand.teamMembers.map(\.displayName), ["Alice", "Bob"])
+
+        let summary = try XCTUnwrap(try store.readStore.playerSummary(accountId: "00000000000000000000000000000001"))
+        XCTAssertEqual(summary.rows.first?.displayName, "Alice")
+    }
 }

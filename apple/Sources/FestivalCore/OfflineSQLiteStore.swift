@@ -13,14 +13,31 @@ public enum OfflineSQLiteStoreError: Error, Equatable, Sendable {
 public struct OfflineGlobalBatch: Sendable {
     public let manifests: [String: OfflineDomainManifest]
     public let shards: [String: [String: OfflineShard]]
+    public let stagedShardKeys: [String: Set<String>]
+    public let shardLoader: (@Sendable (String, OfflineShardRef) throws -> OfflineShard?)?
     public let wantedSoloInstruments: Set<Instrument>
     public let forceRebuild: Bool
     public let expectedSoloBoardPolicyEpoch: UInt64?
-    public init(manifests: [String: OfflineDomainManifest], shards: [String: [String: OfflineShard]],
+    public init(manifests: [String: OfflineDomainManifest], shards: [String: [String: OfflineShard]] = [:],
+                stagedShardKeys: [String: Set<String>] = [:],
+                shardLoader: (@Sendable (String, OfflineShardRef) throws -> OfflineShard?)? = nil,
                 wantedSoloInstruments: Set<Instrument> = Set(Instrument.allCases), forceRebuild: Bool = false,
                 expectedSoloBoardPolicyEpoch: UInt64? = nil) {
-        self.manifests = manifests; self.shards = shards; self.wantedSoloInstruments = wantedSoloInstruments
+        self.manifests = manifests; self.shards = shards; self.stagedShardKeys = stagedShardKeys
+        self.shardLoader = shardLoader; self.wantedSoloInstruments = wantedSoloInstruments
         self.forceRebuild = forceRebuild; self.expectedSoloBoardPolicyEpoch = expectedSoloBoardPolicyEpoch
+    }
+    func hasShard(domain: String, key: String) -> Bool {
+        shards[domain]?[key] != nil || stagedShardKeys[domain]?.contains(key) == true
+    }
+    func incomingKeys(domain: String) -> Set<String> {
+        var keys = stagedShardKeys[domain] ?? []
+        if let inline = shards[domain]?.keys { keys.formUnion(inline) }
+        return keys
+    }
+    func loadShard(domain: String, ref: OfflineShardRef) throws -> OfflineShard? {
+        if let inline = shards[domain]?[ref.shardKey] { return inline }
+        return try shardLoader?(domain, ref)
     }
 }
 
@@ -1353,16 +1370,25 @@ public actor OfflineSQLiteStore {
             guard let manifest = batch.manifests[domain] else { continue }
             if manifest.status != .ready { continue }
             if domain == "offline-meta" {
-                if let shard = batch.shards[domain]?["meta"] {
-                    let previous = try ledger(db)
-                    let incoming = Set(shard.cols.key)
-                    for i in shard.cols.key.indices { try meta(key: shard.cols.key[i], value: shard.cols.value[i], db: db) }
-                    for key in previous where !incoming.contains(key) { _ = try db.query("DELETE FROM meta WHERE key = ?", [key]) }
-                    let encoded = try JSONEncoder().encode(incoming.sorted())
-                    try meta(key: "offline-meta:keys", value: String(decoding: encoded, as: UTF8.self), db: db)
+                let metaRef = manifest.shards.first(where: { $0.shardKey == "meta" })
+                try autoreleasepool {
+                    let shard: OfflineShard?
+                    if let metaRef {
+                        shard = try batch.loadShard(domain: domain, ref: metaRef)
+                    } else {
+                        shard = batch.shards[domain]?["meta"]
+                    }
+                    if let shard {
+                        let previous = try ledger(db)
+                        let incoming = Set(shard.cols.key)
+                        for i in shard.cols.key.indices { try meta(key: shard.cols.key[i], value: shard.cols.value[i], db: db) }
+                        for key in previous where !incoming.contains(key) { _ = try db.query("DELETE FROM meta WHERE key = ?", [key]) }
+                        let encoded = try JSONEncoder().encode(incoming.sorted())
+                        try meta(key: "offline-meta:keys", value: String(decoding: encoded, as: UTF8.self), db: db)
+                    }
                 }
             } else if domain == "offline-dir" {
-                let incomingRefs = manifest.shards.filter { batch.shards[domain]?[$0.shardKey] != nil }
+                let incomingRefs = manifest.shards.filter { batch.hasShard(domain: domain, key: $0.shardKey) }
                 for ref in incomingRefs where !ref.shardKey.hasPrefix("acct:") {
                     _ = try db.query("DELETE FROM band WHERE shard_key = ?", [ref.shardKey])
                 }
@@ -1372,38 +1398,44 @@ public actor OfflineSQLiteStore {
                 let orderedRefs = manifest.shards.filter { $0.shardKey.hasPrefix("acct:") }
                     + manifest.shards.filter { !$0.shardKey.hasPrefix("acct:") }
                 for ref in orderedRefs {
-                    guard let shard = batch.shards[domain]?[ref.shardKey] else { continue }
-                    let c = shard.cols
-                    for i in c.ord.indices {
-                        if ref.shardKey.hasPrefix("acct:") {
-                            _ = try db.query("INSERT INTO account(ord,account_id,display_name,name_fold,shard_key) VALUES(?,?,?,?,?) ON CONFLICT(ord) DO UPDATE SET account_id=excluded.account_id,display_name=excluded.display_name,name_fold=excluded.name_fold,shard_key=excluded.shard_key", [c.ord[i], c.id[i], c.name[i], c.fold[i], ref.shardKey])
-                        } else {
-                            guard let uuid = UUID(uuidString: c.id[i]) else { throw OfflineSQLiteStoreError.integrity(domain, ref.shardKey) }
-                            _ = try db.query("INSERT INTO band(ord,band_id,band_type,team_key,display_name,name_fold,shard_key) VALUES(?,?,?,?,?,?,?) ON CONFLICT(ord) DO UPDATE SET band_id=excluded.band_id,band_type=excluded.band_type,team_key=excluded.team_key,display_name=excluded.display_name,name_fold=excluded.name_fold,shard_key=excluded.shard_key", [c.ord[i], OfflineUUIDCodec.data(uuid), c.type[i], c.teamKey[i], c.name[i], c.fold[i], ref.shardKey])
-                            _ = try db.query("DELETE FROM band_member WHERE band = ?", [c.ord[i]])
-                            let start = c.memberStart[i], count = c.memberCount[i]
-                            for j in start..<(start + count) {
-                                _ = try db.query("INSERT INTO band_member(band,slot,account) VALUES(?,?,?)", [c.ord[i], c.member.slot[j], c.member.account[j]])
+                    guard batch.hasShard(domain: domain, key: ref.shardKey) else { continue }
+                    try autoreleasepool {
+                        guard let shard = try batch.loadShard(domain: domain, ref: ref) else { return }
+                        let c = shard.cols
+                        for i in c.ord.indices {
+                            if ref.shardKey.hasPrefix("acct:") {
+                                _ = try db.query("INSERT INTO account(ord,account_id,display_name,name_fold,shard_key) VALUES(?,?,?,?,?) ON CONFLICT(ord) DO UPDATE SET account_id=excluded.account_id,display_name=excluded.display_name,name_fold=excluded.name_fold,shard_key=excluded.shard_key", [c.ord[i], c.id[i], c.name[i], c.fold[i], ref.shardKey])
+                            } else {
+                                guard let uuid = UUID(uuidString: c.id[i]) else { throw OfflineSQLiteStoreError.integrity(domain, ref.shardKey) }
+                                _ = try db.query("INSERT INTO band(ord,band_id,band_type,team_key,display_name,name_fold,shard_key) VALUES(?,?,?,?,?,?,?) ON CONFLICT(ord) DO UPDATE SET band_id=excluded.band_id,band_type=excluded.band_type,team_key=excluded.team_key,display_name=excluded.display_name,name_fold=excluded.name_fold,shard_key=excluded.shard_key", [c.ord[i], OfflineUUIDCodec.data(uuid), c.type[i], c.teamKey[i], c.name[i], c.fold[i], ref.shardKey])
+                                _ = try db.query("DELETE FROM band_member WHERE band = ?", [c.ord[i]])
+                                let start = c.memberStart[i], count = c.memberCount[i]
+                                for j in start..<(start + count) {
+                                    _ = try db.query("INSERT INTO band_member(band,slot,account) VALUES(?,?,?)", [c.ord[i], c.member.slot[j], c.member.account[j]])
+                                }
                             }
                         }
+                        try upsertShard(domain: domain, ref: ref, db: db)
                     }
-                    try upsertShard(domain: domain, ref: ref, db: db)
                 }
             } else {
                 let kind = domain == "offline-bandboards" ? 1 : 0
                 let wantedCodes = Set(batch.wantedSoloInstruments.map(\.offlineCode))
                 for ref in manifest.shards {
-                    guard let shard = batch.shards[domain]?[ref.shardKey] else { continue }
+                    guard batch.hasShard(domain: domain, key: ref.shardKey) else { continue }
                     if !Self.isSubscribedBoardShard(domain: domain, shardKey: ref.shardKey, wantedCodes: wantedCodes) { continue }
-                    if domain == "offline-boards" || domain == "offline-bandboards" {
-                        _ = try db.query("DELETE FROM board WHERE kind = ? AND shard_key = ?", [kind, ref.shardKey])
-                    } else {
-                        let code = domain == "offline-profiles" ? 1 : 0
-                        _ = try db.query("DELETE FROM player_stat WHERE domain = ? AND shard_key = ?", [code, ref.shardKey])
-                        _ = try db.query("DELETE FROM band_stat WHERE domain = ? AND shard_key = ?", [code, ref.shardKey])
+                    try autoreleasepool {
+                        guard let shard = try batch.loadShard(domain: domain, ref: ref) else { return }
+                        if domain == "offline-boards" || domain == "offline-bandboards" {
+                            _ = try db.query("DELETE FROM board WHERE kind = ? AND shard_key = ?", [kind, ref.shardKey])
+                        } else {
+                            let code = domain == "offline-profiles" ? 1 : 0
+                            _ = try db.query("DELETE FROM player_stat WHERE domain = ? AND shard_key = ?", [code, ref.shardKey])
+                            _ = try db.query("DELETE FROM band_stat WHERE domain = ? AND shard_key = ?", [code, ref.shardKey])
+                        }
+                        try applyShard(domain, ref: ref, shard: shard, db: db)
+                        try upsertShard(domain: domain, ref: ref, db: db)
                     }
-                    try applyShard(domain, ref: ref, shard: shard, db: db)
-                    try upsertShard(domain: domain, ref: ref, db: db)
                 }
             }
             let orderedRemoved = domain == "offline-dir"
@@ -1604,7 +1636,7 @@ public actor OfflineSQLiteStore {
                         var kept: Set<String> = []
                         for ref in manifest.shards {
                             if !Self.isSubscribedBoardShard(domain: domain, shardKey: ref.shardKey, wantedCodes: wantedCodes) { continue }
-                            if batch.shards[domain]?[ref.shardKey] == nil, prior[ref.shardKey] == ref.sha256 {
+                            if !batch.hasShard(domain: domain, key: ref.shardKey), prior[ref.shardKey] == ref.sha256 {
                                 kept.insert(ref.shardKey)
                             }
                         }
@@ -1695,14 +1727,14 @@ public actor OfflineSQLiteStore {
                             var kept: [String] = []
                             for ref in manifest.shards {
                                 if !Self.isSubscribedBoardShard(domain: domain, shardKey: ref.shardKey, wantedCodes: wantedCodes) { continue }
-                                if batch.shards[domain]?[ref.shardKey] == nil, prior[ref.shardKey] == ref.sha256 {
+                                if !batch.hasShard(domain: domain, key: ref.shardKey), prior[ref.shardKey] == ref.sha256 {
                                     kept.append(ref.shardKey)
                                 }
                             }
                             keepShards[domain] = kept
                         } else {
                             let removed = Set(manifest.removed)
-                            let incoming: Set<String> = batch.shards[domain].map { Set($0.keys) } ?? []
+                            let incoming = batch.incomingKeys(domain: domain)
                             var kept: [String] = []
                             for key in prior.keys where !removed.contains(key) && !incoming.contains(key) {
                                 if !Self.isSubscribedBoardShard(domain: domain, shardKey: key, wantedCodes: wantedCodes) { continue }

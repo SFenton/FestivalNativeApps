@@ -11,7 +11,7 @@ import Foundation
 public struct ComboRankingEntry: Decodable, Sendable, Equatable {
     public let rank: Int
     public let accountId: String
-    public let displayName: String?
+    public private(set) var displayName: String?
     public let adjustedRating: Double
     public let weightedRating: Double
     public let fcRate: Double
@@ -20,6 +20,34 @@ public struct ComboRankingEntry: Decodable, Sendable, Equatable {
     public let songsPlayed: Int
     public let totalChartedSongs: Int
     public let fullComboCount: Int
+
+    /// Fill `displayName` from the normalized offline directory when omitted from the shard payload.
+    public func hydratingDisplayName(_ fallback: String?) -> Self {
+        guard (displayName?.isEmpty ?? true), let fallback, !fallback.isEmpty else { return self }
+        var copy = self
+        copy.displayName = fallback
+        return copy
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case rank, accountId, displayName, adjustedRating, weightedRating, fcRate
+        case totalScore, maxScorePercent, songsPlayed, totalChartedSongs, fullComboCount
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        rank = try container.decode(Int.self, forKey: .rank)
+        accountId = try container.decode(String.self, forKey: .accountId)
+        displayName = try container.decodeIfPresent(String.self, forKey: .displayName)
+        adjustedRating = try container.decode(Double.self, forKey: .adjustedRating)
+        weightedRating = try container.decode(Double.self, forKey: .weightedRating)
+        fcRate = try container.decode(Double.self, forKey: .fcRate)
+        totalScore = try container.decode(Int.self, forKey: .totalScore)
+        maxScorePercent = try container.decode(Double.self, forKey: .maxScorePercent)
+        songsPlayed = try container.decode(Int.self, forKey: .songsPlayed)
+        totalChartedSongs = try container.decodeIfPresent(Int.self, forKey: .totalChartedSongs) ?? 0
+        fullComboCount = try container.decode(Int.self, forKey: .fullComboCount)
+    }
 }
 
 /// Response envelope for `/api/rankings/combo?combo=&rankBy=&page=&pageSize=`.

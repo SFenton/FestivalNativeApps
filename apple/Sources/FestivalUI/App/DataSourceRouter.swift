@@ -342,7 +342,7 @@ final class DataSourceRouter {
             scores[instrument] = row.score
             percentiles[instrument] = row.pct
         }
-        let name = rows.compactMap { row -> String? in
+        let name = rows.compactMap(\.displayName).first ?? rows.compactMap { row -> String? in
             guard let data = row.payload?.data(using: .utf8) else { return nil }
             return (try? JSONDecoder().decode(ProfileName.self, from: data))?.displayName
         }.first
@@ -423,12 +423,12 @@ final class DataSourceRouter {
         let code = Self.metric(metric.rawValue)
         let local = try await read { try $0.rankings(scope: scope, metric: code, page: page, pageSize: size) }
         return try (local?.rows ?? []).map { row in
-            if scope == "composite" { return .composite(try decode(CompositeRankingEntry.self, from: row.payload)) }
+            if scope == "composite" { return .composite(try decode(CompositeRankingEntry.self, from: row.payload).hydratingDisplayName(row.displayName)) }
             if ["pad", "pro_strings", "pro_vocals", "pro_drums"].contains(scope) {
-                return .soloFamily(try decode(SoloFamilyRankingEntry.self, from: row.payload))
+                return .soloFamily(try decode(SoloFamilyRankingEntry.self, from: row.payload).hydratingDisplayName(row.displayName))
             }
-            if Instrument(rawValue: scope) != nil { return .instrument(try decode(AccountRankingEntry.self, from: row.payload)) }
-            return .combo(try decode(ComboRankingEntry.self, from: row.payload))
+            if Instrument(rawValue: scope) != nil { return .instrument(try decode(AccountRankingEntry.self, from: row.payload).hydratingDisplayName(row.displayName)) }
+            return .combo(try decode(ComboRankingEntry.self, from: row.payload).hydratingDisplayName(row.displayName))
         }
     }
 
@@ -442,7 +442,9 @@ final class DataSourceRouter {
         guard let snapshot = try await read({
             try $0.bandRankingsWithPublication(scope: scope, metric: metricCode, page: page, pageSize: size)
         }) else { return nil }
-        let entries = try snapshot.rows.map { try decode(BandRankingEntry.self, from: $0.payload) }
+        let entries = try snapshot.rows.map {
+            try decode(BandRankingEntry.self, from: $0.payload).hydratingMemberDisplayNames($0.memberDisplayNames)
+        }
         let total = connectivity == .offline || (capTotalToLocal && snapshot.localRowCount < OfflineSyncLimits.topN)
             ? min(snapshot.localRowCount, OfflineSyncLimits.topN)
             : snapshot.totalRanked
@@ -499,8 +501,10 @@ final class DataSourceRouter {
     }
 
     private func rankingEntry(_ row: OfflineRankingRow, scope: RankingScope, metric: RankingMetric) throws -> AccountRankingEntry {
-        if case .combo = scope { return .init(combo: try decode(ComboRankingEntry.self, from: row.payload), metric: metric) }
-        return try decode(AccountRankingEntry.self, from: row.payload)
+        if case .combo = scope {
+            return .init(combo: try decode(ComboRankingEntry.self, from: row.payload).hydratingDisplayName(row.displayName), metric: metric)
+        }
+        return try decode(AccountRankingEntry.self, from: row.payload).hydratingDisplayName(row.displayName)
     }
 
     func selectedPlayerRankings(_ accountId: String) async throws -> [Instrument: PlayerInstrumentRanking] {

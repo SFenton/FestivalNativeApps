@@ -93,9 +93,12 @@ public struct OfflineRankingRow: Sendable {
     public let played: Int?
     public let payload: String?
     public let scope: String?
-    public init(subject: String, rank: Int, score: Int64?, pct: Int?, fc: Int?, played: Int?, payload: String?, scope: String? = nil) {
+    public let displayName: String?
+    public let memberDisplayNames: [String: String]
+    public init(subject: String, rank: Int, score: Int64?, pct: Int?, fc: Int?, played: Int?, payload: String?, scope: String? = nil, displayName: String? = nil, memberDisplayNames: [String: String] = [:]) {
         self.subject = subject; self.rank = rank; self.score = score; self.pct = pct
         self.fc = fc; self.played = played; self.payload = payload; self.scope = scope
+        self.displayName = displayName; self.memberDisplayNames = memberDisplayNames
     }
 }
 public struct OfflineRankingPage: Sendable {

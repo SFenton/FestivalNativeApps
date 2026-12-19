@@ -58,7 +58,7 @@ public enum BandRankingMetric: String, CaseIterable, Codable, Sendable, Identifi
 /// The service's cross-instrument composite ranking payload.
 public struct CompositeRankingEntry: Decodable, Sendable, Equatable {
     public let accountId: String
-    public let displayName: String?
+    public internal(set) var displayName: String?
     public let instrumentsPlayed: Int
     public let totalSongsPlayed: Int
     public let compositeRating: Double
@@ -97,7 +97,7 @@ public struct CompositeRankingEntry: Decodable, Sendable, Equatable {
 public struct SoloFamilyRankingEntry: Decodable, Sendable, Equatable {
     public let scopeId: String
     public let accountId: String
-    public let displayName: String?
+    public internal(set) var displayName: String?
     public let songsPlayed: Int
     public let totalChartedSongs: Int
     public let coverage: Double
@@ -251,7 +251,7 @@ public enum BandType: String, CaseIterable, Codable, Sendable, Identifiable {
 /// (`packages/core/src/api/serverTypes.ts:1116`).
 public struct AccountRankingEntry: Decodable, Sendable, Identifiable, Equatable {
     public let accountId: String
-    public let displayName: String?
+    public internal(set) var displayName: String?
     public let songsPlayed: Int
     public let totalChartedSongs: Int
     public let coverage: Double
@@ -388,6 +388,27 @@ public struct RankingsPayload: Sendable {
 public struct BandTeamMember: Decodable, Sendable, Equatable {
     public let accountId: String
     public let displayName: String?
+
+    public init(accountId: String, displayName: String?) {
+        self.accountId = accountId
+        self.displayName = displayName
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case accountId, displayName
+    }
+
+    public init(from decoder: any Decoder) throws {
+        if let single = try? decoder.singleValueContainer(),
+           let rawAccountId = try? single.decode(String.self) {
+            self.accountId = rawAccountId
+            self.displayName = nil
+            return
+        }
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.accountId = try container.decode(String.self, forKey: .accountId)
+        self.displayName = try container.decodeIfPresent(String.self, forKey: .displayName)
+    }
 }
 
 /// One row of `/api/rankings/bands/{bandType}`, matching `BandRankingEntry`
@@ -395,7 +416,7 @@ public struct BandTeamMember: Decodable, Sendable, Equatable {
 public struct BandRankingEntry: Decodable, Sendable, Identifiable, Equatable {
     public let bandId: String
     public let teamKey: String
-    public let teamMembers: [BandTeamMember]
+    public internal(set) var teamMembers: [BandTeamMember]
     public let songsPlayed: Int
     public let totalChartedSongs: Int
     public let coverage: Double
@@ -470,6 +491,49 @@ public struct BandRankingEntry: Decodable, Sendable, Identifiable, Equatable {
         metric == .fcrate
             ? "\(fullComboCount) / \(totalChartedSongs)"
             : "\(songsPlayed) / \(totalChartedSongs)"
+    }
+
+    /// Fill missing `teamMembers` display names from the normalized offline directory.
+    public func hydratingMemberDisplayNames(_ namesByAccountId: [String: String]) -> Self {
+        guard !namesByAccountId.isEmpty else { return self }
+        var copy = self
+        copy.teamMembers = teamMembers.map { member in
+            guard member.displayName?.isEmpty ?? true,
+                  let resolved = namesByAccountId[member.accountId.lowercased()],
+                  !resolved.isEmpty else { return member }
+            return BandTeamMember(accountId: member.accountId, displayName: resolved)
+        }
+        return copy
+    }
+}
+
+public extension AccountRankingEntry {
+    /// Fill `displayName` from the normalized offline directory when omitted from the shard payload.
+    func hydratingDisplayName(_ fallback: String?) -> Self {
+        guard (displayName?.isEmpty ?? true), let fallback, !fallback.isEmpty else { return self }
+        var copy = self
+        copy.displayName = fallback
+        return copy
+    }
+}
+
+public extension CompositeRankingEntry {
+    /// Fill `displayName` from the normalized offline directory when omitted from the shard payload.
+    func hydratingDisplayName(_ fallback: String?) -> Self {
+        guard (displayName?.isEmpty ?? true), let fallback, !fallback.isEmpty else { return self }
+        var copy = self
+        copy.displayName = fallback
+        return copy
+    }
+}
+
+public extension SoloFamilyRankingEntry {
+    /// Fill `displayName` from the normalized offline directory when omitted from the shard payload.
+    func hydratingDisplayName(_ fallback: String?) -> Self {
+        guard (displayName?.isEmpty ?? true), let fallback, !fallback.isEmpty else { return self }
+        var copy = self
+        copy.displayName = fallback
+        return copy
     }
 }
 

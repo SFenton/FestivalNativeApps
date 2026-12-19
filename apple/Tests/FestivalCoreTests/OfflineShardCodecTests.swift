@@ -131,4 +131,15 @@ final class OfflineShardCodecTests: XCTestCase {
         XCTAssertTrue(reencoded.contains("18446744073709551615"), reencoded)
         XCTAssertTrue(reencoded.contains("0.12345678901234567890123456789"), reencoded)
     }
+
+    func testDirectoryAccountShardAllowsEmptySentinelAndRejectsMalformedId() throws {
+        let validJSON = Data(#"{"fmt":"fstc/1","domain":"offline-dir","shard":"acct:0","pub":2267,"dirEpoch":1,"cols":{"ord":[0,1],"id":["","0000496c86914ecb83b0a1ed52cfc976"],"name":["","gamefather2112"],"fold":["","gamefather2112"]}}"#.utf8)
+        let validRef = OfflineShardRef(shardKey: "acct:0", sha256: String(repeating: "a", count: 64), wireBytes: 10, rawBytes: validJSON.count, rows: 2)
+        let shard = try OfflineShardCodec.decode(validJSON, ref: validRef, domain: "offline-dir", dirEpoch: 1)
+        XCTAssertEqual(shard.cols.id, ["", "0000496c86914ecb83b0a1ed52cfc976"])
+
+        let malformedJSON = Data(#"{"fmt":"fstc/1","domain":"offline-dir","shard":"acct:0","pub":2267,"dirEpoch":1,"cols":{"ord":[0],"id":["NOT-HEX"],"name":["bad"],"fold":["bad"]}}"#.utf8)
+        let malformedRef = OfflineShardRef(shardKey: "acct:0", sha256: String(repeating: "b", count: 64), wireBytes: 10, rawBytes: malformedJSON.count, rows: 1)
+        XCTAssertThrowsError(try OfflineShardCodec.decode(malformedJSON, ref: malformedRef, domain: "offline-dir", dirEpoch: 1))
+    }
 }

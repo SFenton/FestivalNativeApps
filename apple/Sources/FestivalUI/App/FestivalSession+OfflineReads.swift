@@ -22,9 +22,11 @@ extension FestivalSession {
 
     /// Active committed catalogue publication used for cold-launch offline provenance checks.
     func activeCatalogPublicationIdForRouting() async -> Int? {
-        let disk = try? await songsStore.catalogPayload()
-        return committedCatalog.flatMap { $0.isStale ? nil : $0.observedPublicationId }
-            ?? disk?.observedPublicationId ?? committedCatalog?.observedPublicationId
+        if let live = committedCatalog, !live.isStale {
+            return live.observedPublicationId
+        }
+        let diskPub = await songsStore.snapshot().publicationId
+        return (diskPub > 0 ? diskPub : nil) ?? committedCatalog?.observedPublicationId
     }
 
     /// Online HTTP is the only caller allowed to advance the live publication.

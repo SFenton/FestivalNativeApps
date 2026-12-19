@@ -282,7 +282,7 @@ public enum OfflineShardCodec {
         } else if domain == "offline-dir" {
             if ref.shardKey.hasPrefix("acct:") {
                 try equal([c.ord.count, c.id.count, c.name.count, c.fold.count])
-                guard c.ord.count == ref.rows, c.id.allSatisfy({ $0.utf8.count == 32 && $0.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) } }) else { throw OfflineCodecError.invalid }
+                guard c.ord.count == ref.rows, c.id.allSatisfy({ $0.isEmpty || ($0.utf8.count == 32 && $0.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }) }) else { throw OfflineCodecError.invalid }
             } else {
                 try equal([c.ord.count, c.id.count, c.type.count, c.teamKey.count, c.name.count, c.fold.count, c.memberStart.count, c.memberCount.count])
                 try range(c.memberStart, c.memberCount, c.member.slot.count)

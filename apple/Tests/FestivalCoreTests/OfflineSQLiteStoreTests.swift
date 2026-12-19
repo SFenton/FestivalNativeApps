@@ -878,6 +878,57 @@ final class OfflineSQLiteStoreTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: missingDB.path), "Commit must not silently recreate a missing active database")
     }
 
+    func testStagedShardLoaderStreamsGlobalBatchWithoutPreloadingShards() async throws {
+        let store = OfflineSQLiteStore()
+        let acctJSON = Data(#"{"fmt":"fstc/1","domain":"offline-dir","shard":"acct:0","pub":10,"dirEpoch":1,"cols":{"ord":[1],"id":["00000000000000000000000000000001"],"name":["Alice"],"fold":["alice"]}}"#.utf8)
+        let acctRef = OfflineShardRef(shardKey: "acct:0", sha256: String(repeating: "1", count: 64), wireBytes: 10, rawBytes: acctJSON.count, rows: 1)
+        let metaJSON = Data(#"{"fmt":"fstc/1","domain":"offline-meta","shard":"meta","pub":10,"dirEpoch":1,"cols":{"key":["topN"],"value":["200"]}}"#.utf8)
+        let metaRef = OfflineShardRef(shardKey: "meta", sha256: String(repeating: "2", count: 64), wireBytes: 10, rawBytes: metaJSON.count, rows: 1)
+
+        final class LoadRecorder: @unchecked Sendable {
+            private let lock = NSLock()
+            private var _keys: [String] = []
+            func record(_ key: String) {
+                lock.lock()
+                _keys.append(key)
+                lock.unlock()
+            }
+            var keys: [String] {
+                lock.lock()
+                defer { lock.unlock() }
+                return _keys
+            }
+        }
+        let recorder = LoadRecorder()
+        let result = try await store.applyGlobal(.init(
+            manifests: [
+                "offline-meta": .init(status: .ready, position: "e1.10", publicationId: 10, dirEpoch: 1, shards: [metaRef]),
+                "offline-dir": .init(status: .ready, position: "e1.10", publicationId: 10, dirEpoch: 1, shards: [acctRef]),
+            ],
+            stagedShardKeys: [
+                "offline-meta": ["meta"],
+                "offline-dir": ["acct:0"],
+            ],
+            shardLoader: { domain, ref in
+                recorder.record("\(domain)/\(ref.shardKey)")
+                switch domain {
+                case "offline-meta":
+                    return try OfflineShardCodec.decode(metaJSON, ref: ref, domain: domain, dirEpoch: 1)
+                case "offline-dir":
+                    return try OfflineShardCodec.decode(acctJSON, ref: ref, domain: domain, dirEpoch: 1)
+                default:
+                    return nil
+                }
+            },
+            wantedSoloInstruments: [.lead]
+        ))
+
+        XCTAssertEqual(result.domains, ["offline-meta", "offline-dir"])
+        XCTAssertEqual(Set(recorder.keys), ["offline-meta/meta", "offline-dir/acct:0"])
+        XCTAssertEqual(try store.readStore.meta("topN"), "200")
+        XCTAssertEqual(try store.readStore.searchAccounts(query: "alice", limit: 5), ["00000000000000000000000000000001"])
+    }
+
     func testMalformedOrUnreadableCurrentPointerPreservesDataWithoutQuarantineOrNewGeneration() async throws {
         let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("fna-bad-current-\(UUID().uuidString)")
         let root = tmp.appendingPathComponent("Sync/Offline/v1")

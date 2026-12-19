@@ -298,12 +298,13 @@ final class OfflineGlobalSyncEngine: SyncDomainEngine {
             if bytes > 0, let pause = session.offlinePause(bytes: bytes) { activity = .paused(pause); return }
             isColdOrBulk = bytes > 8_000_000 || (bytes > 0 && cursor == OfflineSyncCursor.encode([:]))
             let dirEpochsByDomain = Dictionary(uniqueKeysWithValues: commitManifests.map { ($0.key, $0.value.dirEpoch) })
-            let decoded = try await Self.download(uncachedRefs, client: client, store: session.offlineStore, wanted: wanted, dirEpochsByDomain: dirEpochsByDomain, policy: session.offlineBlobPolicy(bytes: bytes)) { completed, total in
+            let staged = try await Self.downloadStaged(uncachedRefs, client: client, store: session.offlineStore, wanted: wanted, dirEpochsByDomain: dirEpochsByDomain, policy: session.offlineBlobPolicy(bytes: bytes)) { completed, total in
                 Task { @MainActor [weak self] in
                     guard let self, self.generation == token else { return }
                     self.activity = .syncing(.init(completed: completed, total: max(1, total)))
                 }
             }
+            defer { staged.cleanup() }
             guard token == generation, !Task.isCancelled else { return }
             let policyEpoch = await session.offlineStore.currentSoloBoardPolicyEpoch()
             guard token == generation, !Task.isCancelled else { return }
@@ -323,13 +324,18 @@ final class OfflineGlobalSyncEngine: SyncDomainEngine {
             }
             let batch = OfflineGlobalBatch(
                 manifests: commitManifests,
-                shards: decoded,
+                stagedShardKeys: staged.stagedKeys,
+                shardLoader: staged.makeLoader(),
                 wantedSoloInstruments: commitWanted,
                 expectedSoloBoardPolicyEpoch: policyEpoch
             )
             var didIntegrityRebuild = false
-            do { _ = try await session.offlineStore.applyGlobal(batch) }
+            do {
+                _ = try await session.offlineStore.applyGlobal(batch)
+                staged.cleanup()
+            }
             catch OfflineSQLiteStoreError.integrity {
+                staged.cleanup()
                 guard token == generation, !Task.isCancelled else { return }
                 etags.removeAll()
                 let emptyCursor = OfflineSyncCursor.encode([:])
@@ -428,7 +434,7 @@ final class OfflineGlobalSyncEngine: SyncDomainEngine {
                 }
                 isColdOrBulk = rebuildBytes > 0
                 let rebuildDirEpochs = Dictionary(uniqueKeysWithValues: rebuildManifests.map { ($0.key, $0.value.dirEpoch) })
-                let freshDecoded = try await Self.download(
+                let freshStaged = try await Self.downloadStaged(
                     rebuildRefs,
                     client: client,
                     store: session.offlineStore,
@@ -442,6 +448,7 @@ final class OfflineGlobalSyncEngine: SyncDomainEngine {
                         self.activity = .syncing(.init(completed: completed, total: max(1, total)))
                     }
                 }
+                defer { freshStaged.cleanup() }
                 guard token == generation, !Task.isCancelled else { return }
                 let rebuildPolicyEpoch = await session.offlineStore.currentSoloBoardPolicyEpoch()
                 guard token == generation, !Task.isCancelled else { return }
@@ -460,11 +467,13 @@ final class OfflineGlobalSyncEngine: SyncDomainEngine {
                 }
                 _ = try await session.offlineStore.applyGlobal(.init(
                     manifests: rebuildManifests,
-                    shards: freshDecoded,
+                    stagedShardKeys: freshStaged.stagedKeys,
+                    shardLoader: freshStaged.makeLoader(),
                     wantedSoloInstruments: postRebuildCommitWanted,
                     forceRebuild: true,
                     expectedSoloBoardPolicyEpoch: rebuildPolicyEpoch
                 ))
+                freshStaged.cleanup()
                 didIntegrityRebuild = true
             }
             guard token == generation, !Task.isCancelled else { return }
@@ -543,6 +552,116 @@ final class OfflineGlobalSyncEngine: SyncDomainEngine {
             }.map { (domain, $0) } : []
         }
     }
+    private final class StagedOfflineShards: Sendable {
+        let directory: URL
+        let files: [String: [String: URL]]
+        let dirEpochsByDomain: [String: Int?]
+
+        init(directory: URL, files: [String: [String: URL]], dirEpochsByDomain: [String: Int?]) {
+            self.directory = directory
+            self.files = files
+            self.dirEpochsByDomain = dirEpochsByDomain
+        }
+
+        deinit {
+            cleanup()
+        }
+
+        var stagedKeys: [String: Set<String>] {
+            files.mapValues { Set($0.keys) }
+        }
+
+        func cleanup() {
+            try? FileManager.default.removeItem(at: directory)
+        }
+
+        func makeLoader() -> @Sendable (String, OfflineShardRef) throws -> OfflineShard? {
+            let files = self.files
+            let dirEpochsByDomain = self.dirEpochsByDomain
+            return { domain, ref in
+                guard let url = files[domain]?[ref.shardKey] else { return nil }
+                let wire = try Data(contentsOf: url)
+                let raw = try OfflineShardCodec.gunzip(wire, rawBytes: ref.rawBytes)
+                let subject = domain.hasPrefix("p:") || domain.hasPrefix("b:") || domain == "offline-subjects"
+                let expectedDirEpoch = dirEpochsByDomain[domain] ?? nil
+                return try OfflineShardCodec.decode(
+                    raw,
+                    ref: ref,
+                    domain: subject ? "offline-subjects" : domain,
+                    dirEpoch: subject ? nil : expectedDirEpoch
+                )
+            }
+        }
+    }
+
+    private static func downloadStaged(
+        _ refs: [(String, OfflineShardRef)],
+        client: FestivalAPI,
+        store: OfflineSQLiteStore,
+        wanted: Set<Instrument>,
+        dirEpochsByDomain: [String: Int?] = [:],
+        policy: SyncRequestPolicy = .offlineBlob(allowsCellular: true, allowsConstrained: true),
+        bypassCache: Bool = false,
+        progress: @escaping @Sendable (Int, Int) -> Void
+    ) async throws -> StagedOfflineShards {
+        let fileManager = FileManager.default
+        let baseDir = store.rootDirectory?.appendingPathComponent("staging", isDirectory: true)
+            ?? fileManager.temporaryDirectory
+        let stageDir = baseDir.appendingPathComponent("dl-\(UUID().uuidString)", isDirectory: true)
+        try fileManager.createDirectory(at: stageDir, withIntermediateDirectories: true)
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        var protectedDir = stageDir
+        try? protectedDir.setResourceValues(values)
+        #if os(iOS)
+        try? fileManager.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: stageDir.path)
+        #endif
+
+        let total = refs.reduce(0) { $0 + $1.1.wireBytes }
+        var files: [String: [String: URL]] = [:]
+        var completed = 0
+        var index = 0
+        do {
+            while index < refs.count {
+                let end = min(index + 3, refs.count)
+                let slice = Array(refs[index..<end].enumerated())
+                let baseOffset = index
+                try await withThrowingTaskGroup(of: (String, String, URL?, Int).self) { group in
+                    for (offset, (domain, ref)) in slice {
+                        let expectedDirEpoch = dirEpochsByDomain[domain] ?? nil
+                        let fileURL = stageDir.appendingPathComponent("shard-\(baseOffset + offset).gz")
+                        group.addTask {
+                            if !bypassCache, let cached = await store.shardSHA(domain: domain, key: ref.shardKey), cached == ref.sha256 {
+                                return (domain, ref.shardKey, nil, ref.wireBytes)
+                            }
+                            let wire = try await client.syncOfflineShard(sha256: ref.sha256, wireBytes: ref.wireBytes, rawBytes: ref.rawBytes, policy: policy)
+                            try autoreleasepool {
+                                let raw = try OfflineShardCodec.gunzip(wire, rawBytes: ref.rawBytes)
+                                let subject = domain.hasPrefix("p:") || domain.hasPrefix("b:") || domain == "offline-subjects"
+                                _ = try OfflineShardCodec.decode(raw, ref: ref, domain: subject ? "offline-subjects" : domain, dirEpoch: subject ? nil : expectedDirEpoch)
+                                try wire.write(to: fileURL, options: .atomic)
+                                #if os(iOS)
+                                try? FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: fileURL.path)
+                                #endif
+                            }
+                            return (domain, ref.shardKey, fileURL, ref.wireBytes)
+                        }
+                    }
+                    for try await (domain, key, url, bytes) in group {
+                        if let url { files[domain, default: [:]][key] = url }
+                        completed += bytes
+                        progress(completed, total)
+                    }
+                }
+                index = end
+            }
+            return StagedOfflineShards(directory: stageDir, files: files, dirEpochsByDomain: dirEpochsByDomain)
+        } catch {
+            try? fileManager.removeItem(at: stageDir)
+            throw error
+        }
+    }
+
     static func download(_ refs: [(String, OfflineShardRef)], client: FestivalAPI, store: OfflineSQLiteStore, wanted: Set<Instrument>, dirEpochsByDomain: [String: Int?] = [:],
                          policy: SyncRequestPolicy = .offlineBlob(allowsCellular: true, allowsConstrained: true),
                          bypassCache: Bool = false,

@@ -643,7 +643,10 @@ class UKPlayerProfileViewController: UKProfileScrollViewController, UKPageMenuPr
                     render(fadeIn: !background)
                     return false
                 }
-                if loaded.selectedReadStamp?.isLocal == true && session.dataRouter.connectivity == .offline {
+                if let stamp = loaded.selectedReadStamp,
+                   stamp.isLocal,
+                   session.dataRouter.connectivity == .offline,
+                   stamp == session.currentSelectedProfileReadStamp(accountId: stamp.accountId, isLocal: true) {
                     pendingSummaryUpgrade = nil
                     selectionPausedBySyncing = false
                     songsById = [:]
