@@ -21,6 +21,33 @@ import FestivalCore
     #expect(OfflineSyncAccessibility.message == "fst.offline-unavailable.message")
 }
 
+@MainActor
+@Test func compactCountAndDomainUnitsFormatManageStorageRows() {
+    #expect(SyncStorageModel.compactCount(0) == "0")
+    #expect(SyncStorageModel.compactCount(463) == "463")
+    #expect(SyncStorageModel.compactCount(999) == "999")
+    #expect(SyncStorageModel.compactCount(1_000) == "1k")
+    #expect(SyncStorageModel.compactCount(3_485) == "3.5k")
+    #expect(SyncStorageModel.compactCount(100_400) == "100.4k")
+    #expect(SyncStorageModel.compactCount(999_949) == "999.9k")
+    #expect(SyncStorageModel.compactCount(999_950) == "1 million")
+    #expect(SyncStorageModel.compactCount(1_100_000) == "1.1 million")
+    #expect(SyncStorageModel.compactCount(2_639_800) == "2.6 million")
+    #expect(SyncStorageModel.compactCount(1_000_000_000) == "1 billion")
+
+    #expect(SyncStorageModel.itemCountText(.albumArt, 0) == nil)
+    #expect(SyncStorageModel.itemCountText(.albumArt, 1) == "1 cover")
+    #expect(SyncStorageModel.itemCountText(.albumArt, 793) == "793 covers")
+    #expect(SyncStorageModel.itemCountText(.songs, 1) == "1 song")
+    #expect(SyncStorageModel.itemCountText(.songs, 1_240) == "1.2k songs")
+    #expect(SyncStorageModel.itemCountText(.selectedProfileScores, 3_485) == "3.5k selected profile scores")
+    #expect(SyncStorageModel.itemCountText(.selectedProfileRivals, 463) == "463 rivals")
+    #expect(SyncStorageModel.itemCountText(.topSongLeaderboards, 2_639_800) == "2.6 million top song leaderboard scores")
+    #expect(SyncStorageModel.itemCountText(.topGlobalLeaderboards, 1_972_106) == "2 million top global leaderboard scores")
+    #expect(SyncStorageModel.itemCountText(.offlineSuggestions, 5) == nil)
+    #expect(!SyncDomainID.offlineSuggestions.ownsStorage)
+}
+
 #if os(macOS)
 import AppKit
 import Observation
@@ -149,7 +176,7 @@ import QuartzCore
 @Test func ukInlineOfflineStatusSpeaksTitleAndActionableMessageWithoutCTA() {
     let availability = OfflineSyncAvailability.make(surface: .songs, reason: .notYetSynced(.songs))
     let status = UKServiceStatusInlineView(.offline, scope: "sync-settings-inline-a11y", showsRetryButton: false,
-        fallbackTitle: availability.title, retry: {}, action: .none, message: availability.summarySentence,
+        fallbackTitle: availability.title, retry: {}, action: StatusAction.none, message: availability.summarySentence,
         systemImage: availability.symbolName, titleIdentifier: OfflineSyncAccessibility.title,
         messageIdentifier: OfflineSyncAccessibility.message)
     #expect(status.isAccessibilityElement)
@@ -220,7 +247,18 @@ import QuartzCore
     let settings = UKUnifiedSyncSettings(session: session, presenter: UIViewController(), artwork: artwork)
     #expect(settings.progress.accessibilityIdentifier == "fst.settings.sync.progress")
     #expect(settings.now.accessibilityIdentifier == "fst.settings.sync.now")
-    #expect(settings.storage.count == SyncDomainID.allCases.count)
+    #expect(settings.storage.count == SyncDomainID.allCases.filter(\.ownsStorage).count)
+    #expect(!settings.storage.contains { $0.domain == .offlineSuggestions })
+    func containsIdentifier(_ id: String, in view: UIView) -> Bool {
+        if view.accessibilityIdentifier == id { return true }
+        return view.subviews.contains { containsIdentifier(id, in: $0) }
+    }
+    #expect(containsIdentifier("fst.settings.sync.area.offlineSuggestions", in: settings.areas))
+    if let rivalsRow = settings.storage.first(where: { $0.domain == .selectedProfileRivals }) {
+        #expect(rivalsRow.clearButton.largeContentTitle == "Clear Selected Profile Rivals")
+    }
+    let indicator = UKSyncActivityIndicator()
+    #expect(indicator.intrinsicContentSize == CGSize(width: 24, height: 24))
 }
 
 @MainActor

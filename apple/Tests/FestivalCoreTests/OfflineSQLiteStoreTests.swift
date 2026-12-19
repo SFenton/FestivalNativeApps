@@ -106,27 +106,86 @@ final class OfflineSQLiteStoreTests: XCTestCase {
             "validAccuracy":[995000],"validIsFc":[1],"validStars":[5],"validRank":[2],"validTotalEntries":[50],"validLastPlayedAt":[null]
         }}
         """.utf8)
-        let pRivalsJSON = Data("""
-        {"fmt":"fstc/1","domain":"offline-subjects","shard":"p.rivals_all","pub":1,"dirEpoch":null,"doc":{"rivals":[]}}
+        let pRivalsAllJSON = Data("""
+        {"fmt":"fstc/1","domain":"offline-subjects","shard":"p.rivals_all","pub":1,"dirEpoch":null,"doc":{"combos":[
+            {"above":[{"accountId":"r-1","displayName":"Alpha"}],"below":[{"accountId":"r-2","displayName":"Bravo"}]}
+        ]}}
+        """.utf8)
+        let pRivalsLbJSON = Data("""
+        {"fmt":"fstc/1","domain":"offline-subjects","shard":"p.rivals_lb","pub":1,"dirEpoch":null,"doc":{"instruments":{
+            "0":{"score":{"above":[{"accountId":"r-2","displayName":"Bravo"}],"below":[{"accountId":"r-3","displayName":"Charlie"}]}}
+        }}}
         """.utf8)
         let sRef = OfflineShardRef(shardKey: "p.scores", sha256: String(repeating: "1", count: 64), wireBytes: 10, rawBytes: pScoresJSON.count, rows: 1)
-        let rRef = OfflineShardRef(shardKey: "p.rivals_all", sha256: String(repeating: "2", count: 64), wireBytes: 10, rawBytes: pRivalsJSON.count, rows: 1)
+        let rAllRef = OfflineShardRef(shardKey: "p.rivals_all", sha256: String(repeating: "2", count: 64), wireBytes: 10, rawBytes: pRivalsAllJSON.count, rows: 1)
+        let rLbRef = OfflineShardRef(shardKey: "p.rivals_lb", sha256: String(repeating: "3", count: 64), wireBytes: 10, rawBytes: pRivalsLbJSON.count, rows: 1)
         let sShard = try OfflineShardCodec.decode(pScoresJSON, ref: sRef, domain: "offline-subjects", dirEpoch: nil)
-        let rShard = try OfflineShardCodec.decode(pRivalsJSON, ref: rRef, domain: "offline-subjects", dirEpoch: nil)
-        let manifest = OfflineDomainManifest(status: .ready, position: "s1.1", publicationId: 1, dirEpoch: nil, shards: [sRef, rRef])
+        let rAllShard = try OfflineShardCodec.decode(pRivalsAllJSON, ref: rAllRef, domain: "offline-subjects", dirEpoch: nil)
+        let rLbShard = try OfflineShardCodec.decode(pRivalsLbJSON, ref: rLbRef, domain: "offline-subjects", dirEpoch: nil)
+        let manifest = OfflineDomainManifest(status: .ready, position: "s1.1", publicationId: 1, dirEpoch: nil, shards: [sRef, rAllRef, rLbRef])
         _ = try await store.applySubjects(.init(
             manifests: ["p:00000000000000000000000000000001": manifest],
-            shards: ["p:00000000000000000000000000000001": ["p.scores": sShard, "p.rivals_all": rShard]],
+            shards: ["p:00000000000000000000000000000001": [
+                "p.scores": sShard,
+                "p.rivals_all": rAllShard,
+                "p.rivals_lb": rLbShard,
+            ]],
             wantedFamilies: ["p:00000000000000000000000000000001": [.scores, .rivals]],
             selected: ["p:00000000000000000000000000000001"]
         ))
         let before = await store.storageMetrics()
         XCTAssertEqual(before[.selectedProfileScores]?.itemCount, 1)
-        XCTAssertEqual(before[.selectedProfileRivals]?.itemCount, 1)
+        XCTAssertEqual(before[.selectedProfileRivals]?.itemCount, 3)
+        XCTAssertGreaterThan(before[.selectedProfileRivals]?.bytes ?? 0, 100)
         try await store.clearDomain(.selectedProfileRivals)
         let after = await store.storageMetrics()
         XCTAssertEqual(after[.selectedProfileScores]?.itemCount, 1)
         XCTAssertNil(after[.selectedProfileRivals])
+        XCTAssertNil(try store.readStore.meta("local:rivals_count:p:00000000000000000000000000000001"))
+    }
+
+    func testApplyGlobalReportsMonotonicShardProgress() async throws {
+        let store = OfflineSQLiteStore()
+        let metaJSON = Data("""
+        {"fmt":"fstc/1","domain":"offline-meta","shard":"meta","pub":1,"dirEpoch":1,"cols":{"key":["topN"],"value":["200"]}}
+        """.utf8)
+        let acctJSON = Data("""
+        {"fmt":"fstc/1","domain":"offline-dir","shard":"acct:0","pub":1,"dirEpoch":1,"cols":{"ord":[1],"id":["00000000000000000000000000000001"],"name":["Alice"],"fold":["alice"]}}
+        """.utf8)
+        let metaRef = OfflineShardRef(shardKey: "meta", sha256: String(repeating: "a", count: 64), wireBytes: 10, rawBytes: metaJSON.count, rows: 1)
+        let acctRef = OfflineShardRef(shardKey: "acct:0", sha256: String(repeating: "b", count: 64), wireBytes: 10, rawBytes: acctJSON.count, rows: 1)
+        let metaShard = try OfflineShardCodec.decode(metaJSON, ref: metaRef, domain: "offline-meta", dirEpoch: 1)
+        let acctShard = try OfflineShardCodec.decode(acctJSON, ref: acctRef, domain: "offline-dir", dirEpoch: 1)
+
+        final class Collector: @unchecked Sendable {
+            private let lock = NSLock()
+            private var pairs: [(Int, Int)] = []
+            func append(_ pair: (Int, Int)) {
+                lock.lock(); pairs.append(pair); lock.unlock()
+            }
+            func snapshot() -> [(Int, Int)] {
+                lock.lock(); defer { lock.unlock() }; return pairs
+            }
+        }
+        let collector = Collector()
+        _ = try await store.applyGlobal(.init(
+            manifests: [
+                "offline-meta": .init(status: .ready, position: "e1.1", publicationId: 1, dirEpoch: 1, reset: true, shards: [metaRef]),
+                "offline-dir": .init(status: .ready, position: "e1.1", publicationId: 1, dirEpoch: 1, reset: true, shards: [acctRef]),
+            ],
+            shards: [
+                "offline-meta": ["meta": metaShard],
+                "offline-dir": ["acct:0": acctShard],
+            ]
+        )) { done, total in
+            collector.append((done, total))
+        }
+        let events = collector.snapshot()
+        XCTAssertEqual(events.count, 2)
+        XCTAssertEqual(events.first?.0, 1)
+        XCTAssertEqual(events.first?.1, 2)
+        XCTAssertEqual(events.last?.0, 2)
+        XCTAssertEqual(events.last?.1, 2)
     }
 
     func testPurgeUnselectedSubjectsRemovesStatusOnlyMarkers() async throws {

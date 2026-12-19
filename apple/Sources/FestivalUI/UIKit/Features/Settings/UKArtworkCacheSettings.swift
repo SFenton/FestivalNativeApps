@@ -379,7 +379,7 @@ final class UKSettingsStorageRow: UIView {
         clearButton.accessibilityLabel = "Clear \(domain?.areaName ?? "Album Art")"
         clearButton.isHidden = domain == .songs
         clearButton.showsLargeContentViewer = true
-        clearButton.largeContentTitle = "Clear Album Art"
+        clearButton.largeContentTitle = "Clear \(domain?.areaName ?? "Album Art")"
         clearButton.largeContentImage = trashIcon
         clearButton.translatesAutoresizingMaskIntoConstraints = false
         clearButton.setContentHuggingPriority(.required, for: .horizontal)

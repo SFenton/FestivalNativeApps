@@ -343,7 +343,7 @@ struct ArtworkCacheSettingsRows: View {
                 ) {
                     requestClear(from: .storage)
                 }
-                ForEach(SyncDomainID.allCases.filter { $0 != .songs && $0 != .albumArt }, id: \.self) { domain in
+                ForEach(SyncDomainID.allCases.filter { $0 != .songs && $0 != .albumArt && $0.ownsStorage }, id: \.self) { domain in
                     let snapshot = session.syncStorage.snapshot(domain)
                     SettingsStorageRow(session: session, domain: domain,
                         enabled: SyncStorageModel.canClear(bytes: snapshot.bytes, itemCount: snapshot.itemCount)
@@ -645,7 +645,7 @@ struct SettingsStorageRow: View {
     private var bytes: String { resolved == .albumArt ? session.syncStorage.formatted : SyncStorageModel.formatted(session.syncStorage.snapshot(resolved).bytes) }
     private var count: String? {
         if resolved == .albumArt { return session.syncStorage.coverCountText }
-        return session.syncStorage.snapshot(resolved).itemCount.map { SyncStorageModel.itemCountText(resolved, $0) }
+        return session.syncStorage.snapshot(resolved).itemCount.flatMap { SyncStorageModel.itemCountText(resolved, $0) }
     }
     private var spoken: String { count.map { "\(bytes), \($0)" } ?? bytes }
 

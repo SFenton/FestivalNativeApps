@@ -276,14 +276,17 @@ enum UKRootChrome {
         let account = showsAccount
             ? accountItems(actions: actions, showsNotifications: showsNotifications, installation: installation)
             : []
+        applyRailPlacement(highPriority: true, to: installation.syncActivity, chrome: chrome)
         if vertical {
             // Every page action has one rail group with a native representative. The
-            // account group is independent and its items are the only high-priority ones,
-            // so the tab rail and page group may compress without moving Profile away.
+            // account group is independent and its items are high-priority, followed by
+            // the non-interactive sync indicator slot, so the tab rail and page group
+            // may compress without moving Profile or sync feedback away.
             installation.updatePageGroup(page)
             sync(account, in: installation.accountGroup)
             var groups: [UIBarButtonItemGroup] = []
             if !account.isEmpty { groups.append(installation.accountGroup) }
+            groups.append(installation.syncGroup)
             if !page.isEmpty { groups.append(installation.pageGroup) }
             if !(item.rightBarButtonItems ?? []).isEmpty { item.rightBarButtonItems = [] }
             if !sameObjects(item.trailingItemGroups, groups) { item.trailingItemGroups = groups }
@@ -306,8 +309,22 @@ enum UKRootChrome {
             if !sameObjects(item.rightBarButtonItems ?? [], trailing) {
                 item.rightBarButtonItems = trailing
             }
-            installation.syncIndicator.setVisible(actions.chromeSession.syncActivity.indicatorVisible, animated: false)
         }
+        installation.syncIndicator.setVisible(actions.chromeSession.syncActivity.indicatorVisible, animated: false)
+    }
+
+    /// Finds the shell-installed sync activity indicator regardless of horizontal or vertical bar placement.
+    ///
+    /// - Parameter item: Navigation item hosting shell chrome.
+    /// - Returns: The retained sync activity indicator view, if installed.
+    static func syncIndicator(in item: UINavigationItem) -> UKSyncActivityIndicator? {
+        if let horizontal = item.rightBarButtonItems?.compactMap({ $0.customView as? UKSyncActivityIndicator }).first {
+            return horizontal
+        }
+        return item.trailingItemGroups
+            .flatMap(\.barButtonItems)
+            .compactMap { $0.customView as? UKSyncActivityIndicator }
+            .first
     }
 
     /// Removes shell-owned groups from a page while a split forwards its chrome to the
@@ -323,7 +340,7 @@ enum UKRootChrome {
         }
         clearDrawer(from: item, installation: installation)
         if item.trailingItemGroups.contains(where: {
-            $0 === installation.pageGroup || $0 === installation.accountGroup
+            $0 === installation.pageGroup || $0 === installation.accountGroup || $0 === installation.syncGroup
         }) {
             item.trailingItemGroups = []
         }
@@ -416,6 +433,7 @@ final class UKRootChromeInstallation {
     let syncSpacer: UIBarButtonItem
     let syncIndicator: UKSyncActivityIndicator
     let syncActivity: UIBarButtonItem
+    let syncGroup: UIBarButtonItemGroup
     let pageRepresentative: UIBarButtonItem
     let pageGroup: UIBarButtonItemGroup
     let accountGroup = UIBarButtonItemGroup(barButtonItems: [], representativeItem: nil)
@@ -439,12 +457,12 @@ final class UKRootChromeInstallation {
         let activity = UIBarButtonItem(customView: indicator)
         syncActivity = activity
         activity.width = 24
-        activity.isEnabled = false
         if #available(iOS 26.0, *) {
             activity.hidesSharedBackground = true
             activity.sharesBackground = false
             activity.identifier = "fst.shell.sync-activity"
         }
+        syncGroup = UIBarButtonItemGroup(barButtonItems: [activity], representativeItem: nil)
         let representative = UIBarButtonItem(
             title: "More", image: UIImage(systemName: "ellipsis"), target: nil, action: nil
         )
@@ -598,8 +616,10 @@ final class UKSyncActivityIndicator: UIView {
     private var activity: UIActivityIndicatorView?
     private var visible = false
     private var transitionToken = UUID()
+    override var intrinsicContentSize: CGSize { CGSize(width: 24, height: 24) }
     override init(frame: CGRect) {
-        super.init(frame: frame)
+        let resolved = frame.size == .zero ? CGRect(x: 0, y: 0, width: 24, height: 24) : frame
+        super.init(frame: resolved)
         translatesAutoresizingMaskIntoConstraints = false
         isUserInteractionEnabled = false
         addSubview(arc)
@@ -617,6 +637,9 @@ final class UKSyncActivityIndicator: UIView {
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
     func setVisible(_ next: Bool, animated: Bool) {
+        if next {
+            arc.refreshAnimation()
+        }
         if !next && !animated {
             transitionToken = UUID()
             layer.removeAllAnimations()

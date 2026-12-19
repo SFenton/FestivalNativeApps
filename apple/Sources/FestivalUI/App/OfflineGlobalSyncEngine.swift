@@ -191,6 +191,23 @@ final class OfflineGlobalSyncEngine: SyncDomainEngine {
         catch OfflineSQLiteStoreError.busy { return .busy }
         catch { return .failed(error.localizedDescription) }
     }
+    /// Maps shard download completion into the first 30% of the global sync bar.
+    nonisolated static func downloadPhaseProgress(completed: Int, total: Int) -> SyncDomainProgress {
+        let clampedTotal = max(1, total)
+        let scaled = min(300, max(0, completed) * 300 / clampedTotal)
+        return .init(completed: scaled, total: 1_000)
+    }
+
+    /// Maps SQLite shard ingestion into the remaining 30%–99% of the global sync bar,
+    /// leaving 100% for completion so the bar never appears stuck while writing to SQLite.
+    nonisolated static func applyPhaseProgress(applied: Int, total: Int, hadDownloads: Bool) -> SyncDomainProgress {
+        let clampedTotal = max(1, total)
+        let base = hadDownloads ? 300 : 0
+        let span = 990 - base
+        let scaled = base + min(span, max(0, applied) * span / clampedTotal)
+        return .init(completed: scaled, total: 1_000)
+    }
+
     private func run(session: FestivalSession, token: Int) async {
         defer { if token == generation { isColdOrBulk = false; activeDomains.removeAll() } }
         do {
@@ -298,10 +315,12 @@ final class OfflineGlobalSyncEngine: SyncDomainEngine {
             if bytes > 0, let pause = session.offlinePause(bytes: bytes) { activity = .paused(pause); return }
             isColdOrBulk = bytes > 8_000_000 || (bytes > 0 && cursor == OfflineSyncCursor.encode([:]))
             let dirEpochsByDomain = Dictionary(uniqueKeysWithValues: commitManifests.map { ($0.key, $0.value.dirEpoch) })
+            let hadDownloads = !uncachedRefs.isEmpty
             let staged = try await Self.downloadStaged(uncachedRefs, client: client, store: session.offlineStore, wanted: wanted, dirEpochsByDomain: dirEpochsByDomain, policy: session.offlineBlobPolicy(bytes: bytes)) { completed, total in
+                let progress = Self.downloadPhaseProgress(completed: completed, total: total)
                 Task { @MainActor [weak self] in
                     guard let self, self.generation == token else { return }
-                    self.activity = .syncing(.init(completed: completed, total: max(1, total)))
+                    self.activity = .syncing(progress)
                 }
             }
             defer { staged.cleanup() }
@@ -331,7 +350,13 @@ final class OfflineGlobalSyncEngine: SyncDomainEngine {
             )
             var didIntegrityRebuild = false
             do {
-                _ = try await session.offlineStore.applyGlobal(batch)
+                _ = try await session.offlineStore.applyGlobal(batch) { applied, total in
+                    let progress = Self.applyPhaseProgress(applied: applied, total: total, hadDownloads: hadDownloads)
+                    Task { @MainActor [weak self] in
+                        guard let self, self.generation == token else { return }
+                        self.activity = .syncing(progress)
+                    }
+                }
                 staged.cleanup()
             }
             catch OfflineSQLiteStoreError.integrity {
@@ -434,6 +459,7 @@ final class OfflineGlobalSyncEngine: SyncDomainEngine {
                 }
                 isColdOrBulk = rebuildBytes > 0
                 let rebuildDirEpochs = Dictionary(uniqueKeysWithValues: rebuildManifests.map { ($0.key, $0.value.dirEpoch) })
+                let rebuildHadDownloads = !rebuildRefs.isEmpty
                 let freshStaged = try await Self.downloadStaged(
                     rebuildRefs,
                     client: client,
@@ -443,9 +469,10 @@ final class OfflineGlobalSyncEngine: SyncDomainEngine {
                     policy: session.offlineBlobPolicy(bytes: rebuildBytes),
                     bypassCache: true
                 ) { completed, total in
+                    let progress = Self.downloadPhaseProgress(completed: completed, total: total)
                     Task { @MainActor [weak self] in
                         guard let self, self.generation == token else { return }
-                        self.activity = .syncing(.init(completed: completed, total: max(1, total)))
+                        self.activity = .syncing(progress)
                     }
                 }
                 defer { freshStaged.cleanup() }
@@ -472,7 +499,13 @@ final class OfflineGlobalSyncEngine: SyncDomainEngine {
                     wantedSoloInstruments: postRebuildCommitWanted,
                     forceRebuild: true,
                     expectedSoloBoardPolicyEpoch: rebuildPolicyEpoch
-                ))
+                )) { applied, total in
+                    let progress = Self.applyPhaseProgress(applied: applied, total: total, hadDownloads: rebuildHadDownloads)
+                    Task { @MainActor [weak self] in
+                        guard let self, self.generation == token else { return }
+                        self.activity = .syncing(progress)
+                    }
+                }
                 freshStaged.cleanup()
                 didIntegrityRebuild = true
             }

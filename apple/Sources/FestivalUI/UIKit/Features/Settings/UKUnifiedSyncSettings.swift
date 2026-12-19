@@ -36,7 +36,7 @@ final class UKUnifiedSyncSettings {
         clearError.accessibilityTraits = .staticText
         clearError.isHidden = true
         clearErrorRow = UKSettingsAccordionRow(isOpen: false) { clearError }
-        storage = SyncDomainID.allCases.map { UKSettingsStorageRow(domain: $0) }
+        storage = SyncDomainID.allCases.filter(\.ownsStorage).map { UKSettingsStorageRow(domain: $0) }
         rows[.albumArt] = artwork
         var areaRows: [UIView] = [artwork]
         for setting in SyncDomainSettings.allCases where setting != .selectedInstrumentsOnly {
@@ -140,7 +140,7 @@ final class UKUnifiedSyncSettings {
         for row in storage {
             guard let domain = row.domain else { continue }
             let snapshot = session.syncStorage.snapshot(domain)
-            row.setValue(SyncStorageModel.formatted(snapshot.bytes), detail: snapshot.itemCount.map {
+            row.setValue(SyncStorageModel.formatted(snapshot.bytes), detail: snapshot.itemCount.flatMap {
                 SyncStorageModel.itemCountText(domain, $0)
             })
             row.setEnabled(SyncStorageModel.canClear(bytes: snapshot.bytes, itemCount: snapshot.itemCount)

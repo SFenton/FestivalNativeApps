@@ -99,6 +99,7 @@ public actor OfflineSQLiteStore {
     private var generation = UUID()
     private var commits = 0
     private var soloBoardPolicyEpoch: UInt64 = 0
+    private var cachedRivalsCounts: [String: (shas: String, count: Int)] = [:]
     private var corruptOnOpen = false
     private var pendingRestore: (trash: URL, target: URL, generation: UUID, wasCorrupt: Bool)?
     private let fileManager: FileManager
@@ -590,50 +591,154 @@ public actor OfflineSQLiteStore {
         return result
     }
 
-    /// The SQLite page allocation is attributed to committed domain rows.
+    /// The SQLite page allocation is attributed to committed domain rows and subject document blobs.
     public func storageMetrics() -> [SyncDomainID: (bytes: Int64, itemCount: Int)] {
         if corruptOnOpen || pendingRestore != nil { return fallbackStorageMetrics() }
         var result: [SyncDomainID: (bytes: Int64, itemCount: Int)] = [:]
-        guard let metrics = try? gate.withReader({ db -> (Int64, [(String, String, Int64)]) in
+        struct ReaderMetrics {
+            let size: Int64
+            let items: [(String, String, Int64)]
+            let rivalsDocBytes: Int64
+            let scoreDocBytes: Int64
+            let rivalsMetaCounts: [String: Int]
+            let rivalsShas: [String: String]
+        }
+        guard let metrics = try? gate.withReader({ db -> ReaderMetrics in
             let size = try db.scalar("PRAGMA page_count") * db.scalar("PRAGMA page_size")
             let rows = try db.query("SELECT domain, shard_key, rows FROM shard")
             let items: [(String, String, Int64)] = rows.compactMap { row in
                 guard let domain = row[0] as? String, let shardKey = row[1] as? String, let count = row[2] as? Int64 else { return nil }
                 return (domain, shardKey, count)
             }
-            return (size, items)
+            let rivalsDocBytes = try db.scalar("SELECT COALESCE(SUM(LENGTH(body)), 0) FROM subject_doc WHERE artifact_key IN ('p.rivals_all','p.rivals_lb')")
+            let scoreDocBytes = try db.scalar("SELECT COALESCE(SUM(LENGTH(body)), 0) FROM subject_doc WHERE artifact_key NOT IN ('p.rivals_all','p.rivals_lb')")
+            var rivalsMetaCounts: [String: Int] = [:]
+            for row in try db.query("SELECT substr(key, 20), value FROM meta WHERE key LIKE 'local:rivals_count:%'") {
+                if let key = row[0] as? String, let value = row[1] as? String, let count = Int(value) {
+                    rivalsMetaCounts[key] = count
+                }
+            }
+            var rivalsShaPairs: [String: [String]] = [:]
+            for row in try db.query("SELECT subject_key, artifact_key, sha256 FROM subject_doc WHERE artifact_key IN ('p.rivals_all','p.rivals_lb') ORDER BY subject_key, artifact_key") {
+                if let subjectKey = row[0] as? String, let artifact = row[1] as? String, let sha = row[2] as? String {
+                    rivalsShaPairs[subjectKey, default: []].append("\(artifact):\(sha)")
+                }
+            }
+            let rivalsShas = rivalsShaPairs.mapValues { $0.joined(separator: "|") }
+            return ReaderMetrics(
+                size: size,
+                items: items,
+                rivalsDocBytes: rivalsDocBytes,
+                scoreDocBytes: scoreDocBytes,
+                rivalsMetaCounts: rivalsMetaCounts,
+                rivalsShas: rivalsShas
+            )
         }) else { return fallbackStorageMetrics() }
-        let (size, items) = metrics
-        var weights: [SyncDomainID: Int64] = [:]
+
+        let size = metrics.size
+        var relationalWeights: [SyncDomainID: Int64] = [:]
         var counts: [SyncDomainID: Int] = [:]
+        var hasScoresDomain = false
+        var hasRivalsDomain = false
         var sharedWeight: Int64 = 0
-        for (domain, shardKey, rows) in items {
-            let mapped: SyncDomainID?
+        for (domain, shardKey, rows) in metrics.items {
             switch domain {
-            case "offline-boards", "offline-bandboards": mapped = .topSongLeaderboards
-            case "offline-rankings": mapped = .topGlobalLeaderboards
+            case "offline-boards", "offline-bandboards":
+                relationalWeights[.topSongLeaderboards, default: 0] += max(1, rows)
+                counts[.topSongLeaderboards, default: 0] += Int(rows)
+            case "offline-rankings":
+                relationalWeights[.topGlobalLeaderboards, default: 0] += max(1, rows)
+                counts[.topGlobalLeaderboards, default: 0] += Int(rows)
             case "offline-meta", "offline-dir", "offline-profiles":
                 sharedWeight += max(1, rows)
-                mapped = nil
             case let d where d.hasPrefix("p:") || d.hasPrefix("b:"):
-                mapped = shardKey.hasPrefix("p.rivals_") ? .selectedProfileRivals : .selectedProfileScores
-            default: mapped = nil
-            }
-            if let mapped {
-                weights[mapped, default: 0] += max(1, rows)
-                counts[mapped, default: 0] += Int(rows)
+                if shardKey.hasPrefix("p.rivals_") {
+                    hasRivalsDomain = true
+                } else {
+                    hasScoresDomain = true
+                    if shardKey == "p.scores" {
+                        relationalWeights[.selectedProfileScores, default: 0] += max(1, rows)
+                        counts[.selectedProfileScores, default: 0] += Int(rows)
+                    }
+                }
+            default: break
             }
         }
-        if sharedWeight > 0, weights[.topSongLeaderboards] == nil, weights[.topGlobalLeaderboards] == nil {
-            weights[.topSongLeaderboards] = sharedWeight
-            weights[.topGlobalLeaderboards] = sharedWeight
+        if sharedWeight > 0, relationalWeights[.topSongLeaderboards] == nil, relationalWeights[.topGlobalLeaderboards] == nil {
+            relationalWeights[.topSongLeaderboards] = sharedWeight
+            relationalWeights[.topGlobalLeaderboards] = sharedWeight
         }
-        let totalWeight = weights.values.reduce(0, +)
-        for (domain, weight) in weights {
-            let allocated = totalWeight > 0 ? max(1, size * weight / totalWeight) : 0
+
+        let totalDocBytes = metrics.rivalsDocBytes + metrics.scoreDocBytes
+        let relationalBytes = max(0, size - totalDocBytes)
+        let totalWeight = relationalWeights.values.reduce(0, +)
+        for (domain, weight) in relationalWeights {
+            let allocated = totalWeight > 0 ? max(1, relationalBytes * weight / totalWeight) : 0
             result[domain] = (allocated, counts[domain] ?? 0)
         }
+        if hasScoresDomain {
+            let existing = result[.selectedProfileScores] ?? (bytes: 0, itemCount: counts[.selectedProfileScores] ?? 0)
+            result[.selectedProfileScores] = (max(1, existing.bytes + metrics.scoreDocBytes), existing.itemCount)
+        }
+        if hasRivalsDomain {
+            var uniqueRivals = 0
+            for (subjectKey, shaSignature) in metrics.rivalsShas {
+                if let stored = metrics.rivalsMetaCounts[subjectKey] {
+                    uniqueRivals += stored
+                    cachedRivalsCounts[subjectKey] = (shas: shaSignature, count: stored)
+                } else if let cached = cachedRivalsCounts[subjectKey], cached.shas == shaSignature {
+                    uniqueRivals += cached.count
+                } else {
+                    let computed = (try? gate.withReader { db -> Int in
+                        let allBlob = try Self.subjectDocBlob(subjectKey, artifact: "p.rivals_all", db: db)
+                        let lbBlob = try Self.subjectDocBlob(subjectKey, artifact: "p.rivals_lb", db: db)
+                        return Self.uniqueRivalCount(rivalsAll: allBlob, rivalsLb: lbBlob)
+                    }) ?? 0
+                    cachedRivalsCounts[subjectKey] = (shas: shaSignature, count: computed)
+                    uniqueRivals += computed
+                }
+            }
+            result[.selectedProfileRivals] = (max(1, metrics.rivalsDocBytes), uniqueRivals)
+        }
         return result
+    }
+
+    private nonisolated static func subjectDocBlob(_ subjectKey: String, artifact: String, db: OfflineSQLiteConnection) throws -> Data? {
+        try db.query("SELECT body FROM subject_doc WHERE subject_key = ? AND artifact_key = ?", [subjectKey, artifact]).first?.first as? Data
+    }
+
+    /// Counts distinct rival account IDs across a subject's committed `p.rivals_all` and `p.rivals_lb` payloads.
+    static func uniqueRivalCount(rivalsAll: Data?, rivalsLb: Data?) -> Int {
+        var accounts = Set<String>()
+        func collectEntries(_ array: Any?) {
+            guard let entries = array as? [[String: Any]] else { return }
+            for entry in entries {
+                if let id = entry["accountId"] as? String, !id.isEmpty {
+                    accounts.insert(id)
+                }
+            }
+        }
+        if let rivalsAll,
+           let root = (try? JSONSerialization.jsonObject(with: rivalsAll)) as? [String: Any],
+           let combos = root["combos"] as? [[String: Any]] {
+            for combo in combos {
+                collectEntries(combo["above"])
+                collectEntries(combo["below"])
+            }
+        }
+        if let rivalsLb,
+           let root = (try? JSONSerialization.jsonObject(with: rivalsLb)) as? [String: Any],
+           let instruments = root["instruments"] as? [String: Any] {
+            for modeMap in instruments.values {
+                guard let modes = modeMap as? [String: Any] else { continue }
+                for bucket in modes.values {
+                    guard let dict = bucket as? [String: Any] else { continue }
+                    collectEntries(dict["above"])
+                    collectEntries(dict["below"])
+                }
+            }
+        }
+        return accounts.count
     }
 
     /// Current immutable SHA inventory for expand and delta deduplication.
@@ -732,7 +837,14 @@ public actor OfflineSQLiteStore {
     }
 
     /// Commit global shards in one transaction, rebuilding only for the specified boundaries.
-    public func applyGlobal(_ batch: OfflineGlobalBatch) async throws -> OfflineCommitResult {
+    ///
+    /// - Parameters:
+    ///   - batch: Global manifests and staged/in-memory shard payloads to apply.
+    ///   - onProgress: Optional `(appliedShards, totalShards)` progress callback invoked as shards are written.
+    public func applyGlobal(
+        _ batch: OfflineGlobalBatch,
+        onProgress: (@Sendable (Int, Int) -> Void)? = nil
+    ) async throws -> OfflineCommitResult {
         try Task.checkCancellation()
         var lease = try await acquireWriter()
         defer { releaseWriter(lease) }
@@ -754,13 +866,14 @@ public actor OfflineSQLiteStore {
                     || Self.rebuildRatio(batch, db: db)
             }
             if rebuild {
-                if let root = rootDirectory { return try await rebuildGlobal(batch, root: root, db: db) }
-                return try rebuildGlobalInMemory(batch, db: db)
+                if let root = rootDirectory { return try await rebuildGlobal(batch, root: root, db: db, onProgress: onProgress) }
+                return try rebuildGlobalInMemory(batch, db: db, onProgress: onProgress)
             }
+            let tracker = Self.ApplyProgressTracker(total: Self.incomingShardCount(batch), onProgress: onProgress)
             try gate.withWriter { db in
                 try db.transaction {
                     try db.exec("PRAGMA defer_foreign_keys = ON")
-                    try Self.applyGlobalRows(batch, db: db)
+                    try Self.applyGlobalRows(batch, db: db, progress: tracker)
                     try Self.pruneDanglingOmittedProfiles(batch, db: db)
                     try Self.integrity(batch, db: db)
                     guard try db.query("PRAGMA foreign_key_check").isEmpty else {
@@ -804,7 +917,10 @@ public actor OfflineSQLiteStore {
                 }, beforeCommit: commitGuard)
                 return true
             }
-            if removedAny { try finishCommit() }
+            if removedAny {
+                try finishCommit()
+                cachedRivalsCounts.removeAll()
+            }
             return removedAny
         } catch OfflineSQLiteStoreError.corrupt {
             releaseWriter(lease); lease = (-1, nil)
@@ -849,20 +965,29 @@ public actor OfflineSQLiteStore {
                             let kind = key.hasPrefix("p:") ? 0 : 1
                             _ = try db.query("INSERT INTO subject(key,kind,position,publication_id,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(key) DO UPDATE SET position=excluded.position,publication_id=excluded.publication_id,updated_at=excluded.updated_at", [key, kind, position, pub, Int64(Date().timeIntervalSince1970)])
                             let subscribed = Set(manifest.shards.filter { Self.subscribed($0.shardKey, families: families) }.map(\.shardKey))
+                            var touchedRivals = false
                             if manifest.reset {
                                 for row in try db.query("SELECT shard_key FROM shard WHERE domain = ?", [key]) {
                                     if let artifact = row.first as? String, Self.subscribed(artifact, families: families), !subscribed.contains(artifact) {
+                                        if artifact.hasPrefix("p.rivals_") { touchedRivals = true }
                                         try Self.removeSubjectArtifact(key, artifact: artifact, db: db)
                                     }
                                 }
                             }
-                            for artifact in manifest.removed where Self.subscribed(artifact, families: families) { try Self.removeSubjectArtifact(key, artifact: artifact, db: db) }
+                            for artifact in manifest.removed where Self.subscribed(artifact, families: families) {
+                                if artifact.hasPrefix("p.rivals_") { touchedRivals = true }
+                                try Self.removeSubjectArtifact(key, artifact: artifact, db: db)
+                            }
                             for ref in manifest.shards where Self.subscribed(ref.shardKey, families: families) {
                                 if let shard = batch.shards[key]?[ref.shardKey] {
+                                    if ref.shardKey.hasPrefix("p.rivals_") { touchedRivals = true }
                                     try Self.applySubjectShard(key, ref: ref, shard: shard, db: db)
                                 }
                                 try Self.verifySubject(ref, key: key, db: db)
                                 try Self.upsertShard(domain: key, ref: ref, db: db)
+                            }
+                            if touchedRivals {
+                                try Self.refreshRivalsCountMeta(key, db: db)
                             }
                             try Self.meta(key: "subject_status:\(key)", value: "ready", db: db)
                             let ordered = SubjectFamily.allCases.filter { families.contains($0) }.map(\.rawValue).joined(separator: ",")
@@ -872,6 +997,7 @@ public actor OfflineSQLiteStore {
                 }, beforeCommit: batch.commitGuard)
             }
             try finishCommit()
+            cachedRivalsCounts.removeAll()
             return OfflineCommitResult(generation: generation, domains: Set(batch.manifests.keys))
         } catch OfflineSQLiteStoreError.corrupt {
             releaseWriter(lease); lease = (-1, nil)
@@ -958,6 +1084,7 @@ public actor OfflineSQLiteStore {
                             } else {
                                 _ = try db.query("DELETE FROM subject_doc WHERE subject_key = ? AND artifact_key IN ('p.rivals_all','p.rivals_lb')", [key])
                                 _ = try db.query("DELETE FROM shard WHERE domain = ? AND shard_key IN ('p.rivals_all','p.rivals_lb')", [key])
+                                _ = try db.query("DELETE FROM meta WHERE key = ?", ["local:rivals_count:\(key)"])
                                 try Self.pruneFamily(key, family: .rivals, db: db)
                             }
                             let docCount = try db.scalar("SELECT COUNT(*) FROM subject_doc WHERE subject_key = ?", [key])
@@ -988,6 +1115,7 @@ public actor OfflineSQLiteStore {
                 }
                 try db.exec("PRAGMA incremental_vacuum(256); PRAGMA wal_checkpoint(TRUNCATE)")
             }
+            cachedRivalsCounts.removeAll()
             return false
         } catch OfflineSQLiteStoreError.corrupt {
             releaseWriter(lease); lease = (-1, nil)
@@ -1059,6 +1187,7 @@ public actor OfflineSQLiteStore {
                 generation = nextGeneration
                 corruptOnOpen = false
                 pendingRestore = nil
+                cachedRivalsCounts.removeAll()
                 writer = fresh
                 gate.reopen(generation: nextGeneration, dbURL: finalDB, writer: fresh)
                 let trashesToRemove = ([movedToTrash ? trash : nil, priorPendingTrash]).compactMap { $0 }
@@ -1105,6 +1234,7 @@ public actor OfflineSQLiteStore {
             try Self.configure(fresh, disk: false)
             try fresh.transaction { try fresh.exec(OfflineSQLiteSchema.ddl); try fresh.exec("PRAGMA user_version = 1") }
             await gate.drain(releaseHandles: true)
+            cachedRivalsCounts.removeAll()
             writer = fresh
             gate.reopen(generation: UUID(), dbURL: nil, writer: fresh)
             return true
@@ -1329,8 +1459,19 @@ public actor OfflineSQLiteStore {
         _ = try db.query("DELETE FROM subject WHERE key = ?", [key])
         _ = try db.query("DELETE FROM shard WHERE domain = ?", [key])
         _ = try db.query("DELETE FROM meta WHERE key = ?", ["local:subject_families:\(key)"])
+        _ = try db.query("DELETE FROM meta WHERE key = ?", ["local:rivals_count:\(key)"])
         if let marker { try meta(key: "subject_status:\(key)", value: marker, db: db) }
         else { _ = try db.query("DELETE FROM meta WHERE key = ?", ["subject_status:\(key)"]) }
+    }
+    private static func refreshRivalsCountMeta(_ key: String, db: OfflineSQLiteConnection) throws {
+        let allBlob = try subjectDocBlob(key, artifact: "p.rivals_all", db: db)
+        let lbBlob = try subjectDocBlob(key, artifact: "p.rivals_lb", db: db)
+        if allBlob == nil && lbBlob == nil {
+            _ = try db.query("DELETE FROM meta WHERE key = ?", ["local:rivals_count:\(key)"])
+        } else {
+            let count = uniqueRivalCount(rivalsAll: allBlob, rivalsLb: lbBlob)
+            try meta(key: "local:rivals_count:\(key)", value: String(count), db: db)
+        }
     }
     private static func verifySubject(_ ref: OfflineShardRef, key: String, db: OfflineSQLiteConnection) throws {
         let count: Int64
@@ -1361,10 +1502,52 @@ public actor OfflineSQLiteStore {
         }
     }
 
+    private final class ApplyProgressTracker: @unchecked Sendable {
+        let total: Int
+        private let lock = NSLock()
+        private var completed = 0
+        private let onProgress: (@Sendable (Int, Int) -> Void)?
+
+        init(total: Int, onProgress: (@Sendable (Int, Int) -> Void)?) {
+            self.total = max(1, total)
+            self.onProgress = onProgress
+        }
+
+        func advance() {
+            lock.lock()
+            completed = min(total, completed + 1)
+            let current = completed
+            lock.unlock()
+            onProgress?(current, total)
+        }
+    }
+
+    private static func incomingShardCount(_ batch: OfflineGlobalBatch) -> Int {
+        let wantedCodes = Set(batch.wantedSoloInstruments.map(\.offlineCode))
+        var count = 0
+        for domain in ["offline-meta", "offline-dir", "offline-boards", "offline-bandboards", "offline-rankings", "offline-profiles"] {
+            guard let manifest = batch.manifests[domain], manifest.status == .ready else { continue }
+            if domain == "offline-meta" {
+                let hasMeta = manifest.shards.first(where: { $0.shardKey == "meta" }).map {
+                    batch.hasShard(domain: domain, key: $0.shardKey)
+                } ?? (batch.shards[domain]?["meta"] != nil)
+                if hasMeta { count += 1 }
+            } else {
+                for ref in manifest.shards {
+                    guard batch.hasShard(domain: domain, key: ref.shardKey) else { continue }
+                    if !Self.isSubscribedBoardShard(domain: domain, shardKey: ref.shardKey, wantedCodes: wantedCodes) { continue }
+                    count += 1
+                }
+            }
+        }
+        return max(1, count)
+    }
+
     private static func applyGlobalRows(
         _ batch: OfflineGlobalBatch,
         db: OfflineSQLiteConnection,
-        domains: [String] = ["offline-meta", "offline-dir", "offline-boards", "offline-bandboards", "offline-rankings", "offline-profiles"]
+        domains: [String] = ["offline-meta", "offline-dir", "offline-boards", "offline-bandboards", "offline-rankings", "offline-profiles"],
+        progress: ApplyProgressTracker? = nil
     ) throws {
         for domain in domains {
             guard let manifest = batch.manifests[domain] else { continue }
@@ -1385,6 +1568,7 @@ public actor OfflineSQLiteStore {
                         for key in previous where !incoming.contains(key) { _ = try db.query("DELETE FROM meta WHERE key = ?", [key]) }
                         let encoded = try JSONEncoder().encode(incoming.sorted())
                         try meta(key: "offline-meta:keys", value: String(decoding: encoded, as: UTF8.self), db: db)
+                        progress?.advance()
                     }
                 }
             } else if domain == "offline-dir" {
@@ -1417,6 +1601,7 @@ public actor OfflineSQLiteStore {
                         }
                         try upsertShard(domain: domain, ref: ref, db: db)
                     }
+                    progress?.advance()
                 }
             } else {
                 let kind = domain == "offline-bandboards" ? 1 : 0
@@ -1436,6 +1621,7 @@ public actor OfflineSQLiteStore {
                         try applyShard(domain, ref: ref, shard: shard, db: db)
                         try upsertShard(domain: domain, ref: ref, db: db)
                     }
+                    progress?.advance()
                 }
             }
             let orderedRemoved = domain == "offline-dir"
@@ -1603,7 +1789,12 @@ public actor OfflineSQLiteStore {
         try gcScopes(db)
     }
 
-    private func rebuildGlobalInMemory(_ batch: OfflineGlobalBatch, db: OfflineSQLiteConnection) throws -> OfflineCommitResult {
+    private func rebuildGlobalInMemory(
+        _ batch: OfflineGlobalBatch,
+        db: OfflineSQLiteConnection,
+        onProgress: (@Sendable (Int, Int) -> Void)? = nil
+    ) throws -> OfflineCommitResult {
+        let tracker = Self.ApplyProgressTracker(total: Self.incomingShardCount(batch), onProgress: onProgress)
         try gate.withWriter { db in
             let oldVersion = try db.scalar("PRAGMA user_version")
             let oldEpoch = oldVersion == 1 ? try db.optionalInt("SELECT dir_epoch FROM domain_state WHERE domain = 'offline-dir'") : nil
@@ -1681,7 +1872,7 @@ public actor OfflineSQLiteStore {
                         _ = try db.query("DELETE FROM domain_state WHERE domain = ?", [domain])
                     }
                 }
-                try Self.applyGlobalRows(batch, db: db)
+                try Self.applyGlobalRows(batch, db: db, progress: tracker)
                 try Self.pruneDanglingOmittedProfiles(batch, db: db)
                 try Self.gcScopes(db)
                 try Self.integrity(batch, db: db)
@@ -1696,7 +1887,13 @@ public actor OfflineSQLiteStore {
         return OfflineCommitResult(generation: generation, domains: Set(batch.manifests.keys))
     }
 
-    private func rebuildGlobal(_ batch: OfflineGlobalBatch, root: URL, db: OfflineSQLiteConnection) async throws -> OfflineCommitResult {
+    private func rebuildGlobal(
+        _ batch: OfflineGlobalBatch,
+        root: URL,
+        db: OfflineSQLiteConnection,
+        onProgress: (@Sendable (Int, Int) -> Void)? = nil
+    ) async throws -> OfflineCommitResult {
+        let tracker = Self.ApplyProgressTracker(total: Self.incomingShardCount(batch), onProgress: onProgress)
         let id = UUID()
         let staging = root.appendingPathComponent("staging").appendingPathComponent("gen-\(id.uuidString)")
         Self.prepare(staging, within: root, fileManager: fileManager)
@@ -1781,7 +1978,7 @@ public actor OfflineSQLiteStore {
                             }
                         }
                     }
-                    try Self.applyGlobalRows(batch, db: fresh, domains: ["offline-meta", "offline-dir"])
+                    try Self.applyGlobalRows(batch, db: fresh, domains: ["offline-meta", "offline-dir"], progress: tracker)
                     if sameEpoch {
                         let dirKeys = try jsonArray(keepShards["offline-dir"] ?? [])
                         _ = try fresh.query("INSERT INTO band_member SELECT bm.* FROM old.band_member bm JOIN old.band b ON b.ord = bm.band WHERE b.shard_key IN (SELECT value FROM json_each(?))", [dirKeys])
@@ -1822,7 +2019,7 @@ public actor OfflineSQLiteStore {
                             _ = try fresh.query("INSERT INTO domain_state SELECT * FROM old.domain_state WHERE domain = ?", [domain])
                         }
                     }
-                    try Self.applyGlobalRows(batch, db: fresh, domains: ["offline-boards", "offline-bandboards", "offline-rankings", "offline-profiles"])
+                    try Self.applyGlobalRows(batch, db: fresh, domains: ["offline-boards", "offline-bandboards", "offline-rankings", "offline-profiles"], progress: tracker)
                     try Self.gcScopes(fresh)
                     try Self.integrity(batch, db: fresh)
                     guard try fresh.text("PRAGMA quick_check") == "ok" else { throw OfflineSQLiteStoreError.corrupt }

@@ -1042,8 +1042,9 @@ struct UIKitRootChromeInstallationTests {
         )
         #expect(ordered.map(\.accessibilityIdentifier) == [
             "fst.song-detail.shop", "fst.song-detail.paths", "fst.quick-links.open",
-            nil, "fst.shell.profile",
+            nil, nil, nil, "fst.shell.profile",
         ])
+        #expect(ordered[4].customView is UKSyncActivityIndicator)
     }
 
     @Test("Slab iPhone profile identity and Quick Links precede the account spacer")
@@ -1067,8 +1068,9 @@ struct UIKitRootChromeInstallationTests {
             (try #require(controller.navigationItem.rightBarButtonItems)).reversed()
         )
         #expect(ordered.map(\.accessibilityIdentifier) == [
-            "fst.player.select", "fst.quick-links.open", nil, "fst.shell.profile",
+            "fst.player.select", "fst.quick-links.open", nil, nil, nil, "fst.shell.profile",
         ])
+        #expect(ordered[3].customView is UKSyncActivityIndicator)
     }
 
     @Test("Page controls and account retain independent stable rail groups")
@@ -1083,13 +1085,17 @@ struct UIKitRootChromeInstallationTests {
         )
 
         let groups = controller.navigationItem.trailingItemGroups
-        try #require(groups.count == 2)
+        try #require(groups.count == 3)
         let account = groups[0]
-        let page = groups[1]
+        let sync = groups[1]
+        let page = groups[2]
         #expect(!account.alwaysAvailable)
+        #expect(!sync.alwaysAvailable)
         #expect(!page.alwaysAvailable)
         #expect(account.barButtonItems.map(\.accessibilityIdentifier) ==
                 ["fst.shell.notifications", "fst.shell.profile"])
+        try #require(sync.barButtonItems.count == 1)
+        #expect(sync.barButtonItems[0].customView is UKSyncActivityIndicator)
         #expect(page.representativeItem == nil)
         try #require(page.barButtonItems.count == 1)
         #expect(page.barButtonItems[0] === quickLinks)
@@ -1102,6 +1108,7 @@ struct UIKitRootChromeInstallationTests {
         if #available(iOS 27.0, *) {
             #expect(page.barButtonItems.allSatisfy { $0.visibilityPriority == .standard })
             #expect(account.barButtonItems.allSatisfy { $0.visibilityPriority == .high })
+            #expect(sync.barButtonItems.allSatisfy { $0.visibilityPriority == .high })
         }
         #expect(controller.navigationItem.centerItemGroups.isEmpty)
         #expect(controller.navigationItem.leftBarButtonItem?.accessibilityIdentifier == "fst.shell.drawer.open")
@@ -1126,6 +1133,23 @@ struct UIKitRootChromeInstallationTests {
         #expect(collapsed.representativeItem == nil)
     }
 
+    @Test("Vertical Duo chrome mounts the reserved sync indicator and updates it")
+    func verticalChromeMountsAndUpdatesSyncIndicator() throws {
+        let controller = UIViewController()
+        let actions = TestUKChromeActions(layout: Self.folded)
+        UKRootChrome.install(on: controller, actions: actions, drawer: true, pageItems: [])
+
+        let indicator = try #require(UKRootChrome.syncIndicator(in: controller.navigationItem))
+        #expect(indicator.intrinsicContentSize == CGSize(width: 24, height: 24))
+        #expect(indicator.alpha == 0)
+
+        indicator.setVisible(true, animated: false)
+        #expect(indicator.alpha == 1)
+
+        UKRootChrome.clear(on: controller)
+        #expect(UKRootChrome.syncIndicator(in: controller.navigationItem) == nil)
+    }
+
     @Test("Regenerating a page item updates its retained menu anchor")
     func regeneratedPageItemKeepsItsInstalledObject() throws {
         let controller = UIViewController()
@@ -1134,9 +1158,10 @@ struct UIKitRootChromeInstallationTests {
         let original = pageItem(identifier: identifier, label: "Quick Links")
         UKRootChrome.install(on: controller, actions: actions, drawer: false, pageItems: [original])
         let originalGroups = controller.navigationItem.trailingItemGroups
-        try #require(originalGroups.count == 2)
+        try #require(originalGroups.count == 3)
         let originalAccount = originalGroups[0]
-        let originalPage = originalGroups[1]
+        let originalSync = originalGroups[1]
+        let originalPage = originalGroups[2]
         let originalAccountItems = originalAccount.barButtonItems
         let replacement = pageItem(identifier: identifier, label: "Quick Links, Drums")
         var invoked = false
@@ -1146,11 +1171,12 @@ struct UIKitRootChromeInstallationTests {
         UKRootChrome.install(on: controller, actions: actions, drawer: false, pageItems: [replacement])
 
         let refreshed = controller.navigationItem.trailingItemGroups
-        try #require(refreshed.count == 2)
+        try #require(refreshed.count == 3)
         #expect(refreshed[0] === originalAccount)
-        #expect(refreshed[1] === originalPage)
-        try #require(refreshed[1].barButtonItems.count == 1)
-        #expect(refreshed[1].barButtonItems[0] === original)
+        #expect(refreshed[1] === originalSync)
+        #expect(refreshed[2] === originalPage)
+        try #require(refreshed[2].barButtonItems.count == 1)
+        #expect(refreshed[2].barButtonItems[0] === original)
         #expect(original.accessibilityLabel == "Quick Links, Drums")
         let installedAction = try #require(original.primaryAction)
         installedAction.performWithSender(original, target: nil)
@@ -1187,10 +1213,11 @@ struct UIKitRootChromeInstallationTests {
         #expect(displayEdge.navigationItem.leftBarButtonItem === back)
         #expect(displayEdge.navigationItem.leadingItemGroups.isEmpty)
         #expect(displayEdge.navigationItem.centerItemGroups.isEmpty)
-        #expect(displayEdge.navigationItem.trailingItemGroups.count == 2)
+        #expect(displayEdge.navigationItem.trailingItemGroups.count == 3)
         #expect(displayEdge.navigationItem.trailingItemGroups[0].barButtonItems.map(\.accessibilityIdentifier) ==
                 ["fst.shell.notifications", "fst.shell.profile"])
-        #expect(displayEdge.navigationItem.trailingItemGroups[1].barButtonItems.map(\.accessibilityIdentifier) ==
+        #expect(displayEdge.navigationItem.trailingItemGroups[1].barButtonItems.first?.customView is UKSyncActivityIndicator)
+        #expect(displayEdge.navigationItem.trailingItemGroups[2].barButtonItems.map(\.accessibilityIdentifier) ==
                 ["fst.song-detail.paths", "fst.quick-links.open"])
         #expect(displayEdge.navigationItem.trailingItemGroups
             .flatMap(\.barButtonItems)
@@ -1204,15 +1231,15 @@ struct UIKitRootChromeInstallationTests {
         #expect(displayEdge.navigationItem.leadingItemGroups.isEmpty)
         #expect(displayEdge.navigationItem.leftBarButtonItem === back)
 
-        let installedQuickLinks = try #require(displayEdge.navigationItem.trailingItemGroups[1].barButtonItems.last)
+        let installedQuickLinks = try #require(displayEdge.navigationItem.trailingItemGroups[2].barButtonItems.last)
         let detailLinks = pageItem(identifier: "fst.quick-links.open", label: "Quick Links")
         let detailMenu = UIMenu(title: "Detail sections", children: [])
         detailLinks.menu = detailMenu
         UKRootChrome.install(
             on: displayEdge, actions: actions, drawer: false, pageItems: [paths, detailLinks], forwardsPageItems: true
         )
-        #expect(displayEdge.navigationItem.trailingItemGroups[1].barButtonItems.last === installedQuickLinks)
-        #expect(displayEdge.navigationItem.trailingItemGroups[1].barButtonItems.map(\.accessibilityIdentifier) ==
+        #expect(displayEdge.navigationItem.trailingItemGroups[2].barButtonItems.last === installedQuickLinks)
+        #expect(displayEdge.navigationItem.trailingItemGroups[2].barButtonItems.map(\.accessibilityIdentifier) ==
                 ["fst.song-detail.paths", "fst.quick-links.open"])
         #expect(installedQuickLinks.menu?.title == "Detail sections")
         #expect(quickLinks.menu?.title == "List sections")

@@ -165,7 +165,7 @@ final class UKRootViewController: UIViewController {
             _ = activity.connectivity
             _ = activity.headerAccessibilityLabel
             for controller in self.chromeControllers.allObjects {
-                if let indicator = controller.navigationItem.rightBarButtonItems?.compactMap({ $0.customView as? UKSyncActivityIndicator }).first {
+                if let indicator = UKRootChrome.syncIndicator(in: controller.navigationItem) {
                     indicator.setVisible(activity.indicatorVisible,
                         animated: activity.indicatorVisible || !activity.indicatorHidesImmediately)
                 }

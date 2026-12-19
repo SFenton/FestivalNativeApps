@@ -373,7 +373,7 @@ final class OfflineSubjectSyncEngine: SyncDomainEngine {
             let decoded = try await OfflineGlobalSyncEngine.download(uncachedRefs, client: client, store: session.offlineStore, wanted: Set(Instrument.allCases), policy: session.offlineBlobPolicy(bytes: bytes)) { completed, total in
                 Task { @MainActor [weak self] in
                     guard let self, self.generation == token else { return }
-                    self.activity = .syncing(.init(completed: completed, total: max(1, total)))
+                    self.activity = .syncing(.init(completed: completed, total: max(1, total) + 1))
                 }
             }
             guard token == generation, !Task.isCancelled, selectionEpoch.current() == runEpoch else { return }

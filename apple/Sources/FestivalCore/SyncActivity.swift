@@ -12,6 +12,8 @@ public enum SyncDomainID: String, CaseIterable, Codable, Hashable, Sendable, Ide
 
     public var id: String { rawValue }
     public var isToggleable: Bool { self != .songs }
+    /// Whether this domain persists its own local storage rather than deriving data from other synced domains.
+    public var ownsStorage: Bool { self != .offlineSuggestions }
     public var areaName: String {
         switch self {
         case .songs: "Songs Catalogue"

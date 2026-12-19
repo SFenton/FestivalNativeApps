@@ -70,10 +70,52 @@ final class SyncStorageModel {
         return formatter.string(fromByteCount: bytes)
     }
 
-    /// One readable item count for a structured domain or the Songs catalogue.
-    static func itemCountText(_ domain: SyncDomainID, _ count: Int) -> String {
-        if domain == .songs { return count == 1 ? "1 song" : "\(count) songs" }
-        return "\(count)"
+    /// Compact human-readable item count (`<1k` full number, `1k`–`999.9k` tenths with `k`, `1 million`+ tenths with word).
+    ///
+    /// - Parameter count: Non-negative item count.
+    /// - Returns: Compact formatted count string.
+    static func compactCount(_ count: Int) -> String {
+        guard count >= 1_000 else { return "\(max(0, count))" }
+        func formatScaled(_ scaled: Double, suffix: String) -> String {
+            let tenths = Int((scaled * 10.0).rounded())
+            let whole = tenths / 10
+            let frac = tenths % 10
+            return frac == 0 ? "\(whole)\(suffix)" : "\(whole).\(frac)\(suffix)"
+        }
+        if count < 999_950 {
+            return formatScaled(Double(count) / 1_000.0, suffix: "k")
+        }
+        if count < 999_950_000 {
+            return formatScaled(Double(count) / 1_000_000.0, suffix: " million")
+        }
+        return formatScaled(Double(count) / 1_000_000_000.0, suffix: " billion")
+    }
+
+    /// One readable item count with domain unit, omitted at zero or for derived non-storage domains.
+    ///
+    /// - Parameters:
+    ///   - domain: The synced domain.
+    ///   - count: Committed item count.
+    /// - Returns: Compact count with singular/plural domain unit, or `nil` when omitted.
+    static func itemCountText(_ domain: SyncDomainID, _ count: Int) -> String? {
+        guard count > 0, domain.ownsStorage else { return nil }
+        let formatted = compactCount(count)
+        switch domain {
+        case .songs:
+            return count == 1 ? "1 song" : "\(formatted) songs"
+        case .albumArt:
+            return count == 1 ? "1 cover" : "\(formatted) covers"
+        case .selectedProfileScores:
+            return count == 1 ? "1 selected profile score" : "\(formatted) selected profile scores"
+        case .topSongLeaderboards:
+            return count == 1 ? "1 top song leaderboard score" : "\(formatted) top song leaderboard scores"
+        case .topGlobalLeaderboards:
+            return count == 1 ? "1 top global leaderboard score" : "\(formatted) top global leaderboard scores"
+        case .selectedProfileRivals:
+            return count == 1 ? "1 rival" : "\(formatted) rivals"
+        case .offlineSuggestions:
+            return nil
+        }
     }
     @ObservationIgnored
     private let tasks = OSAllocatedUnfairLock<TaskHandles>(initialState: .init())
@@ -116,8 +158,7 @@ final class SyncStorageModel {
     }
 
     var coverCountText: String? {
-        guard count > 0 else { return nil }
-        return count == 1 ? "1 cover" : "\(count.formatted()) covers"
+        Self.itemCountText(.albumArt, count)
     }
 
     /// Observe atomic usage snapshots with leading/trailing 250 ms coalescing.

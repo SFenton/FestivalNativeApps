@@ -308,6 +308,27 @@ final class OfflineSyncEngineTests: XCTestCase {
         XCTAssertEqual(dHttpDate, 600_000)
     }
 
+    func testGlobalSyncProgressMappingSpansDownloadAndApplyWithoutPinningAtOneHundredPercent() {
+        let dlStart = OfflineGlobalSyncEngine.downloadPhaseProgress(completed: 0, total: 340)
+        let dlHalf = OfflineGlobalSyncEngine.downloadPhaseProgress(completed: 170, total: 340)
+        let dlDone = OfflineGlobalSyncEngine.downloadPhaseProgress(completed: 340, total: 340)
+        XCTAssertEqual(dlStart.completed, 0)
+        XCTAssertEqual(dlStart.total, 1_000)
+        XCTAssertEqual(dlHalf.completed, 150)
+        XCTAssertEqual(dlDone.completed, 300)
+
+        let applyStart = OfflineGlobalSyncEngine.applyPhaseProgress(applied: 0, total: 340, hadDownloads: true)
+        let applyHalf = OfflineGlobalSyncEngine.applyPhaseProgress(applied: 170, total: 340, hadDownloads: true)
+        let applyDone = OfflineGlobalSyncEngine.applyPhaseProgress(applied: 340, total: 340, hadDownloads: true)
+        XCTAssertEqual(applyStart.completed, 300)
+        XCTAssertEqual(applyHalf.completed, 645)
+        XCTAssertEqual(applyDone.completed, 990)
+        XCTAssertLessThan(applyDone.completed, applyDone.total)
+
+        let applyOnlyHalf = OfflineGlobalSyncEngine.applyPhaseProgress(applied: 5, total: 10, hadDownloads: false)
+        XCTAssertEqual(applyOnlyHalf.completed, 495)
+    }
+
     func testDualFacadeManualSyncCoalescesWithoutCancellingBackoffAndHintRespectsRetryAfter() async throws {
         let prevBoards = SyncDomainSettings.topSongLeaderboards.value()
         let prevRankings = SyncDomainSettings.topGlobalLeaderboards.value()
