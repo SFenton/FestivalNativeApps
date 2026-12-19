@@ -1150,6 +1150,159 @@ struct UIKitRootChromeInstallationTests {
         #expect(UKRootChrome.syncIndicator(in: controller.navigationItem) == nil)
     }
 
+    @Test("Duo vertical-bar poses keep sync right-aligned in the top header, not the rail",
+          arguments: [false, true])
+    func verticalChromeKeepsSyncInHorizontalHeader(unfolded: Bool) throws {
+        let controller = UIViewController()
+        let layout = unfolded ? Self.unfoldedLandscape : Self.folded
+        try #require(layout.sectionChrome.isVerticalBar)
+        let actions = TestUKChromeActions(layout: layout)
+        let quickLinks = pageItem(identifier: "fst.quick-links.open", label: "Quick Links")
+        UKRootChrome.install(
+            on: controller, actions: actions, drawer: true,
+            pageItems: [quickLinks], showsNotifications: true
+        )
+
+        let item = controller.navigationItem
+        #expect(item.leadingItemGroups.isEmpty)
+        #expect(item.centerItemGroups.isEmpty)
+        let syncGroups = item.trailingItemGroups.filter { group in
+            group.barButtonItems.contains { $0.customView is UKSyncActivityIndicator }
+        }
+        try #require(syncGroups.count == 1)
+        let group = syncGroups[0]
+        #expect(group.representativeItem == nil)
+        #expect(!group.alwaysAvailable)
+        try #require(group.barButtonItems.count == 1)
+        let sync = group.barButtonItems[0]
+        let railItems = item.trailingItemGroups.filter { $0 !== group }.flatMap(\.barButtonItems)
+        #expect(railItems.map(\.accessibilityIdentifier) ==
+                ["fst.shell.notifications", "fst.shell.profile", "fst.quick-links.open"])
+        #expect(!railItems.contains { $0 === sync })
+        if #available(iOS 27.1, *) {
+            // The only horizontal-only trailing item, so the top header lays it out trailing-most.
+            #expect(sync.axisBehavior == .horizontalOnly)
+            #expect(railItems.allSatisfy { $0.axisBehavior == .verticalPreferred })
+            #expect(item.leftBarButtonItem?.axisBehavior == .verticalPreferred)
+        }
+        if #available(iOS 27.0, *) {
+            #expect(sync.visibilityPriority == .high)
+        }
+        if #available(iOS 26.0, *) {
+            #expect(sync.hidesSharedBackground)
+            #expect(!sync.sharesBackground)
+            #expect(sync.identifier == "fst.shell.sync-activity")
+        }
+        #expect(sync.width == 24)
+    }
+
+    @Test("Folding and unfolding keeps the same horizontal-only sync slot")
+    func poseChangesKeepHorizontalOnlySyncSlot() throws {
+        let controller = UIViewController()
+        let actions = TestUKChromeActions(layout: Self.folded)
+        UKRootChrome.install(on: controller, actions: actions, drawer: true, showsNotifications: true)
+        let indicator = try #require(UKRootChrome.syncIndicator(in: controller.navigationItem))
+
+        actions.chromeLayout = .standardPhone
+        UKRootChrome.install(on: controller, actions: actions, drawer: true, showsNotifications: true)
+        let item = controller.navigationItem
+        let horizontal = try #require(item.rightBarButtonItems?.first { $0.customView === indicator })
+        if #available(iOS 27.1, *) { #expect(horizontal.axisBehavior == .horizontalOnly) }
+        if #available(iOS 27.0, *) { #expect(horizontal.visibilityPriority == .standard) }
+
+        actions.chromeLayout = Self.folded
+        UKRootChrome.install(on: controller, actions: actions, drawer: true, showsNotifications: true)
+        #expect(UKRootChrome.syncIndicator(in: item) === indicator)
+        if #available(iOS 27.1, *) {
+            let vertical = try #require(item.trailingItemGroups.flatMap(\.barButtonItems)
+                .first { $0.customView === indicator })
+            #expect(vertical.axisBehavior == .horizontalOnly)
+        }
+    }
+
+    @Test("Standard phone and iPad bars keep sync just left of the account items without glass",
+          arguments: [false, true])
+    func horizontalBarsKeepSyncBesideAccount(pad: Bool) throws {
+        let layout = pad
+            ? DeviceLayout.resolve(LayoutSignals(
+                size: CGSize(width: 1180, height: 820), widthClass: .regular, usesSidebarShell: true
+            ))
+            : DeviceLayout.standardPhone
+        try #require(!layout.sectionChrome.isVerticalBar)
+        let controller = UIViewController()
+        let actions = TestUKChromeActions(layout: layout)
+        UKRootChrome.install(on: controller, actions: actions, drawer: true, showsNotifications: true)
+
+        let item = controller.navigationItem
+        let ordered = Array((try #require(item.rightBarButtonItems)).reversed())
+        let syncIndex = try #require(ordered.firstIndex { $0.customView is UKSyncActivityIndicator })
+        let accountIndex = try #require(ordered.firstIndex {
+            ["fst.shell.notifications", "fst.shell.profile"].contains($0.accessibilityIdentifier ?? "")
+        })
+        // Leading→trailing: [sync][8 pt spacer][account…].
+        #expect(accountIndex == syncIndex + 2)
+        #expect(ordered[syncIndex + 1].customView == nil)
+        #expect(ordered[syncIndex + 1].accessibilityIdentifier == nil)
+        let sync = ordered[syncIndex]
+        if #available(iOS 26.0, *) {
+            #expect(sync.hidesSharedBackground)
+            #expect(!sync.sharesBackground)
+        }
+        if #available(iOS 27.1, *) { #expect(sync.axisBehavior == .horizontalOnly) }
+    }
+
+    @Test("Sync indicator draws the standard small arc inside its reserved slot without shifting")
+    func syncIndicatorUsesStandardSmallArc() throws {
+        let indicator = UKSyncActivityIndicator()
+        indicator.layoutIfNeeded()
+        let arc = try #require(indicator.subviews.compactMap { $0 as? UKArcView }.first)
+        #expect(FestivalArcMetrics.small == .init(diameter: 24, lineWidth: 3))
+        #expect(abs(arc.frame.width - FestivalArcMetrics.small.diameter) < 0.01)
+        #expect(abs(arc.frame.height - FestivalArcMetrics.small.diameter) < 0.01)
+        let strokes = (arc.layer.sublayers ?? []).compactMap { $0 as? CAShapeLayer }.filter { $0.path != nil }
+        try #require(strokes.count == 2)
+        for stroke in strokes {
+            #expect(stroke.lineWidth == FestivalArcMetrics.small.lineWidth)
+            let path = try #require(stroke.path)
+            let inked = path.boundingBox.insetBy(dx: -stroke.lineWidth / 2, dy: -stroke.lineWidth / 2)
+            #expect(indicator.bounds.insetBy(dx: -0.01, dy: -0.01).contains(arc.convert(inked, to: indicator)))
+        }
+
+        let hiddenFrame = indicator.frame
+        #expect(indicator.alpha == 0)
+        #expect(!indicator.isHidden)
+        #expect(indicator.intrinsicContentSize == CGSize(width: 24, height: 24))
+        indicator.setVisible(true, animated: false)
+        indicator.layoutIfNeeded()
+        #expect(indicator.alpha == 1)
+        #expect(indicator.frame == hiddenFrame)
+        #expect(indicator.intrinsicContentSize == CGSize(width: 24, height: 24))
+        #expect(abs(arc.frame.width - FestivalArcMetrics.small.diameter) < 0.01)
+    }
+
+    @Test("Sync indicator is a busy indicator only while visible")
+    func syncIndicatorAccessibilityFollowsVisibility() throws {
+        let controller = UIViewController()
+        let actions = TestUKChromeActions(layout: Self.folded)
+        UKRootChrome.install(on: controller, actions: actions, drawer: true)
+        let indicator = try #require(UKRootChrome.syncIndicator(in: controller.navigationItem))
+        let spoken = try #require(indicator.subviews.first?.subviews
+            .compactMap { $0 as? UIActivityIndicatorView }.first)
+        #expect(spoken.accessibilityIdentifier == "fst.shell.sync-activity")
+        #expect(!spoken.isAccessibilityElement)
+        #expect((indicator.accessibilityElements ?? []).isEmpty)
+
+        indicator.setVisible(true, animated: false)
+        #expect(spoken.isAccessibilityElement)
+        #expect(spoken.accessibilityLabel == "Syncing")
+        #expect(spoken.accessibilityTraits.contains(.updatesFrequently))
+        #expect((indicator.accessibilityElements as? [UIView])?.first === spoken)
+
+        indicator.setVisible(false, animated: false)
+        #expect(!spoken.isAccessibilityElement)
+        #expect((indicator.accessibilityElements ?? []).isEmpty)
+    }
+
     @Test("Regenerating a page item updates its retained menu anchor")
     func regeneratedPageItemKeepsItsInstalledObject() throws {
         let controller = UIViewController()

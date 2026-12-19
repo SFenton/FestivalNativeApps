@@ -235,6 +235,23 @@ enum UKRootChrome {
         }
     }
 
+    /// Keeps the sync indicator in the top horizontal header in every pose. On a Duo
+    /// vertical bar the account and page items move to the rail, while the 27.1
+    /// `.horizontalOnly` axis keeps this status slot trailing-aligned in the horizontal
+    /// navigation bar beside the title (page-tools-and-nav-chrome R44).
+    ///
+    /// - Parameters:
+    ///   - item: The retained sync activity item.
+    ///   - chrome: The window's section chrome.
+    private static func applySyncPlacement(to item: UIBarButtonItem, chrome: DeviceLayout.SectionChrome) {
+        if #available(iOS 27.0, *) {
+            item.visibilityPriority = chrome.isVerticalBar ? .high : .standard
+        }
+        if #available(iOS 27.1, *) {
+            item.axisBehavior = .horizontalOnly
+        }
+    }
+
     // MARK: Installing
 
     /// Puts the shell's items on a page's navigation item.
@@ -276,12 +293,12 @@ enum UKRootChrome {
         let account = showsAccount
             ? accountItems(actions: actions, showsNotifications: showsNotifications, installation: installation)
             : []
-        applyRailPlacement(highPriority: true, to: installation.syncActivity, chrome: chrome)
+        applySyncPlacement(to: installation.syncActivity, chrome: chrome)
         if vertical {
             // Every page action has one rail group with a native representative. The
-            // account group is independent and its items are high-priority, followed by
-            // the non-interactive sync indicator slot, so the tab rail and page group
-            // may compress without moving Profile or sync feedback away.
+            // account group is independent and its items are high-priority, so the tab
+            // rail and page group may compress without moving Profile away. The sync
+            // group is horizontal-only: it stays right-aligned in the top header.
             installation.updatePageGroup(page)
             sync(account, in: installation.accountGroup)
             var groups: [UIBarButtonItemGroup] = []
@@ -609,10 +626,11 @@ final class UKRootChromeInstallation {
     }
 }
 
-/// Non-interactive, zero-layout-shift header activity.
+/// Non-interactive, zero-layout-shift header activity: the app's standard small white arc
+/// (24 pt, 3 pt stroke) filling its reserved 24 pt slot.
 @MainActor
 final class UKSyncActivityIndicator: UIView {
-    private let arc = UKArcView(size: .navHeader)
+    private let arc = UKArcView(size: .small)
     private var activity: UIActivityIndicatorView?
     private var visible = false
     private var transitionToken = UUID()
