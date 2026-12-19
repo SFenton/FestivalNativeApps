@@ -113,10 +113,10 @@ struct PlayerRankHistoryCard: View {
                     ServiceStatusInline(issue, scope: "player.rank-history.\(instrument.rawValue)") {
                         retryRevision += 1
                     }
+                    .accessibilityIdentifier(issue == .offlineUnavailable(.profileDetailRequiresConnection(.rankHistory)) ? "fst.player.rank-history.offline" : "fst.player.rank-history.\(instrument.rawValue).error")
                 }
                 // `.contain` first, or the identifier replaces Retry's own (#463).
                 .accessibilityElement(children: .contain)
-                .accessibilityIdentifier("fst.player.rank-history.\(instrument.rawValue).error")
             case let .loaded(points) where points.isEmpty:
                 EmptyView()
             case let .loaded(points):

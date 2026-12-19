@@ -3,6 +3,63 @@ import FestivalCore
 import FestivalDesign
 import UIKit
 
+/// Visible leaderboard profile capability lookups, refreshed by the offline-data token.
+@MainActor
+final class UKLeaderboardProfileAccess {
+    private let session: FestivalSession
+    private let changed: () -> Void
+    private var players: [String: Bool] = [:]
+    private var bands: [String: Bool] = [:]
+    private var token: SyncRefreshToken?
+    private var task: Task<Void, Never>?
+    private var playerIDs = Set<String>()
+    private var bandIDs: [(String, BandType?, String)] = []
+
+    init(session: FestivalSession, changed: @escaping () -> Void) { self.session = session; self.changed = changed }
+
+    func allowsPlayer(_ id: String) -> Bool {
+        session.dataRouter.connectivity != .offline || players[id] == true
+    }
+
+    func allowsBand(_ id: String, type: BandType?, team: String) -> Bool {
+        session.dataRouter.connectivity != .offline || bands[Self.bandKey(id, type: type, team: team)] == true
+    }
+
+    private static func bandKey(_ id: String, type: BandType?, team: String) -> String { "\(type?.rawValue ?? ""):\(id.isEmpty ? team : id)" }
+
+    func update(players: [String] = [], bands: [(String, BandType?, String)] = []) {
+        let next = session.syncToken(for: [.offlineData])
+        let players = Set(players).filter { !$0.isEmpty }
+        if !players.isEmpty { playerIDs.formUnion(players) }
+        if !bands.isEmpty { bandIDs += bands.filter { incoming in !bandIDs.contains { $0.0 == incoming.0 && $0.1 == incoming.1 && $0.2 == incoming.2 } } }
+        if token == next, players.allSatisfy({ self.players[$0] != nil }),
+           bands.allSatisfy({ self.bands[Self.bandKey($0.0, type: $0.1, team: $0.2)] != nil }) { return }
+        if token != next { self.players.removeAll(); self.bands.removeAll() }
+        token = next
+        task?.cancel()
+        task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            var playerValues = self.players
+            var bandValues = self.bands
+            for id in self.playerIDs { playerValues[id] = await session.dataRouter.allowsProfile(id) }
+            for (id, type, team) in self.bandIDs {
+                let resolved: String?
+                if !id.isEmpty { resolved = id }
+                else if let type { resolved = await session.dataRouter.bandId(bandType: type, teamKey: team) }
+                else { resolved = nil }
+                let key = Self.bandKey(id, type: type, team: team)
+                if let resolved { bandValues[key] = await session.dataRouter.allowsBand(resolved) }
+                else { bandValues[key] = session.dataRouter.connectivity != .offline }
+            }
+            guard !Task.isCancelled else { return }
+            if self.players != playerValues || self.bands != bandValues {
+                self.players = playerValues; self.bands = bandValues
+                self.changed()
+            }
+        }
+    }
+}
+
 // MARK: - Ranking row models
 
 /// Builds the values of an account or band rankings row from a rankings entry: the same
@@ -20,7 +77,7 @@ enum UKRankingRowModels {
     /// - Returns: The row's model.
     static func account(
         entry: AccountRankingEntry, metric: RankingMetric, isSelected: Bool, columns: LeaderboardRowColumns?,
-        opensProfile: Bool = true
+        opensProfile: Bool = true, allowsProfile: Bool = true
     ) -> UKRankingRowView.Model {
         let songs = entry.songsLabel(for: metric)
         let name = AccountRankingRow.displayName(entry)
@@ -30,10 +87,10 @@ enum UKRankingRowModels {
             spokenSongs: RankingsCountText.spokenSongs(songs, fullCombos: metric == .fcrate),
             rating: RankingFormatting.rating(entry.ratingValue(for: metric), metric: metric),
             bayesian: entry.bayesianValue(for: metric).map(RankingFormatting.bayesian),
-            emphasized: isSelected, showsChevron: entry.hasAccount, columns: columns,
+            emphasized: isSelected, showsChevron: entry.hasAccount && allowsProfile, columns: columns,
             identifier: opensProfile ? "fst.rankings.row.\(entry.id)" : "fst.rankings.footer-row.\(entry.id)",
-            opensSomething: opensProfile && entry.hasAccount,
-            hint: opensProfile && !entry.hasAccount ? "Profile unavailable" : nil,
+            opensSomething: opensProfile && entry.hasAccount && allowsProfile,
+            hint: opensProfile && (!entry.hasAccount || !allowsProfile) ? "Profile unavailable" : nil,
             spokenOverride: isSelected ? "Your rank, \(RankingFormatting.ordinal(rank)). \(name)." : nil
         )
     }
@@ -45,15 +102,15 @@ enum UKRankingRowModels {
     ///   - metric: The board's band metric.
     ///   - columns: The section's fitted columns.
     /// - Returns: The row's model.
-    static func band(entry: BandRankingEntry, metric: BandRankingMetric, columns: LeaderboardRowColumns?) -> UKRankingRowView.Model {
+    static func band(entry: BandRankingEntry, metric: BandRankingMetric, columns: LeaderboardRowColumns?, allowsBand: Bool = true) -> UKRankingRowView.Model {
         let songs = entry.songsLabel(for: metric)
         return UKRankingRowView.Model(
             rank: entry.rank(for: metric), name: entry.membersLabel, songs: songs,
             spokenSongs: RankingsCountText.spokenSongs(songs, fullCombos: metric == .fcrate),
             rating: RankingFormatting.rating(entry.ratingValue(for: metric), metric: metric.asRankingMetric),
             bayesian: entry.bayesianValue(for: metric).map(RankingFormatting.bayesian),
-            emphasized: false, showsChevron: true, columns: columns,
-            identifier: "fst.band-rankings.row.\(entry.teamKey)"
+            emphasized: false, showsChevron: allowsBand, columns: columns,
+            identifier: "fst.band-rankings.row.\(entry.teamKey)", opensSomething: allowsBand
         )
     }
 

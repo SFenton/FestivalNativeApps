@@ -37,6 +37,7 @@ public final class OfflineReadStore: OfflineReadSource, Sendable {
     }
     public func soloBoard(songId: String, instrument: Instrument, leeway: Double?, page: Int, pageSize: Int) throws -> OfflineSoloBoardPage? {
         try gate.withReader { db in
+            guard let publication = try db.optionalInt("SELECT publication_id FROM domain_state WHERE domain='offline-boards'") else { return nil }
             guard let row = try db.query("SELECT id,reported_total_entries,local_entries,show_totals,raw_max_score,leeway_offsets,leeway_exact FROM board WHERE kind=0 AND song_id=? AND chart=?", [songId, instrument.offlineCode]).first,
                   let id = row[0] as? Int64, let reported = row[1] as? Int64, let local = row[2] as? Int64, let show = row[3] as? Int64 else { return nil }
             let raw = (row[4] as? Int64).map(Int.init)
@@ -70,21 +71,23 @@ public final class OfflineReadStore: OfflineReadSource, Sendable {
             }
             let all = try db.scalar("SELECT COUNT(*) FROM solo_row WHERE board=?", [id])
             let coverage = OfflineBoardCoverage(hasCommittedRow: true, validRowCount: stored.count, isExhausted: stored.count >= effective || all >= local)
-            return .init(response: .init(songId: songId, instrument: instrument.rawValue, showLeaderboardEntryTotals: show != 0, count: entries.count, totalEntries: max(Int(reported), effective), localEntries: effective, entries: entries), rankSources: ranks, coverage: coverage)
+            return .init(response: .init(songId: songId, instrument: instrument.rawValue, showLeaderboardEntryTotals: show != 0, count: entries.count, totalEntries: max(Int(reported), effective), localEntries: effective, entries: entries), rankSources: ranks, coverage: coverage, publicationId: publication)
         }
     }
     public func bandBoard(songId: String, bandType: BandType, comboId: String?, page: Int, pageSize: Int) throws -> OfflineBandBoardPage? {
+        try bandBoard(songId: songId, bandType: bandType, comboId: comboId, page: page, pageSize: pageSize, accountId: nil)
+    }
+    public func bandBoard(songId: String, bandType: BandType, comboId: String?, page: Int, pageSize: Int, accountId: String?) throws -> OfflineBandBoardPage? {
         if let comboId, !comboId.isEmpty { return nil }
         return try gate.withReader { db -> OfflineBandBoardPage? in
-            guard let row = try db.query("SELECT id,reported_total_entries,local_entries FROM board WHERE kind=1 AND song_id=? AND chart=?", [songId, bandType.offlineCode]).first,
-                  let id = row[0] as? Int64, let reported = row[1] as? Int64, let local = row[2] as? Int64 else { return nil }
+            guard let publication = try db.optionalInt("SELECT publication_id FROM domain_state WHERE domain='offline-bandboards'") else { return nil }
+            guard let row = try db.query("SELECT id,reported_total_entries,local_entries,show_totals FROM board WHERE kind=1 AND song_id=? AND chart=?", [songId, bandType.offlineCode]).first,
+                  let id = row[0] as? Int64, let reported = row[1] as? Int64, let local = row[2] as? Int64, let show = row[3] as? Int64 else { return nil }
             let count = try db.scalar("SELECT COUNT(*) FROM band_row WHERE board=?", [id])
-            let rows = try db.query("SELECT band_row.pos,band.band_id,band.team_key,band_row.rank,band_row.score,band_row.accuracy,band_row.fl,band_row.season,band_row.percentile_e6 FROM band_row JOIN band ON band.ord=band_row.band WHERE board=? ORDER BY pos LIMIT ? OFFSET ?", [id, max(1, pageSize), max(0, page - 1) * max(1, pageSize)])
-            var entries: [SongBandLeaderboardEntry] = []
-            for item in rows {
+            func decodeBandRow(_ item: [Any?]) throws -> SongBandLeaderboardEntry? {
                 guard let pos = item[0] as? Int64, let uuid = (item[1] as? Data).flatMap(OfflineUUIDCodec.uuid),
                       let team = item[2] as? String, let rank = item[3] as? Int64, let score = item[4] as? Int64,
-                      let accuracy = item[5] as? Int64, let fl = item[6] as? Int64 else { continue }
+                      let accuracy = item[5] as? Int64, let fl = item[6] as? Int64 else { return nil }
                 let members = try db.query("SELECT account.account_id,account.display_name,m.instrument,m.score,m.accuracy,m.fl,m.season FROM band_row_member m JOIN account ON account.ord=m.account WHERE m.board=? AND m.pos=? ORDER BY m.slot", [id, pos]).compactMap { member -> BandMember? in
                     guard let account = member[0] as? String, let instrument = member[2] as? Int64,
                           let score = member[3] as? Int64, let accuracy = member[4] as? Int64, let fl = member[5] as? Int64 else { return nil }
@@ -96,32 +99,96 @@ public final class OfflineReadStore: OfflineReadSource, Sendable {
                         season: (member[6] as? Int64).map(Int.init))
                 }
                 let flags = OfflineScoreFlags(fl: UInt8(fl))
-                entries.append(.init(bandId: uuid.uuidString.lowercased(), bandType: bandType.rawValue, teamKey: team, comboId: nil,
+                return .init(bandId: uuid.uuidString.lowercased(), bandType: bandType.rawValue, teamKey: team, comboId: nil,
                     members: members, score: Int(score), rank: Int(rank), accuracy: Int(accuracy), isFullCombo: flags.isFullCombo ?? false,
                     stars: flags.stars ?? 0, season: (item[7] as? Int64).map(Int.init) ?? 0, difficulty: flags.difficulty,
-                    percentile: (item[8] as? Int64).map { Double($0) / 1_000_000.0 } ?? 0, endTime: nil))
+                    percentile: (item[8] as? Int64).map { Double($0) / 1_000_000.0 } ?? 0, endTime: nil)
             }
-            let response = SongBandLeaderboardResponse(songId: songId, bandType: bandType.rawValue, count: entries.count, totalEntries: max(Int(reported), Int(local)), localEntries: Int(local), entries: entries)
-            return .init(response: response, coverage: .init(hasCommittedRow: true, validRowCount: Int(count), isExhausted: count >= local))
+            let rows = try db.query("SELECT band_row.pos,band.band_id,band.team_key,band_row.rank,band_row.score,band_row.accuracy,band_row.fl,band_row.season,band_row.percentile_e6 FROM band_row JOIN band ON band.ord=band_row.band WHERE board=? ORDER BY pos LIMIT ? OFFSET ?", [id, max(1, pageSize), max(0, page - 1) * max(1, pageSize)])
+            var entries: [SongBandLeaderboardEntry] = []
+            for item in rows {
+                if let entry = try decodeBandRow(item) { entries.append(entry) }
+            }
+            var selectedPlayerEntry: SongBandLeaderboardEntry?
+            if let accountId, !accountId.isEmpty {
+                let normalizedAccountId = accountId.lowercased()
+                let selectedRows = try db.query(
+                    "SELECT band_row.pos,band.band_id,band.team_key,band_row.rank,band_row.score,band_row.accuracy,band_row.fl,band_row.season,band_row.percentile_e6 FROM band_row JOIN band ON band.ord=band_row.band WHERE band_row.board=? AND (EXISTS (SELECT 1 FROM band_row_member m JOIN account a ON a.ord=m.account WHERE m.board=band_row.board AND m.pos=band_row.pos AND a.account_id=? COLLATE NOCASE) OR EXISTS (SELECT 1 FROM band_member bm JOIN account a ON a.ord=bm.account WHERE bm.band=band_row.band AND a.account_id=? COLLATE NOCASE)) ORDER BY band_row.pos LIMIT 1",
+                    [id, normalizedAccountId, normalizedAccountId]
+                )
+                if let match = selectedRows.first {
+                    selectedPlayerEntry = try decodeBandRow(match)
+                }
+            }
+            let response = SongBandLeaderboardResponse(songId: songId, bandType: bandType.rawValue, count: entries.count, totalEntries: max(Int(reported), Int(local)), localEntries: Int(local), entries: entries, selectedPlayerEntry: selectedPlayerEntry, showLeaderboardEntryTotals: show != 0)
+            return .init(response: response, coverage: .init(hasCommittedRow: true, validRowCount: Int(count), isExhausted: count >= local), publicationId: publication)
         }
     }
     public func rankings(scope: String, metric: Int, page: Int, pageSize: Int) throws -> OfflineRankingPage? {
         try gate.withReader { db in
             let rows = try Self.stats(db, scope: scope, metric: metric, domain: 0, kind: 0, account: nil)
-            guard !rows.isEmpty else { return nil }
-            let reported = (try db.text("SELECT value FROM meta WHERE key=?", ["local:scope_total:0:\(scope):\(metric)"]).flatMap(Int.init)) ?? 0
-            return .init(rows: Array(rows.dropFirst(max(0, page - 1) * max(1, pageSize)).prefix(max(1, pageSize))), totalRanked: max(reported, rows.count))
+            let reported = try db.text("SELECT value FROM meta WHERE key=?", ["local:scope_total:0:\(scope):\(metric)"]).flatMap(Int.init)
+            guard !rows.isEmpty || reported != nil else { return nil }
+            return .init(rows: Array(rows.dropFirst(max(0, page - 1) * max(1, pageSize)).prefix(max(1, pageSize))), totalRanked: max(reported ?? 0, rows.count))
+        }
+    }
+    public func rankingsWithPublication(scope: String, metric: Int, page: Int, pageSize: Int) throws -> OfflineRankingPageSnapshot? {
+        try gate.withReader { db in
+            guard let publication = try db.optionalInt("SELECT publication_id FROM domain_state WHERE domain='offline-rankings'") else {
+                return nil
+            }
+            let rows = try Self.stats(db, scope: scope, metric: metric, domain: 0, kind: 0, account: nil)
+            let reported = try db.text("SELECT value FROM meta WHERE key=?", ["local:scope_total:0:\(scope):\(metric)"]).flatMap(Int.init)
+            guard !rows.isEmpty || reported != nil else { return nil }
+            let pageRows = Array(rows.dropFirst(max(0, page - 1) * max(1, pageSize)).prefix(max(1, pageSize)))
+            return .init(
+                publicationId: publication,
+                rows: pageRows,
+                totalRanked: max(reported ?? 0, rows.count),
+                localRowCount: rows.count
+            )
         }
     }
     public func playerRankRow(scope: String, metric: Int, accountId: String) throws -> OfflineRankingRow? {
         try gate.withReader { try Self.stats($0, scope: scope, metric: metric, domain: 0, kind: 0, account: accountId).first }
     }
+    public func playerRankRowWithPublication(scope: String, metric: Int, accountId: String) throws -> OfflinePlayerRankRowSnapshot? {
+        try gate.withReader { db in
+            guard let publication = try db.optionalInt("SELECT publication_id FROM domain_state WHERE domain='offline-rankings'"),
+                  let row = try Self.stats(db, scope: scope, metric: metric, domain: 0, kind: 0, account: accountId).first else {
+                return nil
+            }
+            let reported = try db.text("SELECT value FROM meta WHERE key=?", ["local:scope_total:0:\(scope):\(metric)"]).flatMap(Int.init)
+            let count = try db.scalar(
+                "SELECT COUNT(*) FROM player_stat JOIN scope ON scope.id=player_stat.scope WHERE scope.kind=0 AND scope.code=? AND scope.metric=? AND domain=0",
+                [scope, metric]
+            )
+            return .init(publicationId: publication, row: row, totalRanked: max(reported ?? 0, Int(count)))
+        }
+    }
     public func bandRankings(scope: String, metric: Int, page: Int, pageSize: Int) throws -> OfflineBandRankingPage? {
         try gate.withReader { db in
             let rows = try Self.stats(db, scope: scope, metric: metric, domain: 0, kind: 1, account: nil)
-            guard !rows.isEmpty else { return nil }
-            let reported = (try db.text("SELECT value FROM meta WHERE key=?", ["local:scope_total:1:\(scope):\(metric)"]).flatMap(Int.init)) ?? 0
-            return .init(rows: Array(rows.dropFirst(max(0, page - 1) * max(1, pageSize)).prefix(max(1, pageSize))), totalRanked: max(reported, rows.count))
+            let reported = try db.text("SELECT value FROM meta WHERE key=?", ["local:scope_total:1:\(scope):\(metric)"]).flatMap(Int.init)
+            guard !rows.isEmpty || reported != nil else { return nil }
+            return .init(rows: Array(rows.dropFirst(max(0, page - 1) * max(1, pageSize)).prefix(max(1, pageSize))), totalRanked: max(reported ?? 0, rows.count))
+        }
+    }
+    public func bandRankingsWithPublication(scope: String, metric: Int, page: Int, pageSize: Int) throws -> OfflineBandRankingPageSnapshot? {
+        try gate.withReader { db in
+            guard let publication = try db.optionalInt("SELECT publication_id FROM domain_state WHERE domain='offline-rankings'") else {
+                return nil
+            }
+            let rows = try Self.stats(db, scope: scope, metric: metric, domain: 0, kind: 1, account: nil)
+            let reported = try db.text("SELECT value FROM meta WHERE key=?", ["local:scope_total:1:\(scope):\(metric)"]).flatMap(Int.init)
+            guard !rows.isEmpty || reported != nil else { return nil }
+            let pageRows = Array(rows.dropFirst(max(0, page - 1) * max(1, pageSize)).prefix(max(1, pageSize)))
+            return .init(
+                publicationId: publication,
+                rows: pageRows,
+                totalRanked: max(reported ?? 0, rows.count),
+                localRowCount: rows.count
+            )
         }
     }
     public func playerPresence(accountId: String, requiredArtifacts: Set<String>) throws -> OfflineEntityPresence {
@@ -154,7 +221,7 @@ public final class OfflineReadStore: OfflineReadSource, Sendable {
     }
     public func playerSummary(accountId: String) throws -> OfflinePlayerSummary? {
         try gate.withReader { db in
-            let rows = try db.query("SELECT rank,score,pct_e6,fc_count,songs_played,payload FROM player_stat JOIN account ON account.ord=player_stat.account WHERE account.account_id=? AND domain=1", [accountId])
+            let rows = try db.query("SELECT rank,score,pct_e6,fc_count,songs_played,payload,scope.code FROM player_stat JOIN account ON account.ord=player_stat.account JOIN scope ON scope.id=player_stat.scope WHERE account.account_id=? AND domain=1", [accountId])
             guard !rows.isEmpty else { return nil }
             return .init(rows: rows.compactMap { Self.stat($0, subject: accountId) })
         }
@@ -162,9 +229,22 @@ public final class OfflineReadStore: OfflineReadSource, Sendable {
     public func bandSummary(bandId: String) throws -> OfflineBandSummary? {
         try gate.withReader { db in
             guard let uuid = UUID(uuidString: bandId) else { return nil }
-            let rows = try db.query("SELECT rank,score,pct_e6,fc_count,songs_played,payload FROM band_stat JOIN band ON band.ord=band_stat.band WHERE band.band_id=? AND domain=1", [OfflineUUIDCodec.data(uuid)])
+            let rows = try db.query("SELECT rank,score,pct_e6,fc_count,songs_played,payload,scope.code FROM band_stat JOIN band ON band.ord=band_stat.band JOIN scope ON scope.id=band_stat.scope WHERE band.band_id=? AND domain=1", [OfflineUUIDCodec.data(uuid)])
             guard !rows.isEmpty else { return nil }
             return .init(rows: rows.compactMap { Self.stat($0, subject: bandId) })
+        }
+    }
+    public func bandSummaryIdentity(bandId: String) throws -> (bandType: BandType, teamKey: String, members: [BandMember])? {
+        try gate.withReader { db -> (bandType: BandType, teamKey: String, members: [BandMember])? in
+            guard let uuid = UUID(uuidString: bandId),
+                  let row = try db.query("SELECT ord,band_type,team_key FROM band WHERE band_id=?", [OfflineUUIDCodec.data(uuid)]).first,
+                  let ord = row[0] as? Int64, let type = row[1] as? Int64, let team = row[2] as? String,
+                  BandType.allCases.indices.contains(Int(type)) else { return nil }
+            let members = try db.query("SELECT account.account_id,account.display_name FROM band_member JOIN account ON account.ord=band_member.account WHERE band_member.band=? ORDER BY slot", [ord]).compactMap { row -> BandMember? in
+                guard let account = row[0] as? String else { return nil }
+                return .init(accountId: account, displayName: row[1] as? String, instruments: [], score: nil, accuracy: nil, isFullCombo: nil, stars: nil, difficulty: nil, season: nil)
+            }
+            return (BandType.allCases[Int(type)], team, members)
         }
     }
     private static func escapedLikePrefix(_ query: String) -> String {
@@ -190,8 +270,25 @@ public final class OfflineReadStore: OfflineReadSource, Sendable {
     public func subjectScores(accountId: String) throws -> [PlayerScore] {
         try gate.withReader { try Self.scores($0, account: accountId) }
     }
+    public func subjectScoresWithPublication(accountId: String) throws -> OfflineSubjectScoresSnapshot? {
+        try gate.withReader { db in
+            guard let publication = try db.optionalInt("SELECT publication_id FROM subject WHERE key=?", ["p:\(accountId)"]) else {
+                return nil
+            }
+            return .init(publicationId: publication, scores: try Self.scores(db, account: accountId))
+        }
+    }
     public func subjectDocument(_ key: String, artifact: String) throws -> Data? {
         try gate.withReader { try $0.query("SELECT body FROM subject_doc WHERE subject_key=? AND artifact_key=?", [key, artifact]).first?.first as? Data }
+    }
+    public func subjectDocumentWithPublication(_ key: String, artifact: String) throws -> OfflineSubjectDocumentSnapshot? {
+        try gate.withReader { db in
+            guard let publication = try db.optionalInt("SELECT publication_id FROM subject WHERE key=?", [key]),
+                  let body = try db.query("SELECT body FROM subject_doc WHERE subject_key=? AND artifact_key=?", [key, artifact]).first?.first as? Data else {
+                return nil
+            }
+            return .init(publicationId: publication, body: body)
+        }
     }
     public func subjectStatus(_ key: String) throws -> OfflineSubjectStatus? {
         try gate.withReader { try $0.text("SELECT value FROM meta WHERE key=?", ["subject_status:\(key)"]).flatMap(OfflineSubjectStatus.init(rawValue:)) }
@@ -239,7 +336,7 @@ public final class OfflineReadStore: OfflineReadSource, Sendable {
     private static func stat(_ row: [Any?], subject: String) -> OfflineRankingRow? {
         guard let rank = row[0] as? Int64 else { return nil }
         let payload = (row[5] as? Data).map { String(decoding: $0, as: UTF8.self) } ?? (row[5] as? String)
-        return .init(subject: subject, rank: Int(rank), score: row[1] as? Int64, pct: (row[2] as? Int64).map(Int.init), fc: (row[3] as? Int64).map(Int.init), played: (row[4] as? Int64).map(Int.init), payload: payload)
+        return .init(subject: subject, rank: Int(rank), score: row[1] as? Int64, pct: (row[2] as? Int64).map(Int.init), fc: (row[3] as? Int64).map(Int.init), played: (row[4] as? Int64).map(Int.init), payload: payload, scope: row.count > 6 ? row[6] as? String : nil)
     }
     private static func stats(_ db: OfflineSQLiteConnection, scope: String, metric: Int, domain: Int, kind: Int, account: String?) throws -> [OfflineRankingRow] {
         let table = kind == 0 ? "player_stat" : "band_stat", subject = kind == 0 ? "account" : "band"

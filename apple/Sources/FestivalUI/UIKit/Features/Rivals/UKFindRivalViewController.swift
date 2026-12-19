@@ -143,6 +143,7 @@ final class UKFindRivalViewController: UKFormViewController, UITextFieldDelegate
             let next: Phase
             do {
                 try await Task.sleep(for: .milliseconds(250))
+                try session.requireOnline(.playerSearch)
                 let response = try await session.client().searchPlayers(query: term)
                 try Task.checkCancellation()
                 next = .results(response.results)

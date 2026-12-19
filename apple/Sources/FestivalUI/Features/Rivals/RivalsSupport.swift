@@ -82,6 +82,7 @@ struct RivalRowContent<Rival: RivalRowDisplayable>: View {
     let rival: Rival
     let direction: RivalDirection
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.rivalRowGated) private var isGated
 
     private var name: String { rival.displayName ?? "Unknown Player" }
     private var copy: RivalRowCopy { RivalRowCopy(name: rival.displayName, behindCount: rival.behindCount, aheadCount: rival.aheadCount) }
@@ -113,6 +114,7 @@ struct RivalRowContent<Rival: RivalRowDisplayable>: View {
             Image(systemName: "chevron.forward")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(FestivalText.deemphasized)
+                .opacity(isGated ? 0 : 1)
         }
         // The row link's label centres wrapped text by default.
         .multilineTextAlignment(.leading)
@@ -120,6 +122,40 @@ struct RivalRowContent<Rival: RivalRowDisplayable>: View {
         .accessibilityElement(children: .combine)
         .accessibilityLabel(copy.accessibilityLabel)
         .accessibilityAddTraits(.isButton)
+        .accessibilityHint(isGated ? "Player profile is available when online." : "")
+    }
+}
+
+private struct RivalRowGatedKey: EnvironmentKey { static let defaultValue = false }
+
+extension EnvironmentValues {
+    var rivalRowGated: Bool {
+        get { self[RivalRowGatedKey.self] }
+        set { self[RivalRowGatedKey.self] = newValue }
+    }
+}
+
+/// Keeps a rival row's identity while gating absent offline profiles.
+struct RivalProfileLink<Label: View>: View {
+    let session: FestivalSession
+    let accountId: String
+    let route: AppRoute
+    let label: Label
+    @State private var allowed = true
+
+    init(session: FestivalSession, accountId: String, route: AppRoute, @ViewBuilder label: () -> Label) {
+        self.session = session
+        self.accountId = accountId
+        self.route = route
+        self.label = label()
+    }
+
+    var body: some View {
+        ListDetailLink(value: route) { label.environment(\.rivalRowGated, !allowed) }
+            .disabled(!allowed)
+            .task(id: session.syncToken(for: [.offlineData])) {
+                allowed = await session.dataRouter.allowsProfile(accountId)
+            }
     }
 }
 

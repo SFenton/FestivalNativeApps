@@ -145,7 +145,8 @@ private actor SongsFailureTransport: HTTPTransport {
     #expect(await transport.readCount() == 0)
     connectivity.state = .online
     for _ in 0..<150 {
-        if session.committedCatalogPayload != nil { break }
+        if session.committedCatalogPayload != nil,
+           case .idle = session.songsSyncEngine.activity { break }
         try? await Task.sleep(for: .milliseconds(10))
     }
     #expect(session.committedCatalogPayload?.catalog.songs.first?.songId == "fallback-song")
@@ -1205,7 +1206,7 @@ private actor DivergedUnavailableResetTransport: HTTPTransport {
                       "publicationId": 21,
                       "currentSeason": 9,
                       "totalCount": 99,
-                      "manifestDigest": "mismatch",
+                      "manifestDigest": "\(String(repeating: "c", count: 64))",
                       "reset": false,
                       "items": [{
                         "songId": "new-song",

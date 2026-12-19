@@ -746,6 +746,7 @@ final class UKFootnoteLabel: UILabel {
         lineBreakMode = .byWordWrapping
         setContentCompressionResistancePriority(.required, for: .vertical)
         translatesAutoresizingMaskIntoConstraints = false
+        isAccessibilityElement = true
     }
 
     @available(*, unavailable)

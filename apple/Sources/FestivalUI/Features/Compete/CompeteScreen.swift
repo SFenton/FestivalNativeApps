@@ -99,7 +99,7 @@ struct CompeteScreen: View {
                 stackedHub
             }
         } secondary: {
-            CompeteRivalsCarousel(scopes: loadKey.scopes, model: model, retry: retryFailedReads)
+            CompeteRivalsCarousel(session: session, scopes: loadKey.scopes, model: model, retry: retryFailedReads)
         }
         // The Duo panes' one first-load window, rushed by a swipe in either carousel
         // (load-transition R5). The stacked hub installs its own inside its scroll view.
@@ -195,7 +195,7 @@ struct CompeteScreen: View {
                 ForEach(Array(loadKey.scopes.enumerated()), id: \.element) { offset, scope in
                     RivalInstrumentSongCard(
                         scope: scope, state: model.rivals[scope] ?? .loading,
-                        registersQuickLink: false,
+                        session: session, registersQuickLink: false,
                         emptyMessage: "No rivals found for \(scope.label) yet.",
                         entranceIndex: rivalsHeaderIndex + 1 + offset, retry: retryFailedReads
                     )
@@ -319,7 +319,7 @@ struct CompeteInstrumentLeaderboardSection: View {
                     ForEach(payload.rankings.entries) { entry in
                         AccountRankingRow(
                             entry: entry, metric: .totalscore,
-                            isSelected: isSelected(entry.accountId), cardSurface: true
+                            isSelected: isSelected(entry.accountId), cardSurface: true, session: session
                         )
                     }
                     if let spotlight {
@@ -382,6 +382,7 @@ struct CompeteInstrumentLeaderboardSection: View {
         .buttonStyle(.plain)
         .accessibilityLabel(CompetePreviewSpotlight.action(for: entry).footerLabel(for: .player, rank: rank))
         .accessibilityIdentifier("fst.compete.leaderboard-card.\(scope.id).spotlight")
+        .disabled(session.dataRouter.connectivity == .offline && rank > OfflineSyncLimits.topN)
     }
 }
 

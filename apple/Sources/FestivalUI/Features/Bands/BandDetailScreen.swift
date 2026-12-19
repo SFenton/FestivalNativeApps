@@ -41,8 +41,23 @@ struct BandDetailScreen: View {
     @AppStorage(ExperimentalRanks.storageKey) private var experimentalRanks = ExperimentalRanks.defaultValue
     @State private var songsById: [String: Song] = [:]
     @State private var quickLinks = QuickLinksController()
-    @State private var lastSyncToken: SyncRefreshToken?
+    @State private var lastDataToken: SyncRefreshToken?
+    @State private var lastOfflineToken: SyncRefreshToken?
+    @State private var lastConnectivity: SyncConnectivityState?
+    @State private var pendingOnlineRecovery = false
+    @State private var pendingHistoryRecovery = false
+    @State private var pendingSongsRecovery = false
+    @State private var pendingSongLookupRecovery = false
+    @State private var historyLoadToken = 0
+    @State private var songsLoadToken = 0
+    @State private var historyRestoreState: RankLoadState<BandRankHistoryResponse>?
+    @State private var songsRestoreState: RankLoadState<BandSongExtremesResponse>?
     @State private var loadGeneration = 0
+    @State private var summary = false
+    @State private var summaryNotice: OfflineSyncAvailability?
+    @State private var hasFullDetail = false
+    @State private var tier = OfflineProfileTier.unknown
+    @State private var committedBandMetrics: Set<BandRankingMetric> = []
     /// History card width, so the chart opens on its final page size.
     @State private var historyCardWidth: CGFloat = 0
     @Environment(\.deviceLayout) private var layout
@@ -140,17 +155,27 @@ struct BandDetailScreen: View {
         .task {
             await loadSongLookup(generation: loadGeneration)
         }
-        .task(id: SyncTaskTrigger(token: session.syncToken(for: Self.syncDomains), isLoaded: isDetailLoaded)) {
-            let token = session.syncToken(for: Self.syncDomains)
-            guard case .loaded = detailState else { return }
-            guard let previous = lastSyncToken else {
-                lastSyncToken = token
+        .task(id: SyncTaskTrigger(token: session.syncToken(for: Self.syncDomains), canRefresh: canSyncRefresh)) {
+            let dataToken = session.syncToken(for: Self.dataSyncDomains)
+            let offlineToken = session.syncToken(for: [.offlineData])
+            guard canSyncRefresh else { return }
+            guard let previousData = lastDataToken, let previousOffline = lastOfflineToken else {
+                lastDataToken = dataToken
+                lastOfflineToken = offlineToken
+                lastConnectivity = session.dataRouter.connectivity
                 return
             }
-            guard previous != token else { return }
+            let dataChanged = previousData != dataToken
+            let offlineChanged = previousOffline != offlineToken
+            guard dataChanged || offlineChanged else { return }
+            if !detailState.isOfflineFailure, !dataChanged, offlineChanged {
+                if await refreshOfflineGatingInPlace(offlineToken: offlineToken) { return }
+            }
             var delaySeconds: UInt64 = 2
-            while !Task.isCancelled, lastSyncToken != token,
-                  session.syncToken(for: Self.syncDomains) == token {
+            while !Task.isCancelled,
+                  (lastDataToken != dataToken || lastOfflineToken != offlineToken),
+                  session.syncToken(for: Self.dataSyncDomains) == dataToken,
+                  session.syncToken(for: [.offlineData]) == offlineToken {
                 if await refreshInPlace() { break }
                 try? await Task.sleep(nanoseconds: delaySeconds * 1_000_000_000)
                 delaySeconds = min(delaySeconds * 2, 30)
@@ -196,6 +221,15 @@ struct BandDetailScreen: View {
                         .padding(.horizontal, 4)
                         .padding(.bottom, -12)
                     }
+                    if summary {
+                        if let summaryNotice {
+                            ServiceStatusInline(.offlineUnavailable(.sync(summaryNotice)), scope: "band-summary", fallbackTitle: summaryNotice.title, retry: {})
+                        }
+                        Text("Only unfiltered global ranking statistics are available offline.")
+                            .font(.footnote)
+                            .foregroundStyle(FestivalText.deemphasized)
+                            .accessibilityIdentifier("fst.band.offline-summary-note")
+                    }
                     // New content fades in as it loads (`Common/FadeInOnLoad.swift`).
                     membersSection(detail).festivalFadeIn(isLoaded: true, index: 0)
                     summarySection(detail).festivalFadeIn(isLoaded: true, index: 1)
@@ -212,14 +246,16 @@ struct BandDetailScreen: View {
             .festivalRefreshable {
                 loadGeneration += 1
                 let generation = loadGeneration
-                let startedToken = session.syncToken(for: Self.syncDomains)
+                let startedDataToken = session.syncToken(for: Self.dataSyncDomains)
+                let startedOfflineToken = session.syncToken(for: [.offlineData])
                 let detailOK = await loadDetail(force: true, generation: generation)
                 let historyOK = await loadHistory(generation: generation)
                 let songsOK = await loadSongs(generation: generation)
                 let lookupOK = await loadSongLookup(generation: generation)
                 if detailOK && historyOK && songsOK && lookupOK,
                    !Task.isCancelled, generation == loadGeneration {
-                    lastSyncToken = startedToken
+                    lastDataToken = startedDataToken
+                    lastOfflineToken = startedOfflineToken
                 }
             }
         }
@@ -244,7 +280,7 @@ struct BandDetailScreen: View {
                 alignment: .leading, spacing: 8
             ) {
                 ForEach(detail.members) { member in
-                    BandMemberCard(member: member)
+                    BandMemberCard(member: member, session: session)
                 }
             }
         }
@@ -294,10 +330,10 @@ struct BandDetailScreen: View {
         VStack(alignment: .leading, spacing: 8) {
             heading("Band Statistics")
             PlayerStatGrid(
-                tiles: Self.statisticsTiles(
+                tiles: PlayerProfileTiles.gate(Self.statisticsTiles(
                     detail, bandType: bandType, bestSongId: bestSongId,
                     experimentalRanks: experimentalRanks, linkFilter: tileLink
-                ),
+                ), using: linkState),
                 scope: "statistics", identifierPrefix: Self.statIdentifierPrefix, onSelect: open
             )
         }
@@ -387,11 +423,25 @@ struct BandDetailScreen: View {
         navigator == nil ? nil : link
     }
 
+    private func linkState(_ link: PlayerStatLink?) -> TileLinkState {
+        ProfileLinkCapabilities.resolve(
+            tier: tier,
+            connectivity: session.dataRouter.connectivity,
+            isRankingAvailable: { link in
+                if case let .bandRankings(_, metric, _) = link {
+                    return committedBandMetrics.contains(metric)
+                }
+                return false
+            }
+        )(link)
+    }
+
     /// Follow a tapped tile through the root navigator (web
     /// `onNavigateToBandLeaderboard` / `onNavigateToSongDetail`).
     ///
     /// - Parameter link: The tapped tile's link.
     private func open(_ link: PlayerStatLink) {
+        guard !linkState(link).isGated else { return }
         navigator?.follow(link, session: session)
     }
 
@@ -508,7 +558,15 @@ struct BandDetailScreen: View {
                 } else {
                     VStack(spacing: 8) {
                         ForEach(rows) { entry in
-                            BandSongRow(entry: entry, song: songsById[entry.songId], session: session)
+                            BandSongRow(
+                                entry: entry, song: songsById[entry.songId], session: session,
+                                isGated: !BandDetailOfflinePolicy.allowsSongNavigation(
+                                    connectivity: session.dataRouter.connectivity,
+                                    summary: summary,
+                                    tier: tier,
+                                    hasCatalogSong: songsById[entry.songId] != nil
+                                )
+                            )
                         }
                     }
                     .festivalFadeIn(isLoaded: true)
@@ -523,7 +581,7 @@ struct BandDetailScreen: View {
 
     private struct SyncTaskTrigger: Equatable {
         let token: SyncRefreshToken
-        let isLoaded: Bool
+        let canRefresh: Bool
     }
 
     private var isDetailLoaded: Bool {
@@ -531,9 +589,121 @@ struct BandDetailScreen: View {
         return false
     }
 
-    private static let syncDomains: [SyncRefreshDomain] = [
-        .publication, .selectedPlayerScores, .selectedBandScores, .songs, .offlineData,
+    private var canSyncRefresh: Bool {
+        isDetailLoaded || detailState.isOfflineFailure
+    }
+
+    private static let dataSyncDomains: [SyncRefreshDomain] = [
+        .publication, .selectedPlayerScores, .selectedBandScores, .songs,
     ]
+
+    private static let syncDomains: [SyncRefreshDomain] = dataSyncDomains + [.offlineData]
+
+    /// Re-evaluates offline link gating and summary state in place without issuing HTTP reads
+    /// when full detail is already loaded; returns `false` when summary-only detail needs a
+    /// promotion reload (reconnected online or band SQLite committed).
+    @discardableResult
+    private func refreshOfflineGatingInPlace(offlineToken: SyncRefreshToken) async -> Bool {
+        guard let bandType, let teamKey, !teamKey.isEmpty else { return true }
+        let currentConnectivity = session.dataRouter.connectivity
+        let becameOnline = lastConnectivity == .offline && currentConnectivity != .offline
+        lastConnectivity = currentConnectivity
+        if currentConnectivity == .offline {
+            pendingOnlineRecovery = false
+            pendingHistoryRecovery = false
+            pendingSongsRecovery = false
+            pendingSongLookupRecovery = false
+            if case .loading = historyState {
+                historyState = historyRestoreState ?? .failed(.offlineUnavailable(.profileDetailRequiresConnection(.bandRankHistory)))
+                historyRestoreState = nil
+            }
+            if case .loading = songsState {
+                songsState = songsRestoreState ?? .failed(.offlineUnavailable(.profileDetailRequiresConnection(.bandExtremes)))
+                songsRestoreState = nil
+            }
+        } else if becameOnline {
+            pendingOnlineRecovery = true
+            if case .loaded = historyState {} else { pendingHistoryRecovery = true }
+            if case .loaded = songsState {} else { pendingSongsRecovery = true }
+            if songsById.isEmpty { pendingSongLookupRecovery = true }
+        }
+        let recoveredOnline = currentConnectivity != .offline && pendingOnlineRecovery
+        let id = await session.dataRouter.bandId(bandType: bandType, teamKey: teamKey) ?? bandId
+        let selected = session.selectedBand?.teamKey == teamKey
+        let updatedMetrics = await session.dataRouter.committedBandRankingMetrics(bandType: bandType)
+        let updatedTier = OfflineProfileTier.resolve(
+            isSelectedSubject: selected,
+            presence: await session.dataRouter.bandPresence(
+                id, artifacts: OfflineReadRequest.bandProfile(bandId: id, bandType: bandType, teamKey: teamKey).requiredArtifacts
+            )
+        )
+        let decision = await session.offlineRoute(
+            .bandProfile(bandId: id, bandType: bandType, teamKey: teamKey), selected: selected
+        )
+        guard !Task.isCancelled else { return true }
+        committedBandMetrics = updatedMetrics
+        let transition = BandDetailOfflinePolicy.retainsGatedFullDetail(
+            route: decision.route,
+            hasFullDetail: hasFullDetail,
+            isLoaded: isDetailLoaded,
+            connectivity: session.dataRouter.connectivity
+        )
+        if hasFullDetail {
+            tier = updatedTier
+            summary = transition.summary
+            summaryNotice = transition.notice
+            if recoveredOnline {
+                let needsHistory: Bool
+                if case .failed = historyState { needsHistory = true } else { needsHistory = pendingHistoryRecovery }
+                if needsHistory {
+                    pendingHistoryRecovery = true
+                    _ = await loadHistory(generation: loadGeneration)
+                    guard !Task.isCancelled else { return true }
+                    pendingHistoryRecovery = false
+                }
+                let needsSongs: Bool
+                if case .failed = songsState { needsSongs = true } else { needsSongs = pendingSongsRecovery }
+                if needsSongs {
+                    pendingSongsRecovery = true
+                    _ = await loadSongs(generation: loadGeneration)
+                    guard !Task.isCancelled else { return true }
+                    pendingSongsRecovery = false
+                }
+                if pendingSongLookupRecovery || songsById.isEmpty {
+                    pendingSongLookupRecovery = true
+                    let nonSongsBefore = session.syncToken(for: [.publication, .selectedBandScores])
+                    let songsBefore = session.syncToken(for: [.songs])
+                    _ = await loadSongLookup(generation: loadGeneration)
+                    guard !Task.isCancelled else { return true }
+                    pendingSongLookupRecovery = false
+                    // Absorb only the `.songs` revision emitted by our own `session.catalog()` call
+                    // so a freshly recovered lookup does not trigger a redundant full-band reload.
+                    if session.syncToken(for: [.publication, .selectedBandScores]) == nonSongsBefore,
+                       session.syncToken(for: [.songs]) != songsBefore,
+                       lastDataToken != nil {
+                        lastDataToken = session.syncToken(for: Self.dataSyncDomains)
+                    }
+                }
+                pendingOnlineRecovery = false
+            }
+            lastOfflineToken = offlineToken
+            return true
+        }
+        let hasLocalFullDetail: Bool
+        if case .local = decision.route { hasLocalFullDetail = true } else { hasLocalFullDetail = false }
+        if currentConnectivity != .offline || hasLocalFullDetail {
+            pendingOnlineRecovery = false
+            pendingHistoryRecovery = false
+            pendingSongsRecovery = false
+            pendingSongLookupRecovery = false
+            return false
+        }
+        tier = selected ? .selectedUnsynced : .leaderboardSummary
+        summary = transition.summary
+        summaryNotice = transition.notice
+        lastOfflineToken = offlineToken
+        return true
+    }
 
     /// Load the band's ranking row, then its history and songs.
     ///
@@ -552,21 +722,62 @@ struct BandDetailScreen: View {
         } else {
             expectedGeneration = loadGeneration
         }
-        let startedToken = session.syncToken(for: Self.syncDomains)
+        let startedDataToken = session.syncToken(for: Self.dataSyncDomains)
+        let startedOfflineToken = session.syncToken(for: [.offlineData])
+        lastConnectivity = session.dataRouter.connectivity
+        pendingOnlineRecovery = false
+        pendingHistoryRecovery = false
+        pendingSongsRecovery = false
+        pendingSongLookupRecovery = false
+        historyRestoreState = nil
+        songsRestoreState = nil
         if force, case .loaded = detailState {} else if force { detailState = .loading }
         do {
+            let id = await session.dataRouter.bandId(bandType: bandType, teamKey: teamKey) ?? bandId
+            let selected = session.selectedBand?.teamKey == teamKey
+            committedBandMetrics = await session.dataRouter.committedBandRankingMetrics(bandType: bandType)
+            tier = OfflineProfileTier.resolve(isSelectedSubject: selected, presence: await session.dataRouter.bandPresence(
+                id, artifacts: OfflineReadRequest.bandProfile(bandId: id, bandType: bandType, teamKey: teamKey).requiredArtifacts))
+            let decision = await session.offlineRoute(.bandProfile(bandId: id, bandType: bandType, teamKey: teamKey), selected: selected)
+            let transition = BandDetailOfflinePolicy.retainsGatedFullDetail(
+                route: decision.route,
+                hasFullDetail: hasFullDetail,
+                isLoaded: isDetailLoaded,
+                connectivity: session.dataRouter.connectivity
+            )
+            if transition.retain {
+                summary = transition.summary
+                summaryNotice = transition.notice
+                return true
+            }
             let payload = try await session.bandProfile(bandType: bandType, teamKey: teamKey)
             try Task.checkCancellation()
             guard expectedGeneration == loadGeneration else { return false }
+            let isSummaryPayload = transition.summary || payload.isSummary
+            summary = isSummaryPayload
+            summaryNotice = isSummaryPayload ? transition.notice : nil
+            if isSummaryPayload {
+                if !hasFullDetail { tier = selected ? .selectedUnsynced : .leaderboardSummary }
+            } else {
+                hasFullDetail = true
+            }
             totalRankedTeams = payload.totalRankedTeams
             detailState = .loaded(payload.detail)
             if !InPlaceRefreshTask.isBackground {
-                lastSyncToken = startedToken
+                lastDataToken = startedDataToken
+                lastOfflineToken = startedOfflineToken
             }
             return true
         } catch {
             guard !Task.isCancelled, expectedGeneration == loadGeneration else { return false }
-            if case .loaded = detailState {} else { detailState = .failed(ServiceIssue(error)) }
+            if case .loaded = detailState {} else {
+                detailState = .failed(ServiceIssue(error))
+                if !InPlaceRefreshTask.isBackground {
+                    lastDataToken = startedDataToken
+                    lastOfflineToken = startedOfflineToken
+                }
+            }
+            if summary { return false }
             return false
         }
     }
@@ -574,16 +785,32 @@ struct BandDetailScreen: View {
     @discardableResult
     private func loadHistory(generation: Int? = nil) async -> Bool {
         guard let bandType, let teamKey, !teamKey.isEmpty else { return false }
+        if summary, (!hasFullDetail || session.dataRouter.connectivity == .offline) {
+            if case .loaded = historyState {} else { historyState = .failed(.offlineUnavailable(.profileDetailRequiresConnection(.bandRankHistory))) }
+            return true
+        }
         let expectedGeneration = generation ?? loadGeneration
+        historyLoadToken += 1
+        let token = historyLoadToken
+        if case .loading = historyState {} else { historyRestoreState = historyState }
         if case .loaded = historyState {} else { historyState = .loading }
         do {
             let payload = try await session.bandRankHistory(bandType: bandType, teamKey: teamKey)
             try Task.checkCancellation()
-            guard expectedGeneration == loadGeneration else { return false }
+            guard expectedGeneration == loadGeneration, token == historyLoadToken else { return false }
+            historyRestoreState = nil
             historyState = .loaded(payload.response)
             return true
         } catch {
-            guard !Task.isCancelled, expectedGeneration == loadGeneration else { return false }
+            guard expectedGeneration == loadGeneration, token == historyLoadToken else { return false }
+            if Task.isCancelled {
+                if case .loading = historyState {
+                    historyState = historyRestoreState ?? .failed(.offlineUnavailable(.profileDetailRequiresConnection(.bandRankHistory)))
+                }
+                historyRestoreState = nil
+                return false
+            }
+            historyRestoreState = nil
             if case .loaded = historyState {} else { historyState = .failed(ServiceIssue(error)) }
             return false
         }
@@ -592,16 +819,32 @@ struct BandDetailScreen: View {
     @discardableResult
     private func loadSongs(generation: Int? = nil) async -> Bool {
         guard let bandType, let teamKey, !teamKey.isEmpty else { return false }
+        if summary, (!hasFullDetail || session.dataRouter.connectivity == .offline) {
+            if case .loaded = songsState {} else { songsState = .failed(.offlineUnavailable(.profileDetailRequiresConnection(.bandExtremes))) }
+            return true
+        }
         let expectedGeneration = generation ?? loadGeneration
+        songsLoadToken += 1
+        let token = songsLoadToken
+        if case .loading = songsState {} else { songsRestoreState = songsState }
         if case .loaded = songsState {} else { songsState = .loading }
         do {
             let payload = try await session.bandSongExtremes(bandType: bandType, teamKey: teamKey)
             try Task.checkCancellation()
-            guard expectedGeneration == loadGeneration else { return false }
+            guard expectedGeneration == loadGeneration, token == songsLoadToken else { return false }
+            songsRestoreState = nil
             songsState = .loaded(payload.response)
             return true
         } catch {
-            guard !Task.isCancelled, expectedGeneration == loadGeneration else { return false }
+            guard expectedGeneration == loadGeneration, token == songsLoadToken else { return false }
+            if Task.isCancelled {
+                if case .loading = songsState {
+                    songsState = songsRestoreState ?? .failed(.offlineUnavailable(.profileDetailRequiresConnection(.bandExtremes)))
+                }
+                songsRestoreState = nil
+                return false
+            }
+            songsRestoreState = nil
             if case .loaded = songsState {} else { songsState = .failed(ServiceIssue(error)) }
             return false
         }
@@ -609,14 +852,19 @@ struct BandDetailScreen: View {
 
     @discardableResult
     private func refreshInPlace() async -> Bool {
-        guard case .loaded = detailState else { return false }
+        guard canSyncRefresh else { return false }
         loadGeneration += 1
         let generation = loadGeneration
-        let startedToken = session.syncToken(for: Self.syncDomains)
+        let startedDataToken = session.syncToken(for: Self.dataSyncDomains)
+        let startedOfflineToken = session.syncToken(for: [.offlineData])
         var allSucceeded = false
         await InPlaceRefreshTask.run {
+            let detailOK = await loadDetail(generation: generation)
+            guard detailOK else {
+                allSucceeded = false
+                return
+            }
             allSucceeded = await withTaskGroup(of: Bool.self) { group in
-                group.addTask { await loadDetail(generation: generation) }
                 group.addTask { await loadHistory(generation: generation) }
                 group.addTask { await loadSongs(generation: generation) }
                 group.addTask { await loadSongLookup(generation: generation) }
@@ -626,7 +874,8 @@ struct BandDetailScreen: View {
             }
         }
         guard allSucceeded, !Task.isCancelled, generation == loadGeneration else { return false }
-        lastSyncToken = startedToken
+        lastDataToken = startedDataToken
+        lastOfflineToken = startedOfflineToken
         return true
     }
 
@@ -646,7 +895,59 @@ struct BandDetailScreen: View {
             )
             return true
         } catch {
-            return false
+            return session.dataRouter.connectivity == .offline && (!songsById.isEmpty || summary)
+        }
+    }
+}
+
+// MARK: - BandDetailOfflinePolicy
+
+/// Pure offline-transition rules shared by macOS (`BandDetailScreen`) and UIKit
+/// (`UKBandDetailViewController`).
+enum BandDetailOfflinePolicy {
+    /// Whether a band song row can open Song Detail for the current connectivity, tier and
+    /// summary mode.
+    ///
+    /// - Parameters:
+    ///   - connectivity: Current router connectivity.
+    ///   - summary: Whether the band detail is in offline summary / gated mode.
+    ///   - tier: Resolved offline capability tier for the band.
+    ///   - hasCatalogSong: Whether the song exists in the loaded song lookup.
+    /// - Returns: `true` when tapping the row may navigate to Song Detail.
+    static func allowsSongNavigation(
+        connectivity: SyncConnectivityState,
+        summary: Bool,
+        tier: OfflineProfileTier,
+        hasCatalogSong: Bool
+    ) -> Bool {
+        if connectivity != .offline { return !summary && hasCatalogSong }
+        return !summary && tier == .selectedSynced && hasCatalogSong
+    }
+
+    /// Whether an already-loaded full band detail should retain its mounted sections in gated
+    /// summary mode instead of tearing down or keeping ungated links after going offline.
+    ///
+    /// - Parameters:
+    ///   - route: Router decision for the band profile read.
+    ///   - hasFullDetail: Whether full band detail was previously loaded in this screen.
+    ///   - isLoaded: Whether `detailState` is currently `.loaded`.
+    ///   - connectivity: Current router connectivity.
+    /// - Returns: Whether to retain the mounted full detail, the new `summary` flag, and any
+    ///   inline availability notice.
+    static func retainsGatedFullDetail(
+        route: OfflineRoute,
+        hasFullDetail: Bool,
+        isLoaded: Bool,
+        connectivity: SyncConnectivityState
+    ) -> (retain: Bool, summary: Bool, notice: OfflineSyncAvailability?) {
+        guard connectivity == .offline, hasFullDetail, isLoaded else {
+            if case let .summary(notice) = route { return (false, true, notice) }
+            return (false, false, nil)
+        }
+        switch route {
+        case let .summary(notice): return (true, true, notice)
+        case .unavailable: return (true, true, nil)
+        case .local, .localClampedPage, .live: return (false, false, nil)
         }
     }
 }
@@ -660,6 +961,9 @@ struct BandMemberCard: View {
     static let minimumWidth: CGFloat = 240
 
     let member: BandMember
+    var session: FestivalSession? = nil
+    @State private var localAllowsProfile: Bool?
+    private var isGated: Bool { session?.dataRouter.connectivity == .offline && localAllowsProfile != true }
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
@@ -683,6 +987,7 @@ struct BandMemberCard: View {
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(FestivalText.deemphasized)
                     .accessibilityHidden(true)
+                    .opacity(isGated ? 0 : 1)
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
@@ -691,12 +996,16 @@ struct BandMemberCard: View {
             .contentShape(Rectangle())
         }
         .festivalRowButtonStyle()
+        .disabled(isGated)
         // `.combine` keeps the link's press for VoiceOver on the Mac (#467).
         .accessibilityElement(children: .combine)
         .accessibilityLabel(Self.spokenLabel(member))
-        .accessibilityHint("Opens player profile")
+        .accessibilityHint(isGated ? "Profile unavailable" : "Opens player profile")
         .accessibilityAddTraits(.isButton)
         .accessibilityIdentifier("fst.band.member.\(member.accountId)")
+        .task(id: session?.syncToken(for: [.offlineData])) {
+            if let session { localAllowsProfile = await session.dataRouter.allowsProfile(member.accountId) }
+        }
     }
 
     /// Web `aria-label` "View {name}", plus the instruments the card shows.
@@ -719,20 +1028,21 @@ struct BandSongRow: View {
     /// The catalogue song, or nil before the catalogue answers or for an unknown id.
     let song: Song?
     let session: FestivalSession
+    var isGated = false
+    @Environment(\.festivalFadeInEnabled) private var fadeEnabled
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @AppStorage("fst.accessibility.reduceMotion") private var appReduceMotion = false
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
-        Group {
-            if let song {
-                NavigationLink(value: AppRoute.songDetail(song)) { card }
-                    .festivalRowButtonStyle(cornerRadius: 12)
-                    .accessibilityAddTraits(.isButton)
-                    .accessibilityHint("Opens the song")
-            } else {
-                card
-            }
+        NavigationLink(value: song.map(AppRoute.songDetail) ?? .bands) {
+            card
         }
+        .festivalRowButtonStyle(cornerRadius: 12)
+        .disabled(song == nil || isGated)
+        .accessibilityAddTraits(song == nil ? [] : .isButton)
+        .accessibilityHint(isGated ? "Song details are available when online." : song == nil ? "" : "Opens the song")
         // `.combine` keeps the link's press for VoiceOver on the Mac (#467).
         .accessibilityElement(children: .combine)
         .accessibilityLabel(Self.spokenLabel(entry, song: song))
@@ -775,6 +1085,12 @@ struct BandSongRow: View {
             }
             .marqueeSync()
             Spacer(minLength: 0)
+            Image(systemName: "chevron.forward")
+                .font(.footnote.weight(.semibold)).foregroundStyle(FestivalText.deemphasized)
+                .opacity(song != nil && !isGated ? 1 : 0).accessibilityHidden(true)
+                .animation(InPlaceRefreshMotion.swiftUIAnimation(reduceMotion: systemReduceMotion || appReduceMotion,
+                    stillBackground: DebugAnimationOverride.stillBackground, keepFades: DebugAnimationOverride.keepFades,
+                    fadeInEnabled: fadeEnabled), value: isGated)
         }
     }
 

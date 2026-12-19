@@ -211,8 +211,8 @@ struct AllRivalsScreen: View {
                     Section {
                         FestivalGlassSection {
                             ForEach(bucket.rows) { row in
-                                ListDetailLink(
-                                    value: AppRoute.rivalDetail(
+                                RivalProfileLink(
+                                    session: session, accountId: row.accountId, route: AppRoute.rivalDetail(
                                         rivalId: row.accountId, name: row.displayName, scope: scope
                                     )
                                 ) {

@@ -380,6 +380,36 @@ def check_sync_storage_guards(root: Path, report: Report) -> None:
                 )
 
 
+def check_offline_routing_guards(root: Path, report: Report) -> None:
+    """Keep local publication provenance and shared UI identities enforceable."""
+    router = "apple/Sources/FestivalUI/App/DataSourceRouter.swift"
+    path = root / router
+    if path.is_file():
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            if not COMMENT.match(line) and re.search(r"\bobserve\s*\(\s*publicationId\s*:", line):
+                report.errors.append(f"{router}:{number}: local reads must never observe a publication")
+    for rel in (
+        "apple/Sources/FestivalUI/Features/Profile/PlayerStatGrid.swift",
+        "apple/Sources/FestivalUI/Features/Profile/PlayerPercentileTable.swift",
+    ):
+        path = root / rel
+        if not path.is_file():
+            continue
+        text = path.read_text(encoding="utf-8")
+        if re.search(r"if\s+(?:let\s+link\s*=\s*tile\.link|let\s+link\s*=\s*state\.link)", text):
+            if not re.search(r"\.disabled\(", text):
+                report.errors.append(f"{rel}: enabled/gated tiles must preserve one disabled button identity")
+    for rel in source_files(root, "apple/Sources/FestivalUI/**/*.swift"):
+        if rel in {router, "apple/Sources/FestivalUI/App/FestivalSession.swift",
+                   "apple/Sources/FestivalUI/App/FestivalLaunch.swift"} or "/Offline" in rel:
+            continue
+        for number, line in enumerate((root / rel).read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+            if COMMENT.match(line):
+                continue
+            if re.search(r"\bofflineReadStore\b|\bOfflineReadStore\s*\(|\bOfflineSQLiteStore\s*\(", line):
+                report.errors.append(f"{rel}:{number}: committed reads must go through DataSourceRouter")
+
+
 def check_sync_settings_v4_guards(root: Path, report: Report) -> None:
     """Keep non-destructive Sync OFF and the explicit Clear contract enforceable."""
     banned = (
@@ -521,6 +551,7 @@ def check(root: Path = ROOT, web: Path | None = None) -> Report:
     check_artwork_publication_reconciliation(root, report)
     check_sync_storage_guards(root, report)
     check_sync_settings_v4_guards(root, report)
+    check_offline_routing_guards(root, report)
     ids = [p.get("id") for p in patterns]
     for dup in sorted({i for i in ids if ids.count(i) > 1}):
         report.errors.append(f"duplicate pattern id `{dup}`")

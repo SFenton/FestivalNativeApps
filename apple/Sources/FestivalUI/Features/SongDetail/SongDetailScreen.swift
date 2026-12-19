@@ -91,7 +91,7 @@ struct SongDetailScreen: View {
     private var pathInstruments: [Instrument] { SongDetailPlan.pathInstruments(visible: visibleInstruments) }
 
     private var shopOffer: ShopSong? {
-        hideShop ? nil : session.shopOffersById[song.songId]
+        hideShop || session.dataRouter.connectivity == .offline ? nil : session.shopOffersById[song.songId]
     }
 
     /// Item Shop, Paths and Quick Links wait for the first-load gate and appear with the
@@ -144,7 +144,8 @@ struct SongDetailScreen: View {
             .task(id: session.catalogRevision) {
                 guard let payload = session.committedCatalogPayload,
                       !payload.isStale,
-                      payload.observedPublicationId == session.publicationId,
+                      (session.dataRouter.connectivity == .offline
+                        || payload.observedPublicationId == session.publicationId),
                       let current = payload.catalog.songs.first(where: {
                           $0.songId == song.songId
                       }) else { return }
@@ -229,7 +230,7 @@ struct SongDetailScreen: View {
     /// A failure is the explicit completed-no-offer state (the page shows the Shop
     /// status error instead of the action).
     private func loadShopIfNeeded() async {
-        guard !hideShop, session.currentShop == nil,
+        guard session.dataRouter.connectivity != .offline, !hideShop, session.currentShop == nil,
               session.shopError == nil else { return }
         do {
             _ = try await session.shop()
@@ -399,7 +400,7 @@ struct SongDetailScreen: View {
                 // columns (#366), after them in page order like the web's band block.
                 SongDetailCardGrid(items: BandType.allCases) { index, bandType in
                     SongBandPreviewSection(
-                        song: song, bandType: bandType, state: bandPreviews,
+                        song: song, bandType: bandType, state: bandPreviews, session: session,
                         onRetry: { Task { await reloadBands() } }
                     )
                     .festivalFadeIn(isLoaded: true, index: previewInstruments.count + index + 3)

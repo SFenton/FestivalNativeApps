@@ -67,7 +67,7 @@ final class SyncActivityCenter {
     @ObservationIgnored private var engines: [SyncDomainID: any SyncDomainEngine] = [:]
     @ObservationIgnored private var tracking = Set<SyncDomainID>()
     @ObservationIgnored private var registrations: [SyncDomainID: UUID] = [:]
-    @ObservationIgnored private var observer: NSObjectProtocol?
+    @ObservationIgnored nonisolated(unsafe) private var observer: NSObjectProtocol?
     @ObservationIgnored private var instrumentsTask: Task<Void, Never>?
     @ObservationIgnored private var instrumentProbeTask: Task<Set<Instrument>, Never>?
     @ObservationIgnored private var instrumentProbe: @MainActor () async -> Set<Instrument>
@@ -88,7 +88,7 @@ final class SyncActivityCenter {
     @ObservationIgnored private var indicatorTask: Task<Void, Never>?
     @ObservationIgnored private var indicatorState = SyncActivityIndicatorTransition.hidden
     private var sceneBackgrounded = false
-    @ObservationIgnored private var lifecycleObservers: [NSObjectProtocol] = []
+    @ObservationIgnored nonisolated(unsafe) private var lifecycleObservers: [NSObjectProtocol] = []
     private(set) var indicatorVisible = false
     private(set) var indicatorHidesImmediately = true
     private(set) var connectivity: SyncConnectivityState = .unknown
@@ -127,11 +127,12 @@ final class SyncActivityCenter {
         ) { [weak self] _ in MainActor.assumeIsolated { self?.settingsChanged() } }
         #if os(macOS)
         for name in [NSApplication.didResignActiveNotification, NSApplication.didBecomeActiveNotification] {
+            let resigned = name == NSApplication.didResignActiveNotification
             lifecycleObservers.append(NotificationCenter.default.addObserver(
                 forName: name, object: nil, queue: .main
-            ) { [weak self] note in
+            ) { [weak self] _ in
                 MainActor.assumeIsolated {
-                    self?.sceneBackgrounded(note.name == NSApplication.didResignActiveNotification)
+                    self?.sceneBackgrounded(resigned)
                 }
             })
         }

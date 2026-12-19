@@ -38,6 +38,7 @@ struct SongScorePreview: View {
         case loading
         case loaded(LeaderboardPayload)
         case failed(String)
+        case unavailable(ServiceIssue)
     }
 
     /// Use the live client except when hosted tests provide a fixed visual state.
@@ -90,6 +91,10 @@ struct SongScorePreview: View {
                     } action: {
                         viewFullLink
                     }
+                case let .unavailable(issue):
+                    FestivalGlassSection {
+                        ServiceStatusInline(issue, scope: "song-detail.\(instrument.rawValue)", retry: { Task { await load() } })
+                    } action: { viewFullLink }
                 case let .loaded(payload):
                     previewRows(payload)
                 }
@@ -146,7 +151,7 @@ struct SongScorePreview: View {
     private var showsViewFull: Bool {
         switch state {
         case .loading: false
-        case .failed: true
+        case .failed, .unavailable: true
         case let .loaded(payload): !payload.leaderboard.entries.isEmpty
         }
     }
@@ -346,7 +351,8 @@ struct SongScorePreview: View {
         } catch {
             guard !Task.isCancelled, requested == requestKey, loadGeneration == generation else { return }
             if isBackground, loadedKey == requested, case .loaded = state { return }
-            state = .failed(error.localizedDescription)
+            if let error = error as? OfflineRoutingError { state = .unavailable(.offlineUnavailable(error.unavailability)) }
+            else { state = .failed(error.localizedDescription) }
         }
     }
 }

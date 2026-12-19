@@ -781,6 +781,7 @@ final class UKPlayerRankHistoryCardView: UIView, UKWidthDependent {
     private var loadTask: Task<Void, Never>?
     private let host = UIView()
     private var chart: UKRankHistoryChartView?
+    private let navigator: (any UKNavigating)?
     /// Called when the card's visibility or size may have changed (the page re-collects Quick Links).
     var onChange: (() -> Void)?
 
@@ -793,10 +794,11 @@ final class UKPlayerRankHistoryCardView: UIView, UKWidthDependent {
     ///   - accountId: Viewed account.
     ///   - instrument: Played, Settings-visible chart.
     ///   - preloaded: The page's finished history read, or nil to read here.
-    init(session: FestivalSession, accountId: String, instrument: Instrument, preloaded: PlayerRankHistoryCard.Phase?) {
+    init(session: FestivalSession, accountId: String, instrument: Instrument, preloaded: PlayerRankHistoryCard.Phase?, navigator: (any UKNavigating)? = nil) {
         self.session = session
         self.accountId = accountId
         self.instrument = instrument
+        self.navigator = navigator
         phase = preloaded ?? .loading
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
@@ -861,12 +863,12 @@ final class UKPlayerRankHistoryCardView: UIView, UKWidthDependent {
             section.ukContain(identifier: "fst.player.rank-history.\(instrument.rawValue).loading")
         case let .failed(issue):
             let section = UKGroupSectionView(title)
-            let status = UKServiceStatusInlineView(issue, scope: "player.rank-history.\(instrument.rawValue)") { [weak self] in
+            let status = UKServiceStatusInlineView(issue, scope: "player.rank-history.\(instrument.rawValue)", retry: { [weak self] in
                 self?.retry()
-            }
+            }, navigator: navigator)
             section.setRows([status])
             host.ukPin(section)
-            section.ukContain(identifier: "fst.player.rank-history.\(instrument.rawValue).error")
+            section.ukContain(identifier: issue == .offlineUnavailable(.profileDetailRequiresConnection(.rankHistory)) ? "fst.player.rank-history.offline" : "fst.player.rank-history.\(instrument.rawValue).error")
         case let .loaded(snapshots) where snapshots.isEmpty:
             isHidden = true
         case let .loaded(snapshots):

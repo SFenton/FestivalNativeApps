@@ -357,7 +357,10 @@ class UKSongBoardViewController: UIViewController, UKPageToolsProviding, UKBackg
             let pager = self.pager ?? UKRankingsPagerView(idPrefix: idPrefix, shell: context.shell)
             self.pager = pager
             pager.onChange = onPage
-            pager.show(pagerState)
+            let effective = session.dataRouter.connectivity == .offline
+                ? RankingsPagerState(page: pagerState.page, totalPages: min(pagerState.totalPages, OfflineSyncLimits.maxOfflinePage))
+                : pagerState
+            pager.show(effective)
             chrome.addArrangedSubview(ukChromePadded(
                 pager,
                 UIEdgeInsets(
@@ -367,6 +370,11 @@ class UKSongBoardViewController: UIViewController, UKPageToolsProviding, UKBackg
                     right: 0
                 )
             ))
+            if session.dataRouter.connectivity == .offline, pagerState.page >= OfflineSyncLimits.maxOfflinePage {
+                let note = UKLabel("Only the Top \(OfflineSyncLimits.topN) entries are stored offline.", style: .footnote, color: BrandUIColors.textMuted)
+                note.accessibilityIdentifier = "\(idPrefix).offline-boundary"
+                chrome.addArrangedSubview(ukChromePadded(note, UIEdgeInsets(top: 0, left: 16, bottom: 4, right: 16)))
+            }
         }
         chrome.accessibilityElements = chrome.arrangedSubviews
     }

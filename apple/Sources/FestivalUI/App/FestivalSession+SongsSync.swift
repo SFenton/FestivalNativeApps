@@ -26,11 +26,12 @@ extension FestivalSession {
             return
         }
         committedCatalog = payload
+        dispatchPublication(.setStaleDiskCatalog(payload.isStale))
         applyCatalogPresentation(payload)
         let candidates = payload.catalog.songs.compactMap(\.albumArt).filter {
             !$0.isEmpty
         }
-        await reconcileArtworkPaths(candidates)
+        reconcileArtworkPaths(candidates)
     }
 
     /// The coherent catalogue already held by the session, for quiet UI revisions.
@@ -47,7 +48,7 @@ extension FestivalSession {
         switch SongsCatalogSource.disposition(
             for: payload,
             currentPublicationId: publicationId,
-            pendingPublicationId: pendingPublicationId,
+            pendingPublicationId: unresolvedPublicationId,
             committed: committedCatalog,
             fixtureScenario: fixtureScenario
         ) {
@@ -56,7 +57,7 @@ extension FestivalSession {
         case .behind:
             return false
         case .initial:
-            publicationId = payload.observedPublicationId
+            dispatchPublication(.acceptInitialCatalogPublication(payload.observedPublicationId))
             committedCatalog = payload
             if previous == nil || previous?.catalog != payload.catalog
                 || previous?.isStale != payload.isStale {
@@ -65,7 +66,7 @@ extension FestivalSession {
                 let candidates = payload.catalog.songs.compactMap(\.albumArt).filter {
                     !$0.isEmpty
                 }
-                await reconcileArtworkPaths(candidates)
+                reconcileArtworkPaths(candidates)
             }
         case .quiet:
             committedCatalog = payload
@@ -80,12 +81,25 @@ extension FestivalSession {
             let candidates = payload.catalog.songs.compactMap(\.albumArt).filter {
                 !$0.isEmpty
             }
-            await reconcileArtworkPaths(candidates)
+            reconcileArtworkPaths(candidates)
         case let .stage(target):
+            if previous?.isStale == true, !payload.isStale,
+               publicationId == payload.observedPublicationId,
+               unresolvedPublicationId == nil {
+                committedCatalog = payload
+                applyCatalogPresentation(payload)
+                bumpSyncRevisions([.songs])
+                let candidates = payload.catalog.songs.compactMap(\.albumArt).filter { !$0.isEmpty }
+                reconcileArtworkPaths(candidates)
+                return true
+            }
+            guard target >= (unresolvedPublicationId ?? target) else { return false }
             songsSyncEngine.deliverCatalogForStaging(payload)
-            beginPublicationStaging(
-                target: target, catalog: payload, source: .engine
-            )
+            if publicationStageTask == nil {
+                beginPublicationStaging(
+                    target: target, catalog: payload, source: .engine
+                )
+            }
             if let publicationStageTask {
                 await publicationStageTask.value
             }

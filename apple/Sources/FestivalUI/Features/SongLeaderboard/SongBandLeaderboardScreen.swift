@@ -415,7 +415,8 @@ struct SongBandLeaderboardContent: View {
             if let payload = chromePayload {
                 RankingsPagerView(
                     page: page, totalPages: payload.leaderboard.pageCount,
-                    idPrefix: "fst.song-band-leaderboard", topPadding: spacing.pagerTop
+                    idPrefix: "fst.song-band-leaderboard", topPadding: spacing.pagerTop,
+                    offlinePageLimit: session.dataRouter.connectivity == .offline ? OfflineSyncLimits.maxOfflinePage : nil
                 ) { destination in
                     page = destination
                 }
@@ -495,6 +496,7 @@ struct SongBandLeaderboardContent: View {
                 }
                 .accessibilityLabel(action.footerLabel(for: .band, rank: entry.rank))
                 .accessibilityIdentifier("fst.song-band-leaderboard.spotlight-jump")
+                .disabled(!SelectedScoreFooterRow.allowsJump(rank: entry.rank, connectivity: session.dataRouter.connectivity))
             }
         }
         .reportsSelectedRowHeight($selectedRowHeight)
@@ -562,9 +564,9 @@ struct SongBandLeaderboardContent: View {
         case .loading:
             EmptyView()
         case let .failed(issue):
-            ServiceStatusView(issue, title: "Band scores unavailable") {
+            ServiceStatusView(issue, title: "Band scores unavailable", retry: {
                 Task { await load() }
-            }
+            }, onViewTop: { page = 1 })
             .frame(maxWidth: .infinity, minHeight: gateMinHeight)
         case let .loaded(result):
             let payload = result.payload
@@ -591,7 +593,7 @@ struct SongBandLeaderboardContent: View {
                             // The selected player's band, or the band this page was
                             // opened for, gets the purple highlight (web `isSelected`).
                             SongBandPreviewRow(
-                                entry: entry, highlighted: isHighlighted(entry, in: payload.leaderboard)
+                                entry: entry, highlighted: isHighlighted(entry, in: payload.leaderboard), routingSession: session
                             )
                             .accessibilityIdentifier("fst.song-band-leaderboard.row.\(entry.id)")
                             .frame(maxWidth: .infinity)

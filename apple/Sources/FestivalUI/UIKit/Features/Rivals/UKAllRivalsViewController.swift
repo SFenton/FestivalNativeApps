@@ -355,6 +355,7 @@ final class UKAllRivalsViewController:
                     let route = AppRoute.rivalDetail(
                         rivalId: row.accountId, name: row.displayName, scope: scope
                     )
+                    view.refreshProfileAccess(row.accountId, session: session)
                     view.onSelect = { [weak self, weak navigator = context.navigator] in
                         guard let self else { return }
                         if self.ukSplitPane == .trailing {
@@ -405,7 +406,7 @@ final class UKAllRivalsViewController:
             reason: background ? .backgroundSync : .initialLoad,
             hasLoadedContent: !first,
             reduceMotion: UKAccessibility.reduceMotion,
-            stillBackground: UKAccessibility.stillBackground,
+            stillBackground: DebugAnimationOverride.stillBackground,
             keepFades: DebugAnimationOverride.keepFades,
             fadeInEnabled: !UKAccessibility.reduceMotion
         )

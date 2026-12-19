@@ -100,6 +100,7 @@ class UKProfileScrollViewController: UIViewController, UIScrollViewDelegate, UKP
         bodyIDs = []
         bodyCardIDs = []
         profileCardGrid = nil
+        setQuickLinks([])
     }
 
     /// Creates the page.
@@ -117,7 +118,7 @@ class UKProfileScrollViewController: UIViewController, UIScrollViewDelegate, UKP
     var session: FestivalSession { context.session }
 
     /// The window layout this page adapts to.
-    var layout: DeviceLayout { ukLayout }
+    var layout: DeviceLayout { ukShell != nil ? ukLayout : (context.shell?.layout ?? ukLayout) }
 
     // MARK: Lifecycle
 

@@ -299,6 +299,14 @@ public enum PublicEndpoint: Sendable {
         }
     }
 
+    /// Whether a negative read is an honest unranked result, not an HTTP failure.
+    var acceptsNotFound: Bool {
+        switch self {
+        case .playerInstrumentRanking, .playerComboRanking: true
+        default: false
+        }
+    }
+
     /// Stable cache-key discriminator separate from the fully qualified URL.
     var cacheEndpoint: String { String(reflecting: self) }
 
@@ -537,6 +545,8 @@ public struct PublicPayload: Sendable {
     public let observedPublicationId: Int
     public let isStale: Bool
     public let httpStatus: Int
+    /// Whether a negative ranking read was proven for its publication.
+    public let negativeProvenance: NegativeReadProvenance
 
     /// Create a payload with an explicit offline/stale indicator.
     ///
@@ -549,13 +559,14 @@ public struct PublicPayload: Sendable {
     ///   - httpStatus: Actual successful HTTP result, or 200 for retained cached data.
     public init(
         data: Data, publicationId: Int?, observedPublicationId: Int,
-        isStale: Bool, httpStatus: Int = 200
+        isStale: Bool, httpStatus: Int = 200, negativeProvenance: NegativeReadProvenance = .notApplicable
     ) {
         self.data = data
         self.publicationId = publicationId
         self.observedPublicationId = observedPublicationId
         self.isStale = isStale
         self.httpStatus = httpStatus
+        self.negativeProvenance = negativeProvenance
     }
 }
 
@@ -835,7 +846,30 @@ public actor FestivalAPI {
             )
         }
 
-        let status = try Self.mapStatus(response, acceptsSyncing: endpoint.acceptsSyncing)
+        let status = try Self.mapStatus(response, acceptsSyncing: endpoint.acceptsSyncing, acceptsNotFound: endpoint.acceptsNotFound)
+        if status == .notFound {
+            let responseId = endpoint.readClass == .publication ? Int(response.header("X-FST-Publication-Id") ?? "") : nil
+            func negative(_ id: Int?, _ observed: Int, _ provenance: NegativeReadProvenance) -> PublicPayload {
+                .init(data: response.data, publicationId: id, observedPublicationId: observed, isStale: false,
+                      httpStatus: 404, negativeProvenance: provenance)
+            }
+            guard let responseId else { return negative(nil, publication.publicationId, .unverified(observed: publication.publicationId)) }
+            if responseId == publication.publicationId {
+                guard let active = current, active.publicationId >= publication.publicationId else { throw FestivalAPIError.invalidPublication }
+                if responseId == active.publicationId { return negative(responseId, responseId, .verified(publicationId: responseId)) }
+                return negative(nil, active.publicationId, .unverified(observed: active.publicationId))
+            }
+            if publication.pinningEnabled { throw FestivalAPIError.invalidPublication }
+            if responseId > publication.publicationId {
+                let advanced = try await self.publication(force: true)
+                guard let active = current, active.publicationId >= publication.publicationId else { throw FestivalAPIError.invalidPublication }
+                if advanced.publicationId == responseId && active.publicationId == responseId {
+                    return negative(responseId, responseId, .verified(publicationId: responseId))
+                }
+                return negative(nil, active.publicationId, .unverified(observed: active.publicationId))
+            }
+            return negative(nil, publication.publicationId, .unverified(observed: publication.publicationId))
+        }
         switch endpoint {
         case .player where response.data.count > PlayerProfileResponse.wireByteLimit:
             throw FestivalAPIError.invalidPlayerProfile

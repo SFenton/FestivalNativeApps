@@ -181,6 +181,10 @@ extension FestivalAPI {
         )
         do {
             let payload = try await read(resource)
+            if payload.httpStatus == 404 {
+                return .init(ranking: nil, state: .unranked, publicationId: payload.publicationId,
+                    observedPublicationId: payload.observedPublicationId, isStale: false, negativeProvenance: payload.negativeProvenance)
+            }
             let ranking = try JSONDecoder().decode(PlayerComboRanking.self, from: payload.data)
             guard ranking.comboId.caseInsensitiveCompare(combo.comboId) == .orderedSame,
                   ranking.entry.accountId.caseInsensitiveCompare(accountId) == .orderedSame,
@@ -195,12 +199,6 @@ extension FestivalAPI {
                 state: .available,
                 publicationId: payload.publicationId,
                 observedPublicationId: payload.observedPublicationId, isStale: payload.isStale
-            )
-        } catch FestivalAPIError.httpStatus(404) {
-            let current = try await publication()
-            return PlayerInstrumentRankingPayload(
-                ranking: nil, state: .unranked, publicationId: nil,
-                observedPublicationId: current.publicationId, isStale: false
             )
         } catch is DecodingError {
             throw FestivalAPIError.invalidLeaderboard

@@ -94,6 +94,8 @@ struct GlobalSearchResults: View {
     /// Result set whose staggered fade has finished: rows the List rebuilds after that
     /// (scrolled away and back) appear without a fade (issue #30).
     @State private var fadeSettledResults: [String]?
+    @State private var profileAccess: [String: Bool] = [:]
+    @State private var bandAccess: [String: Bool] = [:]
     /// The results surface's size: page width on iOS, the resizable sheet on the Mac.
     @State private var surfaceSize: CGSize = .zero
     @Environment(\.deviceLayout) private var layout
@@ -131,6 +133,10 @@ struct GlobalSearchResults: View {
         // Rotation or a resize only regroups the rows: the model (and its results) lives
         // above this view, so nothing reloads or fades in again.
         .onGeometryChange(for: CGSize.self) { $0.size } action: { surfaceSize = $0 }
+        .task(id: session.syncToken(for: [.offlineData])) {
+            for player in model.players { profileAccess[player.accountId] = await session.dataRouter.allowsProfile(player.accountId) }
+            for band in model.bands { bandAccess[band.id] = await session.dataRouter.allowsBand(band.bandId) }
+        }
         // A container element, so the identifier does not replace its children's own.
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(ids("surface"))
@@ -434,6 +440,7 @@ struct GlobalSearchResults: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .disabled(profileAccess[player.accountId] == false)
                     .accessibilityLabel(player.displayName)
                     .accessibilityIdentifier(ids.player(player.accountId))
                 }
@@ -484,7 +491,7 @@ struct GlobalSearchResults: View {
                 cardRows(model.bands, section: .bands) { band in
                     PlayerBandRow(
                         entry: band, open: open,
-                        identifier: ids("result.band")
+                        identifier: ids("result.band"), allowsProfile: bandAccess[band.id] ?? true
                     )
                 }
             }

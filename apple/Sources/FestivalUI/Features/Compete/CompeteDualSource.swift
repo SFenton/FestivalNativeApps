@@ -58,6 +58,7 @@ struct CompeteLeaderboardsCarousel: View {
 
 /// Compete's bottom region: one rivals card per ranking scope.
 struct CompeteRivalsCarousel: View {
+    let session: FestivalSession
     /// The page's leaderboards (``CompetePageLoadKey/scopes``).
     let scopes: [RankingScope]
     let model: CompeteHubModel
@@ -90,7 +91,7 @@ struct CompeteRivalsCarousel: View {
                 ) { scope in
                     RivalInstrumentSongCard(
                         scope: scope, state: model.rivals[scope] ?? .loading,
-                        registersQuickLink: false,
+                        session: session, registersQuickLink: false,
                         emptyMessage: "No rivals found for \(scope.label) yet.", retry: retry
                     )
                     .padding(.horizontal, -16)

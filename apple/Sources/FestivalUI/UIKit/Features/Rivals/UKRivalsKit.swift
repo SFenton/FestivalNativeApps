@@ -684,6 +684,8 @@ final class UKRivalRowView: UIControl {
     private let pills = UIStackView()
     private let pillSpacer = UIView()
     private var splitObservation: UKObservation?
+    private var accessTask: Task<Void, Never>?
+    private var chevron: UIImageView?
 
     /// Called when the row is pressed.
     var onSelect: (() -> Void)?
@@ -720,6 +722,7 @@ final class UKRivalRowView: UIControl {
         column.alignment = .fill
         column.isUserInteractionEnabled = false
         let chevron = UIImageView(image: UIImage(systemName: "chevron.forward"))
+        self.chevron = chevron
         chevron.preferredSymbolConfiguration = UIImage.SymbolConfiguration(font: UKFont.font(.caption1, weight: .semibold))
         chevron.tintColor = BrandUIColors.textMuted
         chevron.setContentHuggingPriority(.required, for: .horizontal)
@@ -768,6 +771,19 @@ final class UKRivalRowView: UIControl {
     ///   - context: The originating page's shell and section.
     func bindSelection(to route: AppRoute, in context: UKContext) {
         splitObservation = UKSplitSelection.bind(self, to: route, in: context)
+    }
+
+    /// Gates absent offline profiles without removing the mounted control.
+    func refreshProfileAccess(_ accountId: String, session: FestivalSession) {
+        accessTask?.cancel()
+        accessTask = Task { @MainActor [weak self] in
+            let allowed = await session.dataRouter.allowsProfile(accountId)
+            guard let self, !Task.isCancelled else { return }
+            self.isUserInteractionEnabled = allowed
+            self.chevron?.alpha = allowed ? 1 : 0
+            self.accessibilityTraits = allowed ? .button : [.button, .notEnabled]
+            self.accessibilityHint = allowed ? nil : "Player profile is available when online."
+        }
     }
 
     private func applyPillAxis() {

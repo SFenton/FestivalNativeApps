@@ -148,6 +148,7 @@ private let leadBass = RankingCombo(instruments: [.bass, .lead])!
     )
     #expect(missing.state == .unranked)
     #expect(missing.ranking == nil)
+    #expect(missing.negativeProvenance == .unverified(observed: 7))
 
     let mismatched = try FestivalAPI(transport: FixtureTransport([
         HTTPResult(status: 200, data: comboPublicationJSON),
@@ -157,5 +158,72 @@ private let leadBass = RankingCombo(instruments: [.bass, .lead])!
         try await mismatched.playerComboRanking(
             combo: leadBass, accountId: "fixture-player-2", rankBy: .totalscore
         )
+    }
+}
+
+@Test func comboNegativeReadProvesMatchingHeaderAndDoesNotCache() async throws {
+    let transport = FixtureTransport([
+        HTTPResult(status: 200, data: comboPublicationJSON),
+        comboReply(404, #"{"error":"not_found"}"#, headers: ["X-FST-Publication-Id": "7"]),
+        comboReply(404, #"{"error":"not_found"}"#, headers: ["X-FST-Publication-Id": "7"]),
+    ])
+    let client = try FestivalAPI(transport: transport)
+    let first = try await client.playerComboRanking(combo: leadBass, accountId: "fixture-player-1", rankBy: .totalscore)
+    let second = try await client.playerComboRanking(combo: leadBass, accountId: "fixture-player-1", rankBy: .totalscore)
+    #expect(first.negativeProvenance == .verified(publicationId: 7))
+    #expect(second.negativeProvenance == .verified(publicationId: 7))
+    #expect(await transport.recorded().count == 3)
+}
+
+@Test func comboNegativeReadDistinguishesHeaderlessPinnedAndUnpinnedTransitions() async throws {
+    func publication(_ id: Int, pinned: Bool) -> HTTPResult {
+        HTTPResult(status: 200, data: Data("""
+        {"contractVersion":1,"publicationId":\(id),"publishedScrapeId":\(id),
+         "readyForPinning":\(pinned),"pinningEnabled":\(pinned),"unreadySurfaces":[]}
+        """.utf8))
+    }
+    func missing(_ id: Int? = nil) -> HTTPResult {
+        comboReply(404, #"{"error":"not_found"}"#, headers: id.map { ["X-FST-Publication-Id": String($0)] } ?? [:])
+    }
+    for pinned in [true, false] {
+        let client = try FestivalAPI(transport: FixtureTransport([publication(7, pinned: pinned), missing()]))
+        let result = try await client.playerComboRanking(combo: leadBass, accountId: "fixture-player-1", rankBy: .totalscore)
+        #expect(result.negativeProvenance == .unverified(observed: 7))
+        #expect(result.publicationId == nil)
+    }
+    let mismatch = FixtureTransport([publication(7, pinned: true), missing(8), publication(7, pinned: true), missing(8)])
+    let pinned = try FestivalAPI(transport: mismatch)
+    await #expect(throws: FestivalAPIError.invalidPublication) {
+        try await pinned.playerComboRanking(combo: leadBass, accountId: "fixture-player-1", rankBy: .totalscore)
+    }
+    #expect(await mismatch.recorded().count == 4)
+    for advanced in [8, 9] {
+        let transport = FixtureTransport([publication(7, pinned: false), missing(8), publication(advanced, pinned: false)])
+        let client = try FestivalAPI(transport: transport)
+        let result = try await client.playerComboRanking(combo: leadBass, accountId: "fixture-player-1", rankBy: .totalscore)
+        #expect(result.negativeProvenance == (advanced == 8 ? .verified(publicationId: 8) : .unverified(observed: advanced)))
+        #expect(await transport.recorded().count == 3)
+    }
+    let regressed = try FestivalAPI(transport: FixtureTransport([publication(7, pinned: false), missing(6)]))
+    let result = try await regressed.playerComboRanking(combo: leadBass, accountId: "fixture-player-1", rankBy: .totalscore)
+    #expect(result.negativeProvenance == .unverified(observed: 7))
+}
+
+@Test func combo404WithServiceActionErrorThrowsActionRequiredInsteadOfUnranked() async throws {
+    let body = #"{"errorCode":42,"errorKey":"test","action":"show_unexpected_error"}"#
+    let transport = FixtureTransport([
+        HTTPResult(status: 200, data: comboPublicationJSON),
+        comboReply(404, body, headers: ["X-FST-Publication-Id": "7"]),
+    ])
+    let client = try FestivalAPI(transport: transport)
+    do {
+        _ = try await client.playerComboRanking(combo: leadBass, accountId: "fixture-player-1", rankBy: .totalscore)
+        Issue.record("Expected ServiceActionError on structured 404")
+    } catch let FestivalAPIError.actionRequired(action, httpStatus: status) {
+        #expect(status == 404)
+        #expect(action.errorCode == 42)
+        #expect(action.errorKey == "test")
+    } catch {
+        Issue.record("Unexpected action failure: \(error)")
     }
 }

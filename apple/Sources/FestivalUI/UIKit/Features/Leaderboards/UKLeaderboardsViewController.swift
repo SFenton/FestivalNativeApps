@@ -1,4 +1,5 @@
 #if os(iOS)
+import FestivalAppSupport
 import FestivalCore
 import FestivalDesign
 import UIKit
@@ -99,6 +100,7 @@ final class UKLeaderboardsViewController:
     private let observations = UKObservationBag()
     nonisolated(unsafe) private var settingsObserver: NSObjectProtocol?
     private var lastSelectedID: String??
+    private var lastFreshness: (Int?, Int?, SyncConnectivityState)?
     private var lastLayoutKey = ""
     private var lastGateKey: String?
     private var pageTopScrollEdge: UKScrollEdge?
@@ -107,6 +109,9 @@ final class UKLeaderboardsViewController:
     private lazy var chromeGate = UKChromeRevealGate(owner: self)
     private var syncObserver: UKSyncRefreshObserver?
     private var hasDeferredBackgroundRender = false
+    private lazy var profileAccess = UKLeaderboardProfileAccess(session: session) { [weak self] in
+        self?.renderCards(background: true)
+    }
 
     /// Narrowest card the two-column grid may draw at the default text size.
     private static let minimumCardWidth = LeaderboardsScreen.minimumCardWidth
@@ -212,6 +217,19 @@ final class UKLeaderboardsViewController:
             let first = lastSelectedID == nil
             lastSelectedID = .some(id)
             if !first { keyMayHaveChanged() }
+        }
+        observations.observe { [weak self] in
+            guard let self else { return }
+            let publication = session.publicationId
+            let unresolved = session.unresolvedPublicationId
+            _ = session.offlineDataSyncRevision
+            let connectivity = session.dataRouter.connectivity
+            let key = (publication, unresolved, connectivity)
+            if lastFreshness?.0 != key.0 || lastFreshness?.1 != key.1 || lastFreshness?.2 != key.2 {
+                let first = lastFreshness == nil
+                lastFreshness = key
+                if !first { renderCards(background: true) }
+            }
         }
         syncObserver = UKSyncRefreshObserver(session: session, domains: [.publication, .offlineData], view: view) { [weak self] in
             guard let self, self.loadedKey == self.reloadKey || (self.settledKey == self.reloadKey && self.anyCardLoaded) else { return false }
@@ -507,26 +525,51 @@ final class UKLeaderboardsViewController:
     }
 
     private func renderCards(background: Bool = false) {
+        let players = instrumentStates.values.flatMap { state -> [String] in
+            if case let .loaded(payload) = state { return payload.rankings.entries.map(\.accountId) }
+            return []
+        }
+        let bands = bandStates.flatMap { type, state -> [(String, BandType?, String)] in
+            if case let .loaded(payload) = state { return payload.rankings.entries.map { ($0.bandId, type, $0.teamKey) } }
+            return []
+        }
+        profileAccess.update(players: players, bands: bands)
         if background, let grid = mountedGrid, !cards.isEmpty {
-            if scrollView.isTracking || scrollView.isDragging || scrollView.isDecelerating || scrollView.isScrollAnimating {
+            let ids = grid.instruments.map { LeaderboardsScreen.quickLink(for: $0).id }
+                + grid.bands.map { LeaderboardsScreen.quickLink(for: $0).id }
+            if !ids.allSatisfy({ retainedCards[$0] != nil }) {
+                UIView.performWithoutAnimation {
+                    for instrument in grid.instruments {
+                        let id = LeaderboardsScreen.quickLink(for: instrument).id
+                        if let retained = retainedCards[id] {
+                            populateInstrumentCard(retained, instrument: instrument, width: grid.cardWidth)
+                        }
+                    }
+                    for bandType in grid.bands {
+                        let id = LeaderboardsScreen.quickLink(for: bandType).id
+                        if let retained = retainedCards[id] {
+                            populateBandCard(retained, bandType: bandType, width: grid.cardWidth)
+                        }
+                    }
+                }
+                return
+            }
+            if isScrollInteracting {
                 hasDeferredBackgroundRender = true
                 return
             }
             hasDeferredBackgroundRender = false
-            let ids = grid.instruments.map { LeaderboardsScreen.quickLink(for: $0).id }
-                + grid.bands.map { LeaderboardsScreen.quickLink(for: $0).id }
-            guard ids.allSatisfy({ retainedCards[$0] != nil }) else { return }
             guard let next = startGrid() else { return }
-            let visibleRect = scrollView.bounds.inset(by: scrollView.adjustedContentInset)
+            let visibleRect = scroll.bounds.inset(by: scroll.adjustedContentInset)
             let anchor: (view: UIView, offsetFromTop: CGFloat)? = ids
                 .compactMap { id -> (UIView, CGRect)? in
                     guard let cardView = retainedCards[id]?.container, cardView.window != nil else { return nil }
-                    let frame = cardView.convert(cardView.bounds, to: scrollView)
+                    let frame = cardView.convert(cardView.bounds, to: scroll)
                     guard frame.intersects(visibleRect) else { return nil }
                     return (cardView, frame)
                 }
                 .min(by: { $0.1.minY < $1.1.minY })
-                .map { ($0.0, $0.1.minY - scrollView.contentOffset.y) }
+                .map { ($0.0, $0.1.minY - scroll.contentOffset.y) }
             UIView.performWithoutAnimation {
                 for instrument in grid.instruments {
                     let id = LeaderboardsScreen.quickLink(for: instrument).id
@@ -540,17 +583,17 @@ final class UKLeaderboardsViewController:
                         populateBandCard(retained, bandType: bandType, width: next.cardWidth)
                     }
                 }
-                if let anchor, scrollView.window != nil {
+                if let anchor, scroll.window != nil {
                     view.layoutIfNeeded()
-                    let newMinY = anchor.view.convert(anchor.view.bounds, to: scrollView).minY
-                    let minY = -scrollView.adjustedContentInset.top
+                    let newMinY = anchor.view.convert(anchor.view.bounds, to: scroll).minY
+                    let minY = -scroll.adjustedContentInset.top
                     let maxY = max(
                         minY,
-                        scrollView.contentSize.height - scrollView.bounds.height + scrollView.adjustedContentInset.bottom
+                        scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom
                     )
                     let targetY = min(max(newMinY - anchor.offsetFromTop, minY), maxY)
-                    if abs(scrollView.contentOffset.y - targetY) > 0.5 {
-                        scrollView.setContentOffset(CGPoint(x: scrollView.contentOffset.x, y: targetY), animated: false)
+                    if abs(scroll.contentOffset.y - targetY) > 0.5 {
+                        scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: targetY), animated: false)
                     }
                 }
             }
@@ -690,6 +733,14 @@ final class UKLeaderboardsViewController:
             rows = [ukPadded(inline, UIEdgeInsets(top: 8, left: 14, bottom: 8, right: 14))]
         case let .loaded(payload):
             let entries = payload.rankings.entries
+            let boardDisclosure = RankingBoardDisclosure.resolve(isStale: payload.isStale, provenPublicationId: payload.publicationId,
+                observedPublicationId: payload.observedPublicationId, sessionPublicationId: session.publicationId,
+                sessionUnresolvedPublicationId: session.unresolvedPublicationId,
+                isOffline: session.dataRouter.connectivity == .offline, identifier: "fst.leaderboards.card.\(instrument.rawValue).board-stale")
+            if let boardDisclosure {
+                rows.append(ukPadded(UKFreshnessDisclosureView(message: boardDisclosure.message, symbol: boardDisclosure.symbol,
+                    identifier: "fst.leaderboards.card.\(instrument.rawValue).board-stale"), UIEdgeInsets(top: 8, left: 14, bottom: 8, right: 14)))
+            }
             let placement = spotlightPlacement(instrument: instrument, entries: entries)
             var footerEntry: AccountRankingEntry?
             if case let .footer(entry)? = placement { footerEntry = entry }
@@ -700,7 +751,7 @@ final class UKLeaderboardsViewController:
                 sectionWidth: width, rowInset: 0, pageColumns: 1, traits: traitCollection
             )
             if entries.isEmpty {
-                rows = [ukCardMessage("No ranked \(instrument.label) players yet.")]
+                rows.append(ukCardMessage("No ranked \(instrument.label) players yet."))
             } else {
                 for entry in entries {
                     let selected = isSelectedAccount(entry.accountId)
@@ -708,9 +759,10 @@ final class UKLeaderboardsViewController:
                         ? "entry:\(entry.accountId)"
                         : "entry:\(entry.rank):\(AccountRankingRow.displayName(entry))"
                     survivingKeys.insert(rowKey)
-                    let model = UKRankingRowModels.account(entry: entry, metric: metric, isSelected: selected, columns: columns)
+                    let allowed = entry.hasAccount && profileAccess.allowsPlayer(entry.accountId)
+                    let model = UKRankingRowModels.account(entry: entry, metric: metric, isSelected: selected, columns: columns, allowsProfile: allowed)
                     let route = AccountRankingRow.route(entry)
-                    let tap: (() -> Void)? = entry.hasAccount ? { [weak self] in
+                    let tap: (() -> Void)? = allowed ? { [weak self] in
                         self?.context.navigator?.selectDetail(route)
                     } : nil
                     let pair: (control: UKCardRowControl, rowView: UKRankingRowView)
@@ -728,10 +780,12 @@ final class UKLeaderboardsViewController:
                     fittedContents.append(pair.rowView)
                     rows.append(pair.control)
                 }
-                rows += spotlightRows(
-                    instrument: instrument, placement: placement, columns: columns,
-                    retained: retained, survivingKeys: &survivingKeys, fittedContents: &fittedContents
-                )
+            }
+            let boardPublicationId = payload.observedPublicationId > 0 ? payload.observedPublicationId : payload.publicationId
+            rows += spotlightRows(instrument: instrument, placement: placement, boardPublicationId: boardPublicationId,
+                columns: columns, retained: retained, survivingKeys: &survivingKeys, fittedContents: &fittedContents,
+                suppressNonMismatchStale: boardDisclosure != nil)
+            if !fitRows.isEmpty {
                 fitUpdater = { [weak self, fitRows, fittedContents] width in
                     guard let self else { return }
                     let fitted = UKRankingRowModels.fittingSongs(
@@ -746,6 +800,8 @@ final class UKLeaderboardsViewController:
                     )
                     fittedContents.forEach { $0.applyColumns(fitted) }
                 }
+            }
+            if !entries.isEmpty {
                 let actionTitle = RankingsCountText.viewAllRankings(totalAccounts: payload.rankings.totalAccounts)
                 let detail: AppRoute = .fullRankings(instrument: instrument, rankBy: metric.rawValue)
                 if let existingAction = retained.actionButton {
@@ -827,8 +883,9 @@ final class UKLeaderboardsViewController:
 
     private func spotlightRows(
         instrument: Instrument, placement: RankingSpotlightPlacement?,
+        boardPublicationId: Int?,
         columns: LeaderboardRowColumns?, retained: RetainedCard,
-        survivingKeys: inout Set<String>, fittedContents: inout [UKRankingRowView]
+        survivingKeys: inout Set<String>, fittedContents: inout [UKRankingRowView], suppressNonMismatchStale: Bool
     ) -> [UIView] {
         guard let placement else { return [] }
         switch placement {
@@ -846,14 +903,32 @@ final class UKLeaderboardsViewController:
             }
             return [ukSpotlightLoadingRow(identifier: "fst.leaderboards.card.\(instrument.rawValue).spotlight.loading")]
         case .unranked:
+            if case let .loaded(spotlightPayload)? = spotlightStates[instrument],
+               let disclosure = InstrumentStatsCard.RankProvenance.spotlightDisclosure(
+                   for: spotlightPayload,
+                   boardPublicationId: boardPublicationId,
+                   isOffline: session.dataRouter.connectivity == .offline
+               ) {
+                let banner = UKFreshnessDisclosureView(message: disclosure.message, symbol: disclosure.symbol)
+                banner.accessibilityIdentifier = "fst.leaderboards.card.\(instrument.rawValue).spotlight.stale"
+                if disclosure.publicationMismatch {
+                    return [ukPadded(banner, UIEdgeInsets(top: 6, left: 14, bottom: 8, right: 14))]
+                }
+                if suppressNonMismatchStale { return [ukCardMessage("Not yet ranked on \(instrument.label).", identifier: "fst.leaderboards.card.\(instrument.rawValue).spotlight.unranked")] }
+                return [
+                    ukCardMessage("Not yet ranked on \(instrument.label).", identifier: "fst.leaderboards.card.\(instrument.rawValue).spotlight.unranked"),
+                    ukPadded(banner, UIEdgeInsets(top: 6, left: 14, bottom: 8, right: 14)),
+                ]
+            }
             return [ukCardMessage("Not yet ranked on \(instrument.label).", identifier: "fst.leaderboards.card.\(instrument.rawValue).spotlight.unranked")]
         case let .footer(entry):
             let rowKey = "spotlight:\(entry.accountId)"
             survivingKeys.insert(rowKey)
-            var model = UKRankingRowModels.account(entry: entry, metric: rankBy, isSelected: true, columns: columns)
+            let allowed = entry.hasAccount && profileAccess.allowsPlayer(entry.accountId)
+            var model = UKRankingRowModels.account(entry: entry, metric: rankBy, isSelected: true, columns: columns, allowsProfile: allowed)
             model.identifier = "fst.leaderboards.card.\(instrument.rawValue).spotlight"
             let route = AccountRankingRow.route(entry)
-            let tap: (() -> Void)? = entry.hasAccount ? { [weak self] in
+            let tap: (() -> Void)? = allowed ? { [weak self] in
                 self?.context.navigator?.selectDetail(route)
             } : nil
             let pair: (control: UKCardRowControl, rowView: UKRankingRowView)
@@ -869,7 +944,18 @@ final class UKLeaderboardsViewController:
                 retained.rowControls[rowKey] = pair
             }
             fittedContents.append(pair.rowView)
-            return [pair.control]
+            var result: [UIView] = [pair.control]
+            if case let .loaded(spotlightPayload)? = spotlightStates[instrument],
+               let disclosure = InstrumentStatsCard.RankProvenance.spotlightDisclosure(
+                   for: spotlightPayload,
+                   boardPublicationId: boardPublicationId,
+                   isOffline: session.dataRouter.connectivity == .offline
+               ), disclosure.publicationMismatch || !suppressNonMismatchStale {
+                let banner = UKFreshnessDisclosureView(message: disclosure.message, symbol: disclosure.symbol)
+                banner.accessibilityIdentifier = "fst.leaderboards.card.\(instrument.rawValue).spotlight.stale"
+                result.append(ukPadded(banner, UIEdgeInsets(top: 6, left: 14, bottom: 8, right: 14)))
+            }
+            return result
         }
     }
 
@@ -911,8 +997,15 @@ final class UKLeaderboardsViewController:
             rows = [ukPadded(inline, UIEdgeInsets(top: 8, left: 14, bottom: 8, right: 14))]
         case let .loaded(payload):
             let entries = payload.rankings.entries
+            if let disclosure = RankingBoardDisclosure.resolve(isStale: payload.isStale, provenPublicationId: payload.publicationId,
+                observedPublicationId: payload.observedPublicationId, sessionPublicationId: session.publicationId,
+                sessionUnresolvedPublicationId: session.unresolvedPublicationId,
+                isOffline: session.dataRouter.connectivity == .offline, identifier: "fst.leaderboards.band-card.\(bandType.rawValue).board-stale") {
+                rows.append(ukPadded(UKFreshnessDisclosureView(message: disclosure.message, symbol: disclosure.symbol,
+                    identifier: "fst.leaderboards.band-card.\(bandType.rawValue).board-stale"), UIEdgeInsets(top: 8, left: 14, bottom: 8, right: 14)))
+            }
             if entries.isEmpty {
-                rows = [ukCardMessage("No ranked \(bandType.label.lowercased()) yet.")]
+                rows.append(ukCardMessage("No ranked \(bandType.label.lowercased()) yet."))
             } else {
                 let columns = UKRankingRowModels.fittingSongs(
                     LeaderboardRowColumns.bandRankings(entries, metric: metric),
@@ -922,11 +1015,12 @@ final class UKLeaderboardsViewController:
                 for entry in entries {
                     let rowKey = "band:\(bandType.rawValue):\(entry.teamKey)"
                     survivingKeys.insert(rowKey)
-                    let model = UKRankingRowModels.band(entry: entry, metric: metric, columns: columns)
+                    let allowed = profileAccess.allowsBand(entry.bandId, type: bandType, team: entry.teamKey)
+                    let model = UKRankingRowModels.band(entry: entry, metric: metric, columns: columns, allowsBand: allowed)
                     let route = BandRankingRow.route(entry, bandType: bandType)
-                    let tap: () -> Void = { [weak self] in
+                    let tap: (() -> Void)? = allowed ? { [weak self] in
                         self?.context.navigator?.selectDetail(route)
-                    }
+                    } : nil
                     let pair: (control: UKCardRowControl, rowView: UKRankingRowView)
                     if let existing = retained.rowControls[rowKey] {
                         existing.rowView.apply(model)
@@ -1007,10 +1101,18 @@ extension UKLeaderboardsViewController: UIScrollViewDelegate {
         flushDeferredBackgroundRender()
     }
 
+    private var isScrollInteracting: Bool {
+        let animating: Bool
+        if #available(iOS 17.4, *) {
+            animating = scroll.isScrollAnimating
+        } else {
+            animating = false
+        }
+        return scroll.isTracking || scroll.isDragging || scroll.isDecelerating || animating
+    }
+
     private func flushDeferredBackgroundRender() {
-        guard hasDeferredBackgroundRender,
-              !scrollView.isTracking, !scrollView.isDragging,
-              !scrollView.isDecelerating, !scrollView.isScrollAnimating else { return }
+        guard hasDeferredBackgroundRender, !isScrollInteracting else { return }
         renderCards(background: true)
     }
 }

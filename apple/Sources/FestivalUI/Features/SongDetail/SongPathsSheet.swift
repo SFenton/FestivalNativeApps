@@ -321,9 +321,9 @@ struct SongPathsSheet: View {
     private func loadedContent(_ state: LoadState) -> some View {
         switch state {
         case let .failed(issue):
-            ServiceStatusView(issue, title: "Path unavailable") {
+            ServiceStatusView(issue, title: "Path unavailable", retry: {
                 retryRevision += 1
-            }
+            }, onViewTop: nil)
             .accessibilityIdentifier("fst.paths.error")
         case let .image(payload):
             VStack(spacing: 8) {

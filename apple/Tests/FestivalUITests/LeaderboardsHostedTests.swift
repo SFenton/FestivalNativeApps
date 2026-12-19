@@ -76,7 +76,7 @@ actor HostedRankingsTransport: HTTPTransport {
                 throw FestivalAPIError.httpStatus(500)
             }
             guard let rank = spotlightRanks["\(instrument):\(accountId)"] else {
-                throw FestivalAPIError.httpStatus(404)
+                return HTTPResult(status: 404, data: Data(#"{"error":"not_found"}"#.utf8), headers: ["X-FST-Publication-Id": String(generation)])
             }
             return HTTPResult(
                 status: 200,
@@ -95,7 +95,7 @@ actor HostedRankingsTransport: HTTPTransport {
                 headers: ["X-FST-Publication-Id": String(generation)]
             )
         }
-        throw FestivalAPIError.httpStatus(404)
+        return HTTPResult(status: 404, data: Data(#"{"error":"not_found"}"#.utf8), headers: ["X-FST-Publication-Id": String(generation)])
     }
 
     /// Toggle whether subsequent requests describe an empty board.

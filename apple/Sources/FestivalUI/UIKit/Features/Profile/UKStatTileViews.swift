@@ -135,13 +135,15 @@ final class UKStatTileView: UIControl {
         }
         captionLabel.text = newTile.label.uppercased()
         let links = newTile.link != nil
+        let gated = newTile.offlineGate != nil
         chevron.isHidden = !links
-        isEnabled = true
-        isUserInteractionEnabled = links
+        chevron.alpha = gated ? 0 : 1
+        isEnabled = !gated
+        isUserInteractionEnabled = links && !gated
         accessibilityLabel = newTile.label
         accessibilityValue = newTile.isPlaceholder ? "Loading" : (newTile.goldStars ? "5 gold stars" : newTile.value)
-        accessibilityHint = newTile.link.map(StatTilePresentation.hint(for:))
-        accessibilityTraits = links ? .button : []
+        accessibilityHint = newTile.offlineGate ?? newTile.link.map(StatTilePresentation.hint(for:))
+        accessibilityTraits = gated ? [.button, .notEnabled] : links ? .button : []
         accessibilityIdentifier = "\(identifierPrefix).\(scope).\(newTile.id)"
     }
 
@@ -168,7 +170,7 @@ final class UKStatTileView: UIControl {
 
     override var isHighlighted: Bool {
         didSet {
-            guard tile.link != nil, isHighlighted != oldValue else { return }
+            guard tile.link != nil, tile.offlineGate == nil, isHighlighted != oldValue else { return }
             let pressed = isHighlighted
             UIView.animate(withDuration: 0.08, delay: 0, options: [.curveEaseOut, .allowUserInteraction]) {
                 self.wash.alpha = pressed ? 1 : 0

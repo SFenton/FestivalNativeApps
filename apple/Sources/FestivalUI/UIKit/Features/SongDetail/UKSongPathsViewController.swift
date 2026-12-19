@@ -492,10 +492,10 @@ final class UKSongPathsViewController: UIViewController, UKModalScrollProviding 
     private func makeContent(_ state: SongPathsLoadState, display: PathDisplayMode) -> UIView {
         switch state {
         case let .failed(issue):
-            let status = UKServiceStatusView(issue, title: "Path unavailable") { [weak self] in
+            let status = UKServiceStatusView(issue, title: "Path unavailable", retry: { [weak self] in
                 self?.retryRevision += 1
                 self?.refresh()
-            }
+            }, navigator: context.navigator)
             status.accessibilityIdentifier = "fst.paths.error"
             return status
         case let .image(payload):

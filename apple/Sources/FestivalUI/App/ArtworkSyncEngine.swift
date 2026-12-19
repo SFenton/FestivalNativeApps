@@ -1343,7 +1343,9 @@ private extension ArtworkSyncEngine {
             Task { await session.flushArtworkPersistence() }
         }
     }
+}
 
+extension ArtworkSyncEngine {
     func publish(
         _ value: ArtworkSyncProgress, force: Bool = false, generation: Int? = nil
     ) {

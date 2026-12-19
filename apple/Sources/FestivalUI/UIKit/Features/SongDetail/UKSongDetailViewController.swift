@@ -129,7 +129,7 @@ final class UKSongDetailViewController:
     private var hideShop: Bool { UKSettings.bool("fst.settings.hideShop", default: false) }
     private var showsScoreHistory: Bool { session.selectedPlayer != nil && !historyEntries.isEmpty }
 
-    private var shopOffer: ShopSong? { hideShop ? nil : session.shopOffersById[song.songId] }
+    private var shopOffer: ShopSong? { hideShop || session.dataRouter.connectivity == .offline ? nil : session.shopOffersById[song.songId] }
 
     private var shopTone: ShopStatusTone? {
         ShopStatusTone.tone(
@@ -518,8 +518,8 @@ final class UKSongDetailViewController:
             return count
         }
         let bandCount: Int
-        if case let .loaded(response) = bandPreviews {
-            bandCount = response.bands.reduce(0) { $0 + $1.entries.count }
+        if case let .loaded(payload) = bandPreviews {
+            bandCount = payload.response.bands.reduce(0) { $0 + $1.entries.count }
         } else { bandCount = 0 }
         let viewport = scrollView.bounds.height
         hasDensePreviews = viewport > 0 && CGFloat(scoreCount + bandCount) * UKLeaderboardRowMetrics.minHeight > 2 * viewport

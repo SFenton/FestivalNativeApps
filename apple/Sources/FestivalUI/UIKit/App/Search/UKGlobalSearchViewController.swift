@@ -90,6 +90,7 @@ final class UKGlobalSearchViewController:
     private var announceTask: Task<Void, Never>?
     private var ids: GlobalSearchIdentifiers { GlobalSearchIdentifiers(model.targets) }
     private var lastRunKey: GlobalSearchModel.RunKey?
+    private var lastConnectivity: SyncConnectivityState?
     private var isSelectedTab = false
     private var needsBottomFieldFocus = false
     private var resultColumns = 1
@@ -108,7 +109,7 @@ final class UKGlobalSearchViewController:
     private var diff = UKDiffableRefreshCoordinator<Int, Item, String>()
     private var displayedSongs: [String: Song] = [:]
     private var displayedPlayers: [String: PlayerSearchResult] = [:]
-    private var displayedBands: [String: BandSearchResult] = [:]
+    private var displayedBands: [String: PlayerBandEntry] = [:]
     private var displayedSongIssue: ServiceIssue?
     private var displayedPlayerIssue: ServiceIssue?
     private var displayedBandIssue: ServiceIssue?
@@ -794,8 +795,10 @@ final class UKGlobalSearchViewController:
     /// Runs the search for the current query (cancelling the previous run).
     private func driveSearch() {
         let key = model.runKey
-        guard key != lastRunKey else { return }
+        let connectivity = session.dataRouter.connectivity
+        guard key != lastRunKey || connectivity != lastConnectivity else { return }
         lastRunKey = key
+        lastConnectivity = connectivity
         searchTask?.cancel()
         let model = model
         let session = session

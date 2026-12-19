@@ -169,14 +169,20 @@ struct SongsPipeline {
 
     // MARK: Publication provenance
 
+    var publicationPaused: Bool {
+        session.pausedPublicationId != nil
+    }
+
     var shopPublicationMismatch: Bool {
+        if publicationPaused { return true }
         guard let payload, let current = session.publicationId else { return false }
         return payload.observedPublicationId != current
             || session.currentShop.map { $0.observedPublicationId != current } == true
     }
 
     var shopOffersForCurrentSongs: [String: ShopSong]? {
-        guard !settings.hideShop, let payload,
+        guard session.dataRouter.connectivity != .offline, !settings.hideShop, let payload,
+              !publicationPaused,
               SongShopPublicationPolicy.matches(
                 catalogue: payload.observedPublicationId,
                 shop: session.currentShop?.observedPublicationId,
@@ -187,11 +193,11 @@ struct SongsPipeline {
 
     var profilePublicationMismatch: Bool {
         guard let payload, session.selectedPlayer != nil, session.playerLoadState == .available else { return false }
-        return !session.hasCurrentPlayerScores(forCatalogue: payload.observedPublicationId)
+        return publicationPaused || !session.hasCurrentPlayerScores(forCatalogue: payload.observedPublicationId)
     }
 
     var scoreFilterAvailable: Bool {
-        guard let payload else { return false }
+        guard let payload, !publicationPaused else { return false }
         return session.hasCurrentPlayerScores(forCatalogue: payload.observedPublicationId)
     }
 
@@ -205,6 +211,13 @@ struct SongsPipeline {
         }
         // Both categories off hides every song without classifying (web parity).
         guard appliedShopFilter.needsShopFeed else { return nil }
+        if session.dataRouter.connectivity == .offline {
+            return "Item Shop filters paused while offline. Showing all songs; your choices are saved."
+        }
+        if publicationPaused {
+            return "Item Shop filters paused while waiting for updated Songs data. "
+                + "Showing all songs; your choices are saved."
+        }
         if shopOffersForCurrentSongs == nil {
             return "Item Shop filters paused until public Shop data loads. "
                 + "Showing all songs; retry Item Shop status if unavailable."
@@ -223,6 +236,10 @@ struct SongsPipeline {
         if !filter.scoped(to: visibleInstruments).isActive {
             return "Player score filters paused while their charts are hidden in Settings. "
                 + "Your choices are saved."
+        }
+        if publicationPaused {
+            return "Player score filters paused while waiting for updated Songs data. "
+                + "Showing all songs; your choices are saved."
         }
         return nil
     }
@@ -306,6 +323,13 @@ struct SongsPipeline {
             return "Item Shop sort paused while Shop is hidden. Showing title order; "
                 + "your preference is saved."
         }
+        if session.dataRouter.connectivity == .offline {
+            return "Item Shop sort paused while offline. Showing title order; your preference is saved."
+        }
+        if publicationPaused {
+            return "Item Shop sort paused while waiting for updated Songs data. "
+                + "Showing title order; your preference is saved."
+        }
         if shopOffersForCurrentSongs == nil {
             return "Item Shop sort paused until public Shop data loads. "
                 + "Showing title order; retry Item Shop status if unavailable."
@@ -324,6 +348,10 @@ struct SongsPipeline {
         }
         if settings.sortMode == .lastPlayed && orderedVisibleInstruments.isEmpty {
             return "\(name) sort paused until a Songs instrument is visible in Settings. "
+                + "Showing title order; your preference is saved."
+        }
+        if publicationPaused {
+            return "\(name) sort paused while waiting for updated Songs data. "
                 + "Showing title order; your preference is saved."
         }
         return nil
@@ -414,7 +442,7 @@ struct SongsPipeline {
     /// - Parameter payload: Current Songs catalogue.
     /// - Returns: Sort inputs using the filter chart or Settings-visible charts.
     func sortScores(for payload: CatalogPayload) -> SongSortScores? {
-        guard session.hasCurrentPlayerScores(forCatalogue: payload.observedPublicationId) else { return nil }
+        guard scoreFilterAvailable else { return nil }
         return SongSortScores(
             chart: instrument ?? orderedVisibleInstruments.first,
             visible: orderedVisibleInstruments,
@@ -449,7 +477,7 @@ struct SongsPipeline {
             let publicFiltered = try effectiveShopFilter.filtered(matching, offersById: shopOffersForCurrentSongs)
             let filtered = try effectivePlayerScoreFilter.filtered(
                 publicFiltered,
-                scoresBySong: session.hasCurrentPlayerScores(forCatalogue: payload.observedPublicationId)
+                scoresBySong: scoreFilterAvailable
                     ? playerScoreIndex(songs: payload.catalog.songs) : nil,
                 visibleInstruments: visibleInstruments, selectedInstrument: instrument,
                 overThresholdLeeway: invalidScoreLeeway
@@ -545,6 +573,14 @@ struct SongsPipeline {
         guard let payload else { return [] }
         var items: [SongsDisclosure] = []
         if let refreshFailure { items.append(.refreshError(refreshFailure)) }
+        if publicationPaused {
+            items.append(.freshness(
+                message: "Newer Songs data is unavailable. Showing the last complete update; "
+                    + "Item Shop and score filters are paused until refresh.",
+                symbol: "arrow.triangle.2.circlepath",
+                identifier: "fst.songs.publication-paused"
+            ))
+        }
         if let message = playerScoreFilterPausedMessage {
             items.append(.freshness(message: message, symbol: "line.3.horizontal.decrease.circle", identifier: "fst.songs.score-filter-paused"))
         } else if hiddenPlayerScoreChecks {

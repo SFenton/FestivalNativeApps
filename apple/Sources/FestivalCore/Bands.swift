@@ -95,6 +95,10 @@ public struct PlayerBandListResponse: Decodable, Sendable, Equatable {
     public let totalCount: Int
     public let entries: [PlayerBandEntry]
 
+    public init(accountId: String, totalCount: Int, entries: [PlayerBandEntry]) {
+        self.accountId = accountId; self.totalCount = totalCount; self.entries = entries
+    }
+
     /// Pages of `pageSize` rows, always at least one even for an empty list.
     ///
     /// - Parameter pageSize: Rows requested per page.
@@ -112,6 +116,10 @@ public struct PlayerBandListPayload: Sendable {
     public let publicationId: Int?
     public let observedPublicationId: Int
     public let isStale: Bool
+
+    public init(page: Int, list: PlayerBandListResponse, publicationId: Int?, observedPublicationId: Int, isStale: Bool) {
+        self.page = page; self.list = list; self.publicationId = publicationId; self.observedPublicationId = observedPublicationId; self.isStale = isStale
+    }
 }
 
 // MARK: - Player bands preview (profile page)
@@ -266,6 +274,19 @@ public struct BandDetail: Decodable, Sendable, Equatable, Identifiable {
     }
 }
 
+public extension BandDetail {
+    init(summary: BandProfileSummary) {
+        self.init(
+            bandId: summary.bandId, comboId: nil, teamKey: summary.teamKey ?? "", members: summary.members,
+            configurations: [], songsPlayed: 0, totalChartedSongs: 0, coverage: 0, rawSkillRating: 0,
+            adjustedSkillRating: 0, adjustedSkillRank: summary.rank ?? 0, weightedRating: 0, weightedRank: 0,
+            fcRate: 0, fcRateRank: 0, totalScore: Int(summary.score ?? 0), totalScoreRank: 0,
+            avgAccuracy: 0, fullComboCount: 0, avgStars: 0, bestRank: 0, avgRank: 0,
+            rawWeightedRating: nil, computedAt: nil
+        )
+    }
+}
+
 /// Envelope returned by `GET /api/rankings/bands/{bandType}`; only the
 /// `selectedBandEntry` field (present when `teamKey` matched a team) is needed here.
 struct BandProfileEnvelope: Decodable {
@@ -283,6 +304,16 @@ public struct BandDetailPayload: Sendable {
     public let publicationId: Int?
     public let observedPublicationId: Int
     public let isStale: Bool
+    /// Whether `detail` was synthesized from an offline leaderboard summary instead of a full band pack.
+    public let isSummary: Bool
+
+    public init(
+        detail: BandDetail, totalRankedTeams: Int? = nil, publicationId: Int?,
+        observedPublicationId: Int, isStale: Bool, isSummary: Bool = false
+    ) {
+        self.detail = detail; self.totalRankedTeams = totalRankedTeams; self.publicationId = publicationId
+        self.observedPublicationId = observedPublicationId; self.isStale = isStale; self.isSummary = isSummary
+    }
 }
 
 // MARK: - Band rank history
@@ -362,6 +393,10 @@ public struct BandRankHistoryPayload: Sendable {
     public let publicationId: Int?
     public let observedPublicationId: Int
     public let isStale: Bool
+
+    public init(response: BandRankHistoryResponse, publicationId: Int?, observedPublicationId: Int, isStale: Bool) {
+        self.response = response; self.publicationId = publicationId; self.observedPublicationId = observedPublicationId; self.isStale = isStale
+    }
 }
 
 // MARK: - Band best/worst songs
@@ -398,6 +433,10 @@ public struct BandSongExtremesPayload: Sendable {
     public let publicationId: Int?
     public let observedPublicationId: Int
     public let isStale: Bool
+
+    public init(response: BandSongExtremesResponse, publicationId: Int?, observedPublicationId: Int, isStale: Bool) {
+        self.response = response; self.publicationId = publicationId; self.observedPublicationId = observedPublicationId; self.isStale = isStale
+    }
 }
 
 // MARK: - Band song rows
@@ -449,6 +488,10 @@ public struct BandSongRowsPayload: Sendable {
     public let publicationId: Int?
     public let observedPublicationId: Int
     public let isStale: Bool
+
+    public init(response: BandSongRowsResponse, publicationId: Int?, observedPublicationId: Int, isStale: Bool) {
+        self.response = response; self.publicationId = publicationId; self.observedPublicationId = observedPublicationId; self.isStale = isStale
+    }
 }
 
 // MARK: - Per-song band leaderboard
@@ -601,6 +644,10 @@ public struct SongBandLeaderboardPayload: Sendable {
     public let publicationId: Int?
     public let observedPublicationId: Int
     public let isStale: Bool
+
+    public init(page: Int, leaderboard: SongBandLeaderboardResponse, publicationId: Int?, observedPublicationId: Int, isStale: Bool) {
+        self.page = page; self.leaderboard = leaderboard; self.publicationId = publicationId; self.observedPublicationId = observedPublicationId; self.isStale = isStale
+    }
 }
 
 // MARK: - Song Detail band previews
@@ -683,6 +730,10 @@ public struct SongBandLeaderboardsResponse: Decodable, Sendable, Equatable {
     public let showLeaderboardEntryTotals: Bool?
     public let bands: [SongBandLeaderboardPreview]
 
+    public init(songId: String, showLeaderboardEntryTotals: Bool? = nil, bands: [SongBandLeaderboardPreview]) {
+        self.songId = songId; self.showLeaderboardEntryTotals = showLeaderboardEntryTotals; self.bands = bands
+    }
+
     /// The preview for one band size; a size the service omitted reads as empty, like
     /// the web's `createSongBandData` default.
     ///
@@ -718,4 +769,8 @@ public struct SongBandLeaderboardsPayload: Sendable {
     public let publicationId: Int?
     public let observedPublicationId: Int
     public let isStale: Bool
+
+    public init(response: SongBandLeaderboardsResponse, publicationId: Int?, observedPublicationId: Int, isStale: Bool) {
+        self.response = response; self.publicationId = publicationId; self.observedPublicationId = observedPublicationId; self.isStale = isStale
+    }
 }

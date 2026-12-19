@@ -296,9 +296,9 @@ struct PlayerHistoryScreen: View {
                 FestivalLoadingView(accessibilityLabel: "Loading Score History", placement: .fill)
                     .accessibilityIdentifier("fst.history.loading")
             case let .failed(issue):
-                ServiceStatusView(issue, title: "History Unavailable") {
+                ServiceStatusView(issue, title: "History Unavailable", retry: {
                     Task { await load() }
-                }
+                }, onViewTop: nil)
                 .accessibilityIdentifier("fst.history.error")
             case let .loaded(payload):
                 switch payload.state {
@@ -382,6 +382,7 @@ struct PlayerHistoryScreen: View {
         let generation = loadGeneration
         lastRequest = requested
         if !isBackground { state = .loading }
+        if !isBackground { session.dataRouter.retry() }
         do {
             let payload = try await session.songHistory(accountId: accountId, songId: song.songId)
             try Task.checkCancellation()

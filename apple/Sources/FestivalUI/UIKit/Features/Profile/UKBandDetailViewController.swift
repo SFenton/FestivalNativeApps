@@ -34,6 +34,13 @@ final class UKBandDetailViewController: UKProfileScrollViewController, UKPageMen
     private var songsState: RankLoadState<BandSongExtremesResponse> = .loading
     private var selectedRankBy: BandRankingMetric
     private var songsById: [String: Song] = [:]
+    private var summary = false
+    private var summaryNotice: OfflineSyncAvailability?
+    private var hasFullDetail = false
+    private var tier = OfflineProfileTier.unknown
+    private var memberAccess: [String: Bool] = [:]
+    private var accessTask: Task<Void, Never>?
+    private var summaryNoticeHost = UKProfileHost()
     private var detailTask: Task<Void, Never>?
     private var historyTask: Task<Void, Never>?
     private var songsTask: Task<Void, Never>?
@@ -55,10 +62,29 @@ final class UKBandDetailViewController: UKProfileScrollViewController, UKPageMen
     private let refresh = UIRefreshControl()
     private var syncObserver: UKSyncRefreshObserver?
     private var mounted = false
+    private enum RenderedSongsState: Equatable {
+        case none
+        case loading
+        case failed(ServiceIssue)
+        case loaded([String], [String])
+    }
+
     private var renderedRankBy: BandRankingMetric?
     private var statisticsTilesSignature: [String] = []
-    private var bestSongSignature: [String] = []
-    private var worstSongSignature: [String] = []
+    private var renderedSongsState: RenderedSongsState = .none
+    private var renderedSummaryNotice: (Bool, OfflineSyncAvailability?) = (false, nil)
+    private var songNavigationAllowed = true
+    private var songRows: [String: UKBandSongRowView] = [:]
+    private var committedBandMetrics: Set<BandRankingMetric> = []
+    private var coverageTask: Task<Void, Never>?
+    private var lastDataToken: SyncRefreshToken?
+    private var lastOfflineToken: SyncRefreshToken?
+    private var lastConnectivity: SyncConnectivityState?
+    private var pendingOnlineRecovery = false
+
+    private static let dataSyncDomains: [SyncRefreshDomain] = [
+        .publication, .selectedPlayerScores, .selectedBandScores, .songs,
+    ]
 
     private var experimentalRanks: Bool {
         UKSettings.bool(ExperimentalRanks.storageKey, default: ExperimentalRanks.defaultValue)
@@ -84,7 +110,7 @@ final class UKBandDetailViewController: UKProfileScrollViewController, UKPageMen
     }
 
     deinit {
-        for task in [detailTask, historyTask, songsTask, lookupTask, settingsTask] { task?.cancel() }
+        for task in [detailTask, historyTask, songsTask, lookupTask, settingsTask, accessTask, coverageTask] { task?.cancel() }
     }
 
     // MARK: Derived
@@ -130,10 +156,35 @@ final class UKBandDetailViewController: UKProfileScrollViewController, UKPageMen
             }
         }
         render()
-        syncObserver = UKSyncRefreshObserver(session: session, domains: [.publication, .selectedPlayerScores, .selectedBandScores, .songs, .offlineData], view: view) { [weak self] in
-            guard let self, self.loaded else { return false }
-            self.loadDetail()
-            self.loadSongLookup()
+        lastDataToken = session.syncToken(for: Self.dataSyncDomains)
+        lastOfflineToken = session.syncToken(for: [.offlineData])
+        lastConnectivity = session.dataRouter.connectivity
+        syncObserver = UKSyncRefreshObserver(session: session, domains: Self.dataSyncDomains + [.offlineData], view: view) { [weak self] in
+            guard let self, self.loaded || self.detailState.isOfflineFailure else { return false }
+            let dataToken = self.session.syncToken(for: Self.dataSyncDomains)
+            let offlineToken = self.session.syncToken(for: [.offlineData])
+            let dataChanged = self.lastDataToken != dataToken
+            let offlineChanged = self.lastOfflineToken != offlineToken
+            self.lastDataToken = dataToken
+            self.lastOfflineToken = offlineToken
+            if self.detailState.isOfflineFailure {
+                self.lastConnectivity = self.session.dataRouter.connectivity
+                self.pendingOnlineRecovery = false
+                self.loadDetail()
+                self.loadSongLookup()
+                return true
+            }
+            if dataChanged {
+                self.lastConnectivity = self.session.dataRouter.connectivity
+                self.pendingOnlineRecovery = false
+                self.refreshLinks()
+                self.loadDetail()
+                self.loadSongLookup()
+                return true
+            }
+            if offlineChanged {
+                self.refreshOfflineGatingInPlace()
+            }
             return true
         }
         if isResolvable {
@@ -202,7 +253,7 @@ final class UKBandDetailViewController: UKProfileScrollViewController, UKPageMen
             loading.hingeProvider = hingeProvider
             showState(loading)
         case let .failed(issue):
-            let status = UKServiceStatusView(issue, title: "Band unavailable") { [weak self] in self?.loadDetail() }
+            let status = UKServiceStatusView(issue, title: "Band unavailable", retry: { [weak self] in self?.loadDetail() }, navigator: context.navigator)
             status.ukContain(identifier: "fst.band.error")
             showState(status)
         case let .loaded(detail):
@@ -214,14 +265,20 @@ final class UKBandDetailViewController: UKProfileScrollViewController, UKPageMen
     private func renderLoaded(_ detail: BandDetail) {
         if mounted {
             if let bandType { subtitleLabel?.text = BandPageFormatting.subtitle(bandType: bandType, appearances: detail.songsPlayed) }
-            summaryGrid?.setTiles(BandDetailScreen.summaryTiles(detail, bandType: bandType))
+            summaryGrid?.setTiles(BandDetailScreen.summaryTiles(detail, bandType: bandType).map { tile in
+                var tile = tile
+                tile.offlineGate = linkState(tile.link).hint
+                return tile
+            })
             statisticsGrid?.setTiles(statisticsTiles(detail))
             updateMembers(detail)
+            renderSummaryNotice()
             renderHistory()
             renderSongs()
             return
         }
         var header: [UIView] = []
+        header.append(summaryNoticeHost)
         if let bandType {
             let label = UKLabel(
                 BandPageFormatting.subtitle(bandType: bandType, appearances: detail.songsPlayed), style: .subheadline, weight: .semibold
@@ -245,7 +302,7 @@ final class UKBandDetailViewController: UKProfileScrollViewController, UKPageMen
                 guard index == historyIndex else { return true }
                 return self?.historyChart?.fitsColumn(cardWidth: width, traits: traits) ?? true
             }
-        ), headerIDs: header.isEmpty ? [] : ["subtitle"],
+        ), headerIDs: ["summary-note"] + (bandType == nil ? [] : ["subtitle"]),
             cardIDs: ["members", "summary", "statistics", "history", "best", "worst"], footerIDs: [],
             motion: .resolve(reason: .initialLoad, hasLoadedContent: false, reduceMotion: true,
                 stillBackground: false, keepFades: false, fadeInEnabled: false))
@@ -254,6 +311,7 @@ final class UKBandDetailViewController: UKProfileScrollViewController, UKPageMen
         }
         mounted = true
         renderedRankBy = nil
+        renderSummaryNotice()
         setQuickLinks([
             (QuickLinkSection(id: "members", title: "Members", icon: .system("person.3.fill")), members),
             (QuickLinkSection(id: "summary", title: "Summary", icon: .system("list.bullet")), summary),
@@ -298,9 +356,37 @@ final class UKBandDetailViewController: UKProfileScrollViewController, UKPageMen
         }, update: { id, view in
             if let member = detail.members.first(where: { $0.accountId == id }), let view = view as? UKBandMemberCardView {
                 view.update(member)
+                view.setAllowsProfile(self.memberAccess[id] ?? (self.session.dataRouter.connectivity != .offline))
             }
         }, motion: motion)
         grid.setCells(ids.compactMap { memberReconciler.view(for: $0) })
+        accessTask?.cancel()
+        accessTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            var access: [String: Bool] = [:]
+            for member in detail.members { access[member.accountId] = await self.session.dataRouter.allowsProfile(member.accountId) }
+            guard !Task.isCancelled else { return }
+            self.memberAccess = access
+            for (id, value) in access { (self.memberReconciler.view(for: id) as? UKBandMemberCardView)?.setAllowsProfile(value) }
+        }
+    }
+
+    private func renderSummaryNotice() {
+        let desired = (summary, summaryNotice)
+        guard renderedSummaryNotice.0 != desired.0 || renderedSummaryNotice.1 != desired.1 else { return }
+        renderedSummaryNotice = desired
+        summaryNoticeHost.subviews.forEach { $0.removeFromSuperview() }
+        guard summary else { return }
+        let stack = UIStackView()
+        stack.axis = .vertical
+        stack.spacing = 8
+        if let summaryNotice {
+            stack.addArrangedSubview(UKServiceStatusInlineView(.offlineUnavailable(.sync(summaryNotice)), scope: "band-summary", retry: {}, navigator: context.navigator))
+        }
+        let note = UKLabel("Only unfiltered global ranking statistics are available offline.", style: .footnote, color: BrandUIColors.textMuted)
+        note.accessibilityIdentifier = "fst.band.offline-summary-note"
+        stack.addArrangedSubview(note)
+        summaryNoticeHost.ukPin(stack)
     }
 
     // MARK: Summary and statistics
@@ -318,6 +404,120 @@ final class UKBandDetailViewController: UKProfileScrollViewController, UKPageMen
             detail, bandType: bandType, bestSongId: bestSongId, experimentalRanks: experimentalRanks,
             linkFilter: { [hasNavigator] link in hasNavigator ? link : nil }
         )
+        .map { tile in
+            var tile = tile
+            tile.offlineGate = linkState(tile.link).hint
+            return tile
+        }
+    }
+
+    private func linkState(_ link: PlayerStatLink?) -> TileLinkState {
+        ProfileLinkCapabilities.resolve(
+            tier: tier,
+            connectivity: session.dataRouter.connectivity,
+            isRankingAvailable: { [committedBandMetrics] link in
+                if case let .bandRankings(_, metric, _) = link {
+                    return committedBandMetrics.contains(metric)
+                }
+                return false
+            }
+        )(link)
+    }
+
+    private func refreshOfflineGatingInPlace() {
+        guard let bandType, let teamKey, !teamKey.isEmpty else { return }
+        let currentConnectivity = session.dataRouter.connectivity
+        let recoveredOnline = currentConnectivity != .offline && (pendingOnlineRecovery || lastConnectivity == .offline)
+        lastConnectivity = currentConnectivity
+        pendingOnlineRecovery = recoveredOnline
+        coverageTask?.cancel()
+        coverageTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            let id = await self.resolvedBandId(bandType: bandType, teamKey: teamKey)
+            let selected = self.session.selectedBand?.teamKey == teamKey
+            let updatedMetrics = await self.session.dataRouter.committedBandRankingMetrics(bandType: bandType)
+            let updatedTier = OfflineProfileTier.resolve(
+                isSelectedSubject: selected,
+                presence: await self.session.dataRouter.bandPresence(
+                    id, artifacts: OfflineReadRequest.bandProfile(bandId: id, bandType: bandType, teamKey: teamKey).requiredArtifacts
+                )
+            )
+            let decision = await self.session.offlineRoute(
+                .bandProfile(bandId: id, bandType: bandType, teamKey: teamKey), selected: selected
+            )
+            guard !Task.isCancelled else { return }
+            self.committedBandMetrics = updatedMetrics
+            let transition = BandDetailOfflinePolicy.retainsGatedFullDetail(
+                route: decision.route,
+                hasFullDetail: self.hasFullDetail,
+                isLoaded: self.loaded,
+                connectivity: self.session.dataRouter.connectivity
+            )
+            if self.hasFullDetail {
+                self.tier = updatedTier
+                self.summary = transition.summary
+                self.summaryNotice = transition.notice
+                self.renderSummaryNotice()
+                self.refreshLinks(refreshCoverage: false)
+                if recoveredOnline {
+                    self.pendingOnlineRecovery = false
+                    if case .failed = self.historyState { self.loadHistory() }
+                    if case .failed = self.songsState { self.loadSongs() }
+                    if self.songsById.isEmpty { self.loadSongLookup() }
+                }
+                return
+            }
+            let hasLocalFullDetail: Bool
+            if case .local = decision.route { hasLocalFullDetail = true } else { hasLocalFullDetail = false }
+            if currentConnectivity != .offline || hasLocalFullDetail {
+                self.pendingOnlineRecovery = false
+                self.loadDetail()
+                if self.songsById.isEmpty { self.loadSongLookup() }
+                return
+            }
+            self.tier = selected ? .selectedUnsynced : .leaderboardSummary
+            self.summary = transition.summary
+            self.summaryNotice = transition.notice
+            self.renderSummaryNotice()
+            self.refreshLinks(refreshCoverage: false)
+        }
+    }
+
+    private func refreshLinks(refreshCoverage: Bool = true) {
+        if refreshCoverage, let bandType {
+            coverageTask?.cancel()
+            coverageTask = Task { @MainActor [weak self] in
+                guard let self else { return }
+                let updated = await self.session.dataRouter.committedBandRankingMetrics(bandType: bandType)
+                guard !Task.isCancelled, updated != self.committedBandMetrics else { return }
+                self.committedBandMetrics = updated
+                self.refreshLinks(refreshCoverage: false)
+            }
+        }
+        guard case let .loaded(detail) = detailState else { return }
+        summaryGrid?.setTiles(BandDetailScreen.summaryTiles(detail, bandType: bandType).map { tile in
+            var tile = tile
+            tile.offlineGate = linkState(tile.link).hint
+            return tile
+        })
+        statisticsGrid?.setTiles(statisticsTiles(detail))
+        updateMembers(detail)
+        songNavigationAllowed = BandDetailOfflinePolicy.allowsSongNavigation(
+            connectivity: session.dataRouter.connectivity,
+            summary: summary,
+            tier: tier,
+            hasCatalogSong: true
+        )
+        renderSongs()
+    }
+
+    private func allowsSongNavigation(for songId: String) -> Bool {
+        BandDetailOfflinePolicy.allowsSongNavigation(
+            connectivity: session.dataRouter.connectivity,
+            summary: summary,
+            tier: tier,
+            hasCatalogSong: songsById[songId] != nil
+        )
     }
 
     private func statisticsSection(_ detail: BandDetail) -> UIView {
@@ -334,7 +534,7 @@ final class UKBandDetailViewController: UKProfileScrollViewController, UKPageMen
             layoutProvider: { [weak self] in self?.layout ?? .standardPhone }
         )
         grid.onSelect = { [weak self] link in
-            guard let self else { return }
+            guard let self, !self.linkState(link).isGated else { return }
             UKProfileLinks.follow(link, context: self.context)
         }
         return grid
@@ -391,7 +591,9 @@ final class UKBandDetailViewController: UKProfileScrollViewController, UKPageMen
             loading.heightAnchor.constraint(equalToConstant: RankHistoryCharts.plotHeight).isActive = true
             section.setRows([loading])
         case let .failed(issue):
-            section.setRows([UKServiceStatusInlineView(issue, scope: "band.history") { [weak self] in self?.loadHistory() }])
+            let status = UKServiceStatusInlineView(issue, scope: "band.history", retry: { [weak self] in self?.loadHistory() }, navigator: context.navigator)
+            section.ukContain(identifier: issue == .offlineUnavailable(.profileDetailRequiresConnection(.bandRankHistory)) ? "fst.band.rank-history.offline" : "fst.band.rank-history.error")
+            section.setRows([status])
         case let .loaded(history):
             let ranked = history.rankedChronological(for: rankBy)
             if ranked.isEmpty {
@@ -425,13 +627,28 @@ final class UKBandDetailViewController: UKProfileScrollViewController, UKPageMen
 
     private func renderSongs() {
         guard case .loaded = detailState else { return }
-        if case let .loaded(extremes) = songsState {
+        switch songsState {
+        case let .loaded(extremes):
             let best = extremes.best.map { "\($0.songId)|\(songsById[$0.songId]?.title ?? "")|\($0.percentile)" }
             let worst = extremes.worst.map { "\($0.songId)|\(songsById[$0.songId]?.title ?? "")|\($0.percentile)" }
-            if best == bestSongSignature, worst == worstSongSignature { return }
-            bestSongSignature = best
-            worstSongSignature = worst
+            let next = RenderedSongsState.loaded(best, worst)
+            if renderedSongsState == next {
+                for (key, row) in songRows {
+                    let songId = key.split(separator: "|", maxSplits: 1).last.map(String.init) ?? key
+                    row.setAllowsNavigation(allowsSongNavigation(for: songId))
+                }
+                return
+            }
+            renderedSongsState = next
+        case .loading:
+            if renderedSongsState == .loading { return }
+            renderedSongsState = .loading
+        case let .failed(issue):
+            let next = RenderedSongsState.failed(issue)
+            if renderedSongsState == next { return }
+            renderedSongsState = next
         }
+        songRows.removeAll()
         bestSongsHost.subviews.forEach { $0.removeFromSuperview() }
         worstSongsHost.subviews.forEach { $0.removeFromSuperview() }
         bestSongsHost.ukPin(songList(
@@ -456,7 +673,9 @@ final class UKBandDetailViewController: UKProfileScrollViewController, UKPageMen
             views.append(section)
         case let .failed(issue):
             let section = UKGroupSectionView()
-            section.setRows([UKServiceStatusInlineView(issue, scope: "band.songs.\(id)") { [weak self] in self?.loadSongs() }])
+            let status = UKServiceStatusInlineView(issue, scope: "band.songs.\(id)", retry: { [weak self] in self?.loadSongs() }, navigator: context.navigator)
+            section.ukContain(identifier: issue == .offlineUnavailable(.profileDetailRequiresConnection(.bandExtremes)) ? "fst.band.extremes.offline" : "fst.band.songs.\(id).error")
+            section.setRows([status])
             views.append(section)
         case let .loaded(extremes):
             let rows = extremes[keyPath: entries]
@@ -475,9 +694,12 @@ final class UKBandDetailViewController: UKProfileScrollViewController, UKPageMen
                 views.append(section)
             } else {
                 let list = UKProfileSection(rows.map { entry in
-                    UKBandSongRowView(entry: entry, song: songsById[entry.songId], session: session, layoutProvider: { [weak self] in self?.layout ?? .standardPhone }) { [weak self] route in
+                    let row = UKBandSongRowView(entry: entry, song: songsById[entry.songId], session: session, layoutProvider: { [weak self] in self?.layout ?? .standardPhone }) { [weak self] route in
                         self?.context.navigator?.push(route)
                     }
+                    row.setAllowsNavigation(allowsSongNavigation(for: entry.songId))
+                    songRows["\(id)|\(entry.songId)"] = row
+                    return row
                 }, spacing: 8)
                 views.append(list)
                 UKFadeIn.fadeIn(list)
@@ -536,6 +758,8 @@ final class UKBandDetailViewController: UKProfileScrollViewController, UKPageMen
     /// - Parameter force: Reissue the read behind a spinner (pull-to-refresh).
     private func loadDetail(force: Bool = false) {
         guard let bandType, let teamKey, !teamKey.isEmpty else { return }
+        lastConnectivity = session.dataRouter.connectivity
+        pendingOnlineRecovery = false
         detailTask?.cancel()
         if !loaded { detailState = .loading }
         if force, !loaded { render() }
@@ -552,10 +776,42 @@ final class UKBandDetailViewController: UKProfileScrollViewController, UKPageMen
 
     private func readDetail(bandType: BandType, teamKey: String) async {
         do {
+            let id = await resolvedBandId(bandType: bandType, teamKey: teamKey)
+            let selected = session.selectedBand?.teamKey == teamKey
+            committedBandMetrics = await session.dataRouter.committedBandRankingMetrics(bandType: bandType)
+            tier = OfflineProfileTier.resolve(isSelectedSubject: selected, presence: await session.dataRouter.bandPresence(id, artifacts: OfflineReadRequest.bandProfile(bandId: id, bandType: bandType, teamKey: teamKey).requiredArtifacts))
+            let decision = await session.offlineRoute(.bandProfile(bandId: id, bandType: bandType, teamKey: teamKey), selected: selected)
+            let transition = BandDetailOfflinePolicy.retainsGatedFullDetail(
+                route: decision.route,
+                hasFullDetail: hasFullDetail,
+                isLoaded: loaded,
+                connectivity: session.dataRouter.connectivity
+            )
+            if transition.retain {
+                summary = transition.summary
+                summaryNotice = transition.notice
+                renderSummaryNotice()
+                refreshLinks(refreshCoverage: false)
+                return
+            }
             let payload = try await session.bandProfile(bandType: bandType, teamKey: teamKey)
             try Task.checkCancellation()
+            let isSummaryPayload = transition.summary || payload.isSummary
+            summary = isSummaryPayload
+            summaryNotice = isSummaryPayload ? transition.notice : nil
+            if isSummaryPayload {
+                if !hasFullDetail { tier = selected ? .selectedUnsynced : .leaderboardSummary }
+            } else {
+                hasFullDetail = true
+            }
             totalRankedTeams = payload.totalRankedTeams
             detailState = .loaded(payload.detail)
+            songNavigationAllowed = BandDetailOfflinePolicy.allowsSongNavigation(
+                connectivity: session.dataRouter.connectivity,
+                summary: summary,
+                tier: tier,
+                hasCatalogSong: true
+            )
             render()
             loadHistory()
             syncObserver?.flushIfNeeded()
@@ -565,12 +821,27 @@ final class UKBandDetailViewController: UKProfileScrollViewController, UKPageMen
         } catch let error as URLError where error.code == .cancelled {
             return
         } catch {
-            if !loaded { detailState = .failed(ServiceIssue(error)); render() }
+            if !loaded {
+                detailState = .failed(ServiceIssue(error))
+                render()
+                if detailState.isOfflineFailure {
+                    syncObserver?.flushIfNeeded()
+                }
+            }
         }
+    }
+
+    private func resolvedBandId(bandType: BandType, teamKey: String) async -> String {
+        await session.resolvedBandId(bandId, bandType: bandType, teamKey: teamKey)
     }
 
     private func loadHistory() {
         guard let bandType, let teamKey, !teamKey.isEmpty else { return }
+        if summary, (!hasFullDetail || session.dataRouter.connectivity == .offline) {
+            if case .loaded = historyState {} else { historyState = .failed(.offlineUnavailable(.profileDetailRequiresConnection(.bandRankHistory))) }
+            renderHistory()
+            return
+        }
         historyTask?.cancel()
         if case .loaded = historyState {} else { historyState = .loading; renderHistory() }
         historyTask = Task { @MainActor [weak self] in
@@ -594,6 +865,11 @@ final class UKBandDetailViewController: UKProfileScrollViewController, UKPageMen
 
     private func loadSongs() {
         guard let bandType, let teamKey, !teamKey.isEmpty else { return }
+        if summary, (!hasFullDetail || session.dataRouter.connectivity == .offline) {
+            if case .loaded = songsState {} else { songsState = .failed(.offlineUnavailable(.profileDetailRequiresConnection(.bandExtremes))) }
+            renderSongs()
+            return
+        }
         songsTask?.cancel()
         if case .loaded = songsState {} else { songsState = .loading; renderSongs() }
         songsTask = Task { @MainActor [weak self] in
@@ -650,6 +926,7 @@ final class UKBandMemberCardView: UIControl {
     private let onOpen: (AppRoute) -> Void
     private let name = UKRowLabel("", font: UKFont.font(.body, weight: .bold))
     private let icons = UIStackView()
+    private let chevron = UIImageView(image: UIImage(systemName: "chevron.forward"))
 
     /// Creates the card.
     ///
@@ -676,7 +953,6 @@ final class UKBandMemberCardView: UIControl {
         let details = UIStackView(arrangedSubviews: column)
         details.axis = .vertical
         details.spacing = 8
-        let chevron = UIImageView(image: UIImage(systemName: "chevron.forward"))
         chevron.tintColor = BrandUIColors.textMuted
         chevron.preferredSymbolConfiguration = UIImage.SymbolConfiguration(font: UKFont.font(.footnote, weight: .semibold))
         chevron.setContentHuggingPriority(.required, for: .horizontal)
@@ -714,6 +990,14 @@ final class UKBandMemberCardView: UIControl {
         accessibilityHint = "Opens player profile"
     }
 
+    /// Gates an absent offline member in place without dimming the data.
+    func setAllowsProfile(_ allowed: Bool) {
+        isUserInteractionEnabled = allowed
+        chevron.alpha = allowed ? 1 : 0
+        accessibilityTraits = allowed ? .button : [.button, .notEnabled]
+        accessibilityHint = allowed ? "Opens player profile" : "Player profile is available when online."
+    }
+
     override var isHighlighted: Bool {
         didSet { alpha = isHighlighted ? 0.7 : 1 }
     }
@@ -730,6 +1014,7 @@ final class UKBandSongRowView: UIControl {
     private let onOpen: (AppRoute) -> Void
     private let layoutProvider: () -> DeviceLayout
     private var content: UKPercentileSongRowContent?
+    private var allowsNavigation = true
 
     /// Creates the row.
     ///
@@ -760,7 +1045,10 @@ final class UKBandSongRowView: UIControl {
         if let song {
             accessibilityTraits = .button
             accessibilityHint = "Opens the song"
-            addAction(UIAction { [weak self] _ in self?.onOpen(.songDetail(song)) }, for: .touchUpInside)
+            addAction(UIAction { [weak self] _ in
+                guard let self, self.allowsNavigation else { return }
+                self.onOpen(.songDetail(song))
+            }, for: .touchUpInside)
         } else {
             isUserInteractionEnabled = false
         }
@@ -771,6 +1059,15 @@ final class UKBandSongRowView: UIControl {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    /// Offline band summary has no song navigation; a retained full page keeps known songs.
+    func setAllowsNavigation(_ allowed: Bool) {
+        allowsNavigation = allowed && song != nil
+        content?.setChevronVisible(allowsNavigation)
+        isUserInteractionEnabled = allowsNavigation
+        accessibilityTraits = allowsNavigation ? .button : [.button, .notEnabled]
+        accessibilityHint = allowsNavigation ? "Opens the song" : "Song details are available when online."
+    }
 
     private var twoRow: Bool {
         traitCollection.horizontalSizeClass != .regular || UKFont.isAccessibilitySize(traitCollection)
@@ -787,7 +1084,7 @@ final class UKBandSongRowView: UIControl {
                     title: BandSongRow.title(song),
                     subtitle: BandSongRow.subtitle(song),
                     albumArt: song?.albumArt,
-                    percentile: BandSongRow.percentileDisplay(entry)
+                    percentile: BandSongRow.percentileDisplay(entry), showsChevron: allowsNavigation
                 ),
                 layout: twoRow ? .stacked : .inline,
                 traits: traitCollection,
@@ -800,7 +1097,7 @@ final class UKBandSongRowView: UIControl {
                 title: BandSongRow.title(song),
                 subtitle: BandSongRow.subtitle(song),
                 albumArt: song?.albumArt,
-                percentile: BandSongRow.percentileDisplay(entry)
+                percentile: BandSongRow.percentileDisplay(entry), showsChevron: allowsNavigation
             ),
             layout: twoRow ? .stacked : .inline,
             traits: traitCollection,

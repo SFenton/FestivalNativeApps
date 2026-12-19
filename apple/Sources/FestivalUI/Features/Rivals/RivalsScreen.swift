@@ -276,7 +276,7 @@ struct RivalCommonSection: View {
                 identifier: "fst.rivals.common.view-all", card: "Common Rivals"
             )) {
                 ForEach(previewRows(result)) { row in
-                    ListDetailLink(value: AppRoute.rivalDetail(
+                    RivalProfileLink(session: session, accountId: row.rival.accountId, route: AppRoute.rivalDetail(
                         rivalId: row.rival.accountId, name: row.rival.displayName,
                         scope: .song(instruments: instruments.map(\.rawValue))
                     )) {
@@ -415,7 +415,7 @@ struct RivalComboSection: View {
                 identifier: "fst.rivals.combo.view-all", card: "\(scope.label) Rivals"
             )) {
                 ForEach(previewRows(response)) { row in
-                    ListDetailLink(value: AppRoute.rivalDetail(
+                    RivalProfileLink(session: session, accountId: row.rival.accountId, route: AppRoute.rivalDetail(
                         rivalId: row.rival.accountId, name: row.rival.displayName,
                         scope: .combo(token: scope.token, instruments: scope.instruments.map(\.rawValue))
                     )) {
@@ -511,7 +511,7 @@ struct RivalInstrumentSongSection: View {
 
     var body: some View {
         RivalInstrumentSongCard(
-            instrument: instrument, state: state, detailScope: detailScope
+            instrument: instrument, state: state, detailScope: detailScope, session: session
         ) { Task { await load() } }
         .task(id: loadKey) {
             guard gate.needsLoad(for: loadKey) else { return }
@@ -564,6 +564,7 @@ struct RivalInstrumentSongCard: View {
     /// The card's board: one instrument's shared-song rivals, or a combo's rivals.
     let scope: RankingScope
     let state: RivalsLoadState<RivalsListResponse>
+    var session: FestivalSession? = nil
     /// Scope a tapped rival opens with; nil opens this instrument's comparison
     /// (web `CompetePage`: `combo: scope.queryValue`).
     var detailScope: RivalScope? = nil
@@ -596,12 +597,13 @@ struct RivalInstrumentSongCard: View {
     ///   - entranceIndex: The card's place in the page's first-load stagger.
     ///   - retry: Reads the rivals again after a failure.
     init(
-        scope: RankingScope, state: RivalsLoadState<RivalsListResponse>, detailScope: RivalScope? = nil,
+        scope: RankingScope, state: RivalsLoadState<RivalsListResponse>, detailScope: RivalScope? = nil, session: FestivalSession? = nil,
         registersQuickLink: Bool = true, emptyMessage: String? = nil, entranceIndex: Int? = nil,
         retry: @escaping () -> Void
     ) {
         self.scope = scope
         self.state = state
+        self.session = session
         self.detailScope = detailScope
         self.registersQuickLink = registersQuickLink
         self.emptyMessage = emptyMessage
@@ -620,12 +622,12 @@ struct RivalInstrumentSongCard: View {
     ///   - entranceIndex: The card's place in the page's first-load stagger.
     ///   - retry: Reads the rivals again after a failure.
     init(
-        instrument: Instrument, state: RivalsLoadState<RivalsListResponse>, detailScope: RivalScope? = nil,
+        instrument: Instrument, state: RivalsLoadState<RivalsListResponse>, detailScope: RivalScope? = nil, session: FestivalSession? = nil,
         registersQuickLink: Bool = true, emptyMessage: String? = nil, entranceIndex: Int? = nil,
         retry: @escaping () -> Void
     ) {
         self.init(
-            scope: .instrument(instrument), state: state, detailScope: detailScope,
+            scope: .instrument(instrument), state: state, detailScope: detailScope, session: session,
             registersQuickLink: registersQuickLink, emptyMessage: emptyMessage,
             entranceIndex: entranceIndex, retry: retry
         )
@@ -685,16 +687,22 @@ struct RivalInstrumentSongCard: View {
                 card: title
             )) {
                 ForEach(previewRows(response)) { row in
-                    ListDetailLink(
-                        value: AppRoute.rivalDetail(
+                    if let session {
+                        RivalProfileLink(
+                            session: session, accountId: row.rival.accountId, route: AppRoute.rivalDetail(
                             rivalId: row.rival.accountId, name: row.rival.displayName,
                             scope: rowDetailScope
-                        )
-                    ) {
-                        RivalRowContent(rival: row.rival, direction: row.direction)
+                            )
+                        ) { RivalRowContent(rival: row.rival, direction: row.direction) }
+                        .accessibilityIdentifier("fst.rivals.row.\(row.rival.accountId)")
+                        .macKeyboardRow("song.\(scope.id)|\(row.rival.accountId)")
+                    } else {
+                        ListDetailLink(value: AppRoute.rivalDetail(rivalId: row.rival.accountId, name: row.rival.displayName, scope: rowDetailScope)) {
+                            RivalRowContent(rival: row.rival, direction: row.direction)
+                        }
+                        .accessibilityIdentifier("fst.rivals.row.\(row.rival.accountId)")
+                        .macKeyboardRow("song.\(scope.id)|\(row.rival.accountId)")
                     }
-                    .accessibilityIdentifier("fst.rivals.row.\(row.rival.accountId)")
-                    .macKeyboardRow("song.\(scope.id)|\(row.rival.accountId)")
                 }
             }
             .macKeyboardRows(order: Self.keyboardOrder(for: scope), previewRows(response).map { row in
@@ -824,8 +832,8 @@ struct RivalInstrumentLeaderboardSection: View {
                 card: "\(instrument.label) Rivals"
             )) {
                 ForEach(previewRows(response)) { row in
-                    ListDetailLink(
-                        value: AppRoute.rivalDetail(
+                    RivalProfileLink(
+                        session: session, accountId: row.rival.accountId, route: AppRoute.rivalDetail(
                             rivalId: row.rival.accountId, name: row.rival.displayName,
                             scope: .leaderboard(instrument: instrument.rawValue, rankBy: rankBy)
                         )

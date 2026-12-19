@@ -97,10 +97,12 @@ final class OfflineShardCodecTests: XCTestCase {
         let overflowWire = try Data(contentsOf: root.appendingPathComponent("boards-overflow.bin"))
         XCTAssertThrowsError(try OfflineShardCodec.gunzip(overflowWire, rawBytes: 10))
         XCTAssertThrowsError(try OfflineLeewayCodec.exact(Data(repeating: 0xff, count: 13).base64EncodedString()))
-        // Zigzag delta -1 (0x01) as first element produces negative prefix -1 -> must reject.
-        var negativePayload = [UInt8](repeating: 0, count: 101)
-        negativePayload[0] = 1
-        XCTAssertThrowsError(try OfflineLeewayCodec.offsets(Data(negativePayload).base64EncodedString()))
+        // Zigzag delta -1 (0x01) as first element decodes to signed -1; trailing/truncated bytes reject.
+        var signedPayload = [UInt8](repeating: 0, count: 101)
+        signedPayload[0] = 1
+        XCTAssertEqual(try OfflineLeewayCodec.offsets(Data(signedPayload).base64EncodedString()).first, -1)
+        XCTAssertThrowsError(try OfflineLeewayCodec.offsets(Data(signedPayload + [0]).base64EncodedString()))
+        XCTAssertThrowsError(try OfflineLeewayCodec.offsets(Data(signedPayload.dropLast()).base64EncodedString()))
     }
 
     func testRejectsOverlappingAndOmittedChildRanges() throws {

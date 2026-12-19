@@ -28,6 +28,9 @@ final class UKSongLeaderboardViewController: UKSongBoardViewController {
     private var lastRequest: RequestKey?
     private let observations = UKObservationBag()
     private var syncObserver: UKSyncRefreshObserver?
+    private lazy var profileAccess = UKLeaderboardProfileAccess(session: session) { [weak self] in
+        self?.render(refreshReason: .backgroundSync)
+    }
 
     /// Creates the screen.
     ///
@@ -92,7 +95,7 @@ final class UKSongLeaderboardViewController: UKSongBoardViewController {
     override func boardDidLoad() {
         updatePinnedTitle()
         syncObserver = UKSyncRefreshObserver(session: session, domains: [.publication, .offlineData], view: view) { [weak self] in
-            guard let self, self.shownPayload != nil else { return false }
+            guard let self, self.shownPayload != nil || self.failedIssue?.isOfflineUnavailable == true || self.failedIssue == .offline else { return false }
             self.startLoad(background: true)
             return true
         }
@@ -218,7 +221,7 @@ final class UKSongLeaderboardViewController: UKSongBoardViewController {
         guard let shown = shownPayload else {
             // The first page has not loaded: failure shows alone.
             if case let .failed(issue) = state, showsResult {
-                showStatus(UKServiceStatusView(issue, title: "Leaderboard unavailable") { [weak self] in self?.startLoad() })
+                showStatus(UKServiceStatusView(issue, title: "Leaderboard unavailable", retry: { [weak self] in self?.startLoad() }, navigator: context.navigator, onViewTop: { [weak self] in self?.move(to: 1) }))
             } else {
                 showStatus(nil)
             }
@@ -228,13 +231,15 @@ final class UKSongLeaderboardViewController: UKSongBoardViewController {
         }
         showStatus(nil)
         let rowsPayload = showsResult ? loadedPayload : nil
+        profileAccess.update(players: rowsPayload?.leaderboard.entries.map(\.accountId) ?? [])
         let columns = sectionColumns(shown)
         var heads: [(id: String, view: UIView)] = []
         var rows: [(id: String, row: UKLeaderboardRow)] = []
         var tails: [(id: String, view: UIView)] = []
         if shown.isStale {
             heads.append(("banner", UKFreshnessDisclosureView(
-                message: OfflineDisclosure.label(.scores, publicationId: shown.publicationId), symbol: "wifi.slash"
+                message: OfflineDisclosure.label(.scores, publicationId: shown.publicationId), symbol: "wifi.slash",
+                identifier: "fst.song-leaderboard.board-stale"
             )))
         }
         let total = shown.leaderboard.totalEntries
@@ -248,16 +253,17 @@ final class UKSongLeaderboardViewController: UKSongBoardViewController {
         }
         if rowsPayload == nil {
             let status = (showsResult ? failedIssue : nil).map { issue in
-                UKServiceStatusView(issue, title: "Leaderboard unavailable") { [weak self] in self?.startLoad() } as UIView
+                UKServiceStatusView(issue, title: "Leaderboard unavailable", retry: { [weak self] in self?.startLoad() }, navigator: context.navigator, onViewTop: { [weak self] in self?.move(to: 1) }) as UIView
             }
             heads.append(("result", resultArea(status)))
         }
         for entry in rowsPayload?.leaderboard.entries ?? [] {
             let route = playerRoute(for: entry)
-            let open: () -> Void = { [weak self] in self?.context.navigator?.push(route) }
+            let allowed = !entry.accountId.isEmpty && profileAccess.allowsPlayer(entry.accountId)
+            let open: (() -> Void)? = allowed ? { [weak self] in self?.context.navigator?.push(route) } : nil
             let model = UKSongScoreRowView.Model(
                 entry: entry, isPlayer: isSelectedAccount(entry.accountId), currentSeason: session.catalogCurrentSeason,
-                columns: columns, identifier: "fst.song-leaderboard.row.\(entry.accountId)", onOpen: open
+                columns: columns, identifier: "fst.song-leaderboard.row.\(entry.accountId)", onOpen: open, showsChevron: allowed
             )
             rows.append((entry.id, UKLeaderboardRow(
                 kind: .song, make: { UKSongScoreRowView() }, apply: { ($0 as? UKSongScoreRowView)?.apply(model) },
@@ -326,7 +332,11 @@ final class UKSongLeaderboardViewController: UKSongBoardViewController {
                 row: row, containerIdentifier: "fst.song-leaderboard.spotlight-footer",
                 buttonIdentifier: "fst.song-leaderboard.spotlight-jump", label: action.footerLabel(for: .player, rank: rank)
             )
-            footer.onTap = { [weak self] in self?.move(to: destination, focusSelected: true) }
+            footer.setJumpEnabled(session.dataRouter.allowsSpotlight(rank: rank))
+            footer.onTap = { [weak self] in
+                guard self?.session.dataRouter.allowsSpotlight(rank: rank) == true else { return }
+                self?.move(to: destination, focusSelected: true)
+            }
         }
         return footer
     }

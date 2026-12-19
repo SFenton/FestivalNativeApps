@@ -20,7 +20,7 @@ enum InPlaceRefreshTask {
     @TaskLocal static var isBackground = false
 
     /// Runs an existing load method without replacing coherent rendered content.
-    static func run(_ work: () async -> Void) async {
+    nonisolated(nonsending) static func run(_ work: nonisolated(nonsending) () async -> Void) async {
         await $isBackground.withValue(true, operation: work)
     }
 }

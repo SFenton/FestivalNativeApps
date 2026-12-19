@@ -35,7 +35,7 @@ final class OfflineGlobalSyncEngine: SyncDomainEngine {
     @ObservationIgnored private var rateLimitRetry = 0
     @ObservationIgnored private var observing = false
     @ObservationIgnored private var observedSyncOnCellular = ArtworkSettingsKey.bool(.syncOnCellular, default: false)
-    @ObservationIgnored private var observations: [NSObjectProtocol] = []
+    @ObservationIgnored nonisolated(unsafe) private var observations: [NSObjectProtocol] = []
     init(session: FestivalSession, sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
          randomUnit: @escaping @Sendable () -> Double = { Double.random(in: 0...1) }) {
         self.session = session; self.sleep = sleep; self.randomUnit = randomUnit

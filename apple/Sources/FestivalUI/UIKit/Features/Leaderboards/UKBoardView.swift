@@ -237,7 +237,7 @@ final class UKBoardView: UIView, UICollectionViewDelegate, UKScrollReflowSource 
     private var rowOrder: [String] = []
     private var rowIndex: [String: Int] = [:]
     private var rowSignatures: [String: String] = [:]
-    private var voiceOverObserver: NSObjectProtocol?
+    private nonisolated(unsafe) var voiceOverObserver: NSObjectProtocol?
     private var focusedRow: String?
     #if DEBUG
     private var voiceOverOverride: Bool?

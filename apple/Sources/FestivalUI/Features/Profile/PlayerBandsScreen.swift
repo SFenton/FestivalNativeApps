@@ -213,6 +213,7 @@ struct PlayerBandRow: View {
     var open: ((AppRoute) -> Void)?
     /// Accessibility identifier override (default `fst.player-bands.row.<id>`).
     var identifier: String?
+    var allowsProfile = true
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
@@ -224,11 +225,12 @@ struct PlayerBandRow: View {
             }
         }
         .festivalRowButtonStyle()
+        .disabled(!allowsProfile)
         // `.combine`, not `.ignore`: an ignoring element replaces the link, so on the Mac
         // it offered no AXPress and VoiceOver's VO-Space opened nothing (#467).
         .accessibilityElement(children: .combine)
         .accessibilityLabel(PlayerBandRow.spokenLabel(entry))
-        .accessibilityHint("Opens band")
+        .accessibilityHint(allowsProfile ? "Opens band" : "Band unavailable")
         .accessibilityAddTraits(.isButton)
         .accessibilityIdentifier(identifier ?? "fst.player-bands.row.\(entry.id)")
     }
@@ -241,6 +243,7 @@ struct PlayerBandRow: View {
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(FestivalText.deemphasized)
                 .accessibilityHidden(true)
+                .opacity(allowsProfile ? 1 : 0)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)

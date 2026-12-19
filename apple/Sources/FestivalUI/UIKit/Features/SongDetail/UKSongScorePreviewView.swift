@@ -249,7 +249,7 @@ final class UKSongScorePreviewView: UIView, UKSongPreviewCard {
     private var showsViewFull: Bool {
         switch state {
         case .loading: false
-        case .failed: true
+        case .failed, .unavailable: true
         case let .loaded(payload): !payload.leaderboard.entries.isEmpty
         }
     }
@@ -275,6 +275,16 @@ final class UKSongScorePreviewView: UIView, UKSongPreviewCard {
             next = holder
         case let .failed(message):
             next = failedBody(message)
+        case let .unavailable(issue):
+            let section = UKGroupSectionView(rows: .padded)
+            let status = UKServiceStatusInlineView(
+                issue, scope: "song-detail.\(instrument.rawValue)",
+                retry: { [weak self] in self?.reload() },
+                navigator: context.navigator
+            )
+            section.setRows([status])
+            section.setAction(viewFullButton())
+            next = section
         case let .loaded(payload):
             next = loadedBody(payload)
         }

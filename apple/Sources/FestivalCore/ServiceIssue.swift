@@ -55,6 +55,8 @@ public enum ServiceIssue: Equatable, Sendable {
     case unexpected(errorCode: Int, errorKey: String)
     /// The device could not reach the service.
     case offline
+    /// An explicitly synced domain cannot serve this request locally.
+    case offlineUnavailable(OfflineUnavailability)
     /// Any other failure, with a readable message that never exposes server text.
     case other(message: String)
 
@@ -65,6 +67,8 @@ public enum ServiceIssue: Equatable, Sendable {
     /// - Parameter error: A `FestivalAPIError`, `URLError` or domain error.
     public init(_ error: any Error) {
         switch error {
+        case let error as OfflineRoutingError:
+            self = .offlineUnavailable(error.unavailability)
         case let error as FestivalAPIError:
             switch error {
             case let .publicReadFrozen(reason, retryAfter):
@@ -132,6 +136,12 @@ public enum ServiceIssue: Equatable, Sendable {
         return false
     }
 
+    /// Whether a failed page can auto-recover when offline data changes.
+    public var isOfflineUnavailable: Bool {
+        if case .offlineUnavailable = self { return true }
+        return false
+    }
+
     /// Heading to show, or nil to use the screen's own "… unavailable" title.
     public var title: String? {
         switch self {
@@ -139,6 +149,7 @@ public enum ServiceIssue: Equatable, Sendable {
         case .appUpdateRequired: "Update Required"
         case .unexpected: "Something Went Wrong"
         case .offline: "You're offline"
+        case let .offlineUnavailable(unavailability): unavailability.title
         case .syncing: "Still syncing"
         default: nil
         }
@@ -165,6 +176,8 @@ public enum ServiceIssue: Equatable, Sendable {
             "An unexpected error occurred (Error \(errorCode)). Try again later."
         case .offline:
             "Check your connection and try again."
+        case let .offlineUnavailable(unavailability):
+            unavailability.message
         case let .other(message):
             message
         }

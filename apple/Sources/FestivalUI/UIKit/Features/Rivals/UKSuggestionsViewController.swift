@@ -682,8 +682,14 @@ final class UKSuggestionsViewController:
             && groupSize == desiredGroupSize
             && existingChangedOrRemoved
             && !collection.isHidden && inner == nil && viewModel.loadState == .loaded && dataSource != nil
+        let isScrollAnimating: Bool
+        if #available(iOS 17.4, *) {
+            isScrollAnimating = collection.isScrollAnimating
+        } else {
+            isScrollAnimating = false
+        }
         if isBackgroundStructuralUpdate,
-           collection.isTracking || collection.isDragging || collection.isDecelerating || collection.isScrollAnimating {
+           collection.isTracking || collection.isDragging || collection.isDecelerating || isScrollAnimating {
             hasDeferredSyncRefresh = true
             return
         }
@@ -1564,9 +1570,15 @@ final class UKSuggestionsViewController:
     }
 
     private func flushDeferredSyncRefreshIfNeeded() {
+        let isScrollAnimating: Bool
+        if #available(iOS 17.4, *) {
+            isScrollAnimating = collection.isScrollAnimating
+        } else {
+            isScrollAnimating = false
+        }
         guard hasDeferredSyncRefresh,
               !collection.isTracking, !collection.isDragging,
-              !collection.isDecelerating, !collection.isScrollAnimating else { return }
+              !collection.isDecelerating, !isScrollAnimating else { return }
         hasDeferredSyncRefresh = false
         sync()
     }

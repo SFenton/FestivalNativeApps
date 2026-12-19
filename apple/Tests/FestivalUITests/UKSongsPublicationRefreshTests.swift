@@ -44,7 +44,7 @@ struct UKSongsPublicationRefreshTests {
         songs.isVisible = true
         songs.state = .failed(.offline)
         songs.refreshFailure = "old failure"
-        session.publicationId = 8
+        session.setPublicationForTesting(publicationId: 8)
         session.committedCatalog = publicationTestPayload(title: "Recovered", publication: 8)
         session.catalogRevision = 1
         songs.catalogRevisionMayHaveChanged()
@@ -66,8 +66,7 @@ struct UKSongsPublicationRefreshTests {
         songs.loadViewIfNeeded()
         songs.isVisible = true
         songs.state = .failed(.offline)
-        session.publicationId = 8
-        session.pendingPublicationId = 9
+        session.setPublicationForTesting(publicationId: 8, pendingPublicationId: 9)
         session.committedCatalog = publicationTestPayload(title: "Older", publication: 8)
         session.catalogRevision = 1
         songs.catalogRevisionMayHaveChanged()
@@ -88,13 +87,12 @@ struct UKSongsPublicationRefreshTests {
         songs.recompute()
         songs.searchText = "typing"
         songs.settledSearch = ""
-        session.publicationId = 8
+        session.setPublicationForTesting(publicationId: 8)
         session.committedCatalog = publicationTestPayload(title: "Previously matching", publication: 8)
         session.catalogRevision = 1
         songs.catalogRevisionMayHaveChanged()
         try? await Task.sleep(for: .milliseconds(20))
-        session.publicationId = 9
-        session.pendingPublicationId = 10
+        session.setPublicationForTesting(publicationId: 9, pendingPublicationId: 10)
         songs.searchText = ""
         try? await Task.sleep(for: .milliseconds(100))
         #expect(songs.visibleSongs.first?.title == "Older")
@@ -125,7 +123,7 @@ struct UKSongsPublicationRefreshTests {
         let committed = publicationTestPayload(
             title: "Fixture Orbit", publication: 8
         )
-        session.publicationId = 8
+        session.setPublicationForTesting(publicationId: 8)
         session.publicationRevision = 1
         session.committedCatalog = committed
 
@@ -170,7 +168,7 @@ struct UKSongsPublicationRefreshTests {
             ),
             payload: old
         )
-        session.publicationId = 8
+        session.setPublicationForTesting(publicationId: 8)
         session.publicationRevision = 1
         session.committedCatalog = publicationTestPayload(
             title: "Fixture Orbit (v8)", publication: 8
@@ -255,7 +253,7 @@ struct UKSongsPublicationRefreshTests {
             ),
             payload: old
         )
-        session.publicationId = 8
+        session.setPublicationForTesting(publicationId: 8)
         session.publicationRevision = 1
         session.committedCatalog = publicationTestPayload(
             title: "Fixture Orbit (v8)", publication: 8

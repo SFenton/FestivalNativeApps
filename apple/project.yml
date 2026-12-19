@@ -168,6 +168,7 @@ targets:
       - path: Tests/FestivalCoreTests/SongsHeaderSubtitleTests.swift
       - path: Tests/FestivalCoreTests/SongsHeaderSubtitleTransitionTests.swift
       - path: Tests/FestivalUITests/UKSortDirectionControlTests.swift
+      - path: Tests/FestivalUITests/UKOfflineTransitionsTests.swift
       - path: Tests/FestivalUITests/UKSplitSelectionAccessibilityTests.swift
     dependencies:
       - target: FestivalMobile

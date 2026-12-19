@@ -55,6 +55,78 @@ public enum BandRankingMetric: String, CaseIterable, Codable, Sendable, Identifi
     }
 }
 
+/// The service's cross-instrument composite ranking payload.
+public struct CompositeRankingEntry: Decodable, Sendable, Equatable {
+    public let accountId: String
+    public let displayName: String?
+    public let instrumentsPlayed: Int
+    public let totalSongsPlayed: Int
+    public let compositeRating: Double
+    public let compositeRank: Int
+    public let guitarAdjustedSkill: Double?
+    public let guitarSkillRank: Int?
+    public let bassAdjustedSkill: Double?
+    public let bassSkillRank: Int?
+    public let drumsAdjustedSkill: Double?
+    public let drumsSkillRank: Int?
+    public let vocalsAdjustedSkill: Double?
+    public let vocalsSkillRank: Int?
+    public let proGuitarAdjustedSkill: Double?
+    public let proGuitarSkillRank: Int?
+    public let proBassAdjustedSkill: Double?
+    public let proBassSkillRank: Int?
+    public let proVocalsAdjustedSkill: Double?
+    public let proVocalsSkillRank: Int?
+    public let proCymbalsAdjustedSkill: Double?
+    public let proCymbalsSkillRank: Int?
+    public let proDrumsAdjustedSkill: Double?
+    public let proDrumsSkillRank: Int?
+    public let compositeRatingWeighted: Double?
+    public let compositeRankWeighted: Int?
+    public let compositeRatingFcRate: Double?
+    public let compositeRankFcRate: Int?
+    public let compositeRatingTotalScore: Double?
+    public let compositeRankTotalScore: Int?
+    public let compositeRatingMaxScore: Double?
+    public let compositeRankMaxScore: Int?
+    public let computedAt: String?
+    public let totalRankedAccounts: Int?
+}
+
+/// The service's fixed solo-family ranking payload.
+public struct SoloFamilyRankingEntry: Decodable, Sendable, Equatable {
+    public let scopeId: String
+    public let accountId: String
+    public let displayName: String?
+    public let songsPlayed: Int
+    public let totalChartedSongs: Int
+    public let coverage: Double
+    public let rawSkillRating: Double
+    public let adjustedSkillRating: Double
+    public let adjustedSkillRank: Int
+    public let weightedRating: Double
+    public let weightedRank: Int
+    public let fcRate: Double
+    public let fcRateRank: Int
+    public let totalScore: Int64
+    public let totalScoreRank: Int
+    public let maxScorePercent: Double
+    public let maxScorePercentRank: Int
+    public let fullComboCount: Int
+    public let rawMaxScorePercent: Double?
+    public let rawWeightedRating: Double?
+    public let computedAt: String?
+    public let totalRankedAccounts: Int?
+}
+
+/// The distinct stored global-ranking payloads emitted by WS-1.
+public enum OfflineGlobalRankingEntry: Sendable, Equatable {
+    case instrument(AccountRankingEntry)
+    case composite(CompositeRankingEntry)
+    case soloFamily(SoloFamilyRankingEntry)
+    case combo(ComboRankingEntry)
+}
+
 // MARK: - Experimental ranks gate
 
 /// The Settings "Enable Experimental Leaderboard Ranks" switch and the one gate every
@@ -273,6 +345,11 @@ public struct RankingsResponse: Decodable, Sendable, Equatable {
     public let totalAccounts: Int
     public let entries: [AccountRankingEntry]
 
+    public init(instrument: String, rankBy: String, page: Int, pageSize: Int, totalAccounts: Int, entries: [AccountRankingEntry]) {
+        self.instrument = instrument; self.rankBy = rankBy; self.page = page
+        self.pageSize = pageSize; self.totalAccounts = totalAccounts; self.entries = entries
+    }
+
     /// Pages of `pageSize` rows, always at least one even for an empty board.
     public var pageCount: Int {
         let size = max(1, pageSize)
@@ -298,6 +375,11 @@ public struct RankingsPayload: Sendable {
     public let publicationId: Int?
     public let observedPublicationId: Int
     public let isStale: Bool
+
+    public init(page: Int, rankings: RankingsResponse, publicationId: Int?, observedPublicationId: Int, isStale: Bool) {
+        self.page = page; self.rankings = rankings; self.publicationId = publicationId
+        self.observedPublicationId = observedPublicationId; self.isStale = isStale
+    }
 }
 
 // MARK: - Band rankings
@@ -400,6 +482,11 @@ public struct BandRankingsResponse: Decodable, Sendable, Equatable {
     public let totalTeams: Int
     public let entries: [BandRankingEntry]
 
+    public init(bandType: String, rankBy: String, page: Int, pageSize: Int, totalTeams: Int, entries: [BandRankingEntry]) {
+        self.bandType = bandType; self.rankBy = rankBy; self.page = page; self.pageSize = pageSize
+        self.totalTeams = totalTeams; self.entries = entries
+    }
+
     /// Pages of `pageSize' rows, always at least one even for an empty board.
     public var pageCount: Int {
         let size = max(1, pageSize)
@@ -425,6 +512,11 @@ public struct BandRankingsPayload: Sendable {
     public let publicationId: Int?
     public let observedPublicationId: Int
     public let isStale: Bool
+
+    public init(page: Int, rankings: BandRankingsResponse, publicationId: Int?, observedPublicationId: Int, isStale: Bool) {
+        self.page = page; self.rankings = rankings; self.publicationId = publicationId
+        self.observedPublicationId = observedPublicationId; self.isStale = isStale
+    }
 }
 
 // MARK: - Display formatting

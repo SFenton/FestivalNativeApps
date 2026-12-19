@@ -22,21 +22,6 @@ struct ArtworkPrefetchHandle: Hashable {
     fileprivate let id = UUID()
 }
 
-/// No selected result can silently fall back to an anonymous score card.
-enum SelectedPlayerLoadState: Equatable {
-    case none
-    case loading
-    case available
-    case syncing
-    case failed(ServiceIssue)
-}
-
-/// Whether the publication stage was supplied by Songs Sync or started by another read.
-enum PublicationCommitSource: Equatable {
-    case engine
-    case direct
-}
-
 /// One native app session owns its publication and artwork caches across tabs.
 @MainActor
 @Observable
@@ -61,6 +46,7 @@ final class FestivalSession {
     let syncActivity: SyncActivityCenter
     @ObservationIgnored let offlineStore: OfflineSQLiteStore
     @ObservationIgnored let offlineReadStore: OfflineReadStore
+    @ObservationIgnored let dataRouter: DataSourceRouter
     @ObservationIgnored
     let songsStore: SongsSyncStore
     @ObservationIgnored
@@ -98,15 +84,43 @@ final class FestivalSession {
     private var decodedThumbnailKeys: Set<ThumbnailKey> = []
     @ObservationIgnored
     private var decodedArtworkSources: [ThumbnailKey: ArtworkSource] = [:]
-    @ObservationIgnored
-    private var profileRequestRevision = 0
+    // MARK: - Publication state
+    @ObservationIgnored private let publicationState = PublicationSessionStore()
+    private var profileRequestRevision: Int { publicationState.snapshot().profileRequestRevision }
+    private var nextSelectedProfileReadSeq: Int { publicationState.snapshot().nextSelectedProfileReadSeq }
+    private var committedSelectedProfileReadSeq: Int { publicationState.snapshot().committedSelectedProfileReadSeq }
+    private var latestPendingSelectedPlayerRead: PendingSelectedPlayerRead? { publicationState.snapshot().latestPendingSelectedPlayerRead }
+    private var pendingSelectedPlayerReadRevision: Int { publicationState.pendingSelectedPlayerReadRevision }
+    private var pinnedPublicationId: Int? { publicationState.snapshot().pinnedPublicationId }
+    private var bandRequestRevision: Int { publicationState.snapshot().bandRequestRevision }
+    var publicationId: Int? { publicationState.publicationId }
+    var pendingPublicationId: Int? { publicationState.pendingPublicationId }
+    var pausedPublicationId: Int? { publicationState.pausedPublicationId }
+    var unresolvedPublicationId: Int? { publicationState.unresolvedPublicationId }
+    var selectedPlayer: SelectedPlayerIdentity? { publicationState.selectedPlayer }
+    var selectedPlayerScoreObservation: Int? { publicationState.selectedPlayerScoreObservation }
+    var selectedPlayerScoreSourceIsLocal: Bool { publicationState.selectedPlayerScoreSourceIsLocal }
+    var playerLoadState: SelectedPlayerLoadState { publicationState.playerLoadState }
+    var selectedPlayerSyncingPaused: Bool { publicationState.selectedPlayerSyncingPaused }
+    var playerError: String? { publicationState.playerError }
+    var selectionRevision: Int { publicationState.selectionRevision }
+    var selectedBand: SelectedBandIdentity? { publicationState.selectedBand }
+    var selectedBandScoreObservation: Int? { publicationState.selectedBandScoreObservation }
+    var selectedBandScoreSourceIsLocal: Bool { publicationState.selectedBandScoreSourceIsLocal }
+    var bandLoadState: SelectedPlayerLoadState { publicationState.bandLoadState }
+
+    @discardableResult
+    func dispatchPublication(_ action: PublicationSessionAction) -> PublicationSessionOutcome {
+        publicationState.dispatch(action)
+    }
+
+    /// Controlled test hook for publication-only state, preserving all session invariants.
+    func setPublicationForTesting(publicationId: Int? = nil, pendingPublicationId: Int? = nil, pausedPublicationId: Int? = nil) {
+        dispatchPublication(.setPublicationForTesting(publicationId: publicationId, pendingPublicationId: pendingPublicationId, pausedPublicationId: pausedPublicationId))
+    }
     /// The live `/api/ws` publication socket owner, or nil when this session never opens one.
     @ObservationIgnored
     let liveConnection: PublicationLiveConnection?
-    var publicationId: Int?
-    /// The newest generation seen by the client while the coherent current generation
-    /// remains on screen and its replacement is staged.
-    var pendingPublicationId: Int?
     var publicationRevision = 0
     /// Quiet same-publication catalogue updates that must preserve page UI state.
     var catalogRevision = 0
@@ -123,7 +137,9 @@ final class FestivalSession {
     @ObservationIgnored
     var publicationStageTask: Task<Void, Never>?
     @ObservationIgnored
-    var committedCatalog: CatalogPayload?
+    var committedCatalog: CatalogPayload? {
+        didSet { dispatchPublication(.setStaleDiskCatalog(committedCatalog?.isStale == true)) }
+    }
     @ObservationIgnored
     private var atomicCatalogToConsume: CatalogPayload?
     @ObservationIgnored
@@ -179,20 +195,9 @@ final class FestivalSession {
     private(set) var currentShop: ShopPayload?
     private(set) var shopOffersById: [String: ShopSong] = [:]
     private(set) var shopError: String?
-    private(set) var selectedPlayer: SelectedPlayerIdentity?
     private(set) var selectedPlayerScores: [String: [Instrument: PlayerScore]] = [:]
-    private(set) var selectedPlayerScoreObservation: Int?
-    private(set) var playerLoadState: SelectedPlayerLoadState = .none
-    private(set) var playerError: String?
-    private(set) var selectionRevision = 0
-    /// The band selected as the Songs profile (issue #340); exclusive with
-    /// ``selectedPlayer``. In memory only until band selection is ported.
-    private(set) var selectedBand: SelectedBandIdentity?
     /// The selected band's published score per song (`/song-rows`).
     private(set) var selectedBandScores: [String: BandSongPerformanceEntry] = [:]
-    private(set) var selectedBandScoreObservation: Int?
-    private(set) var bandLoadState: SelectedPlayerLoadState = .none
-    @ObservationIgnored private var bandRequestRevision = 0
     /// Bumped each time a profile change resets the saved Songs settings (web
     /// `resetSongSettingsForDeselect`, issue #359); roots clear the Songs instrument
     /// they own when it changes.
@@ -276,6 +281,7 @@ final class FestivalSession {
         syncStateStore: SyncStateStore? = nil,
         songsStore: SongsSyncStore? = nil,
         offlineStore: OfflineSQLiteStore? = nil,
+        dataRouter: DataSourceRouter? = nil,
         artworkPrefetchConcurrency: Int = 6,
         artworkPrefetchQueueLimit: Int = 48,
         selectionStorage: UserDefaults? = nil,
@@ -301,6 +307,10 @@ final class FestivalSession {
         let offlineStore = offlineStore ?? OfflineSQLiteStore(rootDirectory: offlineRoot)
         self.offlineStore = offlineStore
         self.offlineReadStore = offlineStore.readStore
+        let router = dataRouter ?? DataSourceRouter(source: offlineStore.readStore)
+        self.dataRouter = router
+        router.updateConnectivity(syncConnectivity?.state ?? (ArtworkNetworkStatus.shared.pathKnown
+            ? (ArtworkNetworkStatus.shared.pathSatisfied ? .online : .offline) : .unknown))
         self.syncActivity = SyncActivityCenter(connectivity: syncConnectivity,
             instrumentProbe: { await offlineStore.syncedSoloBoardInstruments() },
             instrumentClear: { excluded in try await offlineStore.shrinkSoloBoards(keeping: Set(Instrument.allCases).subtracting(excluded)) })
@@ -342,22 +352,19 @@ final class FestivalSession {
         }
         thumbnails.totalCostLimit = 24_000_000
         if let debugSelectedBand, (try? debugSelectedBand.validate()) != nil {
-            selectedBand = debugSelectedBand
-            bandLoadState = .loading
+            dispatchPublication(.selectDebugBand(debugSelectedBand))
         } else if let debugSelectedPlayer {
-            selectedPlayer = debugSelectedPlayer
-            playerLoadState = .loading
+            dispatchPublication(.restoreSelectedPlayer(debugSelectedPlayer))
         } else if let stored = selectionStorage?.data(forKey: SelectedPlayerIdentity.storageKey) {
             do {
                 let identity = try JSONDecoder().decode(
                     SelectedPlayerIdentity.self, from: stored
                 )
                 try identity.validate()
-                selectedPlayer = identity
-                playerLoadState = .loading
+                dispatchPublication(.restoreSelectedPlayer(identity))
             } catch {
                 selectionStorage?.removeObject(forKey: SelectedPlayerIdentity.storageKey)
-                playerError = FestivalAPIError.invalidSelectedProfile.localizedDescription
+                dispatchPublication(.recordInvalidStoredPlayer(FestivalAPIError.invalidSelectedProfile.localizedDescription))
                 Self.log.error("Invalid stored profile identity was discarded")
             }
         }
@@ -383,6 +390,7 @@ final class FestivalSession {
             }
             artworkStartupTask.withLock { $0 = startupTask }
         }
+        startRoutingConnectivity()
     }
 
     deinit {
@@ -444,14 +452,85 @@ final class FestivalSession {
     func catalog(
         preferCommitted: Bool, forceLive: Bool = false
     ) async throws -> CatalogPayload {
-        if !forceLive, preferCommitted {
-            if isFreshCommittedCatalog { return committedCatalog! }
-            await songsSyncEngine.waitForInitialAttempt(timeout: .seconds(3))
-            if isFreshCommittedCatalog { return committedCatalog! }
-        }
-        if !forceLive, let committedCatalog, committedCatalog.isStale {
+        if !forceLive, let committedCatalog, committedCatalog.isStale, publicationId == nil {
             return committedCatalog
         }
+        let decision: DataSourceRouter.Decision
+        if catalogLoad != nil, dataRouter.connectivity != .offline {
+            let input = OfflineRoutingInput(connectivity: dataRouter.connectivity,
+                domains: [.songs: .init(enabled: true, committedPublicationId: publicationId)],
+                liveObservedPublicationId: publicationId, pendingPublicationId: unresolvedPublicationId)
+            decision = .init(route: OfflineRoutingPolicy.route(.catalog, input), publicationId: publicationId, input: input)
+        } else {
+            decision = await offlineRoute(.catalog)
+        }
+        let local = { [self] () async -> CatalogPayload? in
+            if let committedCatalog, !committedCatalog.isStale,
+               decision.publicationId == nil || committedCatalog.observedPublicationId == decision.publicationId {
+                return committedCatalog
+            }
+            if let disk = try? await songsStore.loadFromDisk(),
+               decision.publicationId == nil || disk.observedPublicationId == decision.publicationId {
+                return disk
+            }
+            if let synced = try? await songsStore.catalogPayload(),
+               decision.publicationId == nil || synced.observedPublicationId == decision.publicationId {
+                return synced
+            }
+            if let committedCatalog,
+               decision.publicationId == nil || committedCatalog.observedPublicationId == decision.publicationId {
+                return committedCatalog
+            }
+            return nil
+        }
+        if !forceLive {
+            switch decision.route {
+            case let .local(stale):
+                let offline = dataRouter.connectivity == .offline
+                if let snapshot = await local() {
+                    if offline {
+                        return CatalogPayload(
+                            catalog: snapshot.catalog,
+                            publicationId: snapshot.publicationId,
+                            observedPublicationId: snapshot.observedPublicationId,
+                            isStale: stale || snapshot.isStale
+                        )
+                    }
+                    if preferCommitted, !stale, !snapshot.isStale,
+                       decision.publicationId == nil || snapshot.observedPublicationId == decision.publicationId,
+                       publicationId == nil || snapshot.observedPublicationId == publicationId {
+                        if committedCatalog == nil { committedCatalog = snapshot }
+                        return snapshot
+                    }
+                }
+                if offline {
+                    throw OfflineRoutingError.unavailable(.sync(.make(surface: .songs, reason: .notYetSynced(.songs))))
+                }
+            case let .unavailable(issue):
+                throw OfflineRoutingError.unavailable(issue)
+            default: break
+            }
+            if preferCommitted {
+                if isFreshCommittedCatalog { return committedCatalog! }
+                await songsSyncEngine.waitForInitialAttempt(timeout: .seconds(3))
+                if isFreshCommittedCatalog { return committedCatalog! }
+            }
+        } else {
+            dataRouter.retry()
+            if dataRouter.connectivity == .offline {
+                if let snapshot = await local() {
+                    return CatalogPayload(
+                        catalog: snapshot.catalog,
+                        publicationId: snapshot.publicationId,
+                        observedPublicationId: snapshot.observedPublicationId,
+                        isStale: true
+                    )
+                }
+                if case let .unavailable(issue) = decision.route { throw OfflineRoutingError.unavailable(issue) }
+                throw OfflineRoutingError.unavailable(.sync(.make(surface: .songs, reason: .notYetSynced(.songs))))
+            }
+        }
+        try guardOfflineMiss(.catalog)
         if !forceLive,
            let atomicCatalogToConsume,
            atomicCatalogToConsume.observedPublicationId == publicationId {
@@ -459,8 +538,17 @@ final class FestivalSession {
             return atomicCatalogToConsume
         }
         try Task.checkCancellation()
-        let (payload, _) = try await sharedCatalogRead()
-        try await observe(publicationId: payload.observedPublicationId, catalog: payload)
+        var usedLocal = false
+        let (payload, _) = try await routedLive(fallback: forceLive ? .none : offlineCatalogFallback(
+            decision, staleCommitted: committedCatalog?.isStale == true && publicationId == nil
+        ), local: {
+            guard let snapshot = await local() else { return nil }
+            usedLocal = true
+            return (CatalogPayload(catalog: snapshot.catalog, publicationId: snapshot.publicationId,
+                observedPublicationId: snapshot.observedPublicationId, isStale: true), Data())
+        }) { try await self.sharedCatalogRead() }
+        if usedLocal { return payload }
+        try await observe(publicationId: payload.observedPublicationId, catalog: payload, retryPaused: forceLive)
         if publicationId == payload.observedPublicationId,
            (forceLive || committedCatalog?.observedPublicationId != payload.observedPublicationId) {
             let previous = committedCatalog
@@ -472,8 +560,11 @@ final class FestivalSession {
             let candidates = payload.catalog.songs.compactMap(\.albumArt).filter { !$0.isEmpty }
             reconcileArtworkPaths(candidates)
         }
-        if payload.observedPublicationId != publicationId || pendingPublicationId != nil {
-            if let committedCatalog, !committedCatalog.isStale { return committedCatalog }
+        if payload.observedPublicationId != publicationId || unresolvedPublicationId != nil {
+            if forceLive, publicationStageTask == nil, let paused = pausedPublicationId {
+                beginPublicationStaging(target: paused)
+            }
+            if !forceLive, let committedCatalog, !committedCatalog.isStale { return committedCatalog }
             if let publicationStageTask {
                 await publicationStageTask.value
             }
@@ -507,7 +598,7 @@ final class FestivalSession {
 
     private var isFreshCommittedCatalog: Bool {
         guard let committedCatalog, !committedCatalog.isStale,
-              pendingPublicationId == nil else { return false }
+              unresolvedPublicationId == nil else { return false }
         return publicationId == nil
             || committedCatalog.observedPublicationId == publicationId
     }
@@ -559,7 +650,14 @@ final class FestivalSession {
     ///
     /// - Parameter candidates: Exact album-art strings from the latest songs response.
     func reconcileArtworkPaths(_ candidates: [String]) {
-        if candidates == sourceArtworkPaths, !artworkPaths.isEmpty { return }
+        if candidates == sourceArtworkPaths, !artworkPaths.isEmpty {
+            guard let client = try? client() else { return }
+            let identities = Set(candidates.map { artworkIdentity(raw: $0, client: client) })
+            let touched = Set(decodedThumbnailKeys.map(\.raw) + thumbnailLoads.keys.map(\.raw)
+                + artworkPrefetchRequests.values.map(\.key.raw))
+            evictRemovedArtwork(raws: Set(touched.filter { !identities.contains(artworkIdentity(raw: $0, client: client)) }))
+            return
+        }
         let catalogueChanged = candidates != sourceArtworkPaths
         let client: FestivalAPI
         do {
@@ -660,6 +758,7 @@ final class FestivalSession {
     /// - Returns: Validated current or explicitly stale Shop rows.
     /// - Throws: Configuration, network, publication or invalid-shop errors.
     func shop() async throws -> ShopPayload {
+        try requireOnline(.shop)
         if let atomicShopToConsume,
            atomicShopToConsume.observedPublicationId == publicationId {
             self.atomicShopToConsume = nil
@@ -674,7 +773,7 @@ final class FestivalSession {
                 if applyShop(result) { bumpSyncRevisions([.shop]) }
                 await retainCachedArtworkReferences()
             }
-            if result.observedPublicationId != publicationId || pendingPublicationId != nil {
+            if result.observedPublicationId != publicationId || unresolvedPublicationId != nil {
                 if let currentShop { return currentShop }
                 if let publicationStageTask {
                     await publicationStageTask.value
@@ -711,7 +810,7 @@ final class FestivalSession {
     /// - Throws: Service, publication, cancellation or invalid-search errors.
     func viewPlayer(_ result: PlayerSearchResult) async throws -> PlayerProfilePayload {
         try result.validate()
-        return try await profile(accountId: result.accountId)
+        return try await profile(accountId: result.accountId).payload
     }
 
     /// View any validated account ID without a search result, e.g. from a
@@ -721,10 +820,58 @@ final class FestivalSession {
     /// - Returns: Available or syncing scores with response provenance.
     /// - Throws: Invalid identity, service, publication or cancellation errors.
     func viewPlayer(accountId: String) async throws -> PlayerProfilePayload {
+        try await viewPlayerWithSyncInfo(accountId: accountId).payload
+    }
+
+    /// View any validated account ID and return whether this live read itself propagated a
+    /// selected-player score state change (and which `.selectedPlayerScores` revision it wrote),
+    /// or was superseded by a newer committed selected-player read for the same account.
+    ///
+    /// - Parameter accountId: Public account key from the route.
+    /// - Returns: The profile payload, optional self-synced `.selectedPlayerScores` revision,
+    ///   and whether a newer selected-player read already committed for this account.
+    /// - Throws: Invalid identity, service, publication or cancellation errors.
+    func viewPlayerWithSyncInfo(
+        accountId: String
+    ) async throws -> (
+        payload: PlayerProfilePayload,
+        selfSyncedRevision: Int?,
+        supersededSelectedRead: Bool,
+        selectedReadStamp: SelectedProfileReadStamp?
+    ) {
         guard ProfileSearchText.isValidAccountId(accountId) else {
             throw FestivalAPIError.invalidPlayerProfile
         }
-        return try await profile(accountId: accountId)
+        let read = try await profile(accountId: accountId)
+        return (read.payload, read.selfSyncedRevision, read.supersededSelectedRead, read.selectedReadStamp)
+    }
+
+    /// Captures a read generation stamp anchored at the current committed selected-player
+    /// sequence so non-profile paths (such as offline summary reads) can also revalidate
+    /// before page adoption.
+    func currentSelectedProfileReadStamp(accountId: String, isLocal: Bool) -> SelectedProfileReadStamp {
+        publicationState.snapshot().currentSelectedProfileReadStamp(accountId: accountId, isLocal: isLocal)
+    }
+
+    /// Returns `true` when a player-profile read stamped when it started has since
+    /// been superseded by a newer committed selected-player read, a newer live read
+    /// recorded for the unresolved target publication, a selection change, or (for
+    /// local reads) an active HTTP 202 syncing pause.
+    func isSelectedPlayerReadSuperseded(_ stamp: SelectedProfileReadStamp) -> Bool {
+        publicationState.snapshot().isSelectedPlayerReadSuperseded(stamp)
+    }
+
+    /// Returns `true` when the latest uncommitted live read recorded for the selected player
+    /// on the unresolved target publication reported HTTP 202 syncing.
+    func isSelectedPlayerPendingSyncing(accountId: String) -> Bool {
+        publicationState.isSelectedPlayerPendingSyncing(accountId: accountId)
+    }
+
+    /// Returns `true` when a local read stamp is superseded solely by an uncommitted
+    /// non-syncing pending read for the unresolved publication, so an offline retry cannot
+    /// advance past it.
+    func isLocalReadSupersededOnlyByPendingAvailable(_ stamp: SelectedProfileReadStamp) -> Bool {
+        publicationState.isLocalReadSupersededOnlyByPendingAvailable(stamp)
     }
 
     /// Read one account's own row on the per-instrument rankings board.
@@ -741,11 +888,146 @@ final class FestivalSession {
     func playerInstrumentRanking(
         instrument: Instrument, accountId: String
     ) async throws -> PlayerInstrumentRankingPayload {
-        let payload = try await client().playerInstrumentRanking(
-            instrument: instrument, accountId: accountId
+        let selected = selectedPlayer?.accountId.caseInsensitiveCompare(accountId) == .orderedSame
+        let request = OfflineReadRequest.playerRankRow(
+            scope: .instrument(instrument), accountId: accountId, rankBy: RankingMetric.totalscore.rawValue
         )
-        try await observe(publicationId: payload.observedPublicationId)
+        let selectedDecision: DataSourceRouter.Decision? = selected
+            ? await offlineRoute(.selectedPlayerRanking(accountId: accountId), selected: true)
+            : nil
+        let decision = await offlineRoute(request, selected: selected)
+        let activeCatalog = await activeCatalogPublicationIdForRouting()
+
+        if let selectedDecision,
+           case let .local(stale) = selectedDecision.route, !stale,
+           let snapshot = try await dataRouter.selectedPlayerRankingsWithPublication(accountId),
+           let ranking = snapshot.rankings[instrument],
+           !isLocalRankingPublicationStale(snapshot.publication, activeCatalog: activeCatalog) {
+            return .init(
+                ranking: ranking, state: .available,
+                publicationId: snapshot.publication, observedPublicationId: snapshot.publication, isStale: false
+            )
+        }
+        if case let .local(stale) = decision.route, !stale,
+           let snapshot = try await dataRouter.localPlayerRankWithPublication(
+               scope: .instrument(instrument), metric: .totalscore, accountId: accountId
+           ),
+           !isLocalRankingPublicationStale(snapshot.publication, activeCatalog: activeCatalog) {
+            return .init(
+                ranking: snapshot.ranking, state: .available,
+                publicationId: snapshot.publication, observedPublicationId: snapshot.publication, isStale: false
+            )
+        }
+        if dataRouter.connectivity == .offline {
+            if let local = try await bestLocalPlayerInstrumentRanking(
+                instrument: instrument,
+                accountId: accountId,
+                selectedDecision: selectedDecision,
+                globalDecision: decision,
+                activeCatalog: activeCatalog,
+                forceStale: false
+            ) {
+                return local
+            }
+            if let selectedDecision, case let .unavailable(issue) = selectedDecision.route {
+                if case .unavailable = decision.route {
+                    throw OfflineRoutingError.unavailable(issue)
+                }
+            }
+        }
+        if case let .unavailable(issue) = decision.route { throw OfflineRoutingError.unavailable(issue) }
+        try guardOfflineMiss(request, selected: selected)
+        let hasLocalRoute: (OfflineRoute) -> Bool = { route in
+            if case .local = route { return true }
+            return false
+        }
+        let fallback: OfflineRoute.Fallback = (offlineFallback(decision) != .none
+            || selectedDecision.map(offlineFallback) == .staleLocal
+            || hasLocalRoute(decision.route)
+            || selectedDecision.map({ hasLocalRoute($0.route) }) == true) ? .staleLocal : .none
+        var usedLocal = false
+        let payload = try await routedLive(fallback: fallback, local: {
+            let local = try await self.bestLocalPlayerInstrumentRanking(
+                instrument: instrument,
+                accountId: accountId,
+                selectedDecision: selectedDecision,
+                globalDecision: decision,
+                activeCatalog: activeCatalog,
+                forceStale: true
+            )
+            if local != nil { usedLocal = true }
+            return local
+        }) { try await self.client().playerInstrumentRanking(
+            instrument: instrument, accountId: accountId
+        ) }
+        if !usedLocal {
+            if case .unverified = payload.negativeProvenance {} else { try await observe(publicationId: payload.observedPublicationId) }
+        }
         return payload
+    }
+
+    /// Re-evaluates whether an atomically read local ranking publication is stale against the
+    /// live/pending publication target or (on cold launch) the active committed catalogue.
+    func isLocalRankingPublicationStale(_ publication: Int, activeCatalog: Int?) -> Bool {
+        publicationState.snapshot().isLocalRankingPublicationStale(publication, activeCatalog: activeCatalog)
+    }
+
+    /// Picks the freshest eligible local ranking between the selected subject pack and the
+    /// committed global leaderboard table, reading each document and publication from one
+    /// atomic SQLite snapshot so concurrent commits cannot detach data from provenance.
+    private func bestLocalPlayerInstrumentRanking(
+        instrument: Instrument,
+        accountId: String,
+        selectedDecision: DataSourceRouter.Decision?,
+        globalDecision: DataSourceRouter.Decision,
+        activeCatalog: Int?,
+        forceStale: Bool
+    ) async throws -> PlayerInstrumentRankingPayload? {
+        func allowsLocal(_ route: OfflineRoute) -> (allowed: Bool, stale: Bool) {
+            switch route {
+            case let .local(stale): return (true, forceStale || stale)
+            case .live(.staleLocal) where forceStale: return (true, true)
+            default: return (false, false)
+            }
+        }
+        var selectedCandidate: PlayerInstrumentRankingPayload?
+        if let selectedDecision {
+            let policy = allowsLocal(selectedDecision.route)
+            if policy.allowed,
+               let snapshot = try await dataRouter.selectedPlayerRankingsWithPublication(accountId),
+               let ranking = snapshot.rankings[instrument] {
+                let stale = policy.stale || isLocalRankingPublicationStale(snapshot.publication, activeCatalog: activeCatalog)
+                selectedCandidate = PlayerInstrumentRankingPayload(
+                    ranking: ranking, state: .available,
+                    publicationId: snapshot.publication, observedPublicationId: snapshot.publication, isStale: stale
+                )
+            }
+        }
+        var globalCandidate: PlayerInstrumentRankingPayload?
+        let globalPolicy = allowsLocal(globalDecision.route)
+        if globalPolicy.allowed,
+           let snapshot = try await dataRouter.localPlayerRankWithPublication(
+               scope: .instrument(instrument), metric: .totalscore, accountId: accountId
+           ) {
+            let stale = globalPolicy.stale || isLocalRankingPublicationStale(snapshot.publication, activeCatalog: activeCatalog)
+            globalCandidate = PlayerInstrumentRankingPayload(
+                ranking: snapshot.ranking, state: .available,
+                publicationId: snapshot.publication, observedPublicationId: snapshot.publication, isStale: stale
+            )
+        }
+        switch (selectedCandidate, globalCandidate) {
+        case let (subject?, global?):
+            if subject.isStale != global.isStale {
+                return subject.isStale ? global : subject
+            }
+            return global.observedPublicationId > subject.observedPublicationId ? global : subject
+        case let (subject?, nil):
+            return subject
+        case let (nil, global?):
+            return global
+        case (nil, nil):
+            return nil
+        }
     }
 
     /// Read one account's daily global-rank history on one instrument.
@@ -761,7 +1043,16 @@ final class FestivalSession {
     func playerRankHistory(
         instrument: Instrument, accountId: String
     ) async throws -> PlayerRankHistory {
-        try await client().playerRankHistory(instrument: instrument, accountId: accountId)
+        let selected = selectedPlayer?.accountId == accountId
+        let request = OfflineReadRequest.playerRankHistory(accountId: accountId)
+        let decision = await offlineRoute(request, selected: selected)
+        if case .local = decision.route,
+           let history = try await dataRouter.selectedPlayerRankHistory(accountId)[instrument] { return history }
+        if case let .unavailable(issue) = decision.route { throw OfflineRoutingError.unavailable(issue) }
+        try guardOfflineMiss(request, selected: selected)
+        return try await routedLive(fallback: offlineFallback(decision), local: {
+            try await self.dataRouter.selectedPlayerRankHistory(accountId)[instrument]
+        }) { try await self.client().playerRankHistory(instrument: instrument, accountId: accountId) }
     }
 
     /// Promote an explicitly viewed, response-proven player and its score index.
@@ -769,31 +1060,33 @@ final class FestivalSession {
     /// - Parameters:
     ///   - result: Player selected by a separate user action.
     ///   - payload: Current matching, validated public profile read.
+    ///   - requireResponseProof: When true, require an explicit `X-FST-Publication-Id` response header
+    ///     even if the active generation has not yet observed a pinned read.
     /// - Throws: Invalid identity or a missing/changed response publication.
     func selectPlayer(
-        _ result: PlayerSearchResult, from payload: PlayerProfilePayload
+        _ result: PlayerSearchResult, from payload: PlayerProfilePayload,
+        requireResponseProof: Bool = false
     ) throws {
         let identity = try SelectedPlayerIdentity(searchResult: result)
-        guard payload.state == .available, let active = publicationId,
-              (payload.publicationId == nil || payload.publicationId == active),
+        guard payload.isSelectionEligible, let active = publicationId,
               payload.observedPublicationId == active else {
+            throw FestivalAPIError.invalidPublication
+        }
+        let mustProveHeader = requireResponseProof || pinnedPublicationId == active
+        guard mustProveHeader ? payload.publicationId == active : (payload.publicationId == nil || payload.publicationId == active) else {
             throw FestivalAPIError.invalidPublication
         }
         let scores = try payload.profile.scoreIndex(requestedAccountId: identity.accountId)
         let stored = try JSONEncoder().encode(identity)
-        selectionStorage?.set(stored, forKey: SelectedPlayerIdentity.storageKey)
         let previous = songsProfileScope
+        let previousBand = selectedBand
         let selectionChanged = selectedPlayer?.accountId != identity.accountId || selectedBand != nil
-        profileRequestRevision += 1
+        selectionStorage?.set(stored, forKey: SelectedPlayerIdentity.storageKey)
+        dispatchPublication(.selectPlayer(identity: identity, observedPublicationId: payload.observedPublicationId, provenPublicationId: payload.publicationId))
         if selectionChanged { offlineSubjectSyncEngine.invalidateSelectionEpoch() }
-        clearSelectedBand(notifySyncEngine: false)
-        selectedPlayer = identity
+        if let previousBand { selectedBandScores.removeAll(); purgeSnapshots(containing: previousBand.teamKey) }
         selectedPlayerScores = scores
-        selectedPlayerScoreObservation = payload.observedPublicationId
-        playerLoadState = .available
-        playerError = nil
         resetSongSettingsIfNeeded(from: previous)
-        selectionRevision += 1
         offlineSubjectSyncEngine.handleSelectionChange()
     }
 
@@ -803,15 +1096,10 @@ final class FestivalSession {
         let previous = songsProfileScope
         let identity = selectedPlayer
         selectionStorage?.removeObject(forKey: SelectedPlayerIdentity.storageKey)
-        profileRequestRevision += 1
         if identity != nil { offlineSubjectSyncEngine.invalidateSelectionEpoch() }
-        selectedPlayer = nil
+        dispatchPublication(.deselectPlayer)
         selectedPlayerScores.removeAll()
-        selectedPlayerScoreObservation = nil
-        playerLoadState = .none
-        playerError = nil
         resetSongSettingsIfNeeded(from: previous)
-        selectionRevision += 1
         offlineSubjectSyncEngine.handleSelectionChange()
         if let identity { purgeSnapshots(containing: identity.accountId) }
     }
@@ -854,73 +1142,68 @@ final class FestivalSession {
     /// safeguard.
     func refreshSelectedPlayer() async {
         guard let identity = selectedPlayer else { return }
-        profileRequestRevision += 1
-        let requestRevision = profileRequestRevision
         let retainedScores = selectedPlayerScores
         let retainedObservation = selectedPlayerScoreObservation
+        let retainedSourceIsLocal = selectedPlayerScoreSourceIsLocal
         let retainedLoadState = playerLoadState
         let retainedError = playerError
-        let previousSignature = playerScoreSignature
-        let hasCoherentRetained =
-            retainedObservation != nil
-            && retainedObservation == publicationId
-            && retainedLoadState == .available
+        let hasCoherentRetained = retainedLoadState == .available && SongRelatedPublicationPolicy.matchesRetained(
+            catalogue: committedCatalog?.observedPublicationId ?? retainedObservation, related: retainedObservation,
+            current: publicationId, committedCatalogue: committedCatalog?.observedPublicationId, sourceIsLocal: retainedSourceIsLocal)
+        guard case let .playerRefreshStarted(requestRevision, requestReadSeq, startedSelectionRevision, startedPublicationId) =
+            dispatchPublication(.beginPlayerRefresh(hasCoherentRetained: hasCoherentRetained)) else { return }
         if !hasCoherentRetained {
-            playerLoadState = .loading
             selectedPlayerScores.removeAll()
-            selectedPlayerScoreObservation = nil
-            playerError = nil
         }
         do {
-            let payload = try await profile(accountId: identity.accountId)
+            let read = try await selectedPlayerScoresRead(accountId: identity.accountId)
+            let payload = read.payload
             try Task.checkCancellation()
             guard profileRequestRevision == requestRevision,
+                  requestReadSeq > committedSelectedProfileReadSeq,
                   selectedPlayer == identity else {
                 throw CancellationError()
             }
-            guard pendingPublicationId == nil,
-                  payload.observedPublicationId == publicationId else {
-                if hasCoherentRetained {
-                    selectedPlayerScores = retainedScores
-                    selectedPlayerScoreObservation = retainedObservation
-                    playerLoadState = retainedLoadState
-                    playerError = retainedError
+            let commitPreviousSignature = playerScoreSignature
+            let commitPreviousLoadState = playerLoadState
+            let accepted = SongRelatedPublicationPolicy.acceptsSelected(publication: payload.publicationId, observed: payload.observedPublicationId,
+                current: publicationId, pending: unresolvedPublicationId, sourceIsLocal: read.local)
+            let scores = payload.state != .syncing && accepted ? try payload.profile.scoreIndex(requestedAccountId: identity.accountId) : nil
+            let outcome = dispatchPublication(.applyPlayerRefreshResult(identity: identity, requestRevision: requestRevision, requestReadSeq: requestReadSeq,
+                startedSelectionRevision: startedSelectionRevision, startedPublicationId: startedPublicationId, payload: payload, isLocal: read.local,
+                hasValidScores: scores != nil, hasCoherentRetained: hasCoherentRetained, retainedObservation: retainedObservation,
+                retainedSourceIsLocal: retainedSourceIsLocal, retainedLoadState: retainedLoadState, retainedError: retainedError))
+            if case let .playerRefreshDecision(committed, clear, restore, bump) = outcome, committed {
+                if clear { selectedPlayerScores.removeAll() }
+                if restore { selectedPlayerScores = retainedScores }
+                if let scores, !clear, !restore { selectedPlayerScores = scores }
+                if bump || commitPreviousSignature != playerScoreSignature || commitPreviousLoadState != playerLoadState {
+                    bumpSyncRevisions([.selectedPlayerScores])
                 }
-                return
+            } else if commitPreviousSignature != playerScoreSignature || commitPreviousLoadState != playerLoadState {
+                bumpSyncRevisions([.selectedPlayerScores])
             }
-            if payload.state == .syncing {
-                selectedPlayerScores.removeAll()
-                selectedPlayerScoreObservation = nil
-                playerError = nil
-                playerLoadState = .syncing
-            } else {
-                selectedPlayerScores = try payload.profile.scoreIndex(
-                    requestedAccountId: identity.accountId
-                )
-                selectedPlayerScoreObservation = payload.observedPublicationId
-                playerError = nil
-                playerLoadState = .available
-            }
-            if previousSignature != playerScoreSignature { bumpSyncRevisions([.selectedPlayerScores]) }
         } catch is CancellationError {
             return
         } catch let error as URLError where error.code == .cancelled {
             return
         } catch {
-            guard !Task.isCancelled, profileRequestRevision == requestRevision,
+            guard !Task.isCancelled,
+                  profileRequestRevision == requestRevision,
+                  requestReadSeq > committedSelectedProfileReadSeq,
                   selectedPlayer == identity else { return }
-            if hasCoherentRetained {
-                selectedPlayerScores = retainedScores
-                selectedPlayerScoreObservation = retainedObservation
-                playerLoadState = retainedLoadState
-                playerError = retainedError
-            } else {
-                selectedPlayerScores.removeAll()
-                selectedPlayerScoreObservation = nil
-                playerLoadState = .failed(ServiceIssue(error))
-                playerError = error.localizedDescription
+            let commitPreviousSignature = playerScoreSignature
+            let commitPreviousLoadState = playerLoadState
+            let outcome = dispatchPublication(.applyPlayerRefreshFailure(identity: identity, requestRevision: requestRevision,
+                requestReadSeq: requestReadSeq, startedPublicationId: startedPublicationId, issue: ServiceIssue(error),
+                errorDescription: error.localizedDescription, hasCoherentRetained: hasCoherentRetained, retainedObservation: retainedObservation,
+                retainedSourceIsLocal: retainedSourceIsLocal, retainedLoadState: retainedLoadState, retainedError: retainedError))
+            guard case let .playerRefreshDecision(committed, clear, restore, bump) = outcome, committed else { return }
+            if clear { selectedPlayerScores.removeAll() }
+            if restore { selectedPlayerScores = retainedScores }
+            if bump || commitPreviousSignature != playerScoreSignature || commitPreviousLoadState != playerLoadState {
+                bumpSyncRevisions([.selectedPlayerScores])
             }
-            if previousSignature != playerScoreSignature { bumpSyncRevisions([.selectedPlayerScores]) }
         }
     }
 
@@ -930,45 +1213,58 @@ final class FestivalSession {
     /// becomes `.failed`, never an empty index.
     func refreshSelectedBand() async {
         guard let band = selectedBand else { return }
-        bandRequestRevision += 1
-        let requestRevision = bandRequestRevision
         let retainedScores = selectedBandScores
         let retainedObservation = selectedBandScoreObservation
+        let retainedSourceIsLocal = selectedBandScoreSourceIsLocal
         let retainedLoadState = bandLoadState
         let previousSignature = bandScoreSignature
-        let hasCoherentRetained =
-            retainedObservation != nil
-            && retainedObservation == publicationId
-            && retainedLoadState == .available
+        let hasCoherentRetained = retainedLoadState == .available && SongRelatedPublicationPolicy.matchesRetained(
+            catalogue: committedCatalog?.observedPublicationId ?? retainedObservation, related: retainedObservation,
+            current: publicationId, committedCatalogue: committedCatalog?.observedPublicationId, sourceIsLocal: retainedSourceIsLocal)
+        guard case let .bandRefreshStarted(requestRevision) = dispatchPublication(.beginBandRefresh(hasCoherentRetained: hasCoherentRetained)) else { return }
         if !hasCoherentRetained {
-            bandLoadState = .loading
             selectedBandScores.removeAll()
-            selectedBandScoreObservation = nil
         }
         do {
-            let payload = try await client().bandSongRows(
-                bandType: band.bandType, teamKey: band.teamKey
-            )
-            try await observe(publicationId: payload.observedPublicationId)
+            let bandId = await resolvedBandId("", bandType: band.bandType, teamKey: band.teamKey)
+            let request = OfflineReadRequest.selectedBandScores(bandId: bandId)
+            let decision = await offlineRoute(request, selected: true)
+            let payload: BandSongRowsPayload
+            let local: Bool
+            if case let .local(stale) = decision.route, let publication = decision.publicationId,
+               let response = try await dataRouter.selectedBandRows(bandId, combo: nil) {
+                payload = .init(response: response, publicationId: publication, observedPublicationId: publication, isStale: stale)
+                local = true
+            } else {
+                if case let .unavailable(issue) = decision.route { throw OfflineRoutingError.unavailable(issue) }
+                try guardOfflineMiss(request, selected: true)
+                var usedLocal = false
+                payload = try await routedLive(fallback: offlineFallback(decision), local: {
+                    guard let publication = decision.publicationId,
+                          let response = try await self.dataRouter.selectedBandRows(bandId, combo: nil) else { return nil }
+                    usedLocal = true
+                    return .init(response: response, publicationId: publication, observedPublicationId: publication, isStale: true)
+                }) { try await self.client().bandSongRows(bandType: band.bandType, teamKey: band.teamKey) }
+                local = usedLocal
+                if !local { try await observe(publicationId: payload.observedPublicationId) }
+            }
             try Task.checkCancellation()
             guard bandRequestRevision == requestRevision, selectedBand == band else {
                 throw CancellationError()
             }
-            guard pendingPublicationId == nil,
-                  payload.observedPublicationId == publicationId else {
-                if hasCoherentRetained {
-                    selectedBandScores = retainedScores
-                    selectedBandScoreObservation = retainedObservation
-                    bandLoadState = retainedLoadState
-                }
-                return
+            let accepted = SongRelatedPublicationPolicy.acceptsSelected(publication: payload.publicationId, observed: payload.observedPublicationId,
+                current: publicationId, pending: unresolvedPublicationId, sourceIsLocal: local)
+            let scores = accepted ? try payload.response.scoreIndex(bandType: band.bandType, teamKey: band.teamKey) : nil
+            let outcome = dispatchPublication(.applyBandRefreshResult(band: band, requestRevision: requestRevision, startedPublicationId: nil,
+                observedPublicationId: payload.observedPublicationId, isLocal: local, hasValidScores: scores != nil,
+                hasCoherentRetained: hasCoherentRetained, retainedObservation: retainedObservation,
+                retainedSourceIsLocal: retainedSourceIsLocal, retainedLoadState: retainedLoadState))
+            if case let .bandRefreshDecision(committed, clear, restore, _) = outcome, committed {
+                if clear { selectedBandScores.removeAll() }
+                if restore { selectedBandScores = retainedScores }
+                if let scores, !clear, !restore { selectedBandScores = scores }
+                if previousSignature != bandScoreSignature { bumpSyncRevisions([.selectedBandScores]) }
             }
-            selectedBandScores = try payload.response.scoreIndex(
-                bandType: band.bandType, teamKey: band.teamKey
-            )
-            selectedBandScoreObservation = payload.observedPublicationId
-            bandLoadState = .available
-            if previousSignature != bandScoreSignature { bumpSyncRevisions([.selectedBandScores]) }
         } catch is CancellationError {
             return
         } catch let error as URLError where error.code == .cancelled {
@@ -976,15 +1272,12 @@ final class FestivalSession {
         } catch {
             guard !Task.isCancelled, bandRequestRevision == requestRevision,
                   selectedBand == band else { return }
-            if hasCoherentRetained {
-                selectedBandScores = retainedScores
-                selectedBandScoreObservation = retainedObservation
-                bandLoadState = retainedLoadState
-            } else {
-                selectedBandScores.removeAll()
-                selectedBandScoreObservation = nil
-                bandLoadState = .failed(ServiceIssue(error))
-            }
+            let outcome = dispatchPublication(.applyBandRefreshFailure(band: band, requestRevision: requestRevision, startedPublicationId: nil,
+                issue: ServiceIssue(error), hasCoherentRetained: hasCoherentRetained, retainedObservation: retainedObservation,
+                retainedSourceIsLocal: retainedSourceIsLocal, retainedLoadState: retainedLoadState))
+            guard case let .bandRefreshDecision(committed, clear, restore, _) = outcome, committed else { return }
+            if clear { selectedBandScores.removeAll() }
+            if restore { selectedBandScores = retainedScores }
             if previousSignature != bandScoreSignature { bumpSyncRevisions([.selectedBandScores]) }
         }
     }
@@ -995,23 +1288,15 @@ final class FestivalSession {
     /// - Parameter catalogueObservation: Generation observed for the displayed Songs rows.
     /// - Returns: True only for a selected, available, generation-matched band index.
     func hasCurrentBandScores(forCatalogue catalogueObservation: Int?) -> Bool {
-        guard selectedBand != nil, bandLoadState == .available,
-              let catalogueObservation else { return false }
-        return SongRelatedPublicationPolicy.matches(
-            catalogue: catalogueObservation, related: selectedBandScoreObservation,
-            current: publicationId
-        )
+        publicationState.snapshot().hasCurrentBandScores(forCatalogue: catalogueObservation, committedCatalogue: committedCatalog?.observedPublicationId)
     }
 
     /// Drop the in-memory band selection and its index.
     private func clearSelectedBand(notifySyncEngine: Bool = true) {
         let previousBand = selectedBand
-        bandRequestRevision += 1
         if previousBand != nil { offlineSubjectSyncEngine.invalidateSelectionEpoch() }
-        selectedBand = nil
+        dispatchPublication(.clearSelectedBand)
         selectedBandScores.removeAll()
-        selectedBandScoreObservation = nil
-        bandLoadState = .none
         if let previousBand {
             purgeSnapshots(containing: previousBand.teamKey)
             if notifySyncEngine { offlineSubjectSyncEngine.handleSelectionChange() }
@@ -1023,12 +1308,41 @@ final class FestivalSession {
     /// - Parameter catalogueObservation: Generation observed for the displayed Songs rows.
     /// - Returns: True only for selected, available, generation-matched score data.
     func hasCurrentPlayerScores(forCatalogue catalogueObservation: Int?) -> Bool {
-        guard selectedPlayer != nil, playerLoadState == .available,
-              let catalogueObservation else { return false }
-        return SongRelatedPublicationPolicy.matches(
-            catalogue: catalogueObservation, related: selectedPlayerScoreObservation,
-            current: publicationId
-        )
+        publicationState.snapshot().hasCurrentPlayerScores(forCatalogue: catalogueObservation, committedCatalogue: committedCatalog?.observedPublicationId)
+    }
+
+    /// Read the selected player's score index using `.selectedPlayerScores` (`p.scores` only).
+    private func selectedPlayerScoresRead(accountId: String) async throws -> (payload: PlayerProfilePayload, local: Bool) {
+        let request = OfflineReadRequest.selectedPlayerScores(accountId: accountId)
+        let decision = await offlineRoute(request, selected: true)
+        if selectedPlayerSyncingPaused || isSelectedPlayerPendingSyncing(accountId: accountId) {
+            if dataRouter.connectivity != .online {
+                let response = PlayerProfileResponse(accountId: accountId, displayName: selectedPlayer?.displayName, scores: [])
+                return (PlayerProfilePayload(
+                    profile: response, state: .syncing, publicationId: nil,
+                    observedPublicationId: unresolvedPublicationId ?? publicationId ?? 0, isLocal: true
+                ), true)
+            }
+        } else if case let .local(stale) = decision.route, let local = await localSelectedPlayerScores(accountId: accountId) {
+            let response = PlayerProfileResponse(accountId: accountId, displayName: selectedPlayer?.displayName, scores: local.scores)
+            return (PlayerProfilePayload(profile: response, state: .available, publicationId: local.publication,
+                observedPublicationId: local.publication, isStale: stale, isLocal: true), true)
+        }
+        if case let .unavailable(issue) = decision.route { throw OfflineRoutingError.unavailable(issue) }
+        try guardOfflineMiss(request, selected: true)
+        var usedLocal = false
+        let result = try await routedLive(fallback: offlineFallback(decision), local: {
+            guard !self.selectedPlayerSyncingPaused,
+                  let local = await self.localSelectedPlayerScores(accountId: accountId) else { return nil }
+            usedLocal = true
+            let response = PlayerProfileResponse(accountId: accountId, displayName: self.selectedPlayer?.displayName, scores: local.scores)
+            return PlayerProfilePayload(profile: response, state: .available, publicationId: local.publication,
+                observedPublicationId: local.publication, isStale: true, isLocal: true)
+        }) { try await self.client().playerProfile(accountId: accountId) }
+        try Task.checkCancellation()
+        if !usedLocal { try await observe(publicationId: result.observedPublicationId) }
+        try Task.checkCancellation()
+        return (result, usedLocal)
     }
 
     /// Read one profile under the same observed publication as other visible pages.
@@ -1036,12 +1350,148 @@ final class FestivalSession {
     /// - Parameter accountId: Validated public player key.
     /// - Returns: Typed score data with response provenance.
     /// - Throws: Network, status, cancellation or generation errors.
-    private func profile(accountId: String) async throws -> PlayerProfilePayload {
-        let result = try await client().playerProfile(accountId: accountId)
+    private func profile(
+        accountId: String
+    ) async throws -> (
+        payload: PlayerProfilePayload,
+        local: Bool,
+        selfSyncedRevision: Int?,
+        supersededSelectedRead: Bool,
+        selectedReadStamp: SelectedProfileReadStamp?
+    ) {
+        let startedIdentity = selectedPlayer
+        guard case let .profileReadStarted(startedReadSeq, startedSelectionRevision, startedCommittedSeq, selected) =
+            dispatchPublication(.beginProfileRead(accountId: accountId)) else { throw CancellationError() }
+        let request = OfflineReadRequest.playerProfile(accountId: accountId)
+        let decision = await offlineRoute(request, selected: selected)
+        if selected {
+            let syncingPaused = selectedPlayerSyncingPaused || isSelectedPlayerPendingSyncing(accountId: accountId)
+            if syncingPaused {
+                if dataRouter.connectivity != .online {
+                    let response = PlayerProfileResponse(accountId: accountId, displayName: selectedPlayer?.displayName, scores: [])
+                    let stamp = SelectedProfileReadStamp(
+                        accountId: accountId,
+                        readSeq: startedCommittedSeq,
+                        selectionRevision: startedSelectionRevision,
+                        wasSelectedAtStart: true,
+                        isLocal: false
+                    )
+                    return (
+                        PlayerProfilePayload(profile: response, state: .syncing, publicationId: nil,
+                            observedPublicationId: unresolvedPublicationId ?? publicationId ?? 0, isLocal: true),
+                        true, nil, false, stamp
+                    )
+                }
+            } else if case let .local(stale) = decision.route, let local = await localSelectedPlayerScores(accountId: accountId) {
+                let activeCatalog = await activeCatalogPublicationIdForRouting()
+                let actualStale = stale || isLocalRankingPublicationStale(local.publication, activeCatalog: activeCatalog)
+                let response = PlayerProfileResponse(accountId: accountId, displayName: selectedPlayer?.displayName, scores: local.scores)
+                let stamp = SelectedProfileReadStamp(
+                    accountId: accountId,
+                    readSeq: startedCommittedSeq,
+                    selectionRevision: startedSelectionRevision,
+                    wasSelectedAtStart: true,
+                    isLocal: true
+                )
+                return (
+                    PlayerProfilePayload(profile: response, state: .available, publicationId: local.publication,
+                        observedPublicationId: local.publication, isStale: actualStale, isLocal: true),
+                    true, nil, isSelectedPlayerReadSuperseded(stamp), stamp
+                )
+            }
+        }
+        if case let .summary(notice) = decision.route {
+            throw OfflineRoutingError.unavailable(notice.map { .sync($0) } ?? .onlineOnly)
+        }
+        if case let .unavailable(issue) = decision.route { throw OfflineRoutingError.unavailable(issue) }
+        try guardOfflineMiss(request, selected: selected)
+        var usedLocal = false
+        let result = try await routedLive(fallback: offlineFallback(decision), local: {
+            guard selected, !self.selectedPlayerSyncingPaused,
+                  !self.isSelectedPlayerPendingSyncing(accountId: accountId),
+                  let local = await self.localSelectedPlayerScores(accountId: accountId) else { return nil }
+            usedLocal = true
+            let response = PlayerProfileResponse(accountId: accountId, displayName: self.selectedPlayer?.displayName, scores: local.scores)
+            return PlayerProfilePayload(profile: response, state: .available, publicationId: local.publication,
+                observedPublicationId: local.publication, isStale: true, isLocal: true)
+        }) { try await self.client().playerProfile(accountId: accountId) }
         try Task.checkCancellation()
-        try await observe(publicationId: result.observedPublicationId)
+        if !usedLocal {
+            try await observe(publicationId: result.observedPublicationId)
+            if let proven = result.publicationId {
+                dispatchPublication(.recordPinnedPublication(proven))
+            }
+        }
         try Task.checkCancellation()
-        return result
+        let stamp = SelectedProfileReadStamp(
+            accountId: accountId,
+            readSeq: usedLocal ? startedCommittedSeq : startedReadSeq,
+            selectionRevision: startedSelectionRevision,
+            wasSelectedAtStart: selected,
+            isLocal: usedLocal
+        )
+        let propagation: (selfSyncedRevision: Int?, superseded: Bool) = (selected && !usedLocal)
+            ? propagateSelectedPlayerReadIfCurrent(
+                accountId: accountId,
+                payload: result,
+                startedIdentity: startedIdentity,
+                startedSelectionRevision: startedSelectionRevision,
+                startedReadSeq: startedReadSeq
+            )
+            : (nil, isSelectedPlayerReadSuperseded(stamp))
+        return (result, usedLocal, propagation.selfSyncedRevision, propagation.superseded, stamp)
+    }
+
+    /// Records a live selected-player response observed for the unresolved target publication
+    /// while atomic publication staging is in flight or paused, keeping only the highest read
+    /// sequence for the current selection. Returns `true` when an even newer read for the same
+    /// target and selection was already recorded.
+    @discardableResult
+    private func recordPendingSelectedPlayerReadIfMatching(
+        accountId: String,
+        payload: PlayerProfilePayload,
+        startedIdentity: SelectedPlayerIdentity?,
+        startedSelectionRevision: Int,
+        startedReadSeq: Int
+    ) -> Bool {
+        if case let .pendingReadRecorded(superseded) = dispatchPublication(.recordPendingSelectedPlayerRead(accountId: accountId,
+            payload: payload, startedIdentity: startedIdentity, startedSelectionRevision: startedSelectionRevision, startedReadSeq: startedReadSeq)) {
+            return superseded
+        }
+        return false
+    }
+
+    /// Propagates a live, current `profile(accountId:)` read for the selected account into
+    /// the shared selected-score state so Songs and other consumers cannot keep using an
+    /// outdated score index after a newer HTTP 202 syncing response (or stay paused after
+    /// a newer HTTP 200 recovery). Returns `superseded: true` when a newer read for the
+    /// same selected account already committed before this response arrived.
+    private func propagateSelectedPlayerReadIfCurrent(
+        accountId: String,
+        payload: PlayerProfilePayload,
+        startedIdentity: SelectedPlayerIdentity?,
+        startedSelectionRevision: Int,
+        startedReadSeq: Int
+    ) -> (selfSyncedRevision: Int?, superseded: Bool) {
+        guard let identity = selectedPlayer, identity == startedIdentity, selectionRevision == startedSelectionRevision,
+              identity.accountId.caseInsensitiveCompare(accountId) == .orderedSame else { return (nil, false) }
+        guard startedReadSeq > committedSelectedProfileReadSeq else { return (nil, true) }
+        let accepted = SongRelatedPublicationPolicy.acceptsSelected(publication: payload.publicationId, observed: payload.observedPublicationId,
+            current: publicationId, pending: unresolvedPublicationId, sourceIsLocal: false)
+        let scores = accepted && payload.state == .available ? try? payload.profile.scoreIndex(requestedAccountId: identity.accountId) : nil
+        let previousSignature = playerScoreSignature
+        let previousState = playerLoadState
+        guard case let .profilePropagation(applied, clear, superseded, bump) = dispatchPublication(.propagateSelectedPlayerProfileRead(
+            accountId: accountId, payload: payload, startedIdentity: startedIdentity, startedSelectionRevision: startedSelectionRevision,
+            startedReadSeq: startedReadSeq, hasValidScores: scores != nil)) else { return (nil, false) }
+        guard applied else { return (nil, superseded) }
+        if clear { selectedPlayerScores.removeAll() }
+        if let scores, !clear { selectedPlayerScores = scores }
+        if bump || previousSignature != playerScoreSignature || previousState != playerLoadState {
+            bumpSyncRevisions([.selectedPlayerScores])
+            return (selectedPlayerScoresSyncRevision, false)
+        }
+        return (nil, false)
     }
 
     /// Already decoded art for a tile, without suspending or touching the network.
@@ -1649,12 +2099,73 @@ final class FestivalSession {
         songId: String, instrument: Instrument, page: Int,
         top: Int = 25, leeway: Double?
     ) async throws -> LeaderboardPayload {
-        let payload = try await client().leaderboard(
-            songId: songId, instrument: instrument, page: page,
-            top: top, leeway: leeway
-        )
-        try await observe(publicationId: payload.observedPublicationId)
+        let request = OfflineReadRequest.songSoloBoard(songId: songId, instrument: instrument, page: page, pageSize: top, leeway: leeway)
+        let decision = await offlineRoute(request)
+        var fallbackPlan: LocalBoardFallbackPlan = .deriveFromDecision
+        switch decision.route {
+        case .local:
+            switch try await reconciledSoloBoard(request, decision, songId: songId, instrument: instrument, leeway: leeway, page: page, size: top) {
+            case let .payload(result): return result
+            case let .fallthroughLive(plan): fallbackPlan = plan
+            }
+        case let .localClampedPage(destination, _):
+            switch try await reconciledSoloBoard(request, decision, songId: songId, instrument: instrument, leeway: leeway, page: destination, size: top) {
+            case let .payload(result): return result
+            case let .fallthroughLive(plan): fallbackPlan = plan
+            }
+        case let .unavailable(issue): throw OfflineRoutingError.unavailable(issue)
+        case .live, .summary: break
+        }
+        try guardOfflineMiss(request)
+        let fallback = resolvedFallback(for: decision.route, plan: fallbackPlan)
+        var usedLocal = false
+        let payload = try await routedLive(fallback: fallback, local: {
+            guard let probePage = self.resolvedFallbackPage(plan: fallbackPlan, request: request, decision: decision, requestedPage: page) else { return nil }
+            guard case let .payload(local) = try await self.reconciledSoloBoard(
+                request, decision, songId: songId, instrument: instrument, leeway: leeway, page: probePage, size: top, fallback: true
+            ) else { return nil }
+            usedLocal = true
+            return local
+        }) { try await self.client().leaderboard(songId: songId, instrument: instrument, page: page, top: top, leeway: leeway) }
+        if !usedLocal { try await observe(publicationId: payload.observedPublicationId) }
         return payload
+    }
+
+    private func reconciledSoloBoard(
+        _ request: OfflineReadRequest, _ decision: DataSourceRouter.Decision,
+        songId: String, instrument: Instrument, leeway: Double?, page: Int, size: Int, fallback: Bool = false
+    ) async throws -> LocalBoardAttempt<LeaderboardPayload> {
+        var page = page
+        var remaining = 1
+        while true {
+            let local = try await dataRouter.soloBoard(songId: songId, instrument: instrument, leeway: leeway, page: page, size: size)
+            let facts = local.flatMap { board in
+                board.publicationId.map { SongBoardSnapshotFacts(publicationId: $0, coverage: board.coverage, servedPage: page, pageSize: size) }
+            }
+            let action = RankingSnapshotReconciliation.reconcileSongBoard(
+                request: request,
+                postReadInput: await postReadSongBoardInput(decision, facts: facts, offline: fallback),
+                facts: facts,
+                rereadsLeft: remaining
+            )
+            switch action {
+            case let .accept(stale):
+                guard let local, let publication = local.publicationId else { return .fallthroughLive(.prohibited) }
+                return .payload(LeaderboardPayload(
+                    page: page, leaderboard: local.response,
+                    publicationId: publication, observedPublicationId: publication, isStale: fallback || stale
+                ))
+            case let .rereadLocal(destination, _):
+                guard remaining > 0 else { return .fallthroughLive(.prohibited) }
+                remaining -= 1; page = destination
+            case let .fallthroughLive(fallbackPage):
+                return .fallthroughLive(fallbackPage.map(LocalBoardFallbackPlan.page) ?? .prohibited)
+            case let .unavailable(issue):
+                if fallback { return .fallthroughLive(.prohibited) }
+                if dataRouter.connectivity == .offline { throw OfflineRoutingError.unavailable(issue) }
+                return .fallthroughLive(.prohibited)
+            }
+        }
     }
 
     /// Load structured path text and propagate its observed publication to navigation.
@@ -1668,6 +2179,7 @@ final class FestivalSession {
     func pathData(
         song: Song, instrument: Instrument, difficulty: PathDifficulty
     ) async throws -> SongPathDataPayload {
+        try requireOnline(.pathImage)
         let result = try await client().pathData(
             songId: song.songId, instrument: instrument, difficulty: difficulty,
             generationId: song.pathArtifactGenerationId
@@ -1687,6 +2199,7 @@ final class FestivalSession {
     func pathImage(
         song: Song, instrument: Instrument, difficulty: PathDifficulty
     ) async throws -> SongPathImagePayload {
+        try requireOnline(.pathImage)
         let result = try await client().pathImage(
             songId: song.songId, instrument: instrument, difficulty: difficulty,
             generationId: song.pathArtifactGenerationId
@@ -1701,9 +2214,10 @@ final class FestivalSession {
     /// - Throws: Service, transport or publication-consistency failures.
     func refreshPublication() async throws -> Publication {
         let result = try await client().publication(force: true)
-        try await observe(publicationId: result.publicationId)
-        if let publicationStageTask {
-            await publicationStageTask.value
+        try await observe(publicationId: result.publicationId, retryPaused: true)
+        await awaitPublicationStaging()
+        if result.readyForPinning && result.pinningEnabled {
+            dispatchPublication(.recordPinnedPublication(result.publicationId))
         }
         return result
     }
@@ -1733,25 +2247,23 @@ final class FestivalSession {
     /// extensions (see PROGRESS.md's lane file ownership) can feed their own reads
     /// through the same publication-consistency tracking as the methods below.
     ///
-    /// - Parameter publicationId: Validated service generation, even for unpinned bytes.
+    /// - Parameters:
+    ///   - publicationId: Validated service generation, even for unpinned bytes.
+    ///   - catalog: Optional already-fetched catalogue payload for `publicationId`.
+    ///   - retryPaused: When `true` (explicit user retry such as pull-to-refresh or
+    ///     `refreshPublication()`), re-stage a previously paused publication target; passive
+    ///     observations (`false`) only stage strictly newer publications so failed staging does
+    ///     not auto-retry loop.
     /// - Throws: Cancellation while staging is scheduled.
-    func observe(publicationId: Int, catalog: CatalogPayload? = nil) async throws {
-        if let previous = self.publicationId {
-            guard publicationId > previous else { return }
-            pendingPublicationId = max(publicationId, pendingPublicationId ?? publicationId)
-            guard publicationStageTask == nil else { return }
-            guard let target = pendingPublicationId else { return }
+    func observe(
+        publicationId: Int,
+        catalog: CatalogPayload? = nil,
+        retryPaused: Bool = false
+    ) async throws {
+        if case let .stagePublication(target) = dispatchPublication(.observePublication(publicationId, retryPaused: retryPaused)),
+           publicationStageTask == nil {
             beginPublicationStaging(target: target, catalog: catalog)
-            return
         }
-        if committedCatalog?.isStale == true {
-            if let pending = pendingPublicationId, publicationId <= pending { return }
-            pendingPublicationId = max(publicationId, pendingPublicationId ?? publicationId)
-            guard publicationStageTask == nil, let target = pendingPublicationId else { return }
-            beginPublicationStaging(target: target, catalog: catalog)
-            return
-        }
-        self.publicationId = publicationId
     }
 
     /// Wait for any in-flight publication staging attempt to finish (commit or fail).
@@ -1766,17 +2278,24 @@ final class FestivalSession {
         target: Int, catalog: CatalogPayload? = nil,
         source: PublicationCommitSource = .direct
     ) {
-        pendingPublicationId = max(target, pendingPublicationId ?? target)
-        guard publicationStageTask == nil else { return }
+        guard case let .stagePublication(effectiveTarget) = dispatchPublication(.beginPublicationStaging(target: target)),
+              publicationStageTask == nil else { return }
         publicationStageTask = Task { @MainActor [weak self] in
             guard let self else { return }
-            await self.stagePublication(target, catalog: catalog, source: source)
+            await self.stagePublication(effectiveTarget, catalog: catalog, source: source)
             self.publicationStageTask = nil
             if let next = self.pendingPublicationId,
                next != self.publicationId {
                 self.beginPublicationStaging(target: next)
             }
         }
+    }
+
+    /// Records that staging `target` could not commit (failure, stale response, or retry
+    /// exhaustion) so active staging stops without an automatic retry loop while Songs and
+    /// offline routing keep an explicit paused boundary until a later trigger commits `target`.
+    private func markPublicationStagingPaused(_ target: Int) {
+        dispatchPublication(.markPublicationStagingPaused(target: target))
     }
 
     /// Load every feed required by Songs before swapping any visible publication state.
@@ -1822,7 +2341,7 @@ final class FestivalSession {
                     commitSource = source
                 }
                 if catalog.observedPublicationId < target {
-                    if pendingPublicationId == target { pendingPublicationId = nil }
+                    markPublicationStagingPaused(target)
                     return
                 }
             }
@@ -1833,44 +2352,112 @@ final class FestivalSession {
             let shop = try await client().shop()
             try Task.checkCancellation()
             guard shop.observedPublicationId >= target else {
-                if pendingPublicationId == target { pendingPublicationId = nil }
+                markPublicationStagingPaused(target)
                 return
             }
             guard shop.observedPublicationId == target else {
                 try await observe(publicationId: shop.observedPublicationId)
                 return
             }
-            let player: PlayerProfilePayload?
-            let band: BandSongRowsPayload?
-            if let selectedPlayer {
-                player = try await client().playerProfile(accountId: selectedPlayer.accountId)
-                band = nil
-            } else if let selectedBand {
-                player = nil
-                band = try await client().bandSongRows(
-                    bandType: selectedBand.bandType, teamKey: selectedBand.teamKey
-                )
-            } else {
-                player = nil
-                band = nil
-            }
-            try Task.checkCancellation()
-            if player.map({ $0.observedPublicationId != target }) == true
-                || band.map({ $0.observedPublicationId != target }) == true {
-                let newer = max(
-                    player?.observedPublicationId ?? target,
-                    band?.observedPublicationId ?? target
-                )
-                if newer > target {
-                    try await observe(publicationId: newer)
-                } else if pendingPublicationId == target {
-                    pendingPublicationId = nil
+            var stagedPlayer: PlayerProfilePayload?
+            var stagedPlayerIdentity: SelectedPlayerIdentity?
+            var stagedPlayerScores: [String: [Instrument: PlayerScore]]?
+            var stagedPlayerReadSeq: Int?
+            var stagedBand: BandSongRowsPayload?
+            var stagedBandIdentity: SelectedBandIdentity?
+            var stagedBandScores: [String: BandSongPerformanceEntry]?
+            var stagedSelectionRevision = selectionRevision
+            var selectionRetries = 0
+            while true {
+                stagedSelectionRevision = selectionRevision
+                stagedPlayerIdentity = selectedPlayer
+                stagedBandIdentity = selectedBand
+                if let playerIdentity = stagedPlayerIdentity {
+                    guard case let .profileReadStarted(requestReadSeq, _, _, _) = dispatchPublication(.beginProfileRead(accountId: playerIdentity.accountId)) else { return }
+                    stagedPlayerReadSeq = requestReadSeq
+                    stagedPlayer = try await client().playerProfile(accountId: playerIdentity.accountId)
+                    stagedBand = nil
+                } else if let bandIdentity = stagedBandIdentity {
+                    stagedPlayer = nil
+                    stagedPlayerReadSeq = nil
+                    stagedBand = try await client().bandSongRows(
+                        bandType: bandIdentity.bandType, teamKey: bandIdentity.teamKey
+                    )
+                } else {
+                    stagedPlayer = nil
+                    stagedPlayerReadSeq = nil
+                    stagedBand = nil
                 }
-                return
+                try Task.checkCancellation()
+                let newer = [stagedPlayer?.observedPublicationId, stagedBand?.observedPublicationId]
+                    .compactMap { $0 }
+                    .max()
+                if let newer, newer > target {
+                    try await observe(publicationId: newer)
+                    return
+                }
+                guard pendingPublicationId == target, !Task.isCancelled else { return }
+                if selectionRevision != stagedSelectionRevision
+                    || selectedPlayer != stagedPlayerIdentity
+                    || selectedBand != stagedBandIdentity {
+                    selectionRetries += 1
+                    if selectionRetries >= 3 {
+                        markPublicationStagingPaused(target)
+                        return
+                    }
+                    continue
+                }
+                // Adopt any newer same-identity target-publication read (e.g. a later HTTP 202
+                // or HTTP 200 observed while this staging request was held) so an older staged
+                // response can never overwrite a newer response for the same player.
+                if let playerIdentity = stagedPlayerIdentity,
+                   let requestReadSeq = stagedPlayerReadSeq,
+                   let newerPending = publicationState.snapshot().newerPendingSelectedPlayerRead(target: target, accountId: playerIdentity.accountId,
+                       selectionRevision: stagedSelectionRevision, afterReadSeq: requestReadSeq) {
+                    stagedPlayer = newerPending.payload
+                    stagedPlayerReadSeq = newerPending.readSeq
+                }
+                if let requestReadSeq = stagedPlayerReadSeq,
+                   requestReadSeq <= committedSelectedProfileReadSeq {
+                    selectionRetries += 1
+                    if selectionRetries >= 3 {
+                        markPublicationStagingPaused(target)
+                        return
+                    }
+                    continue
+                }
+                if stagedPlayer.map({ $0.observedPublicationId < target }) == true
+                    || stagedBand.map({ $0.observedPublicationId < target }) == true {
+                    markPublicationStagingPaused(target)
+                    return
+                }
+                if let playerIdentity = stagedPlayerIdentity, let stagedPlayer {
+                    if stagedPlayer.state == .syncing {
+                        stagedPlayerScores = nil
+                    } else {
+                        stagedPlayerScores = try stagedPlayer.profile.scoreIndex(
+                            requestedAccountId: playerIdentity.accountId
+                        )
+                    }
+                } else {
+                    stagedPlayerScores = nil
+                }
+                if let bandIdentity = stagedBandIdentity, let stagedBand {
+                    stagedBandScores = try stagedBand.response.scoreIndex(
+                        bandType: bandIdentity.bandType, teamKey: bandIdentity.teamKey
+                    )
+                } else {
+                    stagedBandScores = nil
+                }
+                break
             }
             guard pendingPublicationId == target, !Task.isCancelled else { return }
             commitPublication(
-                target, catalog: catalog, shop: shop, player: player, band: band,
+                target, catalog: catalog, shop: shop,
+                player: stagedPlayer, playerIdentity: stagedPlayerIdentity,
+                playerScores: stagedPlayerScores, playerReadSeq: stagedPlayerReadSeq,
+                band: stagedBand, bandIdentity: stagedBandIdentity, bandScores: stagedBandScores,
+                expectedSelectionRevision: stagedSelectionRevision,
                 source: commitSource
             )
             let candidates = catalog.catalog.songs.compactMap(\.albumArt).filter { !$0.isEmpty }
@@ -1887,61 +2474,55 @@ final class FestivalSession {
                 }
             }
         } catch {
-            if pendingPublicationId == target { pendingPublicationId = nil }
-            // Keep the coherent current generation visible. A later read retries staging.
+            markPublicationStagingPaused(target)
+            // Keep the coherent current generation visible in an explicit paused state until
+            // a later live trigger retries staging.
         }
     }
 
     /// Atomically publish all coherent N+1 values on the Main Actor.
     private func commitPublication(
         _ target: Int, catalog: CatalogPayload, shop: ShopPayload,
-        player: PlayerProfilePayload?, band: BandSongRowsPayload?,
+        player: PlayerProfilePayload?, playerIdentity: SelectedPlayerIdentity?,
+        playerScores: [String: [Instrument: PlayerScore]]?, playerReadSeq: Int?,
+        band: BandSongRowsPayload?, bandIdentity: SelectedBandIdentity?,
+        bandScores: [String: BandSongPerformanceEntry]?,
+        expectedSelectionRevision: Int,
         source: PublicationCommitSource
     ) {
+        guard selectionRevision == expectedSelectionRevision,
+              selectedPlayer == playerIdentity,
+              selectedBand == bandIdentity else { return }
         let promotedStaleCatalogue = committedCatalog?.isStale == true
             && !catalog.isStale
         let previousCatalogue = committedCatalog
         let previousShop = currentShop
         let previousPlayer = playerScoreSignature
+        let previousPlayerLoadState = playerLoadState
+        let previousPlayerSyncingPaused = selectedPlayerSyncingPaused
         let previousBand = bandScoreSignature
-        publicationId = target
-        pendingPublicationId = nil
+        guard case let .publicationCommitted(accepted, clearPlayer) = dispatchPublication(.commitPublication(target: target,
+            expectedSelectionRevision: expectedSelectionRevision, playerIdentity: playerIdentity, playerState: player?.state,
+            playerHasValidScores: playerScores != nil, playerReadSeq: playerReadSeq, bandIdentity: bandIdentity, bandHasValidScores: bandScores != nil)),
+            accepted else { return }
         committedCatalog = catalog
         atomicCatalogToConsume = catalog
         atomicShopToConsume = shop
         applyCatalogPresentation(catalog)
         let shopChanged = applyShop(shop)
-        if let selectedPlayer, let player {
-            profileRequestRevision += 1
-            if player.state == .syncing {
-                selectedPlayerScores.removeAll()
-                selectedPlayerScoreObservation = nil
-                playerLoadState = .syncing
-            } else if let scores = try? player.profile.scoreIndex(
-                requestedAccountId: selectedPlayer.accountId
-            ) {
-                selectedPlayerScores = scores
-                selectedPlayerScoreObservation = target
-                playerLoadState = .available
-            }
-            playerError = nil
-        }
-        if let selectedBand, let band {
-            bandRequestRevision += 1
-            if let scores = try? band.response.scoreIndex(
-                bandType: selectedBand.bandType, teamKey: selectedBand.teamKey
-            ) {
-                selectedBandScores = scores
-                selectedBandScoreObservation = target
-                bandLoadState = .available
-            }
-        }
+        if clearPlayer { selectedPlayerScores.removeAll() }
+        else if player?.state != .syncing, let playerScores, selectedPlayer != nil { selectedPlayerScores = playerScores }
+        if selectedBand != nil, let bandScores { selectedBandScores = bandScores }
         var changed: Set<SyncRefreshDomain> = [.publication]
         if promotedStaleCatalogue || previousCatalogue?.catalog != catalog.catalog {
             changed.insert(.songs)
         }
         if shopChanged || previousShop != currentShop { changed.insert(.shop) }
-        if previousPlayer != playerScoreSignature { changed.insert(.selectedPlayerScores) }
+        if previousPlayer != playerScoreSignature
+            || previousPlayerLoadState != playerLoadState
+            || previousPlayerSyncingPaused != selectedPlayerSyncingPaused {
+            changed.insert(.selectedPlayerScores)
+        }
         if previousBand != bandScoreSignature { changed.insert(.selectedBandScores) }
         bumpSyncRevisions(changed)
         if source == .direct, songsSyncEngine.catalogMode != .legacySongs {

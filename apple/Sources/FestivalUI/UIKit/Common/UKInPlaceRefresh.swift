@@ -37,8 +37,8 @@ enum UKInPlaceRefresh {
 
     /// Returns the index path of the collection cell currently focused by VoiceOver, if any.
     static func focusedIndexPath(in collectionView: UICollectionView) -> IndexPath? {
-        guard UIAccessibility.isVoiceOverRunning,
-              let focused = UIAccessibility.focusedElement(using: .notificationVoiceOver) as? UIView,
+        guard UKAccessibility.isVoiceOverRunning(),
+              let focused = UKAccessibility.focusedVoiceOverElement() as? UIView,
               focused.isDescendant(of: collectionView) else { return nil }
         var cursor: UIView? = focused
         while let view = cursor, view !== collectionView {
@@ -55,9 +55,9 @@ enum UKInPlaceRefresh {
         focus: ID?, old: [ID], new: [ID],
         viewForItem: (ID) -> UIView?,
         emptyFallbackView: (() -> UIView?)? = nil,
-        post: (UIView) -> Void = { UIAccessibility.post(notification: .layoutChanged, argument: $0) }
+        post: (UIView) -> Void = { UKAccessibility.post(.layoutChanged, argument: $0) }
     ) {
-        guard UIAccessibility.isVoiceOverRunning, let focus, !new.contains(focus) else { return }
+        guard UKAccessibility.isVoiceOverRunning(), let focus, !new.contains(focus) else { return }
         if let sibling = nearestSibling(to: focus, old: old, new: new), let view = viewForItem(sibling) {
             post(view)
         } else if let fallback = emptyFallbackView?() {
@@ -91,11 +91,11 @@ enum UKInPlaceValueUpdater {
 
 /// Applies diffable snapshots and flushes the newest deferred snapshot when a gesture settles.
 @MainActor
-final class UKDiffableRefreshCoordinator<Section: Hashable, Item: Hashable, ID: Hashable & Sendable> {
+final class UKDiffableRefreshCoordinator<Section: Hashable & Sendable, Item: Hashable & Sendable, ID: Hashable & Sendable> {
     typealias Snapshot = NSDiffableDataSourceSnapshot<Section, Item>
     private var pending: (() -> Void)?
     private var settleObserver: NSObjectProtocol?
-    private var accessibilityPost: (UIView) -> Void = { UIAccessibility.post(notification: .layoutChanged, argument: $0) }
+    private var accessibilityPost: (UIView) -> Void = { UKAccessibility.post(.layoutChanged, argument: $0) }
 
     init(accessibilityPost: ((UIView) -> Void)? = nil) {
         if let accessibilityPost { self.accessibilityPost = accessibilityPost }
@@ -176,7 +176,7 @@ final class UKDiffableRefreshCoordinator<Section: Hashable, Item: Hashable, ID: 
         if reason == .userIntentChange { collectionView.ukScrollReflowIntentDidChange() }
         UKInPlaceRefresh.reconcile {
             let animated: Bool
-            if case .animated = motion { animated = plan.animatesStructure && !UIAccessibility.isVoiceOverRunning }
+            if case .animated = motion { animated = plan.animatesStructure && !UKAccessibility.isVoiceOverRunning() }
             else { animated = false }
             if animated {
                 dataSource.apply(next, animatingDifferences: true)
@@ -360,9 +360,16 @@ final class UKSyncRefreshObserver {
     func viewDidAppear() { flushIfNeeded() }
 
     func flushIfNeeded() {
-        guard view?.window != nil, let token, applied != token else { return }
+        guard let window = view?.window, !window.isHidden, let token, applied != token else { return }
         guard refresh() else { return }
         applied = token
+    }
+
+    /// Marks an exact token already satisfied by the owner's own in-flight load, without
+    /// discarding any newer external revision that arrives afterward.
+    func markApplied(_ expected: SyncRefreshToken) {
+        if token == nil { token = expected }
+        applied = expected
     }
 
     func cancel() {

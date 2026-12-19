@@ -57,6 +57,7 @@ struct SoloLeaderboardScreen: View {
     @State private var selectedRowHeight: CGFloat = 0
     @State private var boardHeight: CGFloat = 0
     @State private var lastSyncToken: SyncRefreshToken?
+    @State private var profileAccess: [String: Bool] = [:]
     @State private var settledKey: RequestKey?
     @State private var loadGeneration = 0
 
@@ -289,9 +290,9 @@ struct SoloLeaderboardScreen: View {
                 }
             } else if case let .failed(issue) = state, reveal.showsResult {
                 // The first page failed: no header to keep yet.
-                ServiceStatusView(issue, title: "Leaderboard unavailable") {
+                ServiceStatusView(issue, title: "Leaderboard unavailable", retry: {
                     Task { await loadPage() }
-                }
+                }, onViewTop: { move(to: 1) })
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -364,6 +365,9 @@ struct SoloLeaderboardScreen: View {
             guard previous != token else { return }
             lastSyncToken = token
             await InPlaceRefreshTask.run { await loadPage() }
+            if let entries = loadedPayload?.leaderboard.entries {
+                for entry in entries { profileAccess[entry.accountId] = await session.dataRouter.allowsProfile(entry.accountId) }
+            }
         }
     }
 
@@ -379,16 +383,18 @@ struct SoloLeaderboardScreen: View {
     /// - Returns: The row, filling its column.
     private func entryRow(_ entry: LeaderboardEntry) -> some View {
         let isSelectedRow = isSelectedAccount(entry.accountId)
+        let allowed = !entry.accountId.isEmpty && (session.dataRouter.connectivity != .offline || profileAccess[entry.accountId] == true)
         return Button {
-            path.append(playerRoute(for: entry))
+            if allowed { path.append(playerRoute(for: entry)) }
         } label: {
             SongLeaderboardRowCard(
                 entry: entry, isPlayer: isSelectedRow,
-                currentSeason: session.catalogCurrentSeason
+                currentSeason: session.catalogCurrentSeason, showsChevron: allowed
             )
             .contentShape(Rectangle())
         }
         .festivalRowButtonStyle()
+        .disabled(!allowed)
         // Accessibility grouping first, fade outermost (on the card segment): wrapping
         // the link in the fade before `.contain` hid its score texts from the row's
         // descendants.
@@ -421,9 +427,9 @@ struct SoloLeaderboardScreen: View {
     private func resultArea(_ issue: ServiceIssue?) -> some View {
         Group {
             if let issue {
-                ServiceStatusView(issue, title: "Leaderboard unavailable") {
+                ServiceStatusView(issue, title: "Leaderboard unavailable", retry: {
                     Task { await loadPage() }
-                }
+                }, onViewTop: { move(to: 1) })
             } else {
                 Color.clear
                     .accessibilityHidden(true)
@@ -452,7 +458,8 @@ struct SoloLeaderboardScreen: View {
             if let shownPayload {
                 RankingsPagerView(
                     page: page, totalPages: shownPayload.leaderboard.pageCount,
-                    idPrefix: "fst.song-leaderboard", topPadding: spacing.pagerTop
+                    idPrefix: "fst.song-leaderboard", topPadding: spacing.pagerTop,
+                    offlinePageLimit: session.dataRouter.connectivity == .offline ? OfflineSyncLimits.maxOfflinePage : nil
                 ) { destination in
                     move(to: destination)
                 }
@@ -525,6 +532,7 @@ struct SoloLeaderboardScreen: View {
                     }
                     .accessibilityLabel(action.footerLabel(for: .player, rank: rank))
                     .accessibilityIdentifier("fst.song-leaderboard.spotlight-jump")
+                    .disabled(!SelectedScoreFooterRow.allowsJump(rank: rank, connectivity: session.dataRouter.connectivity))
                 }
             }
             .reportsSelectedRowHeight($selectedRowHeight)
@@ -692,13 +700,16 @@ struct SoloLeaderboardScreen: View {
             let corrected = LeaderboardPaging.corrected(
                 requested: requested.page, totalPages: payload.leaderboard.pageCount
             )
-            if corrected != requested.page {
+            if corrected != requested.page, session.dataRouter.connectivity != .offline || requested.page <= OfflineSyncLimits.maxOfflinePage {
                 move(to: corrected)
                 return
             }
             shownPayload = payload
             settledKey = requested
             state = .loaded(payload)
+            for entry in payload.leaderboard.entries {
+                profileAccess[entry.accountId] = await session.dataRouter.allowsProfile(entry.accountId)
+            }
         } catch is CancellationError {
             if requested == requestKey, loadGeneration == generation, !isBackground { state = .loading }
         } catch let error as URLError where error.code == .cancelled {

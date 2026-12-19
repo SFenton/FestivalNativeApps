@@ -81,10 +81,10 @@ struct PlayerBandsPreviewSection: View {
                     ServiceStatusInline(issue, scope: "player.bands", fallbackTitle: "Bands unavailable") {
                         retryRevision += 1
                     }
+                    .accessibilityIdentifier(issue == .offlineUnavailable(.profileDetailRequiresConnection(.playerBands)) ? "fst.player.bands-preview.offline" : "fst.player.bands.error")
                 }
                 // `.contain` first, or the identifier replaces Retry's own (#463).
                 .accessibilityElement(children: .contain)
-                .accessibilityIdentifier("fst.player.bands.error")
             case let .loaded(preview):
                 groups(preview)
             }

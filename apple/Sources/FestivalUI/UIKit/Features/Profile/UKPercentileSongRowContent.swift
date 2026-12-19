@@ -11,6 +11,7 @@ final class UKPercentileSongRowContent: UIView {
         let subtitle: String?
         let albumArt: String?
         let percentile: String?
+        var showsChevron = false
     }
 
     /// Native inline or stacked placement of the percentile field.
@@ -26,6 +27,7 @@ final class UKPercentileSongRowContent: UIView {
     private(set) var percentileField: UKSongMetadataFieldView?
     private var model = Model(title: nil, subtitle: nil, albumArt: nil, percentile: nil)
     private var layout: Layout = .inline
+    private let chevron = UIImageView(image: UIImage(systemName: "chevron.forward"))
     /// Nil titles render wordless redacted bars for the guide's unavailable-catalogue state.
     var isRedacted: Bool { model.title == nil }
 
@@ -45,6 +47,9 @@ final class UKPercentileSongRowContent: UIView {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         isUserInteractionEnabled = false
+        chevron.tintColor = BrandUIColors.textMuted
+        chevron.preferredSymbolConfiguration = UIImage.SymbolConfiguration(font: UKFont.font(.footnote, weight: .semibold))
+        chevron.setContentHuggingPriority(.required, for: .horizontal)
         update(model: model, layout: layout, traits: traits, session: session)
     }
 
@@ -94,6 +99,7 @@ final class UKPercentileSongRowContent: UIView {
                 identityText = redactionLines()
             }
             let identity = UIStackView(arrangedSubviews: [art, identityText])
+            if model.showsChevron { identity.addArrangedSubview(chevron) }
             identity.spacing = 12
             identity.alignment = .center
             let field = model.percentile.map {
@@ -134,6 +140,11 @@ final class UKPercentileSongRowContent: UIView {
             content = stack
             accessibilityElementsHidden = true
         }
+    }
+
+    /// Hides the disclosure in place while retaining its layout footprint.
+    func setChevronVisible(_ visible: Bool) {
+        chevron.alpha = visible ? 1 : 0
     }
 
     override func layoutSubviews() {

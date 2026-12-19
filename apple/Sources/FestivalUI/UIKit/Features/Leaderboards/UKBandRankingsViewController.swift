@@ -31,6 +31,8 @@ final class UKBandRankingsViewController: UIViewController, UKPageToolsProviding
     private lazy var chromeGate = UKChromeRevealGate(owner: self)
     private var loadTask: Task<Void, Never>?
     private let boardView: UKBoardView
+    private let observations = UKObservationBag()
+    private var lastFreshness: (Int?, Int?, SyncConnectivityState)?
     nonisolated(unsafe) private var settingsObserver: NSObjectProtocol?
     private var bar: UKRankingsFloatingBar?
     private var lastRankBy: BandRankingMetric?
@@ -38,6 +40,9 @@ final class UKBandRankingsViewController: UIViewController, UKPageToolsProviding
     private var lastFitKey = ""
     private var pageTopScrollEdge: UKScrollEdge?
     private var syncObserver: UKSyncRefreshObserver?
+    private lazy var profileAccess = UKLeaderboardProfileAccess(session: session) { [weak self] in
+        self?.render(refreshReason: .backgroundSync)
+    }
 
     /// Creates the screen.
     ///
@@ -108,9 +113,21 @@ final class UKBandRankingsViewController: UIViewController, UKPageToolsProviding
         }
         boardView.gate.onChromeReveal = { [weak self] in self?.revealChromeIfReady() }
         chromeGate.onChange = { [weak self] _ in self?.applyChrome() }
+        observations.observe { [weak self] in
+            guard let self else { return }
+            let publication = session.publicationId
+            let unresolved = session.unresolvedPublicationId
+            _ = session.offlineDataSyncRevision
+            let connectivity = session.dataRouter.connectivity
+            if lastFreshness?.0 != publication || lastFreshness?.1 != unresolved || lastFreshness?.2 != connectivity {
+                let first = lastFreshness == nil
+                lastFreshness = (publication, unresolved, connectivity)
+                if !first { render(refreshReason: .backgroundSync) }
+            }
+        }
         lastRankBy = rankBy
         syncObserver = UKSyncRefreshObserver(session: session, domains: [.publication, .offlineData], view: view) { [weak self] in
-            guard let self, self.board != nil else { return false }
+            guard let self, self.board != nil || self.state.isOfflineFailure else { return false }
             self.startLoad(background: true)
             return true
         }
@@ -263,8 +280,24 @@ final class UKBandRankingsViewController: UIViewController, UKPageToolsProviding
                 )
                 try Task.checkCancellation()
                 guard requested == requestKey else { return }
-                let corrected = min(max(1, requested.page), max(1, payload.rankings.pageCount))
-                if corrected != requested.page {
+                let servedPage = max(1, payload.rankings.page)
+                let corrected = min(servedPage, max(1, payload.rankings.pageCount))
+                if servedPage != requested.page {
+                    page = servedPage
+                    board = BoardSummary(totalTeams: payload.rankings.totalTeams, totalPages: payload.rankings.pageCount)
+                    state = .loaded(payload)
+                    boardView.gate.syncKeyWithoutReload(requestKey)
+                    if !background { boardView.gate.update(key: requestKey, isLoading: false) }
+                    revealChromeIfReady()
+                    syncObserver?.flushIfNeeded()
+                    render(refreshReason: background ? .backgroundSync : .userIntentChange)
+                    let focused = UKAccessibility.isVoiceOverRunning() ? UKAccessibility.focusedVoiceOverElement() as? UIView : nil
+                    UKAccessibility.post(
+                        focused.map({ $0.isDescendant(of: boardView) }) == true ? .pageScrolled : .layoutChanged,
+                        argument: focused.map({ $0.isDescendant(of: boardView) }) == true ? "Page \(servedPage)" : nil
+                    )
+                    return
+                } else if corrected != requested.page {
                     page = corrected
                     startLoad()
                     return
@@ -299,10 +332,18 @@ final class UKBandRankingsViewController: UIViewController, UKPageToolsProviding
         case .loading:
             break
         case let .failed(issue):
-            status = UKServiceStatusView(issue, title: "Rankings unavailable") { [weak self] in self?.startLoad() }
+            status = UKServiceStatusView(issue, title: "Rankings unavailable", retry: { [weak self] in self?.startLoad() }, navigator: context.navigator, onViewTop: { [weak self] in self?.go(to: 1) })
         case let .loaded(payload):
             let entries = payload.rankings.entries
+            profileAccess.update(bands: entries.map { ($0.bandId, bandType, $0.teamKey) })
             let columns = entries.isEmpty ? nil : LeaderboardRowColumns.bandRankings(entries, metric: rankBy)
+            if let disclosure = RankingBoardDisclosure.resolve(isStale: payload.isStale, provenPublicationId: payload.publicationId,
+                observedPublicationId: payload.observedPublicationId, sessionPublicationId: session.publicationId,
+                sessionUnresolvedPublicationId: session.unresolvedPublicationId,
+                isOffline: session.dataRouter.connectivity == .offline, identifier: "fst.band-rankings.board-stale") {
+                heads.append(("board-stale", UKFreshnessDisclosureView(message: disclosure.message, symbol: disclosure.symbol,
+                    identifier: "fst.band-rankings.board-stale")))
+            }
             if let board {
                 let count = UKRankingsCountHeader(text: RankingsCountText.rankedBands(board.totalTeams), identifier: "fst.band-rankings.ranked-count")
                 heads.append(("count", ukPadded(count, UIEdgeInsets(top: 0, left: 0, bottom: 6, right: 0))))
@@ -339,10 +380,11 @@ final class UKBandRankingsViewController: UIViewController, UKPageToolsProviding
             : LeaderboardRowColumns.bandRankings(payload.rankings.entries, metric: rankBy))
         return payload.rankings.entries.map { entry in
             let route = BandRankingRow.route(entry, bandType: bandType)
-            let model = UKRankingRowModels.band(entry: entry, metric: rankBy, columns: fitted)
-            return (entry.teamKey, UKRankingRowModels.row(model, selectedBand: false) { [weak self] in
+            let allowed = profileAccess.allowsBand(entry.bandId, type: bandType, team: entry.teamKey)
+            let model = UKRankingRowModels.band(entry: entry, metric: rankBy, columns: fitted, allowsBand: allowed)
+            return (entry.teamKey, UKRankingRowModels.row(model, selectedBand: false, onTap: allowed ? { [weak self] in
                 self?.context.navigator?.push(route)
-            })
+            } : nil))
         }
     }
 
@@ -357,7 +399,7 @@ final class UKBandRankingsViewController: UIViewController, UKPageToolsProviding
         self.bar = bar
         bar.onChange = { [weak self] destination in self?.go(to: destination) }
         bar.show(
-            state: board.map { RankingsPagerState(page: page, totalPages: $0.totalPages) },
+            state: board.map { RankingsPagerState(page: page, totalPages: session.dataRouter.connectivity == .offline ? min($0.totalPages, OfflineSyncLimits.maxOfflinePage) : $0.totalPages) },
             menu: bandTypeMenu(), menuTitle: bandType.label, verticalBar: verticalBar
         )
         chromeGate.manage(bar)
@@ -371,6 +413,11 @@ final class UKBandRankingsViewController: UIViewController, UKPageToolsProviding
                     right: 0
                 )
             ))
+        }
+        if session.dataRouter.connectivity == .offline, page >= OfflineSyncLimits.maxOfflinePage {
+            let note = UKLabel("Only the Top \(OfflineSyncLimits.topN) entries are stored offline.", style: .footnote, color: BrandUIColors.textMuted)
+            note.accessibilityIdentifier = "fst.band-rankings.offline-boundary"
+            chrome.addArrangedSubview(ukChromePadded(note, UIEdgeInsets(top: 0, left: 16, bottom: 4, right: 16)))
         }
     }
 

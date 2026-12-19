@@ -40,6 +40,7 @@ struct RivalDetailScreen: View {
     @State private var quickLinks = QuickLinksController()
     /// The in-list title has scrolled under the bar: the bar shows the compact title.
     @State private var titleHidden = false
+    @State private var allowsProfile = true
     @Environment(\.openProfile) private var openProfile
     @Environment(\.deviceLayout) private var layout
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -133,6 +134,7 @@ struct RivalDetailScreen: View {
                     NavigationLink(value: AppRoute.player(accountId: rivalId, displayName: displayName)) {
                         Label("View Profile", systemImage: "person.crop.circle")
                     }
+                    .disabled(!allowsProfile)
                     .accessibilityIdentifier("fst.rival-detail.view-profile")
                 }
             }
@@ -142,16 +144,20 @@ struct RivalDetailScreen: View {
         // iPhone floating page tools (issues #92, #632): View Profile before Quick Links.
         .festivalPageTool(token: displayName ?? "", order: PageToolOrder.primary) {
             Button {
-                pushRoute?(.player(accountId: rivalId, displayName: displayName))
+                if allowsProfile { pushRoute?(.player(accountId: rivalId, displayName: displayName)) }
             } label: {
                 Label("View Profile", systemImage: "person.crop.circle")
             }
             .accessibilityIdentifier("fst.rival-detail.view-profile")
+            .disabled(!allowsProfile)
         }
         // Mac and iPad menu bar: Profile › View Rival's Profile (issue #633).
         .macProfilePageCommands(ProfilePageMenuCommands(viewRivalProfile: {
-            pushRoute?(.player(accountId: rivalId, displayName: displayName))
+            if allowsProfile { pushRoute?(.player(accountId: rivalId, displayName: displayName)) }
         }))
+        .task(id: session.syncToken(for: [.offlineData])) {
+            allowsProfile = await session.dataRouter.allowsProfile(rivalId)
+        }
         .task(id: session.syncToken(for: [.publication, .selectedPlayerScores, .selectedBandScores, .offlineData])) {
             let token = session.syncToken(for: [.publication, .selectedPlayerScores, .selectedBandScores, .offlineData])
             guard let previous = lastSyncToken else {

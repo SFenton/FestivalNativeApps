@@ -34,6 +34,7 @@ final class UKCompeteViewController: UKRivalsPageViewController {
     private var rivalGrid: UKProfileColumnGrid?
     private var mounted = false
     private var lastRenderedKey: CompetePageLoadKey?
+    private weak var failureStatus: UIView?
 
     override var columnInsets: (top: CGFloat, bottom: CGFloat) { (12, 12) }
     override var columnSpacing: CGFloat { 24 }
@@ -60,11 +61,15 @@ final class UKCompeteViewController: UKRivalsPageViewController {
         leaderboardCards = UKInPlaceStackReconciler()
         rivalCards = UKInPlaceStackReconciler()
         syncObserver = UKSyncRefreshObserver(session: session, domains: [.publication, .selectedPlayerScores, .selectedBandScores, .offlineData], view: view) { [weak self] in
-            guard let self, self.revealed else { return false }
+            guard let self, let key = self.key else { return false }
+            if !self.revealed {
+                guard let issue = self.model.fullPageIssue(for: key), issue == .offline || issue.isOfflineUnavailable else { return false }
+            }
             self.runTask { [weak self] in
                 guard let self else { return }
                 await self.model.refreshInPlace(session: self.session)
                 self.render(background: true)
+                if self.model.fullPageIssue(for: key) == nil { self.loadSettled() }
             }
             return true
         }
@@ -127,7 +132,12 @@ final class UKCompeteViewController: UKRivalsPageViewController {
     private func loadSettled() {
         guard let key, let gate else { return }
         let loading = model.isLoading(for: key)
-        guard !loading, !revealed, model.fullPageIssue(for: key) == nil, !key.scopes.isEmpty else {
+        if !loading, model.fullPageIssue(for: key) != nil {
+            render()
+            gate.update(key: key, isLoading: false)
+            return
+        }
+        guard !loading, !revealed, !key.scopes.isEmpty else {
             gate.update(key: key, isLoading: loading)
             return
         }
@@ -186,12 +196,16 @@ final class UKCompeteViewController: UKRivalsPageViewController {
             guard !background || !mounted else { return }
             // Web: every leaderboard failing shows one page-wide error.
             scrollView.isHidden = true
-            let status = UKServiceStatusView(issue, title: "Compete unavailable", scope: "compete") { [weak self] in self?.retry() }
+            failureStatus?.removeFromSuperview()
+            let status = UKServiceStatusView(issue, title: "Compete unavailable", scope: "compete", retry: { [weak self] in self?.retry() }, navigator: context.navigator)
             status.translatesAutoresizingMaskIntoConstraints = false
             gate?.contentView.addSubview(status)
             status.ukPin(to: gate!.contentView)
+            failureStatus = status
             return
         }
+        failureStatus?.removeFromSuperview()
+        failureStatus = nil
         scrollView.isHidden = false
         needsInitialOffset = !revealed && !mounted
         if reconcile {

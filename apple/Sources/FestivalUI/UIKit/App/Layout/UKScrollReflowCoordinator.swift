@@ -721,7 +721,7 @@ final class UKScrollReflowCoordinator {
             $0.value.pass != activePassGeneration
         }
         for settled in settledScrollViews {
-            settled.ukScrollReflowActivity?.settle?()
+            settled?.ukScrollReflowActivity?.settle?()
         }
         #if DEBUG
         finishTrace(pass.snapshots)

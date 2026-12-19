@@ -20,12 +20,14 @@ struct PublicationRefreshBoundaryAdoptTests {
         let sync = PublicationRefreshBoundary<Text>(session: FestivalSession(factory: { throw FestivalAPIError.invalidResource }),
             adopt: { _ in true }) { Text("Mounted") }
         #expect(sync.adopt?(2) == true)
-        #expect(transition.adoptSilently(2))
+        let adoptedSync = transition.adoptSilently(2)
+        #expect(adoptedSync)
         #expect(transition.phase == .content && transition.generation == 0)
         let boundary = PublicationRefreshBoundary<Text>(session: FestivalSession(factory: { throw FestivalAPIError.invalidResource }),
             prepareAndAdopt: { _ in true }) { Text("Mounted") }
         #expect(await boundary.prepareAndAdopt?(3) == true)
-        #expect(transition.adoptSilently(3))
+        let adoptedPrepared = transition.adoptSilently(3)
+        #expect(adoptedPrepared)
         #expect(transition.phase == .content && transition.generation == 0)
     }
 

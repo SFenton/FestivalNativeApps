@@ -645,13 +645,15 @@ private func renderSongBandPreviews(
 
 @MainActor
 @Test func songBandPreviewsRenderRowsSelectedAndEmptySizes() async throws {
-    try await renderSongBandPreviews(.loaded(songBandPreviewsFixture()), filename: "song-band-previews-loaded.png")
+    let payload = SongBandLeaderboardsPayload(response: try songBandPreviewsFixture(), publicationId: 1, observedPublicationId: 1, isStale: false)
+    try await renderSongBandPreviews(.loaded(payload), filename: "song-band-previews-loaded.png")
 }
 
 @MainActor
 @Test func songBandPreviewsRenderAtAccessibilitySizes() async throws {
+    let payload = SongBandLeaderboardsPayload(response: try songBandPreviewsFixture(), publicationId: 1, observedPublicationId: 1, isStale: false)
     try await renderSongBandPreviews(
-        .loaded(songBandPreviewsFixture()), filename: "song-band-previews-ax5.png",
+        .loaded(payload), filename: "song-band-previews-ax5.png",
         dynamicTypeSize: .accessibility5
     )
 }
@@ -679,10 +681,11 @@ private func renderSongBandPreviews(
     let state = await SongBandPreviewLoader.load(
         session: session, songId: "fixture-pulse", accountId: "fixture-player-1"
     )
-    guard case let .loaded(response)? = state else {
+    guard case let .loaded(payload)? = state else {
         Issue.record("Expected loaded band previews, got \(String(describing: state))")
         return
     }
+    let response = payload.response
     #expect(response.preview(for: .duets).entries.count == 2)
     #expect(response.preview(for: .duets).footerEntry?.rank == 29)
     #expect(response.preview(for: .trios).entries.isEmpty)

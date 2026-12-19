@@ -245,7 +245,7 @@ struct ShopScreen: View {
                 preferredMode = grid ? .grid : .list
             } : nil
         ))
-        .task(id: session.syncToken(for: [.shop, .songs, .publication])) {
+        .task(id: session.syncToken(for: [.shop, .songs, .publication, .offlineData])) {
             let token = session.syncToken(for: [.shop, .songs, .publication])
             guard isVisible, case .loaded = state else { return }
             guard let previous = lastSyncToken else {
@@ -275,7 +275,7 @@ struct ShopScreen: View {
     private func load() async {
         let requested = requestKey
         let isBackground = InPlaceRefreshTask.isBackground
-        let startedToken = session.syncToken(for: [.shop, .songs, .publication])
+        let startedToken = session.syncToken(for: [.shop, .songs, .publication, .offlineData])
         loadGeneration += 1
         let generation = loadGeneration
         if !isBackground { state = .loading }
@@ -289,7 +289,7 @@ struct ShopScreen: View {
                 ))
                 loadedKey = requested
                 lastSyncToken = startedToken
-                if isVisible, session.syncToken(for: [.shop, .songs, .publication]) != startedToken {
+                if isVisible, session.syncToken(for: [.shop, .songs, .publication, .offlineData]) != startedToken {
                     await InPlaceRefreshTask.run { await load() }
                 }
                 return
@@ -339,7 +339,7 @@ struct ShopScreen: View {
             ))
             loadedKey = requested
             lastSyncToken = startedToken
-            if isVisible, session.syncToken(for: [.shop, .songs, .publication]) != startedToken {
+            if isVisible, session.syncToken(for: [.shop, .songs, .publication, .offlineData]) != startedToken {
                 await InPlaceRefreshTask.run { await load() }
             }
         } catch is CancellationError {

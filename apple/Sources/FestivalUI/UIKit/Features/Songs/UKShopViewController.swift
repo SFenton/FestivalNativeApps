@@ -479,7 +479,7 @@ final class UKShopViewController:
             _ = context.shell?.layout
             recompute()
         }
-        syncObserver = UKSyncRefreshObserver(session: session, domains: [.shop, .songs, .publication], view: view) { [weak self] in
+        syncObserver = UKSyncRefreshObserver(session: session, domains: [.shop, .songs, .publication, .offlineData], view: view) { [weak self] in
             guard let self else { return }
             self.startLoad(force: false, background: true)
         }
@@ -568,7 +568,7 @@ final class UKShopViewController:
     private func startLoad(force: Bool, background: Bool = false) {
         guard isVisible else { return }
         let key = [retryRevision]
-        let token = session.syncToken(for: [.shop, .songs, .publication])
+        let token = session.syncToken(for: [.shop, .songs, .publication, .offlineData])
         if !force, case .loaded = state, loadedKey == key,
            !background || lastSyncToken == token { return }
         loadTask?.cancel()
@@ -588,6 +588,7 @@ final class UKShopViewController:
             recompute()
         }
         do {
+            try session.requireOnline(.shop)
             let feed = try await session.shop()
             try Task.checkCancellation()
             guard loadGeneration == generation else { return }
@@ -1005,10 +1006,10 @@ final class UKShopViewController:
             collectionView.isHidden = true
         case let .failed(issue):
             collectionView.isHidden = true
-            install(UKServiceStatusView(issue, title: "Item Shop unavailable") { [weak self] in
+            install(UKServiceStatusView(issue, title: "Item Shop unavailable", retry: { [weak self] in
                 self?.retryRevision += 1
                 self?.startLoad(force: true)
-            })
+            }, navigator: context.navigator))
         case let .loaded(loaded):
             let result = displayedOffers(loaded)
             offers = result.offers

@@ -4,6 +4,8 @@ import Testing
 import FestivalCore
 @testable import FestivalUI
 
+@Suite(.serialized)
+struct SyncSettingsTests {
 @MainActor
 @Test func resetAppSettingsPreservesOfflineStructuredChanges() throws {
     let store = try #require(UserDefaults(suiteName: "fst-sync-tests-\(UUID())"))
@@ -56,31 +58,6 @@ import FestivalCore
     #expect(!center.isManualSyncInFlight)
     #expect(!center.lastRunWasManual)
     #expect(engines.allSatisfy { $0.cancelCalls == 1 && $0.clearCalls == 0 })
-}
-
-@MainActor @Observable private final class SyncTestConnectivity: SyncConnectivitySource {
-    var state: SyncConnectivityState
-    init(_ state: SyncConnectivityState) { self.state = state }
-}
-
-@MainActor @Observable private final class SyncTestEngine: SyncDomainEngine {
-    let domain: SyncDomainID
-    var activity: SyncDomainActivity = .idle(lastCompleted: nil)
-    var lastCompleted: Date?
-    var isColdOrBulk = false
-    var syncCalls = 0
-    var cancelCalls = 0
-    var clearCalls = 0
-    var clearResult = SyncClearResult.cleared
-    var onClear: (@MainActor () async -> SyncClearResult)?
-    init(_ domain: SyncDomainID) { self.domain = domain }
-    func syncNow() { syncCalls += 1; activity = .syncing(nil) }
-    func cancelForClear() { cancelCalls += 1; activity = .idle(lastCompleted: nil) }
-    func clear() async -> SyncClearResult {
-        clearCalls += 1
-        if let onClear { return await onClear() }
-        return clearResult
-    }
 }
 
 @MainActor
@@ -380,9 +357,10 @@ import FestivalCore
     let cached = try await session.catalog(preferCommitted: true, forceLive: false)
     #expect(!cached.isStale)
     #expect(cached.observedPublicationId == 12)
-    await #expect(throws: URLError.self) {
-        _ = try await session.catalog(preferCommitted: true, forceLive: true)
-    }
+    let forcedOffline = try await session.catalog(preferCommitted: true, forceLive: true)
+    #expect(forcedOffline.isStale)
+    #expect(forcedOffline.observedPublicationId == 12)
+    #expect(forcedOffline.catalog.songs.map(\.songId) == ["offline-song"])
 }
 
 @MainActor
@@ -761,6 +739,32 @@ import FestivalCore
     await gate.release([])
     #expect(await center.instrumentPruningRequiresConfirmation() == false)
     #expect(!center.hasSyncedHiddenInstruments)
+}
+}
+
+@MainActor @Observable private final class SyncTestConnectivity: SyncConnectivitySource {
+    var state: SyncConnectivityState
+    init(_ state: SyncConnectivityState) { self.state = state }
+}
+
+@MainActor @Observable private final class SyncTestEngine: SyncDomainEngine {
+    let domain: SyncDomainID
+    var activity: SyncDomainActivity = .idle(lastCompleted: nil)
+    var lastCompleted: Date?
+    var isColdOrBulk = false
+    var syncCalls = 0
+    var cancelCalls = 0
+    var clearCalls = 0
+    var clearResult = SyncClearResult.cleared
+    var onClear: (@MainActor () async -> SyncClearResult)?
+    init(_ domain: SyncDomainID) { self.domain = domain }
+    func syncNow() { syncCalls += 1; activity = .syncing(nil) }
+    func cancelForClear() { cancelCalls += 1; activity = .idle(lastCompleted: nil) }
+    func clear() async -> SyncClearResult {
+        clearCalls += 1
+        if let onClear { return await onClear() }
+        return clearResult
+    }
 }
 
 private actor InstrumentProbeGate {

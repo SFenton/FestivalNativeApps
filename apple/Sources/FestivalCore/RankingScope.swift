@@ -51,6 +51,9 @@ public enum RankingScope: Hashable, Sendable, Identifiable {
         }
     }
 
+    /// WS-1 scope code; instrument shards are keyed by service instrument name.
+    public var offlineCode: String { id }
+
     /// The scope's instruments, in canonical order.
     public var instruments: [Instrument] {
         switch self {

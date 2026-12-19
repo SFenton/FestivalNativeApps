@@ -133,6 +133,13 @@ final class GlobalSearchModel {
             bandState = .ready
             return
         }
+        if session.dataRouter.connectivity == .offline {
+            players = []
+            bands = []
+            playerState = .failed(.offlineUnavailable(.onlineOnly))
+            bandState = .failed(.offlineUnavailable(.onlineOnly))
+            return
+        }
         playerState = .loading
         bandState = .loading
         do {
@@ -207,10 +214,10 @@ final class GlobalSearchModel {
             do {
                 if let current = session.committedCatalogPayload,
                    !current.isStale,
-                   current.observedPublicationId == session.publicationId {
+                   (session.dataRouter.connectivity == .offline || current.observedPublicationId == session.publicationId) {
                     catalogue = current.catalog.songs
                 } else {
-                    catalogue = try await session.catalog().catalog.songs
+                    catalogue = try await session.currentCatalog().catalog.songs
                 }
                 // Read after the load: `catalog()` may itself observe a new publication.
                 catalogueSyncRevision = session.catalogRevision
@@ -234,7 +241,7 @@ final class GlobalSearchModel {
         guard !Task.isCancelled,
               let payload = session.committedCatalogPayload,
               !payload.isStale,
-              payload.observedPublicationId == session.publicationId else { return }
+              (session.dataRouter.connectivity == .offline || payload.observedPublicationId == session.publicationId) else { return }
         if !isSearching { lastUpdateWasBackground = true }
         catalogue = payload.catalog.songs
         catalogueSyncRevision = session.catalogRevision

@@ -19,8 +19,15 @@ struct StatTile: Identifiable {
     var goldStars = false
     /// Where a tap goes; nil for a plain, non-interactive tile.
     var link: PlayerStatLink?
+    /// A gated link keeps its button identity and chevron inset without permitting navigation.
+    var offlineGate: String?
     /// Still loading: the value is drawn as a redacted placeholder of the same size.
     var isPlaceholder = false
+
+    var linkState: TileLinkState {
+        guard let link else { return .none }
+        return offlineGate == nil ? .enabled(link) : .gated(link, .scoresOnlineOnly)
+    }
 }
 
 /// Shared spoken hints and value typography for native stat tiles.
@@ -65,6 +72,7 @@ struct PlayerStatGrid: View {
     /// Accessibility identifier prefix: the Player profile's, or Band Detail's `fst.band.stat`.
     var identifierPrefix = StatTilePresentation.playerIdentifierPrefix
     let onSelect: (PlayerStatLink) -> Void
+    var linkState: ((PlayerStatLink?) -> TileLinkState)?
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.deviceLayout) private var layout
     @State private var span: HorizontalSpan?
@@ -85,10 +93,17 @@ struct PlayerStatGrid: View {
             )
         ) {
             ForEach(tiles) { tile in
-                PlayerStatTileView(tile: tile, scope: scope, identifierPrefix: identifierPrefix, onSelect: onSelect)
+                PlayerStatTileView(tile: gated(tile), scope: scope, identifierPrefix: identifierPrefix, onSelect: onSelect)
             }
         }
         .measuresHorizontalSpan($span, fold: layout.splitHinge)
+    }
+
+    private func gated(_ tile: StatTile) -> StatTile {
+        guard let linkState else { return tile }
+        var result = tile
+        result.offlineGate = linkState(tile.link).hint
+        return result
     }
 }
 
@@ -184,6 +199,9 @@ struct PlayerStatTileView: View {
     var identifierPrefix = StatTilePresentation.playerIdentifierPrefix
     let onSelect: (PlayerStatLink) -> Void
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @AppStorage("fst.accessibility.reduceMotion") private var appReduceMotion = false
+    @Environment(\.festivalFadeInEnabled) private var fadeEnabled
     /// Side padding that clears the chevron at every text size: a fixed 22 pt let the
     /// AX5 chevron (footnote, ≈ 2.5×) sit on "2 (66.6%)" (iPad audit capture, Lane A11Y3).
     @ScaledMetric(relativeTo: .footnote) private var chevronInset: CGFloat = 22
@@ -201,9 +219,10 @@ struct PlayerStatTileView: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(tile.label)
             .accessibilityValue(spokenValue)
-            .accessibilityHint(StatTilePresentation.hint(for: link))
+            .accessibilityHint(tile.offlineGate ?? StatTilePresentation.hint(for: link))
             .accessibilityAddTraits(.isButton)
             .accessibilityIdentifier(identifier)
+            .disabled(tile.offlineGate != nil)
         } else {
             content(showsChevron: false)
                 .modifier(StatTileSurface(isPressed: false))
@@ -259,6 +278,8 @@ struct PlayerStatTileView: View {
                 Image(systemName: "chevron.forward")
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(FestivalText.deemphasized)
+                    .opacity(tile.offlineGate == nil ? 1 : 0)
+                    .animation(InPlaceRefreshMotion.swiftUIAnimation(reduceMotion: systemReduceMotion || appReduceMotion, stillBackground: DebugAnimationOverride.stillBackground, keepFades: DebugAnimationOverride.keepFades, fadeInEnabled: fadeEnabled), value: tile.offlineGate)
                     .padding(.trailing, 10)
                     .accessibilityHidden(true)
             }

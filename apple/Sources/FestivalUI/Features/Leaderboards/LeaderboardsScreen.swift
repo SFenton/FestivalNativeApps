@@ -43,6 +43,9 @@ struct LeaderboardsScreen: View {
     /// (issue #71); pull to refresh leaves this alone so the cards stay up.
     @State private var settledKey: String?
     @State private var lastSyncToken: SyncRefreshToken?
+    @State private var playerAccess: [String: Bool] = [:]
+    @State private var bandAccess: [String: Bool] = [:]
+    @State private var overviewIssue: ServiceIssue?
     @State private var loadGeneration = 0
     /// The overview's measured width, or nil before its first layout.
     @State private var contentWidth: CGFloat?
@@ -169,7 +172,13 @@ struct LeaderboardsScreen: View {
             key: reloadKey, isLoading: settledKey != reloadKey,
             spinnerLabel: "Loading Leaderboards", spinnerIdentifier: "fst.leaderboards.loading"
         ) {
-            loadedScroll
+            if let overviewIssue {
+                ServiceStatusView(overviewIssue, title: "Leaderboards unavailable", scope: "leaderboards") {
+                    Task { await loadAll() }
+                }
+            } else {
+                loadedScroll
+            }
         }
         .festivalBackground(.carousel, session: session)
         .festivalNavigationTitle("Leaderboards")
@@ -257,7 +266,8 @@ struct LeaderboardsScreen: View {
             else { continue }
             let card = Self.quickLink(for: instrument).id
             rows += AccountRankingRow.keyRows(
-                payload.rankings.entries, prefix: "\(instrument.rawValue)|", container: card
+                payload.rankings.entries, prefix: "\(instrument.rawValue)|", container: card,
+                allows: { session.dataRouter.connectivity != .offline || playerAccess[$0.accountId] == true }
             )
             rows.append(MacKeyRow(
                 id: "\(instrument.rawValue)|view-all",
@@ -269,7 +279,8 @@ struct LeaderboardsScreen: View {
             else { continue }
             let card = Self.quickLink(for: bandType).id
             rows += BandRankingRow.keyRows(
-                payload.rankings.entries, bandType: bandType, prefix: "\(bandType.rawValue)|", container: card
+                payload.rankings.entries, bandType: bandType, prefix: "\(bandType.rawValue)|", container: card,
+                allows: { session.dataRouter.connectivity != .offline || bandAccess[$0.teamKey] == true }
             )
             rows.append(MacKeyRow(
                 id: "\(bandType.rawValue)|view-all",
@@ -310,7 +321,7 @@ struct LeaderboardsScreen: View {
                         ForEach(payload.rankings.entries) { entry in
                             AccountRankingRow(
                                 entry: entry, metric: rankBy,
-                                isSelected: isSelectedAccount(entry.accountId), cardSurface: true
+                                isSelected: isSelectedAccount(entry.accountId), cardSurface: true, session: session
                             )
                             .macKeyboardRow("\(instrument.rawValue)|\(entry.id)")
                             .festivalFadeInOnAppear()
@@ -467,9 +478,23 @@ struct LeaderboardsScreen: View {
                     .modifier(CardMessageSurface())
                     .accessibilityIdentifier("fst.leaderboards.card.\(instrument.rawValue).spotlight.unranked")
             case let .footer(entry):
-                AccountRankingRow(entry: entry, metric: rankBy, isSelected: true, cardSurface: true)
+                let boardPub: Int? = if case let .loaded(boardPayload) = instrumentStates[instrument] {
+                    boardPayload.observedPublicationId > 0 ? boardPayload.observedPublicationId : boardPayload.publicationId
+                } else { nil }
+                AccountRankingRow(entry: entry, metric: rankBy, isSelected: true, cardSurface: true, session: session)
                     .festivalFadeInOnAppear()
                     .accessibilityIdentifier("fst.leaderboards.card.\(instrument.rawValue).spotlight")
+                if case let .loaded(spotlightPayload) = spotlightStates[instrument],
+                   let disclosure = InstrumentStatsCard.RankProvenance.spotlightDisclosure(
+                       for: spotlightPayload,
+                       boardPublicationId: boardPub,
+                       isOffline: session.dataRouter.connectivity == .offline
+                   ) {
+                    FreshnessDisclosure(message: disclosure.message, symbol: disclosure.symbol)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 6)
+                        .accessibilityIdentifier("fst.leaderboards.card.\(instrument.rawValue).spotlight.stale")
+                }
             }
         }
     }
@@ -503,7 +528,7 @@ struct LeaderboardsScreen: View {
                         cardEmpty("No ranked \(bandType.label.lowercased()) yet.")
                     } else {
                         ForEach(payload.rankings.entries) { entry in
-                            BandRankingRow(entry: entry, metric: metric, bandType: bandType, cardSurface: true)
+                            BandRankingRow(entry: entry, metric: metric, bandType: bandType, cardSurface: true, routingSession: session)
                                 .macKeyboardRow("\(bandType.rawValue)|\(entry.teamKey)")
                                 .festivalFadeInOnAppear()
                         }
@@ -595,6 +620,12 @@ struct LeaderboardsScreen: View {
         let isBackground = InPlaceRefreshTask.isBackground
         loadGeneration += 1
         let generation = loadGeneration
+        let decision = await session.offlineRoute(.globalRankingsOverview)
+        if case let .unavailable(issue) = decision.route {
+            overviewIssue = .offlineUnavailable(issue)
+            return true
+        }
+        overviewIssue = nil
         let cards = await LeaderboardsPreloader.load(
             session: session, instruments: visibleInstruments, rankBy: rankBy, bandMetric: rankBy.bandMetric
         )
@@ -632,6 +663,20 @@ struct LeaderboardsScreen: View {
             instrumentStates = cards.instruments
             bandStates = cards.bands
             spotlightStates = cards.spotlights
+        }
+        for state in instrumentStates.values {
+            if case let .loaded(payload) = state {
+                for entry in payload.rankings.entries { playerAccess[entry.accountId] = await session.dataRouter.allowsProfile(entry.accountId) }
+            }
+        }
+        for (type, state) in bandStates {
+            if case let .loaded(payload) = state {
+                for entry in payload.rankings.entries {
+                    let id = entry.bandId.isEmpty ? await session.dataRouter.bandId(bandType: type, teamKey: entry.teamKey) : entry.bandId
+                    if let id { bandAccess[entry.teamKey] = await session.dataRouter.allowsBand(id) }
+                    else { bandAccess[entry.teamKey] = session.dataRouter.connectivity != .offline }
+                }
+            }
         }
         return true
     }

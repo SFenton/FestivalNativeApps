@@ -394,7 +394,7 @@ struct SongsScreen: View, Equatable {
                 if issue == .offline, let availability = OfflineSyncAvailability.resolve(surface: .songs,
                     connectivity: session.syncActivity.connectivity, isDomainEnabled: true,
                     hasCommittedSnapshot: session.committedCatalogPayload != nil,
-                    excludedInstrument: nil, hasPublicationProvenancePause: session.pendingPublicationId != nil) {
+                    excludedInstrument: nil, hasPublicationProvenancePause: session.unresolvedPublicationId != nil) {
                     OfflineSyncUnavailableView(availability: availability)
                 } else {
                     ServiceStatusView(issue, title: "Songs unavailable") {
@@ -585,7 +585,7 @@ struct SongsScreen: View, Equatable {
         // publication is read by the refresh boundary's `prepare`, once the old list has
         // faded out, so the fading list never draws new rows.
         .task(id: CatalogueTaskKey(
-            token: session.syncToken(for: [.songs, .publication]), visible: isVisible
+            token: session.syncToken(for: [.songs, .publication, .offlineData]), visible: isVisible
         )) {
             guard isVisible else { return }
             switch state {
@@ -594,7 +594,7 @@ struct SongsScreen: View, Equatable {
             case let .loaded(payload):
                 if let committed = session.committedCatalogPayload,
                    SongsCatalogSource.canApplyQuietUpdate(committed, publicationId: session.publicationId,
-                       pendingPublicationId: session.pendingPublicationId) {
+                       pendingPublicationId: session.unresolvedPublicationId) {
                     if payload != committed {
                         state = .loaded(committed)
                         shownRevision = session.publicationRevision
@@ -615,7 +615,7 @@ struct SongsScreen: View, Equatable {
             guard session.catalogRevision > appliedCatalogRevision, isVisible,
                   !manualHeaderRefresh, searchText == settledSearch,
                   SongsCatalogSource.canApplyQuietUpdate(session.committedCatalogPayload, publicationId: session.publicationId,
-                      pendingPublicationId: session.pendingPublicationId) else {
+                      pendingPublicationId: session.unresolvedPublicationId) else {
                 return
             }
             while session.isCatalogLoading {
@@ -625,7 +625,7 @@ struct SongsScreen: View, Equatable {
             guard isVisible, !manualHeaderRefresh, searchText == settledSearch,
                   let payload = session.committedCatalogPayload,
                   SongsCatalogSource.canApplyQuietUpdate(payload, publicationId: session.publicationId,
-                      pendingPublicationId: session.pendingPublicationId) else { return }
+                      pendingPublicationId: session.unresolvedPublicationId) else { return }
             if case let .loaded(displayed) = state,
                displayed.catalog == payload.catalog,
                displayed.isStale == payload.isStale,
@@ -642,6 +642,7 @@ struct SongsScreen: View, Equatable {
             visible: isVisible, hidden: hideShop, retryRevision: shopRetryRevision
         )) {
             guard isVisible && !hideShop else { return }
+            guard session.dataRouter.connectivity != .offline else { return }
             guard session.currentShop?.observedPublicationId != session.publicationId
                 || session.shopError != nil else {
                 return
@@ -1564,7 +1565,7 @@ struct SongsScreen: View, Equatable {
         guard case .loaded = state, !manualHeaderRefresh,
               let committed = session.committedCatalogPayload,
               SongsCatalogSource.canApplyQuietUpdate(committed, publicationId: session.publicationId,
-                  pendingPublicationId: session.pendingPublicationId) else {
+                  pendingPublicationId: session.unresolvedPublicationId) else {
             return false
         }
         guard (session.selectedPlayer == nil || session.hasCurrentPlayerScores(forCatalogue: committed.observedPublicationId)
@@ -1658,7 +1659,7 @@ struct SongsScreen: View, Equatable {
             }
             var adopted = updated
             if !SongsCatalogSource.canAdoptReloadedPayload(adopted, publicationId: session.publicationId,
-                pendingPublicationId: session.pendingPublicationId, revision: session.publicationRevision,
+                pendingPublicationId: session.unresolvedPublicationId, revision: session.publicationRevision,
                 startedRevision: startedRevision) {
                 guard prior == nil else { return }
                 await session.awaitPublicationStaging()
@@ -1666,11 +1667,11 @@ struct SongsScreen: View, Equatable {
                 guard session.publicationRevision == startedRevision else { return }
                 if let committed = session.committedCatalog,
                    SongsCatalogSource.canAdoptReloadedPayload(committed, publicationId: session.publicationId,
-                       pendingPublicationId: session.pendingPublicationId, revision: session.publicationRevision,
+                       pendingPublicationId: session.unresolvedPublicationId, revision: session.publicationRevision,
                        startedRevision: startedRevision) {
                     adopted = committed
                 } else if !SongsCatalogSource.canAdoptReloadedPayload(adopted, publicationId: session.publicationId,
-                    pendingPublicationId: session.pendingPublicationId, revision: session.publicationRevision,
+                    pendingPublicationId: session.unresolvedPublicationId, revision: session.publicationRevision,
                     startedRevision: startedRevision) {
                     let refreshed = try await session.currentCatalog()
                     try Task.checkCancellation()
@@ -1679,11 +1680,11 @@ struct SongsScreen: View, Equatable {
                     guard session.publicationRevision == startedRevision else { return }
                     if let committed = session.committedCatalog,
                        SongsCatalogSource.canAdoptReloadedPayload(committed, publicationId: session.publicationId,
-                           pendingPublicationId: session.pendingPublicationId, revision: session.publicationRevision,
+                           pendingPublicationId: session.unresolvedPublicationId, revision: session.publicationRevision,
                            startedRevision: startedRevision) {
                         adopted = committed
                     } else if SongsCatalogSource.canAdoptReloadedPayload(refreshed, publicationId: session.publicationId,
-                        pendingPublicationId: session.pendingPublicationId, revision: session.publicationRevision,
+                        pendingPublicationId: session.unresolvedPublicationId, revision: session.publicationRevision,
                         startedRevision: startedRevision) {
                         adopted = refreshed
                     } else {

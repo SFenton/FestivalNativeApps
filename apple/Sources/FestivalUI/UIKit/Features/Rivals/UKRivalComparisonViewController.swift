@@ -26,6 +26,8 @@ class UKRivalComparisonViewController: UKRivalsPageViewController, UKPageMenuPro
     private let cards = UKInPlaceStackReconciler<String>()
     var cardGrid: UKProfileColumnGrid?
     private var mountedIDs: [String] = []
+    private var allowsProfile = true
+    private var profileAccessTask: Task<Void, Never>?
 
     /// Reuses surviving comparison cards while updating their contents in place.
     func reconcileCards(_ ids: [String], make: (String) -> UIView, update: (String, UIView) -> Void) {
@@ -124,6 +126,7 @@ class UKRivalComparisonViewController: UKRivalsPageViewController, UKPageMenuPro
         var tool = Self.tool(title: "View Profile", symbol: "person.crop.circle", identifier: profileIdentifier) { [weak self] in
             self?.viewProfile()
         }
+        tool.item.isEnabled = allowsProfile
         tool.verticalBarPlacement = .bottomRail
         tool.showsTitleInBottomRow = true
         return [tool]
@@ -134,7 +137,18 @@ class UKRivalComparisonViewController: UKRivalsPageViewController, UKPageMenuPro
     }
 
     private func viewProfile() {
-        context.navigator?.push(.player(accountId: rivalId, displayName: displayName))
+        if allowsProfile { context.navigator?.push(.player(accountId: rivalId, displayName: displayName)) }
+    }
+
+    private func refreshProfileAccess() {
+        profileAccessTask?.cancel()
+        profileAccessTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            let allowed = await self.session.dataRouter.allowsProfile(self.rivalId)
+            guard !Task.isCancelled, self.allowsProfile != allowed else { return }
+            self.allowsProfile = allowed
+            self.refreshSheetTools()
+        }
     }
 
     /// Drops every retained card view and resets the grid when leaving or emptying the list.
@@ -171,11 +185,13 @@ class UKRivalComparisonViewController: UKRivalsPageViewController, UKPageMenuPro
     func loadDetail(loadingLabel: String) {
         if syncObserver == nil {
             syncObserver = UKSyncRefreshObserver(session: session, domains: [.publication, .selectedPlayerScores, .selectedBandScores, .offlineData], view: view) { [weak self] in
-                guard let self, self.detail != nil else { return false }
+                guard let self else { return false }
+                self.refreshProfileAccess()
                 self.loadDetail(loadingLabel: loadingLabel)
                 return true
             }
         }
+        refreshProfileAccess()
         if detail == nil {
             chromeGate.reset()
             showLoading(loadingLabel)

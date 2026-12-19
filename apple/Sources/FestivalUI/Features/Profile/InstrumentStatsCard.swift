@@ -23,12 +23,68 @@ struct InstrumentStatsCard: View {
     /// The page's rule for which links may be drawn (see `PlayerProfileContent.tileLink`).
     let linkFilter: (PlayerStatLink?) -> PlayerStatLink?
     let onSelect: (PlayerStatLink) -> Void
+    var linkState: ((PlayerStatLink?) -> TileLinkState)?
+    var expectedPublicationId: Int?
+
+    /// Provenance carried alongside an available instrument ranking read so cards can
+    /// surface stale or mismatched-publication ranks rather than presenting them as current.
+    struct RankProvenance: Equatable, Sendable {
+        let publicationId: Int?
+        let observedPublicationId: Int
+        let isStale: Bool
+        let publicationMismatch: Bool
+
+        static let current = RankProvenance(
+            publicationId: nil, observedPublicationId: 0, isStale: false, publicationMismatch: false
+        )
+
+        /// True when the rank is stale or came from a different publication than the profile.
+        var needsDisclosure: Bool { isStale || publicationMismatch }
+
+        /// Canonical disclosure copy and SF Symbol when the rank is not current with the profile.
+        var disclosure: (message: String, symbol: String)? {
+            guard needsDisclosure else { return nil }
+            if publicationMismatch {
+                return ("Global rank is from a different publication and will update when synced.", "arrow.triangle.2.circlepath")
+            }
+            return (OfflineDisclosure.label(.scores, publicationId: publicationId), "wifi.slash")
+        }
+
+        /// Canonical disclosure for a Leaderboards / Full Rankings selected-player spotlight
+        /// compared against the visible board's publication.
+        static func spotlightDisclosure(
+            for payload: PlayerInstrumentRankingPayload,
+            boardPublicationId: Int?,
+            isOffline: Bool
+        ) -> (message: String, symbol: String, publicationMismatch: Bool)? {
+            let mismatch: Bool
+            if payload.state == .unranked {
+                if case let .verified(id) = payload.negativeProvenance {
+                    mismatch = boardPublicationId.map { $0 > 0 && id != $0 } ?? false
+                } else { mismatch = true }
+            } else {
+                mismatch = boardPublicationId.map { $0 > 0 && payload.observedPublicationId > 0 && payload.observedPublicationId != $0 } ?? false
+            }
+            guard payload.isStale || mismatch else { return nil }
+            if mismatch {
+                let message = payload.state == .unranked
+                    ? "Your rank status is paused because it came from a different publication than this board."
+                    : "Your rank is from a different publication than this board and will update when synced."
+                return (
+                    message,
+                    isOffline ? "wifi.slash" : "arrow.triangle.2.circlepath",
+                    true
+                )
+            }
+            return (OfflineDisclosure.label(.scores, publicationId: payload.publicationId), "wifi.slash", false)
+        }
+    }
 
     /// The ranking read's states (also the page's preload result).
     enum Phase {
         case loading
-        case unranked
-        case available(PlayerInstrumentRanking)
+        case unranked(provenance: RankProvenance = .current)
+        case available(PlayerInstrumentRanking, provenance: RankProvenance = .current)
         case failed(String)
 
         /// Whether the read finished (a failure retries on the next appearance).
@@ -36,6 +92,14 @@ struct InstrumentStatsCard: View {
             switch self {
             case .unranked, .available: true
             case .loading, .failed: false
+            }
+        }
+
+        /// Provenance attached to a finished ranking read (available or unranked), if any.
+        var provenance: RankProvenance? {
+            switch self {
+            case let .available(_, provenance), let .unranked(provenance): provenance
+            case .loading, .failed: nil
             }
         }
     }
@@ -70,15 +134,19 @@ struct InstrumentStatsCard: View {
     init(
         session: FestivalSession, accountId: String, instrument: Instrument, tiles: [StatTile],
         preloaded: Phase? = nil,
+        expectedPublicationId: Int? = nil,
         linkFilter: @escaping (PlayerStatLink?) -> PlayerStatLink?,
-        onSelect: @escaping (PlayerStatLink) -> Void
+        onSelect: @escaping (PlayerStatLink) -> Void,
+        linkState: ((PlayerStatLink?) -> TileLinkState)? = nil
     ) {
         self.session = session
         self.accountId = accountId
         self.instrument = instrument
         self.tiles = tiles
+        self.expectedPublicationId = expectedPublicationId
         self.linkFilter = linkFilter
         self.onSelect = onSelect
+        self.linkState = linkState
         _phase = State(initialValue: preloaded ?? .loading)
         if case .loading? = preloaded { hasPreload = false } else { hasPreload = preloaded != nil }
     }
@@ -91,9 +159,13 @@ struct InstrumentStatsCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            PlayerStatGrid(tiles: tiles + rankTiles, scope: instrument.rawValue, onSelect: onSelect)
+            PlayerStatGrid(tiles: tiles + rankTiles, scope: instrument.rawValue, onSelect: onSelect, linkState: linkState)
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("fst.player.global-rank.\(instrument.rawValue).\(phaseIdentifier)")
+            if let disclosure = phase.provenance?.disclosure {
+                FreshnessDisclosure(message: disclosure.message, symbol: disclosure.symbol)
+                    .accessibilityIdentifier("fst.player.global-rank.\(instrument.rawValue).stale")
+            }
             if case let .failed(message) = phase {
                 HStack(spacing: 8) {
                     Text("Global rank unavailable: \(message)")
@@ -162,12 +234,7 @@ struct InstrumentStatsCard: View {
             let payload = try await session.playerInstrumentRanking(instrument: instrument, accountId: accountId)
             try Task.checkCancellation()
             guard loadGeneration == generation, loadKey == key else { return }
-            switch payload.state {
-            case .available:
-                phase = payload.ranking.map(Phase.available) ?? .unranked
-            case .unranked:
-                phase = .unranked
-            }
+            phase = ProfileExtrasLoader.rankPhase(.success(payload), expectedPublicationId: expectedPublicationId) ?? .unranked()
             loadedKey = key
         } catch is CancellationError {
             return

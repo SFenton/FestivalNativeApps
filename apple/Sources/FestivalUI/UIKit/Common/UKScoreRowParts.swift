@@ -478,8 +478,9 @@ final class UKSongBandCardContentsView: UIView {
     ///   - traits: Traits that determine card text and appearance.
     func apply(
         entry: SongBandLeaderboardEntry, highlighted: Bool, wrapsMembers: Bool,
-        footerLayout: UKSongBandScoreFooterView.Layout, traits: UITraitCollection
+        footerLayout: UKSongBandScoreFooterView.Layout, traits: UITraitCollection, showsChevron: Bool = true
     ) {
+        chevron.alpha = showsChevron ? 1 : 0
         traits.performAsCurrent {
             let accessibilitySize = UKFont.isAccessibilitySize(traits)
             let nextShape = MemberShape(

@@ -105,6 +105,13 @@ public struct RivalSummary: Decodable, Sendable, Equatable, Identifiable {
     public let behindCount: Int
     public let avgSignedDelta: Double
 
+    public init(accountId: String, displayName: String?, rivalScore: Double, sharedSongCount: Int,
+                aheadCount: Int, behindCount: Int, avgSignedDelta: Double) {
+        self.accountId = accountId; self.displayName = displayName; self.rivalScore = rivalScore
+        self.sharedSongCount = sharedSongCount; self.aheadCount = aheadCount; self.behindCount = behindCount
+        self.avgSignedDelta = avgSignedDelta
+    }
+
     public var id: String { accountId }
 }
 
@@ -113,6 +120,10 @@ public struct RivalsListResponse: Decodable, Sendable, Equatable {
     public let combo: String
     public let above: [RivalSummary]
     public let below: [RivalSummary]
+
+    public init(combo: String, above: [RivalSummary], below: [RivalSummary]) {
+        self.combo = combo; self.above = above; self.below = below
+    }
 
     /// An empty list, used to normalize the endpoint's HTTP 404 "no rivals" response.
     ///

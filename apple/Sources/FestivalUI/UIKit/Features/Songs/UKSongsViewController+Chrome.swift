@@ -263,7 +263,7 @@ extension UKSongsViewController {
             if issue == .offline, let availability = OfflineSyncAvailability.resolve(surface: .songs,
                 connectivity: session.syncActivity.connectivity, isDomainEnabled: true,
                 hasCommittedSnapshot: session.committedCatalogPayload != nil,
-                excludedInstrument: nil, hasPublicationProvenancePause: session.pendingPublicationId != nil) {
+                excludedInstrument: nil, hasPublicationProvenancePause: session.unresolvedPublicationId != nil) {
                 content = UKOfflineSyncUnavailableView(availability, navigator: context.navigator)
             } else {
                 content = UKServiceStatusView(issue, title: "Songs unavailable") { [weak self] in

@@ -29,6 +29,13 @@ enum ServiceRetryScheduler {
         backoff.nextDelay(scope: scope, retryAfter: retryAfter)
     }
 
+    /// Announcement sink invoked by ``countdown(issue:scope:announcing:clock:update:retry:)``
+    /// when a full-page status announces. Replaceable in tests to assert silence or spoken copy
+    /// without requiring the VoiceOver daemon.
+    static var announcer: (String) -> Void = {
+        AccessibilityNotification.Announcement($0).post()
+    }
+
     /// Drive one status view: optionally announce, then count down and retry
     /// when the issue retries automatically. Returns early when cancelled.
     ///
@@ -46,16 +53,14 @@ enum ServiceRetryScheduler {
         guard issue.retriesAutomatically else {
             update(nil)
             if let heading {
-                AccessibilityNotification.Announcement("\(heading). \(issue.message)").post()
+                announcer("\(heading). \(issue.message)")
             }
             return
         }
         let delay = nextDelay(scope: scope, retryAfter: issue.retryAfter)
         update(delay)
         if let heading {
-            AccessibilityNotification.Announcement(
-                "\(heading). Trying again automatically in \(delay) seconds."
-            ).post()
+            announcer("\(heading). Trying again automatically in \(delay) seconds.")
         }
         for tick in stride(from: delay - 1, through: 0, by: -1) {
             do {
@@ -89,9 +94,11 @@ struct ServiceStatusView: View {
     var message: String? = nil
     var titleIdentifier = "fst.service-status.title"
     var messageIdentifier = "fst.service-status.message"
+    var onViewTop: (() -> Void)?
 
     @State private var remaining: Int?
     @Environment(\.serviceRetryClock) private var clock
+    @Environment(\.openSyncSettings) private var openSyncSettings
     @AppStorage("fst.accessibility.reduceMotion") private var appReduceMotion = false
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
 
@@ -108,7 +115,8 @@ struct ServiceStatusView: View {
         _ issue: ServiceIssue, title: String, scope: String? = nil,
         systemImage: String? = nil, retry: @escaping () -> Void,
         message: String? = nil, action: StatusAction? = nil,
-        titleIdentifier: String = "fst.service-status.title", messageIdentifier: String = "fst.service-status.message"
+        titleIdentifier: String = "fst.service-status.title", messageIdentifier: String = "fst.service-status.message",
+        onViewTop: (() -> Void)? = nil
     ) {
         self.issue = issue
         fallbackTitle = title
@@ -119,10 +127,26 @@ struct ServiceStatusView: View {
         self.action = action
         self.titleIdentifier = titleIdentifier
         self.messageIdentifier = messageIdentifier
+        self.onViewTop = onViewTop
     }
 
     private var reduceMotion: Bool { appReduceMotion || systemReduceMotion }
     private var heading: String { issue.title ?? fallbackTitle }
+    var resolvedAction: StatusAction? {
+        if let action { return action }
+        return StatusAction.offline(issue, openSettings: { openSyncSettings?($0) }, onViewTop: onViewTop)
+    }
+    private var resolvedTitleIdentifier: String {
+        if case .offlineUnavailable(.sync) = issue { return OfflineSyncAccessibility.title }
+        if case let .offlineUnavailable(.profileDetailRequiresConnection(kind)) = issue {
+            return OfflineUnavailability.profileDetailRequiresConnection(kind).identifier ?? titleIdentifier
+        }
+        return titleIdentifier
+    }
+    private var resolvedMessageIdentifier: String {
+        if case .offlineUnavailable(.sync) = issue { return OfflineSyncAccessibility.message }
+        return messageIdentifier
+    }
 
     var body: some View {
         GeometryReader { geometry in
@@ -135,17 +159,17 @@ struct ServiceStatusView: View {
                         .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityAddTraits(.isHeader)
-                        .accessibilityIdentifier(titleIdentifier)
+                        .accessibilityIdentifier(resolvedTitleIdentifier)
                     Text(message ?? issue.message)
                         .font(.body)
                         .foregroundStyle(FestivalText.primary)
                         .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityIdentifier(messageIdentifier)
+                        .accessibilityIdentifier(resolvedMessageIdentifier)
                     if let remaining {
                         countdown(remaining)
                     }
-                    if action?.title != nil || action == nil { retryButton }
+                    if resolvedAction?.title != nil || resolvedAction == nil { retryButton }
                 }
                 .padding(24)
                 .frame(maxWidth: .infinity)
@@ -202,8 +226,8 @@ struct ServiceStatusView: View {
     }
 
     private var retryButton: some View {
-        Button(action: action?.handler ?? retry) {
-            Text(action?.title ?? (remaining == nil ? "Retry" : "Retry Now"))
+        Button(action: resolvedAction?.handler ?? retry) {
+            Text(resolvedAction?.title ?? (remaining == nil ? "Retry" : "Retry Now"))
                 .font(.body)
                 .foregroundStyle(BrandTokens.textPrimary)
                 .frame(minWidth: 44, minHeight: 44)
@@ -211,7 +235,7 @@ struct ServiceStatusView: View {
                 .background(BrandTokens.cardBackground, in: RoundedRectangle(cornerRadius: 10))
         }
         .buttonStyle(.plain)
-        .accessibilityIdentifier(action?.identifier ?? "fst.service-status.retry")
+        .accessibilityIdentifier(resolvedAction?.identifier ?? "fst.service-status.retry")
     }
 
     // MARK: - Behavior
@@ -237,6 +261,7 @@ struct ServiceStatusView: View {
         case .appUpdateRequired: "arrow.down.app"
         case .unexpected: "exclamationmark.triangle"
         case .offline: "wifi.slash"
+        case let .offlineUnavailable(unavailability): unavailability.symbolName
         case .other: "exclamationmark.triangle"
         }
     }
@@ -271,9 +296,11 @@ struct ServiceStatusInline: View {
     var systemImage: String?
     var titleIdentifier = "fst.service-status.title"
     var messageIdentifier = "fst.service-status.message"
+    var onViewTop: (() -> Void)?
 
     @State private var remaining: Int?
     @Environment(\.serviceRetryClock) private var clock
+    @Environment(\.openSyncSettings) private var openSyncSettings
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     /// Create an inline status.
@@ -288,7 +315,8 @@ struct ServiceStatusInline: View {
         _ issue: ServiceIssue, scope: String, showsRetryButton: Bool = true,
         fallbackTitle: String? = nil, retry: @escaping () -> Void,
         message: String? = nil, action: StatusAction? = nil, systemImage: String? = nil,
-        titleIdentifier: String = "fst.service-status.title", messageIdentifier: String = "fst.service-status.message"
+        titleIdentifier: String = "fst.service-status.title", messageIdentifier: String = "fst.service-status.message",
+        onViewTop: (() -> Void)? = nil
     ) {
         self.issue = issue
         self.scope = scope
@@ -300,6 +328,7 @@ struct ServiceStatusInline: View {
         self.systemImage = systemImage
         self.titleIdentifier = titleIdentifier
         self.messageIdentifier = messageIdentifier
+        self.onViewTop = onViewTop
     }
 
     var body: some View {
@@ -320,9 +349,9 @@ struct ServiceStatusInline: View {
                         .font(.footnote)
                         .foregroundStyle(FestivalText.primary)
                         .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityIdentifier(titleIdentifier)
-                    if let message {
-                        Text(message).font(.footnote).accessibilityIdentifier(messageIdentifier)
+                        .accessibilityIdentifier(resolvedTitleIdentifier)
+                    if let message = resolvedMessage {
+                        Text(message).font(.footnote).accessibilityIdentifier(resolvedMessageIdentifier)
                     }
                     if let remaining {
                         Text("Trying again in \(ServiceStatusView.clock(remaining))")
@@ -335,9 +364,10 @@ struct ServiceStatusInline: View {
             if !stacked {
                 Spacer(minLength: 8)
             }
-            if showsRetryButton && (action?.title != nil || action == nil) {
+            if showsRetryButton && (resolvedAction?.title != nil || resolvedAction == nil) {
                 retryButton
             }
+
         }
         // A container first: an identifier on the bare stack replaces Retry's
         // `fst.service-status.retry` and the message's own (#463).
@@ -351,26 +381,52 @@ struct ServiceStatusInline: View {
         }
     }
 
+    private var resolvedMessage: String? {
+        if case .offlineUnavailable(.sync) = issue { return issue.message }
+        if case .offlineUnavailable(.publicationMismatchPaused) = issue { return issue.message }
+        if case .offlineUnavailable(.beyondTopN) = issue { return issue.message }
+        if case .offlineUnavailable(.onlineOnly) = issue { return issue.message }
+        return message
+    }
+
+    private var resolvedTitleIdentifier: String {
+        if case .offlineUnavailable(.sync) = issue { return OfflineSyncAccessibility.title }
+        if case let .offlineUnavailable(.profileDetailRequiresConnection(kind)) = issue {
+            return OfflineUnavailability.profileDetailRequiresConnection(kind).identifier ?? titleIdentifier
+        }
+        return titleIdentifier
+    }
+
+    private var resolvedMessageIdentifier: String {
+        if case .offlineUnavailable(.sync) = issue { return OfflineSyncAccessibility.message }
+        return messageIdentifier
+    }
+
+    var resolvedAction: StatusAction? {
+        if let action { return action }
+        return StatusAction.offline(issue, openSettings: { openSyncSettings?($0) }, onViewTop: onViewTop)
+    }
+
     /// Retry, a 44×44 pt target on iOS/iPadOS (HIG Accessibility: "Strive for the
     /// platform's recommended minimum control size").
     private var retryButton: some View {
-        let title = action?.title ?? (remaining == nil ? "Retry" : "Retry Now")
+        let title = resolvedAction?.title ?? (remaining == nil ? "Retry" : "Retry Now")
         #if os(macOS)
         // The system push button keeps its own size (HIG macOS default 28×28 pt).
-        return Button(title, action: action?.handler ?? retry)
+        return Button(title, action: resolvedAction?.handler ?? retry)
             .font(.footnote.weight(.semibold))
             .frame(minHeight: 44)
-            .accessibilityIdentifier(action?.identifier ?? "fst.service-status.retry")
+            .accessibilityIdentifier(resolvedAction?.identifier ?? "fst.service-status.retry")
         #else
         // The frame sits inside the label, as `SectionViewAllLink`'s does: outside it
         // only padded the layout and left a text-sized target (#463).
-        return Button(action: action?.handler ?? retry) {
+        return Button(action: resolvedAction?.handler ?? retry) {
             Text(title)
                 .font(.footnote.weight(.semibold))
                 .frame(minWidth: 44, minHeight: 44)
                 .contentShape(Rectangle())
         }
-        .accessibilityIdentifier(action?.identifier ?? "fst.service-status.retry")
+        .accessibilityIdentifier(resolvedAction?.identifier ?? "fst.service-status.retry")
         #endif
     }
 }

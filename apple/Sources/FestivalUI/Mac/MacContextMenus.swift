@@ -43,6 +43,7 @@ struct MacSongRowMenu: View {
 struct MacPlayerRowMenu: View {
     let accountId: String
     let displayName: String?
+    var allowsProfile = true
     @Environment(\.listDetailSelect) private var select
     @Environment(\.pushRoute) private var push
 
@@ -51,6 +52,7 @@ struct MacPlayerRowMenu: View {
             let route = AppRoute.player(accountId: accountId, displayName: displayName)
             if let select, select.accepts(route) { select(route) } else { push?(route) }
         }
+        .disabled(!allowsProfile)
         Button("View Bands") { push?(.playerBands(accountId: accountId, displayName: displayName)) }
         if let displayName, !displayName.isEmpty {
             Button("Copy Name") { MacCopyPolicy.copy(displayName) }

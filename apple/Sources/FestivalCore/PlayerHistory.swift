@@ -104,6 +104,11 @@ public struct PlayerHistoryPayload: Sendable {
     public let observedPublicationId: Int
     public let isStale: Bool
 
+    public init(response: PlayerHistoryResponse, state: PlayerHistoryState, publicationId: Int?, observedPublicationId: Int, isStale: Bool) {
+        self.response = response; self.state = state; self.publicationId = publicationId
+        self.observedPublicationId = observedPublicationId; self.isStale = isStale
+    }
+
     /// Entries for exactly the requested song and instrument.
     ///
     /// - Parameters:

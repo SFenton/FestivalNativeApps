@@ -173,12 +173,14 @@ final class UKPlayerBandsPreviewSectionView: UIView, UKWidthDependent {
     private let displayName: String
     private let routeDisplayName: String?
     private let navigate: (AppRoute) -> Void
+    private let navigator: (any UKNavigating)?
     private let layoutProvider: () -> DeviceLayout
     private var phase: PlayerBandsPreviewSection.Phase = .loading
     private let column = UIStackView()
     private var body: UIView?
     private var width: CGFloat = 0
     private var loadTask: Task<Void, Never>?
+    private var syncObserver: UKSyncRefreshObserver?
 
     /// Creates the section.
     ///
@@ -191,7 +193,7 @@ final class UKPlayerBandsPreviewSectionView: UIView, UKWidthDependent {
     ///   - navigate: Pushes a route.
     init(
         session: FestivalSession, accountId: String, displayName: String, routeDisplayName: String?,
-        layoutProvider: @escaping () -> DeviceLayout, navigate: @escaping (AppRoute) -> Void
+        layoutProvider: @escaping () -> DeviceLayout, navigator: (any UKNavigating)? = nil, navigate: @escaping (AppRoute) -> Void
     ) {
         self.session = session
         self.accountId = accountId
@@ -199,6 +201,7 @@ final class UKPlayerBandsPreviewSectionView: UIView, UKWidthDependent {
         self.routeDisplayName = routeDisplayName
         self.layoutProvider = layoutProvider
         self.navigate = navigate
+        self.navigator = navigator
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         column.axis = .vertical
@@ -208,6 +211,11 @@ final class UKPlayerBandsPreviewSectionView: UIView, UKWidthDependent {
         ukContain(identifier: "fst.player.bands")
         render()
         load(resetting: true)
+        syncObserver = UKSyncRefreshObserver(session: session, domains: [.offlineData], view: self) { [weak self] in
+            guard let self, case .failed = self.phase else { return false }
+            self.load(resetting: false)
+            return true
+        }
     }
 
     @available(*, unavailable)
@@ -255,11 +263,11 @@ final class UKPlayerBandsPreviewSectionView: UIView, UKWidthDependent {
             next = loading
         case let .failed(issue):
             let section = UKGroupSectionView()
-            let status = UKServiceStatusInlineView(issue, scope: "player.bands", fallbackTitle: "Bands unavailable") { [weak self] in
+            let status = UKServiceStatusInlineView(issue, scope: "player.bands", fallbackTitle: "Bands unavailable", retry: { [weak self] in
                 self?.retry()
-            }
+            }, navigator: navigator)
             section.setRows([status])
-            section.ukContain(identifier: "fst.player.bands.error")
+            section.ukContain(identifier: issue == .offlineUnavailable(.profileDetailRequiresConnection(.playerBands)) ? "fst.player.bands-preview.offline" : "fst.player.bands.error")
             next = section
         case let .loaded(preview):
             next = groups(preview)

@@ -134,7 +134,10 @@ final class UKPlayerBandsViewController:
             self?.updatePagerAnchor()
         }
         syncObserver = UKSyncRefreshObserver(session: context.session, domains: [.publication, .selectedPlayerScores, .selectedBandScores, .songs, .offlineData], view: view) { [weak self] in
-            guard let self, case .loaded = self.state else { return false }
+            guard let self, case .loaded = self.state else {
+                if let self, self.state.isOfflineFailure { self.load(background: true); return true }
+                return false
+            }
             self.load(background: true)
             return true
         }
@@ -389,7 +392,7 @@ final class UKPlayerBandsViewController:
         case .loading:
             break
         case let .failed(issue):
-            let status = UKServiceStatusView(issue, title: "Bands unavailable") { [weak self] in self?.load() }
+            let status = UKServiceStatusView(issue, title: "Bands unavailable", retry: { [weak self] in self?.load() }, navigator: context.navigator)
             content.ukPin(status)
         case let .loaded(payload):
             if payload.list.entries.isEmpty {

@@ -99,6 +99,11 @@ public struct LeaderboardPayload: Sendable {
     public let publicationId: Int?
     public let observedPublicationId: Int
     public let isStale: Bool
+
+    public init(page: Int, leaderboard: LeaderboardResponse, publicationId: Int?, observedPublicationId: Int, isStale: Bool) {
+        self.page = page; self.leaderboard = leaderboard; self.publicationId = publicationId
+        self.observedPublicationId = observedPublicationId; self.isStale = isStale
+    }
 }
 
 /// Pure navigation rules shared between deep links, cached pages and pagination.

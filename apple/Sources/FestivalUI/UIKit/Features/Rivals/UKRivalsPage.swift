@@ -318,7 +318,7 @@ class UKRivalsPageViewController:
     ///   - scope: Backoff scope.
     ///   - retry: Called by Retry and when the countdown ends.
     func showStatus(_ issue: ServiceIssue, title: String, scope: String? = nil, retry: @escaping () -> Void) {
-        showFill(UKServiceStatusView(issue, title: title, scope: scope, retry: retry))
+        showFill(UKServiceStatusView(issue, title: title, scope: scope, retry: retry, navigator: context.navigator))
     }
 
     /// A centred empty state.

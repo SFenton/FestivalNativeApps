@@ -3,6 +3,7 @@
 > **What:** iPhone implementation state and decisions for the leaderboards overview cards. **Read when:** changing this page on iPhone. Behavior: [spec.md](spec.md) (currently a stub — this file is the source of truth for what's actually built until spec.md is promoted).
 
 - **Slab iPhone header (2026-12, R42):** Rank By (when enabled) and Quick Links are header items before Profile. Page-owned pagers still show complete `n / total` text. HIG `references/hig/toolbars.md`, `references/hig/labels.md`, `references/hig/accessibility.md`.
+- **UIKit freshness:** instrument and band cards use the shared ranking-board disclosure, including empty cards; a selected-player mismatch remains visible alongside it. Board and spotlight states follow [offline availability R13–R14](../../patterns/offline-availability.md#rules). HIG `references/hig/accessibility.md` requires describing state for VoiceOver; `references/hig/designing-for-ios.md` requires adapting to Dynamic Type.
 
 Source: `FortniteFestivalWeb/src/pages/leaderboards/LeaderboardsOverviewPage.tsx`, `.../components/RankingCard.tsx`, `.../components/BandRankingCard.tsx`, `.../helpers/rankingHelpers.ts`, `.../helpers/bandRankingHelpers.ts`. Service: `FSTService/Api/RankingsEndpoints.cs:187` (`/api/rankings/{instrument}`) and `:680` (`/api/rankings/bands/{bandType}`) — both pure, keyless `GET`s (read-only DB query, no writes), confirmed by reading the handler bodies.
 

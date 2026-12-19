@@ -1,4 +1,5 @@
 #if os(iOS)
+import FestivalAppSupport
 import FestivalCore
 import FestivalDesign
 import UIKit
@@ -237,6 +238,7 @@ final class UKRivalsViewController:
                     rivalId: row.accountId, name: row.displayName, scope: rowScope
                 )
                 if let existing = rowViews[row.accountId] {
+                    existing.refreshProfileAccess(row.accountId, session: context.session)
                     if rowSnapshots[row.accountId] != row {
                         existing.update(
                             displayName: row.displayName,
@@ -260,6 +262,7 @@ final class UKRivalsViewController:
                     identifier: "fst.rivals.row.\(row.accountId)"
                 )
                 created.bindSelection(to: route, in: context)
+                created.refreshProfileAccess(row.accountId, session: context.session)
                 created.onSelect = { [weak navigator = context.navigator] in navigator?.selectDetail(route) }
                 rowViews[row.accountId] = created
                 rowSnapshots[row.accountId] = row
@@ -283,7 +286,9 @@ final class UKRivalsViewController:
         }
 
         @discardableResult
-        func updateFailed(issue: ServiceIssue, failureScope: String, retry: @escaping () -> Void) -> Bool {
+        func updateFailed(
+            issue: ServiceIssue, failureScope: String, navigator: (any UKNavigating)?, retry: @escaping () -> Void
+        ) -> Bool {
             if showingFailure && currentFailure == issue { return false }
             rowViews.removeAll()
             rowSnapshots.removeAll()
@@ -292,7 +297,7 @@ final class UKRivalsViewController:
             actionKey = nil
             showingFailure = true
             currentFailure = issue
-            group.setRows([UKRivalCards.failureRow(issue, scope: failureScope, retry: retry)])
+            group.setRows([UKRivalCards.failureRow(issue, scope: failureScope, retry: retry, navigator: navigator)])
             group.setAction(nil)
             return true
         }
@@ -1114,7 +1119,7 @@ final class UKRivalsViewController:
             return nil
         case let .failed(issue):
             let card = card(id: id, title: "Common Rivals")
-            let changed = card.updateFailed(issue: issue, failureScope: "rivals.common") { [weak self] in
+            let changed = card.updateFailed(issue: issue, failureScope: "rivals.common", navigator: context.navigator) { [weak self] in
                 self?.retryCommon()
             }
             return (card, changed)
@@ -1150,7 +1155,7 @@ final class UKRivalsViewController:
             return nil
         case let .failed(issue):
             let card = card(id: id, title: title)
-            let changed = card.updateFailed(issue: issue, failureScope: "rivals.combo.\(comboScope.token)") { [weak self] in
+            let changed = card.updateFailed(issue: issue, failureScope: "rivals.combo.\(comboScope.token)", navigator: context.navigator) { [weak self] in
                 self?.retryCombo()
             }
             return (card, changed)
@@ -1183,7 +1188,7 @@ final class UKRivalsViewController:
             return nil
         case let .failed(issue):
             let card = card(id: id) { UKInstrumentSectionHeaderView(scope: .instrument(instrument), title: title) }
-            let changed = card.updateFailed(issue: issue, failureScope: "rivals.song.\(instrument.rawValue)") { [weak self] in
+            let changed = card.updateFailed(issue: issue, failureScope: "rivals.song.\(instrument.rawValue)", navigator: context.navigator) { [weak self] in
                 self?.retrySong(instrument)
             }
             return (card, changed)
@@ -1216,7 +1221,7 @@ final class UKRivalsViewController:
             return nil
         case let .failed(issue):
             let card = card(id: id) { UKInstrumentSectionHeaderView(scope: .instrument(instrument), title: title) }
-            let changed = card.updateFailed(issue: issue, failureScope: "rivals.leaderboard.\(instrument.rawValue)") { [weak self] in
+            let changed = card.updateFailed(issue: issue, failureScope: "rivals.leaderboard.\(instrument.rawValue)", navigator: context.navigator) { [weak self] in
                 self?.retryLeaderboard(instrument)
             }
             return (card, changed)

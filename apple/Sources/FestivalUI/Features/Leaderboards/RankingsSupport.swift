@@ -3,6 +3,34 @@ import FestivalAppSupport
 import FestivalCore
 import FestivalDesign
 
+// MARK: - Board freshness
+
+/// Shared publication and transport-fallback disclosure for every ranking board.
+enum RankingBoardDisclosure {
+    static func resolve(isStale: Bool, provenPublicationId: Int?, observedPublicationId: Int?,
+                        sessionPublicationId: Int? = nil, sessionUnresolvedPublicationId: Int?,
+                        isOffline: Bool, identifier: String,
+                        content: OfflineDisclosure.Content = .rankings) -> (message: String, symbol: String)? {
+        let target: Int? = switch (sessionPublicationId, sessionUnresolvedPublicationId) {
+        case let (committed?, unresolved?): max(committed, unresolved)
+        case let (committed?, nil): committed
+        case let (nil, unresolved?): unresolved
+        case (nil, nil): nil
+        }
+        let mismatch = target.map { target in
+            target > 0 && (provenPublicationId ?? observedPublicationId).map { $0 > 0 && $0 < target } == true
+        } ?? false
+        if mismatch && !isOffline {
+            let subject = content == .scores ? "Scores" : "Rankings"
+            return ("\(subject) are from an earlier publication while updates load.", "arrow.triangle.2.circlepath")
+        }
+        if isStale || isOffline && mismatch || isOffline && provenPublicationId == nil && observedPublicationId != nil {
+            return (OfflineDisclosure.label(content, publicationId: provenPublicationId), "wifi.slash")
+        }
+        return nil
+    }
+}
+
 // MARK: - Load state
 
 /// Shared loading/loaded/failed state for every rankings surface in this feature.
@@ -15,6 +43,12 @@ enum RankLoadState<Value> {
     var isLoading: Bool {
         if case .loading = self { return true }
         return false
+    }
+
+    /// Failed offline pages recover on the single offline-data token.
+    var isOfflineFailure: Bool {
+        guard case let .failed(issue) = self else { return false }
+        return issue == .offline || issue.isOfflineUnavailable
     }
 }
 
@@ -49,6 +83,11 @@ struct AccountRankingRow: View {
     /// Wrap the row in its profile link. Off for a board's pinned footer, whose caller
     /// wraps the row in the selected-row action instead (``SelectedRowAction``, #318).
     var opensProfile: Bool = true
+    var allowsProfile = true
+    var session: FestivalSession?
+    @Environment(\.festivalSession) private var environmentSession
+    @State private var localAllowsProfile: Bool?
+    private var routingSession: FestivalSession? { session ?? environmentSession }
     /// The section's columns and text size, for the link's hidden-songs value (#38, #675).
     @Environment(\.leaderboardRowColumns) private var columns
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -87,9 +126,10 @@ struct AccountRankingRow: View {
     ///   - container: The lazily built card holding them, if any.
     /// - Returns: Rows with ids `prefix + entry.id`.
     static func keyRows(
-        _ entries: [AccountRankingEntry], prefix: String = "", container: String? = nil
+        _ entries: [AccountRankingEntry], prefix: String = "", container: String? = nil,
+        allows: (AccountRankingEntry) -> Bool = { _ in true }
     ) -> [MacKeyRow] {
-        entries.filter(\.hasAccount).map {
+        entries.filter { $0.hasAccount && allows($0) }.map {
             MacKeyRow(id: prefix + $0.id, action: .route(route($0)), container: container)
         }
     }
@@ -99,7 +139,7 @@ struct AccountRankingRow: View {
             if !opensProfile {
                 // The caller's button or link is the row's action.
                 rowContent
-            } else if entry.hasAccount {
+            } else if entry.hasAccount && allowsProfile && (routingSession?.dataRouter.connectivity != .offline || localAllowsProfile == true) {
                 ListDetailLink(
                     value: AppRoute.player(accountId: entry.accountId, displayName: entry.displayName)
                 ) {
@@ -112,7 +152,7 @@ struct AccountRankingRow: View {
                 ))
                 #if os(macOS)
                 .contextMenu {
-                    MacPlayerRowMenu(accountId: entry.accountId, displayName: entry.displayName)
+                    MacPlayerRowMenu(accountId: entry.accountId, displayName: entry.displayName, allowsProfile: routingSession?.dataRouter.connectivity != .offline || localAllowsProfile == true)
                 }
                 #else
                 .openInNewWindowMenu(.player(accountId: entry.accountId, displayName: entry.displayName))
@@ -127,6 +167,9 @@ struct AccountRankingRow: View {
         .modifier(SelectedRankAccessibilityLabel(
             isSelected: isSelected, rank: entry.rank(for: metric), name: displayName
         ))
+        .task(id: "\(String(describing: routingSession?.syncToken(for: [.offlineData])))|\(entry.accountId)") {
+            if let routingSession { localAllowsProfile = await routingSession.dataRouter.allowsProfile(entry.accountId) }
+        }
     }
 
     /// The rank, name, songs and rating columns shared by linked and anonymous rows.
@@ -139,7 +182,7 @@ struct AccountRankingRow: View {
             rating: RankingFormatting.rating(entry.ratingValue(for: metric), metric: metric),
             bayesian: entry.bayesianValue(for: metric).map(RankingFormatting.bayesian),
             emphasized: isSelected,
-            showsChevron: entry.hasAccount,
+            showsChevron: entry.hasAccount && allowsProfile && (routingSession?.dataRouter.connectivity != .offline || localAllowsProfile == true),
             // The profile link's button already makes the row one element (#675).
             combinesAccessibility: !(opensProfile && entry.hasAccount)
         )
@@ -726,6 +769,10 @@ struct BandRankingRow: View {
     let bandType: BandType
     /// Draw the row as its own material card; see ``AccountRankingRow/cardSurface``.
     var cardSurface: Bool = false
+    var routingSession: FestivalSession?
+    @Environment(\.festivalSession) private var environmentSession
+    @State private var localAllowsBand: Bool?
+    private var session: FestivalSession? { routingSession ?? environmentSession }
 
     /// The band a row opens, titled by its members so Band Detail's large title is
     /// right before its board loads (#555).
@@ -751,20 +798,37 @@ struct BandRankingRow: View {
     ///   - container: The lazily built card holding them, if any.
     /// - Returns: Rows with ids `prefix + teamKey`.
     static func keyRows(
-        _ entries: [BandRankingEntry], bandType: BandType, prefix: String = "", container: String? = nil
+        _ entries: [BandRankingEntry], bandType: BandType, prefix: String = "", container: String? = nil,
+        allows: (BandRankingEntry) -> Bool = { _ in true }
     ) -> [MacKeyRow] {
-        entries.map {
+        entries.filter(allows).map {
             MacKeyRow(id: prefix + $0.teamKey, action: .route(route($0, bandType: bandType)), container: container)
         }
     }
 
     var body: some View {
         let songs = entry.songsLabel(for: metric)
+        let allowed = session?.dataRouter.connectivity != .offline || localAllowsBand == true
         // Band Detail is a full page (issue #352): from the Leaderboards band cards it
         // covers the split, from Band Rankings in the trailing pane it widens that pane.
-        ListDetailLink(
-            value: Self.route(entry, bandType: bandType)
-        ) {
+        Group {
+            if allowed {
+                ListDetailLink(value: Self.route(entry, bandType: bandType)) { row(songs: songs, allowed: allowed) }
+                    .buttonStyle(.plain)
+            } else {
+                row(songs: songs, allowed: allowed)
+            }
+        }
+        .accessibilityIdentifier("fst.band-rankings.row.\(entry.teamKey)")
+        .task(id: "\(String(describing: session?.syncToken(for: [.offlineData])))|\(entry.bandId)|\(entry.teamKey)") {
+            guard let session else { return }
+            let id = entry.bandId.isEmpty ? await session.dataRouter.bandId(bandType: bandType, teamKey: entry.teamKey) : entry.bandId
+            if let id { localAllowsBand = await session.dataRouter.allowsBand(id) }
+            else { localAllowsBand = session.dataRouter.connectivity != .offline }
+        }
+    }
+
+    private func row(songs: String, allowed: Bool) -> some View {
             RankingRowLayout(
                 rank: entry.rank(for: metric),
                 name: entry.membersLabel,
@@ -774,12 +838,9 @@ struct BandRankingRow: View {
                     entry.ratingValue(for: metric), metric: metric.asRankingMetric
                 ),
                 bayesian: entry.bayesianValue(for: metric).map(RankingFormatting.bayesian),
-                showsChevron: true
+                showsChevron: allowed
             )
             .modifier(RankingRowSurface(isSelected: false, card: cardSurface))
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("fst.band-rankings.row.\(entry.teamKey)")
     }
 }
 
@@ -871,11 +932,13 @@ struct RankingsPagerView: View {
     /// Space above the controls; a list with pinned chrome passes less so its last
     /// row rests one row gap above the pager (issue #293).
     var topPadding: CGFloat = 8
+    var offlinePageLimit: Int?
     let onChange: (Int) -> Void
 
     var body: some View {
         // Web `FixedLeaderboardPagination` / `Paginator`: one centred row of
         // frosted circle arrows around a "page / total" badge (operator batch 7.5).
+        VStack(spacing: 4) {
         HStack(spacing: 10) {
             arrow("chevron.backward.2", "First page", id: "page-first", enabled: page > 1) { onChange(1) }
             arrow("chevron.backward", "Previous page", id: "page-previous", enabled: page > 1) { onChange(page - 1) }
@@ -904,8 +967,15 @@ struct RankingsPagerView: View {
                     }
                 }
                 .accessibilityIdentifier("\(idPrefix).page-info")
-            arrow("chevron.forward", "Next page", id: "page-next", enabled: page < totalPages) { onChange(page + 1) }
-            arrow("chevron.forward.2", "Last page", id: "page-last", enabled: page < totalPages) { onChange(totalPages) }
+            arrow("chevron.forward", "Next page", id: "page-next", enabled: page < effectiveLimit) { onChange(page + 1) }
+            arrow("chevron.forward.2", "Last page", id: "page-last", enabled: page < effectiveLimit) { onChange(effectiveLimit) }
+        }
+        if let offlinePageLimit, page >= offlinePageLimit {
+            Text("Only the Top \(OfflineSyncLimits.topN) entries are stored offline.")
+                .font(.footnote)
+                .foregroundStyle(FestivalText.deemphasized)
+                .accessibilityIdentifier("\(idPrefix).offline-boundary")
+        }
         }
         // One top edge for every control: read left to right at AX5 (issue #462). The
         // row is one group, as ``RankingsGlassPager``, so the pinned selected row reads
@@ -921,8 +991,11 @@ struct RankingsPagerView: View {
 
     /// Clamped page facts for the spoken value and the adjustable action.
     private var pagerState: RankingsPagerState {
-        RankingsPagerState(page: page, totalPages: totalPages)
+        let state = RankingsPagerState(page: page, totalPages: effectiveLimit)
+        return state
     }
+
+    private var effectiveLimit: Int { offlinePageLimit.map { min(totalPages, max(1, $0)) } ?? totalPages }
 
     /// A 44 pt frosted circle arrow (web `arrowBtnBase`), faded when disabled.
     ///
@@ -1103,6 +1176,7 @@ struct RankingsFloatingBar<SwitcherMenu: View>: View {
     /// Nil while the first page of a new selection loads: only the menu shows.
     let pager: RankingsPagerState?
     let idPrefix: String
+    var offlinePageLimit: Int? = nil
     let onChange: (Int) -> Void
     /// Board switcher (instrument or band size); `true` asks for its visible title.
     @ViewBuilder let menu: (_ showsTitle: Bool) -> SwitcherMenu
@@ -1142,9 +1216,21 @@ struct RankingsFloatingBar<SwitcherMenu: View>: View {
     @ViewBuilder
     private var pagerView: some View {
         if let pager {
-            RankingsGlassPager(state: pager, idPrefix: idPrefix, onChange: onChange)
+            VStack(spacing: 4) {
+                RankingsGlassPager(state: effectivePager(pager), idPrefix: idPrefix, onChange: onChange)
+                if let offlinePageLimit, pager.page >= offlinePageLimit {
+                    Text("Only the Top \(OfflineSyncLimits.topN) entries are stored offline.")
+                        .font(.footnote).foregroundStyle(FestivalText.deemphasized)
+                        .accessibilityIdentifier("\(idPrefix).offline-boundary")
+                }
+            }
                 .accessibilitySortPriority(1)
         }
+    }
+
+    private func effectivePager(_ pager: RankingsPagerState) -> RankingsPagerState {
+        guard let offlinePageLimit else { return pager }
+        return .init(page: pager.page, totalPages: min(pager.totalPages, offlinePageLimit))
     }
 
     /// The switcher menu, rebuilt whenever the pager beside it appears or changes.

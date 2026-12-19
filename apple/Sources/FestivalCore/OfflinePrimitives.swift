@@ -79,7 +79,7 @@ public enum OfflineLeewayCodec {
             } while byte & 0x80 != 0
             let delta = (value & 1) == 0 ? value >> 1 : -((value >> 1) + 1)
             let (sum, overflow) = prefix.addingReportingOverflow(delta)
-            guard !overflow, sum >= 0 else { throw OfflineCodecError.invalid }
+            guard !overflow else { throw OfflineCodecError.invalid }
             prefix = sum; values.append(prefix)
         }
         guard index == bytes.count else { throw OfflineCodecError.invalid }

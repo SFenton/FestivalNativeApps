@@ -287,6 +287,16 @@ public struct PlayerProfileResponse: Decodable, Sendable, Equatable {
         let instrument: Instrument
     }
 
+    /// Construct a committed selected subject's exact stored scores without a live read.
+    public init(accountId: String, displayName: String?, scores: [PlayerScore]) {
+        self.accountId = accountId
+        self.displayName = displayName
+        self.totalScores = scores.count
+        self.scores = scores
+        self.status = nil
+        self.notYetPublished = nil
+    }
+
     /// Retain a nullable server name without mistaking outer spaces for identity.
     ///
     /// - Parameter decoder: Compact public profile or HTTP 202 syncing envelope.
@@ -402,6 +412,30 @@ public struct PlayerProfilePayload: Sendable {
     public let state: PlayerProfileState
     public let publicationId: Int?
     public let observedPublicationId: Int
+    public let isStale: Bool
+    /// True when read from a committed local offline pack rather than a live HTTP response;
+    /// never eligible as response-proven evidence for profile selection.
+    public let isLocal: Bool
+    /// True when constructed synthetically to back a leaderboard summary view without a
+    /// response-proven score list; never eligible for profile selection or score indexing.
+    public let isSummaryPlaceholder: Bool
+
+    /// True only when this payload came from a live, available, non-placeholder profile read.
+    public var isSelectionEligible: Bool {
+        state == .available && !isLocal && !isSummaryPlaceholder
+    }
+
+    public init(profile: PlayerProfileResponse, state: PlayerProfileState, publicationId: Int?,
+                observedPublicationId: Int, isStale: Bool = false, isLocal: Bool = false,
+                isSummaryPlaceholder: Bool = false) {
+        self.profile = profile
+        self.state = state
+        self.publicationId = publicationId
+        self.observedPublicationId = observedPublicationId
+        self.isStale = isStale
+        self.isLocal = isLocal
+        self.isSummaryPlaceholder = isSummaryPlaceholder
+    }
 
     /// The read with its scores filtered for display (``PlayerProfileResponse/filteringInvalidScores(songsById:leeway:)``).
     /// Provenance and state are kept; select a profile from the raw read, never this copy.
@@ -414,7 +448,8 @@ public struct PlayerProfilePayload: Sendable {
         guard leeway != nil else { return self }
         return PlayerProfilePayload(
             profile: profile.filteringInvalidScores(songsById: songsById, leeway: leeway),
-            state: state, publicationId: publicationId, observedPublicationId: observedPublicationId
+            state: state, publicationId: publicationId, observedPublicationId: observedPublicationId,
+            isStale: isStale, isLocal: isLocal, isSummaryPlaceholder: isSummaryPlaceholder
         )
     }
 }

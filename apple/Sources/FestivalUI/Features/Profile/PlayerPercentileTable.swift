@@ -6,6 +6,7 @@ import FestivalDesign
 struct PlayerPercentileRowState: Equatable {
     let bucket: PlayerPercentileBucket
     let link: PlayerStatLink?
+    var gate: String? = nil
 }
 
 /// Builds the semantic rows shared by the SwiftUI and UIKit percentile tables.
@@ -19,15 +20,12 @@ enum PlayerPercentileTableRows {
     /// - Returns: Rows in table order, suitable for equality-based diffing.
     static func resolve(
         buckets: [PlayerPercentileBucket], instrument: Instrument,
-        linkFilter: (PlayerStatLink?) -> PlayerStatLink?
+        linkFilter: (PlayerStatLink?) -> PlayerStatLink?,
+        linkState: ((PlayerStatLink?) -> TileLinkState)? = nil
     ) -> [PlayerPercentileRowState] {
         buckets.map { bucket in
-            PlayerPercentileRowState(
-                bucket: bucket,
-                link: linkFilter(PlayerStatLinks.percentileBucket(
-                    instrument, percentile: bucket.topPercent
-                ))
-            )
+            let link = linkFilter(PlayerStatLinks.percentileBucket(instrument, percentile: bucket.topPercent))
+            return PlayerPercentileRowState(bucket: bucket, link: link, gate: linkState?(link).hint)
         }
     }
 }
@@ -48,12 +46,16 @@ struct PlayerPercentileTableCard: View {
     /// The page's rule for which links may be drawn (`PlayerProfileContent.tileLink`).
     let linkFilter: (PlayerStatLink?) -> PlayerStatLink?
     let onSelect: (PlayerStatLink) -> Void
+    var linkState: ((PlayerStatLink?) -> TileLinkState)?
+    @Environment(\.festivalFadeInEnabled) private var fadeEnabled
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @AppStorage("fst.accessibility.reduceMotion") private var appReduceMotion = false
 
     private var title: String { "\(instrument.label) Percentiles" }
 
     var body: some View {
         let rows = PlayerPercentileTableRows.resolve(
-            buckets: buckets, instrument: instrument, linkFilter: linkFilter
+            buckets: buckets, instrument: instrument, linkFilter: linkFilter, linkState: linkState
         )
         if !rows.isEmpty {
             VStack(spacing: 0) {
@@ -109,17 +111,18 @@ struct PlayerPercentileTableCard: View {
             Button {
                 onSelect(link)
             } label: {
-                rowContent(bucket, showsChevron: true)
+                rowContent(bucket, showsChevron: true, gate: state.gate)
             }
             .buttonStyle(PercentileRowButtonStyle())
+            .disabled(state.gate != nil)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(label)
             .accessibilityValue("\(bucket.count.formatted()) \(bucket.count == 1 ? "song" : "songs")")
-            .accessibilityHint("Shows these songs in Songs")
+            .accessibilityHint(state.gate ?? "Shows these songs in Songs")
             .accessibilityAddTraits(.isButton)
             .accessibilityIdentifier(identifier)
         } else {
-            rowContent(bucket, showsChevron: false)
+            rowContent(bucket, showsChevron: false, gate: nil)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(label)
                 .accessibilityValue("\(bucket.count.formatted()) \(bucket.count == 1 ? "song" : "songs")")
@@ -127,7 +130,7 @@ struct PlayerPercentileTableCard: View {
         }
     }
 
-    private func rowContent(_ bucket: PlayerPercentileBucket, showsChevron: Bool) -> some View {
+    private func rowContent(_ bucket: PlayerPercentileBucket, showsChevron: Bool, gate: String?) -> some View {
         HStack(spacing: 10) {
             PercentilePill(topPercent: bucket.topPercent)
             Spacer(minLength: 8)
@@ -139,8 +142,13 @@ struct PlayerPercentileTableCard: View {
                 Image(systemName: "chevron.forward")
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(FestivalText.deemphasized)
+                    .opacity(gate == nil ? 1 : 0)
+                    .animation(InPlaceRefreshMotion.swiftUIAnimation(reduceMotion: systemReduceMotion || appReduceMotion,
+                        stillBackground: DebugAnimationOverride.stillBackground, keepFades: DebugAnimationOverride.keepFades,
+                        fadeInEnabled: fadeEnabled), value: gate)
                     .accessibilityHidden(true)
             }
+
         }
         .padding(.horizontal, 16)
         .frame(maxWidth: .infinity, minHeight: 44)

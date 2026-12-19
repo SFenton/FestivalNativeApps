@@ -67,6 +67,7 @@ struct FullRankingsScreen: View {
     /// `resetRush` on paginate).
     @State private var rowsReveal = 0
     @State private var lastSyncToken: SyncRefreshToken?
+    @State private var profileAccess: [String: Bool] = [:]
     @State private var settledKey: RequestKey?
     @State private var loadGeneration = 0
     @State private var settledSpotlightKey: SpotlightKey?
@@ -241,9 +242,9 @@ struct FullRankingsScreen: View {
             case .loading:
                 EmptyView()
             case let .failed(issue):
-                ServiceStatusView(issue, title: "Rankings unavailable") {
+                ServiceStatusView(issue, title: "Rankings unavailable", retry: {
                     Task { await load() }
-                }
+                }, onViewTop: { page = 1 })
             case let .loaded(payload):
                 ScrollViewReader { proxy in
                 ScrollView {
@@ -290,7 +291,8 @@ struct FullRankingsScreen: View {
                                 ForEach(row.indexed, id: \.item.id) { index, entry in
                                     AccountRankingRow(
                                         entry: entry, metric: rankBy,
-                                        isSelected: isSelectedAccount(entry.accountId), cardSurface: true
+                                        isSelected: isSelectedAccount(entry.accountId), cardSurface: true,
+                                        session: session
                                     )
                                     .frame(maxWidth: .infinity)
                                     .macKeyboardRow(entry.id)
@@ -313,7 +315,9 @@ struct FullRankingsScreen: View {
                     }
                     // Arrow keys follow the pairs: ↓/↑ a line, ←/→ across it (wide-columns
                     // R8, the Item Shop list's grid; #484).
-                    .macKeyboardRows(columns: columns, AccountRankingRow.keyRows(payload.rankings.entries))
+                    .macKeyboardRows(columns: columns, AccountRankingRow.keyRows(payload.rankings.entries, allows: {
+                        session.dataRouter.connectivity != .offline || profileAccess[$0.accountId] == true
+                    }))
                     .padding(.horizontal, 16)
                     .padding(.top, 8)
                     .padding(.bottom, Self.rowGap)
@@ -475,7 +479,8 @@ struct FullRankingsScreen: View {
             if let board {
                 RankingsPagerView(
                     page: page, totalPages: board.totalPages,
-                    idPrefix: "fst.full-rankings", topPadding: spacing.pagerTop
+                    idPrefix: "fst.full-rankings", topPadding: spacing.pagerTop,
+                    offlinePageLimit: session.dataRouter.connectivity == .offline ? OfflineSyncLimits.maxOfflinePage : nil
                 ) { destination in
                     page = destination
                 }
@@ -654,24 +659,43 @@ struct FullRankingsScreen: View {
         )
         .modifier(PinnedFooterBacking())
         .contentShape(Rectangle())
-        return Group {
-            switch action {
-            case .openProfile:
-                NavigationLink(value: AppRoute.statistics) { row }
+        let boardPub: Int? = if case let .loaded(payload) = state {
+            payload.observedPublicationId > 0 ? payload.observedPublicationId : payload.publicationId
+        } else { nil }
+        let disclosure: (message: String, symbol: String, publicationMismatch: Bool)? = {
+            guard case let .loaded(spotlightPayload) = spotlightState else { return nil }
+            return InstrumentStatsCard.RankProvenance.spotlightDisclosure(
+                for: spotlightPayload,
+                boardPublicationId: boardPub,
+                isOffline: session.dataRouter.connectivity == .offline
+            )
+        }()
+        let canJump = session.dataRouter.allowsSpotlight(rank: rank) && (disclosure?.publicationMismatch != true)
+        return VStack(alignment: .leading, spacing: 8) {
+            Group {
+                switch action {
+                case .openProfile:
+                    NavigationLink(value: AppRoute.statistics) { row }
+                        .accessibilityLabel(action.footerLabel(for: .player, rank: rank))
+                        .accessibilityIdentifier("fst.full-rankings.spotlight-open")
+                case let .jump(destination):
+                    Button {
+                        focusPending = true
+                        page = destination
+                    } label: {
+                        row
+                    }
                     .accessibilityLabel(action.footerLabel(for: .player, rank: rank))
-                    .accessibilityIdentifier("fst.full-rankings.spotlight-open")
-            case let .jump(destination):
-                Button {
-                    focusPending = true
-                    page = destination
-                } label: {
-                    row
+                    .accessibilityIdentifier("fst.full-rankings.spotlight-jump")
+                    .disabled(!canJump)
                 }
-                .accessibilityLabel(action.footerLabel(for: .player, rank: rank))
-                .accessibilityIdentifier("fst.full-rankings.spotlight-jump")
+            }
+            .pinnedFooterControl(identifier: "fst.full-rankings.spotlight-footer", horizontalPadding: 0)
+            if let disclosure {
+                FreshnessDisclosure(message: disclosure.message, symbol: disclosure.symbol)
+                    .accessibilityIdentifier("fst.full-rankings.spotlight-footer.stale")
             }
         }
-        .pinnedFooterControl(identifier: "fst.full-rankings.spotlight-footer", horizontalPadding: 0)
     }
 
     /// Read the selected player's own row on this instrument's board.
@@ -765,7 +789,7 @@ struct FullRankingsScreen: View {
             try Task.checkCancellation()
             guard requested == requestKey, loadGeneration == generation else { return }
             let corrected = min(max(1, requested.page), max(1, payload.rankings.pageCount))
-            if corrected != requested.page {
+            if corrected != requested.page, session.dataRouter.connectivity != .offline || requested.page <= OfflineSyncLimits.maxOfflinePage {
                 page = corrected
                 return
             }
@@ -776,6 +800,9 @@ struct FullRankingsScreen: View {
             shownEntries = payload.rankings.entries
             settledKey = requested
             state = .loaded(payload)
+            for entry in payload.rankings.entries {
+                profileAccess[entry.accountId] = await session.dataRouter.allowsProfile(entry.accountId)
+            }
         } catch is CancellationError {
             return
         } catch let error as URLError where error.code == .cancelled {

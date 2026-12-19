@@ -135,4 +135,159 @@ final class OfflineReadStoreTests: XCTestCase {
         XCTAssertEqual(try store.readStore.searchAccounts(query: "100%", limit: 5), ["00000000000000000000000000000003"])
         XCTAssertEqual(try store.readStore.searchBands(query: "pro_", limit: 5), ["11111111-1111-1111-1111-111111111111"])
     }
+
+    func testProfileSummaryScopesDoNotReportCommittedRankings() async throws {
+        let store = OfflineSQLiteStore()
+        let accJSON = Data(#"{"fmt":"fstc/1","domain":"offline-dir","shard":"acct:0","pub":10,"dirEpoch":1,"cols":{"ord":[0],"id":["00000000000000000000000000000001"],"name":["Ana"],"fold":["ana"]}}"#.utf8)
+        let bandJSON = Data(#"{"fmt":"fstc/1","domain":"offline-dir","shard":"band:0","pub":10,"dirEpoch":1,"cols":{"ord":[0],"id":["11111111-1111-1111-1111-111111111111"],"type":[0],"teamKey":["a:b"],"name":["Ana & Ben"],"fold":["ana & ben"],"memberStart":[0],"memberCount":[1],"member":{"slot":[0],"account":[0]}}}"#.utf8)
+        let profJSON = Data(#"{"fmt":"fstc/1","domain":"offline-profiles","shard":"profiles/0","pub":10,"dirEpoch":1,"cols":{"scopeKind":[0,1],"code":["Solo_Drums","duets"],"metric":[2,2],"totalRanked":[500,100],"rowStart":[0,1],"rowCount":[1,1],"stat":{"subject":[0,0],"rank":[12,3],"score":[175000,900000],"pct":[987500,990000],"fc":[1,1],"played":[2,2],"payload":[null,null]}}}"#.utf8)
+        let accRef = OfflineShardRef(shardKey: "acct:0", sha256: String(repeating: "a", count: 64), wireBytes: 10, rawBytes: accJSON.count, rows: 1)
+        let bandRef = OfflineShardRef(shardKey: "band:0", sha256: String(repeating: "b", count: 64), wireBytes: 10, rawBytes: bandJSON.count, rows: 1)
+        let profRef = OfflineShardRef(shardKey: "profiles/0", sha256: String(repeating: "c", count: 64), wireBytes: 10, rawBytes: profJSON.count, rows: 2)
+        _ = try await store.applyGlobal(.init(
+            manifests: [
+                "offline-dir": .init(status: .ready, position: "e1.10", publicationId: 10, dirEpoch: 1, shards: [accRef, bandRef]),
+                "offline-profiles": .init(status: .ready, position: "e1.10", publicationId: 10, dirEpoch: 1, shards: [profRef]),
+            ],
+            shards: [
+                "offline-dir": [
+                    accRef.shardKey: try OfflineShardCodec.decode(accJSON, ref: accRef, domain: "offline-dir", dirEpoch: 1),
+                    bandRef.shardKey: try OfflineShardCodec.decode(bandJSON, ref: bandRef, domain: "offline-dir", dirEpoch: 1),
+                ],
+                "offline-profiles": [
+                    profRef.shardKey: try OfflineShardCodec.decode(profJSON, ref: profRef, domain: "offline-profiles", dirEpoch: 1),
+                ],
+            ]
+        ))
+
+        XCTAssertNotNil(try store.readStore.playerSummary(accountId: "00000000000000000000000000000001"))
+        XCTAssertNotNil(try store.readStore.bandSummary(bandId: "11111111-1111-1111-1111-111111111111"))
+        XCTAssertNil(try store.readStore.rankings(scope: "Solo_Drums", metric: 2, page: 1, pageSize: 1))
+        XCTAssertNil(try store.readStore.bandRankings(scope: "duets", metric: 2, page: 1, pageSize: 1))
+    }
+
+    func testAtomicRankingPageSnapshotsPairRowsTotalAndDomainPublication() async throws {
+        let store = OfflineSQLiteStore()
+        let accJSON = Data(#"{"fmt":"fstc/1","domain":"offline-dir","shard":"acct:0","pub":10,"dirEpoch":1,"cols":{"ord":[0],"id":["00000000000000000000000000000001"],"name":["Ana"],"fold":["ana"]}}"#.utf8)
+        let bandJSON = Data(#"{"fmt":"fstc/1","domain":"offline-dir","shard":"band:0","pub":10,"dirEpoch":1,"cols":{"ord":[0],"id":["11111111-1111-1111-1111-111111111111"],"type":[0],"teamKey":["a:b"],"name":["Ana & Ben"],"fold":["ana & ben"],"memberStart":[0],"memberCount":[1],"member":{"slot":[0],"account":[0]}}}"#.utf8)
+        let rankJSON = Data(#"{"fmt":"fstc/1","domain":"offline-rankings","shard":"rankings/0","pub":10,"dirEpoch":1,"cols":{"scopeKind":[0,1],"code":["Solo_Guitar","Band_Duets"],"metric":[2,2],"totalRanked":[500,120],"rowStart":[0,1],"rowCount":[1,1],"stat":{"subject":[0,0],"rank":[1,2],"score":[250000,900000],"pct":[995000,980000],"fc":[8,4],"played":[10,6],"payload":[null,null]}}}"#.utf8)
+        let accRef = OfflineShardRef(shardKey: "acct:0", sha256: String(repeating: "a", count: 64), wireBytes: 10, rawBytes: accJSON.count, rows: 1)
+        let bandRef = OfflineShardRef(shardKey: "band:0", sha256: String(repeating: "b", count: 64), wireBytes: 10, rawBytes: bandJSON.count, rows: 1)
+        let rankRef = OfflineShardRef(shardKey: "rankings/0", sha256: String(repeating: "d", count: 64), wireBytes: 10, rawBytes: rankJSON.count, rows: 2)
+        _ = try await store.applyGlobal(.init(
+            manifests: [
+                "offline-dir": .init(status: .ready, position: "e1.10", publicationId: 10, dirEpoch: 1, shards: [accRef, bandRef]),
+                "offline-rankings": .init(status: .ready, position: "e1.10", publicationId: 10, dirEpoch: 1, shards: [rankRef]),
+            ],
+            shards: [
+                "offline-dir": [
+                    accRef.shardKey: try OfflineShardCodec.decode(accJSON, ref: accRef, domain: "offline-dir", dirEpoch: 1),
+                    bandRef.shardKey: try OfflineShardCodec.decode(bandJSON, ref: bandRef, domain: "offline-dir", dirEpoch: 1),
+                ],
+                "offline-rankings": [
+                    rankRef.shardKey: try OfflineShardCodec.decode(rankJSON, ref: rankRef, domain: "offline-rankings", dirEpoch: 1),
+                ],
+            ]
+        ))
+
+        let soloSnap = try XCTUnwrap(try store.readStore.rankingsWithPublication(scope: "Solo_Guitar", metric: 2, page: 1, pageSize: 10))
+        XCTAssertEqual(soloSnap.publicationId, 10)
+        XCTAssertEqual(soloSnap.rows.count, 1)
+        XCTAssertEqual(soloSnap.totalRanked, 500)
+        XCTAssertEqual(soloSnap.localRowCount, 1)
+
+        let bandSnap = try XCTUnwrap(try store.readStore.bandRankingsWithPublication(scope: "Band_Duets", metric: 2, page: 1, pageSize: 10))
+        XCTAssertEqual(bandSnap.publicationId, 10)
+        XCTAssertEqual(bandSnap.rows.count, 1)
+        XCTAssertEqual(bandSnap.totalRanked, 120)
+        XCTAssertEqual(bandSnap.localRowCount, 1)
+    }
+
+    func testBandBoardMatchesSelectedPlayerAccountIdCaseInsensitively() async throws {
+        let store = OfflineSQLiteStore()
+        // Account ord 0 ("...ab") is in band_row_member for rank 2;
+        // Account ord 2 ("...cd") is only in directory band_member for band ord 2 (rank 3).
+        let accJSON = Data("""
+        {"fmt":"fstc/1","domain":"offline-dir","shard":"acct:0","pub":10,"dirEpoch":1,"cols":{
+            "ord":[0,1,2],
+            "id":["000000000000000000000000000000ab","00000000000000000000000000000011","000000000000000000000000000000cd"],
+            "name":["Alpha","Bravo","Charlie"],
+            "fold":["alpha","bravo","charlie"]
+        }}
+        """.utf8)
+        let bandJSON = Data("""
+        {"fmt":"fstc/1","domain":"offline-dir","shard":"band:0","pub":10,"dirEpoch":1,"cols":{
+            "ord":[0,1,2],
+            "id":["11111111-1111-4111-8111-111111111111","22222222-2222-4222-8222-222222222222","33333333-3333-4333-8333-333333333333"],
+            "type":[0,0,0],
+            "teamKey":["t1","t2","t3"],
+            "name":["Band 1","Band 2","Band 3"],
+            "fold":["band 1","band 2","band 3"],
+            "memberStart":[0,1,2],
+            "memberCount":[1,1,1],
+            "member":{"slot":[0,0,0],"account":[1,1,2]}
+        }}
+        """.utf8)
+        let bbJSON = Data("""
+        {"fmt":"fstc/1","domain":"offline-bandboards","shard":"band:0:0","pub":10,"dirEpoch":1,"cols":{
+            "songId":["song-1"],
+            "reportedTotalEntries":[3],
+            "localEntries":[3],
+            "showTotals":[0],
+            "rowStart":[0],
+            "rowCount":[3],
+            "row":{
+                "band":[0,1,2],
+                "rank":[1,2,3],
+                "score":[300000,250000,200000],
+                "accuracy":[99,98,97],
+                "fl":[28,28,28],
+                "season":[8,8,8],
+                "pct":[990000,980000,970000],
+                "memberStart":[0,1,2],
+                "memberCount":[1,1,1]
+            },
+            "member":{
+                "slot":[0,0,0],
+                "account":[1,0,1],
+                "instrument":[0,0,0],
+                "score":[150000,125000,100000],
+                "accuracy":[99,98,97],
+                "fl":[28,28,28],
+                "season":[8,8,8]
+            }
+        }}
+        """.utf8)
+        let accRef = OfflineShardRef(shardKey: "acct:0", sha256: String(repeating: "a", count: 64), wireBytes: 10, rawBytes: accJSON.count, rows: 3)
+        let bandRef = OfflineShardRef(shardKey: "band:0", sha256: String(repeating: "b", count: 64), wireBytes: 10, rawBytes: bandJSON.count, rows: 3)
+        let bbRef = OfflineShardRef(shardKey: "band:0:0", sha256: String(repeating: "c", count: 64), wireBytes: 10, rawBytes: bbJSON.count, rows: 3)
+        _ = try await store.applyGlobal(.init(
+            manifests: [
+                "offline-dir": .init(status: .ready, position: "e1.10", publicationId: 10, dirEpoch: 1, shards: [accRef, bandRef]),
+                "offline-bandboards": .init(status: .ready, position: "e1.10", publicationId: 10, dirEpoch: 1, shards: [bbRef]),
+            ],
+            shards: [
+                "offline-dir": [
+                    accRef.shardKey: try OfflineShardCodec.decode(accJSON, ref: accRef, domain: "offline-dir", dirEpoch: 1),
+                    bandRef.shardKey: try OfflineShardCodec.decode(bandJSON, ref: bandRef, domain: "offline-dir", dirEpoch: 1),
+                ],
+                "offline-bandboards": [
+                    bbRef.shardKey: try OfflineShardCodec.decode(bbJSON, ref: bbRef, domain: "offline-bandboards", dirEpoch: 1),
+                ],
+            ]
+        ))
+
+        let rowMemberMatch = try XCTUnwrap(try store.readStore.bandBoard(
+            songId: "song-1", bandType: .duets, comboId: nil, page: 1, pageSize: 1,
+            accountId: "000000000000000000000000000000AB"
+        ))
+        XCTAssertEqual(rowMemberMatch.response.showLeaderboardEntryTotals, false)
+        XCTAssertEqual(rowMemberMatch.response.selectedPlayerEntry?.rank, 2)
+
+        let dirMemberMatch = try XCTUnwrap(try store.readStore.bandBoard(
+            songId: "song-1", bandType: .duets, comboId: nil, page: 1, pageSize: 1,
+            accountId: "000000000000000000000000000000Cd"
+        ))
+        XCTAssertEqual(dirMemberMatch.response.selectedPlayerEntry?.rank, 3)
+    }
 }

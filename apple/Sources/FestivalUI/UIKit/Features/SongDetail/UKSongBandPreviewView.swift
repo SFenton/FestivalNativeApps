@@ -18,12 +18,17 @@ final class UKSongBandPreviewView: UIView, UKSongPreviewCard {
     private let titleLabel: UKLabel
     private let subtitleLabel = UKLabel(style: .subheadline)
     private let header = UIView()
+    private let disclosureHost = UIStackView()
     private let body = UIView()
     private(set) var currentBody: UIView?
     private var loadedSection: UKGroupSectionView?
     private var rowsByID: [String: UKSongBandRowView] = [:]
     private var rowIDs: [String] = []
-    private var renderedLoaded = false
+    private var retainedPayload: SongBandLeaderboardsPayload?
+    private var lastFreshness: (Int?, Int?, SyncConnectivityState)?
+    private let observations = UKObservationBag()
+    private var syncObserver: UKSyncRefreshObserver?
+    private lazy var profileAccess = UKLeaderboardProfileAccess(session: context.session) { [weak self] in self?.render() }
 
     /// The shared band read's state; setting it redraws the section.
     var state: SongBandPreviewState {
@@ -60,7 +65,9 @@ final class UKSongBandPreviewView: UIView, UKSongPreviewCard {
         header.isAccessibilityElement = true
         header.accessibilityTraits = .header
         header.accessibilityIdentifier = "fst.song-detail.band-header.\(bandType.rawValue)"
-        let stack = UIStackView(arrangedSubviews: [header, body])
+        disclosureHost.axis = .vertical
+        disclosureHost.isHidden = true
+        let stack = UIStackView(arrangedSubviews: [header, disclosureHost, body])
         stack.axis = .vertical
         stack.spacing = 8
         stack.translatesAutoresizingMaskIntoConstraints = false
@@ -71,6 +78,21 @@ final class UKSongBandPreviewView: UIView, UKSongPreviewCard {
         ])
         accessibilityContainerType = .semanticGroup
         accessibilityIdentifier = "fst.song-detail.band.\(bandType.rawValue)"
+        observations.observe { [weak self] in
+            guard let self else { return }
+            _ = self.context.session.offlineDataSyncRevision
+            let freshness = (
+                self.context.session.publicationId,
+                self.context.session.unresolvedPublicationId,
+                self.context.session.dataRouter.connectivity
+            )
+            let changed = self.lastFreshness.map { $0 != freshness } ?? false
+            self.lastFreshness = freshness
+            if changed, self.retainedPayload != nil { self.render() }
+        }
+        syncObserver = UKSyncRefreshObserver(session: context.session, domains: [.offlineData], view: self) { [weak self] in
+            self?.render()
+        }
         render()
     }
 
@@ -82,12 +104,24 @@ final class UKSongBandPreviewView: UIView, UKSongPreviewCard {
 
     private func render() {
         var subtitle: String?
-        if case let .loaded(response) = state { subtitle = SongDetailPlan.bandSubtitle(response, bandType: bandType) }
-        if renderedLoaded, case .loading = state { return }
-        if renderedLoaded, case .failed = state { return }
+        if case let .loaded(payload) = state {
+            retainedPayload = payload
+            subtitle = SongDetailPlan.bandSubtitle(payload.response, bandType: bandType)
+        }
+        if let retainedPayload {
+            switch state {
+            case .loading, .failed:
+                updateDisclosure()
+                updateRetainedRowAccess(retainedPayload.response.preview(for: bandType))
+                return
+            case .loaded:
+                break
+            }
+        }
         subtitleLabel.text = subtitle
         subtitleLabel.isHidden = subtitle == nil
         header.accessibilityLabel = [bandType.label, subtitle].compactMap { $0 }.joined(separator: ", ")
+        updateDisclosure()
         let next: UIView
         switch state {
         case .loading:
@@ -104,15 +138,13 @@ final class UKSongBandPreviewView: UIView, UKSongPreviewCard {
         case let .failed(issue):
             let status = UKServiceStatusInlineView(
                 issue,
-                scope: "song-detail.band.\(bandType.rawValue)"
-            ) { [weak self] in
+                scope: "song-detail.band.\(bandType.rawValue)", retry: { [weak self] in
                 self?.onRetry()
-            }
+            }, navigator: context.navigator)
             status.accessibilityIdentifier = "fst.song-detail.band-error.\(bandType.rawValue)"
             next = status
-        case let .loaded(response):
-            renderedLoaded = true
-            next = rows(response.preview(for: bandType))
+        case let .loaded(payload):
+            next = rows(payload.response.preview(for: bandType))
         }
         if currentBody === next { return }
         currentBody?.removeFromSuperview()
@@ -125,9 +157,48 @@ final class UKSongBandPreviewView: UIView, UKSongPreviewCard {
         currentBody = next
     }
 
+    private func updateDisclosure() {
+        disclosureHost.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        guard let payload = retainedPayload,
+              let disclosure = RankingBoardDisclosure.resolve(
+                isStale: payload.isStale,
+                provenPublicationId: payload.publicationId,
+                observedPublicationId: payload.observedPublicationId,
+                sessionPublicationId: context.session.publicationId,
+                sessionUnresolvedPublicationId: context.session.unresolvedPublicationId,
+                isOffline: context.session.dataRouter.connectivity == .offline,
+                identifier: "fst.song-detail.band-stale.\(bandType.rawValue)",
+                content: .scores
+              ) else {
+            disclosureHost.isHidden = true
+            return
+        }
+        disclosureHost.addArrangedSubview(UKFreshnessDisclosureView(
+            message: disclosure.message,
+            symbol: disclosure.symbol,
+            identifier: "fst.song-detail.band-stale.\(bandType.rawValue)"
+        ))
+        disclosureHost.isHidden = false
+    }
+
+    private func updateRetainedRowAccess(_ preview: SongBandLeaderboardPreview) {
+        let displayed = Array(preview.entries.prefix(10))
+        let footer = preview.footerEntry
+        profileAccess.update(bands: (displayed + (footer.map { [$0] } ?? [])).map { ($0.bandId, bandType, $0.teamKey) })
+        for entry in displayed {
+            let id = entry.bandId.isEmpty ? entry.teamKey : entry.bandId
+            rowsByID[id]?.setAllowsBand(profileAccess.allowsBand(entry.bandId, type: bandType, team: entry.teamKey))
+        }
+        if let footer {
+            let id = footer.bandId.isEmpty ? footer.teamKey : footer.bandId
+            rowsByID[id]?.setAllowsBand(true)
+        }
+    }
+
     private func rows(_ preview: SongBandLeaderboardPreview) -> UIView {
         let displayed = Array(preview.entries.prefix(10))
         let footer = preview.footerEntry
+        profileAccess.update(bands: (displayed + (footer.map { [$0] } ?? [])).map { ($0.bandId, bandType, $0.teamKey) })
         if displayed.isEmpty && footer == nil {
             if let section = loadedSection {
                 section.removeFromSuperview()
@@ -149,6 +220,7 @@ final class UKSongBandPreviewView: UIView, UKSongPreviewCard {
             let id = entry.bandId.isEmpty ? entry.teamKey : entry.bandId
             let row = rowsByID[id] ?? makeRow(entry, highlighted: preview.isSelected(entry), route: nil)
             row.update(entry: entry, highlighted: preview.isSelected(entry), route: nil)
+            row.setAllowsBand(profileAccess.allowsBand(entry.bandId, type: bandType, team: entry.teamKey))
             return row.identified("fst.song-detail.band-row.\(bandType.rawValue).\(index)")
         }
         if let footer {
@@ -159,6 +231,7 @@ final class UKSongBandPreviewView: UIView, UKSongPreviewCard {
                 route: route
             )
             row.update(entry: footer, highlighted: true, route: route)
+            row.setAllowsBand(true)
             views.append(row.identified("fst.song-detail.band-selected.\(bandType.rawValue)"))
         }
         let ids = displayed.map { $0.bandId.isEmpty ? $0.teamKey : $0.bandId }
@@ -190,7 +263,8 @@ final class UKSongBandPreviewView: UIView, UKSongPreviewCard {
     private func makeRow(_ entry: SongBandLeaderboardEntry, highlighted: Bool, route: AppRoute?) -> UKSongBandRowView {
         let row = UKSongBandRowView(entry: entry, highlighted: highlighted, route: route)
         row.onTap = { [weak self, weak row] in
-            guard let navigator = self?.context.navigator, let route = row?.route else { return }
+            guard let navigator = self?.context.navigator, let row, row.allowsBand else { return }
+            let route = row.route
             if case .songBandLeaderboard = route { navigator.selectDetail(route) } else { navigator.push(route) }
         }
         return row
@@ -213,6 +287,7 @@ final class UKSongBandRowView: UIControl {
     private var bandHighlighted: Bool
     private let contents = UKSongBandCardContentsView()
     private var footerLayout: UKSongBandScoreFooterView.Layout
+    private(set) var allowsBand = true
 
     /// Creates the card.
     ///
@@ -268,7 +343,16 @@ final class UKSongBandRowView: UIControl {
         accessibilityLabel = SongBandPreviewText.spokenLabel(entry, selected: highlighted)
         accessibilityHint = SongBandRowNavigation.hint(for: self.route)
         contents.apply(entry: entry, highlighted: highlighted, wrapsMembers: UKFont.isAccessibilitySize(traitCollection),
-                       footerLayout: footerLayout, traits: traitCollection)
+                       footerLayout: footerLayout, traits: traitCollection, showsChevron: allowsBand)
+    }
+
+    func setAllowsBand(_ allowed: Bool) {
+        allowsBand = allowed
+        isUserInteractionEnabled = allowed
+        accessibilityTraits = allowed ? .button : []
+        accessibilityHint = allowed ? SongBandRowNavigation.hint(for: route) : nil
+        contents.apply(entry: entry, highlighted: bandHighlighted, wrapsMembers: UKFont.isAccessibilitySize(traitCollection),
+            footerLayout: footerLayout, traits: traitCollection, showsChevron: allowed)
     }
 
     /// Apply the section's shared footer fit without replacing the row or its action.
@@ -281,7 +365,7 @@ final class UKSongBandRowView: UIControl {
         contents.apply(
             entry: entry, highlighted: bandHighlighted,
             wrapsMembers: UKFont.isAccessibilitySize(traits),
-            footerLayout: layout, traits: traits
+            footerLayout: layout, traits: traits, showsChevron: allowsBand
         )
     }
 

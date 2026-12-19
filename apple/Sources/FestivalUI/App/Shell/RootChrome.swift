@@ -582,6 +582,8 @@ struct VerticalBarActionItem: ToolbarContent {
     /// plain symbol item. HIG Toolbars: "Use `.prominent` for a key action such as
     /// Done/Submit".
     var prominentFill: Color?
+    /// Disabled page actions retain their rail place without becoming actionable.
+    var isEnabled = true
     /// Performs the page's action.
     let action: () -> Void
     @Environment(\.deviceLayout) private var layout
@@ -627,6 +629,7 @@ struct VerticalBarActionItem: ToolbarContent {
             Label(title, systemImage: systemImage)
         }
         .accessibilityIdentifier(identifier)
+        .disabled(!isEnabled)
         if let prominentFill {
             base.buttonStyle(.borderedProminent)
                 .tint(prominentFill)

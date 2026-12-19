@@ -15,10 +15,15 @@ Status: **current**, 2026-12-17.
 - **R7.** A failed cold Songs page recovers from a committed live catalogue revision for the current publication, without a pending publication or stale disk snapshot. Keep the failed state until that boundary is satisfied; never project mismatched rows onto it.
 - **R8.** Recheck committed catalogue provenance after any suspension before adopting rows; a rollover or pending publication observed during the wait invalidates the earlier candidate in both Apple renderers.
 - **R9.** Structured offline data uses the canonical SQLite writer and separate reader gate. `offline-meta` owns only ledger keys; `subject_status:*` and `local:*` are never truncated. Offline engines never consult the artwork network gate or Album Art Sync preference.
+- **R10.** `DataSourceRouter` is the Apple read boundary. Prefer fresh committed data, preserve stale committed data offline, and only live HTTP may advance the observed publication. A cold launch matches non-nil catalogue and related committed IDs; missing provenance never matches. Combo-filtered song band boards are live-only: an unfiltered committed board cannot stand in for them.
+- **R11.** Canonical `ServiceStatusView` / `UKServiceStatusView` and their inline variants own all offline unavailability. The WS-5 wrappers delegate to them; never nest a second status. Page 8 footers omit the boundary action; a deep link may offer `View Top 200`.
+- **R12.** A leaderboard summary is not a selected subject pack. A 24-hour-lagged account without a profile-stat row is absent; never synthesize zero statistics. Non-selected profiles cannot switch identity offline, even when their live identity was previously proven. Gated score and percentile links keep their data, fixed chevron inset and accessibility element; only disclosure and activation disappear.
+- **R13.** Online stale paged boards try live first; transport fallback re-evaluates offline. Exhausted boards clamp to a valid page, and leeway-truncated boards propagate the transport error instead of serving empty or truncated rows. This applies to global instrument/combo, band, song solo, song band boards, and Song Detail's combined band previews (`songBandLeaderboards`). `RankingSnapshotReconciliation` checks atomic post-read facts and permits one correction; if consecutive rollovers exhaust the one-reread budget with a mismatched page, it never adopts the wrong/empty page (falling through live online with `fallbackPage: nil`, or reporting unavailable offline / propagating transport error in fallback).
+- **R14.** Ranking boards and Song Detail band previews use `RankingBoardDisclosure`: an online publication mismatch (comparing retained board provenance against `max(session.publicationId, session.unresolvedPublicationId)`) says updates are loading; offline or transport-fallback stale data uses `OfflineDisclosure` and only response-proven IDs. Negative player-rank 404s preserve verified or unverified provenance; an unverified negative never supplies a current rank or advances publication. UIKit cards, Full/Band Rankings, and Song Detail band previews react to committed/unresolved publication and connectivity, and empty cards retain their selected-player spotlight. HIG `references/hig/accessibility.md`: describe state for VoiceOver; `references/hig/designing-for-ios.md`: adapt to Dynamic Type.
 
 ## Canonical implementation
 
-Apple: `OfflineSyncCopy.swift`, `OfflineSyncUnavailableView.swift`, `UKOfflineSyncUnavailableView.swift`, `OfflineSQLiteStore.swift`.
+Apple: `OfflineSyncCopy.swift`, `OfflineRoutingPolicy.swift`, `DataSourceRouter.swift`, `OfflineSyncUnavailableView.swift`, `UKOfflineSyncUnavailableView.swift`, `ServiceStatusView.swift`, `UKStates.swift`, `OfflineSQLiteStore.swift`.
 
 ## Guards
 
@@ -26,3 +31,5 @@ Apple: `OfflineSyncCopy.swift`, `OfflineSyncUnavailableView.swift`, `UKOfflineSy
 - `offline-availability/sync-offline-guard`
 - `offline-availability/meta-ledger`
 - `offline-availability/offline-network-policy`
+- `offline-availability/offline-local-publication`
+- `offline-availability/offline-router-boundary`

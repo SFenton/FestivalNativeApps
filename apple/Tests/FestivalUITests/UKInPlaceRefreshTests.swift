@@ -135,8 +135,9 @@ struct UKInPlaceRefreshTests {
           {"bandId":"b","bandType":"Band_Duets","teamKey":"b","members":[],"score":90,"rank":2,"accuracy":900,
            "isFullCombo":false,"stars":5,"season":1,"difficulty":0,"percentile":2}]}]}
         """.utf8))
+        let payload = SongBandLeaderboardsPayload(response: response, publicationId: 1, observedPublicationId: 1, isStale: false)
         let session = FestivalSession(factory: { throw FestivalAPIError.invalidResource })
-        let preview = UKSongBandPreviewView(song: song, bandType: .duets, state: .loaded(response),
+        let preview = UKSongBandPreviewView(song: song, bandType: .duets, state: .loaded(payload),
                                             context: UKContext(session: session), onRetry: {})
         let body = preview.currentBody
         let rows = body.map { descendants($0).compactMap { $0 as? UKSongBandRowView } } ?? []
@@ -144,7 +145,7 @@ struct UKInPlaceRefreshTests {
         preview.state = .loading
         preview.state = .failed(.offline)
         #expect(preview.currentBody === body)
-        preview.state = .loaded(response)
+        preview.state = .loaded(payload)
         #expect(preview.currentBody === body)
         let after = body.map { descendants($0).compactMap { $0 as? UKSongBandRowView } } ?? []
         #expect(after.count == 2)

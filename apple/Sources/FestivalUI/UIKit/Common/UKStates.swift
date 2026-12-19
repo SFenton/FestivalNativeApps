@@ -506,18 +506,23 @@ final class UKServiceStatusView: UIView {
     ///   - retry: Called by the button and when the countdown ends.
     init(_ issue: ServiceIssue, title: String, scope: String? = nil, systemImage: String? = nil, retry: @escaping () -> Void,
          message: String? = nil, action: StatusAction? = nil, titleIdentifier: String = "fst.service-status.title",
-         messageIdentifier: String = "fst.service-status.message") {
+         messageIdentifier: String = "fst.service-status.message", navigator: (any UKNavigating)? = nil,
+         onViewTop: (() -> Void)? = nil) {
         self.issue = issue
         self.scope = scope ?? title
         self.retry = retry
         self.fallbackTitle = title
         self.messageOverride = message
-        self.action = action
-        scroll = message == nil ? UKScrollView() : UKCentredFillView(padding: 24)
+        self.action = action ?? Self.offlineAction(issue, navigator: navigator, onViewTop: onViewTop)
+        let resolvedMessage = message ?? Self.offlineMessage(issue)
+        let resolvedImage = systemImage ?? Self.offlineSymbol(issue)
+        let resolvedTitleID = Self.offlineTitleID(issue) ?? titleIdentifier
+        let resolvedMessageID = Self.offlineMessageID(issue) ?? messageIdentifier
+        scroll = resolvedMessage == nil ? UKScrollView() : UKCentredFillView(padding: 24)
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         let heading = issue.title ?? title
-        let symbol = UIImageView(image: UIImage(systemName: systemImage ?? ServiceStatusView.symbolName(for: issue)))
+        let symbol = UIImageView(image: UIImage(systemName: resolvedImage ?? ServiceStatusView.symbolName(for: issue)))
         symbol.preferredSymbolConfiguration = UIImage.SymbolConfiguration(font: UKFont.font(.largeTitle))
         symbol.tintColor = issue.retriesAutomatically ? BrandUIColors.gold : BrandUIColors.textPrimary
         symbol.contentMode = .scaleAspectFit
@@ -526,9 +531,9 @@ final class UKServiceStatusView: UIView {
             symbol.addSymbolEffect(.pulse, options: .repeating)
         }
         let titleLabel = UKLabel(heading, style: .title2, weight: .bold, alignment: .center).asHeader()
-        titleLabel.accessibilityIdentifier = titleIdentifier
-        let messageLabel = UKLabel(message ?? issue.message, style: .body, alignment: .center)
-        messageLabel.accessibilityIdentifier = messageIdentifier
+        titleLabel.accessibilityIdentifier = resolvedTitleID
+        let messageLabel = UKLabel(resolvedMessage ?? issue.message, style: .body, alignment: .center)
+        messageLabel.accessibilityIdentifier = resolvedMessageID
         countdownLabel.accessibilityIdentifier = "fst.service-status.countdown"
         countdownLabel.isHidden = true
         var configuration = UIButton.Configuration.plain()
@@ -577,6 +582,31 @@ final class UKServiceStatusView: UIView {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    static func offlineAction(_ issue: ServiceIssue, navigator: (any UKNavigating)?, onViewTop: (() -> Void)?) -> StatusAction? {
+        StatusAction.offline(issue, openSettings: { [weak navigator] in navigator?.openSyncSettings(focusRequest: $0) }, onViewTop: onViewTop)
+    }
+    static func offlineMessage(_ issue: ServiceIssue) -> String? {
+        if case .offlineUnavailable(.sync) = issue { return issue.message }
+        if case .offlineUnavailable(.publicationMismatchPaused) = issue { return issue.message }
+        if case .offlineUnavailable(.beyondTopN) = issue { return issue.message }
+        return nil
+    }
+    static func offlineSymbol(_ issue: ServiceIssue) -> String? {
+        if case let .offlineUnavailable(state) = issue { return state.symbolName }
+        return nil
+    }
+    static func offlineTitleID(_ issue: ServiceIssue) -> String? {
+        if case .offlineUnavailable(.sync) = issue { return OfflineSyncAccessibility.title }
+        if case let .offlineUnavailable(.profileDetailRequiresConnection(kind)) = issue {
+            return OfflineUnavailability.profileDetailRequiresConnection(kind).identifier
+        }
+        return nil
+    }
+    static func offlineMessageID(_ issue: ServiceIssue) -> String? {
+        if case .offlineUnavailable(.sync) = issue { return OfflineSyncAccessibility.message }
+        return nil
+    }
 
     private func configureRetryButton(_ configuration: inout UIButton.Configuration) {
         retryButton.accessibilityIdentifier = action?.identifier ?? "fst.service-status.retry"
@@ -668,14 +698,16 @@ final class UKServiceStatusInlineView: UIView {
     ///   - retry: Called by the button and when the countdown ends.
     init(_ issue: ServiceIssue, scope: String, showsRetryButton: Bool = true, fallbackTitle: String? = nil, retry: @escaping () -> Void,
          action: StatusAction? = nil, message: String? = nil, systemImage: String? = nil, titleIdentifier: String = "fst.service-status.title",
-         messageIdentifier: String = "fst.service-status.message") {
+         messageIdentifier: String = "fst.service-status.message", navigator: (any UKNavigating)? = nil,
+         onViewTop: (() -> Void)? = nil) {
         self.issue = issue
         self.scope = scope
         self.retry = retry
         self.showsRetryButton = showsRetryButton
-        self.action = action
-        self.messageOverride = message
-        self.systemImage = systemImage
+        self.action = action ?? UKServiceStatusView.offlineAction(issue, navigator: navigator, onViewTop: onViewTop)
+        let resolvedMessage = message ?? UKServiceStatusView.offlineMessage(issue)
+        self.messageOverride = resolvedMessage
+        self.systemImage = systemImage ?? UKServiceStatusView.offlineSymbol(issue)
         titleText = issue.title ?? fallbackTitle ?? issue.message
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
@@ -687,12 +719,12 @@ final class UKServiceStatusInlineView: UIView {
         symbol.setContentCompressionResistancePriority(.required, for: .horizontal)
         symbol.isAccessibilityElement = false
         let title = UKLabel(titleText, style: .footnote)
-        title.accessibilityIdentifier = titleIdentifier
+        title.accessibilityIdentifier = UKServiceStatusView.offlineTitleID(issue) ?? titleIdentifier
         countdown.isHidden = true
         var textViews: [UIView] = [title]
-        if let message {
+        if let message = resolvedMessage {
             let body = UKLabel(message, style: .footnote)
-            body.accessibilityIdentifier = messageIdentifier
+            body.accessibilityIdentifier = UKServiceStatusView.offlineMessageID(issue) ?? messageIdentifier
             textViews.append(body)
         }
         textViews.append(countdown)
@@ -706,7 +738,7 @@ final class UKServiceStatusInlineView: UIView {
         lead.translatesAutoresizingMaskIntoConstraints = false
         addSubview(lead)
         lead.leadingAnchor.constraint(equalTo: leadingAnchor).isActive = true
-        if showsRetryButton {
+        if showsRetryButton && (self.action?.title != nil || self.action == nil) {
             retryButton.accessibilityIdentifier = action?.identifier ?? "fst.service-status.retry"
             retryButton.addAction(UIAction { [weak self] _ in
                 if let handler = self?.action?.handler { handler() } else { self?.retry() }
@@ -831,9 +863,11 @@ final class UKFreshnessDisclosureView: UIView {
     /// - Parameters:
     ///   - message: Text.
     ///   - symbol: SF Symbol name.
-    init(message: String, symbol: String) {
+    ///   - identifier: Optional accessibility identifier for the notice.
+    init(message: String, symbol: String, identifier: String? = nil) {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
+        accessibilityIdentifier = identifier
         backgroundColor = BrandUIColors.cardBackground
         layer.cornerRadius = 12
         layer.cornerCurve = .continuous

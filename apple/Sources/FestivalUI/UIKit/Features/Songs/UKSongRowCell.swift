@@ -360,7 +360,7 @@ final class UKSongRowCell: UICollectionViewCell, UKBindingKeyed {
                     keepFades: DebugAnimationOverride.keepFades, fadeInEnabled: UKFadeIn.isEnabled)
                 if let value = row.mutableValues.first(where: { !$0.isHidden }) {
                     UKInPlaceValueUpdater.crossfade(value, motion: motion) {
-                        row.configure(input, width: width, traits: traits)
+                        self.row.configure(input, width: width, traits: traits)
                     }
                 } else {
                     row.configure(input, width: width, traits: traits)

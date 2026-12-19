@@ -444,13 +444,14 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
             guard let self else { return }
             // Diffable cell configuration can read the band state after observation has ended.
             _ = self.session.bandLoadState
+            _ = self.session.pausedPublicationId
             _ = self.context.shell?.layout
             self.recompute()
         }
     }
 
     private func observeEverything() {
-        syncObserver = UKSyncRefreshObserver(session: session, domains: [.songs, .shop, .selectedPlayerScores, .selectedBandScores, .publication], view: view) { [weak self] in
+        syncObserver = UKSyncRefreshObserver(session: session, domains: [.songs, .shop, .selectedPlayerScores, .selectedBandScores, .publication, .offlineData], view: view) { [weak self] in
             self?.adoptInPlace()
         }
         observations.observe { [weak self] in self?.installFilterPlacement() }
@@ -653,7 +654,7 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
         if case .loaded = state,
            let committed = session.committedCatalogPayload,
            SongsCatalogSource.canApplyQuietUpdate(committed, publicationId: session.publicationId,
-               pendingPublicationId: session.pendingPublicationId) {
+               pendingPublicationId: session.unresolvedPublicationId) {
             guard session.selectedPlayer == nil || session.hasCurrentPlayerScores(forCatalogue: committed.observedPublicationId)
                 || session.playerLoadState == .syncing,
                 session.selectedBand == nil || session.hasCurrentBandScores(forCatalogue: committed.observedPublicationId)
@@ -857,19 +858,22 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
             }
             var adopted = updated
             if !SongsCatalogSource.canAdoptReloadedPayload(adopted, publicationId: session.publicationId,
-                pendingPublicationId: session.pendingPublicationId, revision: session.publicationRevision,
+                pendingPublicationId: session.unresolvedPublicationId, revision: session.publicationRevision,
                 startedRevision: startedRevision) {
-                guard prior == nil else { return }
+                guard prior == nil else {
+                    if userInitiated { recompute() }
+                    return
+                }
                 await session.awaitPublicationStaging()
                 try Task.checkCancellation()
                 guard session.publicationRevision == startedRevision else { return }
                 if let committed = session.committedCatalog,
                    SongsCatalogSource.canAdoptReloadedPayload(committed, publicationId: session.publicationId,
-                       pendingPublicationId: session.pendingPublicationId, revision: session.publicationRevision,
+                       pendingPublicationId: session.unresolvedPublicationId, revision: session.publicationRevision,
                        startedRevision: startedRevision) {
                     adopted = committed
                 } else if !SongsCatalogSource.canAdoptReloadedPayload(adopted, publicationId: session.publicationId,
-                    pendingPublicationId: session.pendingPublicationId, revision: session.publicationRevision,
+                    pendingPublicationId: session.unresolvedPublicationId, revision: session.publicationRevision,
                     startedRevision: startedRevision) {
                     let refreshed = try await session.currentCatalog()
                     try Task.checkCancellation()
@@ -878,11 +882,11 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
                     guard session.publicationRevision == startedRevision else { return }
                     if let committed = session.committedCatalog,
                        SongsCatalogSource.canAdoptReloadedPayload(committed, publicationId: session.publicationId,
-                           pendingPublicationId: session.pendingPublicationId, revision: session.publicationRevision,
+                           pendingPublicationId: session.unresolvedPublicationId, revision: session.publicationRevision,
                            startedRevision: startedRevision) {
                         adopted = committed
                     } else if SongsCatalogSource.canAdoptReloadedPayload(refreshed, publicationId: session.publicationId,
-                        pendingPublicationId: session.pendingPublicationId, revision: session.publicationRevision,
+                        pendingPublicationId: session.unresolvedPublicationId, revision: session.publicationRevision,
                         startedRevision: startedRevision) {
                         adopted = refreshed
                     } else {
@@ -934,7 +938,7 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
                   self.isVisible, !self.refreshing, self.searchText == self.settledSearch,
                   let payload = self.session.committedCatalogPayload,
                   SongsCatalogSource.canApplyQuietUpdate(payload, publicationId: self.session.publicationId,
-                      pendingPublicationId: self.session.pendingPublicationId) else {
+                      pendingPublicationId: self.session.unresolvedPublicationId) else {
                 return
             }
             let revision = self.session.catalogRevision
