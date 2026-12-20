@@ -66,6 +66,9 @@ struct SongBandLeaderboardContent: View {
     @Binding var bandType: BandType
     @State private var page: Int
     @State private var state: RankLoadState<Shown> = .loading
+    @State private var settledKey: RequestKey?
+    @State private var loadGeneration = 0
+    @State private var lastSyncToken: SyncRefreshToken?
     /// The last loaded page and the request it answered: keeps the footer and pager in
     /// place while the next page loads, so only the rows reload (issue #93).
     @State private var shown: Shown?
@@ -346,6 +349,26 @@ struct SongBandLeaderboardContent: View {
             focusPending = false
             page = 1
         }
+        .task(id: session.syncToken(for: [.publication, .offlineData])) {
+            let token = session.syncToken(for: [.publication, .offlineData])
+            guard let previous = lastSyncToken else {
+                lastSyncToken = token
+                return
+            }
+            guard previous != token else { return }
+            lastSyncToken = token
+            await InPlaceRefreshTask.run { await load() }
+        }
+        .onChange(of: session.dataRouter.connectivity) { old, new in
+            guard old != new else { return }
+            if new == .offline {
+                shown = nil
+                settledKey = nil
+                state = .failed(.offlineUnavailable(.profileDetailRequiresConnection(.bandSongLeaderboard)))
+            } else {
+                Task { await load() }
+            }
+        }
         .task(id: requestKey) { await load() }
     }
 
@@ -402,7 +425,8 @@ struct SongBandLeaderboardContent: View {
             if let payload = chromePayload {
                 RankingsPagerView(
                     page: page, totalPages: payload.leaderboard.pageCount,
-                    idPrefix: "fst.song-band-leaderboard", topPadding: spacing.pagerTop
+                    idPrefix: "fst.song-band-leaderboard", topPadding: spacing.pagerTop,
+                    offlinePageLimit: nil
                 ) { destination in
                     page = destination
                 }
@@ -482,6 +506,7 @@ struct SongBandLeaderboardContent: View {
                 }
                 .accessibilityLabel(action.footerLabel(for: .band, rank: entry.rank))
                 .accessibilityIdentifier("fst.song-band-leaderboard.spotlight-jump")
+                .disabled(!SelectedScoreFooterRow.allowsJump(rank: entry.rank, connectivity: session.dataRouter.connectivity))
             }
         }
         .reportsSelectedRowHeight($selectedRowHeight)
@@ -543,15 +568,25 @@ struct SongBandLeaderboardContent: View {
     ///
     /// - Parameter proxy: The page's scroll reader, to bring a focused row into view.
     /// - Returns: The content for the current state; nothing while loading.
+    private func fullBoardRetryAction(for issue: ServiceIssue) -> StatusAction? {
+        if case .offlineUnavailable(.profileDetailRequiresConnection(.bandSongLeaderboard)) = issue {
+            return .retry {
+                session.dataRouter.retry()
+                Task { await load() }
+            }
+        }
+        return nil
+    }
+
     @ViewBuilder
     private func gatedContent(proxy: ScrollViewProxy) -> some View {
         switch state {
         case .loading:
             EmptyView()
         case let .failed(issue):
-            ServiceStatusView(issue, title: "Band scores unavailable") {
+            ServiceStatusView(issue, title: "Band scores unavailable", retry: {
                 Task { await load() }
-            }
+            }, action: fullBoardRetryAction(for: issue), onViewTop: nil)
             .frame(maxWidth: .infinity, minHeight: gateMinHeight)
         case let .loaded(result):
             let payload = result.payload
@@ -578,7 +613,7 @@ struct SongBandLeaderboardContent: View {
                             // The selected player's band, or the band this page was
                             // opened for, gets the purple highlight (web `isSelected`).
                             SongBandPreviewRow(
-                                entry: entry, highlighted: isHighlighted(entry, in: payload.leaderboard)
+                                entry: entry, highlighted: isHighlighted(entry, in: payload.leaderboard), routingSession: session
                             )
                             .accessibilityIdentifier("fst.song-band-leaderboard.row.\(entry.id)")
                             .frame(maxWidth: .infinity)
@@ -654,14 +689,17 @@ struct SongBandLeaderboardContent: View {
     /// Load the current page, rejecting late responses from a previous selection.
     private func load() async {
         let requested = requestKey
-        state = .loading
+        let isBackground = InPlaceRefreshTask.isBackground
+        loadGeneration += 1
+        let generation = loadGeneration
+        if !isBackground { state = .loading }
         do {
             let payload = try await session.songBandLeaderboard(
                 songId: song.songId, bandType: requested.bandType, page: requested.page, pageSize: 25,
                 accountId: requested.accountId
             )
             try Task.checkCancellation()
-            guard requested == requestKey else { return }
+            guard requested == requestKey, loadGeneration == generation else { return }
             let corrected = min(max(1, requested.page), payload.leaderboard.pageCount)
             if corrected != requested.page {
                 page = corrected
@@ -669,13 +707,21 @@ struct SongBandLeaderboardContent: View {
             }
             let result = Shown(key: requested, payload: payload)
             shown = result
+            settledKey = requested
             state = .loaded(result)
         } catch is CancellationError {
             return
         } catch let error as URLError where error.code == .cancelled {
             return
         } catch {
-            guard requested == requestKey else { return }
+            guard requested == requestKey, loadGeneration == generation else { return }
+            if error is OfflineRoutingError {
+                shown = nil
+                settledKey = nil
+                state = .failed(ServiceIssue(error))
+                return
+            }
+            if isBackground, settledKey == requested, case .loaded = state { return }
             state = .failed(ServiceIssue(error))
         }
     }

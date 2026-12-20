@@ -95,6 +95,11 @@ struct PlayerProfileContent: View {
 
     @State private var phase = PlayerProfilePhase.loading
     @State private var retryRevision = 0
+    @State private var loadGeneration = 0
+    @State private var lastSyncToken: SyncRefreshToken?
+    @State private var lastOfflineToken: SyncRefreshToken?
+    @State private var lastNonOfflineToken: SyncRefreshToken?
+    @State private var settledKey: LoadKey?
     /// `LoadKey` whose read finished (successfully or as a known "syncing" state); a
     /// reappearance with the same key skips reloading. `PlayerProfileContent` backs
     /// both the Statistics tab root and the pushed `/player/:accountId` route, both
@@ -130,15 +135,21 @@ struct PlayerProfileContent: View {
     /// Catalogue songs by ID, read with the profile: Filter Invalid Scores needs their
     /// CHOpt maximums and population tiers (pattern `invalid-scores` R9).
     @State private var songsById: [String: Song] = [:]
+    @State private var summary: PlayerProfileSummary?
+    @State private var summaryNotice: OfflineSyncAvailability?
+    @State private var tier = OfflineProfileTier.unknown
+    @State private var committedRankingScopes: Set<String> = []
+    @State private var selectionPausedBySyncing = false
+    @State private var lastSelfSyncedSelectedRevision: Int?
 
     private struct LoadKey: Hashable {
         let accountId: String
         let retry: Int
-        let publicationRevision: Int
+
     }
 
     private var loadKey: LoadKey {
-        LoadKey(accountId: accountId, retry: retryRevision, publicationRevision: session.publicationRevision)
+        LoadKey(accountId: accountId, retry: retryRevision)
     }
 
     /// Whether `phase` reflects a finished read worth remembering in `loadedKey`
@@ -197,11 +208,25 @@ struct PlayerProfileContent: View {
         payload.filteringInvalidScores(songsById: songsById, leeway: invalidScoreLeeway)
     }
 
+    private var isSelectedSessionSyncingPaused: Bool {
+        isSelected && (
+            session.playerLoadState == .syncing
+            || session.selectedPlayerSyncingPaused
+            || session.isSelectedPlayerPendingSyncing(accountId: accountId)
+        )
+    }
+
+    private var isSyncingPaused: Bool {
+        selectionPausedBySyncing || isSelectedSessionSyncingPaused
+    }
+
     /// Select, Switch or Deselect for the shown account; nil while loading or paused.
     private var identity: ProfileIdentityAction? {
         guard case let .available(payload) = shownPhase else { return nil }
+        if isSelected { return .deselect }
+        guard !isSyncingPaused, payload.isSelectionEligible else { return nil }
         return PlayerProfileTiles.identity(
-            isSelected: isSelected, payloadPublicationId: payload.publicationId,
+            isSelected: false, payloadPublicationId: payload.publicationId,
             sessionPublicationId: session.publicationId, hasSelectedPlayer: session.selectedPlayer != nil
         )
     }
@@ -221,18 +246,76 @@ struct PlayerProfileContent: View {
         if case let .available(payload) = shownPhase, let name = payload.profile.displayName {
             return name
         }
-        return routeDisplayName ?? accountId
+        return summary?.displayName ?? routeDisplayName ?? accountId
     }
 
     var body: some View {
         content
             .festivalNavigationTitle(displayName)
             .festivalTitleDisplayMode(.large)
-            .task(id: loadKey) {
-                guard loadedKey != loadKey else { return }
+            .task(id: session.syncToken(for: [.publication, .selectedPlayerScores, .selectedBandScores, .songs, .offlineData])) {
+                let token = session.syncToken(for: [.publication, .selectedPlayerScores, .selectedBandScores, .songs, .offlineData])
+                let offline = session.syncToken(for: [.offlineData])
+                let nonOffline = session.syncToken(for: [.publication, .selectedPlayerScores, .selectedBandScores, .songs])
+                guard let previous = lastSyncToken else {
+                    lastSyncToken = token
+                    lastOfflineToken = offline
+                    lastNonOfflineToken = nonOffline
+                    return
+                }
+                guard previous != token else { return }
+                let onlyOffline = lastOfflineToken != offline && lastNonOfflineToken == nonOffline
+                let isSelfSync: Bool = {
+                    guard let rev = lastSelfSyncedSelectedRevision,
+                          rev == session.selectedPlayerScoresSyncRevision,
+                          let prev = lastNonOfflineToken,
+                          prev.values.count == nonOffline.values.count,
+                          prev.values.count > 1,
+                          prev.values[1] == rev - 1,
+                          lastOfflineToken == offline else { return false }
+                    var expected = prev.values
+                    expected[1] = rev
+                    return nonOffline.values == expected
+                }()
+                lastSyncToken = token
+                lastOfflineToken = offline
+                lastNonOfflineToken = nonOffline
+                if isSelfSync { return }
+                if onlyOffline, case .available = shownPhase, summary == nil, !isSyncingPaused {
+                    committedRankingScopes = await session.dataRouter.committedPlayerRankingScopes(
+                        instruments: visibleInstruments, metrics: RankingMetric.enabled(experimentalRanks: true).map(\.rawValue)
+                    )
+                    return
+                }
                 let key = loadKey
-                await load()
-                if !Task.isCancelled && loadFinished { loadedKey = key }
+                var committed = false
+                await InPlaceRefreshTask.run { committed = await load() }
+                if committed, !Task.isCancelled, loadKey == key, loadFinished {
+                    settledKey = key
+                    loadedKey = key
+                }
+            }
+            .onChange(of: session.playerLoadState) { _, newState in
+                if isSelected && (newState == .syncing || session.selectedPlayerSyncingPaused) {
+                    selectionPausedBySyncing = true
+                }
+            }
+            .onChange(of: session.selectedPlayerSyncingPaused) { _, paused in
+                if isSelected && paused {
+                    selectionPausedBySyncing = true
+                }
+            }
+            .task(id: loadKey) {
+                guard loadedKey != loadKey else {
+                    settledKey = loadKey
+                    return
+                }
+                let key = loadKey
+                let committed = await load()
+                if committed, !Task.isCancelled, loadKey == key, loadFinished {
+                    settledKey = key
+                    loadedKey = key
+                }
             }
             .confirmationDialog(
                 "Switch selected profile?", isPresented: $switchPending,
@@ -241,7 +324,7 @@ struct PlayerProfileContent: View {
                 Button("Switch Profile", role: .destructive) {
                     let link = pendingLink
                     pendingLink = nil
-                    if select(), let link { navigate(link) }
+                    if select(expectedIdentity: .switchTo), let link { navigate(link) }
                 }
                 Button("Cancel", role: .cancel) { pendingLink = nil }
             } message: {
@@ -265,12 +348,13 @@ struct PlayerProfileContent: View {
                             title: identity.title, systemImage: identity.systemImage,
                             identifier: identity.railAccessibilityIdentifier,
                             prominentFill: identity.prominentFill,
+                            isEnabled: allowsIdentity,
                             action: { perform(identity) }
                         )
                     } else {
                         // Its own header button (operator: not part of a bottom bar).
                         ProfileIdentityToolbarItem(
-                            action: identity, perform: perform
+                            action: identity, isEnabled: allowsIdentity, perform: perform
                         )
                     }
                 } else if !layout.sectionChrome.isVerticalBar, showsIdentityPlaceholder, plannedIdentity != .deselect {
@@ -278,6 +362,15 @@ struct PlayerProfileContent: View {
                     ProfileIdentityToolbarItem(
                         action: plannedIdentity,
                         isEnabled: false, perform: perform
+                    )
+                } else if layout.sectionChrome.isVerticalBar,
+                          session.dataRouter.connectivity == .offline || isSyncingPaused,
+                          !isSelected, case .available = shownPhase, plannedIdentity != .deselect {
+                    VerticalBarActionItem(
+                        title: plannedIdentity.title, systemImage: plannedIdentity.systemImage,
+                        identifier: plannedIdentity.railAccessibilityIdentifier,
+                        prominentFill: plannedIdentity.prominentFill, isEnabled: false,
+                        action: { perform(plannedIdentity) }
                     )
                 }
                 QuickLinksToolbarItem(quickLinks)
@@ -296,6 +389,7 @@ struct PlayerProfileContent: View {
     /// selected player's own page.
     private var macProfileCommands: ProfilePageMenuCommands {
         if let identity, identity != .deselect {
+            if session.dataRouter.connectivity == .offline { return ProfilePageMenuCommands(identity: identity) }
             return ProfilePageMenuCommands(identity: identity, performIdentity: { perform(identity) })
         }
         if showsIdentityPlaceholder, plannedIdentity != .deselect {
@@ -319,13 +413,14 @@ struct PlayerProfileContent: View {
             ServiceUnavailableView(
                 title: "Scores Are Syncing",
                 message: "\(displayName)'s public scores are still syncing. Try again shortly.",
-                retry: { retryRevision += 1 }
+                retry: { session.dataRouter.retry(); retryRevision += 1 }
             )
             .accessibilityIdentifier("fst.player.syncing")
         case let .failed(issue):
-            ServiceStatusView(issue, title: "Profile Unavailable") { retryRevision += 1 }
+            ServiceStatusView(issue, title: "Profile Unavailable") { session.dataRouter.retry(); retryRevision += 1 }
             .accessibilityIdentifier("fst.player.error")
         case let .available(raw):
+            if let summary { summaryContent(summary) } else {
             let payload = effective(raw)
             // iPhone Duo inner display, portrait: overview on top, graphs as swipeable
             // cards below (`PlayerProfileDualSource.swift`).
@@ -336,22 +431,63 @@ struct PlayerProfileContent: View {
                     session: session, accountId: accountId, payload: payload, instruments: visibleInstruments
                 )
             }
+            }
         }
+    }
+
+    private func summaryContent(_ summary: PlayerProfileSummary) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                if let summaryNotice, retainedSyncingMessage == nil {
+                    ServiceStatusInline(.offlineUnavailable(.sync(summaryNotice)), scope: "player-summary", fallbackTitle: summaryNotice.title, retry: {})
+                }
+                if let syncingMessage = retainedSyncingMessage {
+                    retainedSyncingNoticeView(message: syncingMessage)
+                }
+                if filterInvalidScores {
+                    Text("Only unfiltered global ranking statistics are available offline.")
+                        .font(.footnote)
+                        .foregroundStyle(FestivalText.deemphasized)
+                        .accessibilityIdentifier("fst.player.offline-summary-note")
+                }
+                ForEach(visibleInstruments, id: \.self) { instrument in
+                    if summary.ranks[instrument] != nil {
+                        FestivalGlassSection {
+                            VStack(alignment: .leading, spacing: 8) {
+                                InstrumentSectionHeader(instrument, size: .medium)
+                                PlayerStatGrid(tiles: PlayerProfileTiles.gate(PlayerProfileTiles.summary(summary, instrument: instrument, link: tileLink), using: linkState),
+                                    scope: instrument.rawValue, onSelect: open)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                }
+            }
+            .padding(16)
+        }
+        .accessibilityIdentifier("fst.player.available")
     }
 
     private func profileScroll(_ payload: PlayerProfilePayload) -> some View {
         let notice = identityNotice(payload)
+        let freshness = retainedFreshnessDisclosure(payload)
         // The notices card, when shown, takes the first stagger slot; everything else
         // follows it, so the first visible item always fades in first.
-        let first = (notice != nil || actionError != nil) ? 1 : 0
+        let hasNotice = (notice != nil || actionError != nil || retainedSyncingMessage != nil)
+        let first = (hasNotice ? 1 : 0) + (freshness != nil ? 1 : 0)
         return ScrollView {
             // New content fades in as it loads: sections stagger like the web's
             // `PlayerPage` `useStagger` (`Common/FadeInOnLoad.swift`). No avatar/name
             // card: the large navigation title already names the player (issue #97).
             VStack(alignment: .leading, spacing: 20) {
-                if first == 1 {
+                if hasNotice {
                     identityNotices(notice)
                         .festivalFadeIn(isLoaded: true, index: 0)
+                }
+                if let freshness {
+                    FreshnessDisclosure(message: freshness.message, symbol: freshness.symbol)
+                        .accessibilityIdentifier("fst.player.stale-disclosure")
+                        .festivalFadeIn(isLoaded: true, index: hasNotice ? 1 : 0)
                 }
                 overallSection(payload)
                     .festivalFadeIn(isLoaded: true, index: first)
@@ -409,14 +545,65 @@ struct PlayerProfileContent: View {
         )
     }
 
-    /// Selection-pause notice and Select/Switch error, in one card shown only while
-    /// either applies. The page title already names the player, so there is no
+    private func retainedFreshnessDisclosure(_ payload: PlayerProfilePayload) -> (message: String, symbol: String)? {
+        guard retainedSyncingMessage == nil else { return nil }
+        let offline = session.dataRouter.connectivity == .offline
+        let unresolved = session.unresolvedPublicationId != nil
+        let mismatch = session.publicationId.map { live in
+            payload.observedPublicationId > 0 && payload.observedPublicationId != live
+        } ?? false
+        guard payload.isStale || (payload.isLocal && (unresolved || mismatch)) else { return nil }
+        let message = OfflineDisclosure.label(.scores, publicationId: payload.publicationId)
+        let symbol = offline ? "wifi.slash" : "arrow.triangle.2.circlepath"
+        return (message, symbol)
+    }
+
+    private var retainedSyncingMessage: String? {
+        guard isSyncingPaused, session.dataRouter.connectivity != .offline else { return nil }
+        if isSelected {
+            return "\(displayName)'s public scores are still syncing. Updated score filters are paused until syncing finishes."
+        }
+        return "\(displayName)'s public scores are still syncing. Profile selection is paused until updated scores arrive."
+    }
+
+    private func retainedSyncingNoticeView(message: String) -> some View {
+        ServiceStatusInline(
+            .other(message: message),
+            scope: "player-syncing",
+            showsRetryButton: true,
+            fallbackTitle: "Scores Are Syncing",
+            retry: { retryRetainedSyncing() },
+            message: message,
+            action: .custom(
+                title: "Retry",
+                identifier: "fst.player.syncing-notice.retry",
+                handler: { retryRetainedSyncing() }
+            ),
+            systemImage: "arrow.triangle.2.circlepath",
+            titleIdentifier: "fst.player.syncing-notice.title",
+            messageIdentifier: "fst.player.syncing-notice.message"
+        )
+        .accessibilityIdentifier("fst.player.syncing-notice")
+    }
+
+    private func retryRetainedSyncing() {
+        session.dataRouter.retry()
+        Task { @MainActor in
+            await InPlaceRefreshTask.run { _ = await load() }
+        }
+    }
+
+    /// Selection-pause notice, retained-syncing notice, and Select/Switch error, in one card
+    /// shown only while any applies. The page title already names the player, so there is no
     /// avatar or name here (issue #97). The action itself is a toolbar item
     /// (`ProfileIdentityToolbarItem` in `ProfileIdentityAction.swift`).
     ///
     /// - Parameter notice: Current pause reason, if any.
     private func identityNotices(_ notice: PlayerProfileIdentityNotice?) -> some View {
         FestivalGlassSection {
+            if let syncingMessage = retainedSyncingMessage {
+                retainedSyncingNoticeView(message: syncingMessage)
+            }
             if let notice {
                 Text(notice.message)
                     .font(.footnote)
@@ -438,6 +625,7 @@ struct PlayerProfileContent: View {
     ///
     /// - Parameter action: Action chosen in the accessory or toolbar.
     private func perform(_ action: ProfileIdentityAction) {
+        if session.dataRouter.connectivity == .offline, !isSelected { return }
         switch action {
         case .select: select()
         case .switchTo: switchPending = true
@@ -449,11 +637,18 @@ struct PlayerProfileContent: View {
     ///
     /// - Returns: Whether the player is now selected.
     @discardableResult
-    private func select() -> Bool {
-        guard case let .available(payload) = shownPhase else { return false }
+    private func select(expectedIdentity: ProfileIdentityAction? = nil) -> Bool {
+        guard session.dataRouter.connectivity != .offline || isSelected else { return false }
+        guard let currentIdentity = identity,
+              currentIdentity == .select || currentIdentity == .switchTo,
+              expectedIdentity == nil || currentIdentity == expectedIdentity,
+              case let .available(payload) = shownPhase,
+              payload.isSelectionEligible,
+              let payloadPublicationId = payload.publicationId,
+              payloadPublicationId == session.publicationId else { return false }
         let result = PlayerSearchResult(accountId: payload.profile.accountId, displayName: displayName)
         do {
-            try session.selectPlayer(result, from: payload)
+            try session.selectPlayer(result, from: payload, requireResponseProof: true)
             actionError = nil
             return true
         } catch {
@@ -470,8 +665,28 @@ struct PlayerProfileContent: View {
     /// - Parameter link: The web's target for the tile.
     /// - Returns: The link to attach, or nil.
     private func tileLink(_ link: PlayerStatLink?) -> PlayerStatLink? {
-        PlayerProfileTiles.tileLink(link, hasNavigator: navigator != nil, isSelected: isSelected, hasIdentity: identity != nil)
+        if session.dataRouter.connectivity == .offline {
+            return navigator == nil ? nil : link
+        }
+        if isSyncingPaused, let link, link.requiresSelection { return nil }
+        return PlayerProfileTiles.tileLink(link, hasNavigator: navigator != nil, isSelected: isSelected, hasIdentity: identity != nil)
     }
+
+    private func linkState(_ link: PlayerStatLink?) -> TileLinkState {
+        ProfileLinkCapabilities.resolve(
+            tier: tier,
+            connectivity: session.dataRouter.connectivity,
+            isRankingAvailable: { link in
+                if case let .fullRankings(instrument, rankBy) = link {
+                    return committedRankingScopes.contains("\(instrument.rawValue)|\(rankBy)")
+                }
+                return false
+            },
+            localPageLimit: OfflineSyncLimits.maxOfflinePage
+        )(link)
+    }
+
+    private var allowsIdentity: Bool { session.dataRouter.connectivity != .offline }
 
     /// Follow a tapped tile, selecting a viewed player first (web `withProfileSwitch`):
     /// Select immediately, Switch after confirmation, and while selection is paused
@@ -479,7 +694,9 @@ struct PlayerProfileContent: View {
     ///
     /// - Parameter link: The tapped tile's link.
     private func open(_ link: PlayerStatLink) {
-        switch PlayerProfileTiles.decision(for: link, isSelected: isSelected, identity: identity) {
+        if isSyncingPaused, link.requiresSelection { return }
+        switch PlayerProfileTiles.decision(for: linkState(link), isSelected: isSelected, identity: identity,
+                                           connectivity: session.dataRouter.connectivity) {
         case .navigate:
             navigate(link)
         case .selectThenNavigate:
@@ -511,7 +728,7 @@ struct PlayerProfileContent: View {
         VStack(alignment: .leading, spacing: 8) {
             FestivalSectionHeader("Global Statistics")
                 .padding(.horizontal, 4)
-            PlayerStatGrid(tiles: PlayerProfileTiles.overall(stats, visible: visible, link: tileLink), scope: "overview", onSelect: open)
+            PlayerStatGrid(tiles: PlayerProfileTiles.overall(stats, visible: visible, link: tileLink), scope: "overview", onSelect: open, linkState: linkState)
         }
         // `.contain` first, or the identifier replaces every tile's own.
         .accessibilityElement(children: .contain)
@@ -545,12 +762,13 @@ struct PlayerProfileContent: View {
                     session: session, accountId: accountId, instrument: instrument,
                     tiles: instrumentTiles(payload, stats: stats),
                     preloaded: rankPreloads[instrument],
-                    linkFilter: tileLink, onSelect: open
+                    expectedPublicationId: payload.observedPublicationId > 0 ? payload.observedPublicationId : payload.publicationId,
+                    linkFilter: tileLink, onSelect: open, linkState: linkState
                 )
                 if !DualSourcePolicy.isActive(layout) {
                     PlayerPercentileTableCard(
                         buckets: payload.profile.percentileBuckets(instrument), instrument: instrument,
-                        linkFilter: tileLink, onSelect: open
+                        linkFilter: tileLink, onSelect: open, linkState: linkState
                     )
                 }
             }
@@ -600,27 +818,110 @@ struct PlayerProfileContent: View {
     /// instrument's ranking and rank history, and only then show the page (web
     /// `PlayerPage` `dataReady`). Rankings are preloaded from the raw scores, so turning
     /// the filter off later finds them ready.
-    private func load() async {
-        phase = .loading
+    @discardableResult
+    private func load() async -> Bool {
+        let key = loadKey
+        let isBackground = InPlaceRefreshTask.isBackground
+        loadGeneration += 1
+        let generation = loadGeneration
+        let canRetain = isBackground && settledKey == key
+        if !canRetain {
+            selectionPausedBySyncing = false
+            phase = .loading
+        }
         do {
             let loaded = try await PlayerProfileLoader.load(
                 session: session, accountId: accountId, instruments: visibleInstruments
             )
-            songsById = loaded.songsById
-            guard let payload = loaded.payload else {
-                phase = .syncing
-                return
+            guard !Task.isCancelled, loadKey == key, loadGeneration == generation else { return false }
+            let isSuperseded = loaded.supersededSelectedRead
+                || loaded.selectedReadStamp.map { session.isSelectedPlayerReadSuperseded($0) } == true
+            if !isSuperseded, let rev = loaded.selfSyncedSelectedRevision {
+                lastSelfSyncedSelectedRevision = rev
             }
+            if isSuperseded {
+                committedRankingScopes = loaded.committedRankingScopes
+                if case .available = phase {
+                    if isSelectedSessionSyncingPaused {
+                        selectionPausedBySyncing = true
+                    }
+                    return false
+                }
+                if isSelectedSessionSyncingPaused {
+                    songsById = loaded.songsById
+                    summary = nil
+                    summaryNotice = nil
+                    selectionPausedBySyncing = false
+                    phase = .syncing
+                    settledKey = key
+                    return true
+                }
+                if let stamp = loaded.selectedReadStamp,
+                   stamp.isLocal,
+                   session.isLocalReadSupersededOnlyByPendingAvailable(stamp),
+                   let retained = loaded.payload {
+                    songsById = loaded.songsById
+                    summary = loaded.summary
+                    summaryNotice = loaded.notice
+                    tier = loaded.tier
+                    rankPreloads = loaded.extras.ranks
+                    historyPreloads = loaded.extras.histories
+                    selectionPausedBySyncing = false
+                    phase = .available(retained)
+                    settledKey = key
+                    return true
+                }
+                if let stamp = loaded.selectedReadStamp,
+                   stamp.isLocal,
+                   session.dataRouter.connectivity == .offline,
+                   stamp == session.currentSelectedProfileReadStamp(accountId: stamp.accountId, isLocal: true) {
+                    songsById = [:]
+                    summary = nil
+                    summaryNotice = nil
+                    tier = .unknown
+                    selectionPausedBySyncing = false
+                    phase = .failed(.offline)
+                    settledKey = key
+                    return true
+                }
+                return await load()
+            }
+            songsById = loaded.songsById
+            summary = loaded.summary
+            summaryNotice = loaded.notice
+            tier = loaded.tier
+            committedRankingScopes = loaded.committedRankingScopes
+            guard let payload = loaded.payload else {
+                if canRetain, case .available = phase {
+                    selectionPausedBySyncing = true
+                    return false
+                }
+                selectionPausedBySyncing = false
+                phase = .syncing
+                settledKey = key
+                return true
+            }
+            selectionPausedBySyncing = false
             rankPreloads = loaded.extras.ranks
             historyPreloads = loaded.extras.histories
             phase = .available(payload)
+            settledKey = key
+            return true
         } catch is CancellationError {
-            return
+            return false
         } catch let error as URLError where error.code == .cancelled {
-            return
+            return false
         } catch {
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, loadKey == key, loadGeneration == generation else { return false }
+            if canRetain, case .available = phase {
+                if isSelectedSessionSyncingPaused {
+                    selectionPausedBySyncing = true
+                }
+                return false
+            }
+            selectionPausedBySyncing = false
             phase = .failed(ServiceIssue(error))
+            return true
         }
     }
 }

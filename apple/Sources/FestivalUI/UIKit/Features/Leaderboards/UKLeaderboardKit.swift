@@ -211,6 +211,8 @@ struct UKLeaderboardRow {
     var bare = false
     /// Runs when the row is tapped or activated; nil for a read-only row.
     var onTap: (() -> Void)?
+    /// Stable rendered-input signature for selective in-place reconfiguration.
+    var bindingSignature: String? = nil
 }
 
 /// The one collection-view cell every leaderboard board uses: flat grouped-row content,

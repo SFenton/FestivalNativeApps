@@ -137,6 +137,7 @@ private final class UKScoreBlockCell: UKSelfSizingCell {
     static let capacity = 4
     private let stack = UIStackView()
     private var slots: [(part: UIView, control: UKCardRowControl, divider: UKHairlineView)] = []
+    private var signatures: [String?] = []
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -157,9 +158,18 @@ private final class UKScoreBlockCell: UKSelfSizingCell {
                 stack.addArrangedSubview(divider)
                 stack.addArrangedSubview(control)
                 slots.append((part, control, divider))
+                signatures.append(nil)
             }
             let slot = slots[i]
-            row.apply(slot.part)
+            let prior = signatures[i]
+            if prior != nil, prior != row.bindingSignature, UKInPlaceRefresh.isReconcilingInPlace {
+                UKInPlaceValueUpdater.crossfade(slot.part, motion: .resolve(reason: .backgroundSync, hasLoadedContent: true,
+                    reduceMotion: UKAccessibility.reduceMotion, stillBackground: DebugAnimationOverride.stillBackground,
+                    keepFades: DebugAnimationOverride.keepFades, fadeInEnabled: UKFadeIn.isEnabled)) { row.apply(slot.part) }
+            } else {
+                row.apply(slot.part)
+            }
+            signatures[i] = row.bindingSignature
             slot.control.onTap = row.onTap
             slot.control.isUserInteractionEnabled = row.onTap != nil
             slot.control.isHidden = false
@@ -170,6 +180,7 @@ private final class UKScoreBlockCell: UKSelfSizingCell {
             slot.control.onTap = nil
             slot.divider.isHidden = true
         }
+        for index in inputs.count..<signatures.count { signatures[index] = nil }
     }
 
     /// The individual score's frame, not the chunk used to realize it.
@@ -201,6 +212,10 @@ final class UKBoardView: UIView, UICollectionViewDelegate, UKScrollReflowSource 
         let id: String
         let isRow: Bool
         var isBlock = false
+        var blockStart: Int? {
+            guard isBlock, id.hasPrefix("block:"), let ordinal = Int(id.dropFirst(6)) else { return nil }
+            return ordinal * UKScoreBlockCell.capacity
+        }
     }
 
     /// The reload gate around the list.
@@ -221,11 +236,27 @@ final class UKBoardView: UIView, UICollectionViewDelegate, UKScrollReflowSource 
     private var rows: [String: UKLeaderboardRow] = [:]
     private var rowOrder: [String] = []
     private var rowIndex: [String: Int] = [:]
+    private var rowSignatures: [String: String] = [:]
+    private nonisolated(unsafe) var voiceOverObserver: NSObjectProtocol?
+    private var focusedRow: String?
+    #if DEBUG
+    private var voiceOverOverride: Bool?
+    private var focusViewOverride: ((String) -> UIView?)?
+    #endif
+    private var voiceOverRunning: Bool {
+        #if DEBUG
+        if let voiceOverOverride { return voiceOverOverride }
+        #endif
+        return UIAccessibility.isVoiceOverRunning
+    }
+    private var accessibilityPost: (UIView) -> Void = { UIAccessibility.post(notification: .layoutChanged, argument: $0) }
+    private var refreshReason: InPlaceRefreshReason = .userIntentChange
     private var blockSize = 1
     private var pendingBlockLanding: (
         id: String, position: UICollectionView.ScrollPosition,
         scrolledBarTopInset: CGFloat, clearingHeader: String?
     )?
+    private var pendingSnapshot: (() -> Void)?
     private var lastChromeHeight: CGFloat = -1
     private var lastViewportSize: CGSize = .zero
     private var windowLayout: DeviceLayout = .standardPhone
@@ -330,6 +361,10 @@ final class UKBoardView: UIView, UICollectionViewDelegate, UKScrollReflowSource 
         }
         collectionView.register(UKBoardHostCell.self, forCellWithReuseIdentifier: UKBoardHostCell.bareReuseIdentifier)
         collectionView.register(UKScoreBlockCell.self, forCellWithReuseIdentifier: UKScoreBlockCell.reuse)
+        collectionView.ukScrollReflowOnSettle { [weak self] in self?.flushPendingSnapshot() }
+        voiceOverObserver = NotificationCenter.default.addObserver(
+            forName: UIAccessibility.voiceOverStatusDidChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in MainActor.assumeIsolated { self?.reconfigureRows() } }
         collectionView.translatesAutoresizingMaskIntoConstraints = false
         listHost.translatesAutoresizingMaskIntoConstraints = false
         listHost.addSubview(collectionView)
@@ -388,6 +423,8 @@ final class UKBoardView: UIView, UICollectionViewDelegate, UKScrollReflowSource 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
+    deinit { if let voiceOverObserver { NotificationCenter.default.removeObserver(voiceOverObserver) } }
+
     private final class LayoutBox {
         weak var board: UKBoardView?
     }
@@ -403,9 +440,11 @@ final class UKBoardView: UIView, UICollectionViewDelegate, UKScrollReflowSource 
                     cell.bindBare(row)
                     return cell
                 }
-                if item.isBlock, let start = rowIndex[item.id] {
+                if item.isBlock, let start = item.blockStart {
                     let cell = collectionView.dequeueReusableCell(withReuseIdentifier: UKScoreBlockCell.reuse, for: indexPath) as! UKScoreBlockCell
-                    let inputs = rowOrder[start..<min(start + UKScoreBlockCell.capacity, rowOrder.count)].compactMap { rows[$0] }
+                    let inputs = start < rowOrder.count
+                        ? rowOrder[start..<min(start + UKScoreBlockCell.capacity, rowOrder.count)].compactMap { rows[$0] }
+                        : []
                     cell.bind(inputs, startsAt: start)
                     return cell
                 }
@@ -441,16 +480,52 @@ final class UKBoardView: UIView, UICollectionViewDelegate, UKScrollReflowSource 
     ///   - keepingHeadUnderBar: The scrolled-away header to keep above the viewport.
     func setContent(
         headViews: [(id: String, view: UIView)], rowItems: [(id: String, row: UKLeaderboardRow)],
-        tailViews: [(id: String, view: UIView)] = [], keepingHeadUnderBar: String? = nil
+        tailViews: [(id: String, view: UIView)] = [], keepingHeadUnderBar: String? = nil,
+        refreshReason: InPlaceRefreshReason = .userIntentChange
     ) {
+        if refreshReason != .userIntentChange,
+           collectionView.ukScrollReflowIsActive
+           || collectionView.isTracking || collectionView.isDragging || collectionView.isDecelerating {
+            pendingSnapshot = { [weak self] in
+                self?.setContent(
+                    headViews: headViews, rowItems: rowItems, tailViews: tailViews,
+                    keepingHeadUnderBar: keepingHeadUnderBar, refreshReason: refreshReason
+                )
+            }
+            return
+        }
+        pendingSnapshot = nil
+        self.refreshReason = refreshReason
         pendingBlockLanding = nil
+        var seen = Set<String>()
+        let rowItems = rowItems.filter { seen.insert($0.id).inserted }
+        let priorFocus = voiceOverRunning ? focusedRow ?? focusedLogicalRow() : nil
+        let oldOrder = rowOrder
+        let oldSignatures = rowSignatures
         let nextHeadOrder = headViews.map(\.id)
         let nextRowOrder = rowItems.map(\.id)
         let nextTailOrder = tailViews.map(\.id)
+        let nextSignatures = Dictionary(uniqueKeysWithValues: rowItems.compactMap { item in
+            item.row.bindingSignature.map { (item.id, $0) }
+        })
+        let changed = Set(nextRowOrder.filter { nextSignatures[$0] == nil || oldSignatures[$0] != nextSignatures[$0] })
+        let visible = collectionView.indexPathsForVisibleItems.compactMap { path -> String? in
+            guard let item = dataSource.itemIdentifier(for: path), item.isRow else { return nil }
+            if let start = item.blockStart { return oldOrder.indices.contains(start) ? oldOrder[start] : nil }
+            return item.id
+        }
+        let leading = ukScrollReflowPosition(in: collectionView)?.anchor.identifier
+        let anchor = leading?.hasPrefix("row:") == true ? String(leading!.dropFirst(4)) : visible.first
+        let plan = InPlaceDiffPlan(old: oldOrder, new: nextRowOrder, visible: visible, anchor: anchor, reconfigured: changed)
+        let offset = collectionView.contentOffset.y
+        let capturedViewportY = plan.survivingAnchor.flatMap { rowFrame($0) }.map { $0.minY - offset }
+        let preMinOffset = -collectionView.adjustedContentInset.top
+        let wasAtTop = offset <= preMinOffset + 0.5
         (nextHeadOrder + nextTailOrder).forEach {
             _ = headReuseIdentifiers.identifier(for: $0)
         }
-        if headOrder != nextHeadOrder || rowOrder != nextRowOrder || tailOrder != nextTailOrder {
+        if refreshReason == .userIntentChange,
+           headOrder != nextHeadOrder || rowOrder != nextRowOrder || tailOrder != nextTailOrder {
             collectionView.ukScrollReflowIntentDidChange()
         }
         heads = Dictionary(uniqueKeysWithValues: (headViews + tailViews).map { ($0.id, $0.view) })
@@ -460,6 +535,7 @@ final class UKBoardView: UIView, UICollectionViewDelegate, UKScrollReflowSource 
         rows = Dictionary(uniqueKeysWithValues: rowItems.map { ($0.id, $0.row) })
         rowOrder = nextRowOrder
         rowIndex = Dictionary(uniqueKeysWithValues: rowOrder.enumerated().map { ($1, $0) })
+        rowSignatures = nextSignatures
         var snapshot = NSDiffableDataSourceSnapshot<Section, Item>()
         snapshot.appendSections([.head, .rows, .tail])
         let headItems = headOrder.map { Item(id: $0, isRow: false) }
@@ -469,11 +545,58 @@ final class UKBoardView: UIView, UICollectionViewDelegate, UKScrollReflowSource 
         snapshot.appendItems(rowItemsList, toSection: .rows)
         snapshot.appendItems(tailItems, toSection: .tail)
         let existing = Set(dataSource.snapshot().itemIdentifiers)
-        snapshot.reconfigureItems((headItems + rowItemsList + tailItems).filter { existing.contains($0) })
+        let rowChanges: [Item]
+        if blockSize > 1 {
+            let ordinals = Set(Self.changedBlocks(old: oldOrder, new: rowOrder, changed: changed, size: blockSize))
+            rowChanges = rowItemsList.filter { item in
+                guard let start = item.blockStart else { return false }
+                return ordinals.contains(start / blockSize) && existing.contains(item)
+            }
+        } else {
+            rowChanges = rowItemsList.filter { existing.contains($0) && (changed.contains($0.id) || !oldOrder.contains($0.id)) }
+        }
+        snapshot.reconfigureItems((headItems + tailItems).filter { existing.contains($0) } + rowChanges)
         // Diffing against estimated heights can clamp the old offset before the result fits.
         restoringHeadOffset = keepingHeadUnderBar != nil
-        dataSource.apply(snapshot, animatingDifferences: false) { [weak self] in
-            self?.refreshMaterialDecorations()
+        let motion = InPlaceRefreshMotion.resolve(
+            reason: self.refreshReason, hasLoadedContent: !oldOrder.isEmpty,
+            reduceMotion: UKAccessibility.reduceMotion,
+            stillBackground: DebugAnimationOverride.stillBackground,
+            keepFades: DebugAnimationOverride.keepFades,
+            fadeInEnabled: UKFadeIn.isEnabled
+        )
+        UKInPlaceRefresh.reconcile {
+            let animate = self.refreshReason != .userIntentChange && plan.animatesStructure
+                && motion.animatesDifferences && !self.voiceOverRunning
+            let update = {
+                self.dataSource.apply(snapshot, animatingDifferences: animate) { [weak self] in
+                    guard let self else { return }
+                    self.refreshMaterialDecorations()
+                    if !animate, self.refreshReason != .userIntentChange,
+                       let capturedViewportY, let id = plan.survivingAnchor, let currentFrameMinY = self.rowFrame(id)?.minY {
+                        let postOffset = self.collectionView.contentOffset.y
+                        let postMinOffset = -self.collectionView.adjustedContentInset.top
+                        let postMaxOffset = max(
+                            postMinOffset,
+                            self.collectionView.contentSize.height - self.collectionView.bounds.height
+                                + self.collectionView.adjustedContentInset.bottom
+                        )
+                        let currentViewportY = currentFrameMinY - postOffset
+                        self.collectionView.contentOffset.y = plan.clampedTargetOffset(
+                            capturedViewportY: capturedViewportY, currentViewportY: currentViewportY,
+                            currentOffset: postOffset, minOffset: postMinOffset, maxOffset: postMaxOffset, wasAtTop: wasAtTop)
+                    }
+                }
+            }
+            if animate { update() } else { UIView.performWithoutAnimation { update(); self.collectionView.layoutIfNeeded() } }
+        }
+        if let focus = priorFocus,
+           !rowOrder.contains(focus) {
+            let fallback = UKDiffableRefreshCoordinator<Section, Item, String>.nearestSibling(to: focus, old: oldOrder, new: rowOrder)
+            if let fallback, let view = focusView(for: fallback) {
+                accessibilityPost(view)
+            }
+            focusedRow = nil
         }
         debugAppliedMaterialCount = 0
         updateMaterialProbe()
@@ -485,15 +608,73 @@ final class UKBoardView: UIView, UICollectionViewDelegate, UKScrollReflowSource 
         }
     }
 
+    private func flushPendingSnapshot() {
+        guard !collectionView.ukScrollReflowIsActive,
+              !collectionView.isTracking, !collectionView.isDragging, !collectionView.isDecelerating,
+              let pending = pendingSnapshot else { return }
+        pendingSnapshot = nil
+        pending()
+    }
+
+    /// Marks a logical row as the accessibility focus when a board owns that focus explicitly.
+    func setFocusedRow(_ id: String?) { focusedRow = id }
+
+    /// Installs a test-only focus notification sink; production always uses VoiceOver.
+    func setAccessibilityPost(_ post: @escaping (UIView) -> Void) { accessibilityPost = post }
+
+    #if DEBUG
+    /// Supplies VoiceOver and focus resolution to deterministic host tests.
+    func setVoiceOverForTest(_ running: Bool, focusView: @escaping (String) -> UIView?) {
+        voiceOverOverride = running
+        focusViewOverride = focusView
+    }
+    #endif
+
+    /// The existing chunk ordinals to reconfigure, excluding newly appended tail chunks.
+    static func changedBlocks(old: [String], new: [String], changed: Set<String>, size: Int) -> [Int] {
+        let size = max(1, size)
+        let oldCount = (old.count + size - 1) / size
+        let newCount = (new.count + size - 1) / size
+        let first = new.indices.first {
+            (!old.indices.contains($0) || old[$0] != new[$0]) || changed.contains(new[$0])
+        } ?? new.count
+        return min(oldCount, newCount) > 0 && first / size < min(oldCount, newCount)
+            ? Array((first / size)..<min(oldCount, newCount)) : []
+    }
+
+    private func focusedLogicalRow() -> String? {
+        let focused = UIAccessibility.focusedElement(using: .notificationVoiceOver) as? UIView
+        var current = focused
+        while let view = current {
+            if let id = view.accessibilityIdentifier, let match = rowOrder.first(where: { id == $0 || id.hasSuffix(".\($0)") }) { return match }
+            if let cell = view as? UICollectionViewCell, let path = collectionView.indexPath(for: cell),
+               let item = dataSource.itemIdentifier(for: path), item.isRow, !item.isBlock { return item.id }
+            current = view.superview
+        }
+        return nil
+    }
+
+    private func focusView(for id: String) -> UIView? {
+        #if DEBUG
+        if let focusViewOverride { return focusViewOverride(id) }
+        #endif
+        guard let index = rowIndex[id] else { return nil }
+        let item = blockSize > 1 ? Item(id: "block:\(index / blockSize)", isRow: true, isBlock: true) : Item(id: id, isRow: true)
+        guard let path = dataSource.indexPath(for: item) else { return nil }
+        return collectionView.cellForItem(at: path)
+    }
+
     /// The row ids in display order.
     var rowIDs: [String] { rowOrder }
 
     private func snapshotRowItems() -> [Item] {
         let chunked = columns == 1 && !separateCards && rowSpacing == 0
-            && !traitCollection.preferredContentSizeCategory.isAccessibilityCategory && !rowOrder.isEmpty
+            && !traitCollection.preferredContentSizeCategory.isAccessibilityCategory && !voiceOverRunning && !rowOrder.isEmpty
             && rows.values.allSatisfy { $0.kind == .song && !$0.bare && !$0.isSelectedBand }
         blockSize = chunked ? UKScoreBlockCell.capacity : 1
-        return stride(from: 0, to: rowOrder.count, by: blockSize).map { Item(id: rowOrder[$0], isRow: true, isBlock: chunked) }
+        return stride(from: 0, to: rowOrder.count, by: blockSize).map {
+            Item(id: chunked ? "block:\($0 / blockSize)" : rowOrder[$0], isRow: true, isBlock: chunked)
+        }
     }
 
     /// Sets the number of columns and re-segments the rows.
@@ -537,7 +718,7 @@ final class UKBoardView: UIView, UICollectionViewDelegate, UKScrollReflowSource 
     func rebindFittedRows(_ rowItems: [(id: String, row: UKLeaderboardRow)]) -> Bool {
         let ids = rowItems.map(\.id)
         guard ids == rowOrder else { return false }
-        rows = Dictionary(uniqueKeysWithValues: rowItems.map { ($0.id, $0.row) })
+        rows = Dictionary(rowItems.map { ($0.id, $0.row) }, uniquingKeysWith: { first, _ in first })
         reconfigureRows()
         return true
     }
@@ -810,6 +991,10 @@ final class UKBoardView: UIView, UICollectionViewDelegate, UKScrollReflowSource 
 
     func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) { finishBlockLanding() }
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) { pendingBlockLanding = nil }
+    func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+        if !decelerate { flushPendingSnapshot() }
+    }
+    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { flushPendingSnapshot() }
 
     /// Brings the result immediately below a scrolled-away header to the top.
     ///
@@ -907,7 +1092,7 @@ final class UKBoardView: UIView, UICollectionViewDelegate, UKScrollReflowSource 
             guard let item = dataSource.itemIdentifier(for: path), item.isRow else { continue }
             if item.isBlock {
                 guard let block = collectionView.cellForItem(at: path) as? UKScoreBlockCell,
-                      let start = rowIndex[item.id] else { continue }
+                      let start = item.blockStart else { continue }
                 block.layoutIfNeeded()
                 for index in start..<min(start + UKScoreBlockCell.capacity, rowOrder.count) {
                     if let frame = block.frame(of: index - start, in: scrollView) {

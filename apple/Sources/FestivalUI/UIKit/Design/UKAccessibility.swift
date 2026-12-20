@@ -22,6 +22,31 @@ enum UKAccessibility {
     /// System Reduce Transparency.
     static var systemReduceTransparency: Bool { UIAccessibility.isReduceTransparencyEnabled }
 
+    /// Notification sink used by UIKit accessibility posting helpers. Replaceable in tests
+    /// to directly observe `.announcement`, `.layoutChanged`, and `.screenChanged` posts.
+    static var postNotification: (UIAccessibility.Notification, Any?) -> Void = {
+        UIAccessibility.post(notification: $0, argument: $1)
+    }
+
+    /// Whether VoiceOver is currently running. Replaceable in tests so VoiceOver-gated
+    /// focus-preservation and announcement paths execute on headless simulators.
+    static var isVoiceOverRunning: () -> Bool = { UIAccessibility.isVoiceOverRunning }
+
+    /// Currently focused VoiceOver element. Replaceable in tests to simulate and verify
+    /// focused-element continuity across in-place transitions.
+    static var focusedVoiceOverElement: () -> Any? = {
+        UIAccessibility.focusedElement(using: .notificationVoiceOver)
+    }
+
+    /// Posts a UIKit accessibility notification through ``postNotification``.
+    ///
+    /// - Parameters:
+    ///   - notification: Accessibility notification to post.
+    ///   - argument: Optional focus target or announcement string.
+    static func post(_ notification: UIAccessibility.Notification, argument: Any?) {
+        postNotification(notification, argument)
+    }
+
     /// Whether system Increase Contrast is on for a view's traits (`colorSchemeContrast`).
     ///
     /// - Parameter traits: The view's trait collection.

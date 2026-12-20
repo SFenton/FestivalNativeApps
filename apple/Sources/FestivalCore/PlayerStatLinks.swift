@@ -174,6 +174,15 @@ public enum PlayerStatLink: Hashable, Sendable {
         if case .songs = self { return true }
         return false
     }
+
+    /// The offline data that must exist before the destination can be followed.
+    public var offlineKind: PlayerStatLinkOfflineKind {
+        switch self {
+        case .songs, .songDetail, .bandSongDetail: .scoreNavigation
+        case .fullRankings: .ranking(targetPage: 1)
+        case let .bandRankings(_, _, page): .ranking(targetPage: page)
+        }
+    }
 }
 
 /// The web's stat-tile link table for the overview and per-instrument cards, limited

@@ -43,6 +43,8 @@ enum ServiceStatus: Equatable, Sendable {
     case success
     /// Accepted HTTP 202 syncing envelope.
     case syncing
+    /// An allowlisted negative read that preserves publication provenance.
+    case notFound
 }
 
 // MARK: - Request helper
@@ -96,7 +98,7 @@ extension FestivalAPI {
     /// - Returns: `.success` for 2xx, or `.syncing` for an accepted 202.
     /// - Throws: `.syncing` for an unexpected 202, `.unexpectedNotModified` for a
     ///   stray 304, `.publicReadFrozen` or `.unavailable` for 503, otherwise `.httpStatus`.
-    static func mapStatus(_ response: HTTPResult, acceptsSyncing: Bool) throws -> ServiceStatus {
+    static func mapStatus(_ response: HTTPResult, acceptsSyncing: Bool, acceptsNotFound: Bool = false) throws -> ServiceStatus {
         switch response.status {
         case 202:
             guard acceptsSyncing else { throw FestivalAPIError.syncing }
@@ -109,6 +111,7 @@ extension FestivalAPI {
             if let actionError = ServiceActionError.decode(from: response.data) {
                 throw FestivalAPIError.actionRequired(actionError, httpStatus: response.status)
             }
+            if response.status == 404 && acceptsNotFound { return .notFound }
             if response.status == 503 {
                 let retryAfter = response.header("Retry-After")
                 if let reason = response.header(ServiceFreezeReason.header), !reason.isEmpty {

@@ -37,8 +37,7 @@ public struct SeededSuggestionRng: SuggestionRng, Sendable {
 /// player's score index, ported from the web `SuggestionGenerator`
 /// (`packages/core/src/suggestions/suggestionGenerator.ts`).
 ///
-/// Band-driven pipelines are not included: Suggestions here is solo-profile only (band mode
-/// needs a selected-band context this app doesn't have). Rival-driven `song_rival_*`
+/// Band mode uses the web's six band pipelines. Rival-driven `song_rival_*`
 /// pipelines *are* included once `setRivalData(_:)` supplies a `RivalDataIndex` (built from
 /// `GET /rivals/all` — see `FestivalSession+Suggestions.swift`); with no rival data they
 /// simply never run, same as the web with `rivalData: null`. Everything else the web
@@ -58,15 +57,17 @@ public final class SuggestionGenerator {
         public var fixedDisplayCount: Int?
         /// Current published season; stale-song categories are disabled at 0.
         public var currentSeason: Int
+        public var mode: SuggestionMode
 
         public init(
             seed: UInt32 = 1, disableSkipping: Bool = false, fixedDisplayCount: Int? = nil,
-            currentSeason: Int = 0
+            currentSeason: Int = 0, mode: SuggestionMode = .solo
         ) {
             self.seed = seed
             self.disableSkipping = disableSkipping
             self.fixedDisplayCount = fixedDisplayCount
             self.currentSeason = currentSeason
+            self.mode = mode
         }
     }
 
@@ -83,7 +84,8 @@ public final class SuggestionGenerator {
     private var rng: SuggestionRng
     private let disableSkipping: Bool
     private let fixedDisplayCount: Int?
-    private let currentSeason: Int
+    private var currentSeason: Int
+    private var mode: SuggestionMode
 
     private var songs: [Song] = []
     /// `songs` indexed by `Song.songId`, built alongside `songs` in `setSource` so the
@@ -96,8 +98,17 @@ public final class SuggestionGenerator {
     private var rivalData: RivalDataIndex?
 
     private var emitted = Set<String>()
-    private var pipelines: [() -> [SuggestionCategory]] = []
+    private struct Pipeline {
+        let isRival: Bool
+        let run: () -> [SuggestionCategory]
+    }
+
+    private var pipelines: [Pipeline] = []
+    /// Exposed internally for unit tests verifying rival closure purging.
+    var queuedRivalPipelineCount: Int { pipelines.count(where: \.isRival) }
     private var initialized = false
+    private var queuedRivalIDs = Set<String>()
+    private var queuedGenericRivals = false
 
     private var sessionShownSongs = Set<String>()
     private var recentSongIds: [String] = []
@@ -114,6 +125,7 @@ public final class SuggestionGenerator {
         disableSkipping = options.disableSkipping
         fixedDisplayCount = options.fixedDisplayCount
         currentSeason = options.currentSeason
+        mode = options.mode
     }
 
     /// Inject a custom RNG (tests only); replaces the default seeded one.
@@ -124,6 +136,7 @@ public final class SuggestionGenerator {
         disableSkipping = options.disableSkipping
         fixedDisplayCount = options.fixedDisplayCount
         currentSeason = options.currentSeason
+        mode = options.mode
     }
 
     /// Supply the catalogue and the selected player's score index.
@@ -132,11 +145,44 @@ public final class SuggestionGenerator {
     ///   - songs: Current validated catalogue rows.
     ///   - scoresIndex: `FestivalSession.selectedPlayerScores` (songId → chart → score).
     public func setSource(songs: [Song], scoresIndex: [String: [Instrument: PlayerScore]]) {
+        if case .band = mode { resetMode() }
+        mode = .solo
         self.songs = songs
         self.scoresIndex = scoresIndex
         songsById = songs.reduce(into: [:]) { dict, song in
             if dict[song.songId] == nil { dict[song.songId] = song }
         }
+    }
+
+    /// Starts a clean band source and discards all solo/rival history.
+    public func setBandSource(songs: [Song], bandScores: [String: BandSongPerformanceEntry], bandComboId: String?) {
+        resetMode()
+        mode = .band(bandComboId: bandComboId)
+        rivalData = nil
+        updateBandSourceInPlace(songs: songs, bandScores: bandScores, bandComboId: bandComboId)
+    }
+
+    /// Reconciles a band source without reshuffling its remaining queue or history.
+    public func updateBandSourceInPlace(songs: [Song], bandScores: [String: BandSongPerformanceEntry], bandComboId: String?) {
+        mode = .band(bandComboId: bandComboId)
+        self.songs = songs
+        scoresIndex = SuggestionBandAdapter.scoresIndex(from: bandScores, songs: songs)
+        songsById = songs.reduce(into: [:]) { if $0[$1.songId] == nil { $0[$1.songId] = $1 } }
+    }
+
+    private func resetMode() {
+        emitted.removeAll(); pipelines.removeAll(); initialized = false
+        queuedRivalIDs.removeAll(); queuedGenericRivals = false
+        sessionShownSongs.removeAll(); recentSongIds.removeAll(); recentArtists.removeAll()
+        categorySongHistory.removeAll(); categorySkipStreak.removeAll()
+        firstPlaysMixedLastInstrument.removeAll()
+    }
+
+    /// Updates the current published season used by subsequent stale-song pipelines.
+    ///
+    /// - Parameter season: Effective season number (`0` disables stale categories).
+    public func setCurrentSeason(_ season: Int) {
+        currentSeason = season
     }
 
     /// Inject rival data for the `song_rival_*` pipelines. Pass nil to disable them.
@@ -152,11 +198,41 @@ public final class SuggestionGenerator {
     ///
     /// - Parameter data: Index built by `RivalDataIndex.build(from:)`, or nil to clear it.
     public func setRivalData(_ data: RivalDataIndex?) {
+        if case .band = mode { return }
         rivalData = data
-        guard let data, initialized else { return }
+        guard let data else {
+            pipelines.removeAll(where: \.isRival)
+            queuedGenericRivals = false
+            queuedRivalIDs.removeAll()
+            return
+        }
+        guard initialized else { return }
+        pipelines.removeAll(where: \.isRival)
         var additions = rivalPipelines(data)
         shuffleInPlace(&additions)
         pipelines = additions + pipelines
+        queuedGenericRivals = true
+        queuedRivalIDs = Set(data.songRivals.map(\.accountId))
+    }
+
+    /// Reconciles a live rival index without reshuffling or duplicating queued pipelines.
+    public func updateRivalDataInPlace(_ data: RivalDataIndex?) {
+        if case .band = mode { return }
+        rivalData = data
+        guard let data else {
+            pipelines.removeAll(where: \.isRival)
+            queuedGenericRivals = false
+            queuedRivalIDs.removeAll()
+            return
+        }
+        guard initialized else { return }
+        if !queuedGenericRivals {
+            pipelines.append(contentsOf: genericRivalPipelines())
+            queuedGenericRivals = true
+        }
+        for rival in data.songRivals where queuedRivalIDs.insert(rival.accountId).inserted {
+            pipelines.append(contentsOf: rivalPipelines(rival.accountId))
+        }
     }
 
     /// A catalogue row by ID, or nil if it's left the catalogue (web `findSong`).
@@ -174,7 +250,7 @@ public final class SuggestionGenerator {
         while produced.count < count, !pipelines.isEmpty, safety < 500 {
             safety += 1
             let pipe = pipelines.removeFirst()
-            for category in pipe() {
+            for category in pipe.run() {
                 guard !category.songs.isEmpty, !emitted.contains(category.key) else { continue }
                 emitted.insert(category.key)
                 produced.append(category)
@@ -188,6 +264,8 @@ public final class SuggestionGenerator {
     /// current source, so the same songs can resurface (web "Start New Mix").
     public func resetForEndless() {
         initialized = false
+        queuedRivalIDs = []
+        queuedGenericRivals = false
         pipelines = []
         emitted.removeAll()
         sessionShownSongs.removeAll()
@@ -199,61 +277,75 @@ public final class SuggestionGenerator {
     private func ensurePipelines() {
         guard !initialized else { return }
         initialized = true
+        if case let .band(bandComboId) = mode {
+            let hasCombo = bandComboId.map { !$0.isEmpty } ?? false
+            var list: [Pipeline] = [
+                Pipeline(isRival: false) { [unowned self] in self.bandFirstPlays(hasCombo: hasCombo) },
+                Pipeline(isRival: false) { [unowned self] in self.bandNearFc() },
+                Pipeline(isRival: false) { [unowned self] in self.bandStarProgress() },
+                Pipeline(isRival: false) { [unowned self] in self.bandPercentilePush() },
+                Pipeline(isRival: false) { [unowned self] in self.bandRankImprove() },
+            ]
+            if currentSeason > 0 { list.append(Pipeline(isRival: false) { [unowned self] in self.bandStalePlays() }) }
+            shuffleInPlace(&list)
+            pipelines = list
+            return
+        }
 
-        var list: [() -> [SuggestionCategory]] = [
-            { [unowned self] in self.fcTheseNext() },
-            { [unowned self] in self.fcTheseNextDecade() },
-            { [unowned self] in self.nearFcRelaxed() },
-            { [unowned self] in self.nearFcRelaxedDecade() },
-            { [unowned self] in self.almostSixStars() },
-            { [unowned self] in self.almostSixStarsDecade() },
-            { [unowned self] in self.starGains() },
-            { [unowned self] in self.starGainsDecade() },
-            { [unowned self] in self.firstPlaysMixed() },
-            { [unowned self] in self.firstPlaysMixedDecade() },
-            { [unowned self] in self.unplayedAll() },
-            { [unowned self] in self.unplayedAllDecade() },
-            { [unowned self] in self.varietyPack() },
-            { [unowned self] in self.artistSamplerRotating() },
-            { [unowned self] in self.getMoreStars() },
-            { [unowned self] in self.getMoreStarsDecade() },
-            { [unowned self] in self.almostElite() },
-            { [unowned self] in self.almostEliteDecade() },
-            { [unowned self] in self.percentilePush() },
-            { [unowned self] in self.percentilePushDecade() },
-            { [unowned self] in self.artistFocusUnplayed() },
-            { [unowned self] in self.sameNameSets() },
-            { [unowned self] in self.sameNameNearFc() },
-            { [unowned self] in self.samePercentileBucket() },
+        var list: [Pipeline] = [
+            Pipeline(isRival: false) { [unowned self] in self.fcTheseNext() },
+            Pipeline(isRival: false) { [unowned self] in self.fcTheseNextDecade() },
+            Pipeline(isRival: false) { [unowned self] in self.nearFcRelaxed() },
+            Pipeline(isRival: false) { [unowned self] in self.nearFcRelaxedDecade() },
+            Pipeline(isRival: false) { [unowned self] in self.almostSixStars() },
+            Pipeline(isRival: false) { [unowned self] in self.almostSixStarsDecade() },
+            Pipeline(isRival: false) { [unowned self] in self.starGains() },
+            Pipeline(isRival: false) { [unowned self] in self.starGainsDecade() },
+            Pipeline(isRival: false) { [unowned self] in self.firstPlaysMixed() },
+            Pipeline(isRival: false) { [unowned self] in self.firstPlaysMixedDecade() },
+            Pipeline(isRival: false) { [unowned self] in self.unplayedAll() },
+            Pipeline(isRival: false) { [unowned self] in self.unplayedAllDecade() },
+            Pipeline(isRival: false) { [unowned self] in self.varietyPack() },
+            Pipeline(isRival: false) { [unowned self] in self.artistSamplerRotating() },
+            Pipeline(isRival: false) { [unowned self] in self.getMoreStars() },
+            Pipeline(isRival: false) { [unowned self] in self.getMoreStarsDecade() },
+            Pipeline(isRival: false) { [unowned self] in self.almostElite() },
+            Pipeline(isRival: false) { [unowned self] in self.almostEliteDecade() },
+            Pipeline(isRival: false) { [unowned self] in self.percentilePush() },
+            Pipeline(isRival: false) { [unowned self] in self.percentilePushDecade() },
+            Pipeline(isRival: false) { [unowned self] in self.artistFocusUnplayed() },
+            Pipeline(isRival: false) { [unowned self] in self.sameNameSets() },
+            Pipeline(isRival: false) { [unowned self] in self.sameNameNearFc() },
+            Pipeline(isRival: false) { [unowned self] in self.samePercentileBucket() },
         ]
 
         for instrument in Instrument.allCases {
-            list.append({ [unowned self] in self.unFcInstrument(instrument) })
-            list.append({ [unowned self] in self.unFcInstrumentDecade(instrument) })
-            list.append({ [unowned self] in self.unplayedInstrument(instrument) })
-            list.append({ [unowned self] in self.unplayedInstrumentDecade(instrument) })
-            list.append({ [unowned self] in self.almostEliteInstrument(instrument) })
-            list.append({ [unowned self] in self.almostEliteInstrumentDecade(instrument) })
-            list.append({ [unowned self] in self.percentilePushInstrument(instrument) })
-            list.append({ [unowned self] in self.percentilePushInstrumentDecade(instrument) })
-            list.append({ [unowned self] in self.improveInstrumentRankings(instrument) })
+            list.append(Pipeline(isRival: false) { [unowned self] in self.unFcInstrument(instrument) })
+            list.append(Pipeline(isRival: false) { [unowned self] in self.unFcInstrumentDecade(instrument) })
+            list.append(Pipeline(isRival: false) { [unowned self] in self.unplayedInstrument(instrument) })
+            list.append(Pipeline(isRival: false) { [unowned self] in self.unplayedInstrumentDecade(instrument) })
+            list.append(Pipeline(isRival: false) { [unowned self] in self.almostEliteInstrument(instrument) })
+            list.append(Pipeline(isRival: false) { [unowned self] in self.almostEliteInstrumentDecade(instrument) })
+            list.append(Pipeline(isRival: false) { [unowned self] in self.percentilePushInstrument(instrument) })
+            list.append(Pipeline(isRival: false) { [unowned self] in self.percentilePushInstrumentDecade(instrument) })
+            list.append(Pipeline(isRival: false) { [unowned self] in self.improveInstrumentRankings(instrument) })
             for seasons in 1...5 {
-                list.append({ [unowned self] in self.staleInstrument(instrument, minSeasonsAgo: seasons) })
+                list.append(Pipeline(isRival: false) { [unowned self] in self.staleInstrument(instrument, minSeasonsAgo: seasons) })
             }
             for bucket in Self.percentileBuckets {
-                list.append({ [unowned self] in self.percentileImproveInstrument(instrument, bucket) })
+                list.append(Pipeline(isRival: false) { [unowned self] in self.percentileImproveInstrument(instrument, bucket) })
             }
         }
         for seasons in 1...5 {
-            list.append({ [unowned self] in self.staleGlobal(minSeasonsAgo: seasons) })
+            list.append(Pipeline(isRival: false) { [unowned self] in self.staleGlobal(minSeasonsAgo: seasons) })
         }
         for bucket in Self.percentileBuckets {
-            list.append({ [unowned self] in self.samePercentileBucketSpecific(bucket) })
-            list.append({ [unowned self] in self.percentileImproveBucket(bucket) })
+            list.append(Pipeline(isRival: false) { [unowned self] in self.samePercentileBucketSpecific(bucket) })
+            list.append(Pipeline(isRival: false) { [unowned self] in self.percentileImproveBucket(bucket) })
         }
         for tier in Self.nearMaxTiers {
-            list.append({ [unowned self] in self.nearMaxScore(minGap: tier.minGap, maxGap: tier.maxGap, tierLabel: tier.label) })
-            list.append({ [unowned self] in self.nearMaxScoreDecade(minGap: tier.minGap, maxGap: tier.maxGap, tierLabel: tier.label) })
+            list.append(Pipeline(isRival: false) { [unowned self] in self.nearMaxScore(minGap: tier.minGap, maxGap: tier.maxGap, tierLabel: tier.label) })
+            list.append(Pipeline(isRival: false) { [unowned self] in self.nearMaxScoreDecade(minGap: tier.minGap, maxGap: tier.maxGap, tierLabel: tier.label) })
         }
 
         // Rival-driven pipelines join the same startup shuffle as everything else when rival
@@ -263,6 +355,8 @@ public final class SuggestionGenerator {
         // see that method's doc comment.
         if let rivalData {
             list.append(contentsOf: rivalPipelines(rivalData))
+            queuedGenericRivals = true
+            queuedRivalIDs = Set(rivalData.songRivals.map(\.accountId))
         }
 
         shuffleInPlace(&list)
@@ -275,22 +369,30 @@ public final class SuggestionGenerator {
     ///
     /// - Parameter data: Rival data to close over (same instance as `self.rivalData`).
     /// - Returns: Unshuffled closures, in the same order the web builds them.
-    private func rivalPipelines(_ data: RivalDataIndex) -> [() -> [SuggestionCategory]] {
-        var list: [() -> [SuggestionCategory]] = [
-            { [unowned self] in self.songRivalBattleground() },
-            { [unowned self] in self.songRivalNearFc() },
-            { [unowned self] in self.songRivalStale() },
-            { [unowned self] in self.songRivalStarGains() },
-            { [unowned self] in self.songRivalPctPush() },
-        ]
-        for rival in data.songRivals {
-            list.append({ [unowned self] in self.songRivalGap(rivalId: rival.accountId) })
-            list.append({ [unowned self] in self.songRivalProtect(rivalId: rival.accountId) })
-            list.append({ [unowned self] in self.songRivalSpotlight(rivalId: rival.accountId) })
-            list.append({ [unowned self] in self.songRivalSlipping(rivalId: rival.accountId) })
-            list.append({ [unowned self] in self.songRivalDominate(rivalId: rival.accountId) })
-        }
+    private func rivalPipelines(_ data: RivalDataIndex) -> [Pipeline] {
+        var list = genericRivalPipelines()
+        for rival in data.songRivals { list.append(contentsOf: rivalPipelines(rival.accountId)) }
         return list
+    }
+
+    private func genericRivalPipelines() -> [Pipeline] {
+        [
+            Pipeline(isRival: true) { [unowned self] in self.songRivalBattleground() },
+            Pipeline(isRival: true) { [unowned self] in self.songRivalNearFc() },
+            Pipeline(isRival: true) { [unowned self] in self.songRivalStale() },
+            Pipeline(isRival: true) { [unowned self] in self.songRivalStarGains() },
+            Pipeline(isRival: true) { [unowned self] in self.songRivalPctPush() },
+        ]
+    }
+
+    private func rivalPipelines(_ rivalId: String) -> [Pipeline] {
+        [
+            Pipeline(isRival: true) { [unowned self] in self.songRivalGap(rivalId: rivalId) },
+            Pipeline(isRival: true) { [unowned self] in self.songRivalProtect(rivalId: rivalId) },
+            Pipeline(isRival: true) { [unowned self] in self.songRivalSpotlight(rivalId: rivalId) },
+            Pipeline(isRival: true) { [unowned self] in self.songRivalSlipping(rivalId: rivalId) },
+            Pipeline(isRival: true) { [unowned self] in self.songRivalDominate(rivalId: rivalId) },
+        ]
     }
 
     // MARK: - Shared helpers
@@ -319,7 +421,23 @@ public final class SuggestionGenerator {
         return Double(rank) / Double(total)
     }
 
-    private static func percentileBucket(_ rawPct: Double) -> Int? {
+    /// Band percentile prefers its explicit percentage before rank/population.
+    public static func bandRawPercentile(_ score: PlayerScore) -> Double? {
+        if let percentile = score.percentile, percentile.isFinite, percentile > 0 { return percentile / 100 }
+        guard let rank = score.rank, let total = score.totalEntries, rank > 0, total > 0 else { return nil }
+        return Double(rank) / Double(total)
+    }
+
+    /// Web-exact band percentile display, including its explicit percentage precedence.
+    public static func bandPercentileDisplay(_ score: PlayerScore) -> String? {
+        if let percentile = score.percentile, percentile.isFinite, percentile > 0 {
+            return ScoreFormatting.percentileBucket(percentile: percentile)
+        }
+        guard let rank = score.rank, let total = score.totalEntries, rank > 0, total > 0 else { return nil }
+        return ScoreFormatting.percentileBucket(rank: rank, totalEntries: total)
+    }
+
+    public static func percentileBucket(_ rawPct: Double) -> Int? {
         guard rawPct > 0 else { return nil }
         var topPct = rawPct * 100
         topPct = min(max(topPct, 1), 100)
@@ -331,7 +449,7 @@ public final class SuggestionGenerator {
         return percentileThresholds[index - 1]
     }
 
-    private static func isNearNextBracket(_ rawPct: Double) -> Bool {
+    public static func isNearNextBracket(_ rawPct: Double) -> Bool {
         guard let bucket = percentileBucket(rawPct), bucket > 1 else { return false }
         guard let next = nextLowerThreshold(bucket) else { return false }
         let topPct = rawPct * 100
@@ -471,6 +589,64 @@ public final class SuggestionGenerator {
 
     private func finalize(_ candidates: [Candidate], includeInstrument: Bool) -> [SuggestionSongItem] {
         candidates.map { finalizeOne($0, includeInstrument: includeInstrument) }
+    }
+
+    /// Emits a band category without exposing its internal `.lead` tracker.
+    private func emitBandCategory(
+        key: String, title: String, description: String, type: SuggestionCategoryType, pool: [Candidate]
+    ) -> [SuggestionCategory] {
+        guard shouldEmit(key: key, candidateCount: freshCount(pool)) else { return [] }
+        let selected = selectNewFirst(categoryKey: key, pool: pool, take: displayCount())
+        guard !selected.isEmpty else { return [] }
+        let items = selected.map { candidate in
+            recordRecent(candidate.song)
+            let score = candidate.score
+            return SuggestionSongItem(song: candidate.song, instrument: nil, stars: score?.stars,
+                percent: score?.accuracy.map { $0 / 10_000 }, fullCombo: score?.isFullCombo,
+                percentileDisplay: score.flatMap(Self.bandPercentileDisplay))
+        }
+        return [SuggestionCategory(key: key, title: title, description: description, type: type, instrument: nil, songs: items)]
+    }
+
+    // MARK: - Band pipelines
+
+    private func bandFirstPlays(hasCombo: Bool) -> [SuggestionCategory] {
+        let pool = songs.filter { scoresIndex[$0.songId]?[.lead] == nil }
+            .map { Candidate(song: $0, score: nil, instrument: nil) }
+        return emitBandCategory(key: hasCombo ? "band_unplayed_combo" : "band_unplayed",
+            title: hasCombo ? "First Plays for This Combo" : "First Band Plays",
+            description: hasCombo ? "Songs this band has not played with the active combo yet." : "Songs this band has not played yet.",
+            type: .unplayed, pool: pool)
+    }
+
+    private func bandNearFc() -> [SuggestionCategory] {
+        let pool = candidates(instrument: .lead) { $0.isFullCombo != true && ($0.stars ?? 0) >= 5 && ($0.accuracy ?? 0) >= 920_000 }
+        return emitBandCategory(key: "band_near_fc", title: "Band FC Chase",
+            description: "Strong band runs that are close to a Full Combo.", type: .nearFC, pool: pool)
+    }
+
+    private func bandStarProgress() -> [SuggestionCategory] {
+        let pool = candidates(instrument: .lead) { ($0.stars ?? 0) > 0 && ($0.stars ?? 0) < 6 }
+        return emitBandCategory(key: "band_star_progress", title: "Band Gold Star Push",
+            description: "Band scores with room to gain stars or turn gold.", type: .starProgress, pool: pool)
+    }
+
+    private func bandPercentilePush() -> [SuggestionCategory] {
+        let pool = candidates(instrument: .lead) { Self.bandRawPercentile($0).map(Self.isNearNextBracket) == true }
+        return emitBandCategory(key: "band_pct_push", title: "Band Rank Push",
+            description: "Band scores close to the next percentile bracket.", type: .percentilePush, pool: pool)
+    }
+
+    private func bandRankImprove() -> [SuggestionCategory] {
+        let pool = candidates(instrument: .lead) { ($0.totalEntries ?? 0) > 0 && (Self.bandRawPercentile($0) ?? 0) * 100 > 10 }
+        return emitBandCategory(key: "band_rank_improve", title: "Biggest Band Rank Ups",
+            description: "Lower-ranked band scores where a replay could move the team up.", type: .pctImprove, pool: pool)
+    }
+
+    private func bandStalePlays() -> [SuggestionCategory] {
+        let pool = candidates(instrument: .lead) { ($0.season ?? 0) > 0 && currentSeason - ($0.season ?? 0) >= 1 }
+        return emitBandCategory(key: "band_stale", title: "Band Plays This Season",
+            description: "Band scores that have not been refreshed this season.", type: .stale, pool: pool)
     }
 
     /// Every (song, chart) pair across the catalogue matching a predicate.

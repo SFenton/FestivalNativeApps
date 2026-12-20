@@ -947,7 +947,7 @@ final class SongsJourneyTests: XCTestCase {
         app.launchEnvironment["FST_FIXTURE_SCENARIO"] = "shop-error"
         app.launch()
         let shopPause = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "label CONTAINS %@", "Shop data loads"),
+            predicate: NSPredicate(format: "label CONTAINS %@", "Item Shop data syncs"),
             object: paused
         )
         XCTAssertEqual(
@@ -955,8 +955,9 @@ final class SongsJourneyTests: XCTestCase {
             "Expected a Shop-specific pause; last notice: \(paused.label)"
         )
         XCTAssertTrue(orbit.waitForExistence(timeout: 10))
-        XCTAssertTrue(app.descendants(matching: .any)
+        XCTAssertFalse(app.descendants(matching: .any)
             .matching(identifier: "fst.songs.shop-error").firstMatch.exists)
+        XCTAssertFalse(app.buttons["fst.songs.shop-retry"].exists)
         SongsUITestSupport.openShopFilter(in: app)
         XCTAssertEqual(unavailable.value as? String, "0")
         XCTAssertTrue(app.staticTexts[
@@ -1385,10 +1386,11 @@ final class SongsJourneyTests: XCTestCase {
         app.launch()
         XCTAssertTrue(orbit.waitForExistence(timeout: 15))
         XCTAssertTrue(paused.waitForExistence(timeout: 10))
-        XCTAssertTrue(paused.label.contains("until public Shop data loads"))
-        XCTAssertTrue(app.descendants(matching: .any).matching(
+        XCTAssertTrue(paused.label.contains("until Item Shop data syncs"))
+        XCTAssertFalse(app.descendants(matching: .any).matching(
             identifier: "fst.songs.shop-error"
         ).firstMatch.exists)
+        XCTAssertFalse(app.buttons["fst.songs.shop-retry"].exists)
         XCTAssertLessThan(pulse.frame.minY, orbit.frame.minY)
         XCTAssertTrue(sortState().contains("paused; showing Title"))
         XCTAssertFalse(inShop.exists)
@@ -1759,9 +1761,9 @@ final class SongsJourneyTests: XCTestCase {
             SongsUITestSupport.record(app, name: "songs-unpinned-rollover-left-detail")
         }
         XCTAssertTrue(stayed, "Rollover kept Song Detail: \(app.debugDescription.prefix(2_400))")
-        XCTAssertTrue(app.descendants(matching: .any)["fst.publication.refreshing"]
-            .waitForNonExistence(timeout: 10), "The refresh spinner fades out")
-        XCTAssertTrue(detail.exists, "Song Detail is rebuilt in place, not popped")
+        XCTAssertFalse(app.descendants(matching: .any)["fst.publication.refreshing"].exists,
+                       "A coherent rollover never starts the publication spinner")
+        XCTAssertTrue(detail.exists, "Song Detail stays mounted, not popped")
         XCTAssertFalse(app.staticTexts.matching(
             NSPredicate(format: "label BEGINSWITH %@", "Published scores changed.")
         ).firstMatch.exists)
@@ -1790,7 +1792,7 @@ final class SongsJourneyTests: XCTestCase {
         app.launchEnvironment["FST_LIVE_PUBLICATION_UPDATES"] = "1"
         app.launchEnvironment["FST_UI_TEST_PAGE_ANCHOR"] = "inside"
         app.launch()
-        let song = app.buttons["fst.songs.row.fixture-pulse"]
+        let song = app.buttons["fst.songs.row.fixture-orbit"]
         XCTAssertTrue(song.waitForExistence(timeout: 15))
         song.tap()
         let detail = app.staticTexts["Intensity"]
@@ -1800,29 +1802,18 @@ final class SongsJourneyTests: XCTestCase {
 
         try await SongsUITestSupport.advanceFixturePublication(port: port)
 
-        let refreshed = anchor.waitForExistence(timeout: 45)
-        if !refreshed {
-            SongsUITestSupport.record(app, name: "songs-live-rollover-no-anchor")
-        }
-        XCTAssertTrue(refreshed, "The live loop refreshes the open page with no user action")
-        XCTAssertEqual(anchor.label, "Fixture Pulse", "The anchor names the current page")
-        // One atomic tree: the anchor's value and the hidden content change in the same
-        // update, while the spinner lingers in the tree through its fade-out.
-        let tree = try app.snapshot()
-        let anchorNode = Self.firstNode(in: tree) { $0.identifier == "fst.publication.page-anchor" }
-        if (anchorNode?.value as? String) == "Loading new scores" {
-            XCTAssertNil(
-                Self.firstNode(in: tree) { $0.elementType == .staticText && $0.label == "Intensity" },
-                "Old content is hidden from VoiceOver during the spinner"
-            )
-        }
+        let updatedTitle = app.descendants(matching: .any).matching(
+            NSPredicate(format: "label CONTAINS %@", "Fixture Orbit (v8)")
+        ).firstMatch
+        XCTAssertTrue(
+            updatedTitle.waitForExistence(timeout: 45),
+            "The live loop refreshes the open Song Detail title in place with no user action"
+        )
+        XCTAssertFalse(anchor.exists, "Coherent detail never moves focus to a loading anchor")
         let spinner = app.descendants(matching: .any)["fst.publication.refreshing"]
-        XCTAssertTrue(spinner.waitForNonExistence(timeout: 15), "The refresh spinner fades out")
+        XCTAssertFalse(spinner.exists, "Coherent detail never starts the publication spinner")
 
-        XCTAssertTrue(detail.waitForExistence(timeout: 10), "Song Detail is rebuilt in place")
-        XCTAssertTrue(anchor.exists, "Focus is restored to the page anchor after the rebuild")
-        XCTAssertEqual(anchor.label, "Fixture Pulse")
-        XCTAssertTrue((anchor.value as? String ?? "").isEmpty, "The loading value clears")
+        XCTAssertTrue(detail.waitForExistence(timeout: 10), "Song Detail stays mounted in place")
         XCTAssertFalse(app.staticTexts.matching(
             NSPredicate(format: "label BEGINSWITH %@", "Published scores changed.")
         ).firstMatch.exists)
@@ -1849,7 +1840,7 @@ final class SongsJourneyTests: XCTestCase {
         app.launchEnvironment["FST_LIVE_PUBLICATION_UPDATES"] = "1"
         app.launchEnvironment["FST_UI_TEST_PAGE_ANCHOR"] = "outside"
         app.launch()
-        let song = app.buttons["fst.songs.row.fixture-pulse"]
+        let song = app.buttons["fst.songs.row.fixture-orbit"]
         XCTAssertTrue(song.waitForExistence(timeout: 15))
         song.tap()
         let detail = app.staticTexts["Intensity"]
@@ -1857,19 +1848,20 @@ final class SongsJourneyTests: XCTestCase {
 
         try await SongsUITestSupport.advanceFixturePublication(port: port)
 
-        // The announcement marker persists; the ~1 s spinner can fall between slow queries.
+        let updatedTitle = app.descendants(matching: .any).matching(
+            NSPredicate(format: "label CONTAINS %@", "Fixture Orbit (v8)")
+        ).firstMatch
+        XCTAssertTrue(
+            updatedTitle.waitForExistence(timeout: 45),
+            "The live loop updates the open Song Detail title in place"
+        )
         let announced = app.descendants(matching: .any)["fst.publication.announced"]
-        let refreshed = announced.waitForExistence(timeout: 45)
-        if !refreshed {
-            SongsUITestSupport.record(app, name: "songs-live-rollover-outside-no-announcement")
-        }
-        XCTAssertTrue(refreshed, "The live loop refreshes the open page with no user action")
-        XCTAssertEqual(announced.label, "Loading new scores", "The update is announced instead")
+        XCTAssertFalse(announced.exists, "Silent rollover does not announce a page reload")
         let anchor = app.descendants(matching: .any)["fst.publication.page-anchor"]
         XCTAssertFalse(anchor.exists, "Focus outside the page is not pulled to a page anchor")
         let spinner = app.descendants(matching: .any)["fst.publication.refreshing"]
-        XCTAssertTrue(spinner.waitForNonExistence(timeout: 15), "The refresh spinner fades out")
-        XCTAssertTrue(detail.waitForExistence(timeout: 10), "Song Detail is rebuilt in place")
+        XCTAssertFalse(spinner.exists, "The coherent update never starts a spinner")
+        XCTAssertTrue(detail.waitForExistence(timeout: 10), "Song Detail stays mounted")
         XCTAssertFalse(anchor.exists, "No page anchor after the rebuild either")
         XCTAssertFalse(app.staticTexts.matching(
             NSPredicate(format: "label BEGINSWITH %@", "Published scores changed.")
@@ -1904,46 +1896,29 @@ final class SongsJourneyTests: XCTestCase {
 
         try await SongsUITestSupport.advanceFixturePublication(port: port)
 
-        let refreshed = anchor.waitForExistence(timeout: 45)
-        if !refreshed {
-            SongsUITestSupport.record(app, name: "songs-list-live-rollover-no-anchor")
-        }
-        XCTAssertTrue(refreshed, "The live loop refreshes the Songs list with no user action")
-        XCTAssertEqual(anchor.label, "Songs", "The anchor names the Songs page")
-        // Poll atomic trees for the spinner phase: under the spinner the old List rows are
-        // out of the accessibility tree, the anchor reads the loading state, and the page
-        // tools outside the list stay usable.
-        var spinnerTree: XCUIElementSnapshot?
-        let deadline = Date().addingTimeInterval(10)
-        while spinnerTree == nil, Date() < deadline {
-            let tree = try app.snapshot()
-            if Self.firstNode(in: tree, where: { $0.identifier == "fst.publication.refreshing" }) != nil {
-                spinnerTree = tree
-            }
-        }
-        let tree = try XCTUnwrap(spinnerTree, "The refresh shows the loading spinner")
-        XCTAssertEqual(
-            Self.firstNode(in: tree) { $0.identifier == "fst.publication.page-anchor" }?.value as? String,
-            "Loading new scores"
+        let orbitRow = app.buttons["fst.songs.row.fixture-orbit"]
+        let rolloverWait = await XCTWaiter().fulfillment(
+            of: [XCTNSPredicateExpectation(
+                predicate: NSPredicate(format: "label CONTAINS %@", "Fixture Orbit (v8)"),
+                object: orbitRow
+            )],
+            timeout: 45
         )
-        XCTAssertNil(
-            Self.firstNode(in: tree) { $0.identifier == "fst.songs.row.fixture-pulse" },
-            "Old rows are hidden from VoiceOver during the refresh"
-        )
+        XCTAssertEqual(rolloverWait, .completed, "The visible rollover reveals the new fixture title")
+        XCTAssertTrue(row.exists, "The live loop keeps the Songs list mounted")
+        XCTAssertFalse(anchor.exists, "Coherent rows never move focus to a loading anchor")
+        let tree = try app.snapshot()
         XCTAssertNotNil(
             Self.firstNode(in: tree) { $0.identifier == "fst.songs.sort" },
             "Sort stays put outside the refreshed list"
         )
         let spinner = app.descendants(matching: .any)["fst.publication.refreshing"]
-        XCTAssertTrue(spinner.waitForNonExistence(timeout: 15), "The refresh spinner fades out")
+        XCTAssertFalse(spinner.exists, "Coherent rows never start the publication spinner")
 
-        XCTAssertTrue(row.waitForExistence(timeout: 10), "The Songs list is rebuilt in place")
-        XCTAssertTrue(anchor.exists, "Focus is restored to the page anchor after the rebuild")
-        XCTAssertEqual(anchor.label, "Songs")
-        XCTAssertTrue((anchor.value as? String ?? "").isEmpty, "The loading value clears")
+        XCTAssertTrue(row.waitForExistence(timeout: 10), "The Songs list stays mounted")
         XCTAssertTrue(app.buttons["fst.songs.sort"].exists, "Page tools stayed")
         XCTAssertTrue(
-            app.buttons["fst.songs.row.fixture-orbit"].label.contains("Fixture Orbit (v8)"),
+            orbitRow.label.contains("Fixture Orbit (v8)"),
             "The visible rollover reveals the new fixture title"
         )
         XCTAssertFalse(app.descendants(matching: .any)["fst.songs.navigation-notice"].exists)

@@ -16,6 +16,7 @@ final class UKPlayerHistoryViewController: UKSongBoardViewController {
     private var sortAscending: Bool
     private var loadTask: Task<Void, Never>?
     private var lastKey: String?
+    private var syncObserver: UKSyncRefreshObserver?
     private let observations = UKObservationBag()
 
     /// Creates the page.
@@ -46,7 +47,7 @@ final class UKPlayerHistoryViewController: UKSongBoardViewController {
     private var caption: String { "\(instrument.label) · Score History" }
 
     private var requestKey: String? {
-        session.selectedPlayer.map { "\($0.accountId)|\(session.publicationRevision)" }
+        session.selectedPlayer.map(\.accountId)
     }
 
     private var entries: [ScoreHistoryEntry]? {
@@ -73,10 +74,12 @@ final class UKPlayerHistoryViewController: UKSongBoardViewController {
         boardView.gate.update(key: 0, isLoading: false)
         boardView.collectionView.accessibilityIdentifier = idPrefix
         updatePinnedTitle()
+        syncObserver = UKSyncRefreshObserver(session: session, domains: [.publication, .selectedPlayerScores, .offlineData], view: view) { [weak self] in
+            self?.startLoad(background: true)
+        }
         observations.observe { [weak self] in
             guard let self else { return }
             let key = requestKey
-            _ = session.publicationRevision
             if isViewLoaded, key != lastKey {
                 lastKey = key
                 if key != nil { startLoad() } else { state = .loading; render() }
@@ -84,6 +87,16 @@ final class UKPlayerHistoryViewController: UKSongBoardViewController {
         }
         lastKey = requestKey
         if requestKey != nil { startLoad() } else { render() }
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        syncObserver?.viewWillAppear()
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        syncObserver?.viewDidAppear()
     }
 
     override func layoutKeyChanged() { render() }
@@ -128,11 +141,11 @@ final class UKPlayerHistoryViewController: UKSongBoardViewController {
 
     // MARK: Loading
 
-    private func startLoad() {
+    private func startLoad(background: Bool = false) {
         guard let accountId = session.selectedPlayer?.accountId else { return }
         loadTask?.cancel()
         let requested = requestKey
-        state = .loading
+        if !background { state = .loading }
         render()
         loadTask = Task { [weak self] in
             guard let self else { return }
@@ -147,10 +160,10 @@ final class UKPlayerHistoryViewController: UKSongBoardViewController {
                 return
             } catch {
                 guard requested == requestKey else { return }
-                state = .failed(ServiceIssue(error))
+                if !background { state = .failed(ServiceIssue(error)) } else if case .loaded = state {} else { state = .failed(ServiceIssue(error)) }
             }
             ukPageToolsDidChange()
-            render()
+            render(refreshReason: background ? .backgroundSync : .userIntentChange)
         }
     }
 
@@ -211,7 +224,7 @@ final class UKPlayerHistoryViewController: UKSongBoardViewController {
         }
     }
 
-    private func render() {
+    private func render(refreshReason: InPlaceRefreshReason = .userIntentChange) {
         guard isViewLoaded else { return }
         updatePinnedTitle()
         var heads: [(id: String, view: UIView)] = []
@@ -228,14 +241,18 @@ final class UKPlayerHistoryViewController: UKSongBoardViewController {
             let best = PlayerScoreHistorySort.highScoreIndex(in: sorted)
             let seasonColumn = ScoreRowSeasonPolicy.showsColumn(.historyList, width: Double(boardView.bounds.width))
             let columns = LeaderboardRowColumns.scoreHistory(entries.map(\.newScore))
+            var occurrences: [String: Int] = [:]
             for (index, entry) in sorted.enumerated() {
                 let model = UKBoardScoreHistoryRowView.Model(
                     entry: entry, isBest: index == best, seasonColumn: seasonColumn, currentSeason: session.catalogCurrentSeason,
                     columns: columns, identifier: "fst.history.row.\(index)"
                 )
-                rows.append(("row\(index)", UKLeaderboardRow(
+                let base = "\(entry.songId)|\(entry.instrument)|\(entry.season ?? -1)|\(entry.changedAt)|\(entry.newScore)"
+                let occurrence = occurrences[base, default: 0]
+                occurrences[base] = occurrence + 1
+                rows.append(("\(base)|\(occurrence)", UKLeaderboardRow(
                     kind: .history, make: { UKBoardScoreHistoryRowView() }, apply: { ($0 as? UKBoardScoreHistoryRowView)?.apply(model) },
-                    isSelectedBand: false, bare: true, onTap: nil
+                    isSelectedBand: false, bare: true, onTap: nil, bindingSignature: String(reflecting: entry)
                 )))
             }
         } else {
@@ -251,7 +268,7 @@ final class UKPlayerHistoryViewController: UKSongBoardViewController {
             ])
             heads.append(("message", holder))
         }
-        boardView.setContent(headViews: heads, rowItems: rows)
+        boardView.setContent(headViews: heads, rowItems: rows, refreshReason: refreshReason)
         boardView.chrome.arrangedSubviews.forEach { boardView.chrome.removeArrangedSubview($0); $0.removeFromSuperview() }
     }
 }

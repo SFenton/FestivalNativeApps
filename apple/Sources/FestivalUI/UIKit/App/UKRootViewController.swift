@@ -157,11 +157,29 @@ final class UKRootViewController: UIViewController {
                 guard let self else { return }
                 _ = self.session.selectionRevision
                 _ = self.session.publicationRevision
+                _ = self.session.offlineDataSyncRevision
             },
             apply: { [weak self] in self?.refreshNotifications() }
         )
         observations.observe { [weak self] in self?.refreshChromeFromState() }
         observations.observe { [weak self] in self?.sessionChanged() }
+        observations.observe { [weak self] in
+            guard let self else { return }
+            let activity = self.session.syncActivity
+            let mode = activity.indicatorMode
+            _ = activity.isBusy
+            _ = activity.indicatorVisible
+            _ = activity.indicatorHidesImmediately
+            _ = activity.isManualSyncInFlight
+            _ = activity.connectivity
+            _ = activity.headerAccessibilityLabel
+            for controller in self.chromeControllers.allObjects {
+                if let indicator = UKRootChrome.syncIndicator(in: controller.navigationItem) {
+                    indicator.setMode(mode,
+                        animated: mode != .hidden || !activity.indicatorHidesImmediately)
+                }
+            }
+        }
         NotificationCenter.default.addObserver(
             self, selector: #selector(settingsChanged), name: UKSettings.didChange, object: nil
         )
@@ -204,6 +222,7 @@ final class UKRootViewController: UIViewController {
         session.acquireLiveUpdates(liveToken)
         guard let scene = notification.object as? UIWindowScene,
               scene === view.window?.windowScene else { return }
+        session.syncActivity.sceneBackgrounded(false)
         backgroundRegistration.reclaim()
         guard needsNotificationRefreshOnForeground else { return }
         needsNotificationRefreshOnForeground = false
@@ -213,6 +232,7 @@ final class UKRootViewController: UIViewController {
     @objc private func sceneBackground(_ notification: Notification) {
         session.releaseLiveUpdates(liveToken)
         guard let scene = notification.object as? UIWindowScene, scene === view.window?.windowScene else { return }
+        session.syncActivity.sceneBackgrounded(true)
         needsNotificationRefreshOnForeground = true
     }
 

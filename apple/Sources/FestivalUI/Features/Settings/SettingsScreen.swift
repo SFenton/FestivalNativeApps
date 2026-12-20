@@ -46,6 +46,7 @@ struct SettingsScreen: View {
     @AppStorage("fst.accessibility.lessTransparency") private var lessTransparency = false
 
     @State private var resetPending = false
+    @State private var resetSyncNotice = false
     @State private var serviceVersion: String?
     @State private var serviceVersionFailed = false
     @State private var showingWhatsNew = false
@@ -858,14 +859,21 @@ struct SettingsScreen: View {
     }
 
     private var reset: some View {
-        SettingsDestructiveBlock(
-            title: "Reset Settings",
-            subtitle: "Restore all settings to their default values.",
-            buttonTitle: "Reset App Settings",
-            identifier: "fst.settings.reset",
-            enabled: true
-        ) {
-            resetPending = true
+        VStack(alignment: .leading, spacing: 8) {
+            SettingsDestructiveBlock(
+                title: "Reset Settings",
+                subtitle: "Restore all settings to their default values.",
+                buttonTitle: "Reset App Settings",
+                identifier: "fst.settings.reset",
+                enabled: true
+            ) {
+                resetPending = true
+            }
+            if resetSyncNotice {
+                Text("Sync settings weren't re-enabled while offline.")
+                    .font(.footnote)
+                    .accessibilityIdentifier("fst.settings.sync.reset-offline")
+            }
         }
     }
 
@@ -1000,7 +1008,8 @@ struct SettingsScreen: View {
 
     /// Restore app settings only, never a selected profile or Songs navigation.
     func resetAppSettings() {
-        SettingsRegistry.resetAll()
+        resetSyncNotice = SettingsRegistry.resetAll(connectivity: session.syncActivity.connectivity).skippedOfflineSyncDomains
+        if resetSyncNotice { AccessibilityNotification.Announcement("Sync settings weren't re-enabled while offline.").post() }
     }
 }
 

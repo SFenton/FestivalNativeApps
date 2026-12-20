@@ -33,7 +33,7 @@ struct PlayerBandsPreviewSection: View {
     private struct LoadKey: Hashable {
         let accountId: String
         let retry: Int
-        let publicationRevision: Int
+
     }
 
     @State private var phase: Phase
@@ -41,6 +41,8 @@ struct PlayerBandsPreviewSection: View {
     /// `LoadKey` whose read succeeded. `.task(id:)` restarts on every reappearance (Back
     /// from Player Bands or a band), which must not reset the loaded cards to a spinner.
     @State private var loadedKey: LoadKey?
+    @State private var loadGeneration = 0
+    @State private var lastSyncToken: SyncRefreshToken?
     @Environment(\.deviceLayout) private var layout
 
     /// Create the section.
@@ -63,7 +65,7 @@ struct PlayerBandsPreviewSection: View {
     }
 
     private var loadKey: LoadKey {
-        LoadKey(accountId: accountId, retry: retryRevision, publicationRevision: session.publicationRevision)
+        LoadKey(accountId: accountId, retry: retryRevision)
     }
 
     var body: some View {
@@ -79,10 +81,10 @@ struct PlayerBandsPreviewSection: View {
                     ServiceStatusInline(issue, scope: "player.bands", fallbackTitle: "Bands unavailable") {
                         retryRevision += 1
                     }
+                    .accessibilityIdentifier(issue == .offlineUnavailable(.profileDetailRequiresConnection(.playerBands)) ? "fst.player.bands-preview.offline" : "fst.player.bands.error")
                 }
                 // `.contain` first, or the identifier replaces Retry's own (#463).
                 .accessibilityElement(children: .contain)
-                .accessibilityIdentifier("fst.player.bands.error")
             case let .loaded(preview):
                 groups(preview)
             }
@@ -93,6 +95,16 @@ struct PlayerBandsPreviewSection: View {
         .accessibilityIdentifier("fst.player.bands")
         // On the whole section so the Bands Quick Link lands on its title.
         .quickLinkSection(id: "bands", title: "Bands", symbol: "person.3.fill")
+        .task(id: session.syncToken(for: [.publication, .selectedPlayerScores, .selectedBandScores, .songs, .offlineData])) {
+            let token = session.syncToken(for: [.publication, .selectedPlayerScores, .selectedBandScores, .songs, .offlineData])
+            guard let previous = lastSyncToken else {
+                lastSyncToken = token
+                return
+            }
+            guard previous != token else { return }
+            lastSyncToken = token
+            await InPlaceRefreshTask.run { _ = await load(resetting: false) }
+        }
         .task(id: loadKey) {
             guard loadedKey != loadKey else { return }
             let key = loadKey
@@ -224,23 +236,30 @@ struct PlayerBandsPreviewSection: View {
     ///   the same account keeps the shown cards until the new ones arrive.
     /// - Returns: Whether the read succeeded.
     private func load(resetting: Bool) async -> Bool {
+        let key = loadKey
+        let isBackground = InPlaceRefreshTask.isBackground
+        loadGeneration += 1
+        let generation = loadGeneration
         if resetting {
-            phase = .loading
+            if !isBackground { phase = .loading }
         } else if case .failed = phase {
             // Retry: replace the message with the spinner (empty-error-states R6).
-            phase = .loading
+            if !isBackground { phase = .loading }
         }
         do {
             let preview = try await session.playerBandsPreview(accountId: accountId)
             try Task.checkCancellation()
+            guard loadGeneration == generation, loadKey == key else { return false }
             phase = .loaded(preview)
+            loadedKey = key
             return true
         } catch is CancellationError {
             return false
         } catch let error as URLError where error.code == .cancelled {
             return false
         } catch {
-            guard !Task.isCancelled else { return false }
+            guard !Task.isCancelled, loadGeneration == generation, loadKey == key else { return false }
+            if isBackground, loadedKey == key, case .loaded = phase { return true }
             phase = .failed(ServiceIssue(error))
             return false
         }

@@ -14,6 +14,10 @@ struct BandRankingsScreen: View {
     @AppStorage(ExperimentalRanks.storageKey) private var experimentalRanks = ExperimentalRanks.defaultValue
     @State private var page = 1
     @State private var state: RankLoadState<BandRankingsPayload> = .loading
+    @State private var settledKey: RequestKey?
+    @State private var loadGeneration = 0
+    @State private var lastSyncToken: SyncRefreshToken?
+    @State private var bandAccess: [String: Bool] = [:]
     /// Ranked-team count and page count for the current size and metric, kept
     /// across page loads (no pager/subtitle flicker); cleared on a size/metric change.
     @State private var board: BoardSummary?
@@ -81,9 +85,9 @@ struct BandRankingsScreen: View {
             case .loading:
                 EmptyView()
             case let .failed(issue):
-                ServiceStatusView(issue, title: "Rankings unavailable") {
+                ServiceStatusView(issue, title: "Rankings unavailable", retry: {
                     Task { await load() }
-                }
+                }, onViewTop: { page = 1 })
             case let .loaded(payload):
                 ScrollView {
                     // Rows abut as segments of the page's group card (owner #543); the
@@ -109,7 +113,7 @@ struct BandRankingsScreen: View {
                         ForEach(WideColumns.indexedRows(entries, columns: columns)) { row in
                             WideColumnsRow(columns: columns, count: row.items.count, matchesHeights: true) {
                                 ForEach(row.indexed, id: \.item.id) { index, entry in
-                                    BandRankingRow(entry: entry, metric: rankBy, bandType: bandType, cardSurface: true)
+                                    BandRankingRow(entry: entry, metric: rankBy, bandType: bandType, cardSurface: true, routingSession: session)
                                         .frame(maxWidth: .infinity)
                                         .macKeyboardRow(entry.teamKey)
                                         .festivalGroupSegment(
@@ -123,7 +127,9 @@ struct BandRankingsScreen: View {
                     // Arrow keys follow the pairs: ↓/↑ a line, ←/→ across it (wide-columns
                     // R8, the Item Shop list's grid; #484).
                     .macKeyboardRows(
-                        columns: columns, BandRankingRow.keyRows(payload.rankings.entries, bandType: bandType)
+                        columns: columns, BandRankingRow.keyRows(payload.rankings.entries, bandType: bandType, allows: {
+                            session.dataRouter.connectivity != .offline || bandAccess[$0.teamKey] == true
+                        })
                     )
                     .padding(.horizontal, 16)
                     .padding(.vertical, 8)
@@ -145,7 +151,8 @@ struct BandRankingsScreen: View {
         .boardBottomChrome {
             RankingsFloatingBar(
                 pager: board.map { RankingsPagerState(page: page, totalPages: $0.totalPages) },
-                idPrefix: "fst.band-rankings"
+                idPrefix: "fst.band-rankings",
+                offlinePageLimit: session.dataRouter.connectivity == .offline ? OfflineSyncLimits.maxOfflinePage : nil
             ) { destination in
                 page = destination
             } menu: { showsTitle in
@@ -195,6 +202,16 @@ struct BandRankingsScreen: View {
             page = 1
             board = nil
         }
+        .task(id: session.syncToken(for: [.publication, .offlineData])) {
+            let token = session.syncToken(for: [.publication, .offlineData])
+            guard let previous = lastSyncToken else {
+                lastSyncToken = token
+                return
+            }
+            guard previous != token else { return }
+            lastSyncToken = token
+            await InPlaceRefreshTask.run { await load() }
+        }
         .task(id: requestKey) { await load() }
     }
 
@@ -241,16 +258,19 @@ struct BandRankingsScreen: View {
     /// Load the current page, rejecting late responses from a previous selection.
     private func load() async {
         let requested = requestKey
-        state = .loading
+        let isBackground = InPlaceRefreshTask.isBackground
+        loadGeneration += 1
+        let generation = loadGeneration
+        if !isBackground { state = .loading }
         do {
             let payload = try await session.bandRankings(
                 bandType: requested.bandType, rankBy: requested.rankBy,
                 page: requested.page, pageSize: PlayerStatLinks.bandRankingsPageSize
             )
             try Task.checkCancellation()
-            guard requested == requestKey else { return }
+            guard requested == requestKey, loadGeneration == generation else { return }
             let corrected = min(max(1, requested.page), max(1, payload.rankings.pageCount))
-            if corrected != requested.page {
+            if corrected != requested.page, session.dataRouter.connectivity != .offline || requested.page <= OfflineSyncLimits.maxOfflinePage {
                 page = corrected
                 return
             }
@@ -258,13 +278,20 @@ struct BandRankingsScreen: View {
                 totalTeams: payload.rankings.totalTeams,
                 totalPages: payload.rankings.pageCount
             )
+            settledKey = requested
             state = .loaded(payload)
+            for entry in payload.rankings.entries {
+                let id = entry.bandId.isEmpty ? await session.dataRouter.bandId(bandType: requested.bandType, teamKey: entry.teamKey) : entry.bandId
+                if let id { bandAccess[entry.teamKey] = await session.dataRouter.allowsBand(id) }
+                else { bandAccess[entry.teamKey] = session.dataRouter.connectivity != .offline }
+            }
         } catch is CancellationError {
             return
         } catch let error as URLError where error.code == .cancelled {
             return
         } catch {
-            guard requested == requestKey else { return }
+            guard requested == requestKey, loadGeneration == generation else { return }
+            if isBackground, settledKey == requested, case .loaded = state { return }
             state = .failed(ServiceIssue(error))
         }
     }

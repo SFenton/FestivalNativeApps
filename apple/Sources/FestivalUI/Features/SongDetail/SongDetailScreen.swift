@@ -29,12 +29,15 @@ struct SongDetailScreen: View {
     @State private var bandPreviews: SongBandPreviewState = .loading
     /// Publication and player the band previews were read for.
     @State private var bandKey: BandKey?
+    @State private var lastSyncToken: SyncRefreshToken?
+    @State private var gateGeneration = 0
+    @State private var bandGeneration = 0
+    @State private var historyGeneration = 0
     @AppStorage("fst.settings.pathDefaultView") private var pathDefaultView = PathDisplayMode.image
     @AppStorage("fst.settings.hideShop") private var hideShop = false
     @AppStorage("fst.settings.disableShopHighlighting")
     private var disableShopHighlighting = false
     @State private var pathsPresented = false
-    @State private var shopRefreshFailure: String?
     @State private var quickLinks = QuickLinksController()
     /// Whether the hero title has scrolled under the navigation bar (gap #6). Only
     /// the Bool changes while scrolling, so the page body is not re-evaluated every frame.
@@ -53,20 +56,19 @@ struct SongDetailScreen: View {
 
     /// What the page's first-appearance reads depend on.
     private struct GateKey: Hashable {
-        let publicationRevision: Int
+
         let accountId: String?
         let leeway: Double?
     }
 
     /// What the band previews depend on (not leeway: band scores are unfiltered).
     private struct BandKey: Hashable {
-        let publicationRevision: Int
+
         let accountId: String?
     }
 
     private var gateKey: GateKey {
         GateKey(
-            publicationRevision: session.publicationRevision,
             accountId: session.selectedPlayer?.accountId,
             leeway: filterInvalidScores ? (leeway * 10).rounded() / 10 : nil
         )
@@ -78,7 +80,7 @@ struct SongDetailScreen: View {
     private var showsScoreHistory: Bool { session.selectedPlayer != nil && !historyEntries.isEmpty }
 
     private struct ShopDetailTaskKey: Equatable {
-        let publicationRevision: Int
+
         let hidden: Bool
         let contentShown: Bool
     }
@@ -141,7 +143,8 @@ struct SongDetailScreen: View {
             .task(id: session.catalogRevision) {
                 guard let payload = session.committedCatalogPayload,
                       !payload.isStale,
-                      payload.observedPublicationId == session.publicationId,
+                      (session.dataRouter.connectivity == .offline
+                        || payload.observedPublicationId == session.publicationId),
                       let current = payload.catalog.songs.first(where: {
                           $0.songId == song.songId
                       }) else { return }
@@ -202,34 +205,34 @@ struct SongDetailScreen: View {
             }
         }
         .task(id: gateKey) { await loadGate() }
+        .task(id: session.syncToken(for: [.publication, .songs, .shop, .selectedPlayerScores, .selectedBandScores, .offlineData])) {
+            let token = session.syncToken(for: [.publication, .songs, .shop, .selectedPlayerScores, .selectedBandScores, .offlineData])
+            guard let previous = lastSyncToken else {
+                lastSyncToken = token
+                return
+            }
+            guard previous != token else { return }
+            lastSyncToken = token
+            await InPlaceRefreshTask.run { await loadGate() }
+        }
         // The first Shop read belongs to the gate (#585); this covers later changes
         // (new publication, Hide Item Shop turned off) once the page shows.
         .task(id: ShopDetailTaskKey(
-            publicationRevision: session.publicationRevision, hidden: hideShop, contentShown: ready
+            hidden: hideShop, contentShown: ready
         )) {
             guard ready else { return }
             await loadShopIfNeeded()
         }
     }
 
-    /// Read the Item Shop feed unless it is hidden, already known or already failed.
-    /// A failure is the explicit completed-no-offer state (the page shows the Shop
-    /// status error instead of the action).
+    /// Read the Item Shop feed unless it is hidden or already loaded/synced.
     private func loadShopIfNeeded() async {
-        guard !hideShop, session.currentShop == nil,
-              session.shopError == nil else { return }
-        do {
-            _ = try await session.shop()
-            try Task.checkCancellation()
-            shopRefreshFailure = nil
-        } catch is CancellationError {
+        guard !hideShop, session.currentShop == nil else { return }
+        if session.dataRouter.connectivity == .offline {
+            await session.loadShopFromDisk()
             return
-        } catch let error as URLError where error.code == .cancelled {
-            return
-        } catch {
-            guard !Task.isCancelled else { return }
-            shopRefreshFailure = error.localizedDescription
         }
+        _ = try? await session.shop()
     }
 
     /// The toolbar's Paths and Item Shop tools for the Song menu (macOS, iPadOS): listed
@@ -330,15 +333,6 @@ struct SongDetailScreen: View {
                 .accessibilityIdentifier("fst.song-detail.hero-title")
                 .festivalFadeIn(isLoaded: true, index: 0)
 
-                if !hideShop, let error = session.shopError
-                    ?? (session.currentShop == nil ? shopRefreshFailure : nil) {
-                    FreshnessDisclosure(
-                        message: "Item Shop status unavailable: \(error)",
-                        symbol: "exclamationmark.triangle"
-                    )
-                    .accessibilityIdentifier("fst.song-detail.shop-error")
-                }
-
                 VStack(alignment: .leading, spacing: 12) {
                     FestivalSectionHeader("Intensity")
                     HingeGrid(
@@ -386,7 +380,7 @@ struct SongDetailScreen: View {
                 // columns (#366), after them in page order like the web's band block.
                 SongDetailCardGrid(items: BandType.allCases) { index, bandType in
                     SongBandPreviewSection(
-                        song: song, bandType: bandType, state: bandPreviews,
+                        song: song, bandType: bandType, state: bandPreviews, session: session,
                         onRetry: { Task { await reloadBands() } }
                     )
                     .festivalFadeIn(isLoaded: true, index: previewInstruments.count + index + 3)
@@ -415,12 +409,15 @@ struct SongDetailScreen: View {
     /// history quietly; the cards reload themselves.
     private func loadGate() async {
         let key = gateKey
-        guard loadedGate != key else { return }
+        let isBackground = InPlaceRefreshTask.isBackground
+        guard loadedGate != key || isBackground else { return }
+        gateGeneration += 1
+        let generation = gateGeneration
         if ready {
             async let bands: Void = loadBandsIfNeeded()
             await loadHistory()
             await bands
-            if !Task.isCancelled { loadedGate = key }
+            if !Task.isCancelled, gateGeneration == generation, gateKey == key { loadedGate = key }
             return
         }
         async let history: Void = loadHistory()
@@ -432,7 +429,7 @@ struct SongDetailScreen: View {
         await history
         await bands
         await shop
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled, gateGeneration == generation, gateKey == key else { return }
         previewPreloads = previews
         loadedGate = key
         ready = true
@@ -442,20 +439,24 @@ struct SongDetailScreen: View {
     /// last read. Rows already shown stay until the new read settles.
     private func loadBandsIfNeeded() async {
         let key = BandKey(
-            publicationRevision: session.publicationRevision,
             accountId: session.selectedPlayer?.accountId
         )
-        guard bandKey != key else { return }
+        let isBackground = InPlaceRefreshTask.isBackground
+        guard bandKey != key || isBackground else { return }
+        bandGeneration += 1
+        let generation = bandGeneration
         guard let state = await SongBandPreviewLoader.load(
             session: session, songId: song.songId, accountId: key.accountId
         ) else { return }
+        guard !Task.isCancelled, bandGeneration == generation else { return }
+        if isBackground, case .failed = state, bandKey == key, case .loaded = bandPreviews { return }
         bandPreviews = state
         bandKey = key
     }
 
     /// Retry: show the spinner and read the band previews again.
     private func reloadBands() async {
-        bandPreviews = .loading
+        if !InPlaceRefreshTask.isBackground { bandPreviews = .loading }
         bandKey = nil
         await loadBandsIfNeeded()
     }
@@ -463,6 +464,9 @@ struct SongDetailScreen: View {
     /// Read the selected player's history for this song (every instrument). Anything
     /// but available rows hides the section, like the web.
     private func loadHistory() async {
+        let isBackground = InPlaceRefreshTask.isBackground
+        historyGeneration += 1
+        let generation = historyGeneration
         guard let accountId = session.selectedPlayer?.accountId else {
             historyEntries = []
             return
@@ -470,11 +474,14 @@ struct SongDetailScreen: View {
         do {
             let payload = try await session.songHistory(accountId: accountId, songId: song.songId)
             try Task.checkCancellation()
+            guard historyGeneration == generation, session.selectedPlayer?.accountId == accountId else { return }
             historyEntries = payload.state == .available
                 ? payload.response.history.filter { $0.songId == song.songId } : []
         } catch {
-            guard !Task.isCancelled else { return }
-            historyEntries = []
+            guard !Task.isCancelled, historyGeneration == generation, session.selectedPlayer?.accountId == accountId else { return }
+            if !(isBackground && !historyEntries.isEmpty) {
+                historyEntries = []
+            }
         }
     }
 }

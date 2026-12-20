@@ -7,17 +7,31 @@ public struct SyncHint: Equatable, Sendable {
     public let positions: [String: SyncPosition]
     public let spreadMs: Int
     public let isHello: Bool
+    public let version: Int
+    public let changed: Set<String>
 
     public init(
         seq: UInt64, publicationId: Int?, positions: [String: SyncPosition],
-        spreadMs: Int, isHello: Bool
+        spreadMs: Int, isHello: Bool, version: Int = 1, changed: Set<String> = []
     ) {
         self.seq = seq
         self.publicationId = publicationId
         self.positions = positions
         self.spreadMs = min(30_000, max(0, spreadMs))
         self.isHello = isHello
+        self.version = version
+        self.changed = changed
     }
+
+    private static let knownV2OfflineDomains: Set<String> = [
+        "offline-meta",
+        "offline-dir",
+        "offline-boards",
+        "offline-bandboards",
+        "offline-rankings",
+        "offline-profiles",
+        "offline-subjects",
+    ]
 
     /// Decode and validate one server text/binary hint frame.
     ///
@@ -28,11 +42,11 @@ public struct SyncHint: Equatable, Sendable {
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let type = object["type"] as? String,
               type == "sync_hello" || type == "sync_changed",
-              let v = object["v"] as? NSNumber, v.intValue == 1,
+              let v = object["v"] as? NSNumber, [1, 2].contains(v.intValue),
               let sequence = object["seq"] as? NSNumber,
               sequence.int64Value >= 0,
               Double(sequence.uint64Value) == sequence.doubleValue,
-              let domains = object["domains"] as? [String: String] else {
+              let domains = object["domains"] as? [String: Any] else {
             return nil
         }
         let publicationId = (object["publicationId"] as? NSNumber).flatMap {
@@ -41,11 +55,19 @@ public struct SyncHint: Equatable, Sendable {
             return value > 0 && Double(value) == number.doubleValue ? value : nil
         }
         var positions: [String: SyncPosition] = [:]
-        for (domain, raw) in domains {
-            guard ["artwork", "songs"].contains(domain),
+        for (domain, rawValue) in domains {
+            let known = domain == "artwork" || domain == "songs"
+                || (v.intValue == 2 && Self.knownV2OfflineDomains.contains(domain))
+            if !known {
+                if v.intValue == 1 { return nil }
+                continue
+            }
+            guard let raw = rawValue as? String,
                   let position = try? SyncPosition(rawValue: raw) else {
                 return nil
             }
+            if v.intValue == 2, domain.hasPrefix("offline-"),
+               !position.epoch.hasPrefix(domain == "offline-subjects" ? "s" : "e") { return nil }
             positions[domain] = position
         }
         let spread = (object["spreadMs"] as? NSNumber)?.intValue ?? 0
@@ -54,7 +76,8 @@ public struct SyncHint: Equatable, Sendable {
             publicationId: publicationId,
             positions: positions,
             spreadMs: min(30_000, max(0, spread)),
-            isHello: type == "sync_hello"
+            isHello: type == "sync_hello", version: v.intValue,
+            changed: Set(((object["changed"] as? [Any]) ?? []).compactMap { $0 as? String })
         )
     }
 }
@@ -88,7 +111,8 @@ public protocol SyncHintSocket: Sendable {
 
 extension FestivalAPI {
     /// Build the anonymous receive-only operational sync hint URL.
-    public nonisolated func syncHintsURL() throws -> URL {
+    public nonisolated func syncHintsURL(version: Int = 1) throws -> URL {
+        guard [1, 2].contains(version) else { throw FestivalAPIError.invalidResource }
         guard var components = URLComponents(
             url: baseURL.appendingPathComponent("api").appendingPathComponent("sync/ws"),
             resolvingAgainstBaseURL: false
@@ -103,7 +127,7 @@ extension FestivalAPI {
         default:
             throw FestivalAPIError.invalidResource
         }
-        components.queryItems = [URLQueryItem(name: "v", value: "1")]
+        components.queryItems = [URLQueryItem(name: "v", value: String(version))]
         guard let url = components.url else { throw FestivalAPIError.invalidResource }
         return url
     }

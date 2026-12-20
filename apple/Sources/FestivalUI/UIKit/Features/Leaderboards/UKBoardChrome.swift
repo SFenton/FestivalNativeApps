@@ -647,6 +647,12 @@ final class UKPinnedFooterView: UIView {
     /// Called when the button is tapped.
     var onTap: (() -> Void)?
 
+    /// Disables only the footer action, leaving its score and row readable.
+    func setJumpEnabled(_ enabled: Bool) {
+        control.isEnabled = enabled
+        control.accessibilityTraits = enabled ? .button : [.button, .notEnabled]
+    }
+
     override init(frame: CGRect) {
         super.init(frame: frame)
         translatesAutoresizingMaskIntoConstraints = false

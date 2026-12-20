@@ -44,7 +44,7 @@ public actor SongsSyncStore {
         subsystem: "com.sfenton.festivalscoretracker", category: "songs-sync-store"
     )
 
-    public let rootDirectory: URL?
+    public nonisolated let rootDirectory: URL?
     private let fileManager: FileManager
     private var snapshotState = SongsSyncSnapshot()
     private var loadedFromDisk = false
@@ -254,10 +254,16 @@ public actor SongsSyncStore {
         let lease: SyncRootLease?
         if Self.hasCanonicalSongsLayout(root) {
             source = root.deletingLastPathComponent()
-            guard fileManager.fileExists(atPath: source.path) else {
-                snapshotState = SongsSyncSnapshot()
-                loadedFromDisk = false
-                return true
+            var statBuf = stat()
+            if Darwin.lstat(source.path, &statBuf) != 0 {
+                let code = errno
+                if code == ENOENT || code == ENOTDIR {
+                    snapshotState = SongsSyncSnapshot()
+                    loadedFromDisk = false
+                    return true
+                }
+                Self.log.error("Songs snapshot clear failed: lstat errno=\(code)")
+                return false
             }
             let syncParent = source
                 .deletingLastPathComponent()
@@ -273,10 +279,16 @@ public actor SongsSyncStore {
             )
         } else {
             source = root
-            guard fileManager.fileExists(atPath: source.path) else {
-                snapshotState = SongsSyncSnapshot()
-                loadedFromDisk = false
-                return true
+            var statBuf = stat()
+            if Darwin.lstat(source.path, &statBuf) != 0 {
+                let code = errno
+                if code == ENOENT || code == ENOTDIR {
+                    snapshotState = SongsSyncSnapshot()
+                    loadedFromDisk = false
+                    return true
+                }
+                Self.log.error("Songs snapshot clear failed: lstat errno=\(code)")
+                return false
             }
             lease = nil
             trash = root.deletingLastPathComponent().appendingPathComponent(

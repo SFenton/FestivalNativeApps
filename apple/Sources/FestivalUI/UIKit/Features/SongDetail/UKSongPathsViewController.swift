@@ -170,6 +170,7 @@ final class UKSongPathsViewController: UIViewController, UKModalScrollProviding 
     private var requestKeys: [PathDisplayMode: String] = [:]
     private var tasks: [PathDisplayMode: Task<Void, Never>] = [:]
     private let observations = UKObservationBag()
+    private var lastSyncToken: SyncRefreshToken?
     private var pullDowns: [UKPullDownToDismiss] = []
     private var lastShownMode: PathViewMode?
     private var lastLayout: DeviceLayout?
@@ -247,7 +248,7 @@ final class UKSongPathsViewController: UIViewController, UKModalScrollProviding 
         zoomLabel.textColor = BrandUIColors.textPrimary
         zoomLabel.adjustsFontForContentSizeCategory = true
         observations.observe { [weak self] in
-            _ = self?.context.session.publicationRevision
+            _ = self?.context.session.syncToken(for: [.publication, .songs])
             _ = self?.context.shell?.layout
             self?.refresh()
         }
@@ -274,7 +275,7 @@ final class UKSongPathsViewController: UIViewController, UKModalScrollProviding 
     // MARK: Request keys
 
     private func key(for display: PathDisplayMode) -> String {
-        "\(instrument.rawValue)|\(difficulty.rawValue)|\(display.rawValue)|\(context.session.publicationRevision)|\(retryRevision)|\(shownMode.displays.contains(display))"
+        "\(instrument.rawValue)|\(difficulty.rawValue)|\(display.rawValue)|\(retryRevision)|\(shownMode.displays.contains(display))"
     }
 
     /// Re-lays the panes and selector for the current mode, and (re)starts the loads whose
@@ -296,12 +297,24 @@ final class UKSongPathsViewController: UIViewController, UKModalScrollProviding 
             rebuildSelector()
         }
         updateTitle(for: layout)
+        let currentSync = context.session.syncToken(for: [.publication, .songs])
+        let syncChanged: Bool
+        if view.window != nil {
+            syncChanged = lastSyncToken != nil && lastSyncToken != currentSync
+            lastSyncToken = currentSync
+        } else {
+            syncChanged = false
+        }
         for display in PathDisplayMode.allCases {
             let newKey = key(for: display)
-            guard requestKeys[display] != newKey else { continue }
-            requestKeys[display] = newKey
-            tasks[display]?.cancel()
-            tasks[display] = Task { [weak self] in await self?.loadPath(display) }
+            if requestKeys[display] != newKey {
+                requestKeys[display] = newKey
+                tasks[display]?.cancel()
+                tasks[display] = Task { [weak self] in await self?.loadPath(display, background: false) }
+            } else if syncChanged, shownMode.displays.contains(display) {
+                tasks[display]?.cancel()
+                tasks[display] = Task { [weak self] in await self?.loadPath(display, background: true) }
+            }
         }
         publishCurrentGeometry()
     }
@@ -383,7 +396,7 @@ final class UKSongPathsViewController: UIViewController, UKModalScrollProviding 
 
     // MARK: Loading
 
-    private func loadPath(_ display: PathDisplayMode) async {
+    private func loadPath(_ display: PathDisplayMode, background: Bool = false) async {
         let instrument = instrument, difficulty = difficulty, song = song, session = context.session
         let requestedKey = key(for: display)
         guard shownMode.displays.contains(display) else {
@@ -398,6 +411,25 @@ final class UKSongPathsViewController: UIViewController, UKModalScrollProviding 
         let timing = SongPathsSheet.switchTiming(
             for: display, systemReduceMotion: UIAccessibility.isReduceMotionEnabled, appReduceMotion: UKAccessibility.appReduceMotion
         )
+        let hasLoadedContent: Bool = {
+            guard let current = shown[display] else { return false }
+            if case .failed = current { return false }
+            return true
+        }()
+        if background, hasLoadedContent {
+            do {
+                let content = try await SongPathsLoadState.fetch(
+                    display, instrument: instrument, difficulty: difficulty, song: song, session: session
+                )
+                guard !Task.isCancelled, key(for: display) == requestedKey else { return }
+                if case .failed = content { return }
+                apply(.showContent(content), display: display, instrument: instrument, difficulty: difficulty,
+                      timing: timing, requestedKey: requestedKey)
+            } catch {
+                // Cancelled or background failure: retain existing loaded path content.
+            }
+            return
+        }
         do {
             try await PathSwitchTransition.run(
                 timing: timing, contentShown: shown[display] != nil, clock: ContinuousClock(),
@@ -460,10 +492,10 @@ final class UKSongPathsViewController: UIViewController, UKModalScrollProviding 
     private func makeContent(_ state: SongPathsLoadState, display: PathDisplayMode) -> UIView {
         switch state {
         case let .failed(issue):
-            let status = UKServiceStatusView(issue, title: "Path unavailable") { [weak self] in
+            let status = UKServiceStatusView(issue, title: "Path unavailable", retry: { [weak self] in
                 self?.retryRevision += 1
                 self?.refresh()
-            }
+            }, navigator: context.navigator)
             status.accessibilityIdentifier = "fst.paths.error"
             return status
         case let .image(payload):

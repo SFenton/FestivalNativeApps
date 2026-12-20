@@ -310,7 +310,7 @@ final class UKSettingsToggleRow: UIView, UIGestureRecognizerDelegate {
     /// Whether a proposed displayed value needs confirmation before it is written.
     var confirmsChange: ((Bool) -> Bool)?
     /// Runs when a tap or accessibility action requires confirmation.
-    var onConfirmationRequested: (() -> Void)?
+    var onConfirmationRequested: ((Bool) -> Void)?
     /// Called after the user flips the switch, with the new displayed value.
     var onChange: ((Bool) -> Void)?
     /// Whether the row accepts taps.
@@ -340,7 +340,8 @@ final class UKSettingsToggleRow: UIView, UIGestureRecognizerDelegate {
     ///   - leading: A decorative view before the label (an instrument icon).
     init(
         title: String, detail: String? = nil, key: String, default fallback: Bool, inverted: Bool = false,
-        accessibilityLabel: String? = nil, hint: String? = nil, identifier: String, leading: UIView? = nil
+        accessibilityLabel: String? = nil, hint: String? = nil, identifier: String, leading: UIView? = nil,
+        leadingIndent: CGFloat = 0
     ) {
         content = UKSettingLabel(title, detail: detail)
         self.leading = leading
@@ -360,16 +361,17 @@ final class UKSettingsToggleRow: UIView, UIGestureRecognizerDelegate {
         switchView.setContentCompressionResistancePriority(.required, for: .horizontal)
         switchView.row = self
         switchView.interceptsChange = { [weak self] in
-            guard let self, self.switchView.isOn else { return false }
-            return self.confirmsChange?(false) == true
+            guard let self else { return false }
+            return self.confirmsChange?(!self.switchView.isOn) == true
         }
         switchView.onIntercept = { [weak self] in
-            self?.onConfirmationRequested?()
+            guard let self else { return }
+            self.onConfirmationRequested?(!self.switchView.isOn)
         }
         switchView.addAction(UIAction { [weak self] _ in self?.switchFlipped() }, for: .valueChanged)
         addSubview(row)
         NSLayoutConstraint.activate([
-            row.leadingAnchor.constraint(equalTo: leadingAnchor), row.trailingAnchor.constraint(equalTo: trailingAnchor),
+            row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: leadingIndent), row.trailingAnchor.constraint(equalTo: trailingAnchor),
             row.topAnchor.constraint(equalTo: topAnchor), row.bottomAnchor.constraint(equalTo: bottomAnchor),
             heightAnchor.constraint(greaterThanOrEqualToConstant: SettingsRowToggleStyle.minimumHeight),
         ])
@@ -399,6 +401,13 @@ final class UKSettingsToggleRow: UIView, UIGestureRecognizerDelegate {
         updateAccessibility()
     }
 
+    func commitDisplayedValue(_ value: Bool, animated: Bool = false) {
+        if switchView.isOn != value { switchView.setOn(value, animated: animated) }
+        UKSettingsStore.set(inverted ? !value : value, forKey: key)
+        updateAccessibility()
+        onChange?(value)
+    }
+
     private func updateTint() {
         switchView.onTintColor = UKAccessibility.formControlTint(traitCollection)
     }
@@ -409,7 +418,7 @@ final class UKSettingsToggleRow: UIView, UIGestureRecognizerDelegate {
         let shown = inverted ? !stored : stored
         if confirmsChange?(next) == true {
             switchView.setOn(shown, animated: false)
-            onConfirmationRequested?()
+            onConfirmationRequested?(next)
             return
         }
         UKSettingsStore.set(inverted ? !next : next, forKey: key)

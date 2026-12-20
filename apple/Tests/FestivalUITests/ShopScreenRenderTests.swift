@@ -233,11 +233,10 @@ func shopStatusPixels(_ image: CGImage) -> (gold: Int, red: Int) {
             )
         }
         let paths = await transport.recordedPaths()
-        let error = session.shopError ?? "none"
         let count = session.currentShop?.shop.count ?? -1
         let diagnostic: Comment = """
         Synthetic \(name) Shop offers never painted; paths \(paths),
-        shop error \(error), feed count \(count),
+        feed count \(count),
         gold \(lastAccents.gold), red \(lastAccents.red)
         """
         let image = try #require(painted, diagnostic)
@@ -283,13 +282,13 @@ func shopStatusPixels(_ image: CGImage) -> (gold: Int, red: Int) {
         )
         for _ in 0..<30 {
             if scenario == .empty, session.currentShop?.shop.count == 0 { break }
-            if scenario == .unavailable, session.shopError != nil { break }
+            if scenario == .unavailable, await transport.recordedPaths().contains("/api/shop") { break }
             try await Task.sleep(for: .milliseconds(50))
         }
         if scenario == .empty {
             #expect(session.currentShop?.shop.count == 0)
         } else {
-            #expect(session.shopError != nil && session.currentShop == nil)
+            #expect(session.currentShop == nil)
         }
         // The reload gate holds its spinner briefly even under Reduce Motion (issue #71).
         try await Task.sleep(

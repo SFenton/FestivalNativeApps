@@ -56,6 +56,10 @@ struct SoloLeaderboardScreen: View {
     /// The selected player's row height and the board's, for ``SelectedRowPinning`` (R12).
     @State private var selectedRowHeight: CGFloat = 0
     @State private var boardHeight: CGFloat = 0
+    @State private var lastSyncToken: SyncRefreshToken?
+    @State private var profileAccess: [String: Bool] = [:]
+    @State private var settledKey: RequestKey?
+    @State private var loadGeneration = 0
 
     /// The group card's inset above its first row and below its last (rows inside it
     /// abut); the pinned chrome still rests ``rowGap`` below the card.
@@ -93,13 +97,13 @@ struct SoloLeaderboardScreen: View {
 
     private struct RequestKey: Hashable {
         let page: Int
-        let publicationRevision: Int
+
         let leeway: Double?
     }
 
     private var requestKey: RequestKey {
         RequestKey(
-            page: page, publicationRevision: session.publicationRevision,
+            page: page,
             leeway: filterInvalidScores ? (leeway * 10).rounded() / 10 : nil
         )
     }
@@ -286,9 +290,9 @@ struct SoloLeaderboardScreen: View {
                 }
             } else if case let .failed(issue) = state, reveal.showsResult {
                 // The first page failed: no header to keep yet.
-                ServiceStatusView(issue, title: "Leaderboard unavailable") {
+                ServiceStatusView(issue, title: "Leaderboard unavailable", retry: {
                     Task { await loadPage() }
-                }
+                }, action: fullBoardRetryAction(for: issue), onViewTop: nil)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -352,6 +356,29 @@ struct SoloLeaderboardScreen: View {
                 await loadPage()
             }
         }
+        .task(id: session.syncToken(for: [.publication, .offlineData])) {
+            let token = session.syncToken(for: [.publication, .offlineData])
+            guard let previous = lastSyncToken else {
+                lastSyncToken = token
+                return
+            }
+            guard previous != token else { return }
+            lastSyncToken = token
+            await InPlaceRefreshTask.run { await loadPage() }
+            if let entries = loadedPayload?.leaderboard.entries {
+                for entry in entries { profileAccess[entry.accountId] = await session.dataRouter.allowsProfile(entry.accountId) }
+            }
+        }
+        .onChange(of: session.dataRouter.connectivity) { old, new in
+            guard old != new else { return }
+            if new == .offline {
+                shownPayload = nil
+                settledKey = nil
+                state = .failed(.offlineUnavailable(.profileDetailRequiresConnection(.soloSongLeaderboard)))
+            } else {
+                Task { await loadPage() }
+            }
+        }
     }
 
     // MARK: Rows
@@ -366,16 +393,18 @@ struct SoloLeaderboardScreen: View {
     /// - Returns: The row, filling its column.
     private func entryRow(_ entry: LeaderboardEntry) -> some View {
         let isSelectedRow = isSelectedAccount(entry.accountId)
+        let allowed = !entry.accountId.isEmpty && (session.dataRouter.connectivity != .offline || profileAccess[entry.accountId] == true)
         return Button {
-            path.append(playerRoute(for: entry))
+            if allowed { path.append(playerRoute(for: entry)) }
         } label: {
             SongLeaderboardRowCard(
                 entry: entry, isPlayer: isSelectedRow,
-                currentSeason: session.catalogCurrentSeason
+                currentSeason: session.catalogCurrentSeason, showsChevron: allowed
             )
             .contentShape(Rectangle())
         }
         .festivalRowButtonStyle()
+        .disabled(!allowed)
         // Accessibility grouping first, fade outermost (on the card segment): wrapping
         // the link in the fade before `.contain` hid its score texts from the row's
         // descendants.
@@ -403,14 +432,24 @@ struct SoloLeaderboardScreen: View {
     /// spinner (load-transition R4, issue #316). It is as tall as the visible rows, so
     /// the List keeps a collapsed header under the bar instead of clamping it back.
     ///
+    private func fullBoardRetryAction(for issue: ServiceIssue) -> StatusAction? {
+        if case .offlineUnavailable(.profileDetailRequiresConnection(.soloSongLeaderboard)) = issue {
+            return .retry {
+                session.dataRouter.retry()
+                Task { await loadPage() }
+            }
+        }
+        return nil
+    }
+
     /// - Parameter issue: The failure to show; nil while loading.
     /// - Returns: A full-width List row.
     private func resultArea(_ issue: ServiceIssue?) -> some View {
         Group {
             if let issue {
-                ServiceStatusView(issue, title: "Leaderboard unavailable") {
+                ServiceStatusView(issue, title: "Leaderboard unavailable", retry: {
                     Task { await loadPage() }
-                }
+                }, action: fullBoardRetryAction(for: issue), onViewTop: nil)
             } else {
                 Color.clear
                     .accessibilityHidden(true)
@@ -431,7 +470,7 @@ struct SoloLeaderboardScreen: View {
     private var bottomChrome: some View {
         let spacing = chromeSpacing
         return VStack(spacing: 0) {
-            if pinsFooter {
+            if pinsFooter, shownPayload != nil {
                 selectedPlayerFooter(horizontalPadding: 16)
                     .padding(.top, spacing.footerTop)
                     .padding(.bottom, spacing.footerBottom)
@@ -439,7 +478,8 @@ struct SoloLeaderboardScreen: View {
             if let shownPayload {
                 RankingsPagerView(
                     page: page, totalPages: shownPayload.leaderboard.pageCount,
-                    idPrefix: "fst.song-leaderboard", topPadding: spacing.pagerTop
+                    idPrefix: "fst.song-leaderboard", topPadding: spacing.pagerTop,
+                    offlinePageLimit: nil
                 ) { destination in
                     move(to: destination)
                 }
@@ -512,6 +552,7 @@ struct SoloLeaderboardScreen: View {
                     }
                     .accessibilityLabel(action.footerLabel(for: .player, rank: rank))
                     .accessibilityIdentifier("fst.song-leaderboard.spotlight-jump")
+                    .disabled(!SelectedScoreFooterRow.allowsJump(rank: rank, connectivity: session.dataRouter.connectivity))
                 }
             }
             .reportsSelectedRowHeight($selectedRowHeight)
@@ -540,6 +581,7 @@ struct SoloLeaderboardScreen: View {
     /// score index; nil without a selected player or a ranked score here.
     private func selectedPlayerEntry() -> LeaderboardEntry? {
         guard let selected = session.selectedPlayer,
+              session.hasCurrentPlayerScores(forCatalogue: shownPayload?.observedPublicationId ?? session.publicationId),
               let score = session.selectedPlayerScores[song.songId]?[instrument],
               let rank = score.rank else { return nil }
         return LeaderboardEntry(
@@ -663,15 +705,18 @@ struct SoloLeaderboardScreen: View {
     /// Load a specific page and reject late responses from a previous selection.
     private func loadPage() async {
         let requested = requestKey
+        let isBackground = InPlaceRefreshTask.isBackground
+        loadGeneration += 1
+        let generation = loadGeneration
         lastRequest = requested
-        state = .loading
+        if !isBackground { state = .loading }
         do {
             let payload = try await session.leaderboard(
                 songId: song.songId, instrument: instrument,
                 page: requested.page, leeway: requested.leeway
             )
             try Task.checkCancellation()
-            guard requested == requestKey else { return }
+            guard requested == requestKey, loadGeneration == generation else { return }
             let corrected = LeaderboardPaging.corrected(
                 requested: requested.page, totalPages: payload.leaderboard.pageCount
             )
@@ -680,13 +725,24 @@ struct SoloLeaderboardScreen: View {
                 return
             }
             shownPayload = payload
+            settledKey = requested
             state = .loaded(payload)
+            for entry in payload.leaderboard.entries {
+                profileAccess[entry.accountId] = await session.dataRouter.allowsProfile(entry.accountId)
+            }
         } catch is CancellationError {
-            if requested == requestKey { state = .loading }
+            if requested == requestKey, loadGeneration == generation, !isBackground { state = .loading }
         } catch let error as URLError where error.code == .cancelled {
-            if requested == requestKey { state = .loading }
+            if requested == requestKey, loadGeneration == generation, !isBackground { state = .loading }
         } catch {
-            if requested == requestKey {
+            if requested == requestKey, loadGeneration == generation {
+                if error is OfflineRoutingError {
+                    shownPayload = nil
+                    settledKey = nil
+                    state = .failed(ServiceIssue(error))
+                    return
+                }
+                if isBackground, settledKey == requested, case .loaded = state { return }
                 state = .failed(ServiceIssue(error))
             }
         }
@@ -698,7 +754,7 @@ struct SoloLeaderboardScreen: View {
     ///   - destination: One-based page inside the loaded chart's bounds.
     ///   - focusSelected: Bring the selected player's row into view once it loads.
     private func move(to destination: Int, focusSelected: Bool = false) {
-        state = .loading
+        if !InPlaceRefreshTask.isBackground { state = .loading }
         focusPending = focusSelected
         page = destination
         if !path.isEmpty {

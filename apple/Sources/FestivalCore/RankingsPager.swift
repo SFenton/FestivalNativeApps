@@ -31,6 +31,17 @@ public struct RankingsPagerState: Equatable, Sendable {
         self.page = min(max(1, page), total)
     }
 
+    /// A committed scope's stored row count bounds its offline pager, without hiding live totals.
+    public init(page: Int, totalPages: Int, localPageLimit: Int?) {
+        self.init(page: page, totalPages: localPageLimit.map { min(totalPages, max(1, $0)) } ?? totalPages)
+    }
+
+    /// A scope has no service total: bound it by fetched rows and the offline Top-N cap.
+    public static func localPageLimit(fetchedRowCount: Int, pageSize: Int = OfflineSyncLimits.leaderboardPageSize) -> Int {
+        let size = max(1, pageSize)
+        return max(1, min(OfflineSyncLimits.maxOfflinePage, (max(0, fetchedRowCount) + size - 1) / size))
+    }
+
     /// Whether First/Previous can move.
     public var canGoBack: Bool { page > 1 }
 

@@ -253,6 +253,7 @@ private final class UKScrollReflowActivity {
     var intentRevision = 0
     weak var coordinator: UKScrollReflowCoordinator?
     weak var owner: UIViewController?
+    var settle: (() -> Void)?
 
     func intentDidChange() { intentRevision &+= 1 }
 }
@@ -260,6 +261,14 @@ private final class UKScrollReflowActivity {
 nonisolated(unsafe) private var scrollReflowActivityKey: UInt8 = 0
 
 extension UIScrollView {
+    /// Registers one weakly owned in-place refresh completion for this scroller.
+    func ukScrollReflowOnSettle(_ action: @escaping () -> Void) -> NSObjectProtocol? {
+        let activity = ukScrollReflowActivity ?? UKScrollReflowActivity()
+        ukScrollReflowActivity = activity
+        activity.settle = action
+        return nil
+    }
+
     fileprivate var ukScrollReflowActivity: UKScrollReflowActivity? {
         get { objc_getAssociatedObject(self, &scrollReflowActivityKey) as? UKScrollReflowActivity }
         set { objc_setAssociatedObject(self, &scrollReflowActivityKey, newValue, .OBJC_ASSOCIATION_RETAIN_NONATOMIC) }
@@ -706,9 +715,13 @@ final class UKScrollReflowCoordinator {
         })
         guard complete else { return }
         activePass = nil
+        let settledScrollViews = pass.snapshots.map(\.scrollView)
         revisionProvider = nil
         collectionTransitions = collectionTransitions.filter {
             $0.value.pass != activePassGeneration
+        }
+        for settled in settledScrollViews {
+            settled?.ukScrollReflowActivity?.settle?()
         }
         #if DEBUG
         finishTrace(pass.snapshots)

@@ -143,6 +143,70 @@ private func rankingReply(
     #expect(payload.ranking == nil)
     #expect(payload.publicationId == nil)
     #expect(payload.observedPublicationId == 7)
+    #expect(payload.negativeProvenance == .unverified(observed: 7))
+}
+
+@Test func soloNegativeReadPreservesProofAndNeverCaches404() async throws {
+    let transport = FixtureTransport([
+        HTTPResult(status: 200, data: rankingsPublicationJSON),
+        rankingReply(404, #"{"error":"not_found"}"#, headers: ["X-FST-Publication-Id": "7"]),
+        rankingReply(404, #"{"error":"not_found"}"#, headers: ["X-FST-Publication-Id": "7"]),
+    ])
+    let client = try FestivalAPI(transport: transport)
+    let first = try await client.playerInstrumentRanking(instrument: .lead, accountId: "fixture-player-1")
+    let second = try await client.playerInstrumentRanking(instrument: .lead, accountId: "fixture-player-1")
+    #expect(first.negativeProvenance == .verified(publicationId: 7))
+    #expect(second.negativeProvenance == .verified(publicationId: 7))
+    #expect(await transport.recorded().count == 3)
+}
+
+@Test func soloNegativeReadPinnedMismatchRetriesAndActionErrorsStayErrors() async throws {
+    let transport = FixtureTransport([
+        HTTPResult(status: 200, data: rankingsPublicationJSON),
+        rankingReply(404, #"{"error":"not_found"}"#, headers: ["X-FST-Publication-Id": "8"]),
+        HTTPResult(status: 200, data: rankingsPublicationJSON),
+        rankingReply(404, #"{"error":"not_found"}"#, headers: ["X-FST-Publication-Id": "8"]),
+    ])
+    let client = try FestivalAPI(transport: transport)
+    await #expect(throws: FestivalAPIError.invalidPublication) {
+        try await client.playerInstrumentRanking(instrument: .lead, accountId: "fixture-player-1")
+    }
+    #expect(await transport.recorded().count == 4)
+    let action = try FestivalAPI(transport: FixtureTransport([
+        HTTPResult(status: 200, data: rankingsPublicationJSON),
+        rankingReply(404, #"{"errorCode":42,"errorKey":"test","action":"show_unexpected_error"}"#),
+    ]))
+    do {
+        _ = try await action.playerInstrumentRanking(instrument: .lead, accountId: "fixture-player-1")
+        Issue.record("Expected action-required status")
+    } catch FestivalAPIError.actionRequired(_, httpStatus: 404) {}
+    catch { Issue.record("Unexpected action failure: \(error)") }
+}
+
+@Test func soloNegativeReadUnpinnedTransitionsAndHeaderlessProof() async throws {
+    func publication(_ id: Int, pinned: Bool) -> HTTPResult {
+        HTTPResult(status: 200, data: Data("""
+        {"contractVersion":1,"publicationId":\(id),"publishedScrapeId":\(id),
+         "readyForPinning":\(pinned),"pinningEnabled":\(pinned),"unreadySurfaces":[]}
+        """.utf8))
+    }
+    func missing(_ id: Int? = nil) -> HTTPResult {
+        rankingReply(404, #"{"error":"not_found"}"#, headers: id.map { ["X-FST-Publication-Id": String($0)] } ?? [:])
+    }
+    let unpinned = try FestivalAPI(transport: FixtureTransport([publication(7, pinned: false), missing()]))
+    let headerless = try await unpinned.playerInstrumentRanking(instrument: .lead, accountId: "fixture-player-1")
+    #expect(headerless.negativeProvenance == .unverified(observed: 7))
+    #expect(headerless.publicationId == nil)
+    for advanced in [8, 9] {
+        let transport = FixtureTransport([publication(7, pinned: false), missing(8), publication(advanced, pinned: false)])
+        let client = try FestivalAPI(transport: transport)
+        let result = try await client.playerInstrumentRanking(instrument: .lead, accountId: "fixture-player-1")
+        #expect(result.negativeProvenance == (advanced == 8 ? .verified(publicationId: 8) : .unverified(observed: advanced)))
+        #expect(await transport.recorded().count == 3)
+    }
+    let regressed = try FestivalAPI(transport: FixtureTransport([publication(7, pinned: false), missing(6)]))
+    let result = try await regressed.playerInstrumentRanking(instrument: .lead, accountId: "fixture-player-1")
+    #expect(result.negativeProvenance == .unverified(observed: 7))
 }
 
 @Test func otherHTTPFailuresAndMismatchedResponsesStillThrow() async throws {

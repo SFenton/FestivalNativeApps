@@ -4,6 +4,59 @@
   "webRoot": "FortniteFestivalWeb/src",
   "patterns": [
     {
+      "id": "in-place-refresh",
+      "title": "Silent in-place refresh",
+      "status": "current",
+      "doc": ".agents/patterns/in-place-refresh.md",
+      "summary": "Coherent Apple publication and sync updates reconcile mounted rows/cards silently while preserving provenance, scroll anchors and accessibility focus.",
+      "keywords": ["refresh", "publication", "diff", "sync", "anchor"],
+      "web": [],
+      "canonical": {"apple": [
+        {"path": "apple/Sources/FestivalCore/InPlaceRefreshPolicy.swift", "symbol": "InPlaceDiffPlan"},
+        {"path": "apple/Sources/FestivalCore/SyncRefreshDomain.swift", "symbol": "SyncRefreshToken"},
+        {"path": "apple/Sources/FestivalUI/Common/InPlaceRefresh.swift", "symbol": "swiftUIAnimation"},
+        {"path": "apple/Sources/FestivalUI/Common/PublicationRefreshBoundary.swift", "symbol": "PublicationRefreshBoundary"},
+        {"path": "apple/Sources/FestivalUI/UIKit/Common/UKInPlaceRefresh.swift", "symbol": "UKDiffableRefreshCoordinator"},
+        {"path": "apple/Sources/FestivalUI/UIKit/Common/UKIdentityReuse.swift", "symbol": "UKBindingKeyed"}
+      ], "android": [], "windows": []},
+      "guards": [
+        {"id": "no-reload-data", "glob": "apple/Sources/FestivalUI/UIKit/**/*.swift", "regex": "\\.reloadData\\(\\)", "allow": ["apple/Sources/FestivalUI/UIKit/Common/UKCarousel.swift"], "message": "Use diffable snapshots, never reloadData, for in-place updates."},
+        {"id": "no-unauthorized-reload-items", "glob": "apple/Sources/FestivalUI/UIKit/**/*.swift", "regex": "\\.reloadItems\\(", "allow": ["apple/Sources/FestivalUI/UIKit/Common/UKInPlaceRefresh.swift", "apple/Sources/FestivalUI/UIKit/Features/Songs/UKShopViewController.swift"], "message": "Only cell-class swaps may reload items."},
+        {"id": "no-pub-rev-in-loadkey", "glob": "apple/Sources/FestivalUI/**/*.swift", "regex": "struct\\s+\\w*(?:LoadKey|RequestKey|GateKey|BandKey|TaskKey|BindingKey|SwitchKey|SessionInput)[^{]*\\{[^}]*(?:publicationRevision|publication\\s*:)|\\.task\\(id:\\s*session\\.publicationRevision\\)", "multiline": true, "allow": ["apple/Sources/FestivalUI/Background/FestivalBackgroundHost.swift"], "message": "Publication-only load keys must use explicit in-place domain observation."}
+      ],
+      "related": {"patterns": ["load-transition", "list-cell-reuse"], "controls": [], "pages": ["songs", "shop"]},
+      "supersedes": [], "supersededBy": null, "issues": []
+    },
+    {
+      "id": "offline-availability",
+      "title": "Offline availability",
+      "status": "current",
+      "doc": ".agents/patterns/offline-availability.md",
+      "summary": "One offline status and actionable sentence, with publication pauses and committed snapshots taking precedence; stale online paged boards try live first and transport fallback clamps only exhausted boards.",
+      "keywords": ["offline", "sync", "unavailable"],
+      "web": [],
+      "canonical": {"apple": [
+        {"path": "apple/Sources/FestivalCore/OfflineSyncCopy.swift", "symbol": "OfflineSyncAvailability"},
+        {"path": "apple/Sources/FestivalCore/OfflineRoutingPolicy.swift", "symbol": "OfflineRoutingPolicy"},
+        {"path": "apple/Sources/FestivalCore/RankingSnapshotReconciliation.swift", "symbol": "RankingSnapshotReconciliation"},
+        {"path": "apple/Sources/FestivalUI/App/DataSourceRouter.swift", "symbol": "DataSourceRouter"},
+        {"path": "apple/Sources/FestivalUI/Features/Leaderboards/RankingsSupport.swift", "symbol": "RankingBoardDisclosure"},
+        {"path": "apple/Sources/FestivalCore/OfflineSQLiteStore.swift", "symbol": "OfflineSQLiteStore"},
+        {"path": "apple/Sources/FestivalUI/Common/OfflineSyncUnavailableView.swift", "symbol": "OfflineSyncUnavailableView"},
+        {"path": "apple/Sources/FestivalUI/UIKit/Common/UKOfflineSyncUnavailableView.swift", "symbol": "UKOfflineSyncUnavailableView"}
+      ], "android": [], "windows": []},
+      "guards": [
+        {"id": "offline-single-component", "glob": "apple/Sources/FestivalUI/**/*.swift", "regex": "(?:struct|class|final\\s+class)\\s+(?:UK)?\\w*Offline\\w*Unavailable\\w*View\\b", "allow": ["apple/Sources/FestivalUI/Common/OfflineSyncUnavailableView.swift", "apple/Sources/FestivalUI/UIKit/Common/UKOfflineSyncUnavailableView.swift"], "message": "Offline surfaces use the one canonical offline status, never a parallel view."},
+        {"id": "sync-offline-guard", "glob": "apple/Sources/FestivalUI/Features/Settings/*.swift", "regex": "SyncEnableGuard\\.decision", "allow": ["apple/Sources/FestivalUI/Features/Settings/UnifiedSyncSettings.swift"], "message": "Use SyncEnableGuard in the shared sync settings implementation."},
+        {"id": "meta-ledger", "glob": "apple/Sources/**/*.swift", "regex": "DELETE FROM meta\\b(?![ \\t]+WHERE[ \\t]+key\\b)", "message": "Delete only named meta ledger keys, never reserved subject or local metadata."},
+        {"id": "offline-network-policy", "glob": "apple/Sources/FestivalUI/App/Offline*SyncEngine.swift", "regex": "ArtworkNetworkGate", "message": "Structured offline engines never consult the artwork network gate."},
+        {"id": "offline-local-publication", "glob": "apple/Sources/FestivalUI/App/DataSourceRouter.swift", "regex": "\\bobserve\\s*\\(\\s*publicationId\\s*:", "message": "Only live HTTP can advance the observed publication."},
+        {"id": "offline-router-boundary", "glob": "apple/Sources/FestivalUI/**/*.swift", "regex": "\\bofflineReadStore\\b|\\bOfflineReadStore\\s*\\(|\\bOfflineSQLiteStore\\s*\\(", "allow": ["apple/Sources/FestivalUI/App/FestivalSession.swift", "apple/Sources/FestivalUI/App/FestivalLaunch.swift", "apple/Sources/FestivalUI/App/Offline*SyncEngine.swift"], "message": "Surface reads must go through DataSourceRouter, never directly through SQLite."}
+      ],
+      "related": {"patterns": ["empty-error-states", "settings-toggle-row"], "controls": ["service-status"], "pages": ["settings"]},
+      "supersedes": [], "supersededBy": null, "issues": []
+    },
+    {
       "id": "artwork-background",
       "title": "Artwork background",
       "status": "current",
@@ -94,6 +147,13 @@
         ]
       },
       "guards": [
+        {
+          "id": "sync-single-settings-bar",
+          "glob": "apple/Sources/FestivalUI/**/*.swift",
+          "regex": "fst\\.settings\\.sync\\.progress",
+          "allow": ["apple/Sources/FestivalUI/Features/Settings/UnifiedSyncSettings.swift", "apple/Sources/FestivalUI/UIKit/Features/Settings/UKArtworkCacheSettings.swift"],
+          "message": "One general Sync Settings progress bar; Album Art has no separate bar."
+        },
         {
           "id": "apple-uikit-settings-no-parallel-progress",
           "glob": "apple/Sources/FestivalUI/UIKit/Features/Settings/UKSettingsViewController.swift",
@@ -1687,7 +1747,14 @@
           "allow": [
             "apple/Sources/FestivalUI/App/Shell/RootChrome.swift"
           ],
-          "message": "Only the shell's profile item hides its toolbar glass, through profileItemBackground (page-tools-and-nav-chrome R8)."
+          "message": "Only RootChrome.swift hides toolbar glass: profileItemBackground for Profile and syncIndicatorItemBackground for the idle sync slot (page-tools-and-nav-chrome R8/R46)."
+        },
+        {
+          "id": "sync-activity-single-owner",
+          "glob": "apple/Sources/FestivalUI/UIKit/**/*.swift",
+          "regex": "UKSyncActivityIndicator\\(",
+          "allow": ["apple/Sources/FestivalUI/UIKit/App/Chrome/UKRootChrome.swift"],
+          "message": "The root chrome alone creates the UIKit sync indicator."
         },
         {
           "id": "apple-nav-bar-visible",

@@ -50,6 +50,29 @@ public struct SongShopFilter: Sendable, Equatable, Hashable {
 
 /// One observed publication must own catalogue rows and their related data.
 public enum SongRelatedPublicationPolicy {
+    /// One read's provenance and its committed catalogue boundary; live and local data never mix.
+    public static func matchesRetained(
+        catalogue: Int?, related: Int?, current: Int?, committedCatalogue: Int?, sourceIsLocal: Bool
+    ) -> Bool {
+        guard let catalogue else { return false }
+        if let current {
+            return matches(catalogue: catalogue, related: related, current: current)
+        }
+        return sourceIsLocal && committedCatalogue == catalogue
+            && matchesLocalCommitted(catalogue: catalogue, related: related)
+    }
+
+    /// A selected local snapshot may be adopted on cold launch only when all known publications agree.
+    public static func acceptsSelected(
+        publication: Int?, observed: Int?, current: Int?, pending: Int?, sourceIsLocal: Bool
+    ) -> Bool {
+        guard pending == nil, let observed else { return false }
+        if sourceIsLocal {
+            return publication == observed && (current == nil || observed == current)
+        }
+        return observed == current
+    }
+
     /// Reject data from a different observation, including a retained older catalogue.
     ///
     /// - Parameters:
@@ -65,6 +88,12 @@ public enum SongRelatedPublicationPolicy {
         guard let relatedObservation, let currentObservation else { return false }
         return catalogueObservation == currentObservation
             && relatedObservation == currentObservation
+    }
+
+    /// Cold-offline matching for committed SQLite scores; a missing catalogue ID never matches.
+    public static func matchesLocalCommitted(catalogue: Int?, related: Int?) -> Bool {
+        guard let catalogue, let related else { return false }
+        return catalogue == related
     }
 }
 
@@ -85,6 +114,25 @@ public enum SongShopPublicationPolicy {
         SongRelatedPublicationPolicy.matches(
             catalogue: catalogueObservation, related: shopObservation,
             current: currentObservation
+        )
+    }
+
+    /// Publication provenance check supporting cold-offline committed Shop + Songs snapshots.
+    ///
+    /// - Parameters:
+    ///   - catalogue: Generation observed with the catalogue rows.
+    ///   - shop: Generation observed with the Shop offers.
+    ///   - current: Latest live generation observed by the session, or nil on cold offline boot.
+    ///   - committedCatalogue: Cold-offline committed catalogue publication ID.
+    ///   - sourceIsLocal: Whether both Shop and Songs are local committed disk snapshots.
+    /// - Returns: True only when provenance matches without mixing live and stale generations.
+    public static func matchesRetained(
+        catalogue: Int?, shop: Int?, current: Int?,
+        committedCatalogue: Int?, sourceIsLocal: Bool
+    ) -> Bool {
+        SongRelatedPublicationPolicy.matchesRetained(
+            catalogue: catalogue, related: shop, current: current,
+            committedCatalogue: committedCatalogue, sourceIsLocal: sourceIsLocal
         )
     }
 }

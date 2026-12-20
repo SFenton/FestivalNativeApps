@@ -86,6 +86,22 @@ public struct PlayerNotificationsPayload: Sendable {
     public let publicationId: Int?
     public let observedPublicationId: Int
     public let isStale: Bool
+    /// Raw JSON bytes returned by the service, used for local write-through caching.
+    public let rawData: Data?
+
+    public init(
+        envelope: ImprovementNotificationsEnvelope,
+        publicationId: Int?,
+        observedPublicationId: Int,
+        isStale: Bool,
+        rawData: Data? = nil
+    ) {
+        self.envelope = envelope
+        self.publicationId = publicationId
+        self.observedPublicationId = observedPublicationId
+        self.isStale = isStale
+        self.rawData = rawData
+    }
 }
 
 // MARK: - Ranking metric mapping

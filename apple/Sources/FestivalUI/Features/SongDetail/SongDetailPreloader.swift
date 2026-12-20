@@ -11,7 +11,7 @@ import FestivalCore
 enum SongDetailPreloader {
     private enum Result: Sendable {
         case loaded(Instrument, LeaderboardPayload)
-        case failed(Instrument, String)
+        case failed(Instrument, SongScorePreview.LoadState)
         case cancelled
     }
 
@@ -40,7 +40,7 @@ enum SongDetailPreloader {
         for result in results {
             switch result {
             case let .loaded(instrument, payload): states[instrument] = .loaded(payload)
-            case let .failed(instrument, message): states[instrument] = .failed(message)
+            case let .failed(instrument, state): states[instrument] = state
             case .cancelled: break
             }
         }
@@ -52,7 +52,7 @@ enum SongDetailPreloader {
     ) async -> Result {
         do {
             let payload = try await session.leaderboard(
-                songId: songId, instrument: instrument, page: 1, top: 10, leeway: leeway
+                songId: songId, instrument: instrument, page: 1, top: 10, leeway: leeway, purpose: .preview
             )
             return .loaded(instrument, payload)
         } catch is CancellationError {
@@ -60,7 +60,8 @@ enum SongDetailPreloader {
         } catch let error as URLError where error.code == .cancelled {
             return .cancelled
         } catch {
-            return .failed(instrument, error.localizedDescription)
+            if let error = error as? OfflineRoutingError { return .failed(instrument, .unavailable(.offlineUnavailable(error.unavailability))) }
+            return .failed(instrument, .failed(error.localizedDescription))
         }
     }
 }

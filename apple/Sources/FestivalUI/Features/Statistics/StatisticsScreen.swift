@@ -48,5 +48,6 @@ struct StatisticsScreen: View {
             }
         }
         .festivalBackground(.carousel, session: session)
+        .task(id: session.syncToken(for: [.publication, .selectedPlayerScores, .selectedBandScores, .songs, .offlineData])) {}
     }
 }

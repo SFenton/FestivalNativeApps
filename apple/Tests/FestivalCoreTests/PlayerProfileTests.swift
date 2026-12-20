@@ -56,6 +56,21 @@ private struct LocalPlayerFixtures: Decodable {
     #expect(indexed["fixture-pulse"]?[.bass] == nil)
 }
 
+@Test func compactPlayerWireKeepsIndependentScoreAndFullComboFields() throws {
+    let response = try player("""
+    {"accountId":"fixture-player-1","totalScores":3,"scores":[
+      {"si":"fixture-pulse","ins":"01","sc":0,"fc":true},
+      {"si":"fixture-orbit","ins":"01","sc":99000,"fc":false},
+      {"si":"fixture-unknown","ins":"01","sc":99000}]}
+    """)
+    let index = try response.scoreIndex(requestedAccountId: "fixture-player-1")
+    #expect(index["fixture-pulse"]?[.lead]?.score == 0)
+    #expect(index["fixture-pulse"]?[.lead]?.isFullCombo == true)
+    #expect(index["fixture-orbit"]?[.lead]?.score == 99_000)
+    #expect(index["fixture-orbit"]?[.lead]?.isFullCombo == false)
+    #expect(index["fixture-unknown"]?[.lead]?.isFullCombo == nil)
+}
+
 @Test func legacyFallbackAndKnownUnknownPercentileRemainSeparate() throws {
     let response = try player("""
     {"accountId":"fixture-legacy","totalScores":1,

@@ -21,6 +21,8 @@ struct AllRivalsScreen: View {
     /// The in-list title has scrolled under the bar: the bar shows the compact
     /// instrument icon and title instead (Full Rankings, issues #294, #557).
     @State private var titleHidden = false
+    @State private var lastSyncToken: SyncRefreshToken?
+    @State private var loadGeneration = 0
     @State private var quickLinks = QuickLinksController()
     @Environment(\.openProfile) private var openProfile
     @Environment(\.deviceLayout) private var layout
@@ -149,6 +151,16 @@ struct AllRivalsScreen: View {
             QuickLinksToolbarItem(quickLinks)
         }
         .festivalTitleDisplayMode(.inline)
+        .task(id: session.syncToken(for: [.publication, .selectedPlayerScores, .selectedBandScores, .offlineData])) {
+            let token = session.syncToken(for: [.publication, .selectedPlayerScores, .selectedBandScores, .offlineData])
+            guard let previous = lastSyncToken else {
+                lastSyncToken = token
+                return
+            }
+            guard previous != token else { return }
+            lastSyncToken = token
+            await InPlaceRefreshTask.run { await load() }
+        }
         .task(id: scope) { await load() }
     }
 
@@ -199,8 +211,8 @@ struct AllRivalsScreen: View {
                     Section {
                         FestivalGlassSection {
                             ForEach(bucket.rows) { row in
-                                ListDetailLink(
-                                    value: AppRoute.rivalDetail(
+                                RivalProfileLink(
+                                    session: session, accountId: row.accountId, route: AppRoute.rivalDetail(
                                         rivalId: row.accountId, name: row.displayName, scope: scope
                                     )
                                 ) {
@@ -238,48 +250,60 @@ struct AllRivalsScreen: View {
 
     @MainActor
     private func load() async {
-        guard !instruments.isEmpty else {
+        let currentScope = scope
+        let currentInstruments = instruments
+        let isBackground = InPlaceRefreshTask.isBackground
+        loadGeneration += 1
+        let generation = loadGeneration
+        guard !currentInstruments.isEmpty else {
             state = .loaded([])
             return
         }
-        state = .loading
+        if !isBackground { state = .loading }
         do {
-            switch scope {
+            let loadedRows: [AllRivalsRow]
+            switch currentScope {
             case .song where isCommon:
                 var lists: [RivalsListResponse] = []
-                for instrument in instruments {
-                    if let list = try? await session.rivalsList(instrument: instrument) {
-                        lists.append(list)
+                var firstError: (any Error)?
+                for instrument in currentInstruments {
+                    do {
+                        lists.append(try await session.rivalsList(instrument: instrument))
+                    } catch is CancellationError {
+                        throw CancellationError()
+                    } catch let error as URLError where error.code == .cancelled {
+                        throw CancellationError()
+                    } catch {
+                        if firstError == nil { firstError = error }
                     }
                 }
+                if let firstError, lists.isEmpty || isBackground {
+                    throw firstError
+                }
                 let result = RivalCommonRivals.intersect(lists)
-                state = .loaded(
-                    result.above.map { AllRivalsRow($0, direction: .above) }
-                        + result.below.map { AllRivalsRow($0, direction: .below) }
-                )
+                loadedRows = result.above.map { AllRivalsRow($0, direction: .above) }
+                    + result.below.map { AllRivalsRow($0, direction: .below) }
             case .song:
-                guard let instrument = instruments.first else { state = .loaded([]); return }
+                guard let instrument = currentInstruments.first else { loadedRows = []; break }
                 let response = try await session.rivalsList(instrument: instrument)
-                state = .loaded(
-                    response.above.map { AllRivalsRow($0, direction: .above) }
-                        + response.below.map { AllRivalsRow($0, direction: .below) }
-                )
+                loadedRows = response.above.map { AllRivalsRow($0, direction: .above) }
+                    + response.below.map { AllRivalsRow($0, direction: .below) }
             case let .leaderboard(_, rankBy):
-                guard let instrument = instruments.first else { state = .loaded([]); return }
+                guard let instrument = currentInstruments.first else { loadedRows = []; break }
                 let response = try await session.leaderboardRivals(instrument: instrument, rankBy: rankBy)
-                state = .loaded(
-                    response.above.map { AllRivalsRow($0, direction: .above) }
-                        + response.below.map { AllRivalsRow($0, direction: .below) }
-                )
+                loadedRows = response.above.map { AllRivalsRow($0, direction: .above) }
+                    + response.below.map { AllRivalsRow($0, direction: .below) }
             case let .combo(token, _):
                 let response = try await session.rivalsComboList(token: token)
-                state = .loaded(
-                    response.above.map { AllRivalsRow($0, direction: .above) }
-                        + response.below.map { AllRivalsRow($0, direction: .below) }
-                )
+                loadedRows = response.above.map { AllRivalsRow($0, direction: .above) }
+                    + response.below.map { AllRivalsRow($0, direction: .below) }
             }
+            guard !Task.isCancelled, loadGeneration == generation, scope == currentScope else { return }
+            state = .loaded(loadedRows)
         } catch is CancellationError {
         } catch {
+            guard !Task.isCancelled, loadGeneration == generation, scope == currentScope else { return }
+            if isBackground, case .loaded = state { return }
             state = .failed(ServiceIssue(error))
         }
     }

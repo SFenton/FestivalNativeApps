@@ -151,10 +151,8 @@ struct SuggestionsScreen: View {
             viewModel.invalidate()
             await viewModel.ensureLoaded(session: session)
         }
-        .task(id: session.publicationRevision) {
-            guard handledPublicationRevision != session.publicationRevision else { return }
-            handledPublicationRevision = session.publicationRevision
-            await viewModel.ensureLoaded(session: session)
+        .task(id: session.syncToken(for: [.publication, .songs, .selectedPlayerScores, .selectedBandScores, .offlineData])) {
+            await viewModel.refreshInPlace(session: session)
         }
     }
 
@@ -187,12 +185,19 @@ struct SuggestionsScreen: View {
     private var isFirstPageLoading: Bool {
         switch viewModel.loadState {
         case .idle, .loading: viewModel.categories.isEmpty
-        case .failed, .loaded: false
+        case .failed, .loaded, .paused, .offlineUnavailable: false
         }
     }
 
     @ViewBuilder private var content: some View {
         switch viewModel.loadState {
+        case let .offlineUnavailable(availability):
+            OfflineSyncUnavailableView(availability: availability, placement: .page)
+        case let .paused(unavailability):
+            ServiceStatusView(.offlineUnavailable(unavailability), title: unavailability.title ?? "Suggestions Paused") {
+                Task { await viewModel.ensureLoaded(session: session) }
+            }
+            .accessibilityIdentifier("fst.suggestions.paused")
         case .idle, .loading:
             if !viewModel.categories.isEmpty {
                 list
@@ -203,7 +208,14 @@ struct SuggestionsScreen: View {
             }
         case .loaded:
             if visibleCategories.isEmpty {
-                emptyState
+                if let pause = viewModel.retainedPause {
+                    ServiceStatusView(.offlineUnavailable(pause), title: pause.title ?? "Suggestions Paused") {
+                        Task { await viewModel.ensureLoaded(session: session) }
+                    }
+                    .accessibilityIdentifier("fst.suggestions.paused")
+                } else {
+                    emptyState
+                }
             } else {
                 list
             }
@@ -220,6 +232,14 @@ struct SuggestionsScreen: View {
         )
     }
 
+    private func retainedPauseBanner(_ pause: OfflineUnavailability) -> some View {
+        ServiceStatusInline(.offlineUnavailable(pause), scope: "suggestions") {
+            Task { await viewModel.refreshInPlace(session: session) }
+        }
+        .padding(.horizontal, 16)
+        .accessibilityIdentifier("fst.suggestions.paused")
+    }
+
     private var list: some View {
         let categories = visibleCategories
         // Only the newest generated page fades in, staggered in its own order; earlier
@@ -231,16 +251,24 @@ struct SuggestionsScreen: View {
         return ScrollView {
             Group {
                 if SuggestionsLayout.usesGrid(layout) {
-                    // `/duo` G1 (operator, 2026-10-02): two card columns at regular width
-                    // (Duo inner display, iPad) instead of one stretched column (Apple's
-                    // Duo design talk: "Don't ship a stretched iPhone app"), even count.
-                    HingeGrid(columns: SuggestionsLayout.gridColumns, alignment: .leading, spacing: 20) {
-                        cards(categories, fadeIndexes: fadeIndexes, horizontalPadding: 0)
+                    VStack(spacing: 20) {
+                        if let pause = viewModel.retainedPause {
+                            retainedPauseBanner(pause)
+                        }
+                        // `/duo` G1 (operator, 2026-10-02): two card columns at regular width
+                        // (Duo inner display, iPad) instead of one stretched column (Apple's
+                        // Duo design talk: "Don't ship a stretched iPhone app"), even count.
+                        HingeGrid(columns: SuggestionsLayout.gridColumns, alignment: .leading, spacing: 20) {
+                            cards(categories, fadeIndexes: fadeIndexes, horizontalPadding: 0)
+                        }
+                        .padding(.horizontal, 16)
+                        footer
                     }
-                    .padding(.horizontal, 16)
-                    footer
                 } else {
                     LazyVStack(spacing: 20) {
+                        if let pause = viewModel.retainedPause {
+                            retainedPauseBanner(pause)
+                        }
                         cards(categories, fadeIndexes: fadeIndexes, horizontalPadding: 16)
                         footer
                     }
@@ -258,7 +286,14 @@ struct SuggestionsScreen: View {
                 settledBatchGeneration = generation
             }
         }
-        .festivalRefreshable { viewModel.startNewMix(); await viewModel.ensureLoaded(session: session) }
+        .festivalRefreshable {
+            if viewModel.retainedPause != nil {
+                await viewModel.refreshInPlace(session: session)
+                return
+            }
+            viewModel.startNewMix()
+            await viewModel.ensureLoaded(session: session)
+        }
         .accessibilityIdentifier("fst.suggestions.list")
     }
 
@@ -275,7 +310,8 @@ struct SuggestionsScreen: View {
         ForEach(categories) { category in
             SuggestionCategoryCardView(
                 category: category, session: session,
-                currentSeason: viewModel.currentSeason, visibleInstruments: visibleInstruments
+                currentSeason: viewModel.currentSeason, visibleInstruments: visibleInstruments,
+                scoresBySong: viewModel.renderedScores
             )
                 .padding(.horizontal, horizontalPadding)
                 // Web `getCardDelay`: the first screenful staggers 125 ms apart.
@@ -285,7 +321,9 @@ struct SuggestionsScreen: View {
     }
 
     @ViewBuilder private var footer: some View {
-        if viewModel.hasMore {
+        if viewModel.retainedPause != nil {
+            EmptyView()
+        } else if viewModel.hasMore {
             // Keep a fixed-height slot while more pages exist so the spinner appearing at
             // the end never changes content height (that read as a bounce at the bottom).
             FestivalLoadingView(accessibilityLabel: "Loading more suggestions")
@@ -311,7 +349,8 @@ struct SuggestionsScreen: View {
     ///
     /// - Parameter category: The category that just appeared on screen.
     private func maybeLoadMore(after category: SuggestionCategory) {
-        guard category.id == visibleCategories.suffix(3).first?.id else { return }
+        guard viewModel.retainedPause == nil,
+              category.id == visibleCategories.suffix(3).first?.id else { return }
         Task { await viewModel.loadMore() }
     }
 }

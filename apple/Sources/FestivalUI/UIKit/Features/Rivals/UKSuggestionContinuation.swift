@@ -26,7 +26,6 @@ final class UKSuggestionContinuationCell: UICollectionViewCell {
     private let panel = UKCardView(cornerRadius: UKGroupSectionView.cornerRadius)
     private let separator = UKHairlineView(leadingInset: FestivalGroupRows.padded.separatorInset)
     private(set) var row: UKSuggestionSongRowView?
-    private var publicationRevision: Int?
     private var segment = FestivalGroupSegment(isFirst: true, isLast: true)
 
     override init(frame: CGRect) {
@@ -43,19 +42,18 @@ final class UKSuggestionContinuationCell: UICollectionViewCell {
 
     /// Binds the song's name, metadata, cover and destination as one native control.
     func bind(_ song: SuggestionSongItem, key: String, segment: FestivalGroupSegment,
-              context: UKContext, season: Int?, instruments: Set<Instrument>) {
+              context: UKContext, season: Int?, instruments: Set<Instrument>,
+              scoresBySong: [String: [Instrument: PlayerScore]]? = nil) {
         self.segment = segment
         if panel.segment != segment { panel.segment = segment }
         separator.isHidden = segment.isFirst
-        if publicationRevision != context.session.publicationRevision {
-            row?.removeFromSuperview()
-            row = nil
-            publicationRevision = context.session.publicationRevision
-        }
         if let row {
-            row.bind(song, key: key, season: season, instruments: instruments)
+            row.bind(song, key: key, season: season, instruments: instruments, scoresBySong: scoresBySong)
         } else {
-            let view = Self.makeRow(song, key: key, context: context, season: season, instruments: instruments)
+            let view = Self.makeRow(
+                song, key: key, context: context, season: season,
+                instruments: instruments, scoresBySong: scoresBySong
+            )
             view.translatesAutoresizingMaskIntoConstraints = true
             panel.contentView.addSubview(view)
             row = view
@@ -67,10 +65,12 @@ final class UKSuggestionContinuationCell: UICollectionViewCell {
 
     /// Sizing a row never starts its artwork. The displayed cell starts the normal demand load.
     static func makeRow(_ song: SuggestionSongItem, key: String, context: UKContext, season: Int?,
-                        instruments: Set<Instrument>) -> UKSuggestionSongRowView {
+                        instruments: Set<Instrument>,
+                        scoresBySong: [String: [Instrument: PlayerScore]]? = nil) -> UKSuggestionSongRowView {
         UKSuggestionSongRowView(item: song, session: context.session, categoryKey: key,
                                 categoryInstrument: SuggestionRowLayout.categoryInstrument(key), currentSeason: season,
-                                visibleInstruments: instruments, contentInsets: UKSuggestionCardView.rowInsets, defersArtwork: true)
+                                visibleInstruments: instruments, scoresBySong: scoresBySong,
+                                contentInsets: UKSuggestionCardView.rowInsets, defersArtwork: true)
     }
 
     /// Compact rows have an intrinsic body height; wrapping chip and rival layouts need the actual proposed width.

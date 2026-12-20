@@ -45,10 +45,15 @@ final class UKFullRankingsViewController: UIViewController, UKPageToolsProviding
     private var titleView: UIView?
     private var pageTopScrollEdge: UKScrollEdge?
     private var lastSelectedID: String??
+    private var lastFreshness: (Int?, Int?, SyncConnectivityState)?
     private var lastFitKey = ""
     private var selectedRowHeight: CGFloat = 0
     private var pager: UKRankingsPagerView?
     private var coveredPosition: (key: RequestKey, viewport: CGSize, offset: CGPoint)?
+    private var syncObserver: UKSyncRefreshObserver?
+    private lazy var profileAccess = UKLeaderboardProfileAccess(session: session) { [weak self] in
+        self?.render(refreshReason: .backgroundSync)
+    }
 
     /// Creates the screen for an instrument's board.
     ///
@@ -174,6 +179,24 @@ final class UKFullRankingsViewController: UIViewController, UKPageToolsProviding
             let id = session.selectedPlayer?.accountId
             selectedPlayerChanged(id)
         }
+        observations.observe { [weak self] in
+            guard let self else { return }
+            let publication = session.publicationId
+            let unresolved = session.unresolvedPublicationId
+            _ = session.offlineDataSyncRevision
+            let connectivity = session.dataRouter.connectivity
+            if lastFreshness?.0 != publication || lastFreshness?.1 != unresolved || lastFreshness?.2 != connectivity {
+                let first = lastFreshness == nil
+                lastFreshness = (publication, unresolved, connectivity)
+                if !first { render(refreshReason: .backgroundSync) }
+            }
+        }
+        syncObserver = UKSyncRefreshObserver(session: session, domains: [.publication, .offlineData], view: view) { [weak self] in
+            guard let self, self.shownEntries != nil || self.state.isOfflineFailure else { return false }
+            self.startLoad(background: true)
+            self.startSpotlight(background: true)
+            return true
+        }
         lastRankBy = rankBy
         startLoad()
         startSpotlight()
@@ -181,6 +204,7 @@ final class UKFullRankingsViewController: UIViewController, UKPageToolsProviding
 
     override func viewIsAppearing(_ animated: Bool) {
         super.viewIsAppearing(animated)
+        syncObserver?.viewWillAppear()
         guard let position = coveredPosition else { return }
         coveredPosition = nil
         guard ukWindowLayout.pose == .folded, position.key == requestKey else { return }
@@ -325,13 +349,15 @@ final class UKFullRankingsViewController: UIViewController, UKPageToolsProviding
 
     // MARK: Loading
 
-    private func startLoad() {
+    private func startLoad(background: Bool = false) {
         loadTask?.cancel()
         let requested = requestKey
-        state = .loading
-        render()
-        boardView.reserveChromeForLoading()
-        boardView.gate.update(key: requested, isLoading: true)
+        if !background {
+            state = .loading
+            render()
+            boardView.reserveChromeForLoading()
+            boardView.gate.update(key: requested, isLoading: true)
+        }
         loadTask = Task { [weak self] in
             guard let self else { return }
             do {
@@ -340,8 +366,26 @@ final class UKFullRankingsViewController: UIViewController, UKPageToolsProviding
                 )
                 try Task.checkCancellation()
                 guard requested == requestKey else { return }
-                let corrected = min(max(1, requested.page), max(1, payload.rankings.pageCount))
-                if corrected != requested.page {
+                let servedPage = max(1, payload.rankings.page)
+                let corrected = min(servedPage, max(1, payload.rankings.pageCount))
+                if servedPage != requested.page {
+                    page = servedPage
+                    board = BoardSummary(totalAccounts: payload.rankings.totalAccounts, totalPages: payload.rankings.pageCount)
+                    shownEntries = payload.rankings.entries
+                    state = .loaded(payload)
+                    boardView.gate.syncKeyWithoutReload(requestKey)
+                    if !background { boardView.gate.update(key: requestKey, isLoading: false) }
+                    revealChromeIfReady()
+                    syncObserver?.flushIfNeeded()
+                    render(refreshReason: background ? .backgroundSync : .userIntentChange)
+                    revealFocusIfNeeded(payload)
+                    let focused = UKAccessibility.isVoiceOverRunning() ? UKAccessibility.focusedVoiceOverElement() as? UIView : nil
+                    UKAccessibility.post(
+                        focused.map({ $0.isDescendant(of: boardView) }) == true ? .pageScrolled : .layoutChanged,
+                        argument: focused.map({ $0.isDescendant(of: boardView) }) == true ? "Page \(servedPage)" : nil
+                    )
+                    return
+                } else if corrected != requested.page {
                     page = corrected
                     startLoad()
                     return
@@ -351,7 +395,8 @@ final class UKFullRankingsViewController: UIViewController, UKPageToolsProviding
                 state = .loaded(payload)
                 boardView.gate.update(key: requested, isLoading: false)
                 revealChromeIfReady()
-                render()
+                syncObserver?.flushIfNeeded()
+                render(refreshReason: background ? .backgroundSync : .userIntentChange)
                 revealFocusIfNeeded(payload)
             } catch is CancellationError {
                 return
@@ -359,20 +404,20 @@ final class UKFullRankingsViewController: UIViewController, UKPageToolsProviding
                 return
             } catch {
                 guard requested == requestKey else { return }
-                state = .failed(ServiceIssue(error))
+                if !background || shownEntries == nil { state = .failed(ServiceIssue(error)) }
                 boardView.gate.update(key: requested, isLoading: false)
-                render()
+                render(refreshReason: background ? .backgroundSync : .userIntentChange)
             }
         }
     }
 
-    private func startSpotlight() {
+    private func startSpotlight(background: Bool = false) {
         spotlightTask?.cancel()
         guard let accountId = session.selectedPlayer?.accountId else {
             spotlightState = .loading
             return
         }
-        spotlightState = .loading
+        if !background { spotlightState = .loading }
         spotlightTask = Task { [weak self] in
             guard let self else { return }
             do {
@@ -382,9 +427,14 @@ final class UKFullRankingsViewController: UIViewController, UKPageToolsProviding
             } catch is CancellationError {
                 return
             } catch {
-                spotlightState = .failed(ServiceIssue(error))
+                if !background {
+                    spotlightState = .failed(ServiceIssue(error))
+                } else if case .loaded = spotlightState {
+                } else {
+                    spotlightState = .failed(ServiceIssue(error))
+                }
             }
-            render()
+            render(refreshReason: background ? .backgroundSync : .userIntentChange)
         }
     }
 
@@ -477,7 +527,7 @@ final class UKFullRankingsViewController: UIViewController, UKPageToolsProviding
         return !boardView.collectionView.visibleCells.isEmpty
     }
 
-    private func render() {
+    private func render(refreshReason: InPlaceRefreshReason = .userIntentChange) {
         guard isViewLoaded else { return }
         ukSetPageTitle(
             pageTitle, mode: .inline, titleIcon: combo == nil ? instrument : nil,
@@ -492,9 +542,10 @@ final class UKFullRankingsViewController: UIViewController, UKPageToolsProviding
         case .loading:
             break
         case let .failed(issue):
-            statusView = UKServiceStatusView(issue, title: "Rankings unavailable") { [weak self] in self?.startLoad() }
+            statusView = UKServiceStatusView(issue, title: "Rankings unavailable", retry: { [weak self] in self?.startLoad() }, navigator: context.navigator, onViewTop: { [weak self] in self?.go(to: 1) })
         case let .loaded(payload):
             let entries = payload.rankings.entries
+            profileAccess.update(players: entries.map(\.accountId))
             if combo != nil {
                 let titleKey = "\(scope.id)|\(pageTitle)"
                 if titleView == nil || titleKey2 != titleKey {
@@ -509,6 +560,13 @@ final class UKFullRankingsViewController: UIViewController, UKPageToolsProviding
             }
             if let titleView {
                 heads.append(("title", titleView))
+            }
+            if let disclosure = RankingBoardDisclosure.resolve(isStale: payload.isStale, provenPublicationId: payload.publicationId,
+                observedPublicationId: payload.observedPublicationId, sessionPublicationId: session.publicationId,
+                sessionUnresolvedPublicationId: session.unresolvedPublicationId,
+                isOffline: session.dataRouter.connectivity == .offline, identifier: "fst.full-rankings.board-stale") {
+                heads.append(("board-stale", UKFreshnessDisclosureView(message: disclosure.message, symbol: disclosure.symbol,
+                    identifier: "fst.full-rankings.board-stale")))
             }
             if let board {
                 let count = UKRankingsCountHeader(
@@ -527,7 +585,7 @@ final class UKFullRankingsViewController: UIViewController, UKPageToolsProviding
         let footer = (shownEntries != nil && showsFooter(placement)) ? makeFooter(columns: columns) : nil
         let pinned = footer.map { pins($0) } ?? true
         if let footer, !pinned { tails.append(("footer", footer)) }
-        boardView.setContent(headViews: heads, rowItems: rows, tailViews: tails)
+        boardView.setContent(headViews: heads, rowItems: rows, tailViews: tails, refreshReason: refreshReason)
         applyStatus(statusView)
         applyChrome(footer: pinned ? footer : nil)
     }
@@ -537,13 +595,14 @@ final class UKFullRankingsViewController: UIViewController, UKPageToolsProviding
     ) -> [(id: String, row: UKLeaderboardRow)] {
         payload.rankings.entries.map { entry in
             let selected = isSelectedAccount(entry.accountId)
+            let allowed = entry.hasAccount && profileAccess.allowsPlayer(entry.accountId)
             let model = UKRankingRowModels.account(
-                entry: entry, metric: rankBy, isSelected: selected, columns: columns
+                entry: entry, metric: rankBy, isSelected: selected, columns: columns, allowsProfile: allowed
             )
             let route = AccountRankingRow.route(entry)
             return (entry.id, UKRankingRowModels.row(
                 model, selectedBand: selected,
-                onTap: entry.hasAccount ? { [weak self] in self?.openProfile(route) } : nil
+                onTap: allowed ? { [weak self] in self?.openProfile(route) } : nil
             ))
         }
     }
@@ -577,18 +636,52 @@ final class UKFullRankingsViewController: UIViewController, UKPageToolsProviding
 
     private func makeFooter(columns: LeaderboardRowColumns?) -> UIView? {
         guard let entries = shownEntries, let placement = spotlightPlacement(entries: entries) else { return nil }
+        let boardPublicationId: Int? = if case let .loaded(boardPayload) = state {
+            boardPayload.observedPublicationId > 0 ? boardPayload.observedPublicationId : boardPayload.publicationId
+        } else { nil }
+        let spotlightDisclosure: (message: String, symbol: String, publicationMismatch: Bool)? = {
+            guard case let .loaded(spotlightPayload) = spotlightState else { return nil }
+            let disclosure = InstrumentStatsCard.RankProvenance.spotlightDisclosure(
+                for: spotlightPayload,
+                boardPublicationId: boardPublicationId,
+                isOffline: session.dataRouter.connectivity == .offline
+            )
+            if let disclosure, !disclosure.publicationMismatch, case let .loaded(payload) = state,
+               RankingBoardDisclosure.resolve(isStale: payload.isStale, provenPublicationId: payload.publicationId,
+                   observedPublicationId: payload.observedPublicationId, sessionPublicationId: session.publicationId,
+                   sessionUnresolvedPublicationId: session.unresolvedPublicationId,
+                   isOffline: session.dataRouter.connectivity == .offline, identifier: "fst.full-rankings.board-stale") != nil { return nil }
+            return disclosure
+        }()
         let footer = UKPinnedFooterView()
         switch placement {
         case .none, .inline:
             return nil
         case .pending:
             if case let .failed(issue) = spotlightState {
-                let inline = UKServiceStatusInlineView(issue, scope: "full-rankings.spotlight") { [weak self] in self?.startSpotlight() }
+                let inline = UKServiceStatusInlineView(issue, scope: "full-rankings.spotlight", retry: { [weak self] in self?.startSpotlight() }, navigator: context.navigator)
                 footer.setMessage(ukPadded(inline, UIEdgeInsets(top: 12, left: 12, bottom: 12, right: 12)), plated: true)
             } else {
                 footer.setMessage(ukSpotlightLoadingRow(identifier: "fst.full-rankings.spotlight-footer.loading"), plated: false)
             }
         case .unranked:
+            if let disclosure = spotlightDisclosure {
+                let banner = UKFreshnessDisclosureView(message: disclosure.message, symbol: disclosure.symbol)
+                banner.accessibilityIdentifier = "fst.full-rankings.spotlight-footer.stale"
+                if disclosure.publicationMismatch {
+                    footer.setMessage(ukPadded(banner, UIEdgeInsets(top: 8, left: 12, bottom: 8, right: 12)), plated: true)
+                    return footer
+                }
+                footer.setMessage(
+                    ukCardMessage("You're not yet ranked on \(scope.label).", identifier: "fst.full-rankings.spotlight-footer.unranked"),
+                    plated: true
+                )
+                let stack = UIStackView(arrangedSubviews: [footer, banner])
+                stack.axis = .vertical
+                stack.spacing = 8
+                stack.translatesAutoresizingMaskIntoConstraints = false
+                return stack
+            }
             footer.setMessage(
                 ukCardMessage("You're not yet ranked on \(scope.label).", identifier: "fst.full-rankings.spotlight-footer.unranked"),
                 plated: true
@@ -611,15 +704,27 @@ final class UKFullRankingsViewController: UIViewController, UKPageToolsProviding
                 )
                 footer.onTap = { [weak self] in self?.openProfile(.statistics) }
             case let .jump(destination):
+                let canJump = session.dataRouter.allowsSpotlight(rank: rank) && (spotlightDisclosure?.publicationMismatch != true)
                 footer.setButton(
                     row: row, containerIdentifier: "fst.full-rankings.spotlight-footer", buttonIdentifier: "fst.full-rankings.spotlight-jump",
                     label: action.footerLabel(for: .player, rank: rank)
                 )
+                footer.setJumpEnabled(canJump)
                 footer.onTap = { [weak self] in
+                    guard canJump else { return }
                     self?.focusPending = true
                     self?.go(to: destination)
                 }
             }
+        }
+        if case .footer = placement, let disclosure = spotlightDisclosure {
+            let banner = UKFreshnessDisclosureView(message: disclosure.message, symbol: disclosure.symbol)
+            banner.accessibilityIdentifier = "fst.full-rankings.spotlight-footer.stale"
+            let stack = UIStackView(arrangedSubviews: [footer, banner])
+            stack.axis = .vertical
+            stack.spacing = 8
+            stack.translatesAutoresizingMaskIntoConstraints = false
+            return stack
         }
         return footer
     }
@@ -640,7 +745,8 @@ final class UKFullRankingsViewController: UIViewController, UKPageToolsProviding
             let pager = self.pager ?? UKRankingsPagerView(idPrefix: "fst.full-rankings", shell: context.shell)
             self.pager = pager
             pager.onChange = { [weak self] destination in self?.go(to: destination) }
-            pager.show(RankingsPagerState(page: page, totalPages: board.totalPages))
+            let limit = session.dataRouter.connectivity == .offline ? min(board.totalPages, OfflineSyncLimits.maxOfflinePage) : board.totalPages
+            pager.show(RankingsPagerState(page: page, totalPages: limit))
             chrome.addArrangedSubview(ukChromePadded(
                 pager,
                 UIEdgeInsets(
@@ -650,6 +756,11 @@ final class UKFullRankingsViewController: UIViewController, UKPageToolsProviding
                     right: 0
                 )
             ))
+            if session.dataRouter.connectivity == .offline, page >= OfflineSyncLimits.maxOfflinePage {
+                let note = UKLabel("Only the Top \(OfflineSyncLimits.topN) entries are stored offline.", style: .footnote, color: BrandUIColors.textMuted)
+                note.accessibilityIdentifier = "fst.full-rankings.offline-boundary"
+                chrome.addArrangedSubview(ukChromePadded(note, UIEdgeInsets(top: 0, left: 16, bottom: 4, right: 16)))
+            }
         }
         chrome.accessibilityElements = chrome.arrangedSubviews
     }

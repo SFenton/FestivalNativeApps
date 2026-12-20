@@ -1666,7 +1666,7 @@ final class UKSongsJourneyTests: XCTestCase {
         app.buttons["fst.songs.sort.done"].tap()
     }
 
-    /// The retained catalogue follows the named paused and failed-read notices and Retry.
+    /// The retained catalogue follows the named paused notice without an Item Shop error banner.
     @MainActor
     func testPausedShopSortKeepsNoticesAndRetryInListOrder() {
         continueAfterFailure = false
@@ -1686,20 +1686,9 @@ final class UKSongsJourneyTests: XCTestCase {
         let firstSong = list.buttons["fst.songs.row.fixture-orbit"]
         XCTAssertTrue(firstSong.waitForExistence(timeout: FestivalApp.budget(20)))
         XCTAssertTrue(paused.waitForExistence(timeout: 10))
-        XCTAssertTrue(error.waitForExistence(timeout: FestivalApp.budget(15)))
-        if abs(app.windows.firstMatch.frame.width - 466) < 1 {
-            XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 5) { abs(error.frame.height - 104) < 2 },
-                          "The cover banner needs all three lines of its message, got \(error.frame)")
-        }
-        XCTAssertTrue(retry.isHittable)
-        assertTarget(retry, "Retry Item Shop status")
-        XCTAssertEqual(retry.label, "Retry Item Shop status")
-        let identifiers = list.descendants(matching: .any).allElementsBoundByIndex.map(\.identifier)
-        let expected = [paused.identifier, error.identifier, retry.identifier]
-        XCTAssertEqual(identifiers.filter { expected.contains($0) }, expected)
-        XCTAssertGreaterThanOrEqual(error.frame.minY - paused.frame.maxY, 29)
-        XCTAssertGreaterThanOrEqual(retry.frame.minY - error.frame.maxY, 29)
-        XCTAssertEqual(firstSong.frame.minY - retry.frame.maxY, 17, accuracy: 2)
+        XCTAssertFalse(error.exists)
+        XCTAssertFalse(retry.exists)
+        XCTAssertGreaterThan(firstSong.frame.minY, paused.frame.maxY)
         XCTAssertLessThan(firstSong.frame.minY, list.buttons["fst.songs.row.fixture-pulse"].frame.minY)
         let standardHeight = paused.frame.height
 
@@ -1711,12 +1700,10 @@ final class UKSongsJourneyTests: XCTestCase {
         defer { large.terminate() }
         let largeList = large.collectionViews["fst.songs.list"]
         let largePaused = largeList.staticTexts["fst.songs.sort-paused"]
-        let largeRetry = largeList.buttons["fst.songs.shop-retry"]
         XCTAssertTrue(largePaused.waitForExistence(timeout: FestivalApp.budget(20)))
         XCTAssertGreaterThan(largePaused.frame.height, standardHeight * 2)
-        for _ in 0..<8 where !largeRetry.isHittable { largeList.swipeUp() }
-        XCTAssertTrue(largeRetry.isHittable)
-        assertTarget(largeRetry, "Retry Item Shop status at AX5")
+        XCTAssertFalse(largeList.staticTexts["fst.songs.shop-error"].exists)
+        XCTAssertFalse(largeList.buttons["fst.songs.shop-retry"].exists)
     }
 
     /// AX5 list notices fit on the starting side of the book fold and expand again when flat.
@@ -1748,7 +1735,9 @@ final class UKSongsJourneyTests: XCTestCase {
         let foldStart = viewport.minX + CGFloat(fold) - 12
         let bookFrame = paused.frame
         XCTAssertLessThanOrEqual(bookFrame.maxX, foldStart)
-        XCTAssertEqual(paused.label, "Item Shop sort paused until public Shop data loads. Showing title order; retry Item Shop status if unavailable.")
+        XCTAssertEqual(paused.label, "Item Shop sort paused until Item Shop data syncs. Showing title order.")
+        XCTAssertFalse(error.exists)
+        XCTAssertFalse(retry.exists)
 
         func paintedNotice() -> String {
             let shot = app.screenshot()
@@ -1761,7 +1750,7 @@ final class UKSongsJourneyTests: XCTestCase {
                 .map(\.text).joined(separator: " ")
         }
 
-        let startText = "Item Shop sort paused until public Shop data loads. Showing title order; retry"
+        let startText = "Item Shop sort paused until Item Shop data syncs. Showing title order."
         let top = paintedNotice()
         XCTAssertTrue(RecognizedText.showsWhole(startText, in: top), top)
         SongsUITestSupport.record(app, name: "songs-paused-notices-book-AX5")
@@ -1783,25 +1772,9 @@ final class UKSongsJourneyTests: XCTestCase {
             let end = list.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.38))
             start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.3)
         }
-        // The tall cell is clipped by the viewport, so read overlapping parts from the app capture.
-        let endText = "Showing title order; retry Item Shop status if unavailable."
-        var end = ""
-        for _ in 0..<3 {
-            scrollNotices()
-            end = paintedNotice()
-            if RecognizedText.showsWhole(endText, in: end) { break }
-        }
-        XCTAssertTrue(RecognizedText.showsWhole(endText, in: end), end)
         SongsUITestSupport.record(app, name: "songs-paused-notices-book-scrolled-AX5")
-        for _ in 0..<5 where !error.isHittable { scrollNotices() }
-        XCTAssertTrue(error.isHittable)
-        XCTAssertLessThanOrEqual(error.frame.maxX, foldStart)
-        for _ in 0..<5 where !retry.isHittable { scrollNotices() }
-        XCTAssertTrue(retry.isHittable)
-        assertTarget(retry, "Retry Item Shop status at AX5")
-        XCTAssertEqual(retry.label, "Retry Item Shop status")
-        XCTAssertLessThanOrEqual(retry.frame.maxX, foldStart)
-        if error.exists { XCTAssertLessThan(error.frame.minY, retry.frame.minY) }
+        XCTAssertFalse(error.exists)
+        XCTAssertFalse(retry.exists)
         for _ in 0..<5 where !orbit.isHittable { scrollNotices() }
         XCTAssertTrue(orbit.isHittable, "The retained Songs results still follow the notices")
     }
@@ -1850,17 +1823,15 @@ final class UKSongsJourneyTests: XCTestCase {
                     && abs(window.frame.height - size.height) < 1
             }, "\(phase): hinge \(hinge.angle), window \(window.frame)")
             let fits = FeedbackJourney.waitUntil(timeout: 15) {
-                paused.exists && error.exists && retry.isHittable && orbit.exists
-                    && (angle != 0 || (paused.frame.width < size.width - 80 && abs(error.frame.height - 104) < 2))
-                    && orbit.frame.minY > retry.frame.maxY
+                paused.exists && !error.exists && !retry.exists && orbit.exists
+                    && (angle != 0 || paused.frame.width < size.width - 80)
+                    && orbit.frame.minY > paused.frame.maxY
             }
             let capture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
             capture.name = "songs-paused-\(phase)"
             capture.lifetime = .keepAlways
             add(capture)
-            XCTAssertTrue(fits, "\(phase): notice \(paused.frame), error \(error.frame), Retry \(retry.frame), first song \(orbit.frame)")
-            XCTAssertEqual(retry.label, "Retry Item Shop status")
-            assertTarget(retry, phase)
+            XCTAssertTrue(fits, "\(phase): notice \(paused.frame), first song \(orbit.frame)")
             return paused.frame.width
         }
 

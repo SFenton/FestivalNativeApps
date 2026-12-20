@@ -9,7 +9,11 @@ struct PlayerProfileSessionInput: Equatable {
     let accountId: String?
     let selectedPlayer: SelectedPlayerIdentity?
     let publicationId: Int?
-    let publicationRevision: Int
+    let sync: SyncRefreshToken
+    let playerLoadState: SelectedPlayerLoadState
+    let selectedPlayerSyncingPaused: Bool
+    let isSelectedPlayerPendingSyncing: Bool
+    let unresolvedPublicationId: Int?
 
     /// Captures only the business inputs Profile renders or uses for navigation.
     ///
@@ -18,15 +22,27 @@ struct PlayerProfileSessionInput: Equatable {
     ///   - statistics: Whether the page follows the selected account.
     ///   - selectedPlayer: The currently selected player.
     ///   - publicationId: The observed service publication.
-    ///   - publicationRevision: The local publication-generation revision.
+    ///   - sync: The requested publication and score domains.
+    ///   - playerLoadState: The shared selected-player score load state.
+    ///   - selectedPlayerSyncingPaused: Whether the selected player remains paused after HTTP 202.
+    ///   - isSelectedPlayerPendingSyncing: Whether an uncommitted pending live read for the unresolved publication reported HTTP 202.
+    ///   - unresolvedPublicationId: The currently paused or pending target publication, if any.
     init(
         fixedAccountId: String?, statistics: Bool,
-        selectedPlayer: SelectedPlayerIdentity?, publicationId: Int?, publicationRevision: Int
+        selectedPlayer: SelectedPlayerIdentity?, publicationId: Int?, sync: SyncRefreshToken,
+        playerLoadState: SelectedPlayerLoadState = .none,
+        selectedPlayerSyncingPaused: Bool = false,
+        isSelectedPlayerPendingSyncing: Bool = false,
+        unresolvedPublicationId: Int? = nil
     ) {
         accountId = statistics ? selectedPlayer?.accountId : fixedAccountId
         self.selectedPlayer = selectedPlayer
         self.publicationId = publicationId
-        self.publicationRevision = publicationRevision
+        self.sync = sync
+        self.playerLoadState = playerLoadState
+        self.selectedPlayerSyncingPaused = selectedPlayerSyncingPaused
+        self.isSelectedPlayerPendingSyncing = isSelectedPlayerPendingSyncing
+        self.unresolvedPublicationId = unresolvedPublicationId
     }
 }
 
@@ -90,6 +106,25 @@ final class PlayerProfileSessionObserver {
 /// Nothing here reads the environment: the page passes in the rules it owns (which links may
 /// be drawn, who is selected) and gets tiles, decisions or finished reads back.
 enum PlayerProfileTiles {
+    /// The three unfiltered leaderboard summary tiles, shared by both Apple renderers.
+    static func summary(_ summary: PlayerProfileSummary, instrument: Instrument,
+                        link: (PlayerStatLink?) -> PlayerStatLink?) -> [StatTile] {
+        var tiles: [StatTile] = []
+        if let rank = summary.ranks[instrument] {
+            tiles.append(StatTile(id: "global-rank", label: "Global Rank", value: "#\(rank.formatted())",
+                link: link(PlayerStatLinks.globalRank(instrument, rank: rank))))
+        }
+        if let score = summary.scores[instrument] {
+            tiles.append(StatTile(id: "total-score", label: "Total Score", value: score.formatted()))
+        }
+        if let percentile = summary.percentiles[instrument] {
+            let fraction = Double(percentile) / 1_000_000
+            tiles.append(StatTile(id: "percentile", label: "Percentile",
+                value: RankingFormatting.percentile(fraction), tint: fraction * 100 <= 5 ? BrandTokens.gold : nil))
+        }
+        return tiles
+    }
+
     // MARK: Overview
 
     /// The Global Statistics tiles (web `buildOverallSummaryItems`): Songs Played and Full
@@ -193,9 +228,9 @@ enum PlayerProfileTiles {
                 StatTile(id: "total-score", label: "Total Score", value: "000,000,000", isPlaceholder: true),
                 StatTile(id: "percentile", label: "Percentile", value: "Top 00%", isPlaceholder: true),
             ]
-        case .unranked:
+        case let .unranked(provenance):
             return [
-                StatTile(id: "global-rank", label: "Global Rank", value: "Unranked"),
+                StatTile(id: "global-rank", label: "Global Rank", value: provenance.publicationMismatch ? "\u{2014}" : "Unranked"),
                 StatTile(id: "total-score", label: "Total Score", value: "\u{2014}"),
                 StatTile(id: "percentile", label: "Percentile", value: "\u{2014}"),
             ]
@@ -205,7 +240,7 @@ enum PlayerProfileTiles {
                 StatTile(id: "total-score", label: "Total Score", value: "\u{2014}"),
                 StatTile(id: "percentile", label: "Percentile", value: "\u{2014}"),
             ]
-        case let .available(ranking):
+        case let .available(ranking, _):
             let rank = ranking.entry.rank(for: .totalscore)
             let percentile = ranking.percentile(for: .totalscore)
             return [
@@ -235,7 +270,7 @@ enum PlayerProfileTiles {
     static func rankPhaseIdentifier(_ phase: InstrumentStatsCard.Phase) -> String {
         switch phase {
         case .loading: "loading"
-        case .unranked: "unranked"
+        case let .unranked(provenance): provenance.publicationMismatch ? "paused" : "unranked"
         case .available: "available"
         case .failed: "failed"
         }
@@ -327,6 +362,25 @@ enum PlayerProfileTiles {
         case .deselect: return .navigate
         case nil: return link.requiresSelection ? .ignore : .navigate
         }
+
+    }
+
+    /// Offline never selects or switches identity, even when the last live read proved it.
+    static func decision(for state: TileLinkState, isSelected: Bool, identity: ProfileIdentityAction?,
+                         connectivity: SyncConnectivityState) -> LinkDecision {
+        guard let link = state.link, !state.isGated else { return .ignore }
+        if isSelected { return .navigate }
+        if connectivity == .offline { return link.requiresSelection ? .ignore : .navigate }
+        return decision(for: link, isSelected: isSelected, identity: identity)
+    }
+
+    static func gate(_ tiles: [StatTile], using resolve: (PlayerStatLink?) -> TileLinkState) -> [StatTile] {
+        tiles.map { tile in
+            var tile = tile
+            let state = resolve(tile.link)
+            tile.offlineGate = state.hint
+            return tile
+        }
     }
 
     // MARK: Identity
@@ -385,6 +439,19 @@ enum PlayerProfileLoader {
         var songsById: [String: Song]
         /// Each played instrument's ranking read; empty while syncing.
         var extras = ProfileExtrasLoader.Extras()
+        var summary: PlayerProfileSummary?
+        var notice: OfflineSyncAvailability?
+        var tier = OfflineProfileTier.unknown
+        var committedRankingScopes: Set<String> = []
+        /// Non-nil when this load's own `profile(accountId:)` read updated the shared selected-player
+        /// score state and bumped `.selectedPlayerScores` to this revision.
+        var selfSyncedSelectedRevision: Int?
+        /// True when a newer selected-player read already committed for this same account
+        /// while this live read was in flight, so its payload must not replace newer state.
+        var supersededSelectedRead = false
+        /// Live read generation stamp so callers (and deferred upgrades) can revalidate
+        /// right before adoption that no newer selected-player commit superseded this read.
+        var selectedReadStamp: SelectedProfileReadStamp?
     }
 
     /// Read the public profile without selecting or persisting it, with the catalogue
@@ -400,17 +467,129 @@ enum PlayerProfileLoader {
     /// - Throws: A service error, or `CancellationError`.
     static func load(session: FestivalSession, accountId: String, instruments: [Instrument]) async throws -> Loaded {
         async let catalogue = try? session.catalog()
-        let payload = try await session.viewPlayer(accountId: accountId)
+        async let committedScopes = session.dataRouter.committedPlayerRankingScopes(
+            instruments: instruments, metrics: RankingMetric.enabled(experimentalRanks: true).map(\.rawValue)
+        )
+        let selected = session.selectedPlayer?.accountId.caseInsensitiveCompare(accountId) == .orderedSame
+        let isSelectedOfflineSyncing = selected
+            && (session.selectedPlayerSyncingPaused || session.isSelectedPlayerPendingSyncing(accountId: accountId))
+            && session.dataRouter.connectivity != .online
+        let summaryStamp = session.currentSelectedProfileReadStamp(accountId: accountId, isLocal: true)
+        let decision = await session.offlineRoute(.playerProfile(accountId: accountId), selected: selected)
+        let tier = OfflineProfileTier.resolve(isSelectedSubject: selected, presence: await session.dataRouter.playerPresence(accountId, artifacts: OfflineReadRequest.playerProfile(accountId: accountId).requiredArtifacts))
+        if !isSelectedOfflineSyncing, case let .summary(notice) = decision.route {
+            if let summary = await session.dataRouter.playerSummary(accountId),
+               let publication = await session.dataRouter.summaryPublication(accountId) {
+                let scopes = await committedScopes
+                let superseded = session.isSelectedPlayerReadSuperseded(summaryStamp)
+                let retainColdLocal = superseded && session.isLocalReadSupersededOnlyByPendingAvailable(summaryStamp)
+                if superseded && !retainColdLocal {
+                    return Loaded(
+                        payload: nil, songsById: [:], committedRankingScopes: scopes,
+                        selfSyncedSelectedRevision: nil, supersededSelectedRead: true,
+                        selectedReadStamp: summaryStamp
+                    )
+                }
+                let response = PlayerProfileResponse(accountId: accountId, displayName: summary.displayName, scores: [])
+                let payload = PlayerProfilePayload(
+                    profile: response, state: .available, publicationId: nil,
+                    observedPublicationId: publication, isSummaryPlaceholder: true
+                )
+                return Loaded(payload: payload, songsById: [:], summary: summary, notice: notice,
+                    tier: selected ? .selectedUnsynced : .leaderboardSummary, committedRankingScopes: scopes,
+                    selfSyncedSelectedRevision: nil, supersededSelectedRead: superseded,
+                    selectedReadStamp: summaryStamp)
+            }
+        }
+        let payload: PlayerProfilePayload
+        let selfSyncedRevision: Int?
+        let supersededSelectedRead: Bool
+        let selectedReadStamp: SelectedProfileReadStamp?
+        do {
+            let read = try await session.viewPlayerWithSyncInfo(accountId: accountId)
+            payload = read.payload
+            selfSyncedRevision = read.selfSyncedRevision
+            supersededSelectedRead = read.supersededSelectedRead
+            selectedReadStamp = read.selectedReadStamp
+        } catch let error as URLError {
+            if case .live(.summary) = decision.route, error.code != .cancelled,
+               let summary = await session.dataRouter.playerSummary(accountId),
+               let publication = await session.dataRouter.summaryPublication(accountId) {
+                let scopes = await committedScopes
+                let superseded = session.isSelectedPlayerReadSuperseded(summaryStamp)
+                let retainColdLocal = superseded && session.isLocalReadSupersededOnlyByPendingAvailable(summaryStamp)
+                if superseded && !retainColdLocal {
+                    return Loaded(
+                        payload: nil, songsById: [:], committedRankingScopes: scopes,
+                        selfSyncedSelectedRevision: nil, supersededSelectedRead: true,
+                        selectedReadStamp: summaryStamp
+                    )
+                }
+                let response = PlayerProfileResponse(accountId: accountId, displayName: summary.displayName, scores: [])
+                return Loaded(
+                    payload: .init(
+                        profile: response, state: .available, publicationId: nil,
+                        observedPublicationId: publication, isSummaryPlaceholder: true
+                    ),
+                    songsById: [:], summary: summary, tier: selected ? .selectedUnsynced : .leaderboardSummary,
+                    committedRankingScopes: scopes, selfSyncedSelectedRevision: nil,
+                    supersededSelectedRead: superseded, selectedReadStamp: summaryStamp
+                )
+            }
+            throw error
+        }
         var songsById: [String: Song] = [:]
         if let songs = await catalogue?.catalog.songs {
             songsById = Dictionary(songs.map { ($0.songId, $0) }, uniquingKeysWith: { first, _ in first })
         }
         try Task.checkCancellation()
-        guard payload.state != .syncing else { return Loaded(payload: nil, songsById: songsById) }
+        let scopes = await committedScopes
+        let isSupersededBeforeExtras = supersededSelectedRead
+            || selectedReadStamp.map({ session.isSelectedPlayerReadSuperseded($0) }) == true
+        let canRetainColdLocalBeforeExtras = isSupersededBeforeExtras
+            && payload.state == .available
+            && selectedReadStamp.map({ session.isLocalReadSupersededOnlyByPendingAvailable($0) }) == true
+        if isSupersededBeforeExtras && !canRetainColdLocalBeforeExtras {
+            return Loaded(
+                payload: nil, songsById: songsById, committedRankingScopes: scopes,
+                selfSyncedSelectedRevision: nil, supersededSelectedRead: true,
+                selectedReadStamp: selectedReadStamp
+            )
+        }
+        guard payload.state != .syncing else {
+            return Loaded(
+                payload: nil, songsById: songsById, committedRankingScopes: scopes,
+                selfSyncedSelectedRevision: selfSyncedRevision,
+                selectedReadStamp: selectedReadStamp
+            )
+        }
         let played = instruments.filter { payload.profile.instrumentStats($0).songsPlayed > 0 }
-        let extras = await ProfileExtrasLoader.load(session: session, accountId: accountId, instruments: played)
+        let expectedPublicationId = payload.observedPublicationId > 0
+            ? payload.observedPublicationId
+            : payload.publicationId
+        let extras = await ProfileExtrasLoader.load(
+            session: session, accountId: accountId, instruments: played,
+            expectedPublicationId: expectedPublicationId
+        )
         try Task.checkCancellation()
-        return Loaded(payload: payload, songsById: songsById, extras: extras)
+        let isSupersededAfterExtras = isSupersededBeforeExtras
+            || selectedReadStamp.map({ session.isSelectedPlayerReadSuperseded($0) }) == true
+        let canRetainColdLocalAfterExtras = isSupersededAfterExtras
+            && selectedReadStamp.map({ session.isLocalReadSupersededOnlyByPendingAvailable($0) }) == true
+        if isSupersededAfterExtras && !canRetainColdLocalAfterExtras {
+            return Loaded(
+                payload: nil, songsById: songsById, committedRankingScopes: scopes,
+                selfSyncedSelectedRevision: nil, supersededSelectedRead: true,
+                selectedReadStamp: selectedReadStamp
+            )
+        }
+        return Loaded(
+            payload: payload, songsById: songsById, extras: extras, tier: tier,
+            committedRankingScopes: scopes,
+            selfSyncedSelectedRevision: isSupersededAfterExtras ? nil : selfSyncedRevision,
+            supersededSelectedRead: isSupersededAfterExtras,
+            selectedReadStamp: selectedReadStamp
+        )
     }
 }
 

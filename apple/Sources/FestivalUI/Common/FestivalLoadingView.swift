@@ -1,4 +1,5 @@
 import SwiftUI
+import FestivalCore
 import FestivalDesign
 
 // MARK: - Visible loading region
@@ -62,6 +63,8 @@ struct FestivalLoadingView: View {
     /// Visible status text beside a small arc (a form's "Adding media…" row); it is
     /// also the spoken name. Nil for every other spinner, which shows no text.
     var status: String?
+    var size: FestivalArcMetrics.Size?
+    var identifier: String?
 
     @Environment(\.deviceLayout) private var layout
 
@@ -88,12 +91,13 @@ struct FestivalLoadingView: View {
     private var indicator: some View {
         if let status {
             ProgressView { Text(status) }
-                .progressViewStyle(FestivalArcProgressStyle())
+                .progressViewStyle(FestivalArcProgressStyle(size: size))
                 .controlSize(.small)
         } else {
-            ProgressView()
-                .progressViewStyle(FestivalArcProgressStyle())
+            let progress = ProgressView()
+                .progressViewStyle(FestivalArcProgressStyle(size: size))
                 .accessibilityLabel(accessibilityLabel)
+            if let identifier { progress.accessibilityIdentifier(identifier) } else { progress }
         }
     }
 }
@@ -113,6 +117,7 @@ enum FestivalArcMetrics {
     static let small = Size(diameter: 24, lineWidth: 3)
     /// Navigation subtitle status: one line-height-scaled inline arc.
     static let inlineSubtitle = Size(diameter: 13, lineWidth: 1.75)
+    static let navHeader = Size(diameter: 16, lineWidth: 2)
     /// Web `SpinnerSize.MD`: cards, rows and footers (Android's default).
     static let medium = Size(diameter: 36, lineWidth: 3)
     /// Web `SpinnerSize.LG`: page and result gates (web `LoadGate`, `Page`).
@@ -190,6 +195,103 @@ struct FestivalInlineArcSpinner: View {
         )
         .accessibilityHidden(true)
     }
+
+}
+
+/// Persistent 24 pt toolbar slot; hosts either the 16 pt sync arc or the offline cloud icon.
+struct FestivalNavSyncIndicator: View {
+    let mode: SyncHeaderIndicatorMode
+    var hidesImmediately = false
+    @Environment(\.accessibilityReduceMotion) private var systemMotion
+    @AppStorage("fst.accessibility.reduceMotion") private var appMotion = false
+    @State private var syncingOpacity: Double = 0
+    @State private var offlineOpacity: Double = 0
+    @State private var interruptionGeneration = 0
+
+    init(mode: SyncHeaderIndicatorMode, hidesImmediately: Bool = false) {
+        self.mode = mode
+        self.hidesImmediately = hidesImmediately
+    }
+
+    init(visible: Bool, hidesImmediately: Bool = false) {
+        self.mode = visible ? .syncing : .hidden
+        self.hidesImmediately = hidesImmediately
+    }
+
+    struct AnimationState: Equatable {
+        let mode: SyncHeaderIndicatorMode
+        let hidesImmediately: Bool
+        let reduceMotion: Bool
+
+        init(mode: SyncHeaderIndicatorMode, hidesImmediately: Bool, reduceMotion: Bool) {
+            self.mode = mode
+            self.hidesImmediately = hidesImmediately
+            self.reduceMotion = reduceMotion
+        }
+
+        init(visible: Bool, hidesImmediately: Bool, reduceMotion: Bool) {
+            self.mode = visible ? .syncing : .hidden
+            self.hidesImmediately = hidesImmediately
+            self.reduceMotion = reduceMotion
+        }
+    }
+
+    var body: some View {
+        let state = AnimationState(mode: mode, hidesImmediately: hidesImmediately,
+            reduceMotion: appMotion || systemMotion)
+        ZStack {
+            FestivalLoadingView(accessibilityLabel: "Syncing", size: FestivalArcMetrics.navHeader,
+                identifier: mode == .syncing ? "fst.shell.sync-activity" : nil)
+                .opacity(syncingOpacity)
+                .id(interruptionGeneration)
+                .accessibilityHidden(mode != .syncing)
+            Image(systemName: "icloud.slash")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(Color.white)
+                .opacity(offlineOpacity)
+                .accessibilityLabel("Offline")
+                .accessibilityIdentifier(mode == .offline ? "fst.shell.sync-activity" : "")
+                .accessibilityHidden(mode != .offline)
+        }
+        .frame(width: 24, height: 24)
+        .accessibilityHidden(mode == .hidden)
+        .onAppear {
+            syncingOpacity = mode == .syncing ? 1 : 0
+            offlineOpacity = mode == .offline ? 1 : 0
+        }
+        .onChange(of: state) { _, next in
+            applyTransition(next)
+        }
+    }
+
+    /// Commit opacity immediately on forced hides or Reduce Motion, interrupting any running fade.
+    private func applyTransition(_ state: AnimationState) {
+        let nextSyncing: Double = state.mode == .syncing ? 1 : 0
+        let nextOffline: Double = state.mode == .offline ? 1 : 0
+        if let duration = Self.animationDuration(visible: state.mode != .hidden,
+            hidesImmediately: state.hidesImmediately, reduceMotion: state.reduceMotion) {
+            withAnimation(.easeInOut(duration: duration)) {
+                syncingOpacity = nextSyncing
+                offlineOpacity = nextOffline
+            }
+        } else {
+            var transaction = Transaction(animation: nil)
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                if state.mode != .syncing {
+                    interruptionGeneration &+= 1
+                }
+                syncingOpacity = nextSyncing
+                offlineOpacity = nextOffline
+            }
+        }
+    }
+
+    /// Normal transitions fade; forced hides and Reduce Motion commit opacity immediately.
+    static func animationDuration(visible: Bool, hidesImmediately: Bool, reduceMotion: Bool) -> TimeInterval? {
+        if reduceMotion || (!visible && hidesImmediately) { return nil }
+        return visible ? SyncActivityIndicatorTransition.fadeInDuration : SyncActivityIndicatorTransition.fadeOutDuration
+    }
 }
 
 /// Draws an arc at an explicit size instead of the environment control size.
@@ -227,15 +329,16 @@ private struct FestivalFixedArc: View {
 /// ``FestivalLoadingView`` applies it; the progress view keeps its busy-indicator role
 /// and label. A configuration label (status text) sits beside the arc.
 struct FestivalArcProgressStyle: ProgressViewStyle {
+    var size: FestivalArcMetrics.Size? = nil
     func makeBody(configuration: Configuration) -> some View {
         Group {
             if let label = configuration.label {
                 HStack(spacing: 12) {
-                    FestivalArc()
+                    FestivalArc(size: size)
                     label.foregroundStyle(FestivalText.primary)
                 }
             } else {
-                FestivalArc()
+                FestivalArc(size: size)
             }
         }
         // A custom style's drawing exposes no busy indicator, so assistive technology
@@ -250,9 +353,14 @@ struct FestivalArcProgressStyle: ProgressViewStyle {
 private struct FestivalArc: View {
     @Environment(\.controlSize) private var controlSize
     @Environment(\.colorSchemeContrast) private var contrast
+    var size: FestivalArcMetrics.Size?
 
     var body: some View {
-        let size = FestivalArcMetrics.size(for: controlSize)
+        if let size { FestivalFixedArc(size: size, trackOpacity: FestivalArcMetrics.trackOpacity(contrast)) }
+        else { arc(size: FestivalArcMetrics.size(for: controlSize)) }
+    }
+
+    private func arc(size: FestivalArcMetrics.Size) -> some View {
         TimelineView(.animation(
             minimumInterval: nil,
             paused: !FestivalArcMetrics.turns(still: DebugAnimationOverride.stillBackground)

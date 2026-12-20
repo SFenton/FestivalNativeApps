@@ -4,7 +4,7 @@ import Foundation
 
 /// Broad family a generated `SuggestionCategory` belongs to, used only for the
 /// Suggestions filter sheet (web `SuggestionTypeId`). Band-driven families (`band_*`)
-/// are not ported (no selected-band context yet). The web also reserves a
+/// share the same filter types. The web also reserves a
 /// "Leaderboard Rivals" (`lb_rival_*`) type, but no web pipeline ever produces that key
 /// — see `RivalDataIndex`'s doc comment — so it has no case here either.
 public enum SuggestionCategoryType: String, CaseIterable, Codable, Sendable, Identifiable {
@@ -23,6 +23,11 @@ public enum SuggestionCategoryType: String, CaseIterable, Codable, Sendable, Ide
     case songRivals
 
     public var id: String { rawValue }
+
+    /// General categories shown in the web's band filter.
+    public static let bandCases: [SuggestionCategoryType] = [
+        .unplayed, .nearFC, .starProgress, .percentilePush, .pctImprove, .stale,
+    ]
 
     /// Title Case label for the filter sheet's "General" section.
     public var label: String {
@@ -61,6 +66,12 @@ public enum SuggestionCategoryType: String, CaseIterable, Codable, Sendable, Ide
         case .songRivals: "Suggestions based on per-song rivals."
         }
     }
+}
+
+/// The selected subject whose score index drives Suggestions.
+public enum SuggestionMode: Equatable, Hashable, Sendable {
+    case solo
+    case band(bandComboId: String? = nil)
 }
 
 // MARK: - Suggested song

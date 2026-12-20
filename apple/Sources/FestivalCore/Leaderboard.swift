@@ -60,6 +60,13 @@ public struct LeaderboardResponse: Decodable, Sendable, Equatable {
     public let localEntries: Int?
     public let entries: [LeaderboardEntry]
 
+    /// Offline-store construction, with already-normalized native values.
+    public init(songId: String, instrument: String, showLeaderboardEntryTotals: Bool?, count: Int,
+                totalEntries: Int, localEntries: Int?, entries: [LeaderboardEntry]) {
+        self.songId = songId; self.instrument = instrument; self.showLeaderboardEntryTotals = showLeaderboardEntryTotals
+        self.count = count; self.totalEntries = totalEntries; self.localEntries = localEntries; self.entries = entries
+    }
+
     /// Compute at least one page using the service's local/total fallback.
     ///
     /// - Returns: Number of 25-row pages, even when the current response is empty.
@@ -92,6 +99,12 @@ public struct LeaderboardPayload: Sendable {
     public let publicationId: Int?
     public let observedPublicationId: Int
     public let isStale: Bool
+    public let isLeewayTruncated: Bool
+
+    public init(page: Int, leaderboard: LeaderboardResponse, publicationId: Int?, observedPublicationId: Int, isStale: Bool, isLeewayTruncated: Bool = false) {
+        self.page = page; self.leaderboard = leaderboard; self.publicationId = publicationId
+        self.observedPublicationId = observedPublicationId; self.isStale = isStale; self.isLeewayTruncated = isLeewayTruncated
+    }
 }
 
 /// Pure navigation rules shared between deep links, cached pages and pagination.

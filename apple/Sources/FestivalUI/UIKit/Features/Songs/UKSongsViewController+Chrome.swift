@@ -260,13 +260,22 @@ extension UKSongsViewController {
         case .list, .loading:
             return
         case let .failed(issue):
-            content = UKServiceStatusView(issue, title: "Songs unavailable") { [weak self] in
-                Task { @MainActor in await self?.reloadCatalogue() }
+            if issue == .offline, let availability = OfflineSyncAvailability.resolve(surface: .songs,
+                connectivity: session.syncActivity.connectivity, isDomainEnabled: true,
+                hasCommittedSnapshot: session.committedCatalogPayload != nil,
+                excludedInstrument: nil, hasPublicationProvenancePause: session.unresolvedPublicationId != nil) {
+                content = UKOfflineSyncUnavailableView(availability, navigator: context.navigator)
+            } else {
+                content = UKServiceStatusView(issue, title: "Songs unavailable") { [weak self] in
+                    Task { @MainActor in await self?.reloadCatalogue() }
+                }
             }
         case let .savedFiltersInvalid(message):
             content = invalidFiltersView(message)
         case let .sortFailed(message):
-            let retry = UKSongsButtons.plated("Retry", identifier: "fst.songs.sort-retry") { [weak self] in self?.shopRetryRevision += 1 }
+            let retry = UKSongsButtons.plated("Retry", identifier: "fst.songs.sort-retry") { [weak self] in
+                self?.restartTasks()
+            }
             content = UKEmptyStateView("Song sort unavailable", systemImage: "exclamationmark.triangle", subtitle: message, actions: [retry])
         case let .empty(search, filtersApplied, restricting, notices):
             let stack = UIStackView()
@@ -329,6 +338,7 @@ extension UKSongsViewController {
     /// - Parameter hinge: The active fold in window coordinates, or nil for a flat display.
     private func updateStatusHinge(_ hinge: CGRect?) {
         (statusView as? UKEmptyStateView)?.hingeProvider = { hinge }
+        (statusView as? UKOfflineSyncUnavailableView)?.hingeProvider = { hinge }
     }
 
     /// Reserve the whole bottom row, even when a status replaces the list without a layout pass.
@@ -410,10 +420,6 @@ extension UKSongsViewController {
             return UKSongsButtons.plain("Choose Profile", identifier: "fst.songs.profile-retry", inList: inList) { [weak self] in
                 self?.context.navigator?.presentProfile()
             }
-        case .retryShop:
-            return leading(UKSongsButtons.plated("Retry Item Shop status", identifier: "fst.songs.shop-retry") { [weak self] in
-                self?.shopRetryRevision += 1
-            })
         }
     }
 

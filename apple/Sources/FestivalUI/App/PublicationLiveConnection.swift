@@ -20,7 +20,8 @@ final class PublicationLiveConnection {
     private var legacyOnly = false
     private var demand: Set<UUID> = []
     private var task: Task<Void, Never>?
-    private var syncHintsUnsupportedUntil: Date?
+    private var syncHintsUnsupportedUntil: [URL: Date] = [:]
+    private var v2UnsupportedUntil: [URL: Date] = [:]
 
     /// Create an idle connection owner.
     ///
@@ -150,7 +151,7 @@ final class PublicationLiveConnection {
             return
         }
         while !Task.isCancelled {
-            if let unsupportedUntil = syncHintsUnsupportedUntil {
+            if let unsupportedUntil = syncHintsUnsupportedUntil[client.serviceOrigin] {
                 let remaining = unsupportedUntil.timeIntervalSinceNow
                 if remaining > 0 {
                     await Self.runLegacyFallback(
@@ -159,13 +160,28 @@ final class PublicationLiveConnection {
                     )
                     continue
                 }
-                syncHintsUnsupportedUntil = nil
+                syncHintsUnsupportedUntil[client.serviceOrigin] = nil
             }
             var sawHello = false
             var openStarted: ContinuousClock.Instant?
             var fallback: Fallback?
+            let v2 = (v2UnsupportedUntil[client.serviceOrigin]?.timeIntervalSinceNow ?? 0) <= 0
+            let v1OfflinePoll: Task<Void, Never>? = v2 ? nil : Task { @MainActor in
+                while !Task.isCancelled {
+                    let interval = Self.fallbackPollInterval(session: session)
+                    do {
+                        try await sleep(interval)
+                    } catch {
+                        return
+                    }
+                    guard !Task.isCancelled else { return }
+                    session.offlineGlobalSyncEngine.syncIfNotBackedOff()
+                    session.offlineSubjectSyncEngine.syncIfNotBackedOff()
+                }
+            }
+            defer { v1OfflinePoll?.cancel() }
             do {
-                for try await event in socket.connect(to: try client.syncHintsURL()) {
+                for try await event in socket.connect(to: try client.syncHintsURL(version: v2 ? 2 : 1)) {
                     switch event {
                     case .opened:
                         openStarted = .now
@@ -176,8 +192,13 @@ final class PublicationLiveConnection {
                         }
                         await dispatcher.dispatch(hint)
                     case .unsupported:
-                        fallback = .legacy
-                        syncHintsUnsupportedUntil = Date().addingTimeInterval(21_600)
+                        if v2 {
+                            v2UnsupportedUntil[client.serviceOrigin] = Date().addingTimeInterval(21_600)
+                            fallback = .v1
+                        } else {
+                            fallback = .legacy
+                            syncHintsUnsupportedUntil[client.serviceOrigin] = Date().addingTimeInterval(21_600)
+                        }
                         break
                     }
                     if fallback != nil { break }
@@ -194,6 +215,7 @@ final class PublicationLiveConnection {
             }
             if let fallback {
                 switch fallback {
+                case .v1: continue
                 case .legacy:
                     await Self.runLegacyFallback(
                         session: session, socket: legacySocket, client: client,
@@ -216,6 +238,7 @@ final class PublicationLiveConnection {
 
     private enum Fallback {
         case legacy
+        case v1
         case poll(Duration)
     }
 
@@ -239,7 +262,8 @@ final class PublicationLiveConnection {
                 try? await sleep(duration)
             }
             group.addTask {
-                try? await sleep(.seconds(600))
+                let interval = await MainActor.run { Self.fallbackPollInterval(session: session) }
+                try? await sleep(interval)
                 guard !Task.isCancelled else { return }
                 await poll(session: session, sleep: sleep)
             }
@@ -261,6 +285,16 @@ final class PublicationLiveConnection {
         }
     }
 
+    /// Fallback poll interval honoring server-advertised offline `minIntervalSec` when present.
+    @MainActor
+    static func fallbackPollInterval(session: FestivalSession) -> Duration {
+        let candidates = [
+            session.offlineGlobalSyncEngine.minIntervalSec,
+            session.offlineSubjectSyncEngine.minIntervalSec,
+        ].compactMap { $0 }.filter { $0 > 0 }
+        return .seconds(candidates.max() ?? 600)
+    }
+
     private static func poll(
         session: FestivalSession,
         sleep: @escaping @Sendable (Duration) async throws -> Void
@@ -273,11 +307,14 @@ final class PublicationLiveConnection {
             }
             await MainActor.run {
                 session.songsSyncEngine.sync(.poll)
+                session.offlineGlobalSyncEngine.syncIfNotBackedOff()
+                session.offlineSubjectSyncEngine.syncIfNotBackedOff()
                 if changed {
                     session.artworkSyncEngine.requestRerun()
                 }
             }
-            do { try await sleep(.seconds(600)) } catch { return }
+            let interval = await MainActor.run { Self.fallbackPollInterval(session: session) }
+            do { try await sleep(interval) } catch { return }
         }
     }
 }

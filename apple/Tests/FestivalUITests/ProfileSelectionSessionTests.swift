@@ -298,7 +298,7 @@ private func viewedPlayer(_ rank: Int) throws -> PlayerSearchResult {
 }
 
 @MainActor
-@Test func failedAndChangedPublicationClearSelectedScoresWithoutErasingIdentity() async throws {
+@Test func failedRefreshRetainsCoherentScoresAndChangedPublicationPreservesIdentity() async throws {
     let transport = ProfileSelectionTransport()
     let client = try FestivalAPI(transport: transport)
     let session = FestivalSession(factory: { client })
@@ -307,12 +307,9 @@ private func viewedPlayer(_ rank: Int) throws -> PlayerSearchResult {
     await transport.setDenied(true)
     await session.refreshSelectedPlayer()
     #expect(session.selectedPlayer?.accountId == result.accountId)
-    #expect(session.selectedPlayerScores.isEmpty)
-    #expect(session.selectedPlayerScoreObservation == nil)
-    guard case .failed = session.playerLoadState else {
-        Issue.record("HTTP 403 must remain a visible failure, not an anonymous score")
-        return
-    }
+    #expect(session.selectedPlayerScores["fixture-pulse"]?[.lead]?.score == 99_900)
+    #expect(session.selectedPlayerScoreObservation == 7)
+    #expect(session.playerLoadState == .available)
     await transport.setDenied(false)
     await session.refreshSelectedPlayer()
     #expect(session.playerLoadState == .available)

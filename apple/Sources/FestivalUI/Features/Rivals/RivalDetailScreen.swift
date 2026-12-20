@@ -34,9 +34,13 @@ struct RivalDetailScreen: View {
     @AppStorage(ExperimentalRanks.storageKey) private var experimentalRanks = ExperimentalRanks.defaultValue
     @State private var state: RivalsLoadState<RivalDetailResponse> = .loading
     @State private var songsById: [String: Song] = [:]
+    @State private var settledKey: RivalDetailTaskKey?
+    @State private var loadGeneration = 0
+    @State private var lastSyncToken: SyncRefreshToken?
     @State private var quickLinks = QuickLinksController()
     /// The in-list title has scrolled under the bar: the bar shows the compact title.
     @State private var titleHidden = false
+    @State private var allowsProfile = true
     @Environment(\.openProfile) private var openProfile
     @Environment(\.deviceLayout) private var layout
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -130,6 +134,7 @@ struct RivalDetailScreen: View {
                     NavigationLink(value: AppRoute.player(accountId: rivalId, displayName: displayName)) {
                         Label("View Profile", systemImage: "person.crop.circle")
                     }
+                    .disabled(!allowsProfile)
                     .accessibilityIdentifier("fst.rival-detail.view-profile")
                 }
             }
@@ -139,16 +144,30 @@ struct RivalDetailScreen: View {
         // iPhone floating page tools (issues #92, #632): View Profile before Quick Links.
         .festivalPageTool(token: displayName ?? "", order: PageToolOrder.primary) {
             Button {
-                pushRoute?(.player(accountId: rivalId, displayName: displayName))
+                if allowsProfile { pushRoute?(.player(accountId: rivalId, displayName: displayName)) }
             } label: {
                 Label("View Profile", systemImage: "person.crop.circle")
             }
             .accessibilityIdentifier("fst.rival-detail.view-profile")
+            .disabled(!allowsProfile)
         }
         // Mac and iPad menu bar: Profile › View Rival's Profile (issue #633).
         .macProfilePageCommands(ProfilePageMenuCommands(viewRivalProfile: {
-            pushRoute?(.player(accountId: rivalId, displayName: displayName))
+            if allowsProfile { pushRoute?(.player(accountId: rivalId, displayName: displayName)) }
         }))
+        .task(id: session.syncToken(for: [.offlineData])) {
+            allowsProfile = await session.dataRouter.allowsProfile(rivalId)
+        }
+        .task(id: session.syncToken(for: [.publication, .selectedPlayerScores, .selectedBandScores, .offlineData])) {
+            let token = session.syncToken(for: [.publication, .selectedPlayerScores, .selectedBandScores, .offlineData])
+            guard let previous = lastSyncToken else {
+                lastSyncToken = token
+                return
+            }
+            guard previous != token else { return }
+            lastSyncToken = token
+            await InPlaceRefreshTask.run { await load(); await loadSongLookup() }
+        }
         .task(id: RivalDetailTaskKey(rivalId: rivalId, scope: scope)) { await load() }
         .task { await loadSongLookup() }
     }
@@ -237,9 +256,9 @@ struct RivalDetailScreen: View {
         _ song: RivalSongComparison, playerName: String, rivalName: String,
         pillBenchmark: RivalPillWidthBenchmark
     ) -> some View {
-        let match = songsById[song.songId]
+        let match = songsById[song.songId] ?? songsById[song.songId.lowercased()]
         let row = RivalSongRowContent(
-            song: song, albumArt: match?.albumArt, session: session,
+            song: song.hydrated(with: match), albumArt: match?.albumArt, session: session,
             playerName: playerName, rivalName: rivalName, pillBenchmark: pillBenchmark
         )
         if let match {
@@ -251,13 +270,24 @@ struct RivalDetailScreen: View {
 
     @MainActor
     private func load() async {
-        state = .loading
+        let key = RivalDetailTaskKey(rivalId: rivalId, scope: scope)
+        let isBackground = InPlaceRefreshTask.isBackground
+        loadGeneration += 1
+        let generation = loadGeneration
+        if !isBackground { state = .loading }
         do {
-            state = .loaded(try await session.rivalDetail(
+            let response = try await session.rivalDetail(
                 forScope: scope, rivalId: rivalId, visibleInstruments: visible.instruments
-            ))
+            )
+            guard !Task.isCancelled, loadGeneration == generation,
+                  RivalDetailTaskKey(rivalId: rivalId, scope: scope) == key else { return }
+            settledKey = key
+            state = .loaded(response)
         } catch is CancellationError {
         } catch {
+            guard !Task.isCancelled, loadGeneration == generation,
+                  RivalDetailTaskKey(rivalId: rivalId, scope: scope) == key else { return }
+            if isBackground, settledKey == key, case .loaded = state { return }
             state = .failed(ServiceIssue(error))
         }
     }
@@ -265,7 +295,7 @@ struct RivalDetailScreen: View {
     private func loadSongLookup() async {
         guard let payload = try? await session.catalog() else { return }
         songsById = Dictionary(
-            payload.catalog.songs.map { ($0.songId, $0) }, uniquingKeysWith: { first, _ in first }
+            payload.catalog.songs.map { ($0.songId.lowercased(), $0) }, uniquingKeysWith: { first, _ in first }
         )
     }
 }

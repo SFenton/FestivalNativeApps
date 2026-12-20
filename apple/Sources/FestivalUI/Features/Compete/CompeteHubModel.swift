@@ -12,7 +12,6 @@ struct CompetePageLoadKey: Hashable, Sendable {
     /// then each instrument (``RankingScope/supported(visible:)``, issue #602).
     let scopes: [RankingScope]
     let accountId: String?
-    let publicationRevision: Int
 
     /// Build the key from the visible instruments and the session's current state.
     ///
@@ -24,7 +23,6 @@ struct CompetePageLoadKey: Hashable, Sendable {
         self.instruments = instruments
         scopes = RankingScope.supported(visible: instruments)
         accountId = session.selectedPlayer?.accountId
-        publicationRevision = session.publicationRevision
     }
 }
 
@@ -54,8 +52,10 @@ final class CompeteHubModel {
     /// Rivals list per scope; missing means pending.
     private(set) var rivals: [RankingScope: RivalsLoadState<RivalsListResponse>] = [:]
     @ObservationIgnored private var gate = ReappearanceLoadGate<CompetePageLoadKey>()
-    /// Reads in flight, so a Retry while another read runs does not repeat it.
-    @ObservationIgnored private var inFlight: Set<ReadID> = []
+    /// Reads in flight keyed by owning generation, so superseded reads never clear newer ones.
+    @ObservationIgnored private var inFlight: [ReadID: Int] = [:]
+    /// Generation counter for background refreshes so a newer sync is never dropped while cancelled reads unwind.
+    @ObservationIgnored private var refreshGeneration = 0
 
     /// Rows in each leaderboard preview (web Compete top five).
     static let previewCount = 5
@@ -116,20 +116,22 @@ final class CompeteHubModel {
         guard gate.needsLoad(for: key) else { return }
         if self.key != key {
             self.key = key
+            refreshGeneration += 1
             boards = [:]
             spotlights = [:]
             rivals = [:]
-            inFlight = []
+            inFlight = [:]
         }
+        let generation = refreshGeneration
         var reads: [ReadID] = []
         for scope in key.scopes {
             if !Self.isLoaded(boards[scope]) { reads.append(.board(scope)) }
             if !Self.isLoaded(rivals[scope]) { reads.append(.rivals(scope)) }
         }
-        reads.removeAll { inFlight.contains($0) }
+        reads.removeAll { inFlight[$0] != nil }
         guard !reads.isEmpty else { return }
         for read in reads {
-            inFlight.insert(read)
+            inFlight[read] = generation
             switch read {
             case let .board(scope): boards[scope] = .loading
             case let .rivals(scope): rivals[scope] = .loading
@@ -143,20 +145,75 @@ final class CompeteHubModel {
                 case let .rivals(scope): group.addTask { await Self.readRivals(session, scope) }
                 }
             }
-            for await read in group where self.key == key {
-                apply(read)
+            for await read in group {
+                if self.key == key && self.refreshGeneration == generation {
+                    apply(read, generation: generation)
+                } else {
+                    clearInFlight(read, generation: generation)
+                }
             }
         }
-        guard self.key == key, progress(for: key).isComplete else { return }
+        guard self.key == key, self.refreshGeneration == generation, progress(for: key).isComplete else { return }
         gate.markLoaded(key)
+    }
+
+    /// Refreshes mounted cards without clearing their rendered values.
+    func refreshInPlace(session: FestivalSession) async {
+        guard let key else { return }
+        refreshGeneration += 1
+        let generation = refreshGeneration
+        inFlight = [:]
+        let reads = key.scopes.flatMap { [ReadID.board($0), .rivals($0)] }
+        guard !reads.isEmpty else { return }
+        for read in reads { inFlight[read] = generation }
+        await withTaskGroup(of: Read.self) { group in
+            for read in reads {
+                switch read {
+                case let .board(scope):
+                    group.addTask { await Self.readBoard(session, scope, accountId: key.accountId) }
+                case let .rivals(scope):
+                    group.addTask { await Self.readRivals(session, scope) }
+                }
+            }
+            for await read in group {
+                clearInFlight(read, generation: generation)
+                guard self.key == key && self.refreshGeneration == generation else { continue }
+                switch read {
+                case let .board(scope, .success(payload), spotlight):
+                    spotlights[scope] = spotlight
+                    boards[scope] = .loaded(payload)
+                case let .rivals(scope, .success(response)):
+                    rivals[scope] = .loaded(response)
+                case let .board(scope, .failure(error), _):
+                    if !Self.isLoaded(boards[scope]) {
+                        boards[scope] = Self.isCancellation(error) ? nil : .failed(ServiceIssue(error))
+                    }
+                case let .rivals(scope, .failure(error)):
+                    if !Self.isLoaded(rivals[scope]) {
+                        rivals[scope] = Self.isCancellation(error) ? nil : .failed(ServiceIssue(error))
+                    }
+                }
+            }
+        }
+        if self.key == key, self.refreshGeneration == generation, progress(for: key).isComplete {
+            gate.markLoaded(key)
+        }
     }
 
     // MARK: Reads
 
-    private func apply(_ read: Read) {
+    private func clearInFlight(_ read: Read, generation: Int) {
+        let id: ReadID = switch read {
+        case let .board(scope, _, _): .board(scope)
+        case let .rivals(scope, _): .rivals(scope)
+        }
+        if inFlight[id] == generation { inFlight.removeValue(forKey: id) }
+    }
+
+    private func apply(_ read: Read, generation: Int) {
+        clearInFlight(read, generation: generation)
         switch read {
         case let .board(scope, result, spotlight):
-            inFlight.remove(.board(scope))
             switch result {
             case let .success(payload):
                 spotlights[scope] = spotlight
@@ -165,7 +222,6 @@ final class CompeteHubModel {
             case let .failure(error): boards[scope] = .failed(ServiceIssue(error))
             }
         case let .rivals(scope, result):
-            inFlight.remove(.rivals(scope))
             switch result {
             case let .success(response): rivals[scope] = .loaded(response)
             case let .failure(error) where Self.isCancellation(error): rivals[scope] = nil

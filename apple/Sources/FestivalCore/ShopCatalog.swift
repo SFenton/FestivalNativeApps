@@ -125,12 +125,23 @@ public enum ShopPresentationPolicy {
 }
 
 /// Shop bytes decoded without treating an observed publication as response proof.
-public struct ShopPayload: Sendable {
+public struct ShopPayload: Sendable, Equatable {
     public let shop: ShopResponse
     public let sortedSongs: [ShopSong]
     public let publicationId: Int?
     public let observedPublicationId: Int
     public let isStale: Bool
+
+    public init(
+        shop: ShopResponse, sortedSongs: [ShopSong],
+        publicationId: Int?, observedPublicationId: Int, isStale: Bool
+    ) {
+        self.shop = shop
+        self.sortedSongs = sortedSongs
+        self.publicationId = publicationId
+        self.observedPublicationId = observedPublicationId
+        self.isStale = isStale
+    }
 }
 
 extension FestivalAPI {
@@ -139,6 +150,14 @@ extension FestivalAPI {
     /// - Returns: Validated item rows, deterministic order and freshness provenance.
     /// - Throws: HTTP, publication, malformed-data or transport failures.
     public func shop() async throws -> ShopPayload {
+        try await shopWithRawData().payload
+    }
+
+    /// Fetch typed public Shop data together with its raw wire JSON for durable persistence.
+    ///
+    /// - Returns: Validated shop payload and raw UTF-8 wire bytes.
+    /// - Throws: HTTP, publication, malformed-data or transport failures.
+    public func shopWithRawData() async throws -> (payload: ShopPayload, rawData: Data) {
         let payload = try await read(.shop)
         let shop: ShopResponse
         do {
@@ -147,11 +166,14 @@ extension FestivalAPI {
             throw FestivalAPIError.invalidShop
         }
         try shop.validate()
-        return ShopPayload(
-            shop: shop, sortedSongs: shop.sortedSongs(),
-            publicationId: payload.publicationId,
-            observedPublicationId: payload.observedPublicationId,
-            isStale: payload.isStale
+        return (
+            ShopPayload(
+                shop: shop, sortedSongs: shop.sortedSongs(),
+                publicationId: payload.publicationId,
+                observedPublicationId: payload.observedPublicationId,
+                isStale: payload.isStale
+            ),
+            payload.data
         )
     }
 }

@@ -199,3 +199,79 @@ private let rivalsAllBody = Data("""
     #expect(detail.source == RivalDetailFallback.source)
     #expect(detail.songs.map(\.songId) == ["s1", "s0"])
 }
+
+@MainActor
+@Test func rivalBarelyWinningFallbackHydratesTitlesAndArtistsInsteadOfGuids() async throws {
+    let songGuid = "9A4F3E21-5B6C-4D7E-8F9A-0123456789AB"
+    let songsBody = Data("""
+    {"count":1,"songs":[{"songId":"\(songGuid.lowercased())","title":"Barely Winning Anthem","artist":"The Champions","duration":180}]}
+    """.utf8)
+    let rivalsAll = Data("""
+    {"accountId":"player1","songs":["\(songGuid)"],"combos":[{"combo":"03","above":[
+     {"accountId":"rival9","displayName":"Rival Nine","direction":"above","sharedSongCount":1,
+      "aheadCount":1,"behindCount":0,"rivalScore":1.0,"samples":[
+       {"s":0,"i":"Solo_Guitar","ur":10,"rr":12,"us":950,"rs":940}]}],"below":[]}]}
+    """.utf8)
+
+    actor HydratingTransport: HTTPTransport {
+        let songsBody: Data
+        let rivalsAll: Data
+        init(songsBody: Data, rivalsAll: Data) {
+            self.songsBody = songsBody
+            self.rivalsAll = rivalsAll
+        }
+        func send(_ request: URLRequest) async throws -> HTTPResult {
+            guard let url = request.url else { return HTTPResult(status: 400, data: Data()) }
+            let pinned = ["X-FST-Publication-Id": "7"]
+            switch url.path {
+            case "/api/publication":
+                return HTTPResult(status: 200, data: Data("""
+                {"contractVersion":1,"publicationId":7,"publishedScrapeId":42,
+                 "readyForPinning":true,"pinningEnabled":true,"unreadySurfaces":[]}
+                """.utf8))
+            case "/api/songs":
+                return HTTPResult(status: 200, data: songsBody, headers: pinned)
+            case "/api/player/player1/rivals/all":
+                return HTTPResult(status: 200, data: rivalsAll, headers: pinned)
+            default:
+                return HTTPResult(
+                    status: 503, data: Data(),
+                    headers: ["Retry-After": "30", ServiceFreezeReason.header: "post-process"]
+                )
+            }
+        }
+    }
+
+    let client = try FestivalAPI(transport: HydratingTransport(songsBody: songsBody, rivalsAll: rivalsAll))
+    let suite = "fst.tests.rival-hydration.\(UUID().uuidString)"
+    let storage = try #require(UserDefaults(suiteName: suite))
+    defer { storage.removePersistentDomain(forName: suite) }
+    let identity = ["accountId": "player1", "displayName": "Player"]
+    storage.set(try JSONSerialization.data(withJSONObject: identity), forKey: SelectedPlayerIdentity.storageKey)
+    let session = FestivalSession(factory: { client }, selectionStorage: storage)
+
+    // Preload the catalogue (like booting with synced Songs), then load Rival Detail fallback.
+    let catalog = try await session.catalog()
+    let detail = try await session.rivalDetail(
+        forScope: RivalDetailScopes.hubScope(visible: [.lead, .bass]),
+        rivalId: "rival9",
+        visibleInstruments: [.lead, .bass]
+    )
+    let categories = RivalCategorization.categorize(detail.songs)
+    let barelyWinning = try #require(categories.first { $0.key == "barely_winning" })
+    let row = try #require(barelyWinning.songs.first)
+    #expect(row.songId == songGuid)
+    #expect(row.title == "Barely Winning Anthem")
+    #expect(row.artist == "The Champions")
+
+    // Direct UI hydration also fills missing title/artist without overwriting existing metadata.
+    let raw = RivalSongComparison(
+        songId: songGuid, title: nil, artist: nil, instrument: "Solo_Guitar",
+        userRank: 10, rivalRank: 12, rankDelta: 2, userScore: 950, rivalScore: 940
+    )
+    let catalogSong = try #require(catalog.catalog.songs.first)
+    let hydrated = raw.hydrated(with: catalogSong)
+    #expect(hydrated.title == "Barely Winning Anthem")
+    #expect(hydrated.artist == "The Champions")
+}
+

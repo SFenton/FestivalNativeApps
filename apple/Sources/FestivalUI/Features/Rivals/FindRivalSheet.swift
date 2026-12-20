@@ -40,6 +40,7 @@ struct FindRivalSheet: View {
         case loading
         case results([PlayerSearchResult])
         case failed(String)
+        case offline
     }
 
     private struct SearchKey: Hashable {
@@ -76,6 +77,7 @@ struct FindRivalSheet: View {
         .onAppear { searchFocused = true }
         .onChange(of: query) { _, _ in phase = .enterQuery }
         .task(id: SearchKey(query: query, retry: retry)) { await search() }
+        .task(id: session.syncToken(for: [.offlineData])) { if !query.isEmpty { await search() } }
     }
 
     private var searchField: some View {
@@ -167,11 +169,19 @@ struct FindRivalSheet: View {
             }
             .frame(maxWidth: .infinity)
             .padding(16)
+        case .offline:
+            ServiceStatusInline(.offlineUnavailable(.onlineOnly), scope: "rivals.find", fallbackTitle: "Find Rival unavailable") {
+                retry += 1
+            }
         }
     }
 
     /// Debounce and cancel an obsolete search instead of presenting older results.
     private func search() async {
+        if session.dataRouter.connectivity == .offline {
+            phase = .offline
+            return
+        }
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard term.count >= 2 else { return }
         phase = .loading

@@ -64,16 +64,22 @@ enum PurpleActionMetrics {
 /// (white stays ≥ 4.5:1 in every case).
 struct PurpleActionLabel: View {
     let title: String
+    var iconSystemName: String? = nil
+    var isEnabled: Bool = true
 
     var body: some View {
-        Text(title)
-            .font(.body.weight(.semibold))
+        HStack(spacing: 8) {
+            if let iconSystemName { Image(systemName: iconSystemName).accessibilityHidden(true) }
+            Text(title)
+                .font(.body.weight(.semibold))
+                .foregroundStyle(FestivalText.primary)
+                .multilineTextAlignment(.center)
+        }
             .foregroundStyle(FestivalText.primary)
-            .multilineTextAlignment(.center)
             .frame(maxWidth: .infinity, minHeight: PurpleActionMetrics.minimumContentHeight)
             .padding(.horizontal, 12)
             .padding(.vertical, PurpleActionMetrics.verticalPadding)
-            .modifier(PurpleActionSurface())
+            .modifier(PurpleActionSurface(isEnabled: isEnabled))
             .contentShape(RoundedRectangle(cornerRadius: PurpleActionSurface.cornerRadius, style: .continuous))
     }
 }
@@ -90,6 +96,7 @@ struct PurpleActionLabel: View {
 /// style (`.plain` dims the label while pressed).
 struct PurpleActionSurface: ViewModifier {
     static let cornerRadius: CGFloat = 12
+    var isEnabled = true
     /// Accent purple over the dark material: white text stays above 4.5:1 even if the
     /// material passed a pure white backdrop through (about 4.8:1).
     static let tint = BrandTokens.accentPurple.opacity(0.9)
@@ -100,7 +107,9 @@ struct PurpleActionSurface: ViewModifier {
 
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
-        if inCard || reduceTransparency || lessTransparency || moreContrast {
+        if !isEnabled {
+            content.background(Color(red: 0x4B / 255.0, green: 0x2E / 255.0, blue: 0x7A / 255.0), in: shape)
+        } else if inCard || reduceTransparency || lessTransparency || moreContrast {
             content.background(BrandTokens.accentPurple, in: shape)
         } else if #available(iOS 26.0, macOS 26.0, *) {
             content

@@ -2,6 +2,232 @@ import Foundation
 import Testing
 @testable import FestivalCore
 
+private func bandScore(_ song: String, accuracy: Int? = 95, stars: Int? = 5,
+                       fc: Bool? = false, rank: Int = 1, total: Int = 10, percentile: Double = 4.5,
+                       season: Int? = 1) throws -> BandSongPerformanceEntry {
+    var object: [String: Any] = ["songId": song, "rank": rank, "totalEntries": total, "percentile": percentile, "score": 100]
+    if let accuracy { object["accuracy"] = accuracy }; if let stars { object["stars"] = stars }
+    if let fc { object["isFullCombo"] = fc }; if let season { object["season"] = season }
+    return try JSONDecoder().decode(BandSongPerformanceEntry.self, from: JSONSerialization.data(withJSONObject: object))
+}
+
+@Test func bandAdapterNormalizesKnownScoresAndPercentilePrecedence() throws {
+    let songs = try ["nil", "zero", "one", "percent", "raw", "fallback"].map { try fixtureSong($0) }
+    let rows = try [bandScore("nil", accuracy: nil), bandScore("zero", accuracy: 0), bandScore("one", accuracy: 1),
+        bandScore("percent", accuracy: 95), bandScore("raw", accuracy: 965_000),
+        bandScore("fallback", percentile: 0, season: nil), bandScore("unknown")]
+    let index = SuggestionBandAdapter.scoresIndex(from: Dictionary(uniqueKeysWithValues: rows.map { ($0.songId, $0) }), songs: songs)
+    #expect(index["unknown"] == nil)
+    #expect(index["nil"]?[.lead]?.accuracy == nil)
+    #expect(index["zero"]?[.lead]?.accuracy == nil)
+    #expect(index["one"]?[.lead]?.accuracy == 1_000_000)
+    #expect(index["percent"]?[.lead]?.accuracy == 950_000)
+    #expect(index["raw"]?[.lead]?.accuracy == 965_000)
+    #expect(index["fallback"]?[.lead]?.percentile == 10)
+    #expect(index["percent"]?[.lead]?.percentile == 4.5)
+    #expect(index["percent"]?[.lead]?.isValid == true)
+    #expect(index["percent"]?[.lead]?.instrument == .lead)
+}
+
+@Test func bandPipelinesUseWebCopyAndExplicitPercentile() throws {
+    let songs = try ["unplayed", "fc", "stars", "push", "rank", "stale"].map { try fixtureSong($0) }
+    let rows = try [
+        bandScore("fc", accuracy: 95, stars: 5), bandScore("stars", accuracy: 80, stars: 3),
+        bandScore("push", accuracy: 50, stars: 6, fc: true, rank: 1, total: 10, percentile: 4.5),
+        bandScore("rank", accuracy: 50, stars: 6, fc: true, rank: 3, total: 10, percentile: 0),
+        bandScore("stale", accuracy: 50, stars: 6, fc: true, rank: 0, total: 0, percentile: 0, season: 1),
+    ]
+    let performances = Dictionary(uniqueKeysWithValues: rows.map { ($0.songId, $0) })
+    let generator = SuggestionGenerator(options: .init(seed: 7, disableSkipping: true, fixedDisplayCount: 6, currentSeason: 2, mode: .band()))
+    generator.setBandSource(songs: songs, bandScores: performances, bandComboId: nil)
+    let all = generator.getNext(20)
+    #expect(Set(all.map(\.key)) == ["band_unplayed", "band_near_fc", "band_star_progress", "band_pct_push", "band_rank_improve", "band_stale"])
+    #expect(all.first(where: { $0.key == "band_unplayed" })?.title == "First Band Plays")
+    #expect(all.first(where: { $0.key == "band_unplayed" })?.description == "Songs this band has not played yet.")
+    #expect(all.first(where: { $0.key == "band_near_fc" })?.title == "Band FC Chase")
+    #expect(all.first(where: { $0.key == "band_near_fc" })?.description == "Strong band runs that are close to a Full Combo.")
+    #expect(all.first(where: { $0.key == "band_star_progress" })?.title == "Band Gold Star Push")
+    #expect(all.first(where: { $0.key == "band_star_progress" })?.description == "Band scores with room to gain stars or turn gold.")
+    #expect(all.first(where: { $0.key == "band_pct_push" })?.title == "Band Rank Push")
+    #expect(all.first(where: { $0.key == "band_pct_push" })?.description == "Band scores close to the next percentile bracket.")
+    #expect(all.first(where: { $0.key == "band_rank_improve" })?.title == "Biggest Band Rank Ups")
+    #expect(all.first(where: { $0.key == "band_rank_improve" })?.description == "Lower-ranked band scores where a replay could move the team up.")
+    #expect(all.first(where: { $0.key == "band_stale" })?.title == "Band Plays This Season")
+    #expect(all.first(where: { $0.key == "band_stale" })?.description == "Band scores that have not been refreshed this season.")
+    #expect(all.first(where: { $0.key == "band_pct_push" })?.songs.first(where: { $0.song.songId == "push" })?.percentileDisplay == "Top 5%")
+    #expect(all.allSatisfy { $0.instrument == nil && $0.songs.allSatisfy { $0.instrument == nil } })
+    #expect(all.first(where: { $0.key == "band_rank_improve" })?.songs.contains { $0.song.songId == "rank" } == true)
+    #expect(all.first(where: { $0.key == "band_rank_improve" })?.songs.contains { $0.song.songId == "push" } == false)
+    generator.resetForEndless()
+    #expect(!generator.getNext(20).isEmpty)
+}
+
+@Test func bandModeLifecycleComboGateAndSoloRivalsAreIsolated() throws {
+    let songs = try ["a", "b", "c", "d"].map { try fixtureSong($0) }
+    let rival = RivalInfo(accountId: "r1", displayName: "Rival One", direction: "above", sharedSongCount: 4, aheadCount: 4, behindCount: 0)
+    let matches = songs.map {
+        RivalSongMatch(rival: rival, songId: $0.songId, instrument: .lead, userRank: 5, rivalRank: 2, rankDelta: -3, userScore: nil, rivalScore: nil)
+    }
+    let nonNilRivals = RivalDataIndex(
+        songRivals: [rival],
+        byRival: [rival.accountId: matches],
+        closestRivalBySong: Dictionary(uniqueKeysWithValues: matches.map { (RivalDataIndex.closestKey($0.songId, .lead), $0) })
+    )
+
+    // Pre-initialization updateRivalDataInPlace with non-nil rivals in solo mode must not double-queue rivals.
+    let soloGen = SuggestionGenerator(options: .init(seed: 1, disableSkipping: true, fixedDisplayCount: 2, currentSeason: 0))
+    soloGen.setSource(songs: songs, scoresIndex: [:])
+    soloGen.updateRivalDataInPlace(nonNilRivals)
+    let soloAll = (0..<40).flatMap { _ in soloGen.getNext(10) }
+    #expect(soloAll.contains { $0.key.hasPrefix("song_rival_") })
+    #expect(Set(soloAll.map(\.key)).count == soloAll.count)
+
+    // Band mode must ignore non-nil rival data both before and after initialization.
+    let generator = SuggestionGenerator(options: .init(seed: 1, disableSkipping: true, fixedDisplayCount: 2, currentSeason: 0))
+    generator.setSource(songs: songs, scoresIndex: [:])
+    generator.updateRivalDataInPlace(nonNilRivals)
+    generator.setBandSource(songs: songs, bandScores: [:], bandComboId: "combo")
+    generator.updateRivalDataInPlace(nonNilRivals)
+    generator.updateBandSourceInPlace(songs: songs, bandScores: [:], bandComboId: "combo")
+    let bandBatch = generator.getNext(20)
+    #expect(bandBatch.map(\.key) == ["band_unplayed_combo"])
+    #expect(bandBatch.first?.title == "First Plays for This Combo")
+    #expect(bandBatch.first?.description == "Songs this band has not played with the active combo yet.")
+    #expect(bandBatch.allSatisfy { !$0.key.hasPrefix("song_rival_") })
+    #expect(generator.getNext(20).isEmpty)
+    generator.resetForEndless()
+    #expect(generator.getNext(20).first?.title == "First Plays for This Combo")
+    generator.setSource(songs: songs, scoresIndex: [:])
+    #expect(generator.getNext(100).contains { !$0.key.hasPrefix("band_") })
+}
+
+@Test func bandPipelineThresholdVectorsPaginationAndSeasonZeroSuppression() throws {
+    let songIds = [
+        "unplayed",
+        "near_fc_91", "near_fc_92", "near_fc_fc", "near_fc_4star",
+        "stars_0", "stars_1", "stars_5", "stars_6",
+        "pct_near", "pct_far", "pct_top1",
+        "rank_10", "rank_14", "rank_no_total",
+        "stale_s0", "stale_s1", "stale_s2",
+    ]
+    let songs = try songIds.map { try fixtureSong($0) }
+    let rows = try [
+        // stars: 6 + fc: false isolates band_near_fc from band_star_progress; accuracy 92% vs 91% tests exact threshold.
+        bandScore("near_fc_91", accuracy: 91, stars: 6, fc: false, rank: 1, total: 100, percentile: 0.5, season: 2),
+        bandScore("near_fc_92", accuracy: 92, stars: 6, fc: false, rank: 1, total: 100, percentile: 0.5, season: 2),
+        bandScore("near_fc_fc", accuracy: 100, stars: 6, fc: true, rank: 1, total: 100, percentile: 0.5, season: 2),
+        bandScore("near_fc_4star", accuracy: 95, stars: 4, fc: false, rank: 1, total: 100, percentile: 0.5, season: 2),
+        bandScore("stars_0", accuracy: 50, stars: 0, fc: false, rank: 1, total: 100, percentile: 0.5, season: 2),
+        bandScore("stars_1", accuracy: 50, stars: 1, fc: false, rank: 1, total: 100, percentile: 0.5, season: 2),
+        bandScore("stars_5", accuracy: 85, stars: 5, fc: false, rank: 1, total: 100, percentile: 0.5, season: 2),
+        bandScore("stars_6", accuracy: 85, stars: 6, fc: true, rank: 1, total: 100, percentile: 0.5, season: 2),
+        bandScore("pct_near", accuracy: 50, stars: 6, fc: true, rank: 1, total: 100, percentile: 4.5, season: 2),
+        bandScore("pct_far", accuracy: 50, stars: 6, fc: true, rank: 1, total: 100, percentile: 9.0, season: 2),
+        bandScore("pct_top1", accuracy: 50, stars: 6, fc: true, rank: 1, total: 100, percentile: 0.5, season: 2),
+        // percentile 14.0 (> 10% and outside Top 10% midpoint 12.5%) isolates band_rank_improve from band_pct_push.
+        bandScore("rank_10", accuracy: 50, stars: 6, fc: true, rank: 10, total: 100, percentile: 10.0, season: 2),
+        bandScore("rank_14", accuracy: 50, stars: 6, fc: true, rank: 14, total: 100, percentile: 14.0, season: 2),
+        bandScore("rank_no_total", accuracy: 50, stars: 6, fc: true, rank: 50, total: 0, percentile: 50.0, season: 2),
+        bandScore("stale_s0", accuracy: 50, stars: 6, fc: true, rank: 1, total: 100, percentile: 0.5, season: 0),
+        bandScore("stale_s1", accuracy: 50, stars: 6, fc: true, rank: 1, total: 100, percentile: 0.5, season: 1),
+        bandScore("stale_s2", accuracy: 50, stars: 6, fc: true, rank: 1, total: 100, percentile: 0.5, season: 2),
+    ]
+    let performances = Dictionary(uniqueKeysWithValues: rows.map { ($0.songId, $0) })
+
+    // Verify multi-batch band pagination (3 + 3 = 6) and exact boundary inclusion/exclusion for all 6 band pipelines.
+    let gen = SuggestionGenerator(options: .init(seed: 3, disableSkipping: true, fixedDisplayCount: 20, currentSeason: 2, mode: .band()))
+    gen.setBandSource(songs: songs, bandScores: performances, bandComboId: nil)
+    let page1 = gen.getNext(3)
+    let page2 = gen.getNext(3)
+    #expect(page1.count == 3)
+    #expect(page2.count == 3)
+    #expect(gen.getNext(3).isEmpty)
+    let byKey = Dictionary(uniqueKeysWithValues: (page1 + page2).map { ($0.key, Set($0.songs.map(\.song.songId))) })
+
+    #expect(byKey["band_unplayed"] == ["unplayed"])
+    #expect(byKey["band_near_fc"]?.contains("near_fc_92") == true)
+    #expect(byKey["band_near_fc"]?.contains("near_fc_91") == false)
+    #expect(byKey["band_near_fc"]?.contains("near_fc_fc") == false)
+    #expect(byKey["band_near_fc"]?.contains("near_fc_4star") == false)
+
+    #expect(byKey["band_star_progress"]?.contains("stars_1") == true)
+    #expect(byKey["band_star_progress"]?.contains("stars_5") == true)
+    #expect(byKey["band_star_progress"]?.contains("stars_0") == false)
+    #expect(byKey["band_star_progress"]?.contains("stars_6") == false)
+
+    #expect(byKey["band_pct_push"]?.contains("pct_near") == true)
+    #expect(byKey["band_pct_push"]?.contains("pct_far") == false)
+    #expect(byKey["band_pct_push"]?.contains("pct_top1") == false)
+
+    #expect(byKey["band_rank_improve"]?.contains("rank_14") == true)
+    #expect(byKey["band_rank_improve"]?.contains("rank_10") == false)
+    #expect(byKey["band_rank_improve"]?.contains("rank_no_total") == false)
+
+    #expect(byKey["band_stale"]?.contains("stale_s1") == true)
+    #expect(byKey["band_stale"]?.contains("stale_s0") == false)
+    #expect(byKey["band_stale"]?.contains("stale_s2") == false)
+
+    // Exact > 10% boundary check for band_rank_improve (10.1% included, 10.0% excluded).
+    let rankBoundarySongs = try ["b10", "b10_1a", "b10_1b"].map { try fixtureSong($0) }
+    let rankBoundaryRows = try [
+        bandScore("b10", accuracy: 50, stars: 6, fc: true, rank: 10, total: 100, percentile: 10.0, season: 2),
+        bandScore("b10_1a", accuracy: 50, stars: 6, fc: true, rank: 11, total: 100, percentile: 10.1, season: 2),
+        bandScore("b10_1b", accuracy: 50, stars: 6, fc: true, rank: 11, total: 100, percentile: 10.1, season: 2),
+    ]
+    let rankGen = SuggestionGenerator(options: .init(seed: 1, disableSkipping: true, fixedDisplayCount: 1, currentSeason: 2, mode: .band()))
+    rankGen.setBandSource(songs: rankBoundarySongs, bandScores: Dictionary(uniqueKeysWithValues: rankBoundaryRows.map { ($0.songId, $0) }), bandComboId: nil)
+    let rankOnly = try #require(rankGen.getNext(10).first { $0.key == "band_rank_improve" })
+    #expect(rankOnly.songs.allSatisfy { $0.song.songId != "b10" })
+    #expect(rankOnly.songs.contains { $0.song.songId == "b10_1a" || $0.song.songId == "b10_1b" })
+
+    // Season 0 must suppress band_stale completely.
+    let s0 = SuggestionGenerator(options: .init(seed: 3, disableSkipping: true, fixedDisplayCount: 20, currentSeason: 0, mode: .band()))
+    s0.setBandSource(songs: songs, bandScores: performances, bandComboId: nil)
+    let s0Categories = s0.getNext(20)
+    #expect(!s0Categories.contains { $0.key == "band_stale" })
+    #expect(s0Categories.count == 5)
+}
+
+@Test func updateRivalDataInPlaceNilPurgesQueuedRivalPipelinesWithoutDuplicatingOnReEnable() throws {
+    let songs = try (1...40).map { try fixtureSong("r\($0)") }
+    let rival = RivalInfo(accountId: "r1", displayName: "Rival One", direction: "above", sharedSongCount: 40, aheadCount: 40, behindCount: 0)
+    let matches = songs.map {
+        RivalSongMatch(rival: rival, songId: $0.songId, instrument: .lead, userRank: 5, rivalRank: 2, rankDelta: -3, userScore: nil, rivalScore: nil)
+    }
+    let rivals = RivalDataIndex(
+        songRivals: [rival],
+        byRival: [rival.accountId: matches],
+        closestRivalBySong: Dictionary(uniqueKeysWithValues: matches.map { (RivalDataIndex.closestKey($0.songId, .lead), $0) })
+    )
+
+    let gen = SuggestionGenerator(options: .init(seed: 11, disableSkipping: true, fixedDisplayCount: 2, currentSeason: 2))
+    gen.setSource(songs: songs, scoresIndex: [:])
+    gen.setRivalData(rivals)
+    _ = gen.getNext(1) // initializes pipeline queue with rival closures
+    let initialQueuedRivals = gen.queuedRivalPipelineCount
+    #expect(initialQueuedRivals > 0)
+    gen.updateRivalDataInPlace(nil)
+    #expect(gen.queuedRivalPipelineCount == 0)
+    let afterNil = (0..<60).flatMap { _ in gen.getNext(10) }
+    #expect(afterNil.allSatisfy { !$0.key.hasPrefix("song_rival_") })
+
+    // Re-enabling rivals after nil must emit rival categories once without duplicating queued closures.
+    gen.resetForEndless()
+    gen.setRivalData(rivals)
+    _ = gen.getNext(1)
+    gen.updateRivalDataInPlace(nil)
+    #expect(gen.queuedRivalPipelineCount == 0)
+    gen.updateRivalDataInPlace(rivals)
+    let afterFirstReEnable = gen.queuedRivalPipelineCount
+    #expect(afterFirstReEnable > 0)
+    gen.updateRivalDataInPlace(rivals)
+    #expect(gen.queuedRivalPipelineCount == afterFirstReEnable)
+    let afterReEnable = (0..<60).flatMap { _ in gen.getNext(10) }
+    let rivalKeys = afterReEnable.filter { $0.key.hasPrefix("song_rival_") }.map(\.key)
+    #expect(!rivalKeys.isEmpty)
+    #expect(Set(rivalKeys).count == rivalKeys.count)
+}
+
 // MARK: - Fixture builders
 //
 // The generator's anti-repetition state (`sessionShownSongs`) is shared across every

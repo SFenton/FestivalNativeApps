@@ -385,7 +385,11 @@ final class UKDrawerViewController: UIViewController {
         titleLabel.setContentHuggingPriority(.required, for: .vertical)
     }
 
-    private var profile: FestivalProfileKind { session.selectedPlayer == nil ? .none : .player }
+    private var profile: FestivalProfileKind {
+        if session.selectedPlayer != nil { return .player }
+        if session.selectedBand != nil { return .band }
+        return .none
+    }
 
     private var footerScrolls: Bool {
         footerScrollsAtAccessibilitySizes && traitCollection.preferredContentSizeCategory.isAccessibilityCategory
@@ -399,7 +403,7 @@ final class UKDrawerViewController: UIViewController {
         // The shell reloads on every session, settings and path change; rebuild only when the
         // rows would differ, or a refresh mid-tap swaps the touched control (Deselect lost taps).
         let signature = items.map { "\($0.id):\(isCurrent($0))" }.joined(separator: ",")
-            + "|\(session.selectedPlayer?.accountId ?? "")/\(session.selectedPlayer?.displayName ?? "")|\(footerScrolls)|\(traitCollection.preferredContentSizeCategory.rawValue)"
+            + "|\(session.selectedPlayer?.accountId ?? "")/\(session.selectedPlayer?.displayName ?? "")|\(session.selectedBand?.id ?? "")|\(footerScrolls)|\(traitCollection.preferredContentSizeCategory.rawValue)"
         guard signature != shownSignature else { return }
         shownSignature = signature
         rows.arrangedSubviews.forEach { $0.removeFromSuperview() }

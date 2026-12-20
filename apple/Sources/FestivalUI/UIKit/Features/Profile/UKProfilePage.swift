@@ -49,6 +49,59 @@ class UKProfileScrollViewController: UIViewController, UIScrollViewDelegate, UKP
     var readableWidth: CGFloat?
     private var preparedWidth: CGFloat = -1
     private var preparedLayout: DeviceLayout?
+    private var bodySections = UKInPlaceStackReconciler<String>()
+    private var bodyCards = UKInPlaceStackReconciler<String>()
+    private var bodyIDs: [String] = []
+    private var bodyCardIDs: [String] = []
+
+    /// Reconciles mounted profile-family sections/cards without replaying entrances.
+    @discardableResult
+    func reconcileProfileBody(_ body: UKProfilePageBody, headerIDs: [String], cardIDs: [String],
+                              footerIDs: [String], motion: InPlaceRefreshMotion) -> UKProfileColumnGrid {
+        hideState()
+        let ids = headerIDs + ["cards"] + footerIDs
+        let views = body.header + [profileCardGrid ?? UKProfileColumnGrid(columns: .readablePair, spacing: UKProfileMetrics.sectionSpacing)] + body.footer
+        for (id, view) in zip(ids, views) where bodySections.view(for: id) == nil {
+            bodySections.remember(id, view: view)
+        }
+        bodySections.reconcile(ids, in: column, make: { id in views[ids.firstIndex(of: id)!] },
+                               update: { _, _ in }, motion: motion)
+        let grid = profileCardGrid ?? (bodySections.view(for: "cards") as! UKProfileColumnGrid)
+        if profileCardGrid == nil { profileCardGrid = grid }
+        grid.layoutProvider = { [weak self] in self?.layout ?? .standardPhone }
+        grid.cellFits = body.cardFits
+        for (id, view) in zip(cardIDs, body.cards) where bodyCards.view(for: id) == nil {
+            bodyCards.remember(id, view: view)
+        }
+        bodyCards.reconcile(cardIDs, in: grid.reconcileStack, make: { id in body.cards[cardIDs.firstIndex(of: id)!] },
+                            update: { _, _ in }, motion: motion)
+        grid.setCells(cardIDs.compactMap { bodyCards.view(for: $0) })
+        bodyIDs = ids
+        bodyCardIDs = cardIDs
+        preparedWidth = -1
+        if column.bounds.width > 0 { prepareSections(width: column.bounds.width) }
+        view.setNeedsLayout()
+        return grid
+    }
+
+    /// Whether the currently mounted body uses these stable identities.
+    func hasProfileBody(headers: [String], cards: [String], footers: [String]) -> Bool {
+        bodyIDs == headers + ["cards"] + footers && bodyCardIDs == cards && profileCardGrid != nil
+    }
+
+    /// Drops a structurally different card so its successor can use the same logical ID.
+    func forgetProfileCard(_ id: String) { bodyCards.forget(id) }
+
+    /// Resets per-entity body identities when a route changes account.
+    func resetProfileBody() {
+        column.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        bodySections = UKInPlaceStackReconciler()
+        bodyCards = UKInPlaceStackReconciler()
+        bodyIDs = []
+        bodyCardIDs = []
+        profileCardGrid = nil
+        setQuickLinks([])
+    }
 
     /// Creates the page.
     ///
@@ -65,7 +118,7 @@ class UKProfileScrollViewController: UIViewController, UIScrollViewDelegate, UKP
     var session: FestivalSession { context.session }
 
     /// The window layout this page adapts to.
-    var layout: DeviceLayout { ukLayout }
+    var layout: DeviceLayout { ukShell != nil ? ukLayout : (context.shell?.layout ?? ukLayout) }
 
     // MARK: Lifecycle
 

@@ -21,6 +21,7 @@ final class UKSongScoreRowView: UKRowHostView {
         var seasonColumn = false
         var hint: String?
         var onOpen: (() -> Void)?
+        var showsChevron = true
     }
 
     private var model: Model?
@@ -35,13 +36,13 @@ final class UKSongScoreRowView: UKRowHostView {
         if model.seasonColumn { columns?.showsSeason = true }
         let reused = row?.updateIfCompatible(
             entry: model.entry, isPlayer: model.isPlayer, columns: columns, currentSeason: model.currentSeason,
-            chevron: true, hint: model.hint, separateParts: true, horizontalPadding: UKLeaderboardMetrics.horizontalPadding,
+            chevron: model.showsChevron, hint: model.hint, separateParts: true, horizontalPadding: UKLeaderboardMetrics.horizontalPadding,
             starsAfterScore: model.starsAfterScore
         ) == true
         if !reused {
             let replacement = UKSongLeaderboardEntryRowView(
                 entry: model.entry, isPlayer: model.isPlayer, columns: columns, currentSeason: model.currentSeason,
-                chevron: true, hint: model.hint, separateParts: true, horizontalPadding: UKLeaderboardMetrics.horizontalPadding,
+                chevron: model.showsChevron, hint: model.hint, separateParts: true, horizontalPadding: UKLeaderboardMetrics.horizontalPadding,
                 starsAfterScore: model.starsAfterScore
             )
             row = replacement
@@ -85,6 +86,7 @@ final class UKSongBandCardView: UIView {
         var identifier: String
         var route: AppRoute
         var footerLayout: UKSongBandScoreFooterView.Layout
+        var allowsBand = true
     }
 
     /// Measure the widest unwrapped member line plus its instruments and card chrome.
@@ -128,11 +130,12 @@ final class UKSongBandCardView: UIView {
         contents.apply(
             entry: entry, highlighted: model.highlighted,
             wrapsMembers: UKFont.isAccessibilitySize(traitCollection),
-            footerLayout: model.footerLayout, traits: traitCollection
+            footerLayout: model.footerLayout, traits: traitCollection, showsChevron: model.allowsBand
         )
         accessibilityIdentifier = model.identifier
         accessibilityLabel = SongBandPreviewText.spokenLabel(entry, selected: model.highlighted)
-        accessibilityHint = SongBandRowNavigation.hint(for: model.route)
+        accessibilityHint = model.allowsBand ? SongBandRowNavigation.hint(for: model.route) : nil
+        accessibilityTraits = model.allowsBand ? .button : []
     }
 }
 

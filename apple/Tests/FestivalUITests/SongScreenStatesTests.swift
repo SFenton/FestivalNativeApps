@@ -237,9 +237,7 @@ func catalogueVisualStates(_ scenario: CatalogScenario) throws {
         session: offlineSession(), payload: unpinned, settings: SongsSettings(),
         instrument: nil, visibleInstruments: Set(Instrument.allCases)
     )
-    #expect(unpinnedPipeline.disclosures(
-        refreshFailure: nil, shopRefreshFailure: nil
-    ).isEmpty)
+    #expect(unpinnedPipeline.disclosures(refreshFailure: nil).isEmpty)
     // Online-only (2026-09-27): Songs no longer renders a distinct warm-cache
     // disclosure for `isStale`, so an unverified-live payload and its stale
     // counterpart now paint identically.

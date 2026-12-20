@@ -79,10 +79,21 @@ struct OpenAppSettingsAction: Equatable {
     static func == (lhs: Self, rhs: Self) -> Bool { true }
 }
 
+/// Opens the Sync Settings pane, including when the Mac Settings window is already open.
+struct OpenSyncSettingsAction: Equatable {
+    let handler: @MainActor (SyncSettingsFocusRequest?) -> Void
+    @MainActor func callAsFunction(_ request: SyncSettingsFocusRequest? = nil) { handler(request) }
+    @MainActor func callAsFunction(_ domain: SyncDomainID?) {
+        handler(domain.map(SyncSettingsFocusRequest.init(domain:)))
+    }
+    static func == (lhs: Self, rhs: Self) -> Bool { true }
+}
+
 extension EnvironmentValues {
     /// Opens Settings; nil outside the root shell (hosted tests), where callers hide
     /// their Settings action.
     @Entry var openAppSettings: OpenAppSettingsAction? = nil
+    @Entry var openSyncSettings: OpenSyncSettingsAction? = nil
     /// Opens the profile selection sheet owned by the root shell.
     @Entry var openProfile = OpenProfileAction(handler: {})
     /// The profile button (avatar) press: the selected player's Statistics page, or the
@@ -286,6 +297,16 @@ extension ToolbarContent {
         } else {
             visibilityPriority(.automatic)
         }
+    }
+}
+#endif
+
+#if os(macOS)
+extension ToolbarContent {
+    /// The idle sync item must not produce an empty Liquid Glass bubble beside Search.
+    @ToolbarContentBuilder
+    func syncIndicatorItemBackground() -> some ToolbarContent {
+        if #available(macOS 26.0, *) { sharedBackgroundVisibility(.hidden) } else { self }
     }
 }
 #endif
@@ -561,6 +582,8 @@ struct VerticalBarActionItem: ToolbarContent {
     /// plain symbol item. HIG Toolbars: "Use `.prominent` for a key action such as
     /// Done/Submit".
     var prominentFill: Color?
+    /// Disabled page actions retain their rail place without becoming actionable.
+    var isEnabled = true
     /// Performs the page's action.
     let action: () -> Void
     @Environment(\.deviceLayout) private var layout
@@ -606,6 +629,7 @@ struct VerticalBarActionItem: ToolbarContent {
             Label(title, systemImage: systemImage)
         }
         .accessibilityIdentifier(identifier)
+        .disabled(!isEnabled)
         if let prominentFill {
             base.buttonStyle(.borderedProminent)
                 .tint(prominentFill)
@@ -786,7 +810,7 @@ struct NotificationsButton: View {
         // stale after the badge clears; the label alone announces "N unread".
         .accessibilityValue(Text(""))
         .accessibilityIdentifier("fst.shell.notifications")
-        .task(id: session.selectionRevision) { await center.refresh(session: session) }
+        .task(id: "\(session.selectionRevision):\(session.offlineDataSyncRevision)") { await center.refresh(session: session) }
         // Settings › Experimental Ranks re-projects the feed and the badge count.
         .onChange(of: experimentalRanks, initial: true) { _, enabled in center.setExperimentalRanks(enabled) }
         .sheet(isPresented: $presented) {

@@ -18,6 +18,7 @@ enum SettingDefault: Sendable, Equatable {
 /// elsewhere). Page preferences participate through ``PagePreferenceStore`` policies;
 /// profile identity and navigation history stay untouched.
 enum SettingsRegistry {
+    struct ResetResult: Equatable { let skippedOfflineSyncDomains: Bool }
     /// Key → default, in display order.
     static let defaults: [(key: String, value: SettingDefault)] = [
         ("fst.settings.showInstrumentIcons", .bool(true)),
@@ -31,6 +32,12 @@ enum SettingsRegistry {
         ("fst.settings.pathUnavailableWarningDismissed", .bool(false)),
         ("fst.settings.syncEnabled", .bool(true)),
         ("fst.settings.syncOnCellular", .bool(false)),
+        (SyncDomainSettings.selectedProfileScores.rawValue, .bool(true)),
+        (SyncDomainSettings.topSongLeaderboards.rawValue, .bool(true)),
+        (SyncDomainSettings.topGlobalLeaderboards.rawValue, .bool(true)),
+        (SyncDomainSettings.selectedProfileRivals.rawValue, .bool(true)),
+        (SyncDomainSettings.offlineSuggestions.rawValue, .bool(true)),
+        (SyncDomainSettings.selectedInstrumentsOnly.rawValue, .bool(false)),
         (ArtworkSettingsKey.imageArtOnCellular.rawValue, .bool(true)),
         (ExperimentalRanks.storageKey, .bool(ExperimentalRanks.defaultValue)),
         ("fst.settings.hideShop", .bool(false)),
@@ -95,8 +102,19 @@ enum SettingsRegistry {
     /// history stay.
     ///
     /// - Parameter store: Defaults domain to write.
-    static func resetAll(in store: UserDefaults = .standard) {
-        for (key, value) in defaults { write(value, for: key, in: store) }
+    @discardableResult
+    static func resetAll(in store: UserDefaults = .standard, connectivity: SyncConnectivityState = .online) -> ResetResult {
+        let protected = SyncDomainSettings.allCases.filter { $0 != .albumArt }
+        var skipped = false
+        for (key, value) in defaults {
+            if connectivity == .offline, let setting = protected.first(where: { $0.rawValue == key }),
+               setting.value(in: store) != setting.defaultValue {
+                skipped = true
+                continue
+            }
+            write(value, for: key, in: store)
+        }
         PagePreferenceStore(defaults: store).resetForAppSettings()
+        return .init(skippedOfflineSyncDomains: skipped)
     }
 }

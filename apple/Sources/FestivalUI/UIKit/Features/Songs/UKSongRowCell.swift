@@ -251,6 +251,7 @@ final class UKSongRowCell: UICollectionViewCell, UKBindingKeyed {
     private var fontRefresh: UKFontRefresh?
     private var songId = ""
     var ukLastBindingKey: BindingKey?
+    var ukLastBindingIdentity: AnyHashable?
     private let rowProxy = UKRowAccessibilityView()
     private var childProxies: [UKRowAccessibilityView] = []
     private let invalidButton = UIButton(type: .custom)
@@ -344,14 +345,30 @@ final class UKSongRowCell: UICollectionViewCell, UKBindingKeyed {
     func configure(_ input: UKSongRowInput, width: CGFloat, traits: UITraitCollection? = nil) {
         let key = BindingKey(input, width: width, traits: traits ?? traitCollection)
         songId = input.song.songId
-        if ukBindingDidChange(key) {
+        let priorKey = ukLastBindingKey
+        let change = ukBindingChange(key: key, identity: songId)
+        if change == .initial || change == .rebind || priorKey != key && change != .update {
             #if DEBUG
             let measurement = UIKitLayoutCostProbe.begin(.songCellConfigure)
             defer { UIKitLayoutCostProbe.end(measurement) }
             #endif
             row.configure(input, width: width, traits: traits)
         } else {
-            row.refreshArtwork(input: input)
+            if change == .update, priorKey != key, UKInPlaceRefresh.isReconcilingInPlace {
+                let motion = InPlaceRefreshMotion.resolve(reason: .backgroundSync, hasLoadedContent: true,
+                    reduceMotion: UKAccessibility.reduceMotion, stillBackground: DebugAnimationOverride.stillBackground,
+                    keepFades: DebugAnimationOverride.keepFades, fadeInEnabled: UKFadeIn.isEnabled)
+                if let value = row.mutableValues.first(where: { !$0.isHidden }) {
+                    UKInPlaceValueUpdater.crossfade(value, motion: motion) {
+                        self.row.configure(input, width: width, traits: traits)
+                    }
+                } else {
+                    row.configure(input, width: width, traits: traits)
+                }
+            } else {
+                if priorKey == key { row.refreshArtwork(input: input) }
+                else { row.configure(input, width: width, traits: traits) }
+            }
         }
         let tone: ShopStatusTone?
         if let offer = input.shopOffer { tone = offer.pulseTone } else { tone = input.inShop ? ShopStatusTone(highlight: input.shopHighlight) : nil }

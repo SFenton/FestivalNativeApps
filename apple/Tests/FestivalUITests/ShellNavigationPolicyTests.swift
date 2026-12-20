@@ -4,6 +4,21 @@ import FestivalAppSupport
 import FestivalCore
 @testable import FestivalUI
 
+@Test func bandRoutePolicyKeepsSuggestionsButDropsPlayerOnlyRoutes() {
+    let scope = RivalScope.song(instruments: [Instrument.lead.rawValue])
+    let playerOnly: [AppRoute] = [.statistics, .compete, .rivals, .allRivals(scope: scope),
+        .rivalDetail(rivalId: "r", name: "R", scope: nil), .rivalry(rivalId: "r", mode: "song", name: "R", scope: scope)]
+    for route in playerOnly {
+        #expect(ProfileRoutePolicy.allowed(route, for: .player))
+        #expect(!ProfileRoutePolicy.allowed(route, for: .band))
+        #expect(!ProfileRoutePolicy.allowed(route, for: .none))
+    }
+    #expect(ProfileRoutePolicy.allowed(.suggestions, for: .band))
+    #expect(!ProfileRoutePolicy.allowed(.suggestions, for: .none))
+    #expect(ProfileRoutePolicy.resolve([.shop, .suggestions, .statistics, .rivals], profile: .band) == [.shop, .suggestions])
+    #expect(ProfileRoutePolicy.resolve([.shop, .suggestions], profile: .none) == [.shop])
+}
+
 // MARK: - Tab policy
 
 /// Anonymous phones show the web's three-tab bar.

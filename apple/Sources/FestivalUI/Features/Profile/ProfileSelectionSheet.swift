@@ -66,6 +66,9 @@ struct ProfileSelectionSheet: View {
 
     var body: some View {
         FestivalModal("Profiles", closeIdentifier: "fst.profile.close") {
+            if session.dataRouter.connectivity == .offline {
+                ServiceStatusView(.offlineUnavailable(.onlineOnly), title: "Profiles unavailable") {}
+            } else {
             #if os(macOS)
             GlobalSearchResults(model: model, session: session, open: open)
             #else
@@ -79,6 +82,7 @@ struct ProfileSelectionSheet: View {
                 .onSubmit(of: .search) { model.submit() }
                 .modifier(KeepSheetChromeWhileSearching())
             #endif
+            }
         }
         .task(id: model.runKey) { await model.search(session: session) }
         .task(id: session.catalogRevision) {

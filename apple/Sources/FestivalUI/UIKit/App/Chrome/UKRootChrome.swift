@@ -283,6 +283,23 @@ enum UKRootChrome {
         }
     }
 
+    /// Keeps the sync indicator in the top horizontal header in every pose. On a Duo
+    /// vertical bar the account and page items move to the rail, while the 27.1
+    /// `.horizontalOnly` axis keeps this status slot trailing-aligned in the horizontal
+    /// navigation bar beside the title (page-tools-and-nav-chrome R46).
+    ///
+    /// - Parameters:
+    ///   - item: The retained sync activity item.
+    ///   - chrome: The window's section chrome.
+    private static func applySyncPlacement(to item: UIBarButtonItem, chrome: DeviceLayout.SectionChrome) {
+        if #available(iOS 27.0, *) {
+            item.visibilityPriority = chrome.isVerticalBar ? .high : .standard
+        }
+        if #available(iOS 27.1, *) {
+            item.axisBehavior = .horizontalOnly
+        }
+    }
+
     // MARK: Installing
 
     /// Whether an account change may animate on this visible, non-transitioning owner.
@@ -363,12 +380,18 @@ enum UKRootChrome {
         for pageItem in page {
             applyRailPlacement(highPriority: false, to: pageItem, chrome: chrome)
         }
+        applySyncPlacement(to: installation.syncActivity, chrome: chrome)
         func buildHorizontalTrailing(_ account: [UIBarButtonItem]) -> [UIBarButtonItem] {
             var ordered = page
             if !page.isEmpty, !account.isEmpty, #available(iOS 26.0, *),
                RootChromeTrailingGroups.separatesAccount(chrome: chrome) {
                 ordered.append(installation.fixedSpace)
             }
+            if !page.isEmpty, account.isEmpty, #available(iOS 26.0, *) {
+                ordered.append(installation.fixedSpace)
+            }
+            ordered.append(installation.syncActivity)
+            if !account.isEmpty { ordered.append(installation.syncSpacer) }
             ordered += account
             return Array(ordered.reversed())
         }
@@ -452,6 +475,7 @@ enum UKRootChrome {
                 installation.replaceAccountGroupIfNeeded(with: account)
                 var groups: [UIBarButtonItemGroup] = []
                 if !account.isEmpty { groups.append(installation.accountGroup) }
+                groups.append(installation.syncGroup)
                 if !page.isEmpty { groups.append(installation.pageGroup) }
                 if !sameObjects(item.trailingItemGroups, groups) { item.trailingItemGroups = groups }
             }
@@ -511,6 +535,21 @@ enum UKRootChrome {
         }
         installation.lastLayoutContext = layoutContext
         installation.lastAccountSnapshot = snapshot
+        installation.syncIndicator.setMode(actions.chromeSession.syncActivity.indicatorMode, animated: false)
+    }
+
+    /// Finds the shell-installed sync activity indicator regardless of bar placement.
+    ///
+    /// - Parameter item: Navigation item hosting shell chrome.
+    /// - Returns: The retained sync activity indicator view, if installed.
+    static func syncIndicator(in item: UINavigationItem) -> UKSyncActivityIndicator? {
+        if let horizontal = item.rightBarButtonItems?.compactMap({ $0.customView as? UKSyncActivityIndicator }).first {
+            return horizontal
+        }
+        return item.trailingItemGroups
+            .flatMap(\.barButtonItems)
+            .compactMap { $0.customView as? UKSyncActivityIndicator }
+            .first
     }
 
     /// Removes shell-owned groups from a page while a split forwards its chrome to the
@@ -527,7 +566,7 @@ enum UKRootChrome {
         installation.lastAccountSnapshot = nil
         clearDrawer(from: item, installation: installation)
         if item.trailingItemGroups.contains(where: {
-            $0 === installation.pageGroup || $0 === installation.accountGroup
+            $0 === installation.pageGroup || $0 === installation.accountGroup || $0 === installation.syncGroup
         }) {
             item.trailingItemGroups = []
         }
@@ -536,7 +575,7 @@ enum UKRootChrome {
             if item.leadingItemGroups.isEmpty { item.leftItemsSupplementBackButton = false }
         }
         if (item.rightBarButtonItems ?? []).contains(where: installation.owns) {
-            item.rightBarButtonItems = []
+            item.rightBarButtonItems = (item.rightBarButtonItems ?? []).filter { !installation.owns($0) }
         }
     }
 
@@ -631,6 +670,10 @@ final class UKRootChromeInstallation {
     let profileBadge: UKBarBadgeAnimator
     var stashedLeftBarButtonItems: [UIBarButtonItem]?
     let fixedSpace: UIBarButtonItem
+    let syncSpacer: UIBarButtonItem
+    let syncIndicator: UKSyncActivityIndicator
+    let syncActivity: UIBarButtonItem
+    let syncGroup: UIBarButtonItemGroup
     let pageRepresentative: UIBarButtonItem
     let pageGroup: UIBarButtonItemGroup
     private(set) var accountGroup = UIBarButtonItemGroup(barButtonItems: [], representativeItem: nil)
@@ -642,13 +685,28 @@ final class UKRootChromeInstallation {
     private var leadingItems: [String: UIBarButtonItem] = [:]
 
     init() {
+        let indicator = UKSyncActivityIndicator()
+        syncIndicator = indicator
         bellBadge = UKBarBadgeAnimator(item: bell)
         profileBadge = UKBarBadgeAnimator(item: profile)
         if #available(iOS 26.0, *) {
             fixedSpace = UIBarButtonItem.fixedSpace()
+            syncSpacer = UIBarButtonItem.fixedSpace(8)
         } else {
             fixedSpace = UIBarButtonItem(barButtonSystemItem: .fixedSpace, target: nil, action: nil)
+            let spacer = UIBarButtonItem(barButtonSystemItem: .fixedSpace, target: nil, action: nil)
+            spacer.width = 8
+            syncSpacer = spacer
         }
+        let activity = UIBarButtonItem(customView: indicator)
+        syncActivity = activity
+        activity.width = 24
+        if #available(iOS 26.0, *) {
+            activity.hidesSharedBackground = true
+            activity.sharesBackground = false
+            activity.identifier = "fst.shell.sync-activity"
+        }
+        syncGroup = UIBarButtonItemGroup(barButtonItems: [activity], representativeItem: nil)
         let representative = UIBarButtonItem(
             title: "More", image: UIImage(systemName: "ellipsis"), target: nil, action: nil
         )
@@ -729,7 +787,8 @@ final class UKRootChromeInstallation {
     /// - Parameter item: The possible shell-owned item.
     /// - Returns: True for page, account, drawer or separating items installed here.
     func owns(_ item: UIBarButtonItem) -> Bool {
-        if item === drawer || item === bell || item === profile || item === fixedSpace {
+        if item === drawer || item === bell || item === profile || item === fixedSpace
+            || item === syncActivity || item === syncSpacer {
             return true
         }
         return pageItems.values.contains { $0 === item }
@@ -805,4 +864,116 @@ final class UKRootChromeInstallation {
         }
     }
 }
+
+/// Non-interactive, zero-layout-shift header activity: the app's standard small white arc
+/// (24 pt, 3 pt stroke) or an offline cloud icon filling its reserved 24 pt slot.
+@MainActor
+final class UKSyncActivityIndicator: UIView {
+    private let arc = UKArcView(size: .small)
+    private let offlineIcon = UIImageView()
+    private var activity: UIActivityIndicatorView?
+    private(set) var mode: SyncHeaderIndicatorMode = .hidden
+    private var transitionToken = UUID()
+    override var intrinsicContentSize: CGSize { CGSize(width: 24, height: 24) }
+    override init(frame: CGRect) {
+        let resolved = frame.size == .zero ? CGRect(x: 0, y: 0, width: 24, height: 24) : frame
+        super.init(frame: resolved)
+        translatesAutoresizingMaskIntoConstraints = false
+        isUserInteractionEnabled = false
+        offlineIcon.translatesAutoresizingMaskIntoConstraints = false
+        offlineIcon.image = UIImage(
+            systemName: "icloud.slash",
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold)
+        )
+        offlineIcon.tintColor = BrandUIColors.textPrimary
+        offlineIcon.contentMode = .scaleAspectFit
+        offlineIcon.isAccessibilityElement = false
+        offlineIcon.accessibilityLabel = "Offline"
+        offlineIcon.accessibilityIdentifier = "fst.shell.sync-activity"
+        offlineIcon.accessibilityTraits = .staticText
+        offlineIcon.alpha = 0
+        addSubview(arc)
+        addSubview(offlineIcon)
+        NSLayoutConstraint.activate([
+            widthAnchor.constraint(equalToConstant: 24), heightAnchor.constraint(equalToConstant: 24),
+            arc.centerXAnchor.constraint(equalTo: centerXAnchor), arc.centerYAnchor.constraint(equalTo: centerYAnchor),
+            offlineIcon.centerXAnchor.constraint(equalTo: centerXAnchor),
+            offlineIcon.centerYAnchor.constraint(equalTo: centerYAnchor),
+            offlineIcon.widthAnchor.constraint(lessThanOrEqualToConstant: 22),
+            offlineIcon.heightAnchor.constraint(lessThanOrEqualToConstant: 22),
+        ])
+        arc.isAccessibilityElement = false
+        arc.exposeAsActivityIndicator(label: "Syncing", identifier: "fst.shell.sync-activity")
+        arc.isAccessibilityElement = false
+        arc.alpha = 0
+        activity = arc.subviews.compactMap { $0 as? UIActivityIndicatorView }.first
+        activity?.isAccessibilityElement = false
+        accessibilityElements = []
+        alpha = 0
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    func setVisible(_ next: Bool, animated: Bool) {
+        setMode(next ? .syncing : .hidden, animated: animated)
+    }
+
+    func setMode(_ next: SyncHeaderIndicatorMode, animated: Bool) {
+        if next == .syncing {
+            arc.refreshAnimation()
+        }
+        if next == .hidden && !animated {
+            transitionToken = UUID()
+            layer.removeAllAnimations()
+            mode = .hidden
+            activity?.isAccessibilityElement = false
+            offlineIcon.isAccessibilityElement = false
+            accessibilityElements = []
+            UIView.performWithoutAnimation {
+                alpha = 0
+                arc.alpha = 0
+                offlineIcon.alpha = 0
+            }
+            return
+        }
+        guard mode != next else { return }
+        transitionToken = UUID()
+        let token = transitionToken
+        mode = next
+        switch next {
+        case .syncing:
+            activity?.isAccessibilityElement = true
+            offlineIcon.isAccessibilityElement = false
+            accessibilityElements = activity.map { [$0] } ?? []
+        case .offline:
+            activity?.isAccessibilityElement = false
+            offlineIcon.isAccessibilityElement = true
+            accessibilityElements = [offlineIcon]
+        case .hidden:
+            activity?.isAccessibilityElement = false
+            offlineIcon.isAccessibilityElement = false
+            accessibilityElements = []
+        }
+        let apply = {
+            self.alpha = next == .hidden ? 0 : 1
+            self.arc.alpha = next == .syncing ? 1 : 0
+            self.offlineIcon.alpha = next == .offline ? 1 : 0
+        }
+        if animated && !UKAccessibility.reduceMotion {
+            UIView.animate(
+                withDuration: next == .hidden ? SyncActivityIndicatorTransition.fadeOutDuration
+                    : SyncActivityIndicatorTransition.fadeInDuration,
+                delay: 0,
+                options: [.beginFromCurrentState],
+                animations: apply
+            ) { [weak self] finished in
+                guard let self, finished, self.transitionToken == token else { return }
+                apply()
+            }
+        } else {
+            layer.removeAllAnimations()
+            UIView.performWithoutAnimation(apply)
+        }
+    }
+}
+typealias UKSyncActivityView = UKSyncActivityIndicator
 #endif

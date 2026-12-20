@@ -482,7 +482,8 @@ final class UKRankHistoryChartView: UIView {
     /// Horizontal chrome kept inside a flush history card so two 96 pt bars fit at 308.5 pt.
     static let rowInset: CGFloat = 11
     private static let axisSpacing: CGFloat = 0
-    private let points: [RankHistoryCharts.Point]
+    private var points: [RankHistoryCharts.Point]
+    private let title: String
     private let valueKind: RankHistoryValueKind
     private let identifierPrefix: String
     private let plot: UKRankHistoryPlotView
@@ -508,6 +509,7 @@ final class UKRankHistoryChartView: UIView {
         initialCardWidth: CGFloat = 0
     ) {
         self.points = points
+        self.title = title
         self.valueKind = valueKind
         self.identifierPrefix = identifierPrefix
         plot = UKRankHistoryPlotView(identifier: "\(identifierPrefix).chart")
@@ -524,6 +526,22 @@ final class UKRankHistoryChartView: UIView {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    /// Replaces the series without replacing the chart or the active page.
+    func update(_ points: [RankHistoryCharts.Point]) {
+        guard points != self.points else { return }
+        let latest = start == nil
+        let previous = self.points
+        let anchor = start.flatMap { previous.indices.contains($0) ? previous[$0].label : nil }
+        self.points = points
+        if !latest, let anchor { start = points.firstIndex(where: { $0.label == anchor }) ?? start }
+        plot.setSeries(points, valueKind: valueKind, title: title)
+        if let latest = points.last {
+            summary.arrangedSubviews.forEach { $0.removeFromSuperview() }
+            _ = makeSummary(latest)
+        }
+        reload(animated: false)
+    }
 
     // MARK: Build
 
@@ -763,6 +781,7 @@ final class UKPlayerRankHistoryCardView: UIView, UKWidthDependent {
     private var loadTask: Task<Void, Never>?
     private let host = UIView()
     private var chart: UKRankHistoryChartView?
+    private let navigator: (any UKNavigating)?
     /// Called when the card's visibility or size may have changed (the page re-collects Quick Links).
     var onChange: (() -> Void)?
 
@@ -775,10 +794,11 @@ final class UKPlayerRankHistoryCardView: UIView, UKWidthDependent {
     ///   - accountId: Viewed account.
     ///   - instrument: Played, Settings-visible chart.
     ///   - preloaded: The page's finished history read, or nil to read here.
-    init(session: FestivalSession, accountId: String, instrument: Instrument, preloaded: PlayerRankHistoryCard.Phase?) {
+    init(session: FestivalSession, accountId: String, instrument: Instrument, preloaded: PlayerRankHistoryCard.Phase?, navigator: (any UKNavigating)? = nil) {
         self.session = session
         self.accountId = accountId
         self.instrument = instrument
+        self.navigator = navigator
         phase = preloaded ?? .loading
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
@@ -809,6 +829,24 @@ final class UKPlayerRankHistoryCardView: UIView, UKWidthDependent {
         chart?.fitsColumn(cardWidth: width, traits: traits) ?? true
     }
 
+    /// Reconciles a refreshed history while keeping the mounted chart and its active window.
+    func update(_ phase: PlayerRankHistoryCard.Phase?) {
+        guard let phase else { return }
+        if case .loaded = self.phase {
+            switch phase {
+            case .loading, .failed: return
+            case .loaded: break
+            }
+        }
+        if case let .loaded(points) = phase, let chart {
+            self.phase = phase
+            if points.isEmpty { render() } else { chart.update(RankHistoryCharts.points(points)); onChange?() }
+            return
+        }
+        self.phase = phase
+        render()
+    }
+
     private func render() {
         host.subviews.forEach { $0.removeFromSuperview() }
         chart = nil
@@ -825,12 +863,12 @@ final class UKPlayerRankHistoryCardView: UIView, UKWidthDependent {
             section.ukContain(identifier: "fst.player.rank-history.\(instrument.rawValue).loading")
         case let .failed(issue):
             let section = UKGroupSectionView(title)
-            let status = UKServiceStatusInlineView(issue, scope: "player.rank-history.\(instrument.rawValue)") { [weak self] in
+            let status = UKServiceStatusInlineView(issue, scope: "player.rank-history.\(instrument.rawValue)", retry: { [weak self] in
                 self?.retry()
-            }
+            }, navigator: navigator)
             section.setRows([status])
             host.ukPin(section)
-            section.ukContain(identifier: "fst.player.rank-history.\(instrument.rawValue).error")
+            section.ukContain(identifier: issue == .offlineUnavailable(.profileDetailRequiresConnection(.rankHistory)) ? "fst.player.rank-history.offline" : "fst.player.rank-history.\(instrument.rawValue).error")
         case let .loaded(snapshots) where snapshots.isEmpty:
             isHidden = true
         case let .loaded(snapshots):

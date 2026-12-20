@@ -4,6 +4,8 @@
 
 Status: **current**, 2026-10-07. Provenance: #30, #60, #61, #70, #71, #149, #169, #177, #260, #261, #270, #304, #316, #323, #325, #561, #593, #614, #616.
 
+**R9 Apple update (WS-7, 2026-12-17):** coherent mounted Apple surfaces silently reconcile publication and sync changes under [in-place-refresh](in-place-refresh.md); the former R9 spinner/remount is retained only for unmigrated `adopt == nil` SwiftUI boundaries. Initial loads, explicit user intent and empty/error recovery retain R2/R4. Android and Windows silent publication reconciliation is follow-up debt; their current R9 behavior is unchanged.
+
 Owner-approved variant (#561): in-place expand/collapse (accordions, switch reveals, selector panels) is not a load; it opens, then fades its content in, and fades out, then closes, under [accordion](accordion.md). These rules still govern every load and reload.
 
 ## Intent

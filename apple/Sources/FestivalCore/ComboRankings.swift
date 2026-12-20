@@ -11,15 +11,51 @@ import Foundation
 public struct ComboRankingEntry: Decodable, Sendable, Equatable {
     public let rank: Int
     public let accountId: String
-    public let displayName: String?
+    public private(set) var displayName: String?
     public let adjustedRating: Double
     public let weightedRating: Double
     public let fcRate: Double
     public let totalScore: Int
     public let maxScorePercent: Double
     public let songsPlayed: Int
-    public let totalChartedSongs: Int
+    public private(set) var totalChartedSongs: Int
     public let fullComboCount: Int
+
+    /// Fill `displayName` from the normalized offline directory when omitted from the shard payload.
+    public func hydratingDisplayName(_ fallback: String?) -> Self {
+        guard (displayName?.isEmpty ?? true), let fallback, !fallback.isEmpty else { return self }
+        var copy = self
+        copy.displayName = fallback
+        return copy
+    }
+
+    /// Fill `totalChartedSongs` from constituent instrument totals when an older offline shard omitted `tcs`.
+    public func hydratingTotalChartedSongs(_ fallback: Int) -> Self {
+        guard totalChartedSongs == 0, fallback > 0 else { return self }
+        var copy = self
+        copy.totalChartedSongs = fallback
+        return copy
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case rank, accountId, displayName, adjustedRating, weightedRating, fcRate
+        case totalScore, maxScorePercent, songsPlayed, totalChartedSongs, fullComboCount
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        rank = try container.decode(Int.self, forKey: .rank)
+        accountId = try container.decode(String.self, forKey: .accountId)
+        displayName = try container.decodeIfPresent(String.self, forKey: .displayName)
+        adjustedRating = try container.decode(Double.self, forKey: .adjustedRating)
+        weightedRating = try container.decode(Double.self, forKey: .weightedRating)
+        fcRate = try container.decode(Double.self, forKey: .fcRate)
+        totalScore = try container.decode(Int.self, forKey: .totalScore)
+        maxScorePercent = try container.decode(Double.self, forKey: .maxScorePercent)
+        songsPlayed = try container.decode(Int.self, forKey: .songsPlayed)
+        totalChartedSongs = try container.decodeIfPresent(Int.self, forKey: .totalChartedSongs) ?? 0
+        fullComboCount = try container.decode(Int.self, forKey: .fullComboCount)
+    }
 }
 
 /// Response envelope for `/api/rankings/combo?combo=&rankBy=&page=&pageSize=`.
@@ -181,6 +217,10 @@ extension FestivalAPI {
         )
         do {
             let payload = try await read(resource)
+            if payload.httpStatus == 404 {
+                return .init(ranking: nil, state: .unranked, publicationId: payload.publicationId,
+                    observedPublicationId: payload.observedPublicationId, isStale: false, negativeProvenance: payload.negativeProvenance)
+            }
             let ranking = try JSONDecoder().decode(PlayerComboRanking.self, from: payload.data)
             guard ranking.comboId.caseInsensitiveCompare(combo.comboId) == .orderedSame,
                   ranking.entry.accountId.caseInsensitiveCompare(accountId) == .orderedSame,
@@ -195,12 +235,6 @@ extension FestivalAPI {
                 state: .available,
                 publicationId: payload.publicationId,
                 observedPublicationId: payload.observedPublicationId, isStale: payload.isStale
-            )
-        } catch FestivalAPIError.httpStatus(404) {
-            let current = try await publication()
-            return PlayerInstrumentRankingPayload(
-                ranking: nil, state: .unranked, publicationId: nil,
-                observedPublicationId: current.publicationId, isStale: false
             )
         } catch is DecodingError {
             throw FestivalAPIError.invalidLeaderboard

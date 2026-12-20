@@ -287,7 +287,7 @@ final class UKSongBandScoreFooterView: UIStackView {
                 if entry.stars > 0 {
                     needed += UKStarRatingView.inlineWidth(stars: entry.stars, traits: traits) + itemSpacing
                 }
-                if (try? ScoreFormatting.accuracyTint(Double(entry.accuracy))) != nil {
+                if entry.accuracy >= 0, (try? ScoreFormatting.accuracyTint(Double(entry.accuracy))) != nil {
                     needed += UKAccuracyBadgeView.compactBandWidth + itemSpacing
                 }
                 if needed > available {
@@ -343,7 +343,7 @@ final class UKSongBandScoreFooterView: UIStackView {
             layout: layout,
             contentSize: traits.preferredContentSizeCategory,
             stars: stars,
-            accuracy: (try? ScoreFormatting.accuracyTint(Double(entry.accuracy))) != nil
+            accuracy: entry.accuracy >= 0 && (try? ScoreFormatting.accuracyTint(Double(entry.accuracy))) != nil
         )
     }
 
@@ -478,8 +478,9 @@ final class UKSongBandCardContentsView: UIView {
     ///   - traits: Traits that determine card text and appearance.
     func apply(
         entry: SongBandLeaderboardEntry, highlighted: Bool, wrapsMembers: Bool,
-        footerLayout: UKSongBandScoreFooterView.Layout, traits: UITraitCollection
+        footerLayout: UKSongBandScoreFooterView.Layout, traits: UITraitCollection, showsChevron: Bool = true
     ) {
+        chevron.alpha = showsChevron ? 1 : 0
         traits.performAsCurrent {
             let accessibilitySize = UKFont.isAccessibilitySize(traits)
             let nextShape = MemberShape(
@@ -653,6 +654,7 @@ final class UKSeasonPillView: UIView {
 /// (``PurpleActionName``).
 final class UKPurpleActionButton: UIControl {
     private let titleLabel: UKLabel
+    private let offlineIcon = UIImageView(image: UIImage(systemName: "wifi.slash"))
     private var splitObservation: UKObservation?
 
     /// Called on a tap.
@@ -674,14 +676,25 @@ final class UKPurpleActionButton: UIControl {
         layer.cornerRadius = 12
         layer.cornerCurve = .continuous
         titleLabel.isUserInteractionEnabled = false
-        addSubview(titleLabel)
+        offlineIcon.isHidden = true
+        offlineIcon.tintColor = .white
+        offlineIcon.isAccessibilityElement = false
+        offlineIcon.setContentHuggingPriority(.required, for: .horizontal)
+        let stack = UIStackView(arrangedSubviews: [offlineIcon, titleLabel])
+        stack.axis = .horizontal
+        stack.spacing = 8
+        stack.alignment = .center
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
         NSLayoutConstraint.activate([
-            titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
-            titleLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
-            titleLabel.topAnchor.constraint(equalTo: topAnchor, constant: PurpleActionMetrics.verticalPadding),
-            titleLabel.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -PurpleActionMetrics.verticalPadding),
+            stack.centerXAnchor.constraint(equalTo: centerXAnchor),
+            stack.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 12),
+            stack.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -12),
+            stack.topAnchor.constraint(equalTo: topAnchor, constant: PurpleActionMetrics.verticalPadding),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -PurpleActionMetrics.verticalPadding),
             heightAnchor.constraint(greaterThanOrEqualToConstant: PurpleActionMetrics.minimumHeight),
         ])
+        titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         isAccessibilityElement = true
         accessibilityTraits = .button
         accessibilityLabel = PurpleActionName.spoken(title, card: card)
@@ -707,8 +720,33 @@ final class UKPurpleActionButton: UIControl {
         splitObservation = UKSplitSelection.bind(self, to: detail, in: context)
     }
 
+    /// Updates the button's visible title, spoken card context and detail route in place.
+    func update(title: String, card: String?, detail: AppRoute, context: UKContext) {
+        titleLabel.text = title
+        accessibilityLabel = PurpleActionName.spoken(title, card: card)
+        onTap = { [weak navigator = context.navigator] in
+            navigator?.selectDetail(detail)
+        }
+        splitObservation = UKSplitSelection.bind(self, to: detail, in: context)
+    }
+
+    /// Keep the offline action visible without permitting a dead-end navigation.
+    func setOfflineDisabled(_ disabled: Bool, title: String, card: String?, hint: String?) {
+        titleLabel.text = title
+        offlineIcon.isHidden = !disabled
+        isEnabled = !disabled
+        backgroundColor = disabled ? UIColor(red: 0x4B / 255.0, green: 0x2E / 255.0, blue: 0x7A / 255.0, alpha: 1) : BrandUIColors.accentPurple
+        titleLabel.textColor = .white
+        titleLabel.alpha = 1
+        offlineIcon.alpha = 1
+        alpha = 1
+        accessibilityTraits = disabled ? [.button, .notEnabled] : .button
+        accessibilityLabel = PurpleActionName.spoken(title, card: card)
+        accessibilityHint = hint
+    }
+
     override var isHighlighted: Bool {
-        didSet { alpha = isHighlighted ? 0.7 : 1 }
+        didSet { alpha = isEnabled && isHighlighted ? 0.7 : 1 }
     }
 }
 

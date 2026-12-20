@@ -31,6 +31,8 @@ Every screen converts a thrown read error into one issue; screens never interpre
 - Heading is a header; Retry is ≥44 pt with a readable label ("Retry" / "Retry Now").
 - Full-page states announce heading + message (or the countdown length) once on appearance; inline rows stay silent so a page of failing sections does not flood the screen reader. The countdown's spoken label is "Trying again automatically in N seconds".
 - Reduce Motion (system or in-app) removes the pulsing symbol and numeric count transitions.
+- Offline synced surfaces use `StatusAction.custom` with `Open Sync Settings` when disabled or instrument-excluded; `notYetSynced` offers only connection guidance. IDs: `fst.offline-unavailable.title`, `.message`, `.open-sync-settings`. Publication-provenance pauses precede this outcome.
+- Inline offline states without a CTA combine their title and actionable message in one static accessibility element; a countdown, when present, follows both.
 
 ## Test IDs
 

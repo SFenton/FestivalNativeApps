@@ -97,6 +97,9 @@ struct FestivalLaunch {
                     .appendingPathComponent("Songs", isDirectory: true)
                     .appendingPathComponent("v1", isDirectory: true)
             )
+            let offlineStore = OfflineSQLiteStore(rootDirectory: diskStore.syncRootDirectory
+                .appendingPathComponent("Offline", isDirectory: true)
+                .appendingPathComponent("v1", isDirectory: true))
             session = FestivalSession(
                 factory: factory,
                 artwork: ArtworkCache(
@@ -106,6 +109,7 @@ struct FestivalLaunch {
                 ),
                 syncStateStore: stateStore,
                 songsStore: songsStore,
+                offlineStore: offlineStore,
                 selectionStorage: selectionStorage,
                 debugSelectedPlayer: debugSelectedPlayer, debugSelectedBand: debugSelectedBand,
                 liveConnection: PublicationLiveConnection.isEnabled() ? PublicationLiveConnection() : nil
@@ -113,13 +117,22 @@ struct FestivalLaunch {
             processSession = session
         }
         session.startSongsSync()
+        session.startShopSync()
         session.startArtworkSync()
+        session.startOfflineSync()
         if let windowRoute { initialSection = windowRoute.section }
         // A deep link or restored tab may name a section the stored profile hides. The
         // first geometry pass has not published a layout yet; the shell re-resolves
         // once it has.
+        #if os(iOS)
+        let profile: FestivalProfileKind
+        if session.selectedPlayer != nil { profile = .player }
+        else if session.selectedBand != nil { profile = .band }
+        else { profile = keepsProfileRoutes ? .player : .none }
+        #else
         let profile: FestivalProfileKind =
             session.selectedPlayer == nil && !keepsProfileRoutes ? .none : .player
+        #endif
         let hideShop = UserDefaults.standard.bool(forKey: "fst.settings.hideShop")
         #if os(iOS)
         // UIKit owns Item Shop as one Songs subpage, never as an iPad root or on the tab
@@ -129,12 +142,17 @@ struct FestivalLaunch {
             initialRoute = hideShop ? nil : (initialRoute ?? .shop)
         }
         #endif
-        let visible = ShellPresentation.resolve(
+        let resolvedSections = ShellPresentation.resolve(
             layout: .standardPhone, usesSidebarShell: supportsSidebar
         ).sections(
             profile: profile,
             hideShop: hideShop
         )
+        #if os(iOS)
+        let visible = profile == .band ? resolvedSections.filter { $0 != .statistics } : resolvedSections
+        #else
+        let visible = resolvedSections
+        #endif
         var resolved = FestivalTabPolicy.resolve(initialSection, in: visible)
         if let route = initialRoute,
            let owner = FestivalTabPolicy.ownership(
@@ -147,11 +165,19 @@ struct FestivalLaunch {
         }
         // A section the phone tab bar dropped for the Search tab opens as the drawer
         // would: pushed on the resolved tab (issue #92).
+        #if os(iOS)
+        if initialRoute == nil, !(profile == .band && initialSection == .statistics) {
+            initialRoute = FestivalTabPolicy.searchTabOverflowRoute(
+                for: initialSection, profile: profile, visible: visible
+            )
+        }
+        #else
         if initialRoute == nil {
             initialRoute = FestivalTabPolicy.searchTabOverflowRoute(
                 for: initialSection, profile: profile, visible: visible
             )
         }
+        #endif
         var paths: [FestivalSection: [AppRoute]] = [:]
         if let initialRoute { paths = [resolved: [initialRoute]] }
         if let route = windowRoute?.immediateRoute {

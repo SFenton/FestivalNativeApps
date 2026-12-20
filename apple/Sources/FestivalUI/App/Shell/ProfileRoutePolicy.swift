@@ -31,7 +31,25 @@ enum ProfileRoutePolicy {
     /// - Returns: `path` unchanged with a player; otherwise truncated before the first
     ///   profile-only route.
     static func resolve(_ path: [AppRoute], hasPlayer: Bool) -> [AppRoute] {
-        guard !hasPlayer, let index = path.firstIndex(where: requiresPlayer) else { return path }
+        resolve(path, profile: hasPlayer ? .player : .none)
+    }
+
+    /// Whether a route is meaningful for the selected subject.
+    static func allowed(_ route: AppRoute, for profile: FestivalProfileKind) -> Bool {
+        switch profile {
+        case .player: true
+        case .band:
+            switch route {
+            case .statistics, .compete, .rivals, .allRivals, .rivalDetail, .rivalry: false
+            default: true
+            }
+        case .none: !requiresPlayer(route)
+        }
+    }
+
+    /// Truncates the stack at its first route disallowed for the current subject.
+    static func resolve(_ path: [AppRoute], profile: FestivalProfileKind) -> [AppRoute] {
+        guard let index = path.firstIndex(where: { !allowed($0, for: profile) }) else { return path }
         return Array(path.prefix(index))
     }
 }

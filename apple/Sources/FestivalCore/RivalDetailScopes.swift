@@ -186,6 +186,18 @@ public enum RivalDetailFallback {
     /// Source tag for a detail built from `/rivals/all`.
     public static let source = "rivals-all"
 
+    /// Project a committed all-rivals shard to one instrument or combo list.
+    public static func list(from all: RivalsAllResponse, scope: String) -> RivalsListResponse? {
+        let token = Instrument(rawValue: scope).map { RivalCombo.comboId(for: [$0]) } ?? scope
+        guard let combo = all.combos.first(where: { $0.combo.caseInsensitiveCompare(token) == .orderedSame }) else { return nil }
+        func summary(_ entry: RivalsAllEntry) -> RivalSummary {
+            .init(accountId: entry.accountId, displayName: entry.displayName, rivalScore: entry.rivalScore,
+                  sharedSongCount: entry.sharedSongCount, aheadCount: entry.aheadCount, behindCount: entry.behindCount,
+                  avgSignedDelta: entry.avgSignedDelta ?? 0)
+        }
+        return .init(combo: scope, above: combo.above.map(summary), below: combo.below.map(summary))
+    }
+
     /// Rebuild a `closest`-sorted detail for one rival and scope set.
     ///
     /// - Parameters:
@@ -207,7 +219,7 @@ public enum RivalDetailFallback {
         let displayName = entries.compactMap(\.displayName).first
 
         var seen = Set<String>()
-        let songs: [RivalSongComparison] = entry.samples.compactMap { sample in
+        let songs: [RivalSongComparison] = entries.flatMap(\.samples).compactMap { sample in
             guard instruments.contains(sample.instrument), let songId = all.songId(for: sample) else { return nil }
             let info = songInfo(songId)
             let song = RivalSongComparison(

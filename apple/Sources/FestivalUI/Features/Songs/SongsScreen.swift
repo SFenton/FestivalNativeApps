@@ -50,8 +50,6 @@ struct SongsScreen: View, Equatable {
     @Binding private var instrument: Instrument?
     @Binding private var navigationNotice: String?
     @State private var refreshFailure: String?
-    @State private var shopRefreshFailure: String?
-    @State private var shopRetryRevision = 0
     @State private var sortPresented = false
     @State private var filterPresented = false
     @State private var manualHeaderRefresh = false
@@ -76,6 +74,9 @@ struct SongsScreen: View, Equatable {
     @Environment(\.openProfile) private var openProfile
     @Environment(\.deviceLayout) private var deviceLayout
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @Environment(\.festivalFadeInEnabled) private var fadeEnabled
+    @AppStorage("fst.accessibility.reduceMotion") private var appReduceMotion = false
     /// Song to scroll back to after an iPhone Duo fold/unfold rebuilt this list (`/duo` D6).
     /// The anchor this instance already scrolled to.
     @AppStorage(PagePreferences.songsSortModeKey) private var sortMode = SongSortMode.title
@@ -120,7 +121,7 @@ struct SongsScreen: View, Equatable {
 
     /// Restart a single catalogue task on publication or tab/route visibility changes.
     private struct CatalogueTaskKey: Equatable {
-        let publicationRevision: Int
+        let token: SyncRefreshToken
         let visible: Bool
     }
 
@@ -134,15 +135,14 @@ struct SongsScreen: View, Equatable {
     }
 
     private struct ShopTaskKey: Equatable {
-        let publicationRevision: Int
+        let token: SyncRefreshToken
         let visible: Bool
         let hidden: Bool
-        let retryRevision: Int
     }
 
     private struct ProfileTaskKey: Equatable {
         let selectionRevision: Int
-        let publicationRevision: Int
+        let token: SyncRefreshToken
         let visible: Bool
     }
 
@@ -269,7 +269,6 @@ struct SongsScreen: View, Equatable {
     /// The active header work status, ordered by publication/manual/filter/loading priority.
     private var headerWorkStatus: SongsHeaderSubtitleTransition.Status? {
         if manualHeaderRefresh { return .refreshing }
-        if session.publicationRevision != shownRevision { return .updating }
         if searchText != settledSearch || liveFilterWork == .filtering { return .filtering }
         if let liveFilterWork { return liveFilterWork }
         if case .loading = state { return .loading }
@@ -389,8 +388,15 @@ struct SongsScreen: View, Equatable {
             case .loading:
                 EmptyView()
             case let .failed(issue):
-                ServiceStatusView(issue, title: "Songs unavailable") {
-                    Task { await reload(userInitiated: true) }
+                if issue == .offline, let availability = OfflineSyncAvailability.resolve(surface: .songs,
+                    connectivity: session.syncActivity.connectivity, isDomainEnabled: true,
+                    hasCommittedSnapshot: session.committedCatalogPayload != nil,
+                    excludedInstrument: nil, hasPublicationProvenancePause: session.unresolvedPublicationId != nil) {
+                    OfflineSyncUnavailableView(availability: availability)
+                } else {
+                    ServiceStatusView(issue, title: "Songs unavailable") {
+                        Task { await reload(userInitiated: true) }
+                    }
                 }
             case let .loaded(payload):
                 let _ = captureRenderedVisibleInputs(for: payload)
@@ -405,7 +411,7 @@ struct SongsScreen: View, Equatable {
                     ServiceUnavailableView(
                         title: "Song sort unavailable", message: error.localizedDescription
                     ) {
-                        shopRetryRevision += 1
+                        Task { await reloadShop() }
                     }
                 case let .success(visible):
                 if visible.isEmpty {
@@ -576,17 +582,23 @@ struct SongsScreen: View, Equatable {
         // publication is read by the refresh boundary's `prepare`, once the old list has
         // faded out, so the fading list never draws new rows.
         .task(id: CatalogueTaskKey(
-            publicationRevision: shownRevision, visible: isVisible
+            token: session.syncToken(for: [.songs, .publication, .offlineData]), visible: isVisible
         )) {
             guard isVisible else { return }
             switch state {
             case .loading, .failed:
                 await reload()
             case let .loaded(payload):
-                if shownRevision == session.publicationRevision,
-                   let current = session.publicationId,
-                   payload.observedPublicationId != current {
-                    await reload()
+                if let committed = session.committedCatalogPayload,
+                   SongsCatalogSource.canApplyQuietUpdate(committed, publicationId: session.publicationId,
+                       pendingPublicationId: session.unresolvedPublicationId) {
+                    if payload != committed {
+                        state = .loaded(committed)
+                        shownRevision = session.publicationRevision
+                        appliedCatalogRevision = session.catalogRevision
+                    }
+                } else if let current = session.publicationId, payload.observedPublicationId != current {
+                    await reload(publicationRefresh: true)
                 }
             }
         }
@@ -599,15 +611,18 @@ struct SongsScreen: View, Equatable {
         )) {
             guard session.catalogRevision > appliedCatalogRevision, isVisible,
                   !manualHeaderRefresh, searchText == settledSearch,
-                  !state.isFailed,
-                  let payload = session.committedCatalogPayload,
-                  !payload.isStale else {
+                  SongsCatalogSource.canApplyQuietUpdate(session.committedCatalogPayload, publicationId: session.publicationId,
+                      pendingPublicationId: session.unresolvedPublicationId) else {
                 return
             }
             while session.isCatalogLoading {
                 try? await Task.sleep(for: .milliseconds(50))
                 guard !Task.isCancelled else { return }
             }
+            guard isVisible, !manualHeaderRefresh, searchText == settledSearch,
+                  let payload = session.committedCatalogPayload,
+                  SongsCatalogSource.canApplyQuietUpdate(payload, publicationId: session.publicationId,
+                      pendingPublicationId: session.unresolvedPublicationId) else { return }
             if case let .loaded(displayed) = state,
                displayed.catalog == payload.catalog,
                displayed.isStale == payload.isStale,
@@ -616,22 +631,29 @@ struct SongsScreen: View, Equatable {
                 return
             }
             state = .loaded(payload)
+            refreshFailure = nil
             appliedCatalogRevision = session.catalogRevision
         }
         .task(id: ShopTaskKey(
-            publicationRevision: session.publicationRevision,
-            visible: isVisible, hidden: hideShop, retryRevision: shopRetryRevision
+            token: session.syncToken(for: [.shop, .publication]),
+            visible: isVisible, hidden: hideShop
         )) {
             guard isVisible && !hideShop else { return }
-            guard session.currentShop?.observedPublicationId != session.publicationId
-                || session.shopError != nil else {
+            if session.dataRouter.connectivity == .offline {
+                if session.currentShop == nil {
+                    await session.loadShopFromDisk()
+                }
+                return
+            }
+            guard session.currentShop == nil
+                || session.currentShop?.observedPublicationId != session.publicationId else {
                 return
             }
             await reloadShop()
         }
         .task(id: ProfileTaskKey(
             selectionRevision: session.selectionRevision,
-            publicationRevision: session.publicationRevision,
+            token: session.syncToken(for: [.selectedPlayerScores, .selectedBandScores, .publication]),
             visible: isVisible
         )) {
             guard isVisible else { return }
@@ -784,9 +806,7 @@ struct SongsScreen: View, Equatable {
     /// - Parameter payload: Catalogue state to check for visible disclosure.
     /// - Returns: True when at least one warning must appear above the rows.
     private func hasDisclosure(for payload: CatalogPayload) -> Bool {
-        !pipeline.disclosures(
-            refreshFailure: refreshFailure, shopRefreshFailure: shopRefreshFailure
-        ).isEmpty
+        !pipeline.disclosures(refreshFailure: refreshFailure).isEmpty
     }
 
     /// Show freshness and update errors even when search finds no matching rows.
@@ -851,25 +871,6 @@ struct SongsScreen: View, Equatable {
             .accessibilityIdentifier("fst.songs.profile-status")
             Button("Choose Profile") { openProfile() }
                 .accessibilityIdentifier("fst.songs.profile-retry")
-        }
-        if !hideShop, let shopFailure = session.shopError
-            ?? (session.currentShop == nil ? shopRefreshFailure : nil) {
-            FreshnessDisclosure(
-                message: "Item Shop status unavailable: \(shopFailure)",
-                symbol: "exclamationmark.triangle"
-            )
-            .accessibilityIdentifier("fst.songs.shop-error")
-            Button("Retry Item Shop status") { shopRetryRevision += 1 }
-                .font(.body)
-                .foregroundStyle(FestivalText.primary)
-                .frame(minHeight: 44)
-                .padding(.horizontal, 12)
-                .background(
-                    BrandTokens.cardBackground,
-                    in: RoundedRectangle(cornerRadius: 10)
-                )
-                .buttonStyle(HighContrastPagerStyle())
-                .accessibilityIdentifier("fst.songs.shop-retry")
         }
     }
 
@@ -1544,16 +1545,28 @@ struct SongsScreen: View, Equatable {
     private func adoptPublication(_ revision: Int) -> Bool {
         guard case .loaded = state, !manualHeaderRefresh,
               let committed = session.committedCatalogPayload,
-              !committed.isStale,
-              committed.observedPublicationId == session.publicationId,
-              let renderedVisibleInputs = renderedBox.inputs else {
+              SongsCatalogSource.canApplyQuietUpdate(committed, publicationId: session.publicationId,
+                  pendingPublicationId: session.unresolvedPublicationId) else {
             return false
         }
+        guard (session.selectedPlayer == nil || session.hasCurrentPlayerScores(forCatalogue: committed.observedPublicationId)
+               || session.playerLoadState == .syncing),
+              (session.selectedBand == nil || session.hasCurrentBandScores(forCatalogue: committed.observedPublicationId)
+               || session.bandLoadState == .syncing) else { return false }
         let nextInputs = SongsVisibleInputs.make(
             pipeline: pipeline(for: committed), payload: committed
         )
-        guard renderedVisibleInputs == nextInputs else { return false }
-        state = .loaded(committed)
+        let motion = InPlaceRefreshMotion.swiftUIAnimation(
+            reduceMotion: systemReduceMotion || appReduceMotion,
+            stillBackground: DebugAnimationOverride.stillBackground,
+            keepFades: DebugAnimationOverride.keepFades,
+            fadeInEnabled: fadeEnabled
+        )
+        if let motion {
+            withAnimation(motion) { state = .loaded(committed) }
+        } else {
+            state = .loaded(committed)
+        }
         shownRevision = revision
         appliedCatalogRevision = session.catalogRevision
         renderedBox.inputs = nextInputs
@@ -1595,6 +1608,7 @@ struct SongsScreen: View, Equatable {
     private func reload(
         publicationRefresh: Bool = false, userInitiated: Bool = false
     ) async {
+        let startedRevision = session.publicationRevision
         let prior: CatalogPayload?
         if case let .loaded(payload) = state {
             prior = payload
@@ -1624,9 +1638,45 @@ struct SongsScreen: View, Equatable {
                 await primeFirstArtwork(for: updated)
                 try Task.checkCancellation()
             }
+            var adopted = updated
+            if !SongsCatalogSource.canAdoptReloadedPayload(adopted, publicationId: session.publicationId,
+                pendingPublicationId: session.unresolvedPublicationId, revision: session.publicationRevision,
+                startedRevision: startedRevision) {
+                guard prior == nil else { return }
+                await session.awaitPublicationStaging()
+                try Task.checkCancellation()
+                guard session.publicationRevision == startedRevision else { return }
+                if let committed = session.committedCatalog,
+                   SongsCatalogSource.canAdoptReloadedPayload(committed, publicationId: session.publicationId,
+                       pendingPublicationId: session.unresolvedPublicationId, revision: session.publicationRevision,
+                       startedRevision: startedRevision) {
+                    adopted = committed
+                } else if !SongsCatalogSource.canAdoptReloadedPayload(adopted, publicationId: session.publicationId,
+                    pendingPublicationId: session.unresolvedPublicationId, revision: session.publicationRevision,
+                    startedRevision: startedRevision) {
+                    let refreshed = try await session.currentCatalog()
+                    try Task.checkCancellation()
+                    await session.awaitPublicationStaging()
+                    try Task.checkCancellation()
+                    guard session.publicationRevision == startedRevision else { return }
+                    if let committed = session.committedCatalog,
+                       SongsCatalogSource.canAdoptReloadedPayload(committed, publicationId: session.publicationId,
+                           pendingPublicationId: session.unresolvedPublicationId, revision: session.publicationRevision,
+                           startedRevision: startedRevision) {
+                        adopted = committed
+                    } else if SongsCatalogSource.canAdoptReloadedPayload(refreshed, publicationId: session.publicationId,
+                        pendingPublicationId: session.unresolvedPublicationId, revision: session.publicationRevision,
+                        startedRevision: startedRevision) {
+                        adopted = refreshed
+                    } else {
+                        state = .failed(.unavailable(retryAfter: nil))
+                        return
+                    }
+                }
+            }
             if prior == nil { fadeLoadedAt = .now }
             withAnimation(publicationRefresh ? nil : .easeInOut(duration: 0.2)) {
-                state = .loaded(updated)
+                state = .loaded(adopted)
             }
             refreshFailure = nil
         } catch is CancellationError {
@@ -1661,20 +1711,9 @@ struct SongsScreen: View, Equatable {
         )
     }
 
-    /// Keep Shop status distinct from Songs while revealing a usable retry on failure.
+    /// Refresh Shop silently; failures fall back to synced local data without an error banner.
     private func reloadShop() async {
-        do {
-            _ = try await session.shop()
-            try Task.checkCancellation()
-            shopRefreshFailure = nil
-        } catch is CancellationError {
-            return
-        } catch let error as URLError where error.code == .cancelled {
-            return
-        } catch {
-            guard !Task.isCancelled else { return }
-            shopRefreshFailure = error.localizedDescription
-        }
+        _ = try? await session.shop()
     }
 }
 
@@ -1729,7 +1768,7 @@ private struct SongsHeaderSubtitleView: View {
                 return
             }
             if transition.phase == .subtitle, transition.displayedSubtitle != subtitle {
-                transition.begin(.updating, pendingSubtitle: subtitle, now: now)
+                transition.finishWork(subtitle, revealReady: true, now: now)
             }
             if status == nil { transition.finishWork(subtitle, revealReady: true, now: now) }
             return

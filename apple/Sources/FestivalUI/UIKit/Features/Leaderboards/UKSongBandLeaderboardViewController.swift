@@ -31,7 +31,12 @@ final class UKSongBandLeaderboardViewController: UKSongBoardViewController, UKPa
     private var loadTask: Task<Void, Never>?
     private let observations = UKObservationBag()
     private var lastAccount: String??
+    private var lastFreshness: (Int?, Int?, SyncConnectivityState)?
     private var lastRevealedKey: String?
+    private var syncObserver: UKSyncRefreshObserver?
+    private lazy var profileAccess = UKLeaderboardProfileAccess(session: session) { [weak self] in
+        self?.render(refreshReason: .backgroundSync)
+    }
     private lazy var bandSizeRailItem = makeBandSizeItem()
 
     /// Creates the screen.
@@ -150,13 +155,30 @@ final class UKSongBandLeaderboardViewController: UKSongBoardViewController, UKPa
     override func boardDidLoad() {
         updatePinnedTitle()
         boardView.gate.onChromeReveal = { [weak self] in self?.revealChromeIfReady() }
+        syncObserver = UKSyncRefreshObserver(session: session, domains: [.publication, .offlineData], view: view) { [weak self] in
+            guard let self, self.shown != nil || self.state.isOfflineFailure else { return false }
+            self.startLoad(background: true)
+            return true
+        }
         observations.observe { [weak self] in
             guard let self else { return }
             let id = session.selectedPlayer?.accountId
-            guard lastAccount != .some(id) else { return }
+            _ = session.offlineDataSyncRevision
+            let freshness = (
+                session.publicationId,
+                session.unresolvedPublicationId,
+                session.dataRouter.connectivity
+            )
+            let accountChanged = lastAccount != .some(id)
             let first = lastAccount == nil
             lastAccount = .some(id)
-            if !first { startLoad() }
+            let freshnessChanged = lastFreshness.map { $0 != freshness } ?? false
+            lastFreshness = freshness
+            if accountChanged && !first {
+                startLoad()
+            } else if freshnessChanged, case .loaded = state {
+                render(refreshReason: .backgroundSync)
+            }
         }
         startLoad()
     }
@@ -167,16 +189,23 @@ final class UKSongBandLeaderboardViewController: UKSongBoardViewController, UKPa
     }
     override func layoutKeyChanged() { render() }
 
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        syncObserver?.viewWillAppear()
+    }
+
     // MARK: Loading
 
-    private func startLoad() {
+    private func startLoad(background: Bool = false) {
         loadTask?.cancel()
         let requested = requestKey
         let boardChanged = shown != nil && chromePayload == nil
-        prepareScrollForReload(boardChanged: boardChanged)
-        state = .loading
-        boardView.gate.update(key: requested, isLoading: true)
-        render()
+        if !background {
+            prepareScrollForReload(boardChanged: boardChanged)
+            state = .loading
+            boardView.gate.update(key: requested, isLoading: true)
+            render()
+        }
         loadTask = Task { [weak self] in
             guard let self else { return }
             do {
@@ -196,16 +225,17 @@ final class UKSongBandLeaderboardViewController: UKSongBoardViewController, UKPa
                 state = .loaded(payload)
                 boardView.gate.update(key: requested, isLoading: false)
                 revealChromeIfReady()
-                render()
+                syncObserver?.flushIfNeeded()
+                render(refreshReason: background ? .backgroundSync : .userIntentChange)
             } catch is CancellationError {
                 return
             } catch let error as URLError where error.code == .cancelled {
                 return
             } catch {
                 guard requested == requestKey else { return }
-                state = .failed(ServiceIssue(error))
+                if !background || shown == nil { state = .failed(ServiceIssue(error)) }
                 boardView.gate.update(key: requested, isLoading: false)
-                render()
+                render(refreshReason: background ? .backgroundSync : .userIntentChange)
             }
         }
     }
@@ -239,7 +269,7 @@ final class UKSongBandLeaderboardViewController: UKSongBoardViewController, UKPa
         )
     }
 
-    private func render() {
+    private func render(refreshReason: InPlaceRefreshReason = .userIntentChange) {
         guard isViewLoaded else { return }
         let columns = footerColumns()
         updatePinnedTitle()
@@ -261,11 +291,31 @@ final class UKSongBandLeaderboardViewController: UKSongBoardViewController, UKPa
         case .loading:
             heads.append(("result", resultArea(nil)))
         case let .failed(issue):
-            let status = UKServiceStatusView(issue, title: "Band scores unavailable") { [weak self] in self?.startLoad() }
+            let status = UKServiceStatusView(issue, title: "Band scores unavailable", retry: { [weak self] in self?.startLoad() }, navigator: context.navigator, onViewTop: { [weak self] in self?.page = 1; self?.startLoad() })
             heads.append(("result", resultArea(showsResult ? status : nil)))
         case let .loaded(payload):
             if showsResult {
                 shownPayload = payload
+                if let disclosure = RankingBoardDisclosure.resolve(
+                    isStale: payload.isStale,
+                    provenPublicationId: payload.publicationId,
+                    observedPublicationId: payload.observedPublicationId,
+                    sessionPublicationId: session.publicationId,
+                    sessionUnresolvedPublicationId: session.unresolvedPublicationId,
+                    isOffline: session.dataRouter.connectivity == .offline,
+                    identifier: "fst.song-band-leaderboard.board-stale",
+                    content: .scores
+                ) {
+                    heads.insert((
+                        "board-stale",
+                        UKFreshnessDisclosureView(
+                            message: disclosure.message,
+                            symbol: disclosure.symbol,
+                            identifier: "fst.song-band-leaderboard.board-stale"
+                        )
+                    ), at: 0)
+                }
+                profileAccess.update(bands: payload.leaderboard.entries.map { ($0.bandId, bandType, $0.teamKey) })
                 if payload.leaderboard.entries.isEmpty {
                     let empty = UKEmptyStateView(
                         "No band scores found",
@@ -282,14 +332,15 @@ final class UKSongBandLeaderboardViewController: UKSongBoardViewController, UKPa
                 )
                 for (entry, highlighted) in entries {
                     let route = SongBandRowNavigation.bandRoute(entry)
+                    let allowed = profileAccess.allowsBand(entry.bandId, type: bandType, team: entry.teamKey)
                     let model = UKSongBandCardView.Model(
                         entry: entry, highlighted: highlighted, identifier: "fst.song-band-leaderboard.row.\(entry.id)",
                         route: route,
-                        footerLayout: footerLayout
+                        footerLayout: footerLayout, allowsBand: allowed
                     )
                     rows.append((entry.id, UKLeaderboardRow(
                         kind: .songBand, make: { UKSongBandCardView() }, apply: { ($0 as? UKSongBandCardView)?.apply(model) },
-                        isSelectedBand: highlighted, onTap: { [weak self] in self?.context.navigator?.push(route) }
+                        isSelectedBand: highlighted, onTap: allowed ? { [weak self] in self?.context.navigator?.push(route) } : nil
                     )))
                 }
             } else {
@@ -300,7 +351,8 @@ final class UKSongBandLeaderboardViewController: UKSongBoardViewController, UKPa
         let pinned = footer.map { pins($0) } ?? true
         if let footer, !pinned, shownPayload != nil { tails.append(("footer", footer)) }
         boardView.setContent(
-            headViews: heads, rowItems: rows, tailViews: tails, keepingHeadUnderBar: headerHidden ? "header" : nil
+            headViews: heads, rowItems: rows, tailViews: tails,
+            keepingHeadUnderBar: headerHidden ? "header" : nil, refreshReason: refreshReason
         )
         applyChrome(
             footer: footer, pinned: pinned,
@@ -364,7 +416,11 @@ final class UKSongBandLeaderboardViewController: UKSongBoardViewController, UKPa
                 row: row, containerIdentifier: "fst.song-band-leaderboard.spotlight-footer",
                 buttonIdentifier: "fst.song-band-leaderboard.spotlight-jump", label: action.footerLabel(for: .band, rank: entry.rank)
             )
-            footer.onTap = { [weak self] in self?.jump(to: destination, focusing: entry) }
+            footer.setJumpEnabled(session.dataRouter.allowsSpotlight(rank: entry.rank))
+            footer.onTap = { [weak self] in
+                guard self?.session.dataRouter.allowsSpotlight(rank: entry.rank) == true else { return }
+                self?.jump(to: destination, focusing: entry)
+            }
         }
         return footer
     }

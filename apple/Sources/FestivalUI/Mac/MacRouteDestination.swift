@@ -45,7 +45,9 @@ struct MacRouteDestination: View {
     var body: some View {
         PublicationRefreshBoundary(
             session: session,
-            prepare: route.song == nil ? nil : { revision in await resolveSong(for: revision) }
+            prepare: route.song == nil ? nil : { revision in _ = await resolveSong(for: revision) },
+            adopt: route.song == nil ? { _ in true } : nil,
+            prepareAndAdopt: route.song == nil ? nil : { revision in await resolveSong(for: revision) }
         ) {
             refreshedScreen
         }
@@ -72,11 +74,11 @@ struct MacRouteDestination: View {
             screen(for: route.replacingSong(song))
         case .missing:
             ServiceStatusView(.notFound, title: "Song unavailable") {
-                Task { await resolveSong(for: session.publicationRevision) }
+                Task { _ = await resolveSong(for: session.publicationRevision) }
             }
         case let .failed(issue):
             ServiceStatusView(issue, title: "Song unavailable") {
-                Task { await resolveSong(for: session.publicationRevision) }
+                Task { _ = await resolveSong(for: session.publicationRevision) }
             }
         }
     }
@@ -85,21 +87,24 @@ struct MacRouteDestination: View {
     ///
     /// - Parameter revision: The publication revision being prepared; a result that
     ///   arrives after a newer one is dropped (the boundary prepares again).
-    private func resolveSong(for revision: Int) async {
-        guard let songId = route.song?.songId else { return }
+    private func resolveSong(for revision: Int) async -> Bool {
+        guard let songId = route.song?.songId else { return true }
         do {
             let payload = try await session.catalog()
-            guard !Task.isCancelled, session.publicationRevision == revision else { return }
+            guard !Task.isCancelled, session.publicationRevision == revision else { return false }
             songRefresh = RouteSongRefresh.resolve(
                 songId: songId, in: payload, publicationId: session.publicationId
             )
+            return true
         } catch is CancellationError {
-            return
+            return false
         } catch let error as URLError where error.code == .cancelled {
-            return
+            return false
         } catch {
-            guard !Task.isCancelled, session.publicationRevision == revision else { return }
-            songRefresh = .failed(ServiceIssue(error))
+            guard !Task.isCancelled, session.publicationRevision == revision else { return false }
+            let result = songRefresh.afterError(ServiceIssue(error))
+            songRefresh = result.state
+            return result.adopt
         }
     }
 

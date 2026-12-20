@@ -324,7 +324,6 @@ final class UKFirstRunSongListPreview: UIView, UKFirstRunDemoHosting {
         if case .itemShopOverview = kind {
             var shopIDs: [String] = []
             if let shop = session.currentShop,
-               session.shopError == nil,
                !shop.isStale,
                SongShopPublicationPolicy.matches(
                    catalogue: session.firstRunSongPoolObservation ?? -1,

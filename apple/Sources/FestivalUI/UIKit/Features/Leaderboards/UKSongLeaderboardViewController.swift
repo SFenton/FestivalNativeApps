@@ -13,7 +13,7 @@ import UIKit
 final class UKSongLeaderboardViewController: UKSongBoardViewController {
     private struct RequestKey: Hashable {
         let page: Int
-        let publicationRevision: Int
+
         let leeway: Double?
     }
 
@@ -27,7 +27,10 @@ final class UKSongLeaderboardViewController: UKSongBoardViewController {
     private var loadTask: Task<Void, Never>?
     private var lastRequest: RequestKey?
     private let observations = UKObservationBag()
-    private var lastRevision: Int?
+    private var syncObserver: UKSyncRefreshObserver?
+    private lazy var profileAccess = UKLeaderboardProfileAccess(session: session) { [weak self] in
+        self?.render(refreshReason: .backgroundSync)
+    }
 
     /// Creates the screen.
     ///
@@ -57,7 +60,7 @@ final class UKSongLeaderboardViewController: UKSongBoardViewController {
 
     private var requestKey: RequestKey {
         RequestKey(
-            page: page, publicationRevision: session.publicationRevision,
+            page: page,
             leeway: filterInvalidScores ? (leeway * 10).rounded() / 10 : nil
         )
     }
@@ -91,13 +94,15 @@ final class UKSongLeaderboardViewController: UKSongBoardViewController {
 
     override func boardDidLoad() {
         updatePinnedTitle()
+        syncObserver = UKSyncRefreshObserver(session: session, domains: [.publication, .offlineData], view: view) { [weak self] in
+            guard let self, self.shownPayload != nil || self.failedIssue?.isOfflineUnavailable == true || self.failedIssue == .offline else { return false }
+            self.startLoad(background: true)
+            return true
+        }
         observations.observe { [weak self] in
             guard let self else { return }
             _ = session.selectedPlayer?.accountId
             _ = session.selectedPlayerScores.count
-            let revision = session.publicationRevision
-            if lastRevision != nil, lastRevision != revision { startLoad() }
-            lastRevision = revision
             if isViewLoaded { render() }
         }
         startLoad()
@@ -107,20 +112,27 @@ final class UKSongLeaderboardViewController: UKSongBoardViewController {
         if requestKey != lastRequest { startLoad() }
     }
 
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        syncObserver?.viewWillAppear()
+    }
+
     override func revealChanged() { render() }
 
     override func layoutKeyChanged() { render() }
 
     // MARK: Loading
 
-    private func startLoad() {
+    private func startLoad(background: Bool = false) {
         loadTask?.cancel()
         let requested = requestKey
         lastRequest = requested
-        prepareScrollForReload()
-        state = .loading
-        boardView.gate.update(key: requested, isLoading: true)
-        render()
+        if !background {
+            prepareScrollForReload()
+            state = .loading
+            boardView.gate.update(key: requested, isLoading: true)
+            render()
+        }
         loadTask = Task { [weak self] in
             guard let self else { return }
             do {
@@ -134,7 +146,7 @@ final class UKSongLeaderboardViewController: UKSongBoardViewController {
                     move(to: corrected)
                     return
                 }
-                if shownRequest?.publicationRevision != requested.publicationRevision || shownRequest?.leeway != requested.leeway {
+                if shownRequest?.leeway != requested.leeway {
                     scoreWidths = .init()
                 }
                 shownRequest = requested
@@ -142,16 +154,17 @@ final class UKSongLeaderboardViewController: UKSongBoardViewController {
                 shownPayload = payload
                 state = .loaded(payload)
                 boardView.gate.update(key: requested, isLoading: false)
-                render()
+                render(refreshReason: background ? .backgroundSync : .userIntentChange)
+                syncObserver?.flushIfNeeded()
             } catch is CancellationError {
                 return
             } catch let error as URLError where error.code == .cancelled {
                 return
             } catch {
                 guard requested == requestKey else { return }
-                state = .failed(ServiceIssue(error))
+                if !background || shownPayload == nil { state = .failed(ServiceIssue(error)) }
                 boardView.gate.update(key: requested, isLoading: false)
-                render()
+                render(refreshReason: background ? .backgroundSync : .userIntentChange)
             }
         }
     }
@@ -171,6 +184,7 @@ final class UKSongLeaderboardViewController: UKSongBoardViewController {
 
     private func selectedPlayerEntry() -> LeaderboardEntry? {
         guard let selected = session.selectedPlayer,
+              session.hasCurrentPlayerScores(forCatalogue: shownPayload?.observedPublicationId ?? session.publicationId),
               let score = session.selectedPlayerScores[song.songId]?[instrument],
               let rank = score.rank else { return nil }
         return LeaderboardEntry(
@@ -201,13 +215,13 @@ final class UKSongLeaderboardViewController: UKSongBoardViewController {
 
     // MARK: Render
 
-    private func render() {
+    private func render(refreshReason: InPlaceRefreshReason = .userIntentChange) {
         guard isViewLoaded else { return }
         updatePinnedTitle()
         guard let shown = shownPayload else {
             // The first page has not loaded: failure shows alone.
             if case let .failed(issue) = state, showsResult {
-                showStatus(UKServiceStatusView(issue, title: "Leaderboard unavailable") { [weak self] in self?.startLoad() })
+                showStatus(UKServiceStatusView(issue, title: "Leaderboard unavailable", retry: { [weak self] in self?.startLoad() }, navigator: context.navigator, onViewTop: { [weak self] in self?.move(to: 1) }))
             } else {
                 showStatus(nil)
             }
@@ -217,13 +231,15 @@ final class UKSongLeaderboardViewController: UKSongBoardViewController {
         }
         showStatus(nil)
         let rowsPayload = showsResult ? loadedPayload : nil
+        profileAccess.update(players: rowsPayload?.leaderboard.entries.map(\.accountId) ?? [])
         let columns = sectionColumns(shown)
         var heads: [(id: String, view: UIView)] = []
         var rows: [(id: String, row: UKLeaderboardRow)] = []
         var tails: [(id: String, view: UIView)] = []
         if shown.isStale {
             heads.append(("banner", UKFreshnessDisclosureView(
-                message: OfflineDisclosure.label(.scores, publicationId: shown.publicationId), symbol: "wifi.slash"
+                message: OfflineDisclosure.label(.scores, publicationId: shown.publicationId), symbol: "wifi.slash",
+                identifier: "fst.song-leaderboard.board-stale"
             )))
         }
         let total = shown.leaderboard.totalEntries
@@ -237,16 +253,17 @@ final class UKSongLeaderboardViewController: UKSongBoardViewController {
         }
         if rowsPayload == nil {
             let status = (showsResult ? failedIssue : nil).map { issue in
-                UKServiceStatusView(issue, title: "Leaderboard unavailable") { [weak self] in self?.startLoad() } as UIView
+                UKServiceStatusView(issue, title: "Leaderboard unavailable", retry: { [weak self] in self?.startLoad() }, navigator: context.navigator, onViewTop: { [weak self] in self?.move(to: 1) }) as UIView
             }
             heads.append(("result", resultArea(status)))
         }
         for entry in rowsPayload?.leaderboard.entries ?? [] {
             let route = playerRoute(for: entry)
-            let open: () -> Void = { [weak self] in self?.context.navigator?.push(route) }
+            let allowed = !entry.accountId.isEmpty && profileAccess.allowsPlayer(entry.accountId)
+            let open: (() -> Void)? = allowed ? { [weak self] in self?.context.navigator?.push(route) } : nil
             let model = UKSongScoreRowView.Model(
                 entry: entry, isPlayer: isSelectedAccount(entry.accountId), currentSeason: session.catalogCurrentSeason,
-                columns: columns, identifier: "fst.song-leaderboard.row.\(entry.accountId)", onOpen: open
+                columns: columns, identifier: "fst.song-leaderboard.row.\(entry.accountId)", onOpen: open, showsChevron: allowed
             )
             rows.append((entry.id, UKLeaderboardRow(
                 kind: .song, make: { UKSongScoreRowView() }, apply: { ($0 as? UKSongScoreRowView)?.apply(model) },
@@ -257,7 +274,8 @@ final class UKSongLeaderboardViewController: UKSongBoardViewController {
         let pinned = footer.map { pins($0) } ?? true
         if let footer, !pinned, rowsPayload != nil { tails.append(("footer", footer)) }
         boardView.setContent(
-            headViews: heads, rowItems: rows, tailViews: tails, keepingHeadUnderBar: headerHidden ? "header" : nil
+            headViews: heads, rowItems: rows, tailViews: tails,
+            keepingHeadUnderBar: headerHidden ? "header" : nil, refreshReason: refreshReason
         )
         applyChrome(
             footer: footer, pinned: pinned, pagerState: RankingsPagerState(page: page, totalPages: shown.leaderboard.pageCount)
@@ -314,7 +332,11 @@ final class UKSongLeaderboardViewController: UKSongBoardViewController {
                 row: row, containerIdentifier: "fst.song-leaderboard.spotlight-footer",
                 buttonIdentifier: "fst.song-leaderboard.spotlight-jump", label: action.footerLabel(for: .player, rank: rank)
             )
-            footer.onTap = { [weak self] in self?.move(to: destination, focusSelected: true) }
+            footer.setJumpEnabled(session.dataRouter.allowsSpotlight(rank: rank))
+            footer.onTap = { [weak self] in
+                guard self?.session.dataRouter.allowsSpotlight(rank: rank) == true else { return }
+                self?.move(to: destination, focusSelected: true)
+            }
         }
         return footer
     }

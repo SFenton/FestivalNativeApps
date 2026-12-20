@@ -1,6 +1,5 @@
 import Foundation
 import FestivalCore
-import Network
 import Observation
 import OSLog
 #if os(iOS)
@@ -12,7 +11,23 @@ import AppKit
 /// Always-on, single-flight Songs catalogue synchronization.
 @MainActor
 @Observable
-final class SongsSyncEngine {
+final class SongsSyncEngine: SyncDomainEngine {
+    var domain: SyncDomainID { .songs }
+    private(set) var activity: SyncDomainActivity = .idle(lastCompleted: nil)
+    private(set) var lastCompleted: Date?
+    private(set) var isColdOrBulk = false
+    @ObservationIgnored private var connectivityObservation = false
+    @ObservationIgnored private var manualSyncPending = false
+    @ObservationIgnored private var pendingSavedSnapshot = false
+    var syncConnectivity: SyncConnectivityState { session?.syncActivity.connectivity ?? .unknown }
+    func syncNow() {
+        guard !fixtureScenario, session?.isClearingSongs != true else { return }
+        manualSyncPending = true
+        activity = .syncing(nil)
+        sync(.pull)
+        session?.shopSyncEngine.sync(.pull)
+    }
+    func clear() async -> SyncClearResult { await session?.songsStore.clear() == true ? .cleared : .failed("Couldn’t clear the song list.") }
     nonisolated private static let log = Logger(
         subsystem: "com.sfenton.festivalscoretracker", category: "songs-sync"
     )
@@ -55,7 +70,6 @@ final class SongsSyncEngine {
     @ObservationIgnored
     nonisolated(unsafe) private var observations: [NSObjectProtocol] = []
     @ObservationIgnored
-    private var pathMonitor: NWPathMonitor?
     @ObservationIgnored
     private var runTask: Task<Void, Never>?
     @ObservationIgnored
@@ -112,7 +126,6 @@ final class SongsSyncEngine {
 
     deinit {
         observations.forEach(NotificationCenter.default.removeObserver)
-        pathMonitor?.cancel()
         runTask?.cancel()
         coalescingTask?.cancel()
         retryTask?.cancel()
@@ -133,10 +146,11 @@ final class SongsSyncEngine {
     /// Load the cold durable snapshot and start always-on observation.
     func start() {
         guard !fixtureScenario else { return }
-        guard pathMonitor == nil else { return }
+        guard !connectivityObservation else { return }
         initialAttemptStarted = true
         Task { @MainActor [weak self] in
             await self?.session?.loadSongsFromDisk()
+            await self?.session?.refreshSongsStorage()
             self?.sync(.launch)
         }
         observeLifecycle()
@@ -265,6 +279,9 @@ final class SongsSyncEngine {
 
     /// Cancel in-flight work before a clear; the explicit clear caller starts again.
     func cancelForClear() {
+        manualSyncPending = false
+        pendingSavedSnapshot = false
+        activity = .idle(lastCompleted: lastCompleted)
         runGeneration += 1
         runTask?.cancel()
         runTask = nil
@@ -287,15 +304,23 @@ final class SongsSyncEngine {
             pendingTrigger = Self.priority(pendingTrigger, trigger)
             return
         }
+        isColdOrBulk = false
+        if trigger == .pull || trigger == .clearAll || trigger == .publication {
+            manualSyncPending = false
+        }
         let generation = runGeneration
         lastRun = .now
         runTask = Task { @MainActor [weak self] in
             await self?.run(trigger, generation: generation)
             guard let self, generation == self.runGeneration else { return }
             self.runTask = nil
+            if case .syncing = self.activity, !self.manualSyncPending {
+                self.activity = .idle(lastCompleted: self.lastCompleted)
+            }
             if trigger == .launch { self.initialAttemptSettled = true }
             if let pending = self.pendingTrigger {
                 self.pendingTrigger = nil
+                if self.manualSyncPending { self.activity = .syncing(nil) }
                 self.sync(pending)
             }
         }
@@ -303,30 +328,80 @@ final class SongsSyncEngine {
 
     private func run(_ trigger: Trigger, generation: Int) async {
         guard let session, generation == runGeneration, !fixtureScenario else { return }
-        if case let .legacySongs(lastProbe) = mode,
+        defer {
+            if generation == runGeneration, !manualSyncPending, case .syncing = activity {
+                activity = .idle(lastCompleted: lastCompleted)
+            }
+            if generation == runGeneration, !manualSyncPending,
+               case .paused(.offline) = activity,
+               syncConnectivity == .online {
+                activity = .failed
+            }
+        }
+        if syncConnectivity == .offline {
+            activity = .paused(.offline)
+            return
+        }
+        let saved = await session.songsStore.snapshot()
+        guard !Task.isCancelled, generation == runGeneration,
+              !session.isClearingSongs else { return }
+        let committedSnapshot = session.committedCatalogPayload
+        let hasPendingDiskSnapshot = pendingSavedSnapshot
+            || (saved.publicationId > 0
+                && (committedSnapshot == nil
+                    || committedSnapshot?.isStale == true
+                    || saved.publicationId > (committedSnapshot?.observedPublicationId ?? 0)))
+        if !hasPendingDiskSnapshot,
+           case let .legacySongs(lastProbe) = mode,
            Date().timeIntervalSince(lastProbe) < 21_600,
            trigger != .pull, trigger != .clearAll, trigger != .publication {
-            if let committed = session.committedCatalogPayload, !committed.isStale {
+            if let committed = committedSnapshot, !committed.isStale {
                 do {
                     let publication = try await session.client().publication(force: true)
                     if publication.publicationId == committed.observedPublicationId {
+                        settle()
                         return
                     }
                 } catch {
                     // The bounded legacy read below is the recovery path.
                 }
             }
-            await loadLegacySongs(session: session, enterLegacyMode: false, persist: true)
+            if await loadLegacySongs(
+                session: session, enterLegacyMode: false, persist: true, generation: generation
+            ) {
+                guard !Task.isCancelled, generation == runGeneration,
+                      !session.isClearingSongs else { return }
+                settle()
+            } else {
+                guard !Task.isCancelled, generation == runGeneration,
+                      !session.isClearingSongs else { return }
+                markFailed()
+            }
             return
         }
-        if case let .legacySongs(lastProbe) = mode,
+        if !hasPendingDiskSnapshot,
+           case let .legacySongs(lastProbe) = mode,
            trigger == .pull,
            Date().timeIntervalSince(lastProbe) < 600 {
+            if await loadLegacySongs(
+                session: session, enterLegacyMode: false, persist: true, generation: generation
+            ) {
+                guard !Task.isCancelled, generation == runGeneration,
+                      !session.isClearingSongs else { return }
+                settle()
+            } else {
+                guard !Task.isCancelled, generation == runGeneration,
+                      !session.isClearingSongs else { return }
+                markFailed()
+            }
             return
         }
         do {
             let client = try session.client()
-            let saved = await session.songsStore.snapshot()
+            if saved.totalCount == 0 {
+                isColdOrBulk = true
+                if case .syncing = activity {} else { activity = .syncing(nil) }
+            }
             let result = try await client.syncManifest(
                 appVersion: Self.currentAppVersion,
                 cursor: saved.cursor,
@@ -338,74 +413,171 @@ final class SongsSyncEngine {
             switch result {
             case .notModified:
                 mode = .sync
-                if session.committedCatalogPayload == nil
-                    || session.committedCatalogPayload?.isStale == true,
-                   let payload = try await session.songsStore.catalogPayload() {
-                    _ = await acceptWithLedgerLagRetries(
-                        payload, session: session, generation: generation
-                    )
+                let committed = session.committedCatalogPayload
+                let needsCommit = committed == nil
+                    || committed?.isStale == true
+                    || pendingSavedSnapshot
+                    || (saved.publicationId > 0
+                        && saved.publicationId > (committed?.observedPublicationId ?? 0))
+                if needsCommit {
+                    if let payload = try await session.songsStore.catalogPayload() {
+                        let accepted = await acceptWithLedgerLagRetries(
+                            payload, session: session, generation: generation
+                        )
+                        guard !Task.isCancelled, generation == runGeneration,
+                              !session.isClearingSongs else { return }
+                        if !accepted {
+                            pendingSavedSnapshot = true
+                            markFailed()
+                            scheduleFailureRetry(attempt: 0)
+                            return
+                        }
+                    }
+                    pendingSavedSnapshot = false
                 }
+                settle()
+                await session.refreshSongsStorage()
                 await evaluateBehindTarget(session: session)
             case let .changed(manifest, etag, _):
                 guard let domain = manifest.domains.songs else {
-                    await enterLegacyMode(session: session)
+                    await enterLegacyMode(session: session, generation: generation)
                     return
                 }
                 guard domain.status == .ready else {
                     mode = .sync
-                    await loadLegacySongs(
+                    let accepted = await loadLegacySongs(
                         session: session,
                         enterLegacyMode: false,
-                        persist: saved.cursor == nil
+                        persist: saved.cursor == nil,
+                        generation: generation
                     )
+                    guard !Task.isCancelled, generation == runGeneration,
+                          !session.isClearingSongs else { return }
+                    if accepted {
+                        pendingSavedSnapshot = false
+                        settle()
+                    } else {
+                        markFailed()
+                    }
                     scheduleFailureRetry(attempt: 0)
                     return
+                }
+                mode = .sync
+                if !domain.items.isEmpty || domain.reset || !domain.removed.isEmpty {
+                    if domain.reset { isColdOrBulk = true }
+                    if case .syncing = activity {} else { activity = .syncing(nil) }
                 }
                 do {
                     let payload = try await session.songsStore.apply(
                         domain, cursor: manifest.cursor, etag: etag
                     )
-                    if await acceptWithLedgerLagRetries(
+                    let accepted = await acceptWithLedgerLagRetries(
                         payload, session: session, generation: generation
-                    ) {
+                    )
+                    guard !Task.isCancelled, generation == runGeneration,
+                          !session.isClearingSongs else { return }
+                    if accepted {
+                        pendingSavedSnapshot = false
+                        settle()
+                        await session.refreshSongsStorage()
                         mode = .sync
                         await evaluateBehindTarget(session: session)
+                    } else {
+                        pendingSavedSnapshot = true
+                        markFailed()
+                        await session.refreshSongsStorage()
+                        scheduleFailureRetry(attempt: 0)
                     }
                 } catch SongsSyncStoreError.diverged {
                     guard generation == runGeneration else { return }
+                    pendingSavedSnapshot = false
                     await session.songsStore.clear()
-                    let retry = try await client.syncManifest(
-                        appVersion: Self.currentAppVersion,
-                        cursor: nil,
-                        etag: nil,
-                        domains: ["songs"],
-                        policy: .songs
-                    )
-                    guard generation == runGeneration,
-                          case let .changed(clean, cleanETag, _) = retry,
+                    let retry: SyncManifestResult
+                    do {
+                        retry = try await client.syncManifest(
+                            appVersion: Self.currentAppVersion,
+                            cursor: nil,
+                            etag: nil,
+                            domains: ["songs"],
+                            policy: .songs
+                        )
+                    } catch {
+                        await session.refreshSongsStorage()
+                        throw error
+                    }
+                    guard generation == runGeneration else { return }
+                    guard case let .changed(clean, cleanETag, _) = retry,
                           let cleanDomain = clean.domains.songs,
-                          cleanDomain.status == .ready else { return }
-                    let payload = try await session.songsStore.apply(
-                        cleanDomain, cursor: clean.cursor, etag: cleanETag
-                    )
-                    _ = await acceptWithLedgerLagRetries(
+                          cleanDomain.status == .ready else {
+                        await session.refreshSongsStorage()
+                        markFailed()
+                        scheduleFailureRetry(attempt: 0)
+                        return
+                    }
+                    isColdOrBulk = true
+                    let payload: CatalogPayload
+                    do {
+                        payload = try await session.songsStore.apply(
+                            cleanDomain, cursor: clean.cursor, etag: cleanETag
+                        )
+                    } catch {
+                        await session.refreshSongsStorage()
+                        throw error
+                    }
+                    let accepted = await acceptWithLedgerLagRetries(
                         payload, session: session, generation: generation
                     )
-                    await evaluateBehindTarget(session: session)
+                    guard !Task.isCancelled, generation == runGeneration,
+                          !session.isClearingSongs else { return }
+                    if accepted {
+                        pendingSavedSnapshot = false
+                        settle()
+                        await session.refreshSongsStorage()
+                        mode = .sync
+                        await evaluateBehindTarget(session: session)
+                    } else {
+                        pendingSavedSnapshot = true
+                        markFailed()
+                        await session.refreshSongsStorage()
+                        scheduleFailureRetry(attempt: 0)
+                    }
                 }
             }
         } catch let error as FestivalAPIError {
             guard !Task.isCancelled, generation == runGeneration,
                   !session.isClearingSongs else { return }
             if case let .httpStatus(status) = error, status == 400 || status == 404 {
-                await enterLegacyMode(session: session)
+                await enterLegacyMode(session: session, generation: generation)
                 return
             }
+            markFailed()
             scheduleFailureRetry(attempt: 0)
         } catch {
             guard !Task.isCancelled, generation == runGeneration,
                   !session.isClearingSongs else { return }
             scheduleFailureRetry(attempt: 0)
+            markFailed()
+        }
+    }
+
+    private func markFailed() {
+        guard !manualSyncPending else { return }
+        if syncConnectivity == .offline {
+            activity = .paused(.offline)
+            return
+        }
+        switch activity {
+        case .idle, .syncing, .paused(.offline), .failed: activity = .failed
+        default: break
+        }
+    }
+
+    private func settle() {
+        lastCompleted = .now
+        guard !manualSyncPending else { return }
+        switch activity {
+        case .idle, .syncing, .paused(.offline), .failed: activity = .idle(lastCompleted: lastCompleted)
+        default: break
         }
     }
 
@@ -433,12 +605,15 @@ final class SongsSyncEngine {
         do {
             let fallback = try await session.legacyCatalogRead()
             let applied = await session.applyLegacySongsPayload(fallback.payload)
-            if applied, catalogMode == .legacySongs {
+            guard applied else { return false }
+            let coversCandidate =
+                fallback.payload.observedPublicationId >= candidate.observedPublicationId
+            if coversCandidate, catalogMode == .legacySongs {
                 try await session.songsStore.persistLegacy(
                     rawData: fallback.rawData, payload: fallback.payload
                 )
             }
-            return applied
+            return coversCandidate
         } catch {
             return false
         }
@@ -476,20 +651,37 @@ final class SongsSyncEngine {
         }
     }
 
-    private func enterLegacyMode(session: FestivalSession) async {
-        mode = .legacySongs(lastProbe: .now)
-        await loadLegacySongs(
-            session: session, enterLegacyMode: true, persist: true
+    private func enterLegacyMode(session: FestivalSession, generation: Int) async {
+        let accepted = await loadLegacySongs(
+            session: session, enterLegacyMode: true, persist: true, generation: generation
         )
+        guard !Task.isCancelled, generation == runGeneration,
+              !session.isClearingSongs else { return }
+        if accepted {
+            pendingSavedSnapshot = false
+            settle()
+        } else {
+            markFailed()
+        }
     }
 
+    @discardableResult
     private func loadLegacySongs(
-        session: FestivalSession, enterLegacyMode: Bool, persist: Bool
-    ) async {
+        session: FestivalSession, enterLegacyMode: Bool, persist: Bool, generation: Int
+    ) async -> Bool {
         do {
             let (payload, rawData) = try await session.legacyCatalogRead()
-            _ = await session.applyLegacySongsPayload(payload)
-            if persist {
+            let accepted = await session.applyLegacySongsPayload(payload)
+            guard !Task.isCancelled, generation == runGeneration,
+                  !session.isClearingSongs else { return false }
+            guard accepted else {
+                scheduleFailureRetry(attempt: 0)
+                return false
+            }
+            let savedPublicationId = await session.songsStore.snapshot().publicationId
+            let coversSaved = savedPublicationId <= 0
+                || payload.observedPublicationId >= savedPublicationId
+            if persist, coversSaved {
                 do {
                     try await session.songsStore.persistLegacy(
                         rawData: rawData, payload: payload
@@ -500,12 +692,21 @@ final class SongsSyncEngine {
                     )
                 }
             }
-            if enterLegacyMode {
+            if enterLegacyMode, coversSaved {
                 mode = .legacySongs(lastProbe: .now)
             }
+            await session.refreshSongsStorage()
+            if !coversSaved {
+                pendingSavedSnapshot = true
+                scheduleFailureRetry(attempt: 0)
+                return false
+            }
+            return true
         } catch {
-            guard !Task.isCancelled, !session.isClearingSongs else { return }
+            guard !Task.isCancelled, generation == runGeneration,
+                  !session.isClearingSongs else { return false }
             scheduleFailureRetry(attempt: 0)
+            return false
         }
     }
 
@@ -563,19 +764,23 @@ final class SongsSyncEngine {
     }
 
     private func observeConnectivity() {
-        let monitor = NWPathMonitor()
-        let queue = DispatchQueue(label: "SongsSyncEngine.Path")
-        monitor.pathUpdateHandler = { [weak self] path in
-            let satisfied = path.status == .satisfied
+        guard let center = session?.syncActivity else { return }
+        connectivityObservation = true
+        if lastPathSatisfied == nil { lastPathSatisfied = center.connectivity == .online }
+        withObservationTracking {
+            _ = center.connectivity
+        } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                let recovered = satisfied && self.lastPathSatisfied == false
+                let state = self.syncConnectivity
+                let satisfied = state == .online
+                let recovered = satisfied && self.lastPathSatisfied != true
+                guard state != .unknown else { self.observeConnectivity(); return }
                 self.lastPathSatisfied = satisfied
                 if recovered { self.sync(.connectivity) }
+                self.observeConnectivity()
             }
         }
-        monitor.start(queue: queue)
-        pathMonitor = monitor
     }
 
     nonisolated static func priority(

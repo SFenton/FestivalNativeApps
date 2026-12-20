@@ -18,6 +18,10 @@ struct SelectedScoreFooterRow: View {
     /// Draw the stars right after the score when the columns show stars: the band
     /// footer (issue #306, web `starsAfterScore`); the Solo footer never draws stars.
     var starsAfterScore = false
+    /// Applies the same page boundary to a spotlight jump without changing its identity.
+    static func allowsJump(rank: Int, connectivity: SyncConnectivityState) -> Bool {
+        connectivity != .offline
+    }
 
     var body: some View {
         SongLeaderboardRowCard(
@@ -75,6 +79,7 @@ struct SongLeaderboardRowCard: View {
     /// Width probe only: see ``SongLeaderboardEntryRow/probeNames``. A probe draws no
     /// surface.
     var probeNames: [RankingRowName]? = nil
+    var showsChevron = true
 
     /// The row's horizontal padding, also the group card's hairline inset.
     static let horizontalPadding: CGFloat = 14
@@ -88,6 +93,7 @@ struct SongLeaderboardRowCard: View {
             Image(systemName: "chevron.forward")
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(FestivalText.deemphasized)
+                .opacity(showsChevron ? 1 : 0)
                 .accessibilityHidden(true)
         }
         .padding(.horizontal, Self.horizontalPadding)

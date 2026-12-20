@@ -7,43 +7,61 @@ public enum SyncManifestResult: Sendable {
     case notModified
 }
 
+public enum SyncSubjectsResult: Sendable {
+    case changed(SyncSubjectsResponse, etag: String?, rawData: Data)
+    case notModified
+}
+
 /// Network and response bounds for one public sync-manifest read.
 public enum SyncRequestPolicy: Sendable, Equatable {
     case songs
+    case shop
     case artwork(allowsCellular: Bool)
+    case offlineManifest
+    case offlineBlob(allowsCellular: Bool, allowsConstrained: Bool)
 
     public var allowsExpensive: Bool {
         switch self {
-        case .songs: true
+        case .songs, .shop: true
         case let .artwork(allowsCellular): allowsCellular
+        case .offlineManifest: true
+        case let .offlineBlob(allowsCellular, _): allowsCellular
         }
     }
 
     public var allowsConstrained: Bool {
         switch self {
-        case .songs: true
+        case .songs, .shop: true
         case .artwork: false
+        case .offlineManifest: true
+        case let .offlineBlob(_, allowsConstrained): allowsConstrained
         }
     }
 
     public var requestTimeout: TimeInterval {
         switch self {
-        case .songs: 20
+        case .songs, .shop: 20
         case .artwork: 15
+        case .offlineManifest: 15
+        case .offlineBlob: 20
         }
     }
 
     public var resourceTimeout: TimeInterval {
         switch self {
-        case .songs: 60
+        case .songs, .shop: 60
         case .artwork: 20
+        case .offlineManifest: 30
+        case .offlineBlob: 60
         }
     }
 
     public var maxBytes: Int {
         switch self {
         case .songs: 16 << 20
+        case .shop: 4 << 20
         case .artwork: 8_388_608
+        case .offlineManifest, .offlineBlob: 4_194_304
         }
     }
 }
@@ -85,11 +103,12 @@ extension FestivalAPI {
         guard Self.isValidAppVersion(appVersion) else {
             throw FestivalAPIError.invalidResource
         }
-        guard (1...8).contains(domains.count),
+        guard (1...16).contains(domains.count), domains.sorted().joined(separator: ",").utf8.count <= 384,
               domains.allSatisfy(Self.isValidSyncDomain),
               Set(domains).count == domains.count else {
             throw FestivalAPIError.invalidResource
         }
+
         var components = URLComponents(
             url: baseURL.appendingPathComponent("api").appendingPathComponent("sync"),
             resolvingAgainstBaseURL: false
@@ -120,14 +139,14 @@ extension FestivalAPI {
             throw FestivalAPIError.artworkNetworkBlocked
         }
         if response.status == 304 { return .notModified }
-        if let actionError = ServiceActionError.decode(from: response.data),
-           !(200...299).contains(response.status) {
-            throw FestivalAPIError.actionRequired(actionError, httpStatus: response.status)
-        }
         if response.status == 429 || response.status == 503 {
             throw ArtworkHTTPError(
                 status: response.status, retryAfter: response.header("Retry-After")
             )
+        }
+        if let actionError = ServiceActionError.decode(from: response.data),
+           !(200...299).contains(response.status) {
+            throw FestivalAPIError.actionRequired(actionError, httpStatus: response.status)
         }
         guard response.status == 200 else {
             throw FestivalAPIError.httpStatus(response.status)
@@ -153,6 +172,58 @@ extension FestivalAPI {
         } catch {
             throw FestivalAPIError.invalidResponse
         }
+    }
+
+    /// Read 1–8 explicitly selected public subject manifests without selected-profile headers.
+    public func syncSubjects(appVersion: String, subjects: [String], cursor: String?, etag: String?,
+                             policy: SyncRequestPolicy = .offlineManifest) async throws -> SyncSubjectsResult {
+        let unique = Set(subjects)
+        guard Self.isValidAppVersion(appVersion), (1...8).contains(unique.count),
+              unique.allSatisfy(OfflineSyncCursor.validSubject) else { throw FestivalAPIError.invalidResource }
+        var components = URLComponents(url: baseURL.appendingPathComponent("api/sync/subjects"), resolvingAgainstBaseURL: false)
+        var query = [URLQueryItem(name: "appVersion", value: appVersion), URLQueryItem(name: "s", value: unique.sorted().joined(separator: ","))]
+        if let cursor, cursor.hasPrefix("s1."), cursor.utf8.count <= 4096 { query.append(.init(name: "cursor", value: cursor)) }
+        components?.queryItems = query
+        guard let url = components?.url else { throw FestivalAPIError.invalidResource }
+        var request = Self.makeRequest(url)
+        if let etag { request.setValue(etag, forHTTPHeaderField: "If-None-Match") }
+        let timeouts = Self.syncTimeouts(policy: policy)
+        request.timeoutInterval = timeouts.idle
+        request.allowsExpensiveNetworkAccess = policy.allowsExpensive
+        request.allowsConstrainedNetworkAccess = policy.allowsConstrained
+        let response = try await sendWithWallTimeout(request, timeout: timeouts.wall)
+        if response.status == 304 { return .notModified }
+        if response.status == 429 || response.status == 503 { throw ArtworkHTTPError(status: response.status, retryAfter: response.header("Retry-After")) }
+        if let action = ServiceActionError.decode(from: response.data), !(200...299).contains(response.status) { throw FestivalAPIError.actionRequired(action, httpStatus: response.status) }
+        guard response.status == 200, response.header("Content-Type")?.lowercased().hasPrefix("application/json") == true,
+              response.data.count <= policy.maxBytes else { throw FestivalAPIError.invalidResponse }
+        do {
+            let manifest = try JSONDecoder().decode(SyncSubjectsResponse.self, from: response.data)
+            try manifest.validate(expectedAppVersion: appVersion)
+            return .changed(manifest, etag: response.header("ETag"), rawData: response.data)
+        } catch { throw FestivalAPIError.invalidResponse }
+    }
+
+    /// Fetch immutable gzip bytes and verify integrity before zlib.
+    public func syncOfflineShard(sha256: String, wireBytes: Int, rawBytes: Int,
+                                 policy: SyncRequestPolicy) async throws -> Data {
+        guard SyncArtworkItem.isValidSHA256(sha256), (1...4_194_304).contains(wireBytes),
+              (0...16_777_216).contains(rawBytes) else { throw FestivalAPIError.invalidResource }
+        let url = baseURL.appendingPathComponent("api/sync/offline/v1/\(sha256)")
+        var request = Self.makeRequest(url)
+        request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+        let timeouts = Self.syncTimeouts(policy: policy)
+        request.timeoutInterval = timeouts.idle
+        request.allowsExpensiveNetworkAccess = policy.allowsExpensive
+        request.allowsConstrainedNetworkAccess = policy.allowsConstrained
+        let response = try await sendWithWallTimeout(request, timeout: timeouts.wall, using: bulkTransport)
+        if response.status == 429 || response.status == 503 { throw ArtworkHTTPError(status: response.status, retryAfter: response.header("Retry-After")) }
+        if let action = ServiceActionError.decode(from: response.data), !(200...299).contains(response.status) { throw FestivalAPIError.actionRequired(action, httpStatus: response.status) }
+        guard response.status == 200, response.header("Content-Type") == "application/vnd.fst.offline+gzip",
+              response.header("Content-Encoding").map({ $0.isEmpty || $0.lowercased() == "identity" }) ?? true,
+              response.header("Content-Length").map({ Int($0) == wireBytes }) ?? true else { throw FestivalAPIError.invalidResponse }
+        try OfflineShardCodec.verifyWire(response.data, sha256: sha256, wireBytes: wireBytes)
+        return response.data
     }
 
     /// Build and fetch one immutable SHA-addressed mirror object.

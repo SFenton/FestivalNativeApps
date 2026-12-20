@@ -443,6 +443,10 @@ final class UKGroupSectionView: UIView {
     ///
     /// - Parameter rows: The row views.
     func setRows(_ rows: [UIView]) {
+        if case .flush = rowStyle, surface == .content {
+            reconcileFlushRows(rows)
+            return
+        }
         rowStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         rowViews = []
         arrangedRowViews = []
@@ -470,6 +474,30 @@ final class UKGroupSectionView: UIView {
             rowViews.append(row)
             arrangedRowViews.append(arrangedRow)
         }
+    }
+
+    /// Keeps surviving flush rows mounted while updating their order and separators.
+    private func reconcileFlushRows(_ rows: [UIView]) {
+        let old = rowViews
+        let oldSeparators = separators
+        for view in old where !rows.contains(where: { $0 === view }) { view.removeFromSuperview() }
+        for separator in oldSeparators.dropFirst(max(0, rows.count - 1)) { separator.removeFromSuperview() }
+        separators = []
+        for (index, row) in rows.enumerated() {
+            if index > 0 {
+                let separator = oldSeparators.indices.contains(index - 1) ? oldSeparators[index - 1] : UKHairlineView(leadingInset: rowStyle.separatorInset)
+                if !rowStack.arrangedSubviews.indices.contains(2 * index - 1)
+                    || rowStack.arrangedSubviews[2 * index - 1] !== separator {
+                    rowStack.insertArrangedSubview(separator, at: 2 * index - 1)
+                }
+                separators.append(separator)
+            }
+            if rowStack.arrangedSubviews.indices.contains(2 * index),
+               rowStack.arrangedSubviews[2 * index] === row { continue }
+            rowStack.insertArrangedSubview(row, at: 2 * index)
+        }
+        rowViews = rows
+        arrangedRowViews = rows
     }
 
     /// The material surface, for consumers that fade the card independently of its rows.
@@ -602,6 +630,10 @@ final class UKGroupSectionView: UIView {
     ///
     /// - Parameter action: The "View All" button, or nil while the card shows no rows.
     func setAction(_ action: UIView?) {
+        if let action, actionHolder.subviews.count == 1, actionHolder.subviews.first === action {
+            actionHolder.isHidden = false
+            return
+        }
         actionHolder.subviews.forEach { $0.removeFromSuperview() }
         actionHolder.isHidden = action == nil
         guard let action else { return }
@@ -714,6 +746,7 @@ final class UKFootnoteLabel: UILabel {
         lineBreakMode = .byWordWrapping
         setContentCompressionResistancePriority(.required, for: .vertical)
         translatesAutoresizingMaskIntoConstraints = false
+        isAccessibilityElement = true
     }
 
     @available(*, unavailable)

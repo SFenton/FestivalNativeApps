@@ -69,6 +69,14 @@ public struct SuggestionFilterSettings: Codable, Equatable, Sendable {
         !instrumentOff.isEmpty || !globalTypeOff.isEmpty || !perInstrumentTypeOff.isEmpty
     }
 
+    /// Whether a mode's visible filter controls differ from their defaults.
+    public func isActive(mode: SuggestionMode) -> Bool {
+        switch mode {
+        case .solo: isActive()
+        case .band: SuggestionCategoryType.bandCases.contains { !isGlobalEnabled($0) }
+        }
+    }
+
     /// Intersect the app's Settings-visible charts with this filter's own instrument toggles.
     ///
     /// - Parameter appVisible: Instruments currently enabled in Settings.

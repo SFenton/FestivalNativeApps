@@ -90,6 +90,11 @@ public struct MacRootView: View {
             UserDefaults.standard.set(SettingsPane.paths.rawValue, forKey: SettingsPane.storageKey)
             openSettings()
         })
+        .environment(\.openSyncSettings, OpenSyncSettingsAction { request in
+            if let request { UserDefaults.standard.set(request.storedValue, forKey: SyncSettingsFocusRequest.storageKey) }
+            UserDefaults.standard.set(SettingsPane.sync.rawValue, forKey: SettingsPane.storageKey)
+            openSettings()
+        })
         // The model reads its visible rows live, so the captured flag never goes stale.
         .environment(\.profileButtonAction, ProfileButtonHandler(statisticsVisible: true) {
             navigation.pressProfileButton(hasPlayer: session.selectedPlayer != nil)
@@ -273,39 +278,39 @@ public struct MacRootView: View {
         case .rivals:
             listDetail(.rivals, destination: destination) { _ in
                 RivalsScreen(session: session, showsRootTrailingItems: true)
-                    .refreshesOnPublication(session: session)
+                    .refreshesOnPublication(session: session, adopt: { _ in true })
                     .firstRun(.rivals, session: session)
                     .id(session.selectedPlayer?.accountId)
             }
         case .leaderboards:
             listDetail(.leaderboards, destination: destination) { _ in
                 LeaderboardsScreen(session: session)
-                    .refreshesOnPublication(session: session)
+                    .refreshesOnPublication(session: session, adopt: { _ in true })
                     .firstRun(.leaderboards, session: session)
             }
         case .suggestions:
             stack(destination) {
                 SuggestionsScreen(session: session, visibleInstruments: visibleInstruments)
-                    .refreshesOnPublication(session: session)
+                    .refreshesOnPublication(session: session, adopt: { _ in true })
                     .firstRun(.suggestions, session: session)
             }
         case .statistics:
             stack(destination) {
                 StatisticsScreen(session: session)
-                    .refreshesOnPublication(session: session)
+                    .refreshesOnPublication(session: session, adopt: { _ in true })
                     .firstRun(.statistics, session: session)
             }
         case .compete:
             // Its rival rows open Rival Detail beside it (issue #369).
             listDetail(.compete, destination: destination) { _ in
                 CompeteScreen(session: session)
-                    .refreshesOnPublication(session: session)
+                    .refreshesOnPublication(session: session, adopt: { _ in true })
                     .firstRun(.compete, session: session)
             }
         case .shop:
             stack(destination) {
                 ShopScreen(session: session, isVisible: navigation.currentPath.isEmpty)
-                    .refreshesOnPublication(session: session)
+                    .refreshesOnPublication(session: session, adopt: { _ in true })
                     .firstRun(.shop, session: session)
             }
         }
@@ -395,6 +400,11 @@ struct MacGlobalToolbarItems: ToolbarContent {
     let model: MacAppModel
 
     var body: some ToolbarContent {
+        ToolbarItem(placement: .primaryAction) {
+            FestivalNavSyncIndicator(mode: model.session.syncActivity.indicatorMode,
+                hidesImmediately: model.session.syncActivity.indicatorHidesImmediately)
+        }
+        .syncIndicatorItemBackground()
         ToolbarItemGroup(placement: .primaryAction) {
             // "Search Festival", like Edit › Search Festival…: Songs' inline filter field
             // is the toolbar's system "Search" item, so two items named "Search" were

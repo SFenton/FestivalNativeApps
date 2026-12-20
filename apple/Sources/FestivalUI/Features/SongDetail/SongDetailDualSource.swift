@@ -38,8 +38,15 @@ struct SongHistoryCarouselPane: View {
         visible.filter(scored.contains)
     }
 
+    private var scoresCurrent: Bool {
+        session.hasCurrentPlayerScores(
+            forCatalogue: session.committedCatalogPayload?.observedPublicationId ?? session.publicationId
+        )
+    }
+
     private var instruments: [Instrument] {
-        Self.instruments(
+        guard scoresCurrent else { return [] }
+        return Self.instruments(
             visible: visible.instruments,
             scored: Set((session.selectedPlayerScores[song.songId] ?? [:]).keys)
         )
@@ -56,7 +63,7 @@ struct SongHistoryCarouselPane: View {
                         .festivalProminentButton()
                         .accessibilityIdentifier("fst.dual.song.history.choose-profile")
                 }
-            } else if session.playerLoadState == .syncing {
+            } else if session.playerLoadState == .syncing || (session.playerLoadState == .available && !scoresCurrent) {
                 // Paused, not empty: Retry rereads the player (R1, R8).
                 ServiceUnavailableView(
                     title: "Scores Syncing",
@@ -102,12 +109,15 @@ private struct SongHistoryCard: View {
 
     private struct LoadKey: Hashable {
         let accountId: String?
-        let publicationRevision: Int
+
         let retry: Int
     }
 
     @State private var phase = Phase.loading
     @State private var retryRevision = 0
+    @State private var settledAccountId: String?
+    @State private var loadGeneration = 0
+    @State private var lastSyncToken: SyncRefreshToken?
 
     var body: some View {
         // Instrument header above the card, never inside it (operator rule).
@@ -132,9 +142,19 @@ private struct SongHistoryCard: View {
         // `.contain` keeps the header View All link's identifier reachable.
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("fst.dual.song.history.\(instrument.rawValue)")
+        .task(id: session.syncToken(for: [.publication, .selectedPlayerScores, .selectedBandScores, .songs, .offlineData])) {
+            let token = session.syncToken(for: [.publication, .selectedPlayerScores, .selectedBandScores, .songs, .offlineData])
+            guard let previous = lastSyncToken else {
+                lastSyncToken = token
+                return
+            }
+            guard previous != token else { return }
+            lastSyncToken = token
+            await InPlaceRefreshTask.run { await load() }
+        }
         .task(id: LoadKey(
             accountId: session.selectedPlayer?.accountId,
-            publicationRevision: session.publicationRevision, retry: retryRevision
+            retry: retryRevision
         )) {
             await load()
         }
@@ -189,17 +209,23 @@ private struct SongHistoryCard: View {
     /// Read the allowlisted score-history GET for the selected player.
     private func load() async {
         guard let accountId = session.selectedPlayer?.accountId else { return }
-        phase = .loading
+        let isBackground = InPlaceRefreshTask.isBackground
+        loadGeneration += 1
+        let generation = loadGeneration
+        if !isBackground { phase = .loading }
         do {
             let payload = try await session.playerHistory(
                 accountId: accountId, songId: song.songId, instrument: instrument
             )
             try Task.checkCancellation()
+            guard loadGeneration == generation, session.selectedPlayer?.accountId == accountId else { return }
+            settledAccountId = accountId
             phase = .loaded(payload)
         } catch is CancellationError {
         } catch let error as URLError where error.code == .cancelled {
         } catch {
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, loadGeneration == generation, session.selectedPlayer?.accountId == accountId else { return }
+            if isBackground, settledAccountId == accountId, case .loaded = phase { return }
             phase = .failed(ServiceIssue(error))
         }
     }

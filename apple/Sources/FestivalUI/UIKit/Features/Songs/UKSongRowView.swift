@@ -227,6 +227,11 @@ final class UKSongRowView: UIView {
     /// The traits the row lays out for: the collection view's, since a cell is configured before it is attached.
     private var layoutTraits = UITraitCollection.current
 
+    /// Mutable score/rank/status subtrees; artwork and card chrome stay mounted.
+    var mutableValues: [UIView] {
+        [chartLabel, statusLabel, statusSymbol] + dynamicViews
+    }
+
     /// What the current configuration put in the row, for layout and accessibility.
     private struct Pieces {
         var kind: Kind = .plain

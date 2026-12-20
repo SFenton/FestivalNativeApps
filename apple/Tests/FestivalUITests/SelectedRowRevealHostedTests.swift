@@ -60,11 +60,13 @@ actor LongRankingsTransport: HTTPTransport {
         let pinned = ["X-FST-Publication-Id": String(generation)]
         let parts = url.pathComponents
         guard parts.count >= 4, parts[1] == "api", parts[2] == "rankings", parts[3] != "bands" else {
-            throw FestivalAPIError.httpStatus(404)
+            return HTTPResult(status: 404, data: Data(#"{"error":"not_found"}"#.utf8), headers: pinned)
         }
         let instrument = parts[3]
         if parts.count == 5 {
-            guard parts[4] == Self.selectedAccount else { throw FestivalAPIError.httpStatus(404) }
+            guard parts[4] == Self.selectedAccount else {
+                return HTTPResult(status: 404, data: Data(#"{"error":"not_found"}"#.utf8), headers: pinned)
+            }
             var body = Self.entry(rank: Self.selectedRank)
             body["instrument"] = instrument
             body["totalRankedAccounts"] = Self.total

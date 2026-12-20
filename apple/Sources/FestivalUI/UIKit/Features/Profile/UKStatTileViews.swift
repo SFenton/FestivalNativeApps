@@ -135,13 +135,15 @@ final class UKStatTileView: UIControl {
         }
         captionLabel.text = newTile.label.uppercased()
         let links = newTile.link != nil
+        let gated = newTile.offlineGate != nil
         chevron.isHidden = !links
-        isEnabled = true
-        isUserInteractionEnabled = links
+        chevron.alpha = gated ? 0 : 1
+        isEnabled = !gated
+        isUserInteractionEnabled = links && !gated
         accessibilityLabel = newTile.label
         accessibilityValue = newTile.isPlaceholder ? "Loading" : (newTile.goldStars ? "5 gold stars" : newTile.value)
-        accessibilityHint = newTile.link.map(StatTilePresentation.hint(for:))
-        accessibilityTraits = links ? .button : []
+        accessibilityHint = newTile.offlineGate ?? newTile.link.map(StatTilePresentation.hint(for:))
+        accessibilityTraits = gated ? [.button, .notEnabled] : links ? .button : []
         accessibilityIdentifier = "\(identifierPrefix).\(scope).\(newTile.id)"
     }
 
@@ -168,7 +170,7 @@ final class UKStatTileView: UIControl {
 
     override var isHighlighted: Bool {
         didSet {
-            guard tile.link != nil, isHighlighted != oldValue else { return }
+            guard tile.link != nil, tile.offlineGate == nil, isHighlighted != oldValue else { return }
             let pressed = isHighlighted
             UIView.animate(withDuration: 0.08, delay: 0, options: [.curveEaseOut, .allowUserInteraction]) {
                 self.wash.alpha = pressed ? 1 : 0
@@ -190,6 +192,7 @@ final class UKStatGridView: UIView, UKWidthDependent {
     private(set) var tileViews: [UKStatTileView] = []
     private var accessible: Bool
     private var preparedWidth: CGFloat = 0
+    private let reconciler = UKInPlaceStackReconciler<String>()
     /// Maximum complete source-ordered rows to expose; nil preserves every production tile.
     var maxRows: Int? {
         didSet { updateVisibleCells() }
@@ -263,16 +266,23 @@ final class UKStatGridView: UIView, UKWidthDependent {
     ///
     /// - Parameter tiles: The tiles in display order.
     func setTiles(_ tiles: [StatTile]) {
-        if tiles.map(\.id) == tileViews.map(\.tile.id) {
-            for (view, tile) in zip(tileViews, tiles) { view.apply(tile) }
-            updateVisibleCells()
-            return
-        }
-        tileViews = tiles.map { tile in
+        let motion = InPlaceRefreshMotion.resolve(reason: .backgroundSync, hasLoadedContent: true,
+            reduceMotion: UKAccessibility.reduceMotion, stillBackground: DebugAnimationOverride.stillBackground,
+            keepFades: DebugAnimationOverride.keepFades, fadeInEnabled: UKFadeIn.isEnabled)
+        let ids = tiles.map(\.id)
+        reconciler.reconcile(ids, in: grid.reconcileStack, make: { id in
+            let tile = tiles[ids.firstIndex(of: id)!]
             let view = UKStatTileView(tile: tile, scope: scope, identifierPrefix: identifierPrefix)
             view.onSelect = onSelect
             return view
-        }
+        }, update: { id, view in
+            guard let tile = tiles.first(where: { $0.id == id }), let view = view as? UKStatTileView else { return }
+            view.onSelect = onSelect
+            if UKInPlaceRefresh.isReconcilingInPlace {
+                UKInPlaceValueUpdater.crossfade(view, motion: motion) { view.apply(tile) }
+            } else { view.apply(tile) }
+        }, motion: motion)
+        tileViews = ids.compactMap { reconciler.view(for: $0) as? UKStatTileView }
         updateVisibleCells()
     }
 

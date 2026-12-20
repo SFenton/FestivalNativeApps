@@ -56,6 +56,16 @@ private func dto(
     #expect(NotificationDestinationResolver.destination(for: event) == nil)
 }
 
+@Test func playerNotificationsEndpointOmitsLimitByDefault() throws {
+    let base = URL(string: "https://example.invalid")!
+    let unlimited = try PublicEndpoint.playerNotifications(accountId: "fixture-1").url(relativeTo: base)
+    #expect(unlimited.path == "/api/player/fixture-1/notifications")
+    #expect(unlimited.query == nil)
+
+    let capped = try PublicEndpoint.playerNotifications(accountId: "fixture-1", limit: 250).url(relativeTo: base)
+    #expect(capped.query == "limit=250")
+}
+
 
 // MARK: - Web text parity
 

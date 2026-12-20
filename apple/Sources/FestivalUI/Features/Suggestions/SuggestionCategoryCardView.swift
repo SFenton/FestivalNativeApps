@@ -20,6 +20,9 @@ struct SuggestionCategoryCardView: View {
     var currentSeason: Int?
     /// Settings-visible charts for the instrument status chips.
     var visibleInstruments: Set<Instrument> = Set(Instrument.allCases)
+    /// Publication-matched player score snapshot for `category`, preventing retained rows
+    /// from reading a newer publication's score index before reconciliation settles.
+    var scoresBySong: [String: [Instrument: PlayerScore]]? = nil
 
     var body: some View {
         let categoryInstrument = SuggestionRowLayout.categoryInstrument(category.key)
@@ -38,7 +41,7 @@ struct SuggestionCategoryCardView: View {
                         SuggestionSongRowView(
                             item: item, session: session, categoryKey: category.key,
                             categoryInstrument: categoryInstrument, currentSeason: currentSeason,
-                            visibleInstruments: visibleInstruments
+                            visibleInstruments: visibleInstruments, scoresBySong: scoresBySong
                         )
                     }
                     .festivalRowButtonStyle(cornerRadius: 8)
@@ -68,6 +71,7 @@ struct SuggestionSongRowView: View {
     var categoryInstrument: Instrument?
     var currentSeason: Int?
     var visibleInstruments: Set<Instrument> = Set(Instrument.allCases)
+    var scoresBySong: [String: [Instrument: PlayerScore]]? = nil
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
@@ -189,7 +193,7 @@ struct SuggestionSongRowView: View {
                 songId: item.song.songId,
                 badges: SongInstrumentStatusPolicy.badges(
                     for: item.song, visibleInstruments: visibleInstruments,
-                    scores: session.selectedPlayerScores[item.song.songId] ?? [:]
+                    scores: songScores
                 ),
                 keyboard: item.song.usesKeyboardIcon
             )
@@ -204,10 +208,18 @@ struct SuggestionSongRowView: View {
         }
     }
 
+    private var songScores: [Instrument: PlayerScore] {
+        if let scoresBySong { return scoresBySong[item.song.songId] ?? [:] }
+        guard session.hasCurrentPlayerScores(
+            forCatalogue: session.committedCatalogPayload?.observedPublicationId ?? session.publicationId
+        ) else { return [:] }
+        return session.selectedPlayerScores[item.song.songId] ?? [:]
+    }
+
     /// Season the selected player's current score was set in: this row's chart, or the
     /// latest across charts for an instrument-agnostic row (web `layout: 'season'`).
     private var seasonAchieved: Int? {
-        let scores = session.selectedPlayerScores[item.song.songId] ?? [:]
+        let scores = songScores
         if let rowInstrument { return scores[rowInstrument]?.season }
         return scores.values.compactMap(\.season).max()
     }

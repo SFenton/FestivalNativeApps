@@ -160,6 +160,10 @@ public struct MacCommands: Commands {
             Button("Refresh") { model.refresh() }
                 .keyboardShortcut("r", modifiers: .command)
                 .disabled(sheetOpen)
+            Button("Sync Now") { model.session.syncActivity.syncNow() }
+                .keyboardShortcut("r", modifiers: [.option, .command])
+                .disabled(sheetOpen || model.session.syncActivity.connectivity == .offline
+                    || model.session.syncActivity.isManualSyncInFlight || model.session.isClearingSyncedData)
             Divider()
             // The system full-screen experience (HIG Going full screen › macOS: "Use
             // the system full-screen experience … Prefer the window's Enter Full Screen

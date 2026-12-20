@@ -29,7 +29,7 @@ class UKRivalsPageViewController:
 
     private var stateView: UIView?
     private weak var stateScrollView: UIScrollView?
-    private var shownAccountId: String??
+    private var shownSubjectKey: String??
     private var accountChromeInstalled = false
     private var quickLinkEntries: [(section: QuickLinkSection, view: UIView)] = []
     private var scrollReflowAnchors: [(String, UIView)] = []
@@ -43,6 +43,7 @@ class UKRivalsPageViewController:
 
     /// The session the page reads.
     var session: FestivalSession { context.session }
+    var observedSubjectKey: String? { session.selectedPlayer?.accountId }
 
     /// Creates the page.
     ///
@@ -94,12 +95,12 @@ class UKRivalsPageViewController:
         }
         observations.observe { [weak self] in
             guard let self else { return }
-            let id = self.session.selectedPlayer?.accountId
-            if let shown = self.shownAccountId, shown != id {
-                self.shownAccountId = .some(id)
+            let id = self.observedSubjectKey
+            if let shown = self.shownSubjectKey, shown != id {
+                self.shownSubjectKey = .some(id)
                 DispatchQueue.main.async { [weak self] in self?.reloadPage() }
-            } else if self.shownAccountId == nil {
-                self.shownAccountId = .some(id)
+            } else if self.shownSubjectKey == nil {
+                self.shownSubjectKey = .some(id)
             }
         }
         settingsObserver = NotificationCenter.default.addObserver(forName: UKSettings.didChange, object: nil, queue: .main) { [weak self] _ in
@@ -318,7 +319,7 @@ class UKRivalsPageViewController:
     ///   - scope: Backoff scope.
     ///   - retry: Called by Retry and when the countdown ends.
     func showStatus(_ issue: ServiceIssue, title: String, scope: String? = nil, retry: @escaping () -> Void) {
-        showFill(UKServiceStatusView(issue, title: title, scope: scope, retry: retry))
+        showFill(UKServiceStatusView(issue, title: title, scope: scope, retry: retry, navigator: context.navigator))
     }
 
     /// A centred empty state.

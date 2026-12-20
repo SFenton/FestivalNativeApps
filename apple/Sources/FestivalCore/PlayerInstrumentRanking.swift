@@ -45,7 +45,7 @@ public struct PlayerInstrumentRanking: Decodable, Sendable, Equatable {
     ///   - entry: The account's row.
     ///   - instrument: The board's instrument raw value, or a combo id.
     ///   - totalRankedAccounts: Accounts ranked on the board.
-    init(entry: AccountRankingEntry, instrument: String, totalRankedAccounts: Int) {
+    public init(entry: AccountRankingEntry, instrument: String, totalRankedAccounts: Int) {
         self.entry = entry
         self.instrument = instrument
         self.totalRankedAccounts = totalRankedAccounts
@@ -97,6 +97,13 @@ public enum PlayerInstrumentRankingState: Sendable, Equatable {
     case unranked
 }
 
+/// Publication proof carried by an unranked HTTP 404; an observed ID alone is not proof.
+public enum NegativeReadProvenance: Equatable, Sendable {
+    case notApplicable
+    case verified(publicationId: Int)
+    case unverified(observed: Int?)
+}
+
 /// A single-account ranking read together with its offline freshness.
 public struct PlayerInstrumentRankingPayload: Sendable {
     public let ranking: PlayerInstrumentRanking?
@@ -104,6 +111,14 @@ public struct PlayerInstrumentRankingPayload: Sendable {
     public let publicationId: Int?
     public let observedPublicationId: Int
     public let isStale: Bool
+    public let negativeProvenance: NegativeReadProvenance
+
+    public init(ranking: PlayerInstrumentRanking?, state: PlayerInstrumentRankingState, publicationId: Int?,
+                observedPublicationId: Int, isStale: Bool = false, negativeProvenance: NegativeReadProvenance = .notApplicable) {
+        self.ranking = ranking; self.state = state; self.publicationId = publicationId
+        self.observedPublicationId = observedPublicationId; self.isStale = isStale
+        self.negativeProvenance = negativeProvenance
+    }
 }
 
 extension FestivalAPI {
@@ -126,18 +141,16 @@ extension FestivalAPI {
         )
         do {
             let payload = try await read(resource)
+            if payload.httpStatus == 404 {
+                return .init(ranking: nil, state: .unranked, publicationId: payload.publicationId,
+                    observedPublicationId: payload.observedPublicationId, isStale: false, negativeProvenance: payload.negativeProvenance)
+            }
             let ranking = try JSONDecoder().decode(PlayerInstrumentRanking.self, from: payload.data)
             try ranking.validate(instrument: instrument, accountId: accountId)
             return PlayerInstrumentRankingPayload(
                 ranking: ranking, state: .available,
                 publicationId: payload.publicationId,
                 observedPublicationId: payload.observedPublicationId, isStale: payload.isStale
-            )
-        } catch FestivalAPIError.httpStatus(404) {
-            let current = try await publication()
-            return PlayerInstrumentRankingPayload(
-                ranking: nil, state: .unranked, publicationId: nil,
-                observedPublicationId: current.publicationId, isStale: false
             )
         } catch is DecodingError {
             throw FestivalAPIError.invalidLeaderboard

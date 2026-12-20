@@ -122,13 +122,51 @@ final class NotificationsCenter {
             state = .loading
         }
         do {
-            let payload = try await session.client().playerNotifications(
-                accountId: identity.accountId
-            )
+            let request = OfflineReadRequest.notifications(accountId: identity.accountId)
+            let decision = await session.offlineRoute(request, selected: true)
             guard isCurrentRequest() else { return }
-            try await session.observe(publicationId: payload.observedPublicationId)
+            let envelope: ImprovementNotificationsEnvelope
+            if case .local = decision.route,
+               let local = try await session.dataRouter.selectedPlayerNotifications(identity.accountId),
+               session.dataRouter.connectivity == .offline || local.isSyncedArtifact {
+                envelope = local.envelope
+            } else if case let .unavailable(issue) = decision.route {
+                throw OfflineRoutingError.unavailable(issue)
+            } else {
+                var usedLocal = false
+                let fetched = try await session.routedLive(
+                    fallback: session.offlineFallback(decision),
+                    local: {
+                        guard SyncDomainSettings.selectedProfileScores.value(in: session.syncSettingsStorage),
+                              let local = try await session.dataRouter.selectedPlayerNotifications(identity.accountId) else { return nil }
+                        usedLocal = true
+                        return PlayerNotificationsPayload(
+                            envelope: local.envelope,
+                            publicationId: local.publicationId,
+                            observedPublicationId: local.publicationId ?? 0,
+                            isStale: true
+                        )
+                    }
+                ) {
+                    try await session.client().playerNotifications(accountId: identity.accountId)
+                }
+                guard isCurrentRequest() else { return }
+                if !usedLocal {
+                    try await session.observe(publicationId: fetched.observedPublicationId)
+                    guard isCurrentRequest() else { return }
+                    if SyncDomainSettings.selectedProfileScores.value(in: session.syncSettingsStorage),
+                       let raw = fetched.rawData {
+                        await session.offlineStore.saveCachedPlayerNotifications(
+                            accountId: identity.accountId,
+                            data: raw,
+                            publicationId: fetched.publicationId ?? fetched.observedPublicationId
+                        )
+                    }
+                }
+                envelope = fetched.envelope
+            }
             guard isCurrentRequest() else { return }
-            let catalogSongs = (try? await session.catalog())?.catalog.songs ?? []
+            let catalogSongs = (try? await session.catalog())?.catalog.songs ?? session.committedCatalog?.catalog.songs ?? []
             guard isCurrentRequest() else { return }
             let songs = Dictionary(
                 catalogSongs.map {
@@ -136,7 +174,7 @@ final class NotificationsCenter {
                 },
                 uniquingKeysWith: { a, _ in a }
             )
-            loadedItems = payload.envelope.items
+            loadedItems = envelope.items
             loadedSongs = songs
             loadedPlayerName = identity.displayName
             if let accountId {
@@ -147,7 +185,7 @@ final class NotificationsCenter {
                 )
             }
             rebuild()
-            isGenerated = payload.envelope.isGenerated
+            isGenerated = envelope.isGenerated
             state = .loaded
         } catch is CancellationError {
         } catch {

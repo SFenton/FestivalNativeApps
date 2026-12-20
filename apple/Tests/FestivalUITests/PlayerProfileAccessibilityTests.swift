@@ -137,6 +137,63 @@ private func profileContentElements(_ nodes: [MacAXNode], namedOnly: Bool = true
 @MainActor
 @Suite(.serialized)
 struct PlayerProfileAccessibilityTests {
+    @Test func offlineGatedTileKeepsItsAccessibleIdentity() async throws {
+        let link = PlayerStatLink.fullRankings(.lead, rankBy: "totalscore")
+        let tile = StatTile(id: "global-rank", label: "Global Rank", value: "#2", link: link,
+                            offlineGate: OfflineGateReason.rankingsNotSynced.hint)
+        let host = nativeHostedView(AnyView(PlayerStatTileView(tile: tile, scope: "lead", onSelect: { _ in })), size: CGSize(width: 240, height: 120))
+        let window = nativeHostedWindow(host, size: CGSize(width: 240, height: 120))
+        defer { window.orderOut(nil) }
+        _ = try await nativeHostedSettle(host, untilText: ["Global Rank"], timeout: .seconds(10))
+        let nodes = macAccessibilityTree(host)
+        let node = try #require(nodes.first { $0.identifier == "fst.player.stat.lead.global-rank" })
+        #expect(node.spokenName == "Global Rank")
+        #expect(node.value == "#2")
+        #expect(!node.isEnabled)
+    }
+
+    @Test func offlineGatedTileAtAX5PreservesIdentityAndTargetHeight() async throws {
+        let link = PlayerStatLink.fullRankings(.lead, rankBy: "totalscore")
+        let tile = StatTile(id: "global-rank", label: "Global Rank", value: "#2", link: link,
+                            offlineGate: OfflineGateReason.rankingsNotSynced.hint)
+        let host = nativeHostedView(
+            AnyView(
+                PlayerStatTileView(tile: tile, scope: "lead", onSelect: { _ in })
+                    .dynamicTypeSize(.accessibility5)
+            ),
+            size: CGSize(width: 360, height: 220)
+        )
+        let window = nativeHostedWindow(host, size: CGSize(width: 360, height: 220))
+        defer { window.orderOut(nil) }
+        _ = try await nativeHostedSettle(host, untilText: ["Global Rank"], timeout: .seconds(10))
+        let nodes = macAccessibilityTree(host)
+        let node = try #require(nodes.first { $0.identifier == "fst.player.stat.lead.global-rank" })
+        #expect(node.spokenName == "Global Rank")
+        #expect(node.value == "#2")
+        #expect(!node.isEnabled)
+        #expect(node.frame.height >= 44)
+    }
+
+    @Test func offlineBoundaryStatusViewShowsViewTopActionWithoutRetry() async throws {
+        var tappedViewTop = false
+        let issue = ServiceIssue.offlineUnavailable(.beyondTopN(limit: 200, requestedPage: 8))
+        let host = nativeHostedView(
+            AnyView(
+                ServiceStatusView(issue, title: "Rankings", retry: {}, onViewTop: { tappedViewTop = true })
+                    .dynamicTypeSize(.accessibility5)
+            ),
+            size: CGSize(width: 480, height: 420)
+        )
+        let window = nativeHostedWindow(host, size: CGSize(width: 480, height: 420))
+        defer { window.orderOut(nil) }
+        _ = try await nativeHostedSettle(host, untilText: ["Beyond Offline Top 200"], timeout: .seconds(10))
+        let nodes = macAccessibilityTree(host)
+        let viewTop = nodes.first { $0.identifier == "fst.offline.boundary.view-top" || $0.spokenName == "View Top 200" }
+        #expect(viewTop != nil)
+        #expect(!nodes.contains { $0.spokenName == "Retry" || $0.spokenName == "Try Again" })
+        #expect(!tappedViewTop)
+    }
+
     /// The selected player's page (Statistics root and the pushed route alike) names the
     /// player only in its title: the content's first element is the Global Statistics
     /// heading, and no avatar image, name text or empty notice card comes before it.

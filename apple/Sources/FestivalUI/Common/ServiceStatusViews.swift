@@ -3,12 +3,15 @@ import SwiftUI
 import FestivalCore
 import FestivalDesign
 
+/// The inline placement is owned by `ServiceStatusInline` in `ServiceStatusView.swift`.
+
 enum OfflineDisclosure {
     enum Content: Sendable {
         case songs
         case scores
         case paths
         case shop
+        case rankings
     }
 
     /// Name the source of an offline page without promoting observed IDs to proof.
@@ -27,6 +30,8 @@ enum OfflineDisclosure {
             "Offline - last seen paths (publication unverified)"
         case (.shop, nil):
             "Offline - last seen shop (publication unverified)"
+        case (.rankings, nil):
+            "Offline - last seen rankings (publication unverified)"
         case (.songs, .some):
             "Offline - showing cached songs"
         case (.scores, .some):
@@ -35,6 +40,8 @@ enum OfflineDisclosure {
             "Offline - showing cached paths"
         case (.shop, .some):
             "Offline - showing cached shop"
+        case (.rankings, .some):
+            "Offline - showing cached rankings"
         }
     }
 }
@@ -80,10 +87,14 @@ struct ServiceUnavailableView: View {
     /// State-specific SF Symbol, or nil for the generic warning glyph.
     var systemImage: String?
     let retry: () -> Void
+    var action: StatusAction? = nil
+    var titleIdentifier = "fst.service-status.title"
+    var messageIdentifier = "fst.service-status.message"
 
     var body: some View {
         ServiceStatusView(
-            .other(message: message), title: title, systemImage: systemImage, retry: retry
+            .other(message: message), title: title, systemImage: systemImage, retry: retry, action: action,
+            titleIdentifier: titleIdentifier, messageIdentifier: messageIdentifier
         )
     }
 }

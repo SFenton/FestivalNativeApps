@@ -163,6 +163,7 @@ struct PercentileTableHeights: Equatable {
 final class UKPlayerPercentileTableCardView: UIView {
     private let instrument: Instrument
     private let linkFilter: (PlayerStatLink?) -> PlayerStatLink?
+    private var linkState: ((PlayerStatLink?) -> TileLinkState)?
     private let onSelect: (PlayerStatLink) -> Void
     private let card = UKCardView(cornerRadius: 16)
     private let stack = UIStackView()
@@ -186,11 +187,13 @@ final class UKPlayerPercentileTableCardView: UIView {
     ///   - onSelect: Follows a tapped row's link.
     init(
         buckets: [PlayerPercentileBucket], instrument: Instrument,
-        linkFilter: @escaping (PlayerStatLink?) -> PlayerStatLink?, onSelect: @escaping (PlayerStatLink) -> Void
+        linkFilter: @escaping (PlayerStatLink?) -> PlayerStatLink?, onSelect: @escaping (PlayerStatLink) -> Void,
+        linkState: ((PlayerStatLink?) -> TileLinkState)? = nil
     ) {
         self.buckets = buckets
         self.instrument = instrument
         self.linkFilter = linkFilter
+        self.linkState = linkState
         self.onSelect = onSelect
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
@@ -206,7 +209,33 @@ final class UKPlayerPercentileTableCardView: UIView {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
     /// Re-evaluates which rows link (the page's selection or identity changed).
-    func refreshLinks() { rebuild() }
+    func refreshLinks() {
+        guard let renderedRows else { rebuild(); return }
+        for (index, row) in renderedRows.enumerated() where index < rowViews.count {
+            let gate = linkState?(row.link).hint
+            let control = rowViews[index] as? UIControl
+            control?.isEnabled = gate == nil
+            control?.isUserInteractionEnabled = row.link != nil && gate == nil
+            control?.accessibilityTraits = row.link == nil ? [] : gate == nil ? .button : [.button, .notEnabled]
+            control?.accessibilityHint = gate ?? (row.link == nil ? nil : "Shows these songs in Songs")
+            if let chevron = control?.subviews.compactMap({ $0 as? UIStackView }).first?.arrangedSubviews.last as? UIImageView {
+                let motion = UKInPlaceRefresh.motion(for: nil, isUserInteracting: false, reason: .backgroundSync, hasLoadedContent: true)
+                if case let .animated(value) = motion {
+                    UIView.animate(withDuration: value.crossfadeDuration) { chevron.alpha = gate == nil ? 1 : 0 }
+                } else {
+                    chevron.alpha = gate == nil ? 1 : 0
+                }
+            }
+        }
+    }
+
+    /// Updates the mounted table while retaining its card.
+    func update(_ buckets: [PlayerPercentileBucket]) {
+        guard self.buckets != buckets else { return }
+        self.buckets = buckets
+        isHidden = buckets.isEmpty
+        rebuild()
+    }
 
     /// Limits the card to a measured best-first row prefix without rebuilding row views.
     ///
@@ -265,6 +294,7 @@ final class UKPlayerPercentileTableCardView: UIView {
         }
         applyVisibility()
         applyIdentifiers()
+        refreshLinks()
     }
 
     private func header() -> UIView {
@@ -362,10 +392,15 @@ final class UKInstrumentStatsCardView: UIView, UKWidthDependent {
     private let accountId: String
     private let instrument: Instrument
     private var baseTiles: [StatTile]
+    private var expectedPublicationId: Int?
     private var linkFilter: (PlayerStatLink?) -> PlayerStatLink?
+    private var linkState: ((PlayerStatLink?) -> TileLinkState)?
     private let grid: UKStatGridView
     private let failure = UIStackView()
     private let failureLabel = UKLabel(style: .caption1, lines: 0)
+    private let staleHolder = UIStackView()
+    private var staleDisclosureView: UKFreshnessDisclosureView?
+    private var renderedStaleDisclosure: (message: String, symbol: String)?
     private let stack = UIStackView()
     private var phase: InstrumentStatsCard.Phase
     private var loadTask: Task<Void, Never>?
@@ -378,25 +413,32 @@ final class UKInstrumentStatsCardView: UIView, UKWidthDependent {
     ///   - instrument: Played, Settings-visible chart.
     ///   - tiles: Profile tiles before the rank tiles.
     ///   - preloaded: The page's finished ranking read.
+    ///   - expectedPublicationId: Profile publication to check ranking provenance against, if known.
     ///   - linkFilter: The page's rule for drawable links.
     ///   - layoutProvider: The window layout.
     ///   - onSelect: Follows a tapped tile's link.
     init(
         session: FestivalSession, accountId: String, instrument: Instrument, tiles: [StatTile],
-        preloaded: InstrumentStatsCard.Phase?, linkFilter: @escaping (PlayerStatLink?) -> PlayerStatLink?,
-        layoutProvider: @escaping () -> DeviceLayout, onSelect: @escaping (PlayerStatLink) -> Void
+        preloaded: InstrumentStatsCard.Phase?, expectedPublicationId: Int? = nil,
+        linkFilter: @escaping (PlayerStatLink?) -> PlayerStatLink?,
+        layoutProvider: @escaping () -> DeviceLayout, onSelect: @escaping (PlayerStatLink) -> Void,
+        linkState: ((PlayerStatLink?) -> TileLinkState)? = nil
     ) {
         self.session = session
         self.accountId = accountId
         self.instrument = instrument
         self.baseTiles = tiles
+        self.expectedPublicationId = expectedPublicationId
         self.linkFilter = linkFilter
+        self.linkState = linkState
         phase = preloaded ?? .loading
-        let initial = tiles + PlayerProfileTiles.rank(preloaded ?? .loading, instrument: instrument, link: linkFilter)
+        let initial = Self.gated(tiles + PlayerProfileTiles.rank(preloaded ?? .loading, instrument: instrument, link: linkFilter), using: linkState)
         grid = UKStatGridView(tiles: initial, scope: instrument.rawValue, layoutProvider: layoutProvider)
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         grid.onSelect = onSelect
+        staleHolder.axis = .vertical
+        staleHolder.isHidden = true
         failure.axis = .horizontal
         failure.spacing = 8
         failure.alignment = .center
@@ -406,6 +448,7 @@ final class UKInstrumentStatsCardView: UIView, UKWidthDependent {
         stack.axis = .vertical
         stack.spacing = 8
         stack.addArrangedSubview(grid)
+        stack.addArrangedSubview(staleHolder)
         stack.addArrangedSubview(UKProfileInset(failure, horizontal: 4))
         ukPin(stack)
         refresh()
@@ -424,16 +467,45 @@ final class UKInstrumentStatsCardView: UIView, UKWidthDependent {
     /// - Parameters:
     ///   - tiles: New profile tiles, when they changed.
     ///   - linkFilter: New link rule, when it changed.
-    func update(tiles: [StatTile]? = nil, linkFilter: ((PlayerStatLink?) -> PlayerStatLink?)? = nil) {
+    func update(tiles: [StatTile]? = nil, rank: InstrumentStatsCard.Phase? = nil,
+                expectedPublicationId: Int?? = nil,
+                linkFilter: ((PlayerStatLink?) -> PlayerStatLink?)? = nil,
+                linkState: ((PlayerStatLink?) -> TileLinkState)? = nil) {
         if let tiles { baseTiles = tiles }
+        if let rank { phase = rank }
+        if let expectedPublicationId { self.expectedPublicationId = expectedPublicationId }
         if let linkFilter { self.linkFilter = linkFilter }
+        if let linkState { self.linkState = linkState }
         refresh()
     }
 
+    private static func gated(_ tiles: [StatTile], using state: ((PlayerStatLink?) -> TileLinkState)?) -> [StatTile] {
+        guard let state else { return tiles }
+        return PlayerProfileTiles.gate(tiles, using: state)
+    }
+
     private func refresh() {
-        grid.setTiles(baseTiles + PlayerProfileTiles.rank(phase, instrument: instrument, link: linkFilter))
+        grid.setTiles(Self.gated(baseTiles + PlayerProfileTiles.rank(phase, instrument: instrument, link: linkFilter), using: linkState))
         let id = PlayerProfileTiles.rankPhaseIdentifier(phase)
         grid.ukContain(identifier: "fst.player.global-rank.\(instrument.rawValue).\(id)")
+        if let disclosure = phase.provenance?.disclosure {
+            let changed = renderedStaleDisclosure?.message != disclosure.message
+                || renderedStaleDisclosure?.symbol != disclosure.symbol
+            if changed || staleDisclosureView == nil {
+                staleDisclosureView?.removeFromSuperview()
+                let view = UKFreshnessDisclosureView(message: disclosure.message, symbol: disclosure.symbol)
+                view.accessibilityIdentifier = "fst.player.global-rank.\(instrument.rawValue).stale"
+                staleDisclosureView = view
+                renderedStaleDisclosure = disclosure
+                staleHolder.addArrangedSubview(view)
+            }
+            staleHolder.isHidden = false
+        } else {
+            staleDisclosureView?.removeFromSuperview()
+            staleDisclosureView = nil
+            renderedStaleDisclosure = nil
+            staleHolder.isHidden = true
+        }
         if case let .failed(message) = phase {
             failureLabel.text = "Global rank unavailable: \(message)"
             failure.isHidden = false
@@ -455,10 +527,9 @@ final class UKInstrumentStatsCardView: UIView, UKWidthDependent {
             do {
                 let payload = try await self.session.playerInstrumentRanking(instrument: self.instrument, accountId: self.accountId)
                 try Task.checkCancellation()
-                switch payload.state {
-                case .available: self.phase = payload.ranking.map(InstrumentStatsCard.Phase.available) ?? .unranked
-                case .unranked: self.phase = .unranked
-                }
+                self.phase = ProfileExtrasLoader.rankPhase(
+                    .success(payload), expectedPublicationId: self.expectedPublicationId
+                ) ?? .unranked()
             } catch is CancellationError {
                 return
             } catch let error as URLError where error.code == .cancelled {

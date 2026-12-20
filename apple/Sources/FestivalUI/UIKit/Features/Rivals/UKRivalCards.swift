@@ -28,8 +28,8 @@ enum UKRivalCards {
     }
 
     /// The inline failure row.
-    static func failureRow(_ issue: ServiceIssue, scope: String, retry: @escaping () -> Void) -> UIView {
-        UKServiceStatusInlineView(issue, scope: scope, retry: retry)
+    static func failureRow(_ issue: ServiceIssue, scope: String, retry: @escaping () -> Void, navigator: (any UKNavigating)? = nil) -> UIView {
+        UKServiceStatusInlineView(issue, scope: scope, retry: retry, navigator: navigator)
     }
 
     /// A page-width section: an optional titled material card of rows and an optional
@@ -80,6 +80,7 @@ enum UKRivalCards {
         )
         let route = AppRoute.rivalDetail(rivalId: rival.accountId, name: rival.displayName, scope: scope)
         row.bindSelection(to: route, in: context)
+        row.refreshProfileAccess(rival.accountId, session: context.session)
         row.onSelect = { [weak navigator = context.navigator] in navigator?.selectDetail(route) }
         return row
     }
@@ -125,7 +126,7 @@ enum UKRivalCards {
         case .loading:
             return section(header: header, rows: [spinnerRow()])
         case let .failed(issue):
-            return section(header: header, rows: [failureRow(issue, scope: "rivals.song.\(scope.id)", retry: retry)])
+            return section(header: header, rows: [failureRow(issue, scope: "rivals.song.\(scope.id)", retry: retry, navigator: context.navigator)])
         case let .loaded(response) where response.isEmpty:
             guard let emptyMessage else { return nil }
             return section(header: header, rows: [UKGroupSectionView.contentNote(emptyMessage)])

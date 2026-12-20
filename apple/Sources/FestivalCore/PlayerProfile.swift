@@ -120,6 +120,38 @@ public struct PlayerScore: Decodable, Equatable, Sendable {
     public let lastPlayedAt: String?
     public let validLastPlayedAt: String?
 
+    /// Adapts a band's published song row to the shared Suggestions tracker format.
+    public init(band entry: BandSongPerformanceEntry, accuracy: Double?, percentile: Double?) {
+        songId = entry.songId; instrument = .lead; score = entry.score
+        self.accuracy = accuracy; isFullCombo = entry.isFullCombo ?? false; stars = entry.stars
+        season = entry.season; difficulty = nil; rank = entry.rank; totalEntries = entry.totalEntries
+        self.percentile = percentile; endTime = entry.endTime; lastPlayedAt = nil
+        minLeeway = nil; validScores = nil; isValid = true
+        validScore = nil; validAccuracy = nil; validIsFullCombo = nil
+        validRank = nil; validStars = nil; validTotalEntries = nil; validLastPlayedAt = nil
+    }
+
+    /// Offline-store internal construction; accuracy is already on the native scale.
+    public init(stored row: [Any?], flags: OfflineScoreFlags) {
+        func int(_ i: Int) -> Int? { (row[i] as? Int64).map(Int.init) }
+        func double(_ i: Int) -> Double? { row[i] as? Double }
+        func string(_ i: Int) -> String? { row[i] as? String }
+        songId = string(0) ?? ""
+        let instrumentIndex = int(1) ?? 0
+        instrument = Instrument.allCases.indices.contains(instrumentIndex) ? Instrument.allCases[instrumentIndex] : .lead
+        score = int(2) ?? 0
+        accuracy = int(3).flatMap { $0 == -1 ? nil : Double($0) }
+        isFullCombo = flags.isFullCombo; stars = flags.stars; season = int(5)
+        difficulty = flags.difficulty < 0 ? nil : Double(flags.difficulty)
+        rank = int(6); totalEntries = int(7); percentile = double(8)
+        endTime = string(9); lastPlayedAt = string(10); minLeeway = double(11)
+        validScores = (row[12] as? Data).flatMap { try? JSONDecoder().decode([PlayerValidScoreVariant].self, from: $0) }
+        isValid = int(13).map { $0 != 0 }; validScore = int(14)
+        validAccuracy = int(15).flatMap { $0 == -1 ? nil : Double($0) }
+        validIsFullCombo = int(16).map { $0 != 0 }; validStars = int(17)
+        validRank = int(18); validTotalEntries = int(19); validLastPlayedAt = string(20)
+    }
+
     private enum CodingKeys: String, CodingKey {
         case songId = "si", instrument = "ins", score = "sc", accuracy = "acc"
         case isFullCombo = "fc", stars = "st", season = "sn", difficulty = "dif"
@@ -266,6 +298,16 @@ public struct PlayerProfileResponse: Decodable, Sendable, Equatable {
         let instrument: Instrument
     }
 
+    /// Construct a committed selected subject's exact stored scores without a live read.
+    public init(accountId: String, displayName: String?, scores: [PlayerScore]) {
+        self.accountId = accountId
+        self.displayName = displayName
+        self.totalScores = scores.count
+        self.scores = scores
+        self.status = nil
+        self.notYetPublished = nil
+    }
+
     /// Retain a nullable server name without mistaking outer spaces for identity.
     ///
     /// - Parameter decoder: Compact public profile or HTTP 202 syncing envelope.
@@ -381,6 +423,30 @@ public struct PlayerProfilePayload: Sendable {
     public let state: PlayerProfileState
     public let publicationId: Int?
     public let observedPublicationId: Int
+    public let isStale: Bool
+    /// True when read from a committed local offline pack rather than a live HTTP response;
+    /// never eligible as response-proven evidence for profile selection.
+    public let isLocal: Bool
+    /// True when constructed synthetically to back a leaderboard summary view without a
+    /// response-proven score list; never eligible for profile selection or score indexing.
+    public let isSummaryPlaceholder: Bool
+
+    /// True only when this payload came from a live, available, non-placeholder profile read.
+    public var isSelectionEligible: Bool {
+        state == .available && !isLocal && !isSummaryPlaceholder
+    }
+
+    public init(profile: PlayerProfileResponse, state: PlayerProfileState, publicationId: Int?,
+                observedPublicationId: Int, isStale: Bool = false, isLocal: Bool = false,
+                isSummaryPlaceholder: Bool = false) {
+        self.profile = profile
+        self.state = state
+        self.publicationId = publicationId
+        self.observedPublicationId = observedPublicationId
+        self.isStale = isStale
+        self.isLocal = isLocal
+        self.isSummaryPlaceholder = isSummaryPlaceholder
+    }
 
     /// The read with its scores filtered for display (``PlayerProfileResponse/filteringInvalidScores(songsById:leeway:)``).
     /// Provenance and state are kept; select a profile from the raw read, never this copy.
@@ -393,7 +459,8 @@ public struct PlayerProfilePayload: Sendable {
         guard leeway != nil else { return self }
         return PlayerProfilePayload(
             profile: profile.filteringInvalidScores(songsById: songsById, leeway: leeway),
-            state: state, publicationId: publicationId, observedPublicationId: observedPublicationId
+            state: state, publicationId: publicationId, observedPublicationId: observedPublicationId,
+            isStale: isStale, isLocal: isLocal, isSummaryPlaceholder: isSummaryPlaceholder
         )
     }
 }

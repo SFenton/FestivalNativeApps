@@ -596,7 +596,6 @@ struct FirstRunNativeShopDemo: View {
     private func liveSamples(session: FestivalSession?) -> FirstRunDemoSongs.ShopSampleSet? {
         guard let session,
               let shop = session.currentShop,
-              session.shopError == nil,
               !shop.isStale,
               !shop.shop.songs.isEmpty,
               SongShopPublicationPolicy.matches(

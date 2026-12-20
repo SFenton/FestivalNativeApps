@@ -20,6 +20,9 @@ struct PlayerBandsScreen: View {
     @State private var group: PlayerBandGroup
     @State private var page = 1
     @State private var state: RankLoadState<PlayerBandListPayload> = .loading
+    @State private var settledKey: RequestKey?
+    @State private var loadGeneration = 0
+    @State private var lastSyncToken: SyncRefreshToken?
     /// The loaded page's first stagger finished: cards the lazy stack rebuilds after that
     /// (scrolled away and back) appear without a fade (issue #30).
     @State private var staggerSettled = false
@@ -145,31 +148,48 @@ struct PlayerBandsScreen: View {
         .festivalNavigationTitle(displayName.map { "\($0)'s Bands" } ?? "Bands")
         .onChange(of: group) { _, _ in page = 1 }
         .task(id: requestKey) { await load() }
+        .task(id: session.syncToken(for: [.publication, .selectedPlayerScores, .selectedBandScores, .songs, .offlineData])) {
+            let token = session.syncToken(for: [.publication, .selectedPlayerScores, .selectedBandScores, .songs, .offlineData])
+            guard let previous = lastSyncToken else {
+                lastSyncToken = token
+                return
+            }
+            guard previous != token else { return }
+            lastSyncToken = token
+            await InPlaceRefreshTask.run { await load() }
+        }
     }
 
     /// Load the current page, rejecting late responses from a previous selection.
     private func load() async {
         let requested = requestKey
-        state = .loading
-        staggerSettled = false
+        let isBackground = InPlaceRefreshTask.isBackground
+        loadGeneration += 1
+        let generation = loadGeneration
+        if !isBackground {
+            state = .loading
+            staggerSettled = false
+        }
         do {
             let payload = try await session.playerBands(
                 accountId: accountId, group: requested.group, page: requested.page, pageSize: 25
             )
             try Task.checkCancellation()
-            guard requested == requestKey else { return }
+            guard requested == requestKey, loadGeneration == generation else { return }
             let corrected = min(max(1, requested.page), payload.list.pageCount(pageSize: 25))
             if corrected != requested.page {
                 page = corrected
                 return
             }
+            settledKey = requested
             state = .loaded(payload)
         } catch is CancellationError {
             return
         } catch let error as URLError where error.code == .cancelled {
             return
         } catch {
-            guard requested == requestKey else { return }
+            guard requested == requestKey, loadGeneration == generation else { return }
+            if isBackground, settledKey == requested, case .loaded = state { return }
             state = .failed(ServiceIssue(error))
         }
     }
@@ -193,6 +213,7 @@ struct PlayerBandRow: View {
     var open: ((AppRoute) -> Void)?
     /// Accessibility identifier override (default `fst.player-bands.row.<id>`).
     var identifier: String?
+    var allowsProfile = true
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
@@ -204,11 +225,12 @@ struct PlayerBandRow: View {
             }
         }
         .festivalRowButtonStyle()
+        .disabled(!allowsProfile)
         // `.combine`, not `.ignore`: an ignoring element replaces the link, so on the Mac
         // it offered no AXPress and VoiceOver's VO-Space opened nothing (#467).
         .accessibilityElement(children: .combine)
         .accessibilityLabel(PlayerBandRow.spokenLabel(entry))
-        .accessibilityHint("Opens band")
+        .accessibilityHint(allowsProfile ? "Opens band" : "Band unavailable")
         .accessibilityAddTraits(.isButton)
         .accessibilityIdentifier(identifier ?? "fst.player-bands.row.\(entry.id)")
     }
@@ -221,6 +243,7 @@ struct PlayerBandRow: View {
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(FestivalText.deemphasized)
                 .accessibilityHidden(true)
+                .opacity(allowsProfile ? 1 : 0)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)

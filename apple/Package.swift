@@ -17,7 +17,7 @@ let package = Package(
         ),
     ],
     targets: [
-        .target(name: "FestivalCore"),
+        .target(name: "FestivalCore", linkerSettings: [.linkedLibrary("sqlite3"), .linkedLibrary("z")]),
         .target(name: "FestivalDesign"),
         .target(name: "FestivalAppSupport", dependencies: ["FestivalCore"]),
         .target(

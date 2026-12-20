@@ -232,6 +232,9 @@ final class UKReloadGate: UIView {
 
     // MARK: Inputs
 
+    /// Adopt a corrected key without firing a redundant content reload.
+    func syncKeyWithoutReload(_ key: AnyHashable) { shownKey = key }
+
     /// Updates the gate; call whenever the key or the loading flag changes.
     ///
     /// - Parameters:
@@ -726,9 +729,9 @@ final class UKLoadMoreFooter {
     ///
     /// - Parameter text: Spoken announcement.
     static func postAnnouncement(_ text: String) {
-        guard UIAccessibility.isVoiceOverRunning else { return }
-        UIAccessibility.post(
-            notification: .announcement,
+        guard UKAccessibility.isVoiceOverRunning() else { return }
+        UKAccessibility.post(
+            .announcement,
             argument: NSAttributedString(
                 string: text,
                 attributes: [.accessibilitySpeechQueueAnnouncement: true]

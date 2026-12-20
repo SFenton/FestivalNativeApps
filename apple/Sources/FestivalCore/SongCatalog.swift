@@ -156,6 +156,14 @@ public struct CatalogPayload: Sendable, Equatable {
     public let publicationId: Int?
     public let observedPublicationId: Int
     public let isStale: Bool
+
+    /// Copy a committed catalogue while explicitly marking transport fallback stale.
+    public init(catalog: SongsResponse, publicationId: Int?, observedPublicationId: Int, isStale: Bool) {
+        self.catalog = catalog
+        self.publicationId = publicationId
+        self.observedPublicationId = observedPublicationId
+        self.isStale = isStale
+    }
 }
 
 extension FestivalAPI {

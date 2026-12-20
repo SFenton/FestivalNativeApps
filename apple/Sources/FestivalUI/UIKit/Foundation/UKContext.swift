@@ -117,6 +117,7 @@ protocol UKNavigating: AnyObject {
     func openSearch()
     /// Presents the notifications sheet from the bell.
     func presentNotifications()
+    func openSyncSettings(focusRequest: SyncSettingsFocusRequest?)
 }
 
 extension UKNavigating {
@@ -125,5 +126,15 @@ extension UKNavigating {
     func presentSheet(_ controller: UIViewController, detents: [UISheetPresentationController.Detent]? = nil) {}
     func openSearch() {}
     func presentNotifications() {}
+    func openSyncSettings(focusRequest: SyncSettingsFocusRequest?) {
+        if let focusRequest {
+            UserDefaults.standard.set(focusRequest.storedValue, forKey: SyncSettingsFocusRequest.storageKey)
+        }
+        select(.settings)
+        push(.settingsTopic(.syncSettings))
+    }
+    func openSyncSettings(focusDomain: SyncDomainID?) {
+        openSyncSettings(focusRequest: focusDomain.map(SyncSettingsFocusRequest.init(domain:)))
+    }
 }
 #endif
