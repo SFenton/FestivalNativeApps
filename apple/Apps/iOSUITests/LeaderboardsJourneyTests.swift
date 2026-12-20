@@ -238,6 +238,7 @@ final class LeaderboardsJourneyTests: XCTestCase {
             app.swipeUp()
         }
         XCTAssertTrue(viewAll.waitForExistence(timeout: 10))
+        XCTAssertEqual(viewAll.label, "View Full Leaderboard, Duos")
         viewAll.tap()
         XCTAssertTrue(app.navigationBars["Duos Rankings"].waitForExistence(timeout: 15))
         // Unlike the overview cards, `BandRankingsScreen` uses a plain `List` with no
@@ -316,8 +317,8 @@ final class LeaderboardsJourneyTests: XCTestCase {
         XCTAssertEqual(quickLinks.value as? String, "Quads")
     }
 
-    /// Gap #9/#10 (Lane PB): the Lead card's footer carries the ranked total, and it
-    /// opens Full Rankings with the shared pinned pager (single fixture page, so
+    /// Gap #9/#10 (Lane PB): the Lead card's footer opens Full Rankings with
+    /// the shared pinned pager (single fixture page, so
     /// every step is disabled) and the toolbar instrument menu, which switches boards.
     @MainActor
     func testViewAllCountOpensSharedPagerAndInstrumentSwitch() throws {
@@ -327,7 +328,7 @@ final class LeaderboardsJourneyTests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Leaderboards"].waitForExistence(timeout: 15))
         let viewAll = app.buttons["fst.leaderboards.card.Solo_Guitar.view-all"]
         XCTAssertTrue(viewAll.waitForExistence(timeout: 15))
-        XCTAssertEqual(viewAll.label, "View All Rankings (3), Lead")
+        XCTAssertEqual(viewAll.label, "View Full Leaderboard, Lead")
         viewAll.tap()
 
         XCTAssertTrue(app.navigationBars["Lead Rankings"].waitForExistence(timeout: 15))

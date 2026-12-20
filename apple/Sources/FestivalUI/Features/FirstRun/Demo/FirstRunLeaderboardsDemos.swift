@@ -36,7 +36,7 @@ struct FirstRunLeaderboardsOverviewDemo: View {
                         .firstRunStagger(index + 1, interval: FirstRunMotion.rowStaggerSeconds)
                 }
             } action: {
-                FirstRunViewAllRow(title: ViewAllCta.rankings(count: 12_480))
+                FirstRunViewAllRow(title: ViewAllCta.viewFullLeaderboard)
                     .firstRunStagger(9, interval: FirstRunMotion.rowStaggerSeconds)
             }
         }
@@ -110,7 +110,7 @@ struct FirstRunLeaderboardsExperimentalMetricsDemo: View {
 // MARK: - leaderboards-your-rank
 
 /// Ported from `pages/leaderboards/firstRun/demo/YourRankDemo.tsx`: the neighborhood around the
-/// player's own rank, plus a pulsing "View All Rankings" row.
+/// player's own rank, plus a pulsing "View Full Leaderboard" row.
 struct FirstRunLeaderboardsYourRankDemo: View {
     var body: some View {
         // One group card ending with View All, like the real overview cards (#381, #382).
@@ -120,7 +120,7 @@ struct FirstRunLeaderboardsYourRankDemo: View {
                     .firstRunStagger(index, interval: FirstRunMotion.rowStaggerSeconds)
             }
         } action: {
-            FirstRunViewAllRow(title: ViewAllCta.rankings(count: 12_480))
+            FirstRunViewAllRow(title: ViewAllCta.viewFullLeaderboard)
                 .firstRunStagger(
                     FirstRunDemoPool.rankingNeighborhood.count, interval: FirstRunMotion.rowStaggerSeconds
                 )

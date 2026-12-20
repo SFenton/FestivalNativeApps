@@ -89,13 +89,13 @@ private struct MacPageHost<Content: View>: View {
     let window = nativeHostedWindow(host, size: size)
     defer { window.orderOut(nil) }
     let image = try await nativeHostedSettle(
-        host, untilText: ["Lead", "Bass", "Fixture Rank 1", "View All Rankings (3)"], timeout: .seconds(60)
+        host, untilText: ["Lead", "Bass", "Fixture Rank 1", "View Full Leaderboard"], timeout: .seconds(60)
     )
     _ = try nativeHostedPNG(image, filename: "mac-leaderboards.png", environment: "FST_SHELL_RENDER_OUT")
     assertRendersContent(host, image: image, containing: ["Lead", "Bass", "Fixture Rank 1"])
 }
 
-/// View All Rankings opens Full Rankings in the trailing half beside the Leaderboards
+/// View Full Leaderboard opens Full Rankings in the trailing half beside the Leaderboards
 /// overview (issue #352); a player opened from it covers both halves as a full page.
 /// Nothing is auto-selected either way.
 @MainActor

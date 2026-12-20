@@ -521,7 +521,7 @@ final class IPadShellJourneyTests: XCTestCase {
         XCTAssertTrue(row.isHittable, "a second Back returns to Songs")
     }
 
-    /// View All Rankings opens Full Rankings in the trailing half beside the overview and
+    /// View Full Leaderboard opens Full Rankings in the trailing half beside the overview and
     /// stays selected; portrait pushes it and landscape lifts it back. A player opened
     /// from it is a full page over both halves; Back returns to the split with the board
     /// and its selection kept; root Back returns to the full-width overview (issue #352).
@@ -538,7 +538,7 @@ final class IPadShellJourneyTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(viewAll.frame.height, 47.5, "the button includes the SwiftUI label's vertical padding")
         viewAll.tap()
         XCTAssertTrue(trailing.waitForExistence(timeout: 10), "Full Rankings opens in the trailing half")
-        XCTAssertTrue(viewAll.waitForSelection(timeout: 5), "View All Rankings stays selected")
+        XCTAssertTrue(viewAll.waitForSelection(timeout: 5), "View Full Leaderboard stays selected")
         XCTAssertTrue(viewAll.isHittable, "the overview stays beside it")
         XCUIDevice.shared.orientation = .portrait
         XCTAssertTrue(waitForDisappearance(of: trailing, timeout: 10), "portrait pushes")
@@ -896,7 +896,7 @@ final class IPadShellJourneyTests: XCTestCase {
         // The tapped card's own View All (a profile page may have other View All rows).
         let cardViewAll = element(app, viewAll.identifier)
         viewAll.tap()
-        // View All opens Full Rankings beside the overview; its player opens full page
+        // View Full Leaderboard opens Full Rankings beside the overview; its player opens full page
         // over both (issue #352).
         let trailing = element(app, "fst.split.trailing")
         XCTAssertTrue(trailing.waitForExistence(timeout: 10))

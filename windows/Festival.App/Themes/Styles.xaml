@@ -469,7 +469,7 @@
     </Style>
 
     <!-- Full-width accent "View all" call to action below a card's rows (web ViewFullLeaderboardCta / Rivals viewAllButton):
-         Song Detail's View Full Leaderboard, Leaderboards' View All Rankings, Rivals' View All Rivals and the profile Bands
+         Song Detail's View Full Leaderboard, Leaderboards' View Full Leaderboard, Rivals' View All Rivals and the profile Bands
          groups' View All Bands (N) (owner #596). Consumers set no
          layout overrides, so every one has the same gap, height and fill (issue #268). Contrast themes draw the accent
          button as HighlightText on Highlight; without HighContrastAdjustment None WinUI paints a Window backplate box

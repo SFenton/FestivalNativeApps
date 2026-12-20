@@ -44,7 +44,7 @@
   {"name": "row-height-card-spotlight-loading", "route": "/leaderboards", "profile": "fixture-rank-40:Fixture Rank 40",
    "fixture": ["rankings_fixture.py", "--rank-delay", "25", "--rank-delay-instrument", "Solo_Vocals"],
    "tabs": 0, "scan": true,
-   "note": "Issues #281, #527: while the selected player's own rank loads (Fixture Rank 40, outside the card's top ten; only the Tap Vocals read is slow, because the overview reveals its first four cards only once their spotlights settle), the card's \"Loading your rank\" ring sits on a placeholder of the canonical row, 48+ epx and as tall as the \"your rank\" row that replaces it at default and 225% text (the View All Rankings button doesn't move). The placeholder is raw-view only: Narrator reads rows -> ring (a busy, non-focusable progress bar) -> View All, and Shift+Tab from View All lands on the card's last row.",
+   "note": "Issues #281, #527: while the selected player's own rank loads (Fixture Rank 40, outside the card's top ten; only the Tap Vocals read is slow, because the overview reveals its first four cards only once their spotlights settle), the card's \"Loading your rank\" ring sits on a placeholder of the canonical row, 48+ epx and as tall as the \"your rank\" row that replaces it at default and 225% text (the View Full Leaderboard button doesn't move). The placeholder is raw-view only: Narrator reads rows -> ring (a busy, non-focusable progress bar) -> View All, and Shift+Tab from View All lands on the card's last row.",
    "ready": ["waitfor:id=fst.leaderboards.card.0f@20",
              "scrollinto:id=fst.leaderboards.card.Solo_Vocals.view-all@20",
              "waitfor:id=fst.leaderboards.card.Solo_Vocals.spotlight.loading@10", "wait:1"],

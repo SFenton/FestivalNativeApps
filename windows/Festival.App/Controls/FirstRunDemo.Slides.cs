@@ -958,7 +958,7 @@ public sealed partial class FirstRunDemo
     #region Leaderboards and Compete
     /// <summary>
     /// Leaderboards card (web <c>LeaderboardOverviewDemo</c>, <c>CompeteLeaderboardsDemo</c>, <c>YourRankDemo</c>): the
-    /// page's card header, then one card of ranking rows (issue #643) ending with View All Rankings, or for Your Rank
+    /// page's card header, then one card of ranking rows (issue #643) ending with View Full Leaderboard, or for Your Rank
     /// with the player's purple row in the card.
     /// </summary>
     /// <param name="id">Slide.</param>
@@ -976,7 +976,7 @@ public sealed partial class FirstRunDemo
         var rankings = yourRank
             ? FirstRunDemoContent.Rankings(FirstRunDemos.Rankings.Take(2).Append(FirstRunDemos.PlayerRanking), id)
             : FirstRunDemoContent.Rankings(FirstRunDemos.Rankings.Take(3), id);
-        Stage(RowsCard([.. rankings], yourRank ? null : new Button { Content = "View All Rankings", Style = S("FSTViewAllButtonStyle") }));
+        Stage(RowsCard([.. rankings], yourRank ? null : new Button { Content = ViewAllCta.FullLeaderboardLabel, Style = S("FSTViewAllButtonStyle") }));
     }
 
     /// <summary>

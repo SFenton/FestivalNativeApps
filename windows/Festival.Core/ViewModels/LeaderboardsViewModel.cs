@@ -375,14 +375,12 @@ public sealed partial class RankingCardViewModel : ObservableObject
     /// <summary>Spotlight automation ID (<c>…spotlight</c>, <c>.loading</c>, <c>.unranked</c>).</summary>
     public string SpotlightAutomationId => AutomationId + ".spotlight";
 
-    /// <summary>Accessible name of "View All": the visible label first, then the board (WCAG 2.5.3 label in name),
-    /// e.g. "View All Rankings (868,901), Lead".</summary>
-    public string ViewAllName => RankingViewAll.Name(ViewAllText, Title);
+    /// <summary>Accessible name: the visible label first, then the board (WCAG 2.5.3 label in name),
+    /// e.g. "View Full Leaderboard, Lead".</summary>
+    public string ViewAllName => ViewAllCta.Name(ViewAllText, Title);
 
-    /// <summary>Button text, web <c>rankings.viewAllRankingsWithCount</c>: "View all rankings (868,901)".</summary>
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(ViewAllName))]
-    private string viewAllText = RankingViewAll.Label(0);
+    /// <summary>Visible button text for instrument and combo cards.</summary>
+    public string ViewAllText => ViewAllCta.FullLeaderboardLabel;
 
     /// <summary>Full Rankings route for this board and metric.</summary>
     public AppRoute ViewAllRoute => AppRoute.FullRankings.For(Board, Metric.ServiceId());
@@ -441,7 +439,6 @@ public sealed partial class RankingCardViewModel : ObservableObject
                 ? (await session.Api.GetComboRankingsAsync(Board, Metric, 1, LeaderboardPaging.CardSize, cancellationToken)).ToBoard()
                 : await session.Api.GetRankingsAsync(Instrument, Metric, 1, LeaderboardPaging.CardSize, cancellationToken);
             entries = board.Entries;
-            ViewAllText = RankingViewAll.Label(board.TotalAccounts);
         }
         catch (OperationCanceledException)
         {
@@ -464,26 +461,6 @@ public sealed partial class RankingCardViewModel : ObservableObject
         rowsSettled.TrySetResult();
         await Spotlight.EnsureLoadedAsync(selected, !entries.Any(e => RankingSpotlight.SameAccount(e.AccountId, selected)), cancellationToken);
     }
-}
-#endregion
-
-#region View all
-/// <summary>The Leaderboards cards' "View all" label (web <c>RankingCard</c> <c>viewAllLabel</c>).</summary>
-public static class RankingViewAll
-{
-    /// <summary>"View All Rankings (868,901)", or "View All Rankings" when the total is unknown (Title Case, operator 7.16).</summary>
-    /// <param name="total">Ranked accounts or teams.</param>
-    /// <returns>Label.</returns>
-    public static string Label(int total) => total > 0
-        ? string.Create(System.Globalization.CultureInfo.CurrentCulture, $"{ViewAllCta.RankingsLabel} ({total:N0})")
-        : ViewAllCta.RankingsLabel;
-
-    /// <summary>Accessible name that starts with the visible label so voice control and Narrator match it (WCAG 2.5.3),
-    /// then names the board so equal buttons in different cards stay distinct.</summary>
-    /// <param name="label">Visible button text from <see cref="Label"/>.</param>
-    /// <param name="board">Card title, e.g. "Lead" or "Duos".</param>
-    /// <returns>"View All Rankings (868,901), Lead".</returns>
-    public static string Name(string label, string board) => ViewAllCta.Name(label, board);
 }
 #endregion
 
@@ -529,13 +506,11 @@ public sealed partial class BandRankingCardViewModel : ObservableObject
     /// <summary>"View All" automation ID.</summary>
     public string ViewAllAutomationId => AutomationId + ".view-all";
 
-    /// <summary>Accessible name of "View All": the visible label first, then the band size (WCAG 2.5.3 label in name).</summary>
-    public string ViewAllName => RankingViewAll.Name(ViewAllText, Title);
+    /// <summary>Accessible name: the visible label first, then the band size (WCAG 2.5.3 label in name).</summary>
+    public string ViewAllName => ViewAllCta.Name(ViewAllText, Title);
 
-    /// <summary>Button text with the ranked-team count.</summary>
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(ViewAllName))]
-    private string viewAllText = RankingViewAll.Label(0);
+    /// <summary>Visible button text for band cards.</summary>
+    public string ViewAllText => ViewAllCta.FullLeaderboardLabel;
 
     /// <summary>Band Rankings route.</summary>
     public AppRoute ViewAllRoute => new AppRoute.BandRankings(BandType.ServiceId());
@@ -583,7 +558,6 @@ public sealed partial class BandRankingCardViewModel : ObservableObject
             var rows = board.Entries.Select(e => new BandRankingRowViewModel(e, BandType, Metric)).ToList();
             BandRankingRowViewModel.ShareColumns(rows);
             Rows = rows;
-            ViewAllText = RankingViewAll.Label(board.TotalTeams);
             State = Rows.Count == 0 ? LoadState.Empty : LoadState.Loaded;
         }
         catch (OperationCanceledException)

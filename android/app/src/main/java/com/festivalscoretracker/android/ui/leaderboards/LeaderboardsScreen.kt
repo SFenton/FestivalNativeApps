@@ -72,11 +72,11 @@ import com.festivalscoretracker.android.ui.common.rememberRevealed
 import com.festivalscoretracker.android.ui.common.rememberSingleColumn
 import com.festivalscoretracker.android.ui.design.GlassCard
 import com.festivalscoretracker.android.ui.design.InstrumentIcon
+import com.festivalscoretracker.android.ui.design.VIEW_FULL_LEADERBOARD
 import com.festivalscoretracker.android.ui.design.ViewFullLeaderboardButton
 import com.festivalscoretracker.android.ui.quicklinks.QuickLinksAction
 import com.festivalscoretracker.android.ui.quicklinks.rememberQuickLinks
 import com.festivalscoretracker.android.ui.theme.BrandTokens
-import java.text.NumberFormat
 import com.festivalscoretracker.android.ui.common.shellPosture
 
 // region Overview
@@ -341,28 +341,18 @@ internal fun CardHeader(title: String, icon: (@Composable () -> Unit)? = null) {
 }
 
 /**
- * "View all rankings (N)" (web `rankings.viewAllRankingsWithCount`) as the card's
- * purple filled button, below the top ten (and the selected player's row).
+ * "View Full Leaderboard" as the card's purple filled button, below the top ten
+ * (and the selected player's row).
  *
- * @param label Button text.
  * @param tag Test tag.
+ * @param cardName Card title spoken after the visible label.
  * @param onClick Open the full board.
  */
 @Composable
-private fun ViewAllButton(label: String, tag: String, onClick: () -> Unit) {
+private fun ViewAllButton(tag: String, cardName: String, onClick: () -> Unit) {
     // The shared purple call to action (operator batch 6, 6.29).
-    ViewFullLeaderboardButton(onClick = onClick, modifier = Modifier.padding(top = 6.dp), label = label, testTag = tag)
+    ViewFullLeaderboardButton(onClick = onClick, modifier = Modifier.padding(top = 6.dp), label = VIEW_FULL_LEADERBOARD, testTag = tag, cardName = cardName)
 }
-
-/**
- * View-all label with the population when known.
- *
- * @param noun "Rankings" or "Band Rankings" (Title Case labels).
- * @param total Population, 0 when unknown.
- * @return Label.
- */
-internal fun viewAllLabel(noun: String, total: Int): String =
-    if (total > 0) "View All $noun (${NumberFormat.getIntegerInstance().format(total)})" else "View All $noun"
 
 /**
  * One instrument's top-ten card with the selected player's spotlight.
@@ -411,7 +401,7 @@ private fun InstrumentCard(instrument: Instrument, viewModel: LeaderboardsViewMo
                     Column {
                         CardSpotlight(instrument, viewModel, metric, selected, entries, navigate, tag)
                         if (entries.isNotEmpty()) {
-                            ViewAllButton(viewAllLabel("Rankings", current.value.rankings.totalAccounts), "$tag.view-all") {
+                            ViewAllButton("$tag.view-all", instrument.label) {
                                 navigate(FullRankingsRoute(instrument.wireId, metric.wireId))
                             }
                         }
@@ -516,7 +506,7 @@ private fun BandCard(bandType: BandType, viewModel: LeaderboardsViewModel, metri
                         }
                     }
                     if (entries.isNotEmpty()) {
-                        ViewAllButton(viewAllLabel("Band Rankings", current.value.rankings.totalTeams), "$tag.view-all") {
+                        ViewAllButton("$tag.view-all", bandType.label) {
                             navigate(BandRankingsRoute(bandType.wireId))
                         }
                     }

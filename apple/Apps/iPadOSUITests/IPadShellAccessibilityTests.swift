@@ -254,7 +254,7 @@ final class IPadShellAccessibilityTests: XCTestCase {
     }
 
     static let splitPages: [SplitPage] = [
-        // Leaderboards pushed (it has a Back): View All Rankings opens Full Rankings
+        // Leaderboards pushed (it has a Back): View Full Leaderboard opens Full Rankings
         // beside it (issue #352; a profile is a full page, never a pane).
         SplitPage(name: "leaderboards-pushed", env: ["FST_DEBUG_ROUTE": "leaderboards"], ready: "Leaderboards",
                   row: "fst.leaderboards.card.Solo_Guitar.view-all", exact: true),

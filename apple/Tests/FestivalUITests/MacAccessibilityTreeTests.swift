@@ -500,7 +500,7 @@ struct MacAccessibilityTreeTests {
     /// selection"), the divider stays out of the tree, and nothing is unnamed. (Close
     /// sits in the window toolbar: `macTreeToolbarItemsAreLabelled`.)
     @Test(arguments: [
-        // View All Rankings opens Full Rankings beside the overview (issue #352).
+        // View Full Leaderboard opens Full Rankings beside the overview (issue #352).
         ("full-rankings", MacDestination.leaderboards,
          [AppRoute.fullRankings(instrument: .lead, rankBy: "totalscore")], "fst.leaderboards.card.Solo_Guitar.view-all"),
         ("rivals", .rivals,
@@ -532,7 +532,7 @@ struct MacAccessibilityTreeTests {
         #expect(!elements.contains { $0.identifier == "fst.split.divider" }, "\(name): the divider is decorative")
         if case .fullRankings = path.last {
             let selected = elements.filter { $0.identifier == rowPrefix && $0.selected }
-            #expect(!selected.isEmpty, "\(name): View All Rankings reads selected while its board is open")
+            #expect(!selected.isEmpty, "\(name): View Full Leaderboard reads selected while its board is open")
         }
         if case .player(let accountId, _) = path.last {
             // Leaderboards lists the same player on every instrument card: each of those

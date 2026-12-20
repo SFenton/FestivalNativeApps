@@ -378,7 +378,7 @@ struct FirstRunCatalogTests {
             "leaderboards-experimental-metrics":
                 "Sort by experimental ranking metrics. These metrics estimate performance from rank percentiles, score counts, and population weighting. Choose one from the \(FestivalControlNames.rankBy) menu in the toolbar.",
             "leaderboards-your-rank":
-                "Your position appears in purple. Tap \(ViewAllCta.viewAllRankings) to see the full leaderboard for any instrument.",
+                "Your position appears in purple. Tap \(ViewAllCta.viewFullLeaderboard) to see the full leaderboard for any instrument.",
             "compete-leaderboards":
                 "The top-ranked players across all instruments. Tap \(ViewAllCta.viewFullLeaderboard) to explore the full global rankings.",
         ]

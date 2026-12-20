@@ -1,10 +1,10 @@
 [
   {"name": "a11y-combo-board-card", "route": "/leaderboards", "profile": "fixture-player-1:Fixture Player 1", "scan": true, "tabs": 0,
-   "note": "Issue #602: the Leaderboards overview leads each OG band / Pro Strings family with its web combo board. The combo card is a heading group named by its label, its icon row is decorative, and its View All Rankings is the shared 40+ epx Button read with the board label, before the first row.",
+   "note": "Issue #602: the Leaderboards overview leads each OG band / Pro Strings family with its web combo board. The combo card is a heading group named by its label, its icon row is decorative, and its View Full Leaderboard is the shared 40+ epx Button read with the board label, after the rows.",
    "ready": ["waitfor:id=fst.leaderboards.card.0f@20", "waitfor:id=fst.leaderboards.card.0f.view-all@20", "wait:1"],
    "after_ready": [
      "assertstate:id=fst.leaderboards.card.0f|heading=2",
-     "assertread:id=fst.leaderboards.card.0f.view-all|View All Rankings (3), Lead + Bass + Drums + Tap Vocals, button",
+     "assertread:id=fst.leaderboards.card.0f.view-all|View Full Leaderboard, Lead + Bass + Drums + Tap Vocals, button",
      "assertstate:id=fst.leaderboards.card.0f.view-all|type=button",
      "assertsize:id=fst.leaderboards.card.0f.view-all|0x40",
      "assertorder:name=Lead + Bass + Drums + Tap Vocals&class=AccessibleGroup|id=fst.leaderboards.card.0f.view-all",
@@ -20,7 +20,7 @@
    ]},
   {"name": "a11y-combo-board-row-align", "route": "/leaderboards", "profile": "fixture-player-1:Fixture Player 1", "scan": true, "tabs": 0,
    "sizes": ["medium", "wide"],
-   "note": "Issue #657 (section-headers R14): the combo card's icon row makes its header taller, so the other headers in its grid row get that much space above their titles. The combo and Lead titles sit on one line and, with three rows each, both cards' View All Rankings buttons do too (the cards start on one line). The alignment space is not a stop: the headings keep their order and the View All buttons stay 40+ epx.",
+   "note": "Issue #657 (section-headers R14): the combo card's icon row makes its header taller, so the other headers in its grid row get that much space above their titles. The combo and Lead titles sit on one line and, with three rows each, both cards' View Full Leaderboard buttons do too (the cards start on one line). The alignment space is not a stop: the headings keep their order and the View All buttons stay 40+ epx.",
    "ready": ["waitfor:id=fst.leaderboards.card.0f.view-all@20", "waitfor:id=fst.leaderboards.card.Solo_Guitar.view-all@20", "wait:1"],
    "after_ready": [
      "assertlevel:id=fst.leaderboards.card.0f|id=fst.leaderboards.card.Solo_Guitar",

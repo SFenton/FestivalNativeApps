@@ -163,7 +163,7 @@ object FirstRunCatalog {
     val leaderboards: List<FirstRunSlide> = listOf(
         FirstRunSlide("leaderboards-overview", 2, "Global Rankings", "See how players rank across all songs on each instrument. Rankings are computed after every scrape pass."),
         FirstRunSlide("leaderboards-experimental-metrics", 1, "Experimental Ranking Metrics", "Sort by Adjusted Percentile, Popularity-Weighted Percentile, FC Rate, or Max Score %. These experimental metrics estimate performance from rank percentiles, score counts, and population weighting — tap the ? icon on any metric for details.", gate = FirstRunGate.ExperimentalRanksEnabled),
-        FirstRunSlide("leaderboards-your-rank", 2, "Your Rank", "Your position appears in purple. Tap 'View all rankings' to see the full leaderboard for any instrument.", gate = FirstRunGate.HasPlayer),
+        FirstRunSlide("leaderboards-your-rank", 2, "Your Rank", "Your position appears in purple. Tap 'View Full Leaderboard' to see the full leaderboard for any instrument.", gate = FirstRunGate.HasPlayer),
     )
 
     /** Compete (3). */

@@ -172,7 +172,8 @@ class LeaderboardsUiTest : LeaderboardsHarness() {
         assertEquals("fcrate", store.current[LeaderboardPreferences.KEY_RANK_BY])
 
         scrollTo("fst.leaderboards", "$lead.view-all")
-        waitForText("View All Rankings (60)")
+        waitForDescription("View Full Leaderboard, Lead")
+        assertEquals("View Full Leaderboard, Lead", description("$lead.view-all"))
         click("$lead.view-all")
         waitForText("Lead Leaderboards")
         waitForTag("fst.full-rankings.population")
@@ -189,6 +190,17 @@ class LeaderboardsUiTest : LeaderboardsHarness() {
         waitForText("Bass Leaderboards")
         click("fst.nav.back")
         waitForTag(lead)
+    }
+
+    @Test
+    fun overviewBandCardNamesTheButtonAfterItsVisibleLabel() {
+        launch("leaderboards")
+        val band = "fst.leaderboards.band-card.Band_Duets.view-all"
+        scrollTo("fst.leaderboards", "fst.leaderboards.bands-header")
+        scrollTo("fst.leaderboards", "fst.leaderboards.band-card.Band_Duets")
+        waitForTag(band)
+        waitForDescription("View Full Leaderboard, Duos")
+        assertEquals("View Full Leaderboard, Duos", description(band))
     }
 
     @Test
