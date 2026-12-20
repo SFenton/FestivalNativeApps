@@ -216,6 +216,65 @@ private func waitForNotificationRequests(
     #expect(center.unreadCount == 0)
 }
 
+/// Selection alignment is synchronous and shields chrome from a previous account.
+@MainActor
+@Test func notificationsCenterPreparesSelectionSynchronously() async throws {
+    let transport = GatedNotificationsTransport()
+    await transport.setRowCount(3)
+    let session = try gatedSession(transport)
+    let (defaults, suite) = try isolatedSeenDefaults()
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let center = NotificationsCenter(seenDefaults: defaults)
+    let a = try #require(session.selectedPlayer)
+    let b = try SelectedPlayerIdentity(searchResult: PlayerSearchResult(accountId: "fixture-2", displayName: "Second"))
+
+    #expect(center.accountId == nil)
+    #expect(center.unreadBadgeCount(forAccount: nil) == 0)
+    center.prepareForSelection(a)
+    #expect(center.accountId == a.accountId)
+    #expect(center.state == .loading)
+    #expect(center.unreadCount == 0)
+    #expect(center.isGenerated)
+    await center.refresh(session: session)
+    #expect(center.state == .loaded)
+    #expect(center.unreadBadgeCount(forAccount: a.accountId) == 3)
+    #expect(center.unreadBadgeCount(forAccount: b.accountId) == 0)
+
+    center.prepareForSelection(a)
+    #expect(center.state == .loaded)
+    #expect(center.unreadBadgeCount(forAccount: a.accountId) == 3)
+    await transport.close()
+    let revalidation = Task { await center.refresh(session: session) }
+    await waitForNotificationRequests(transport, count: 2)
+    #expect(center.state == .loaded)
+    #expect(center.unreadCount == 3)
+    await transport.open()
+    await revalidation.value
+
+    center.prepareForSelection(b)
+    #expect(center.accountId == b.accountId)
+    #expect(center.state == .loading)
+    #expect(center.notifications.isEmpty)
+    #expect(center.unreadCount == 0)
+    #expect(center.unreadBadgeCount(forAccount: a.accountId) == 0)
+    #expect(center.unreadBadgeCount(forAccount: b.accountId) == 0)
+    #expect(center.unreadBadgeCount(forAccount: nil) == 0)
+    center.prepareForSelection(nil)
+    #expect(center.accountId == nil)
+    #expect(center.state == .idle)
+    #expect(center.unreadCount == 0)
+    #expect(center.isGenerated)
+    center.prepareForSelection(nil)
+    #expect(center.state == .idle)
+    center.prepareForSelection(a)
+    await center.refresh(session: session)
+    #expect(center.unreadCount == 3)
+    center.prepareForSelection(nil)
+    #expect(center.state == .idle)
+    #expect(center.notifications.isEmpty)
+    #expect(center.unreadCount == 0)
+}
+
 /// An outstanding read no longer owns the feed after its selected profile is cleared.
 @MainActor
 @Test(arguments: [200, 503])

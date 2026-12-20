@@ -103,6 +103,70 @@ enum UKAccessibility {
     ]
 }
 
+// MARK: - Live card opacity
+
+/// In-memory slider scrubbing for mounted cards; never broadcasts general settings changes.
+@MainActor
+enum UKCardOpacity {
+    /// Posted only when a card's live opacity changes, not when unrelated settings change.
+    static let liveDidChange = Notification.Name("fst.card-opacity.liveDidChange")
+    private static var livePreview: Double?
+    private static var defaultsObserver: NSObjectProtocol?
+
+    /// The live scrub value, falling back to the normalized stored value.
+    static var effective: Double {
+        observeDefaults()
+        return livePreview ?? CardBackgroundOpacity.normalized(
+            UKSettingsStore.double(CardBackgroundOpacity.storageKey, default: CardBackgroundOpacity.defaultValue)
+        )
+    }
+
+    /// Shows a drag value without writing `UserDefaults` or notifying general settings observers.
+    ///
+    /// - Parameter value: The slider's value.
+    static func preview(_ value: Double) {
+        observeDefaults()
+        let next = CardBackgroundOpacity.normalized(value)
+        let previous = livePreview ?? effective
+        let crossedOpaque = (previous >= CardBackgroundOpacity.opaqueThreshold)
+            != (next >= CardBackgroundOpacity.opaqueThreshold)
+        let hitEndpoint = (next == 0 || next == 1) && next != previous
+        guard crossedOpaque || hitEndpoint || (livePreview.map({ abs($0 - next) > 0.0005 }) ?? (next != effective)) else {
+            return
+        }
+        livePreview = next
+        NotificationCenter.default.post(name: liveDidChange, object: nil)
+    }
+
+    /// Clears the transient state and writes only a changed stored value.
+    ///
+    /// - Parameter value: The slider's final value.
+    static func commit(_ value: Double) {
+        observeDefaults()
+        let next = CardBackgroundOpacity.normalized(value)
+        let previewing = livePreview != nil
+        livePreview = nil
+        if UKSettingsStore.double(CardBackgroundOpacity.storageKey, default: CardBackgroundOpacity.defaultValue) != next {
+            UKSettingsStore.set(next, forKey: CardBackgroundOpacity.storageKey)
+        }
+        if previewing { NotificationCenter.default.post(name: liveDidChange, object: nil) }
+    }
+
+    /// Clears an external reset immediately; general settings changes can also clear it.
+    static func cancelPreview() {
+        guard livePreview != nil else { return }
+        livePreview = nil
+        NotificationCenter.default.post(name: liveDidChange, object: nil)
+    }
+
+    private static func observeDefaults() {
+        guard defaultsObserver == nil else { return }
+        defaultsObserver = NotificationCenter.default.addObserver(
+            forName: UKSettings.didChange, object: nil, queue: .main
+        ) { _ in MainActor.assumeIsolated { cancelPreview() } }
+    }
+}
+
 /// Calls a closure on the main queue whenever an accessibility setting or an app
 /// setting changes. A view holds one for as long as it should follow the settings.
 @MainActor

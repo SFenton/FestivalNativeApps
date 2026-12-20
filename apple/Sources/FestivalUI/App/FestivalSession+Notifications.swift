@@ -25,7 +25,7 @@ final class NotificationsCenter {
     private(set) var isGenerated = true
     private(set) var state: NotificationsLoadState = .idle
     private(set) var unreadIds: Set<String> = []
-    private var accountId: String?
+    private(set) var accountId: String?
     @ObservationIgnored private var requestRevision = 0
     /// The last loaded feed, kept so a Settings › Experimental Ranks change re-projects
     /// it without another read.
@@ -38,6 +38,47 @@ final class NotificationsCenter {
 
     /// Unread rows, newest first, for the badge count and "New" section.
     var unreadCount: Int { unreadIds.count }
+
+    /// Unread count safe to project onto chrome for the currently selected account.
+    ///
+    /// - Parameter accountId: The selected player's account ID, or `nil`.
+    /// - Returns: The account's unread count, or `0` until its feed belongs to it.
+    func unreadBadgeCount(forAccount accountId: String?) -> Int {
+        guard let accountId, self.accountId == accountId else { return 0 }
+        return unreadCount
+    }
+
+    /// Synchronously aligns the center with a changed profile before asynchronous refresh.
+    /// Same-account calls retain loaded rows and badges for revalidation.
+    ///
+    /// - Parameter player: The selected player, or `nil` when deselected or band-selected.
+    func prepareForSelection(_ player: SelectedPlayerIdentity?) {
+        guard let player else {
+            guard accountId != nil || !unreadIds.isEmpty || !notifications.isEmpty || state != .idle else {
+                return
+            }
+            requestRevision += 1
+            accountId = nil
+            loadedItems = []
+            loadedSongs = [:]
+            loadedPlayerName = nil
+            notifications = []
+            unreadIds = []
+            isGenerated = true
+            state = .idle
+            return
+        }
+        guard accountId != player.accountId else { return }
+        requestRevision += 1
+        accountId = player.accountId
+        loadedItems = []
+        loadedSongs = [:]
+        loadedPlayerName = nil
+        notifications = []
+        unreadIds = []
+        isGenerated = true
+        state = .loading
+    }
 
     /// Creates a feed center backed by the supplied seen-state store.
     ///
@@ -59,8 +100,11 @@ final class NotificationsCenter {
         guard let identity = session.selectedPlayer else {
             accountId = nil
             loadedItems = []
+            loadedSongs = [:]
+            loadedPlayerName = nil
             notifications = []
             unreadIds = []
+            isGenerated = true
             state = .idle
             return
         }

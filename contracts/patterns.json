@@ -1747,7 +1747,7 @@
           "allow": [
             "apple/Sources/FestivalUI/App/Shell/RootChrome.swift"
           ],
-          "message": "Only RootChrome.swift hides toolbar glass: profileItemBackground for Profile and syncIndicatorItemBackground for the idle sync slot (page-tools-and-nav-chrome R8/R44)."
+          "message": "Only RootChrome.swift hides toolbar glass: profileItemBackground for Profile and syncIndicatorItemBackground for the idle sync slot (page-tools-and-nav-chrome R8/R46)."
         },
         {
           "id": "sync-activity-single-owner",

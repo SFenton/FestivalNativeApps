@@ -260,6 +260,9 @@ final class UKSettingsViewController: UKSettingsScrollPage {
             hint: "Shows score and full combo status for each enabled chart on unfiltered Songs cards when a player is selected",
             identifier: "fst.settings.show-instrument-icons"
         ))
+        let opacity = UKSettingsCardOpacityBlock()
+        rows.append(opacity)
+        refreshers.append { [weak opacity] in opacity?.sync() }
         rows.append(toggle(
             "Enable Independent Song Row Visual Order",
             detail: "When enabled, the metadata display order on song rows is controlled separately from sort priority. "
@@ -802,6 +805,7 @@ final class UKSettingsViewController: UKSettingsScrollPage {
 
     /// Restore app settings only, never a selected profile or Songs navigation.
     func resetAppSettings() {
+        UKCardOpacity.cancelPreview()
         let result = SettingsRegistry.resetAll(connectivity: context.session.syncActivity.connectivity)
         resetSyncNotice.isHidden = !result.skippedOfflineSyncDomains
         if result.skippedOfflineSyncDomains {

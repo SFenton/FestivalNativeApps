@@ -37,6 +37,15 @@ final class UKObservationBag {
         bag.observe(apply)
     }
 
+    /// Observes only what `track` reads; `apply` runs outside the tracking scope.
+    ///
+    /// - Parameters:
+    ///   - track: Reads the observable state that should re-run `apply`.
+    ///   - apply: Applies updates outside observation tracking.
+    func observe(track: @escaping @MainActor () -> Void, apply: @escaping @MainActor () -> Void) {
+        bag.observe(track: track, apply: apply)
+    }
+
     func removeAll() {
         bag.removeAll()
     }

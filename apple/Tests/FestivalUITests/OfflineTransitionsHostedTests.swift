@@ -1299,6 +1299,7 @@ struct OfflineTransitionsHostedTests {
                 NavigationStack {
                     PlayerProfileContent(session: session, accountId: "fixture-player-1", routeDisplayName: nil)
                 }
+                .defaultAppStorage(defaults)
                 .dynamicTypeSize(.accessibility5)
                 .environment(\.playerStatNavigator, PlayerStatNavigator(push: { _ in }, showSongs: { _ in }))
             ),

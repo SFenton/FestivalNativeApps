@@ -15,7 +15,14 @@ final class UKControlScrollView: UKScrollView {
     private var laidOutWidth: CGFloat = 0
     private var revealUntil: Date?
 
-    override func touchesShouldCancel(in view: UIView) -> Bool { true }
+    override func touchesShouldCancel(in view: UIView) -> Bool {
+        var current: UIView? = view
+        while let view = current {
+            if view is UISlider { return false }
+            current = view.superview
+        }
+        return true
+    }
 
     /// Keeps the selected split control on screen through the layouts of the next second
     /// (the split's slide and the page's reflow), until the person drags.

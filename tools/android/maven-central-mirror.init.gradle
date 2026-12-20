@@ -1,0 +1,25 @@
+// Routes Maven Central requests to Google's official Maven Central mirror (#720).
+//
+// tools/android/ci_gradle.py passes this init script to the retries after Maven Central answered a
+// 429 or 5xx: releases/2612.14 android-device (run 50622549879) got 429 for listenablefuture-1.0.jar
+// on all three attempts across ten minutes. The repository keeps its place in the list (after
+// google(), before the plugin portal) and only its URL changes. A new URL is a new repository to
+// Gradle, so the build cannot reuse metadata cached from repo.maven.apache.org and then fetch the
+// missing file from the rate-limited host; files already in the Gradle cache are reused by checksum.
+
+def centralHosts = ['repo.maven.apache.org', 'repo1.maven.org']
+def mirrorUrl = 'https://maven-central.storage-download.googleapis.com/maven2/'
+
+def rerouteMavenCentral = { RepositoryHandler repositories ->
+    repositories.withType(MavenArtifactRepository).configureEach { repository ->
+        if (repository.url.host in centralHosts) {
+            repository.url = mirrorUrl
+            logger.lifecycle("ci_gradle: ${repository.name} uses the Maven Central mirror ${mirrorUrl} (#720)")
+        }
+    }
+}
+
+settingsEvaluated { settings ->
+    rerouteMavenCentral(settings.pluginManagement.repositories)
+    rerouteMavenCentral(settings.dependencyResolutionManagement.repositories)
+}

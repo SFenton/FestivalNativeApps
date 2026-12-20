@@ -151,6 +151,29 @@ enum BottomSearchFieldPlacement {
     /// Padding above and below the field in its safe-area row.
     nonisolated static let rowPadding: CGFloat = 8
 
+    /// Bottom scroll-view content inset that lets the last scrolled item rest clear of
+    /// the floating bottom search row while accounting for the page's bottom safe area.
+    ///
+    /// - Parameters:
+    ///   - containerMaxY: The host page view's bottom edge (`view.bounds.maxY`).
+    ///   - fieldMinY: The bottom field's top edge in the host page's coordinates.
+    ///   - fieldHeight: The bottom field's laid-out height (`0` before first layout).
+    ///   - safeAreaBottom: The host page's bottom safe-area inset (`view.safeAreaInsets.bottom`).
+    ///   - clearance: Breathing space between the scroll content's end and the field's top
+    ///     (defaults to ``rowPadding``).
+    /// - Returns: The additional bottom content inset in points, or `0` before the field
+    ///   is laid out or when the safe area already clears the row.
+    nonisolated static func scrollBottomInset(
+        containerMaxY: CGFloat,
+        fieldMinY: CGFloat,
+        fieldHeight: CGFloat,
+        safeAreaBottom: CGFloat,
+        clearance: CGFloat = rowPadding
+    ) -> CGFloat {
+        guard containerMaxY > 0, fieldHeight > 0, fieldMinY < containerMaxY else { return 0 }
+        return max(0, containerMaxY - fieldMinY + clearance - safeAreaBottom)
+    }
+
     /// The field's minimum height: the system Search button's in the same pose
     /// (owner, issue #358: "align with Search button vertically (in height too)").
     ///

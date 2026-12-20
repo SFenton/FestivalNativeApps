@@ -10,7 +10,7 @@ import UIKit
 
 @MainActor
 private final class TestUKChromeActions: UKChromeActions {
-    let chromeSession: FestivalSession
+    var chromeSession: FestivalSession
     var chromeLayout: DeviceLayout
     var chromeFloatsPageTools: Bool
     var chromeIsSlabPhone: Bool
@@ -44,6 +44,22 @@ private final class TestUKChromeActions: UKChromeActions {
     func chromeOpenDrawer() {}
     func chromeOpenNotifications() { openedNotifications += 1 }
     func chromePressProfile() { pressedProfile += 1 }
+}
+
+@MainActor
+private final class ChromeMembershipNavigationItem: UINavigationItem {
+    var publications: [([String?], Bool)] = []
+
+    override func setRightBarButtonItems(_ items: [UIBarButtonItem]?, animated: Bool) {
+        publications.append(((items ?? []).map(\.accessibilityIdentifier), animated))
+        super.setRightBarButtonItems(items, animated: animated)
+    }
+}
+
+@MainActor
+private final class ChromeMembershipController: UIViewController {
+    let chromeItem = ChromeMembershipNavigationItem(title: "")
+    override var navigationItem: UINavigationItem { chromeItem }
 }
 
 @MainActor
@@ -1338,6 +1354,870 @@ struct UIKitRootChromeInstallationTests {
         #expect(zip(refreshed[0].barButtonItems, originalAccountItems).allSatisfy { $0 === $1 })
     }
 
+    @Test("Vertical account membership publishes a fresh group and resets the retained bell")
+    func verticalRailReplacesAccountGroupOnSelectAndDeselect() throws {
+        let anonymous = try chromeSession(account: nil)
+        let selected = try chromeSession(account: "fixture-1")
+        let actions = TestUKChromeActions(layout: Self.folded, session: anonymous)
+        let controller = UIViewController()
+        let page = pageItem(identifier: "fst.quick-links.open", label: "Quick Links")
+        UKRootChrome.install(on: controller, actions: actions, drawer: true, pageItems: [page])
+        let initial = try #require(controller.navigationItem.trailingItemGroups.first)
+        let indicator = try #require(UKRootChrome.syncIndicator(in: controller.navigationItem))
+        let profile = try #require(initial.barButtonItems.first)
+        let pageGroup = try #require(controller.navigationItem.trailingItemGroups.last)
+
+        actions.chromeSession = selected
+        UKRootChrome.install(on: controller, actions: actions, drawer: true, pageItems: [page], animation: .accountTransition)
+        let withBell = try #require(controller.navigationItem.trailingItemGroups.first)
+        #expect(withBell !== initial)
+        #expect(initial.barButtonItems.isEmpty)
+        #expect(withBell.barButtonItems.map(\.accessibilityIdentifier) == ["fst.shell.notifications", "fst.shell.profile"])
+        let bell = try #require(withBell.barButtonItems.first)
+        #expect(withBell.barButtonItems.last === profile)
+        #expect(bell.buttonGroup === withBell)
+        #expect(profile.buttonGroup === withBell)
+        if #available(iOS 26.0, *) {
+            #expect(bell.identifier == "fst.shell.notifications")
+            #expect(profile.identifier == "fst.shell.profile")
+        }
+        if #available(iOS 27.0, *) {
+            #expect(bell.visibilityPriority == .high)
+            #expect(profile.visibilityPriority == .high)
+        }
+        #expect(controller.navigationItem.trailingItemGroups.last === pageGroup)
+        #expect(UKRootChrome.syncIndicator(in: controller.navigationItem) === indicator)
+        UKRootChrome.install(on: controller, actions: actions, drawer: true, pageItems: [page])
+        #expect(controller.navigationItem.trailingItemGroups.first === withBell)
+
+        selected.deselectPlayer()
+        UKRootChrome.install(on: controller, actions: actions, drawer: true, pageItems: [page], animation: .accountTransition)
+        let deselected = try #require(controller.navigationItem.trailingItemGroups.first)
+        #expect(deselected !== withBell)
+        #expect(deselected.barButtonItems.count == 1)
+        #expect(deselected.barButtonItems.first === profile)
+        #expect(bell.buttonGroup == nil)
+        #expect(profile.buttonGroup === deselected)
+        if #available(iOS 26.0, *) { #expect(bell.badge == nil) }
+        #expect(bell.accessibilityLabel == "Notifications")
+        #expect(bell.accessibilityValue == "")
+        #expect(controller.navigationItem.trailingItemGroups.last === pageGroup)
+        #expect(UKRootChrome.syncIndicator(in: controller.navigationItem) === indicator)
+    }
+
+    @Test("Player switches clear the prior badge while loading in separate and combined chrome")
+    func playerSwitchClearsBadgeSynchronouslyWhileLoadingThenShowsNewCount() async throws {
+        let portrait = DeviceLayout.resolve(LayoutSignals(
+            size: CGSize(width: 669, height: 951), widthClass: .regular, hinge: .fullyOpen
+        ))
+        let regular = DeviceLayout.resolve(LayoutSignals(
+            size: CGSize(width: 1180, height: 820), widthClass: .regular, usesSidebarShell: true
+        ))
+        let counts = ["fixture-1": 3, "fixture-2": 2, "fixture-3": 0]
+        for (layout, floats, slab) in [
+            (Self.folded, false, false), (portrait, true, false), (regular, false, false),
+            (DeviceLayout.standardPhone, true, true),
+        ] {
+            let session = try chromeSession(account: "fixture-1", countsByAccount: counts)
+            let center = session.notificationsCenter
+            let controller = UIViewController()
+            let actions = TestUKChromeActions(layout: layout, floatsPageTools: floats, slabPhone: slab, session: session)
+            await center.refresh(session: session)
+            UKRootChrome.install(on: controller, actions: actions, drawer: false)
+            let installation = try #require(UKRootChrome.existingInstallation(for: controller.navigationItem))
+            let original = try #require(chromeItem(controller, identifier: slab ? "fst.shell.profile" : "fst.shell.notifications"))
+            #expect(original.accessibilityLabel == (slab ? "Profile: Fixture Player 1, 3 unread notifications" : "Notifications, 3 unread"))
+            if slab {
+                if #available(iOS 26.0, *) { #expect(original.badge == nil && original.hidesSharedBackground) }
+                #expect(installation.profileBadge.lastAppliedSample.text == "3")
+            } else if #available(iOS 26.0, *) {
+                #expect(original.badge == .string("3"))
+            }
+
+            let bResult = PlayerSearchResult(accountId: "fixture-2", displayName: "Second")
+            let b = try SelectedPlayerIdentity(searchResult: bResult)
+            try session.selectPlayer(bResult, from: await session.viewPlayer(bResult))
+            center.prepareForSelection(b)
+            #expect(center.unreadBadgeCount(forAccount: "fixture-1") == 0)
+            #expect(center.unreadBadgeCount(forAccount: b.accountId) == 0)
+            UKRootChrome.install(on: controller, actions: actions, drawer: false, animation: .accountTransition)
+            let whileLoadingB = try #require(chromeItem(controller, identifier: slab ? "fst.shell.profile" : "fst.shell.notifications"))
+            #expect(whileLoadingB === original)
+            #expect(whileLoadingB.accessibilityLabel == (slab ? "Profile: Second" : "Notifications"))
+            if #available(iOS 26.0, *) { #expect(whileLoadingB.badge == nil) }
+            if slab { #expect(installation.profileBadge.lastAppliedSample.text == nil) }
+
+            await center.refresh(session: session)
+            UKRootChrome.install(on: controller, actions: actions, drawer: false, animation: .accountTransition)
+            let afterB = try #require(chromeItem(controller, identifier: slab ? "fst.shell.profile" : "fst.shell.notifications"))
+            #expect(afterB === original)
+            #expect(afterB.accessibilityLabel == (slab ? "Profile: Second, 2 unread notifications" : "Notifications, 2 unread"))
+            if slab {
+                if #available(iOS 26.0, *) { #expect(afterB.badge == nil && afterB.hidesSharedBackground) }
+                #expect(installation.profileBadge.lastAppliedSample.text == "2")
+            } else if #available(iOS 26.0, *) {
+                #expect(afterB.badge == .string("2"))
+            }
+
+            let cResult = PlayerSearchResult(accountId: "fixture-3", displayName: "Third")
+            let c = try SelectedPlayerIdentity(searchResult: cResult)
+            try session.selectPlayer(cResult, from: await session.viewPlayer(cResult))
+            center.prepareForSelection(c)
+            UKRootChrome.install(on: controller, actions: actions, drawer: false, animation: .accountTransition)
+            #expect(afterB.accessibilityLabel == (slab ? "Profile: Third" : "Notifications"))
+            if #available(iOS 26.0, *) { #expect(afterB.badge == nil) }
+            if slab { #expect(installation.profileBadge.lastAppliedSample.text == nil) }
+            await center.refresh(session: session)
+            UKRootChrome.install(on: controller, actions: actions, drawer: false, animation: .accountTransition)
+            let afterC = try #require(chromeItem(controller, identifier: slab ? "fst.shell.profile" : "fst.shell.notifications"))
+            #expect(afterC === original)
+            #expect(afterC.accessibilityLabel == (slab ? "Profile: Third" : "Notifications"))
+            if #available(iOS 26.0, *) { #expect(afterC.badge == nil) }
+            if slab { #expect(installation.profileBadge.lastAppliedSample.text == nil) }
+        }
+    }
+
+    @Test("Badge fades, count dips and queued phases settle deterministically")
+    func badgeTimelineCurvesAndQueuedPhases() {
+        var timeline = UKBadgeTimeline()
+        timeline.snap(to: "2")
+        let out = timeline.retarget(nil, at: 10)
+        #expect(out.text == "2" && out.backgroundAlpha == 1 && out.foregroundAlpha == 1)
+        var previous = out
+        for step in 1...11 {
+            let sample = timeline.sample(at: 10 + Double(step) * 0.20 / 12)
+            #expect(sample.text == "2" && !sample.settled)
+            #expect(sample.backgroundAlpha < previous.backgroundAlpha)
+            #expect(sample.foregroundAlpha < previous.foregroundAlpha)
+            #expect(sample.backgroundAlpha == sample.foregroundAlpha)
+            previous = sample
+        }
+        #expect(timeline.sample(at: 10.20) == UKBadgeSample(text: nil, backgroundAlpha: 0, foregroundAlpha: 0, settled: true))
+        let incoming = timeline.retarget("9+", at: 11)
+        #expect(incoming.text == "9+" && incoming.backgroundAlpha == 0 && incoming.foregroundAlpha == 0)
+        previous = incoming
+        for step in 1...15 {
+            let sample = timeline.sample(at: 11 + Double(step) * 0.28 / 16)
+            #expect(sample.text == "9+" && !sample.settled)
+            #expect(sample.backgroundAlpha > previous.backgroundAlpha)
+            #expect(sample.foregroundAlpha > previous.foregroundAlpha)
+            previous = sample
+        }
+        #expect(timeline.sample(at: 11.28) == UKBadgeSample(text: "9+", backgroundAlpha: 1, foregroundAlpha: 1, settled: true))
+
+        timeline.snap(to: "2")
+        _ = timeline.retarget("3", at: 12)
+        #expect(timeline.sample(at: 12.06).text == "2")
+        #expect(timeline.sample(at: 12.06).foregroundAlpha < 1)
+        let dip = timeline.sample(at: 12.12)
+        #expect(dip.text == "3" && dip.backgroundAlpha == 1 && dip.foregroundAlpha == 0 && !dip.settled)
+        #expect(timeline.sample(at: 12.19).backgroundAlpha == 1)
+        #expect(timeline.sample(at: 12.19).foregroundAlpha > 0)
+        #expect(timeline.sample(at: 12.26) == UKBadgeSample(text: "3", backgroundAlpha: 1, foregroundAlpha: 1, settled: true))
+
+        timeline.snap(to: "2")
+        _ = timeline.retarget(nil, at: 13)
+        _ = timeline.retarget("9+", at: 13.08)
+        #expect(timeline.sample(at: 14) == UKBadgeSample(text: "9+", backgroundAlpha: 1, foregroundAlpha: 1, settled: true))
+        #expect(!timeline.isAnimating)
+        timeline.snap(to: "2")
+        _ = timeline.retarget("3", at: 15)
+        #expect(timeline.sample(at: 16) == UKBadgeSample(text: "3", backgroundAlpha: 1, foregroundAlpha: 1, settled: true))
+        #expect(!timeline.isAnimating)
+    }
+
+    @Test("Badge reversals, zero opacity and accessibility retargets do not pop or stall")
+    func badgeTimelineReentrancyAndGates() {
+        var timeline = UKBadgeTimeline()
+        #expect(timeline.retarget(nil, at: 0).settled && !timeline.isAnimating)
+        timeline.snap(to: "2")
+        #expect(timeline.retarget("2", at: 0).settled && !timeline.isAnimating)
+
+        _ = timeline.retarget(nil, at: 0)
+        let fading = timeline.sample(at: 0.10)
+        let reversed = timeline.retarget("2", at: 0.10)
+        #expect(reversed.backgroundAlpha == fading.backgroundAlpha && reversed.foregroundAlpha == fading.foregroundAlpha)
+        #expect(timeline.sample(at: 0.11).foregroundAlpha > reversed.foregroundAlpha)
+        #expect(timeline.sample(at: 1).settled)
+
+        timeline.snap(to: "2")
+        _ = timeline.retarget(nil, at: 0)
+        _ = timeline.retarget("9+", at: 0.08)
+        #expect(timeline.sample(at: 0.19).text == "2")
+        #expect(timeline.sample(at: 0.20).text == "9+")
+        #expect(timeline.sample(at: 0.20).backgroundAlpha == 0)
+        #expect(timeline.sample(at: 0.20 + UKBadgeTimeline.fadeInDuration).settled)
+
+        timeline.snap(to: "2")
+        _ = timeline.retarget("3", at: 0)
+        let dipped = timeline.sample(at: 0.06)
+        let cleared = timeline.retarget(nil, at: 0.06)
+        #expect(dipped.foregroundAlpha < 1 && cleared.foregroundAlpha == dipped.foregroundAlpha)
+        #expect(cleared.backgroundAlpha == 1)
+        if case let .fadingOut(_, _, fromBackground, fromForeground, _) = timeline.phase {
+            #expect(fromBackground == 1 && fromForeground == dipped.foregroundAlpha)
+        } else { Issue.record("Expected fading out from the dipped foreground") }
+
+        timeline.snap(to: nil)
+        _ = timeline.retarget("2", at: 0)
+        #expect(timeline.retarget(nil, at: 0) == UKBadgeSample(text: nil, backgroundAlpha: 0, foregroundAlpha: 0, settled: true))
+        _ = timeline.retarget("2", at: 0)
+        #expect(timeline.retarget("3", at: 0).text == "3")
+        #expect(timeline.isAnimating)
+
+        timeline.snap(to: "2")
+        _ = timeline.retarget(nil, at: 10)
+        #expect(timeline.retarget(nil, at: 10.05, allowStaleOut: false).text == nil)
+        #expect(!timeline.isAnimating)
+        timeline.snap(to: "2")
+        _ = timeline.retarget("3", at: 10)
+        #expect(timeline.retarget("3", at: 10.05, allowStaleOut: false).text == "3")
+        #expect(!timeline.isAnimating)
+        timeline.snap(to: nil)
+        #expect(!timeline.retarget("2", at: 10, allowStaleOut: false).settled)
+        #expect(timeline.sample(at: 10.28).settled)
+        #expect(timeline.retarget(nil, at: .nan).settled)
+        #expect(timeline.sample(at: .infinity).settled)
+        timeline.snap(to: "2")
+        _ = timeline.retarget(nil, at: 10)
+        #expect(timeline.sample(at: -1).backgroundAlpha == 1)
+        #expect(timeline.sample(at: -1).foregroundAlpha == 1)
+    }
+
+    @Test("Hosted account switch fades retained items and preserves unchanged mid-fade installs")
+    func hostedSwitchFadesRetainedItemsAndPreservesMidFadeInstalls() async throws {
+        guard #available(iOS 26.0, *) else { return }
+        let portrait = DeviceLayout.resolve(LayoutSignals(
+            size: CGSize(width: 669, height: 951), widthClass: .regular, hinge: .fullyOpen
+        ))
+        for (layout, floats, slab) in [
+            (Self.folded, false, false), (portrait, true, false), (DeviceLayout.standardPhone, true, true),
+        ] {
+            let session = try chromeSession(account: "fixture-1", countsByAccount: ["fixture-1": 3, "fixture-2": 2])
+            let actions = TestUKChromeActions(layout: layout, floatsPageTools: floats, slabPhone: slab, session: session)
+            let controller = UIViewController()
+            let navigation = UINavigationController(rootViewController: controller)
+            let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+            window.rootViewController = navigation
+            window.makeKeyAndVisible()
+            defer { window.isHidden = true }
+            navigation.view.layoutIfNeeded()
+            await session.notificationsCenter.refresh(session: session)
+            UKRootChrome.install(on: controller, actions: actions, drawer: false)
+            let installation = try #require(UKRootChrome.existingInstallation(for: controller.navigationItem))
+            let animator = slab ? installation.profileBadge : installation.bellBadge
+            let item = slab ? installation.profile : installation.bell
+            let bell = installation.bell
+            let profile = installation.profile
+            let group = installation.accountGroup
+            let menu = profile.menu
+            let gates = BadgeTestGates(now: 10)
+            animator.clock = { gates.now }
+            animator.reduceMotion = { false }
+            animator.stillBackground = { false }
+            animator.assistiveTechBlocksStaleBadge = { false }
+            if slab {
+                #expect(profile.badge == nil && profile.hidesSharedBackground)
+                #expect(animator.lastAppliedSample == UKBadgeSample(text: "3", backgroundAlpha: 1, foregroundAlpha: 1, settled: true))
+            } else {
+                #expect(item.badge == .string("3"))
+            }
+
+            let bResult = PlayerSearchResult(accountId: "fixture-2", displayName: "Second")
+            let b = try SelectedPlayerIdentity(searchResult: bResult)
+            try session.selectPlayer(bResult, from: await session.viewPlayer(bResult))
+            session.notificationsCenter.prepareForSelection(b)
+            UKRootChrome.install(on: controller, actions: actions, drawer: false, animation: .accountTransition)
+            #expect(animator.isAnimating)
+            #expect(animator.lastAppliedSample.text == "3")
+            #expect(installation.bell === bell && installation.profile === profile)
+            if layout.sectionChrome.isVerticalBar { #expect(installation.accountGroup === group) }
+            if slab {
+                #expect(profile.menu != nil && profile.hidesSharedBackground && profile.badge == nil)
+            } else {
+                #expect(item.badge?.stringValue == "3")
+            }
+            let switchedMenu = profile.menu
+            gates.now = 10.10
+            animator.tick()
+            let alpha: CGFloat
+            if slab {
+                alpha = animator.lastAppliedSample.backgroundAlpha
+                #expect(profile.badge == nil && profile.hidesSharedBackground)
+            } else {
+                alpha = try #require(item.badge?.backgroundColor?.cgColor.alpha)
+            }
+            #expect(alpha > 0 && alpha < 1)
+            UKRootChrome.install(on: controller, actions: actions, drawer: false)
+            UKRootChrome.install(on: controller, actions: actions, drawer: false, animation: .accountTransition)
+            #expect(animator.isAnimating)
+            #expect(animator.lastAppliedSample.backgroundAlpha == alpha)
+            if slab {
+                #expect(profile.hidesSharedBackground && profile.badge == nil
+                        && profile.menu === switchedMenu && menu?.children.map(\.title) == ["Profile", "Notifications"])
+            } else {
+                #expect(item.badge?.backgroundColor?.cgColor.alpha == alpha)
+            }
+            gates.now = 10.15
+            animator.tick()
+            #expect(animator.lastAppliedSample.backgroundAlpha < alpha)
+            gates.now = 10.25
+            animator.tick()
+            #expect(animator.lastAppliedSample.text == nil && !animator.isAnimating)
+            if slab {
+                #expect(profile.hidesSharedBackground && profile.badge == nil && profile.menu === switchedMenu)
+                #expect(profile.image?.size == CGSize(width: 44, height: 44))
+            } else {
+                #expect(item.badge == nil)
+            }
+
+            await session.notificationsCenter.refresh(session: session)
+            UKRootChrome.install(on: controller, actions: actions, drawer: false, animation: .accountTransition)
+            let loadedMenu = profile.menu
+            #expect(animator.isAnimating)
+            gates.now = 10.35
+            animator.tick()
+            #expect(animator.lastAppliedSample.backgroundAlpha < 1 && animator.lastAppliedSample.backgroundAlpha > 0)
+            if slab {
+                #expect(profile.hidesSharedBackground && profile.badge == nil)
+            } else {
+                #expect(try #require(item.badge?.backgroundColor?.cgColor.alpha) < 1)
+                #expect(try #require(item.badge?.backgroundColor?.cgColor.alpha) > 0)
+            }
+            gates.now = 10.60
+            animator.tick()
+            #expect(!animator.isAnimating)
+            #expect(animator.lastAppliedSample == UKBadgeSample(text: "2", backgroundAlpha: 1, foregroundAlpha: 1, settled: true))
+            #expect(installation.profile === profile)
+            if layout.sectionChrome.isVerticalBar { #expect(installation.accountGroup === group) }
+            if slab {
+                #expect(profile.menu === loadedMenu && profile.menu != nil && profile.hidesSharedBackground && profile.badge == nil)
+                let badgedImage = try #require(profile.image)
+                let insets = badgedImage.alignmentRectInsets
+                #expect(badgedImage.size.width - insets.left - insets.right == 24)
+                #expect(badgedImage.size.height - insets.top - insets.bottom == 44)
+            } else {
+                #expect(item.badge == .string("2") && item.badge?.backgroundColor == nil && item.badge?.foregroundColor == nil)
+            }
+        }
+    }
+
+    @Test("Slab Select animates a cached custom badge on the full 44 pt avatar; live gates snap")
+    func slabSelectAndLiveBadgeGates() async throws {
+        guard #available(iOS 26.0, *) else { return }
+        let anonymous = try chromeSession(account: nil)
+        let account = "badge-slab-\(UUID().uuidString)"
+        let selected = try chromeSession(account: account, count: 3)
+        defer { restoreUnread(account) }
+        let actions = TestUKChromeActions(layout: .standardPhone, floatsPageTools: true, slabPhone: true, session: anonymous)
+        let controller = ChromeMembershipController()
+        let navigation = UINavigationController(rootViewController: controller)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.rootViewController = navigation
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        navigation.view.layoutIfNeeded()
+        UKRootChrome.install(on: controller, actions: actions, drawer: false)
+        let installation = try #require(UKRootChrome.existingInstallation(for: controller.navigationItem))
+        let animator = installation.profileBadge
+        let profile = installation.profile
+        let gates = BadgeTestGates(now: 20)
+        animator.clock = { gates.now }
+        animator.reduceMotion = { gates.reduce }
+        animator.stillBackground = { false }
+        animator.assistiveTechBlocksStaleBadge = { gates.assistive }
+        await selected.notificationsCenter.refresh(session: selected)
+        actions.chromeSession = selected
+        controller.chromeItem.publications.removeAll()
+        UKRootChrome.install(on: controller, actions: actions, drawer: false, animation: .accountTransition)
+        #expect(controller.chromeItem.publications.isEmpty)
+        #expect(animator.isAnimating && animator.lastAppliedSample.text == "3")
+        #expect(animator.lastAppliedSample.backgroundAlpha == 0)
+        #expect(profile.hidesSharedBackground && profile.badge == nil)
+        gates.now = 20.10
+        animator.tick()
+        #expect(animator.lastAppliedSample.backgroundAlpha > 0 && profile.hidesSharedBackground && profile.badge == nil)
+        gates.now = 20.30
+        animator.tick()
+        #expect(animator.lastAppliedSample == UKBadgeSample(text: "3", backgroundAlpha: 1, foregroundAlpha: 1, settled: true))
+        #expect(profile.hidesSharedBackground && profile.badge == nil)
+
+        selected.notificationsCenter.markSeen(["s2-guid-0", "s2-guid-1", "s2-guid-2"])
+        UKRootChrome.install(on: controller, actions: actions, drawer: false, animation: .accountTransition)
+        #expect(animator.isAnimating && profile.hidesSharedBackground && profile.badge == nil)
+        gates.now = 20.40
+        animator.tick()
+        #expect(animator.lastAppliedSample.backgroundAlpha < 1)
+        gates.reduce = true
+        animator.tick()
+        #expect(animator.lastAppliedSample.text == nil && profile.hidesSharedBackground && profile.badge == nil && !animator.isAnimating)
+        gates.reduce = false
+        #expect(installation.profile === profile)
+
+        restoreUnread(account)
+        await selected.notificationsCenter.refresh(session: selected)
+        UKRootChrome.install(on: controller, actions: actions, drawer: false, animation: .accountTransition)
+        let menu = profile.menu
+        #expect(animator.isAnimating && profile.hidesSharedBackground && profile.badge == nil)
+        gates.now = 20.75
+        animator.tick()
+        #expect(animator.lastAppliedSample.text == "3" && !animator.isAnimating && profile.menu === menu)
+        selected.notificationsCenter.markSeen(["s2-guid-0", "s2-guid-1", "s2-guid-2"])
+        UKRootChrome.install(on: controller, actions: actions, drawer: false, animation: .accountTransition)
+        #expect(animator.isAnimating)
+        gates.assistive = true
+        animator.tick()
+        #expect(animator.lastAppliedSample.text == nil && profile.hidesSharedBackground && profile.badge == nil && !animator.isAnimating)
+        gates.assistive = false
+
+        restoreUnread(account)
+        await selected.notificationsCenter.refresh(session: selected)
+        UKRootChrome.install(on: controller, actions: actions, drawer: false, animation: .accountTransition)
+        UKRootChrome.clear(on: controller)
+        #expect(profile.badge == nil && animator.lastAppliedSample.text == nil && !animator.isAnimating)
+    }
+
+    @Test("Combined avatar badge renderer preserves exact 24×44 alignment rect and caches settled badges")
+    func combinedAvatarBadgeRendererPreservesAlignmentRect() {
+        let metrics = RootProfileButton.MonogramMetrics.resolve(liquidGlassBar: true, inAccountPill: false)
+        let bare = UKAvatarBadgeRenderer.image(
+            name: "SFentonX", metrics: metrics, scale: 3,
+            sample: UKBadgeSample(text: nil, backgroundAlpha: 0, foregroundAlpha: 0, settled: true)
+        )
+        let zeroAlpha = UKAvatarBadgeRenderer.image(
+            name: "SFentonX", metrics: metrics, scale: 3,
+            sample: UKBadgeSample(text: "2", backgroundAlpha: 0, foregroundAlpha: 0, settled: false)
+        )
+        let settledA = UKAvatarBadgeRenderer.image(
+            name: "SFentonX", metrics: metrics, scale: 3,
+            sample: UKBadgeSample(text: "9+", backgroundAlpha: 1, foregroundAlpha: 1, settled: true)
+        )
+        let settledB = UKAvatarBadgeRenderer.image(
+            name: "SFentonX", metrics: metrics, scale: 3,
+            sample: UKBadgeSample(text: "9+", backgroundAlpha: 1, foregroundAlpha: 1, settled: true)
+        )
+        let midFade = UKAvatarBadgeRenderer.image(
+            name: "SFentonX", metrics: metrics, scale: 3,
+            sample: UKBadgeSample(text: "9+", backgroundAlpha: 0.45, foregroundAlpha: 0.45, settled: false)
+        )
+        let rtlTraits = UITraitCollection(layoutDirection: .rightToLeft)
+        let rtlSettled = UKAvatarBadgeRenderer.image(
+            name: "SFentonX", metrics: metrics, scale: 3,
+            sample: UKBadgeSample(text: "9+", backgroundAlpha: 1, foregroundAlpha: 1, settled: true),
+            traits: rtlTraits
+        )
+        let standardTraits = UITraitCollection { traits in
+            traits.userInterfaceStyle = .light
+            traits.accessibilityContrast = .normal
+            traits.layoutDirection = .leftToRight
+            traits.preferredContentSizeCategory = .large
+        }
+        let highContrastTraits = standardTraits.modifyingTraits { traits in
+            traits.accessibilityContrast = .high
+        }
+        let ax5Traits = standardTraits.modifyingTraits { traits in
+            traits.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
+        }
+        let standardImage = UKAvatarBadgeRenderer.image(
+            name: "SFentonX", metrics: metrics, scale: 3,
+            sample: UKBadgeSample(text: "9+", backgroundAlpha: 1, foregroundAlpha: 1, settled: true),
+            traits: standardTraits
+        )
+        let highContrastImage = UKAvatarBadgeRenderer.image(
+            name: "SFentonX", metrics: metrics, scale: 3,
+            sample: UKBadgeSample(text: "9+", backgroundAlpha: 1, foregroundAlpha: 1, settled: true),
+            traits: highContrastTraits
+        )
+        let ax5Image = UKAvatarBadgeRenderer.image(
+            name: "SFentonX", metrics: metrics, scale: 3,
+            sample: UKBadgeSample(text: "9+", backgroundAlpha: 1, foregroundAlpha: 1, settled: true),
+            traits: ax5Traits
+        )
+        #expect(bare === zeroAlpha)
+        #expect(settledA === settledB)
+        #expect(settledA !== midFade)
+        #expect(settledA !== rtlSettled)
+        #expect(standardImage !== highContrastImage)
+        #expect(standardImage !== ax5Image)
+        #expect(bare.size == CGSize(width: 44, height: 44))
+        for image in [settledA, midFade, rtlSettled, standardImage, highContrastImage, ax5Image] {
+            #expect(image.size == CGSize(width: 44 + UKAvatarBadgeRenderer.horizontalOutset * 2, height: 44))
+        }
+        for image in [bare, settledA, midFade, rtlSettled, standardImage, highContrastImage, ax5Image] {
+            let insets = image.alignmentRectInsets
+            #expect(image.size.width - insets.left - insets.right == 24)
+            #expect(image.size.height - insets.top - insets.bottom == 44)
+        }
+        // Snapped initial install must use the owning controller's traits (e.g., RTL)
+        // and settled badges must refresh when traits change (contrast, Dynamic Type, style).
+        let rtlController = UIViewController()
+        rtlController.traitOverrides.layoutDirection = .rightToLeft
+        let ltrItem = UIBarButtonItem(title: nil, image: nil, target: nil, action: nil)
+        let rtlItem = UIBarButtonItem(title: nil, image: nil, target: nil, action: nil)
+        let ltrAnimator = UKBarBadgeAnimator(item: ltrItem)
+        let rtlAnimator = UKBarBadgeAnimator(item: rtlItem)
+        let ltrController = UIViewController()
+        ltrController.traitOverrides.layoutDirection = .leftToRight
+        ltrController.traitOverrides.userInterfaceStyle = .light
+        ltrController.traitOverrides.accessibilityContrast = .normal
+        ltrController.traitOverrides.preferredContentSizeCategory = .large
+        ltrAnimator.setPresentation(.avatarOverlay(name: "SFentonX", scale: 3, metrics: metrics), owner: ltrController)
+        ltrAnimator.snap(to: "9+", owner: ltrController)
+        rtlAnimator.setPresentation(.avatarOverlay(name: "SFentonX", scale: 3, metrics: metrics), owner: rtlController)
+        rtlAnimator.snap(to: "9+", owner: rtlController)
+        #expect(ltrItem.image !== rtlItem.image)
+
+        let beforeContrast = ltrItem.image
+        ltrController.traitOverrides.accessibilityContrast = .high
+        ltrAnimator.updateOwner(ltrController)
+        let afterContrast = ltrItem.image
+        #expect(afterContrast !== beforeContrast)
+
+        ltrController.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
+        ltrAnimator.setPresentation(.avatarOverlay(name: "SFentonX", scale: 3, metrics: metrics), owner: ltrController)
+        #expect(ltrItem.image !== afterContrast)
+    }
+
+    @Test("Changed badge targets snap under motion, visibility and layout gates")
+    func changedBadgeTargetsSnapUnderGates() async throws {
+        guard #available(iOS 26.0, *) else { return }
+        let account = "badge-gates-\(UUID().uuidString)"
+        let session = try chromeSession(account: account, count: 3)
+        defer { restoreUnread(account) }
+        let actions = TestUKChromeActions(layout: Self.folded, session: session)
+        let controller = UIViewController()
+        let navigation = UINavigationController(rootViewController: controller)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.rootViewController = navigation
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        navigation.view.layoutIfNeeded()
+        await session.notificationsCenter.refresh(session: session)
+        UKRootChrome.install(on: controller, actions: actions, drawer: false)
+        let installation = try #require(UKRootChrome.existingInstallation(for: controller.navigationItem))
+        let animator = installation.bellBadge
+        let bell = installation.bell
+        let gates = BadgeTestGates(now: 30)
+        animator.clock = { gates.now }
+        animator.reduceMotion = { gates.reduce }
+        animator.stillBackground = { gates.still }
+        animator.assistiveTechBlocksStaleBadge = { false }
+        session.notificationsCenter.markSeen(["s2-guid-0"])
+        UKRootChrome.install(on: controller, actions: actions, drawer: false)
+        #expect(bell.badge == .string("2") && !animator.isAnimating)
+        session.notificationsCenter.markSeen(["s2-guid-1"])
+        gates.reduce = true
+        UKRootChrome.install(on: controller, actions: actions, drawer: false, animation: .accountTransition)
+        #expect(bell.badge == .string("1") && !animator.isAnimating)
+        gates.reduce = false
+        gates.still = true
+        session.notificationsCenter.markSeen(["s2-guid-2"])
+        UKRootChrome.install(on: controller, actions: actions, drawer: false, animation: .accountTransition)
+        #expect(bell.badge == nil && !animator.isAnimating)
+        gates.still = false
+        let restored = try chromeSession(account: "badge-restored-\(UUID().uuidString)", count: 1)
+        actions.chromeSession = restored
+        await restored.notificationsCenter.refresh(session: restored)
+        UKRootChrome.install(on: controller, actions: actions, drawer: false, animation: .accountTransition)
+        #expect(animator.isAnimating)
+        window.rootViewController = nil
+        animator.tick()
+        #expect(bell.badge == .string("1") && !animator.isAnimating)
+        window.rootViewController = navigation
+        window.makeKeyAndVisible()
+        let next = try chromeSession(account: "badge-next-\(UUID().uuidString)", count: 2)
+        actions.chromeSession = next
+        await next.notificationsCenter.refresh(session: next)
+        UKRootChrome.install(on: controller, actions: actions, drawer: false, animation: .accountTransition)
+        #expect(animator.isAnimating)
+        actions.chromeLayout = .standardPhone
+        actions.chromeFloatsPageTools = true
+        UKRootChrome.install(on: controller, actions: actions, drawer: false, animation: .accountTransition)
+        #expect(!animator.isAnimating)
+        UKRootChrome.clear(on: controller)
+        #expect(bell.badge == nil && !animator.isAnimating)
+    }
+
+    @MainActor
+    private final class BadgeTestGates {
+        var now: TimeInterval
+        var reduce = false
+        var still = false
+        var assistive = false
+        init(now: TimeInterval) { self.now = now }
+    }
+
+    private func restoreUnread(_ account: String) {
+        let key = "fst.notifications.seen"
+        var store = UserDefaults.standard.dictionary(forKey: key) ?? [:]
+        store.removeValue(forKey: account)
+        UserDefaults.standard.set(store, forKey: key)
+    }
+
+    @Test("Band selection never shows a bell, including after a selected player")
+    func bandSelectionShowsNoBellAndPlayerToBandRemovesBell() async throws {
+        let band = SelectedBandIdentity(bandType: .duets, teamKey: "fixture-1:fixture-2", displayName: "Band")
+        let anonymous = try chromeSession(account: nil)
+        let selected = try chromeSession(account: "fixture-1", count: 3)
+        let bandSession = try chromeSession(account: nil, band: band)
+        let actions = TestUKChromeActions(layout: Self.folded, session: anonymous)
+        let controller = UIViewController()
+        UKRootChrome.install(on: controller, actions: actions, drawer: true)
+        let profile = try #require(chromeItem(controller, identifier: "fst.shell.profile"))
+        actions.chromeSession = bandSession
+        UKRootChrome.install(on: controller, actions: actions, drawer: true, animation: .accountTransition)
+        #expect(chromeItem(controller, identifier: "fst.shell.notifications") == nil)
+        #expect(chromeItem(controller, identifier: "fst.shell.profile") === profile)
+        actions.chromeSession = selected
+        await selected.notificationsCenter.refresh(session: selected)
+        UKRootChrome.install(on: controller, actions: actions, drawer: true)
+        let bell = try #require(chromeItem(controller, identifier: "fst.shell.notifications"))
+        if #available(iOS 26.0, *) { #expect(bell.badge == .string("3")) }
+        selected.notificationsCenter.prepareForSelection(nil)
+        actions.chromeSession = bandSession
+        UKRootChrome.install(on: controller, actions: actions, drawer: true, animation: .accountTransition)
+        #expect(chromeItem(controller, identifier: "fst.shell.notifications") == nil)
+        #expect(bell.accessibilityLabel == "Notifications")
+        #expect(bell.accessibilityValue == "")
+        if #available(iOS 26.0, *) { #expect(bell.badge == nil) }
+    }
+
+    @Test("Account transitions classify all identity and badge changes")
+    func accountTransitionClassification() {
+        let none = UKAccountChromeSnapshot(playerId: nil, badgeText: nil)
+        let a = UKAccountChromeSnapshot(playerId: "a", badgeText: nil)
+        let aBadge = UKAccountChromeSnapshot(playerId: "a", badgeText: "2")
+        let b = UKAccountChromeSnapshot(playerId: "b", badgeText: nil)
+        #expect(UKAccountChromeTransition.between(nil, none) == .none)
+        #expect(UKAccountChromeTransition.between(nil, a) == .none)
+        #expect(UKAccountChromeTransition.between(a, a) == .none)
+        #expect(UKAccountChromeTransition.between(none, a) == .appear)
+        #expect(UKAccountChromeTransition.between(a, none) == .disappear)
+        #expect(UKAccountChromeTransition.between(a, b) == .switchAccount)
+        #expect(UKAccountChromeTransition.between(a, aBadge) == .badge)
+    }
+
+    @Test("Account animation is gated by request, visibility, layout and accessibility")
+    func animationPolicySuppressesInitialInstallLayoutChangeOffscreenTransitionReduceMotionAndStillBackground() throws {
+        let controller = UIViewController()
+        #expect(!UKRootChrome.allowsAccountAnimation(requested: .accountTransition, transition: .appear, on: controller, reduceMotion: false, stillBackground: false))
+        #expect(!UKRootChrome.allowsAccountAnimation(requested: .none, transition: .appear, on: controller, reduceMotion: false, stillBackground: false))
+        #expect(!UKRootChrome.allowsAccountAnimation(requested: .accountTransition, transition: .none, on: controller, reduceMotion: false, stillBackground: false))
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        let defaults = UserDefaults.standard
+        let previous = defaults.object(forKey: "fst.accessibility.reduceMotion")
+        defer {
+            if let previous { defaults.set(previous, forKey: "fst.accessibility.reduceMotion") }
+            else { defaults.removeObject(forKey: "fst.accessibility.reduceMotion") }
+        }
+        defaults.set(false, forKey: "fst.accessibility.reduceMotion")
+        #expect(UKRootChrome.allowsAccountAnimation(requested: .accountTransition, transition: .appear, on: controller)
+                == (!UIAccessibility.isReduceMotionEnabled && !DebugAnimationOverride.stillBackground))
+        #expect(UKRootChrome.allowsAccountAnimation(requested: .accountTransition, transition: .appear, on: controller, reduceMotion: false, stillBackground: false))
+        #expect(!UKRootChrome.allowsAccountAnimation(requested: .accountTransition, transition: .appear, on: controller, reduceMotion: true, stillBackground: false))
+        #expect(!UKRootChrome.allowsAccountAnimation(requested: .accountTransition, transition: .appear, on: controller, reduceMotion: false, stillBackground: true))
+        defaults.set(true, forKey: "fst.accessibility.reduceMotion")
+        #expect(!UKRootChrome.allowsAccountAnimation(requested: .accountTransition, transition: .appear, on: controller))
+        defaults.set(false, forKey: "fst.accessibility.reduceMotion")
+        let context = UKRootChromeInstallation.LayoutContext(
+            sectionChrome: .tabBar, pose: .standard, floatsPageTools: true, showsAccount: true, showsNotifications: true
+        )
+        #expect(context != UKRootChromeInstallation.LayoutContext(
+            sectionChrome: .verticalBar(.trailing), pose: .folded, floatsPageTools: true, showsAccount: true, showsNotifications: true
+        ))
+        let root = UIViewController()
+        let navigation = UINavigationController(rootViewController: root)
+        let navWindow = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        navWindow.rootViewController = navigation
+        navWindow.makeKeyAndVisible()
+        defer { navWindow.isHidden = true }
+        navigation.view.layoutIfNeeded()
+        #expect(root.viewIfLoaded?.window != nil)
+        #expect(root.transitionCoordinator == nil)
+        let pushed = UIViewController()
+        navigation.pushViewController(pushed, animated: true)
+        #expect(root.viewIfLoaded?.window != nil)
+        #expect(root.transitionCoordinator != nil)
+        #expect(!UKRootChrome.allowsAccountAnimation(
+            requested: .accountTransition, transition: .appear, on: root, reduceMotion: false, stillBackground: false
+        ))
+    }
+
+    @Test("Horizontal bars use UIKit item animation only for visible membership transitions")
+    func horizontalBarsAnimateBellMembershipOnSelectAndDeselect() throws {
+        let portrait = DeviceLayout.resolve(LayoutSignals(
+            size: CGSize(width: 669, height: 951), widthClass: .regular, hinge: .fullyOpen
+        ))
+        let regular = DeviceLayout.resolve(LayoutSignals(
+            size: CGSize(width: 1180, height: 820), widthClass: .regular, usesSidebarShell: true
+        ))
+        for (layout, floats) in [(portrait, true), (regular, false)] {
+            let anonymous = try chromeSession(account: nil)
+            let selected = try chromeSession(account: "fixture-1")
+            let actions = TestUKChromeActions(layout: layout, floatsPageTools: floats, session: anonymous)
+            let controller = ChromeMembershipController()
+            let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+            window.rootViewController = controller
+            window.makeKeyAndVisible()
+            defer { window.isHidden = true }
+            UKRootChrome.install(on: controller, actions: actions, drawer: false, animation: .accountTransition)
+            #expect(controller.chromeItem.publications.map(\.1) == [false])
+            controller.chromeItem.publications.removeAll()
+            let previous = UserDefaults.standard.object(forKey: "fst.accessibility.reduceMotion")
+            UserDefaults.standard.set(false, forKey: "fst.accessibility.reduceMotion")
+            defer {
+                if let previous { UserDefaults.standard.set(previous, forKey: "fst.accessibility.reduceMotion") }
+                else { UserDefaults.standard.removeObject(forKey: "fst.accessibility.reduceMotion") }
+            }
+            actions.chromeSession = selected
+            UKRootChrome.install(on: controller, actions: actions, drawer: false, animation: .accountTransition)
+            #expect(controller.chromeItem.publications.map(\.1) == [!UIAccessibility.isReduceMotionEnabled && !DebugAnimationOverride.stillBackground])
+            selected.deselectPlayer()
+            UKRootChrome.install(on: controller, actions: actions, drawer: false, animation: .accountTransition)
+            #expect(controller.chromeItem.publications.map(\.1).last == (!UIAccessibility.isReduceMotionEnabled && !DebugAnimationOverride.stillBackground))
+            let oldCount = controller.chromeItem.publications.count
+            UKRootChrome.install(on: controller, actions: actions, drawer: false, animation: .accountTransition)
+            #expect(controller.chromeItem.publications.count == oldCount)
+
+            let offscreen = ChromeMembershipController()
+            let offscreenActions = TestUKChromeActions(layout: layout, floatsPageTools: floats, session: anonymous)
+            UKRootChrome.install(on: offscreen, actions: offscreenActions, drawer: false)
+            offscreen.chromeItem.publications.removeAll()
+            offscreenActions.chromeSession = try chromeSession(account: "fixture-1")
+            UKRootChrome.install(on: offscreen, actions: offscreenActions, drawer: false, animation: .accountTransition)
+            #expect(offscreen.chromeItem.publications.map(\.1) == [false])
+
+            actions.chromeLayout = layout == portrait ? regular : portrait
+            actions.chromeFloatsPageTools = layout == portrait ? false : true
+            actions.chromeSession = try chromeSession(account: "fixture-1")
+            controller.chromeItem.publications.removeAll()
+            UKRootChrome.install(on: controller, actions: actions, drawer: false, animation: .accountTransition)
+            #expect(controller.chromeItem.publications.map(\.1) == [false])
+
+            let reduced = ChromeMembershipController()
+            let reducedWindow = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+            reducedWindow.rootViewController = reduced
+            reducedWindow.makeKeyAndVisible()
+            defer { reducedWindow.isHidden = true }
+            let reducedActions = TestUKChromeActions(layout: layout, floatsPageTools: floats, session: anonymous)
+            UKRootChrome.install(on: reduced, actions: reducedActions, drawer: false)
+            reduced.chromeItem.publications.removeAll()
+            UserDefaults.standard.set(true, forKey: "fst.accessibility.reduceMotion")
+            reducedActions.chromeSession = try chromeSession(account: "fixture-1")
+            UKRootChrome.install(on: reduced, actions: reducedActions, drawer: false, animation: .accountTransition)
+            #expect(reduced.chromeItem.publications.map(\.1) == [false])
+            UserDefaults.standard.set(false, forKey: "fst.accessibility.reduceMotion")
+        }
+    }
+
+    @Test("Bell transitions preserve identifiers, exact labels and reading order at AX5")
+    func accessibilityAfterBellTransitions() async throws {
+        let session = try chromeSession(account: "fixture-1", count: 12)
+        let actions = TestUKChromeActions(layout: Self.folded, session: session)
+        let controller = UIViewController()
+        let navigation = UINavigationController(rootViewController: controller)
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        let window = scene.map { UIWindow(windowScene: $0) }
+            ?? UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
+        window.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
+        window.rootViewController = navigation
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        navigation.view.layoutIfNeeded()
+        #expect(controller.traitCollection.preferredContentSizeCategory == .accessibilityExtraExtraExtraLarge)
+
+        await session.notificationsCenter.refresh(session: session)
+        UKRootChrome.install(on: controller, actions: actions, drawer: true)
+        navigation.navigationBar.setNeedsLayout()
+        navigation.navigationBar.layoutIfNeeded()
+        let group = try #require(controller.navigationItem.trailingItemGroups.first)
+        let bell = try #require(group.barButtonItems.first)
+        let profile = try #require(group.barButtonItems.last)
+        #expect(group.barButtonItems.map(\.accessibilityIdentifier) == ["fst.shell.notifications", "fst.shell.profile"])
+        #expect(bell.accessibilityLabel == "Notifications, 12 unread")
+        #expect(bell.accessibilityValue == "")
+        #expect(bell.accessibilityHint == nil)
+        #expect(profile.accessibilityLabel == "Profile: Fixture Player 1")
+        #expect(profile.accessibilityHint == RootProfileButton.accessibilityHint(hasPlayer: true))
+        if #available(iOS 26.0, *) { #expect(bell.badge == .string("9+")) }
+        let renderedBefore = renderedIdentifiers(
+            in: navigation.navigationBar, matching: ["fst.shell.notifications", "fst.shell.profile"]
+        )
+        if !renderedBefore.isEmpty {
+            #expect(renderedBefore.map(\.identifier) == ["fst.shell.notifications", "fst.shell.profile"])
+            #expect(renderedBefore.first?.label == "Notifications, 12 unread")
+            #expect(renderedBefore.last?.label == "Profile: Fixture Player 1")
+        }
+
+        session.deselectPlayer()
+        UKRootChrome.install(on: controller, actions: actions, drawer: true)
+        navigation.navigationBar.setNeedsLayout()
+        navigation.navigationBar.layoutIfNeeded()
+        #expect(controller.navigationItem.trailingItemGroups.first?.barButtonItems.map(\.accessibilityIdentifier) == ["fst.shell.profile"])
+        #expect(bell.accessibilityLabel == "Notifications")
+        #expect(bell.accessibilityValue == "")
+        #expect(profile.accessibilityLabel == "Choose Profile")
+        let renderedAfter = renderedIdentifiers(
+            in: navigation.navigationBar, matching: ["fst.shell.notifications", "fst.shell.profile"]
+        )
+        #expect(!renderedAfter.contains(where: { $0.identifier == "fst.shell.notifications" }))
+        if let renderedProfile = renderedAfter.first {
+            #expect(renderedProfile.identifier == "fst.shell.profile")
+            #expect(renderedProfile.label == "Choose Profile")
+        }
+    }
+
+    private func renderedIdentifiers(
+        in root: UIView, matching identifiers: Set<String>
+    ) -> [(identifier: String, label: String?)] {
+        var found: [(identifier: String, label: String?)] = []
+        func visit(_ object: Any) {
+            if let view = object as? UIView {
+                guard !view.isHidden, view.alpha > 0.01 else { return }
+                if let id = view.accessibilityIdentifier, identifiers.contains(id) {
+                    found.append((id, view.accessibilityLabel))
+                }
+                if let elements = view.accessibilityElements {
+                    for element in elements { visit(element) }
+                }
+                for child in view.subviews { visit(child) }
+            } else if let element = object as? UIAccessibilityElement,
+                      let id = element.accessibilityIdentifier, identifiers.contains(id) {
+                found.append((id, element.accessibilityLabel))
+            }
+        }
+        visit(root)
+        return found
+    }
+
+    private func chromeItem(_ controller: UIViewController, identifier: String) -> UIBarButtonItem? {
+        let item = controller.navigationItem
+        return (item.trailingItemGroups.flatMap(\.barButtonItems) + (item.rightBarButtonItems ?? [])).first {
+            $0.accessibilityIdentifier == identifier
+        }
+    }
+
+    private func chromeSession(
+        account: String?, count: Int = 0, countsByAccount: [String: Int] = [:], band: SelectedBandIdentity? = nil
+    ) throws -> FestivalSession {
+        let client = try FestivalAPI(
+            baseURL: URL(string: "http://localhost")!,
+            transport: S2NotificationsTransport(rowCount: count, countsByAccount: countsByAccount)
+        )
+        let defaults = try #require(UserDefaults(suiteName: "fst.tests.chrome.\(UUID().uuidString)"))
+        if let account {
+            restoreUnread(account)
+            defaults.set(Data("""
+            {"accountId":"\(account)","displayName":"Fixture Player 1"}
+            """.utf8), forKey: SelectedPlayerIdentity.storageKey)
+        }
+        return FestivalSession(factory: { client }, selectionStorage: defaults, debugSelectedBand: band)
+    }
+
     @Test("Forwarded split tools keep Back and do not add a drawer")
     func forwardedSplitToolsHaveOneOwner() throws {
         let leading = UIViewController()
@@ -1623,9 +2503,11 @@ struct NotificationSeenVisibilityTests {
 /// Keyless notifications fixture for the hosted iOS visibility test.
 private actor S2NotificationsTransport: HTTPTransport {
     private let rowCount: Int
+    private let countsByAccount: [String: Int]
 
-    init(rowCount: Int = 24) {
+    init(rowCount: Int = 24, countsByAccount: [String: Int] = [:]) {
         self.rowCount = rowCount
+        self.countsByAccount = countsByAccount
     }
 
     func send(_ request: URLRequest) async throws -> HTTPResult {
@@ -1647,11 +2529,13 @@ private actor S2NotificationsTransport: HTTPTransport {
                "difficulty":null,"pathArtifactGenerationId":null}
             ]}
             """.utf8), headers: headers)
-        case "/api/player/fixture-1/notifications":
-            let rows = (0..<rowCount).map { index in
+        case let path where path.hasPrefix("/api/player/") && path.hasSuffix("/notifications"):
+            let accountId = path.split(separator: "/").dropFirst(2).first.map(String.init) ?? "fixture-1"
+            let count = countsByAccount[accountId] ?? rowCount
+            let rows = (0..<count).map { index in
                 """
                 {"eventId":\(index + 1),"notificationGuid":"s2-guid-\(index)",
-                 "accountId":"fixture-1","eventKind":"player_fc_achieved",
+                 "accountId":"\(accountId)","eventKind":"player_fc_achieved",
                  "songId":"fixture-song","instrument":"Solo_Bass",
                  "detectedAt":"2024-01-04T00:00:00Z",
                  "expiresAt":"2024-02-04T00:00:00Z"}
@@ -1661,6 +2545,11 @@ private actor S2NotificationsTransport: HTTPTransport {
             {"generatedAt":"2024-01-05T00:00:00Z","expiresAfterHours":72,
              "sourceRunId":1,"sourceCompletedAt":"2024-01-05T00:00:00Z",
              "notificationsGenerated":true,"items":[\(rows.joined(separator: ","))]}
+            """.utf8), headers: headers)
+        case let path where path.hasPrefix("/api/player/"):
+            let accountId = path.split(separator: "/").dropFirst(2).first.map(String.init) ?? "fixture-1"
+            return HTTPResult(status: 200, data: Data("""
+            {"accountId":"\(accountId)","displayName":null,"totalScores":0,"scores":[]}
             """.utf8), headers: headers)
         default:
             throw FestivalAPIError.httpStatus(404)
@@ -1749,6 +2638,7 @@ struct UIKitNotificationSeenTests {
                 drawer: true
             )
 
+            let installation = try #require(UKRootChrome.existingInstallation(for: controller.navigationItem))
             let profile = try #require(controller.navigationItem.rightBarButtonItems?.first)
             let suffix = count == 1 ? "1 unread notification" : "\(count) unread notifications"
             #expect(profile.accessibilityLabel == "Profile: Fixture Player 1, \(suffix)")
@@ -1756,9 +2646,10 @@ struct UIKitNotificationSeenTests {
             #expect((profile.menu?.children.last as? UIAction)?.subtitle
                     == (count == 0 ? nil : "\(count) unread"))
             if #available(iOS 26.0, *) {
-                #expect(profile.badge == NotificationBadge.text(unreadCount: count)
-                    .map { UIBarButtonItem.Badge.string($0) })
+                #expect(profile.badge == nil)
+                #expect(profile.hidesSharedBackground)
             }
+            #expect(installation.profileBadge.lastAppliedSample.text == NotificationBadge.text(unreadCount: count))
         }
 
         @Test("The selected avatar carries its badge and fixed Profile/Notifications menu")
@@ -1786,9 +2677,11 @@ struct UIKitNotificationSeenTests {
 
             UKRootChrome.install(on: controller, actions: actions, drawer: true)
 
+            let installation = try #require(UKRootChrome.existingInstallation(for: controller.navigationItem))
             let items = try #require(controller.navigationItem.rightBarButtonItems)
-            #expect(items.count == 1)
+            #expect(items.count == 3)
             let profile = try #require(items.first)
+            #expect(items.last?.customView is UKSyncActivityIndicator)
             #expect(profile.accessibilityIdentifier == "fst.shell.profile")
             #expect(profile.menu?.children.map(\.title) == ["Profile", "Notifications"])
             #expect((profile.menu?.children.last as? UIAction)?.subtitle == "3 unread")
@@ -1798,11 +2691,24 @@ struct UIKitNotificationSeenTests {
                     "Profile: Fixture Player 1, 3 unread notifications")
             #expect(profile.accessibilityValue == "")
             #expect(profile.accessibilityHint == "Shows Profile and Notifications")
-            #expect(profile.image?.size.width == 30)
-            #expect(profile.image?.alignmentRectInsets == .zero)
+            let image = try #require(profile.image)
+            let insets = image.alignmentRectInsets
+            let metrics = RootProfileButton.MonogramMetrics.current(inAccountPill: false)
+            #expect(image.size == CGSize(
+                width: metrics.diameter + UKAvatarBadgeRenderer.horizontalOutset * 2,
+                height: metrics.diameter
+            ))
+            #expect(image.size.width - insets.left - insets.right == metrics.diameter - metrics.overhang * 2)
+            #expect(image.size.height - insets.top - insets.bottom == metrics.diameter)
+            #expect(installation.profileBadge.lastAppliedSample.text == "3")
             if #available(iOS 26.0, *) {
-                #expect(profile.badge == UIBarButtonItem.Badge.string("3"))
-                #expect(!profile.hidesSharedBackground)
+                #expect(metrics.diameter == 44)
+                #expect(image.size.width - insets.left - insets.right == 24)
+                #expect(profile.badge == nil)
+                #expect(profile.hidesSharedBackground)
+            } else {
+                #expect(metrics.diameter == 30)
+                #expect(image.size.width - insets.left - insets.right == 30)
             }
 
             let originalMenu = try #require(profile.menu)

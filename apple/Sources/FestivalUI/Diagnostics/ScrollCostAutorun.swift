@@ -82,6 +82,11 @@ public enum ScrollCostAutorun {
             if let window = ScrollCostDriver.keyWindow() {
                 result += " " + LayerTreeCensus.summary(root: window.layer)
                 result += " " + PaintCensus.summary(root: window.layer)
+                let surface = UKCardView.resolvedSurface(window.traitCollection)
+                result += String(
+                    format: " card_opacity=%.3f card_fill_alpha=%.3f card_fill_opaque=%d",
+                    UKCardOpacity.effective, surface.alpha, surface.isOpaque ? 1 : 0
+                )
                 if let path = ProcessInfo.processInfo.environment["FST_PERF_PAINT_DUMP"], !path.isEmpty {
                     let report = PaintCensus.effectReport(root: window.layer).joined(separator: "\n") + "\n--\n"
                     if let handle = FileHandle(forWritingAtPath: path) {

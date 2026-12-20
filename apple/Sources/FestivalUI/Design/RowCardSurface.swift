@@ -177,9 +177,9 @@ enum RowCardStyle {
     /// Under system Increase Contrast the glass darkens by 6–8 levels; 88% matches it.
     static let tintRGB = (red: 15.0 / 255, green: 17.0 / 255, blue: 23.0 / 255)
     /// Opacity of the tint over the material (shared with the UIKit port's `UKCardView`).
-    static let baseTintOpacity = 0.68
+    static let baseTintOpacity = CardBackgroundOpacity.baseTintOpacity
     /// Opacity of the tint under system Increase Contrast.
-    static let contrastTintOpacity = 0.88
+    static let contrastTintOpacity = CardBackgroundOpacity.contrastTintOpacity
     /// Rim opacity at the card's top edge.
     static let rimTopOpacity = 0.14
     /// Rim opacity at the card's bottom edge (and the sides of rows below a group's first).

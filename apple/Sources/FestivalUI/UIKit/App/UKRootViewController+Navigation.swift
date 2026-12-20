@@ -413,7 +413,8 @@ extension UKRootViewController: UKSectionStackHost {
             drawerReload()
             refreshBackground()
         }
-        refreshChrome()
+        refreshChrome(for: stack)
+        updateFloatingTools()
     }
 
     func stackReturn(_ stack: UKSectionStack, to origin: FestivalSection) {

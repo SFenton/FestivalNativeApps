@@ -1021,6 +1021,7 @@ extension UKSongsViewController: UKContentColumnProviding {
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
         jumpGeneration &+= 1
+        restoreBottomEndOnTextSize = false
     }
 
     func scrollViewDidEndDragging(

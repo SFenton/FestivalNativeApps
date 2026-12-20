@@ -156,6 +156,7 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
 
     let listContainer = UIView()
     var lastPlacement: SongsFilterFieldPlacement?
+    var restoreBottomEndOnTextSize = false
     var quickLinksKey: [String] = []
     var teleporting = false
     var debugPushed = false
@@ -389,6 +390,7 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
     override func traitCollectionDidChange(_ previous: UITraitCollection?) {
         super.traitCollectionDidChange(previous)
         if previous?.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory {
+            if lastPlacement == .bottom && isRestingAtBottomEnd { restoreBottomEndOnTextSize = true }
             reconfigureRows()
             scrollChromeNeedsTextSizeUpdate = true
             view.setNeedsLayout()
@@ -401,6 +403,11 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
                 self.updateScrollChrome()
                 // Duo bottom actions drop their labels at accessibility sizes.
                 if self.lastPlacement == .bottom { self.updateTools(pipeline: self.makePipeline()) }
+                if self.restoreBottomEndOnTextSize {
+                    self.restoreBottomEndOnTextSize = false
+                    self.view.layoutIfNeeded()
+                    self.restoreBottomEndIfIdle()
+                }
             }
         }
         if previous?.accessibilityContrast != traitCollection.accessibilityContrast {

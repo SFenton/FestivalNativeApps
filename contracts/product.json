@@ -206,6 +206,14 @@
       "states": ["settings-row", "presented", "scrolled", "dismissed", "large-text"],
       "testId": "fst.privacy-policy.*",
       "spec": ".agents/controls/privacy-policy/spec.md"
+    },
+    {
+      "id": "card-background-opacity",
+      "status": "pending",
+      "source": "FortniteFestivalWeb/src/pages/settings/SettingsPage.tsx:560",
+      "states": ["default", "preview", "committed", "opaque", "relaunch-persisted", "reset", "system-reduce-transparency", "app-reduce-transparency", "app-increase-contrast", "system-increase-contrast", "largest-text"],
+      "testId": "fst.settings.card-background-opacity",
+      "spec": ".agents/controls/card-background-opacity/spec.md"
     }
   ],
   "testIds": {
@@ -224,6 +232,7 @@
     "fst.empty-state.*": "app-navigation",
     "fst.coming-soon": "app-navigation",
     "fst.settings.feedback.*": "feedback-form",
+    "fst.settings.card-background-opacity": "card-background-opacity",
     "fst.settings.privacy-policy": "privacy-policy",
     "fst.privacy-policy.*": "privacy-policy",
     "fst.settings.*": "settings",

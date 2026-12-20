@@ -17,14 +17,14 @@ public enum FestivalLaunchResets {
             PagePreferenceStore().resetAll()
         }
         if ProcessInfo.processInfo.environment["FST_UI_TEST_RESET_VISUALS"] == "1" {
-            for key in [
-                "fst.accessibility.reduceMotion",
-                "fst.accessibility.disableAnimatedArtwork",
-                "fst.accessibility.lessTransparency",
-                "fst.accessibility.moreContrast",
-            ] {
-                UserDefaults.standard.removeObject(forKey: key)
-            }
+            resetVisuals(in: .standard)
+        }
+        if let raw = ProcessInfo.processInfo.environment["FST_DEBUG_CARD_OPACITY"],
+           let opacity = Double(raw) {
+            UserDefaults.standard.set(
+                CardBackgroundOpacity.normalized(opacity),
+                forKey: CardBackgroundOpacity.storageKey
+            )
         }
         if ProcessInfo.processInfo.environment["FST_UI_TEST_RESET_SONG_CARDS"] == "1" {
             for key in [
@@ -62,6 +62,21 @@ public enum FestivalLaunchResets {
             )
         }
         #endif
+    }
+
+    /// Clears just the visual launch-test preferences in the supplied defaults domain.
+    ///
+    /// - Parameter store: The defaults domain to clear.
+    static func resetVisuals(in store: UserDefaults) {
+        for key in [
+            "fst.accessibility.reduceMotion",
+            "fst.accessibility.disableAnimatedArtwork",
+            "fst.accessibility.lessTransparency",
+            "fst.accessibility.moreContrast",
+            CardBackgroundOpacity.storageKey,
+        ] {
+            store.removeObject(forKey: key)
+        }
     }
 
     /// Sanitizes page preferences synchronously before either app creates its first window.

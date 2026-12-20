@@ -30,6 +30,45 @@ extension UKChromeActions {
 
 // MARK: - Bar items
 
+/// Why a chrome install runs; only selection/badge observations may animate account chrome.
+enum UKChromeAnimation: Equatable {
+    case none
+    case accountTransition
+}
+
+/// Selection-visible account chrome state for one installed navigation item.
+struct UKAccountChromeSnapshot: Equatable {
+    let playerId: String?
+    let badgeText: String?
+}
+
+/// Account chrome transition between two snapshots on the same layout context.
+enum UKAccountChromeTransition: Equatable {
+    case none
+    case appear
+    case switchAccount
+    case disappear
+    case badge
+
+    /// Classifies the change between consecutive snapshots.
+    ///
+    /// - Parameters:
+    ///   - old: The previous snapshot, if the item has already been installed.
+    ///   - new: The current account state.
+    /// - Returns: The transition to apply, or `.none` for an initial or unchanged state.
+    static func between(
+        _ old: UKAccountChromeSnapshot?, _ new: UKAccountChromeSnapshot
+    ) -> Self {
+        guard let old, old != new else { return .none }
+        switch (old.playerId, new.playerId) {
+        case (nil, .some): return .appear
+        case (.some, nil): return .disappear
+        case let (a?, b?) where a != b: return .switchAccount
+        default: return .badge
+        }
+    }
+}
+
 /// Builds the shell's bar items: Back or hamburger, the notifications bell and profile
 /// button, then the page's contextual group. The UIKit counterpart of
 /// `FestivalRootChrome`, `FestivalRootTrailingItems`, `DrawerButton`,
@@ -37,6 +76,10 @@ extension UKChromeActions {
 /// SwiftUI ones.
 @MainActor
 enum UKRootChrome {
+    private enum BadgePlan {
+        case preserve, animate, snap
+    }
+
     // MARK: Drawer button
 
     /// Updates a stable drawer item without replacing the object that owns an open menu.
@@ -60,6 +103,18 @@ enum UKRootChrome {
 
     // MARK: Account group
 
+    /// Resolves account membership identically for installation and horizontal publication.
+    private static func accountMode(
+        actions: any UKChromeActions, showsNotifications: Bool
+    ) -> RootAccountChrome {
+        RootAccountChrome.resolve(
+            hasPlayer: actions.chromeSession.selectedPlayer != nil,
+            showsNotifications: showsNotifications,
+            floatsPageTools: actions.chromeFloatsPageTools,
+            pose: actions.chromeLayout.pose
+        )
+    }
+
     /// The bell (with a selected player) and the profile button, bell first.
     ///
     /// - Parameters:
@@ -71,18 +126,14 @@ enum UKRootChrome {
         actions: any UKChromeActions, showsNotifications: Bool,
         installation: UKRootChromeInstallation
     ) -> [UIBarButtonItem] {
-        let session = actions.chromeSession
         let layout = actions.chromeLayout
-        let mode = RootAccountChrome.resolve(
-            hasPlayer: session.selectedPlayer != nil,
-            showsNotifications: showsNotifications,
-            floatsPageTools: actions.chromeFloatsPageTools,
-            pose: layout.pose
-        )
+        let mode = accountMode(actions: actions, showsNotifications: showsNotifications)
         var items: [UIBarButtonItem] = []
         if case .separate(bell: true, _) = mode {
             let bell = configureBellItem(installation.bell, actions: actions)
             items.append(bell)
+        } else {
+            resetBellItem(installation)
         }
         let profile = configureProfileItem(
             installation.profile, actions: actions, mode: mode, installation: installation
@@ -99,7 +150,8 @@ enum UKRootChrome {
     private static func configureBellItem(
         _ item: UIBarButtonItem, actions: any UKChromeActions
     ) -> UIBarButtonItem {
-        let count = actions.chromeSession.notificationsCenter.unreadCount
+        let session = actions.chromeSession
+        let count = session.notificationsCenter.unreadBadgeCount(forAccount: session.selectedPlayer?.accountId)
         let image = UIImage(systemName: "bell")
         let action = UIAction(title: "Notifications", image: image) { [weak actions] _ in
             actions?.chromeOpenNotifications()
@@ -112,11 +164,15 @@ enum UKRootChrome {
         item.accessibilityValue = ""
         item.accessibilityIdentifier = "fst.shell.notifications"
         assignIdentifier("fst.shell.notifications", to: item)
-        let text = NotificationBadge.text(unreadCount: count)
-        if #available(iOS 26.0, *) {
-            item.badge = text.map { UIBarButtonItem.Badge.string($0) }
-        }
         return item
+    }
+
+    /// Clears retained bell state even when it is excluded from the account group.
+    private static func resetBellItem(_ installation: UKRootChromeInstallation) {
+        installation.bellBadge.snap(to: nil, invokeOnSettled: false)
+        let item = installation.bell
+        item.accessibilityLabel = NotificationBadge.accessibilityLabel(unreadCount: 0)
+        item.accessibilityValue = ""
     }
 
     /// Updates a stable profile item as identity and rail presentation change.
@@ -129,24 +185,22 @@ enum UKRootChrome {
         let scale = UIScreen.main.scale
         let name = session.selectedPlayer?.displayName
         let isVertical = layout.sectionChrome.isVerticalBar
-        let unread = session.notificationsCenter.unreadCount
-        let usesSlabBadgedPill: Bool
-        if actions.chromeIsSlabPhone, case .combinedMenu = mode, unread > 0 {
-            usesSlabBadgedPill = true
-        } else {
-            usesSlabBadgedPill = false
-        }
+        let unread = session.notificationsCenter.unreadBadgeCount(forAccount: session.selectedPlayer?.accountId)
         let action = UIAction { [weak actions] _ in actions?.chromePressProfile() }
         if let name {
-            let metrics = RootProfileButton.MonogramMetrics.current(
-                inAccountPill: isVertical || !mode.avatarFillsItem || usesSlabBadgedPill
-            )
             action.title = "Profile: \(name)"
-            let image = UKMonogram.image(
-                name: name, size: metrics.diameter, scale: scale, outlined: metrics.outlined,
-                overhang: metrics.overhang
-            )
-            item.image = image
+            // `.combinedMenu` owns its 44 pt glassless avatar + custom fading badge inside
+            // `installation.profileBadge` so mid-fade frames are never clobbered.
+            if case .combinedMenu = mode {
+                // Image is written synchronously by `commitBadges()` immediately after.
+            } else {
+                let inPill = isVertical || !mode.avatarFillsItem
+                let metrics = RootProfileButton.MonogramMetrics.current(inAccountPill: inPill)
+                item.image = UKMonogram.image(
+                    name: name, size: metrics.diameter, scale: scale, outlined: metrics.outlined,
+                    overhang: metrics.overhang
+                )
+            }
         } else {
             action.title = "Choose Profile"
             item.image = UIImage(systemName: "person.crop.circle")
@@ -154,8 +208,7 @@ enum UKRootChrome {
         item.primaryAction = action
         item.tintColor = BrandUIColors.textPrimary
         if #available(iOS 26.0, *) {
-            item.hidesSharedBackground = name != nil && !isVertical
-                && mode.avatarFillsItem && !usesSlabBadgedPill
+            item.hidesSharedBackground = name != nil && !isVertical && mode.avatarFillsItem
         }
         item.accessibilityIdentifier = "fst.shell.profile"
         assignIdentifier("fst.shell.profile", to: item)
@@ -189,10 +242,6 @@ enum UKRootChrome {
             }
             item.primaryAction = nil
             item.preferredMenuElementOrder = .fixed
-            if #available(iOS 26.0, *) {
-                item.badge = NotificationBadge.text(unreadCount: count)
-                    .map { UIBarButtonItem.Badge.string($0) }
-            }
             item.accessibilityLabel = NotificationBadge.accountAccessibilityLabel(
                 displayName: name, unreadCount: count
             )
@@ -200,7 +249,6 @@ enum UKRootChrome {
             item.accessibilityHint = RootProfileButton.menuAccessibilityHint
         } else {
             item.menu = nil
-            if #available(iOS 26.0, *) { item.badge = nil }
             installation.profileMenuKey = nil
             item.preferredMenuElementOrder = .automatic
             item.primaryAction = action
@@ -238,7 +286,7 @@ enum UKRootChrome {
     /// Keeps the sync indicator in the top horizontal header in every pose. On a Duo
     /// vertical bar the account and page items move to the rail, while the 27.1
     /// `.horizontalOnly` axis keeps this status slot trailing-aligned in the horizontal
-    /// navigation bar beside the title (page-tools-and-nav-chrome R44).
+    /// navigation bar beside the title (page-tools-and-nav-chrome R46).
     ///
     /// - Parameters:
     ///   - item: The retained sync activity item.
@@ -254,6 +302,28 @@ enum UKRootChrome {
 
     // MARK: Installing
 
+    /// Whether an account change may animate on this visible, non-transitioning owner.
+    ///
+    /// - Parameters:
+    ///   - requested: The reason the chrome is being installed.
+    ///   - transition: The per-installation account change.
+    ///   - controller: The owner whose visibility and navigation transition are checked.
+    ///   - reduceMotion: Effective Reduce Motion setting (defaults to ``UKAccessibility/reduceMotion``).
+    ///   - stillBackground: Debug still-background override (defaults to ``DebugAnimationOverride/stillBackground``).
+    /// - Returns: Whether native account motion is allowed.
+    static func allowsAccountAnimation(
+        requested: UKChromeAnimation, transition: UKAccountChromeTransition, on controller: UIViewController,
+        reduceMotion: Bool = UKAccessibility.reduceMotion,
+        stillBackground: Bool = DebugAnimationOverride.stillBackground
+    ) -> Bool {
+        requested == .accountTransition
+            && transition != .none
+            && controller.viewIfLoaded?.window != nil
+            && controller.transitionCoordinator == nil
+            && !reduceMotion
+            && !stillBackground
+    }
+
     /// Puts the shell's items on a page's navigation item.
     ///
     /// - Parameters:
@@ -264,16 +334,36 @@ enum UKRootChrome {
     ///   - forwardsPageItems: The actions may come from other pages in an active split.
     ///   - showsAccount: Whether this bar owns the window's account group.
     ///   - showsNotifications: Whether that group includes the bell.
+    ///   - animation: Whether a selection/badge observation may animate.
     static func install(
         on controller: UIViewController, actions: any UKChromeActions, drawer: Bool,
         pageItems: [UIBarButtonItem] = [],
         forwardsPageItems: Bool = false,
-        showsAccount: Bool = true, showsNotifications: Bool = true
+        showsAccount: Bool = true, showsNotifications: Bool = true, animation: UKChromeAnimation = .none
     ) {
         let item = controller.navigationItem
         let installation = installation(for: item)
         let chrome = actions.chromeLayout.sectionChrome
         let vertical = chrome.isVerticalBar
+        let session = actions.chromeSession
+        let count = session.notificationsCenter.unreadBadgeCount(forAccount: session.selectedPlayer?.accountId)
+        let badgeText = NotificationBadge.text(unreadCount: count)
+        let layoutContext = UKRootChromeInstallation.LayoutContext(
+            sectionChrome: chrome, pose: actions.chromeLayout.pose,
+            floatsPageTools: actions.chromeFloatsPageTools, showsAccount: showsAccount,
+            showsNotifications: showsNotifications
+        )
+        let snapshot = UKAccountChromeSnapshot(
+            playerId: session.selectedPlayer?.accountId, badgeText: badgeText
+        )
+        let sameLayout = installation.lastLayoutContext == layoutContext
+        let transition = sameLayout
+            ? UKAccountChromeTransition.between(installation.lastAccountSnapshot, snapshot) : .none
+        let baseLiveMotion = sameLayout && controller.viewIfLoaded?.window != nil && controller.transitionCoordinator == nil
+        let allowsBarMotion = sameLayout && allowsAccountAnimation(requested: animation, transition: transition, on: controller)
+        let shouldAnimateBar = allowsBarMotion && (transition == .appear || transition == .disappear)
+        let shouldAnimateAccountLayout = allowsBarMotion
+        let mode = accountMode(actions: actions, showsNotifications: showsNotifications)
         if #available(iOS 27.1, *) {
             if item.verticalBarCompressionBehavior != (vertical ? .prefersBarItems : .automatic) {
                 item.verticalBarCompressionBehavior = vertical ? .prefersBarItems : .automatic
@@ -290,27 +380,8 @@ enum UKRootChrome {
         for pageItem in page {
             applyRailPlacement(highPriority: false, to: pageItem, chrome: chrome)
         }
-        let account = showsAccount
-            ? accountItems(actions: actions, showsNotifications: showsNotifications, installation: installation)
-            : []
         applySyncPlacement(to: installation.syncActivity, chrome: chrome)
-        if vertical {
-            // Every page action has one rail group with a native representative. The
-            // account group is independent and its items are high-priority, so the tab
-            // rail and page group may compress without moving Profile away. The sync
-            // group is horizontal-only: it stays right-aligned in the top header.
-            installation.updatePageGroup(page)
-            sync(account, in: installation.accountGroup)
-            var groups: [UIBarButtonItemGroup] = []
-            if !account.isEmpty { groups.append(installation.accountGroup) }
-            groups.append(installation.syncGroup)
-            if !page.isEmpty { groups.append(installation.pageGroup) }
-            if !(item.rightBarButtonItems ?? []).isEmpty { item.rightBarButtonItems = [] }
-            if !sameObjects(item.trailingItemGroups, groups) { item.trailingItemGroups = groups }
-        } else {
-            if !item.trailingItemGroups.isEmpty { item.trailingItemGroups = [] }
-            // Bar order leading→trailing is [page tools][space][bell][profile]; UIKit's
-            // `rightBarButtonItems` lists trailing-most first.
+        func buildHorizontalTrailing(_ account: [UIBarButtonItem]) -> [UIBarButtonItem] {
             var ordered = page
             if !page.isEmpty, !account.isEmpty, #available(iOS 26.0, *),
                RootChromeTrailingGroups.separatesAccount(chrome: chrome) {
@@ -322,15 +393,152 @@ enum UKRootChrome {
             ordered.append(installation.syncActivity)
             if !account.isEmpty { ordered.append(installation.syncSpacer) }
             ordered += account
-            let trailing = Array(ordered.reversed())
-            if !sameObjects(item.rightBarButtonItems ?? [], trailing) {
-                item.rightBarButtonItems = trailing
+            return Array(ordered.reversed())
+        }
+        let expectedAccount: [UIBarButtonItem]
+        if showsAccount {
+            if case .separate(bell: true, _) = mode {
+                expectedAccount = [installation.bell, installation.profile]
+            } else {
+                expectedAccount = [installation.profile]
+            }
+        } else {
+            expectedAccount = []
+        }
+        let changesMembership = !sameObjects(item.rightBarButtonItems ?? [], buildHorizontalTrailing(expectedAccount))
+        let itemInsertsWithBar = vertical ? shouldAnimateBar : shouldAnimateBar && changesMembership
+        func badgePlan(for animator: UKBarBadgeAnimator, target: String?) -> BadgePlan {
+            let animatorLiveMotion = baseLiveMotion && !animator.reduceMotion() && !animator.stillBackground()
+            let animatorAllowsAccount = animatorLiveMotion && animation == .accountTransition && transition != .none
+            let preserves = animatorLiveMotion && !itemInsertsWithBar
+                && animator.isAnimating
+                && target == animator.timeline.targetText
+                && !(animator.timeline.isPresentingStaleText && animator.assistiveTechBlocksStaleBadge())
+            if preserves { return .preserve }
+            let starts = animatorAllowsAccount && !itemInsertsWithBar
+                && target != animator.timeline.targetText
+                && !(animator.assistiveTechBlocksStaleBadge()
+                    && (target == nil || (animator.isPresentingBadge && animator.timeline.presentedText != target)))
+            if starts { return .animate }
+            return .snap
+        }
+        func configureAccount() -> [UIBarButtonItem] {
+            guard showsAccount else {
+                resetBellItem(installation)
+                return []
+            }
+            return accountItems(
+                actions: actions, showsNotifications: showsNotifications, installation: installation
+            )
+        }
+        func commitBadges() {
+            if !showsAccount {
+                installation.bellBadge.snap(to: nil, owner: controller)
+                installation.profileBadge.setPresentation(.nativeBadge, owner: controller)
+                installation.profileBadge.snap(to: nil, owner: controller)
+            } else if case .separate(bell: true, _) = mode {
+                installation.profileBadge.setPresentation(.nativeBadge, owner: controller)
+                installation.profileBadge.snap(to: nil, owner: controller)
+                switch badgePlan(for: installation.bellBadge, target: badgeText) {
+                case .preserve: installation.bellBadge.updateOwner(controller)
+                case .animate: installation.bellBadge.setTarget(badgeText, animated: true, owner: controller)
+                case .snap: installation.bellBadge.snap(to: badgeText, owner: controller)
+                }
+            } else if case .combinedMenu = mode, let name = session.selectedPlayer?.displayName {
+                installation.bellBadge.snap(to: nil, owner: controller)
+                let bareMetrics = RootProfileButton.MonogramMetrics.current(inAccountPill: false)
+                let plan = badgePlan(for: installation.profileBadge, target: badgeText)
+                installation.profileBadge.setPresentation(
+                    .avatarOverlay(name: name, scale: UIScreen.main.scale, metrics: bareMetrics),
+                    owner: controller
+                )
+                switch plan {
+                case .preserve: installation.profileBadge.updateOwner(controller)
+                case .animate: installation.profileBadge.setTarget(badgeText, animated: true, owner: controller)
+                case .snap: installation.profileBadge.snap(to: badgeText, owner: controller)
+                }
+            } else {
+                installation.bellBadge.snap(to: nil, owner: controller)
+                installation.profileBadge.setPresentation(.nativeBadge, owner: controller)
+                installation.profileBadge.snap(to: nil, owner: controller)
             }
         }
+        if vertical {
+            // Every page action has one rail group with a native representative. The
+            // account group is independent and its items are the only high-priority ones,
+            // so the tab rail and page group may compress without moving Profile away.
+            installation.updatePageGroup(page)
+            if !(item.rightBarButtonItems ?? []).isEmpty { item.rightBarButtonItems = [] }
+            func applyVertical(commitBadgesInPlace: Bool = false) {
+                let account = configureAccount()
+                if commitBadgesInPlace { commitBadges() }
+                installation.replaceAccountGroupIfNeeded(with: account)
+                var groups: [UIBarButtonItemGroup] = []
+                if !account.isEmpty { groups.append(installation.accountGroup) }
+                groups.append(installation.syncGroup)
+                if !page.isEmpty { groups.append(installation.pageGroup) }
+                if !sameObjects(item.trailingItemGroups, groups) { item.trailingItemGroups = groups }
+            }
+            if shouldAnimateBar {
+                let bar = controller.navigationController?.navigationBar
+                bar?.layoutIfNeeded()
+                UIView.animate(
+                    springDuration: 0.35, bounce: 0, initialSpringVelocity: 0, delay: 0,
+                    options: [.beginFromCurrentState, .allowUserInteraction]
+                ) {
+                    applyVertical(commitBadgesInPlace: true)
+                    bar?.setNeedsLayout()
+                    bar?.layoutIfNeeded()
+                }
+            } else if shouldAnimateAccountLayout {
+                UIView.animate(
+                    springDuration: 0.35, bounce: 0, initialSpringVelocity: 0, delay: 0,
+                    options: [.beginFromCurrentState, .allowUserInteraction]
+                ) { applyVertical() }
+                commitBadges()
+            } else {
+                applyVertical()
+                commitBadges()
+            }
+        } else {
+            if !item.trailingItemGroups.isEmpty { item.trailingItemGroups = [] }
+            // Bar order leading→trailing is [page tools][space][bell][profile]; UIKit's
+            // `rightBarButtonItems` lists trailing-most first.
+            if shouldAnimateBar && changesMembership {
+                let account = configureAccount()
+                let trailing = buildHorizontalTrailing(account)
+                commitBadges()
+                item.setRightBarButtonItems(trailing, animated: true)
+            } else if shouldAnimateAccountLayout {
+                let bar = controller.navigationController?.navigationBar
+                bar?.layoutIfNeeded()
+                UIView.animate(
+                    springDuration: 0.35, bounce: 0, initialSpringVelocity: 0, delay: 0,
+                    options: [.beginFromCurrentState, .allowUserInteraction]
+                ) {
+                    let account = configureAccount()
+                    let trailing = buildHorizontalTrailing(account)
+                    commitBadges()
+                    if !sameObjects(item.rightBarButtonItems ?? [], trailing) {
+                        item.setRightBarButtonItems(trailing, animated: false)
+                    }
+                    bar?.layoutIfNeeded()
+                }
+            } else {
+                let account = configureAccount()
+                let trailing = buildHorizontalTrailing(account)
+                commitBadges()
+                if !sameObjects(item.rightBarButtonItems ?? [], trailing) {
+                    item.setRightBarButtonItems(trailing, animated: false)
+                }
+            }
+        }
+        installation.lastLayoutContext = layoutContext
+        installation.lastAccountSnapshot = snapshot
         installation.syncIndicator.setMode(actions.chromeSession.syncActivity.indicatorMode, animated: false)
     }
 
-    /// Finds the shell-installed sync activity indicator regardless of horizontal or vertical bar placement.
+    /// Finds the shell-installed sync activity indicator regardless of bar placement.
     ///
     /// - Parameter item: Navigation item hosting shell chrome.
     /// - Returns: The retained sync activity indicator view, if installed.
@@ -350,11 +558,12 @@ enum UKRootChrome {
     /// - Parameter controller: The page that must no longer duplicate window chrome.
     static func clear(on controller: UIViewController) {
         let item = controller.navigationItem
-        guard let installation = objc_getAssociatedObject(
-            item, &chromeInstallationKey
-        ) as? UKRootChromeInstallation else {
-            return
-        }
+        guard let installation = existingInstallation(for: item) else { return }
+        resetBellItem(installation)
+        installation.profileBadge.setPresentation(.nativeBadge)
+        installation.profileBadge.snap(to: nil, invokeOnSettled: false)
+        installation.lastLayoutContext = nil
+        installation.lastAccountSnapshot = nil
         clearDrawer(from: item, installation: installation)
         if item.trailingItemGroups.contains(where: {
             $0 === installation.pageGroup || $0 === installation.accountGroup || $0 === installation.syncGroup
@@ -426,12 +635,15 @@ enum UKRootChrome {
 
     /// The one retained installation state for a navigation item.
     private static func installation(for item: UINavigationItem) -> UKRootChromeInstallation {
-        if let current = objc_getAssociatedObject(item, &chromeInstallationKey) as? UKRootChromeInstallation {
-            return current
-        }
+        if let current = existingInstallation(for: item) { return current }
         let current = UKRootChromeInstallation()
         objc_setAssociatedObject(item, &chromeInstallationKey, current, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         return current
+    }
+
+    /// Returns the existing installation without creating one for a hosted inspection.
+    static func existingInstallation(for item: UINavigationItem) -> UKRootChromeInstallation? {
+        objc_getAssociatedObject(item, &chromeInstallationKey) as? UKRootChromeInstallation
     }
 }
 
@@ -442,9 +654,20 @@ nonisolated(unsafe) private var chromeInstallationKey: UInt8 = 0
 /// object instead of removing the menu's anchor from the rail.
 @MainActor
 final class UKRootChromeInstallation {
+    /// Layout inputs that must match before an account change can animate.
+    struct LayoutContext: Equatable {
+        let sectionChrome: DeviceLayout.SectionChrome
+        let pose: DeviceLayout.Pose
+        let floatsPageTools: Bool
+        let showsAccount: Bool
+        let showsNotifications: Bool
+    }
+
     let drawer = UIBarButtonItem(title: nil, image: nil, target: nil, action: nil)
     let bell = UIBarButtonItem(title: nil, image: nil, target: nil, action: nil)
     let profile = UIBarButtonItem(title: nil, image: nil, target: nil, action: nil)
+    let bellBadge: UKBarBadgeAnimator
+    let profileBadge: UKBarBadgeAnimator
     var stashedLeftBarButtonItems: [UIBarButtonItem]?
     let fixedSpace: UIBarButtonItem
     let syncSpacer: UIBarButtonItem
@@ -453,15 +676,19 @@ final class UKRootChromeInstallation {
     let syncGroup: UIBarButtonItemGroup
     let pageRepresentative: UIBarButtonItem
     let pageGroup: UIBarButtonItemGroup
-    let accountGroup = UIBarButtonItemGroup(barButtonItems: [], representativeItem: nil)
+    private(set) var accountGroup = UIBarButtonItemGroup(barButtonItems: [], representativeItem: nil)
     let leadingGroup = UIBarButtonItemGroup(barButtonItems: [], representativeItem: nil)
     var profileMenuKey: String?
+    var lastLayoutContext: LayoutContext?
+    var lastAccountSnapshot: UKAccountChromeSnapshot?
     private var pageItems: [String: UIBarButtonItem] = [:]
     private var leadingItems: [String: UIBarButtonItem] = [:]
 
     init() {
         let indicator = UKSyncActivityIndicator()
         syncIndicator = indicator
+        bellBadge = UKBarBadgeAnimator(item: bell)
+        profileBadge = UKBarBadgeAnimator(item: profile)
         if #available(iOS 26.0, *) {
             fixedSpace = UIBarButtonItem.fixedSpace()
             syncSpacer = UIBarButtonItem.fixedSpace(8)
@@ -509,6 +736,18 @@ final class UKRootChromeInstallation {
             pageGroup.representativeItem = pageRepresentative
             pageGroup.alwaysAvailable = true
         }
+    }
+
+    /// Publishes fresh vertical-rail account membership while retaining its items.
+    ///
+    /// - Parameter items: The new account items in their displayed order.
+    func replaceAccountGroupIfNeeded(with items: [UIBarButtonItem]) {
+        guard accountGroup.barButtonItems.count != items.count
+            || !zip(accountGroup.barButtonItems, items).allSatisfy({ $0 === $1 }) else {
+            return
+        }
+        accountGroup.barButtonItems = []
+        accountGroup = UIBarButtonItemGroup(barButtonItems: items, representativeItem: nil)
     }
 
     private static func makePageGroup(
