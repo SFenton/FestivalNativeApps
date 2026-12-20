@@ -748,7 +748,9 @@ public actor OfflineSQLiteStore {
             }
             var stat: [String: [Int64: Int64]] = [:]
             for table in ["player_stat", "band_stat"] {
-                for row in try db.query("SELECT domain,SUM(LENGTH(COALESCE(payload,''))) FROM \(table) GROUP BY domain") {
+                // `offline-profiles` (domain = 1) stores fixed columns with `payload = NULL`, so weight rows by
+                // fixed overhead plus payload length rather than payload length alone.
+                for row in try db.query("SELECT domain,COUNT(*) * 64 + SUM(LENGTH(COALESCE(payload,''))) FROM \(table) GROUP BY domain") {
                     if let domain = row[0] as? Int64, let value = row[1] as? Int64 { stat[table, default: [:]][domain] = value }
                 }
             }
@@ -756,9 +758,9 @@ public actor OfflineSQLiteStore {
                 Set(try db.query(sql).compactMap { $0.first as? Int64 })
             }
             let references = [
-                "band": (song: try set("SELECT DISTINCT band FROM band_row"), global: try set("SELECT DISTINCT band FROM band_stat")),
+                "band": (song: try set("SELECT DISTINCT band FROM band_row"), global: try set("SELECT DISTINCT band FROM band_stat WHERE domain = 0")),
                 "account": (song: try set("SELECT DISTINCT account FROM solo_row UNION SELECT DISTINCT bm.account FROM band_member bm WHERE bm.band IN (SELECT DISTINCT band FROM band_row)"),
-                            global: try set("SELECT DISTINCT account FROM player_stat UNION SELECT DISTINCT bm.account FROM band_member bm WHERE bm.band IN (SELECT DISTINCT band FROM band_stat)"))
+                            global: try set("SELECT DISTINCT account FROM player_stat WHERE domain = 0 UNION SELECT DISTINCT bm.account FROM band_member bm WHERE bm.band IN (SELECT DISTINCT band FROM band_stat WHERE domain = 0)"))
             ]
             var fallback: [String: Int64] = [:]
             for table in ["board","solo_row","band_row","band_row_member","scope","player_stat","band_stat","subject","subject_score","subject_rank_history","subject_doc","account","band","band_member","meta","domain_state","shard"] {
@@ -806,29 +808,50 @@ public actor OfflineSQLiteStore {
                 add(domain, part); remainder -= part
             }
         }
+        func splitSharedGlobal(_ amount: Int64, refKey: String) {
+            guard amount > 0 else { return }
+            let refs = metrics.references[refKey]
+            let song = active.contains(.topSongLeaderboards) ? (refs?.song ?? []) : []
+            let global = active.contains(.topGlobalLeaderboards) ? (refs?.global ?? []) : []
+            let overlap = song.intersection(global).count
+            let songWeight = active.contains(.topSongLeaderboards) ? Int64(song.subtracting(global).count) * 2 + Int64(overlap) : 0
+            let globalWeight = active.contains(.topGlobalLeaderboards) ? Int64(global.subtracting(song).count) * 2 + Int64(overlap) : 0
+            if songWeight + globalWeight > 0 {
+                split(amount, [.topSongLeaderboards: songWeight, .topGlobalLeaderboards: globalWeight])
+            } else {
+                let globalDomains = active.intersection([.topSongLeaderboards, .topGlobalLeaderboards])
+                let targets = globalDomains.isEmpty ? active : globalDomains
+                split(amount, Dictionary(uniqueKeysWithValues: targets.map { ($0, 1) }))
+            }
+        }
         let tableBytes = metrics.tables.isEmpty ? metrics.fallback : metrics.tables
         var bookkeepingBytes: Int64 = 0
         for (table, value) in tableBytes {
             switch table {
             case "board", "solo_row", "band_row", "band_row_member": add(.topSongLeaderboards, value)
-            case "scope": add(.topGlobalLeaderboards, value)
+            case "scope":
+                if active.contains(.topGlobalLeaderboards) { add(.topGlobalLeaderboards, value) }
+                else if active.contains(.topSongLeaderboards) { add(.topSongLeaderboards, value) }
+                else { split(value, Dictionary(uniqueKeysWithValues: active.map { ($0, 1) })) }
             case "player_stat", "band_stat":
                 let splitStat = metrics.stat[table] ?? [:]
-                if splitStat.count > 1 {
-                    split(value, [.topGlobalLeaderboards: splitStat[0] ?? 0, .selectedProfileScores: splitStat[1] ?? 0])
-                } else { add(.topGlobalLeaderboards, value) }
+                let rankingsWeight = active.contains(.topGlobalLeaderboards) ? (splitStat[0] ?? 0) : 0
+                let profilesWeight = splitStat[1] ?? 0
+                let refKey = table == "band_stat" ? "band" : "account"
+                if rankingsWeight + profilesWeight > 0 {
+                    let rankingsBytes = value * rankingsWeight / (rankingsWeight + profilesWeight)
+                    let profilesBytes = value - rankingsBytes
+                    add(.topGlobalLeaderboards, rankingsBytes)
+                    splitSharedGlobal(profilesBytes, refKey: refKey)
+                } else {
+                    splitSharedGlobal(value, refKey: refKey)
+                }
             case "subject_doc":
                 split(value, [.selectedProfileRivals: metrics.rivalsDocBytes, .selectedProfileScores: metrics.scoreDocBytes])
             case "subject_score", "subject_rank_history": add(.selectedProfileScores, value)
             case "subject": add(metrics.scoreRows + metrics.historyRows + metrics.scoreDocBytes > 0 ? .selectedProfileScores : .selectedProfileRivals, value)
             case "band", "band_member", "account":
-                let refs = metrics.references[table == "band_member" ? "band" : table]
-                let song = refs?.song ?? [], global = refs?.global ?? []
-                let overlap = song.intersection(global).count
-                let songWeight = Int64(song.subtracting(global).count) * 2 + Int64(overlap)
-                let globalWeight = Int64(global.subtracting(song).count) * 2 + Int64(overlap)
-                if songWeight + globalWeight > 0 { split(value, [.topSongLeaderboards: songWeight, .topGlobalLeaderboards: globalWeight]) }
-                else { split(value, Dictionary(uniqueKeysWithValues: active.map { ($0, 1) })) }
+                splitSharedGlobal(value, refKey: table == "band_member" ? "band" : table)
             case "meta", "domain_state", "shard", "sqlite_master", "sqlite_schema":
                 bookkeepingBytes += value
             default: break
@@ -1223,6 +1246,31 @@ public actor OfflineSQLiteStore {
         }
     }
 
+    /// Persist a live player-notifications JSON payload for offline fallback when the service
+    /// has not yet delivered a `p.notifications` subject artifact.
+    public func saveCachedPlayerNotifications(accountId: String, data: Data, publicationId: Int?) async {
+        guard !accountId.isEmpty, let text = String(data: data, encoding: .utf8) else { return }
+        guard var lease = try? await acquireWriter() else { return }
+        defer { releaseWriter(lease) }
+        do {
+            try await ensureV1SchemaIfNeeded()
+            try gate.withWriter { db in
+                try db.transaction {
+                    try Self.meta(key: "local:notifications_body:\(accountId)", value: text, db: db)
+                    if let publicationId {
+                        try Self.meta(key: "local:notifications_pub:\(accountId)", value: String(publicationId), db: db)
+                    } else {
+                        _ = try db.query("DELETE FROM meta WHERE key = ?", ["local:notifications_pub:\(accountId)"])
+                    }
+                }
+            }
+            try finishCommit()
+        } catch OfflineSQLiteStoreError.corrupt {
+            releaseWriter(lease); lease = (-1, nil)
+            _ = await recoverFromCorruption()
+        } catch {}
+    }
+
     /// Clear only one domain, preserving shared scopes and reserved metadata.
     /// Returns `true` when corrupt-store recovery replaced the entire SQLite database.
     @discardableResult
@@ -1248,12 +1296,18 @@ public actor OfflineSQLiteStore {
                         _ = try db.query("DELETE FROM shard WHERE domain = 'offline-rankings'")
                         _ = try db.query("DELETE FROM domain_state WHERE domain = 'offline-rankings'")
                     case .selectedProfileScores, .selectedProfileRivals:
+                        if domain == .selectedProfileScores {
+                            _ = try db.query("DELETE FROM meta WHERE key LIKE 'local:notifications_%'")
+                        }
                         let keys = try Self.trackedSubjectKeys(db)
                         for key in keys {
                             let isPlayer = key.hasPrefix("p:")
                             let accountId = String(key.dropFirst(2))
                             if domain == .selectedProfileScores {
-                                if isPlayer { _ = try db.query("DELETE FROM subject_score WHERE owner_account_id = ?", [accountId]) }
+                                if isPlayer {
+                                    _ = try db.query("DELETE FROM subject_score WHERE owner_account_id = ?", [accountId])
+                                    _ = try db.query("DELETE FROM meta WHERE key IN (?, ?)", ["local:notifications_body:\(accountId)", "local:notifications_pub:\(accountId)"])
+                                }
                                 _ = try db.query("DELETE FROM subject_rank_history WHERE subject_key = ?", [key])
                                 _ = try db.query("DELETE FROM subject_doc WHERE subject_key = ? AND artifact_key NOT IN ('p.rivals_all','p.rivals_lb')", [key])
                                 _ = try db.query("DELETE FROM shard WHERE domain = ? AND shard_key NOT IN ('p.rivals_all','p.rivals_lb')", [key])
@@ -1637,7 +1691,11 @@ public actor OfflineSQLiteStore {
         _ = try db.query("DELETE FROM shard WHERE domain = ? AND shard_key = ?", [key, artifact])
     }
     private static func purgeSubject(_ key: String, db: OfflineSQLiteConnection, marker: String?) throws {
-        if key.hasPrefix("p:") { _ = try db.query("DELETE FROM subject_score WHERE owner_account_id = ?", [String(key.dropFirst(2))]) }
+        if key.hasPrefix("p:") {
+            let accountId = String(key.dropFirst(2))
+            _ = try db.query("DELETE FROM subject_score WHERE owner_account_id = ?", [accountId])
+            _ = try db.query("DELETE FROM meta WHERE key IN (?, ?)", ["local:notifications_body:\(accountId)", "local:notifications_pub:\(accountId)"])
+        }
         _ = try db.query("DELETE FROM subject_doc WHERE subject_key = ?", [key])
         _ = try db.query("DELETE FROM subject_rank_history WHERE subject_key = ?", [key])
         _ = try db.query("DELETE FROM subject WHERE key = ?", [key])

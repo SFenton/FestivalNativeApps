@@ -22,29 +22,7 @@ private func songTop10BandEntry(accuracy: Int = -1) -> SongBandLeaderboardEntry 
 @Suite("Song score preview offline CTA", .serialized)
 @MainActor
 struct UKSongScorePreviewTests {
-    @Test func offlineCTAIsOpaqueDisabledNamedAndHasAnIcon() throws {
-        let button = UKPurpleActionButton(title: ViewAllCta.viewFullLeaderboard, card: Instrument.lead.label, identifier: "song-preview")
-        button.setOfflineDisabled(true, title: ViewAllCta.fullLeaderboardAvailableOnline, card: Instrument.lead.label, hint: "Reconnect to view scores beyond the Top 10.")
-        #expect(!button.isEnabled)
-        #expect(button.alpha == 1)
-        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
-        #expect(button.backgroundColor?.getRed(&r, green: &g, blue: &b, alpha: &a) == true)
-        #expect(abs(r - 0x4B / 255.0) < 0.01 && abs(g - 0x2E / 255.0) < 0.01 && abs(b - 0x7A / 255.0) < 0.01 && a == 1)
-        let label = try #require(wsViews(button).compactMap { $0 as? UILabel }.first)
-        var lr: CGFloat = 0, lg: CGFloat = 0, lb: CGFloat = 0, la: CGFloat = 0
-        #expect(label.textColor.getRed(&lr, green: &lg, blue: &lb, alpha: &la) == true)
-        #expect(lr == 1 && lg == 1 && lb == 1 && la == 1 && label.alpha == 1)
-        #expect(button.accessibilityTraits.contains(.notEnabled))
-        #expect(button.accessibilityLabel == "Full Leaderboard Available Online, Lead")
-        #expect(button.accessibilityHint == "Reconnect to view scores beyond the Top 10.")
-        #expect(wsViews(button).contains { ($0 as? UIImageView)?.image != nil && !$0.isHidden })
-        button.setOfflineDisabled(false, title: ViewAllCta.viewFullLeaderboard, card: Instrument.lead.label, hint: nil)
-        #expect(button.isEnabled)
-        #expect(!button.accessibilityTraits.contains(.notEnabled))
-        #expect(button.accessibilityLabel == "View Full Leaderboard, Lead")
-    }
-
-    @Test func offlineRoutingErrorMapsToUnavailableWithDisabledCTA() async throws {
+    @Test func offlineRoutingErrorMapsToUnavailableWithoutOfflineCTA() async throws {
         let (session, _, root) = try await WS8SuggestionsFixture.session(band: false, subjectPublication: 7)
         defer { try? FileManager.default.removeItem(at: root) }
         session.syncSettingsStorage.set(false, forKey: SyncDomainSettings.topSongLeaderboards.rawValue)
@@ -57,14 +35,11 @@ struct UKSongScorePreviewTests {
         defer { window.isHidden = true }
         try await wsWait {
             wsViews(view).contains { $0 is UKServiceStatusInlineView }
-                && (wsView("fst.song-detail.leaderboard.\(Instrument.lead.rawValue)", view) as? UKPurpleActionButton)?.isEnabled == false
         }
-        let cta = try #require(wsView("fst.song-detail.leaderboard.\(Instrument.lead.rawValue)", view) as? UKPurpleActionButton)
-        #expect(cta.accessibilityLabel == "Full Leaderboard Available Online, Lead")
-        #expect(cta.accessibilityTraits.contains(.notEnabled))
+        #expect(wsView("fst.song-detail.leaderboard.\(Instrument.lead.rawValue)", view) == nil)
     }
 
-    @Test func emptyLeewayTruncatedPreviewShowsUpdatedFootnoteAndDisabledCTA() async throws {
+    @Test func emptyLeewayTruncatedPreviewShowsUpdatedFootnoteAndOmitsOfflineCTA() async throws {
         let (session, _, root) = try await WS8SuggestionsFixture.session(band: false, subjectPublication: 7)
         defer { try? FileManager.default.removeItem(at: root) }
         let song = try songTop10FixtureSong()
@@ -82,9 +57,7 @@ struct UKSongScorePreviewTests {
         let note = try #require(wsView("fst.song-detail.leeway-note.\(Instrument.lead.rawValue)", view) as? UILabel)
         #expect(note.text == "Showing 0 valid scores from offline Top 10. Reconnect for more filtered scores.")
         #expect(!labels.contains { $0.contains("No scores recorded yet") || $0.contains("When scores are submitted") })
-        let cta = try #require(wsView("fst.song-detail.leaderboard.\(Instrument.lead.rawValue)", view) as? UKPurpleActionButton)
-        #expect(!cta.isEnabled)
-        #expect(cta.accessibilityLabel == "Full Leaderboard Available Online, Lead")
+        #expect(wsView("fst.song-detail.leaderboard.\(Instrument.lead.rawValue)", view) == nil)
     }
 
     @Test func onlineTimeoutFallbackStillShowsLeewayFootnoteWhenTruncated() async throws {
@@ -129,15 +102,13 @@ struct UKSongBandPreviewTests {
         let onlineCTA = try #require(wsView("fst.song-detail.band-leaderboard.Band_Duets", view) as? UKPurpleActionButton)
         #expect(onlineCTA.isEnabled)
 
-        // Transition into .loading while offline: retained preview must add the offline footnote and disable CTA.
+        // Transition into .loading while offline: retained preview adds the offline footnote and removes the online CTA.
         session.dataRouter.updateConnectivity(.offline)
         view.state = .loading
         #expect(wsView("fst.song-detail.band-offline-note.Band_Duets", view) != nil)
-        let offlineCTA = try #require(wsView("fst.song-detail.band-leaderboard.Band_Duets", view) as? UKPurpleActionButton)
-        #expect(!offlineCTA.isEnabled)
-        #expect(offlineCTA.accessibilityLabel == "Full Leaderboard Available Online, Duos")
+        #expect(wsView("fst.song-detail.band-leaderboard.Band_Duets", view) == nil)
 
-        // Transition back online during .failed while retaining the payload: footnote clears and CTA re-enables.
+        // Transition back online during .failed while retaining the payload: footnote clears and CTA returns.
         session.dataRouter.updateConnectivity(.online)
         try await wsWait { session.dataRouter.connectivity == .online }
         view.state = .failed(ServiceIssue(stringLiteral: "Temporary failure"))
@@ -147,7 +118,7 @@ struct UKSongBandPreviewTests {
         #expect(restoredCTA.accessibilityLabel == "View Full Leaderboard, Duos")
     }
 
-    @Test func emptyLoadedOfflinePreviewShowsDisabledCTA() async throws {
+    @Test func emptyLoadedOfflinePreviewOmitsOfflineCTA() async throws {
         let (session, _, root) = try await WS8SuggestionsFixture.session(band: false, subjectPublication: 7)
         defer { try? FileManager.default.removeItem(at: root) }
         let song = try songTop10FixtureSong()
@@ -155,9 +126,7 @@ struct UKSongBandPreviewTests {
         let payload = SongBandLeaderboardsPayload(response: .init(songId: song.songId, showLeaderboardEntryTotals: true, bands: [preview]), publicationId: 7, observedPublicationId: 7, isStale: false)
         let navigator = WSSuggestionsNavigator()
         let view = UKSongBandPreviewView(song: song, bandType: .duets, state: .loaded(payload, playerBandTypes: []), context: .init(session: session, navigator: navigator), onRetry: {})
-        let cta = try #require(wsView("fst.song-detail.band-leaderboard.Band_Duets", view) as? UKPurpleActionButton)
-        #expect(!cta.isEnabled)
-        #expect(cta.accessibilityLabel == "Full Leaderboard Available Online, Duos")
+        #expect(wsView("fst.song-detail.band-leaderboard.Band_Duets", view) == nil)
     }
 
     @Test func retainedPreviewDropsStaleSelectedBandFooterOnSelectionChange() async throws {

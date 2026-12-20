@@ -169,7 +169,10 @@ final class UKSongBandPreviewView: UIView, UKSongPreviewCard {
                 subtitleLabel.isHidden = retainedSubtitle == nil
                 header.accessibilityLabel = [bandType.label, retainedSubtitle].compactMap { $0 }.joined(separator: ", ")
                 updateDisclosure()
-                let next = rows(effectivePreview(from: retainedPayload))
+                let next = rows(
+                    effectivePreview(from: retainedPayload),
+                    hasSyncedPersonalBandScores: retainedPayload.hasSelectedPlayerBandScores
+                )
                 if currentBody !== next {
                     currentBody?.removeFromSuperview()
                     next.translatesAutoresizingMaskIntoConstraints = false
@@ -211,7 +214,10 @@ final class UKSongBandPreviewView: UIView, UKSongPreviewCard {
             status.accessibilityIdentifier = "fst.song-detail.band-error.\(bandType.rawValue)"
             next = status
         case let .loaded(payload, _):
-            next = rows(effectivePreview(from: payload))
+            next = rows(
+                effectivePreview(from: payload),
+                hasSyncedPersonalBandScores: payload.hasSelectedPlayerBandScores
+            )
         }
         if currentBody === next { return }
         currentBody?.removeFromSuperview()
@@ -249,16 +255,30 @@ final class UKSongBandPreviewView: UIView, UKSongPreviewCard {
     }
 
     private func updateCTA() {
-        let offline = context.session.dataRouter.connectivity == .offline
-        ctaButton?.setOfflineDisabled(offline, title: offline ? ViewAllCta.fullLeaderboardAvailableOnline : ViewAllCta.viewFullLeaderboard,
-            card: bandType.label, hint: offline ? "Reconnect to view scores beyond the Top 10." : nil)
+        guard let section = loadedSection else { return }
+        if context.session.dataRouter.connectivity == .offline {
+            section.setAction(nil)
+            ctaButton = nil
+        } else {
+            let button = ctaButton ?? UKPurpleActionButton(
+                title: ViewAllCta.viewFullLeaderboard, card: bandType.label,
+                identifier: "fst.song-detail.band-leaderboard.\(bandType.rawValue)",
+                detail: .songBandLeaderboard(song, bandType: bandType.rawValue), context: context
+            )
+            ctaButton = button
+            section.setAction(button)
+        }
     }
 
-    private func rows(_ preview: SongBandLeaderboardPreview) -> UIView {
+    private func rows(
+        _ preview: SongBandLeaderboardPreview,
+        hasSyncedPersonalBandScores: Bool
+    ) -> UIView {
         let displayed = Array(preview.entries.prefix(10))
         let footer = preview.footerEntry
         let offline = context.session.dataRouter.connectivity == .offline
         let showNote = offline && context.session.selectedPlayer != nil && footer == nil
+            && !hasSyncedPersonalBandScores
             && !displayed.contains(where: { entry in entry.members.contains { $0.accountId.caseInsensitiveCompare(context.session.selectedPlayer?.accountId ?? "") == .orderedSame } })
             && playerBandTypes.contains(bandType)
         profileAccess.update(bands: (displayed + (footer.map { [$0] } ?? [])).map { ($0.bandId, bandType, $0.teamKey) })
@@ -273,26 +293,16 @@ final class UKSongBandPreviewView: UIView, UKSongPreviewCard {
             let text = UKLabel("When \(bandType.label) scores are submitted for this song, they will show up here on the next leaderboard update.")
             text.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
             text.accessibilityIdentifier = "fst.song-detail.band-empty.\(bandType.rawValue)"
-            guard offline else {
+            guard showNote else {
                 let card = UKCardView(cornerRadius: 12)
                 card.embed(text, insets: UIEdgeInsets(top: 14, left: 14, bottom: 14, right: 14))
                 card.accessibilityIdentifier = "fst.song-detail.band-empty.\(bandType.rawValue)"
                 return card
             }
             let section = UKGroupSectionView(rows: .padded)
-            var emptyRows: [UIView] = [text]
-            if showNote {
-                let note = UKLabel("Reconnect to see if your \(bandType.label) band ranked outside the Top 10 on this song.", style: .footnote)
-                note.accessibilityIdentifier = "fst.song-detail.band-offline-note.\(bandType.rawValue)"
-                emptyRows.append(note)
-            }
-            section.setRows(emptyRows)
-            let button = UKPurpleActionButton(title: ViewAllCta.viewFullLeaderboard, card: bandType.label,
-                identifier: "fst.song-detail.band-leaderboard.\(bandType.rawValue)",
-                detail: .songBandLeaderboard(song, bandType: bandType.rawValue), context: context)
-            ctaButton = button
-            section.setAction(button)
-            updateCTA()
+            let note = UKLabel("Reconnect to see if your \(bandType.label) band ranked outside the Top 10 on this song.", style: .footnote)
+            note.accessibilityIdentifier = "fst.song-detail.band-offline-note.\(bandType.rawValue)"
+            section.setRows([text, note])
             return section
         }
         let section = loadedSection ?? UKGroupSectionView(rows: .flush(separatorInset: 12))
@@ -336,15 +346,6 @@ final class UKSongBandPreviewView: UIView, UKSongPreviewCard {
             guard let self else { return }
             let layout = UKSongBandScoreFooterView.layout(for: entries, cardWidth: width, traits: traits)
             self.rowIDs.compactMap { self.rowsByID[$0] }.forEach { $0.applyFooterLayout(layout, traits: traits) }
-        }
-        if isNew {
-            let button = UKPurpleActionButton(
-                title: ViewAllCta.viewFullLeaderboard, card: bandType.label,
-                identifier: "fst.song-detail.band-leaderboard.\(bandType.rawValue)",
-                detail: .songBandLeaderboard(song, bandType: bandType.rawValue), context: context
-            )
-            ctaButton = button
-            section.setAction(button)
         }
         updateCTA()
         return section

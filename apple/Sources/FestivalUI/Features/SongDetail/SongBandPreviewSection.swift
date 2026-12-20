@@ -92,7 +92,11 @@ struct SongBandPreviewSection: View {
                 .accessibilityIdentifier(issue.isOfflineUnavailable ? "fst.song-detail.band-offline.\(bandType.rawValue)" : "fst.song-detail.band-error.\(bandType.rawValue)")
                 .accessibilityElement(children: .contain)
             case let .loaded(payload, types):
-                rows(effectivePreview(from: payload), playerBandTypes: types)
+                rows(
+                    effectivePreview(from: payload),
+                    playerBandTypes: types,
+                    hasSyncedPersonalBandScores: payload.hasSelectedPlayerBandScores
+                )
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -162,11 +166,16 @@ struct SongBandPreviewSection: View {
     // MARK: - Rows
 
     @ViewBuilder
-    private func rows(_ preview: SongBandLeaderboardPreview, playerBandTypes: Set<BandType>) -> some View {
+    private func rows(
+        _ preview: SongBandLeaderboardPreview,
+        playerBandTypes: Set<BandType>,
+        hasSyncedPersonalBandScores: Bool
+    ) -> some View {
         let displayed = Array(preview.entries.prefix(10))
         let footer = preview.footerEntry
         let offline = session?.dataRouter.connectivity == .offline
         let showNote = offline && session?.selectedPlayer != nil && footer == nil
+            && !hasSyncedPersonalBandScores
             && !displayed.contains(where: { entry in entry.members.contains { $0.accountId.caseInsensitiveCompare(session?.selectedPlayer?.accountId ?? "") == .orderedSame } })
             && playerBandTypes.contains(bandType)
         if displayed.isEmpty && footer == nil {
@@ -180,12 +189,10 @@ struct SongBandPreviewSection: View {
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             .accessibilityIdentifier("fst.song-detail.band-empty.\(bandType.rawValue)")
-            if offline {
+            if showNote {
                 FestivalGlassSection(rows: .padded) {
                     emptyCopy
-                    if showNote { offlineNote }
-                } action: {
-                    viewFullLink
+                    offlineNote
                 }
                 .festivalFadeInOnAppear()
             } else {
@@ -196,7 +203,8 @@ struct SongBandPreviewSection: View {
             }
         } else {
             // The top ten and the selected band are entries in one group card, like the
-            // Rivals cards (issue #381), ending with View Full Leaderboard inside it (#382).
+            // Rivals cards (issue #381), ending with View Full Leaderboard inside it when
+            // online (#382); offline shows just Top 10 + the selected band row.
             FestivalGlassSection(rows: .flush(separatorInset: 12)) {
                 ForEach(Array(displayed.enumerated()), id: \.offset) { index, entry in
                     SongBandPreviewRow(entry: entry, highlighted: preview.isSelected(entry), routingSession: session)
@@ -215,7 +223,9 @@ struct SongBandPreviewSection: View {
                 }
                 if showNote { offlineNote }
             } action: {
-                viewFullLink
+                if !offline {
+                    viewFullLink
+                }
             }
             .festivalFadeInOnAppear()
         }
@@ -228,18 +238,11 @@ struct SongBandPreviewSection: View {
     }
 
     private var viewFullLink: some View {
-        let offline = session?.dataRouter.connectivity == .offline
-        let title = offline ? ViewAllCta.fullLeaderboardAvailableOnline : ViewAllCta.viewFullLeaderboard
-        return Group {
-            if offline {
-                Button {} label: { PurpleActionLabel(title: title, iconSystemName: "wifi.slash", isEnabled: false) }
-                    .disabled(true).accessibilityHint("Reconnect to view scores beyond the Top 10.")
-            } else {
-                ListDetailLink(value: AppRoute.songBandLeaderboard(song, bandType: bandType.rawValue)) { PurpleActionLabel(title: title) }
-            }
+        ListDetailLink(value: AppRoute.songBandLeaderboard(song, bandType: bandType.rawValue)) {
+            PurpleActionLabel(title: ViewAllCta.viewFullLeaderboard)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(PurpleActionName.spoken(title, card: bandType.label))
+        .accessibilityLabel(PurpleActionName.spoken(ViewAllCta.viewFullLeaderboard, card: bandType.label))
         .accessibilityIdentifier("fst.song-detail.band-leaderboard.\(bandType.rawValue)")
     }
 }

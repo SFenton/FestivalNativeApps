@@ -318,16 +318,13 @@ final class UKSongScorePreviewView: UIView, UKSongPreviewCard {
         currentBody = view
     }
 
-    private func viewFullButton() -> UIView {
-        let button = UKPurpleActionButton(
+    private func viewFullButton() -> UIView? {
+        guard context.session.dataRouter.connectivity != .offline else { return nil }
+        return UKPurpleActionButton(
             title: ViewAllCta.viewFullLeaderboard, card: instrument.label,
             identifier: "fst.song-detail.leaderboard.\(instrument.rawValue)",
             detail: .songLeaderboard(song, instrument, 1), context: context
         )
-        let offline = context.session.dataRouter.connectivity == .offline
-        button.setOfflineDisabled(offline, title: offline ? ViewAllCta.fullLeaderboardAvailableOnline : ViewAllCta.viewFullLeaderboard,
-            card: instrument.label, hint: offline ? "Reconnect to view scores beyond the Top 10." : nil)
-        return button
     }
 
     private func failedBody(_ message: String) -> UIView {
@@ -377,16 +374,9 @@ final class UKSongScorePreviewView: UIView, UKSongPreviewCard {
             } else {
                 let text = UKLabel("When scores are submitted for \(instrument.label), they will show up here on the next leaderboard update.")
                 text.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
-                if session.dataRouter.connectivity == .offline {
-                    let section = UKGroupSectionView(rows: .padded)
-                    section.setRows([text])
-                    section.setAction(viewFullButton())
-                    content = section
-                } else {
-                    let card = UKCardView(cornerRadius: 12)
-                    card.embed(text, insets: UIEdgeInsets(top: 14, left: 14, bottom: 14, right: 14))
-                    content = card
-                }
+                let card = UKCardView(cornerRadius: 12)
+                card.embed(text, insets: UIEdgeInsets(top: 14, left: 14, bottom: 14, right: 14))
+                content = card
             }
         } else {
             let all = displayed + [spotlight].compactMap { $0 }

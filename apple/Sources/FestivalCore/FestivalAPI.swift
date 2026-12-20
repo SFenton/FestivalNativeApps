@@ -14,7 +14,7 @@ public enum PublicEndpoint: Sendable {
     case shop
     case player(accountId: String)
     case playerHistory(accountId: String, songId: String? = nil, instrument: String? = nil)
-    case playerNotifications(accountId: String, limit: Int = 50)
+    case playerNotifications(accountId: String, limit: Int? = nil)
     case leaderboard(
         songId: String, instrument: String, top: Int = 25, offset: Int = 0, leeway: Double? = nil
     )
@@ -97,11 +97,11 @@ public enum PublicEndpoint: Sendable {
             if let songId { query.append(URLQueryItem(name: "songId", value: songId)) }
             if let instrument { query.append(URLQueryItem(name: "instrument", value: instrument)) }
         case let .playerNotifications(accountId, limit):
-            guard ProfileSearchText.isValidAccountId(accountId), (1...200).contains(limit) else {
+            guard ProfileSearchText.isValidAccountId(accountId), limit.map({ $0 >= 1 }) ?? true else {
                 throw FestivalAPIError.invalidPlayerProfile
             }
             segments = ["api", "player", accountId, "notifications"]
-            query = [URLQueryItem(name: "limit", value: String(limit))]
+            if let limit { query = [URLQueryItem(name: "limit", value: String(limit))] }
         case let .leaderboard(songId, instrument, top, offset, leeway):
             guard !songId.isEmpty, !instrument.isEmpty,
                   !songId.contains("/"), !instrument.contains("/"),

@@ -37,7 +37,7 @@ struct NotificationsSheet: View {
         FestivalModal("Notifications", closeIdentifier: "fst.notifications.close") {
             content
         }
-        .task { await center.refresh(session: session) }
+        .task(id: session.offlineDataSyncRevision) { await center.refresh(session: session) }
         .onChange(of: experimentalRanks, initial: true) { _, enabled in center.setExperimentalRanks(enabled) }
         .onDisappear {
             center.markSeen(center.notifications.map(\.id))

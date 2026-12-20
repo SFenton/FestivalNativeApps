@@ -363,6 +363,27 @@ func notificationsCenterKeepsNewerFeedWhenEarlierReadFinishes(status: Int) async
     ) == ["old-seen"])
 }
 
+/// Notifications fetched online are written through so they remain available offline
+/// even before a service-side `p.notifications` subject pack has synced.
+@MainActor
+@Test func notificationsCenterServesWriteThroughCacheOffline() async throws {
+    let transport = GatedNotificationsTransport()
+    let session = try gatedSession(transport)
+    let (defaults, suite) = try isolatedSeenDefaults()
+    defer { defaults.removePersistentDomain(forName: suite) }
+
+    let onlineCenter = NotificationsCenter(seenDefaults: defaults)
+    await onlineCenter.refresh(session: session)
+    #expect(onlineCenter.notifications.map(\.id) == ["guid-2"])
+
+    await transport.setNotificationsStatus(503)
+    session.dataRouter.updateConnectivity(.offline)
+    let offlineCenter = NotificationsCenter(seenDefaults: defaults)
+    await offlineCenter.refresh(session: session)
+    #expect(offlineCenter.notifications.map(\.id) == ["guid-2"])
+    #expect(offlineCenter.state == .loaded)
+}
+
 /// Repeated writes to an already-seen ID neither publish Observation nor touch defaults.
 @MainActor
 @Suite("Notification center seen-state")

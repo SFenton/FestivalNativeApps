@@ -54,6 +54,22 @@ final class OfflineRankingPayloadTests: XCTestCase {
         }
     }
 
+    func testComboHydratesFallbackTotalChartedSongsOnlyWhenMissing() throws {
+        let missingTcs = OfflineRankingRow(
+            subject: "account-a", rank: 1, score: 9000, pct: nil, fc: 3000, played: 3174,
+            payload: #"{"v":2,"ar":99.5,"wr":98.2,"fcr":0.95,"msp":99.1}"#, displayName: "Alice"
+        )
+        let hydrated = try OfflineRankingPayload.decodeComboRanking(missingTcs, scope: "0f", fallbackTotalChartedSongs: 3200)
+        XCTAssertEqual(hydrated.totalChartedSongs, 3200)
+
+        let presentTcs = OfflineRankingRow(
+            subject: "account-a", rank: 1, score: 9000, pct: nil, fc: 3000, played: 3174,
+            payload: #"{"v":2,"tcs":3240,"ar":99.5,"wr":98.2,"fcr":0.95,"msp":99.1}"#, displayName: "Alice"
+        )
+        let preserved = try OfflineRankingPayload.decodeComboRanking(presentTcs, scope: "0f", fallbackTotalChartedSongs: 3200)
+        XCTAssertEqual(preserved.totalChartedSongs, 3240)
+    }
+
     private func values(_ value: Any) -> Any {
         let mirror = Mirror(reflecting: value)
         if mirror.displayStyle == .optional { return mirror.children.first.map { values($0.value) } ?? NSNull() }

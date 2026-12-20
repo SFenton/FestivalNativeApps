@@ -574,6 +574,7 @@ extension UKRootViewController {
     func refreshNotifications() {
         _ = session.selectionRevision
         _ = session.publicationRevision
+        _ = session.offlineDataSyncRevision
         let enabled = UserDefaults.standard.object(forKey: ExperimentalRanks.storageKey) as? Bool
             ?? ExperimentalRanks.defaultValue
         let center = session.notificationsCenter

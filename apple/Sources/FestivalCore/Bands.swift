@@ -769,8 +769,21 @@ public struct SongBandLeaderboardsPayload: Sendable {
     public let publicationId: Int?
     public let observedPublicationId: Int
     public let isStale: Bool
+    /// True when personal band song scores (`p.band_song_scores`) were synced for this board's
+    /// publication, so no offline "reconnect to see if your band ranked outside Top 10" note is needed.
+    public let hasSelectedPlayerBandScores: Bool
 
-    public init(response: SongBandLeaderboardsResponse, publicationId: Int?, observedPublicationId: Int, isStale: Bool) {
-        self.response = response; self.publicationId = publicationId; self.observedPublicationId = observedPublicationId; self.isStale = isStale
+    public init(
+        response: SongBandLeaderboardsResponse,
+        publicationId: Int?,
+        observedPublicationId: Int,
+        isStale: Bool,
+        hasSelectedPlayerBandScores: Bool = false
+    ) {
+        self.response = response
+        self.publicationId = publicationId
+        self.observedPublicationId = observedPublicationId
+        self.isStale = isStale
+        self.hasSelectedPlayerBandScores = hasSelectedPlayerBandScores
     }
 }

@@ -401,4 +401,135 @@ final class OfflineReadStoreTests: XCTestCase {
         let summary = try XCTUnwrap(try store.readStore.playerSummary(accountId: "00000000000000000000000000000001"))
         XCTAssertEqual(summary.rows.first?.displayName, "Alice")
     }
+
+    func testBandBoardHydratesPersonalBandScoreOutsideTopTenFromSubjectDoc() async throws {
+        let store = OfflineSQLiteStore()
+        let acctId = "00000000000000000000000000000099"
+        let accJSON = Data("""
+        {"fmt":"fstc/1","domain":"offline-dir","shard":"acct:0","pub":10,"dirEpoch":1,"cols":{
+            "ord":[0,1,2],
+            "id":["","00000000000000000000000000000001","00000000000000000000000000000002"],
+            "name":["","TopA","TopB"],
+            "fold":["","topa","topb"]
+        }}
+        """.utf8)
+        let bandJSON = Data("""
+        {"fmt":"fstc/1","domain":"offline-dir","shard":"band:0","pub":10,"dirEpoch":1,"cols":{
+            "ord":[0],
+            "id":["11111111-1111-4111-8111-111111111111"],
+            "type":[0],
+            "teamKey":["top-team"],
+            "name":["TopA & TopB"],
+            "fold":["topa & topb"],
+            "memberStart":[0],
+            "memberCount":[2],
+            "member":{"slot":[0,1],"account":[1,2]}
+        }}
+        """.utf8)
+        let bbJSON = Data("""
+        {"fmt":"fstc/1","domain":"offline-bandboards","shard":"band:0:0","pub":10,"dirEpoch":1,"cols":{
+            "songId":["song-1"],
+            "bandType":[0],
+            "reportedTotalEntries":[50],
+            "localEntries":[1],
+            "showTotals":[1],
+            "rowStart":[0],
+            "rowCount":[1],
+            "row":{"band":[0],"rank":[1],"score":[900000],"accuracy":[100],"fl":[31],"season":[10],"pct":[100000],"memberStart":[0],"memberCount":[2]},
+            "member":{"slot":[0,1],"account":[1,2],"instrument":[0,1],"score":[450000,450000],"accuracy":[100,100],"fl":[31,31],"season":[10,10]}
+        }}
+        """.utf8)
+        let accRef = OfflineShardRef(shardKey: "acct:0", sha256: String(repeating: "a", count: 64), wireBytes: 10, rawBytes: accJSON.count, rows: 3)
+        let bandRef = OfflineShardRef(shardKey: "band:0", sha256: String(repeating: "b", count: 64), wireBytes: 10, rawBytes: bandJSON.count, rows: 1)
+        let bbRef = OfflineShardRef(shardKey: "band:0:0", sha256: String(repeating: "c", count: 64), wireBytes: 10, rawBytes: bbJSON.count, rows: 1)
+        _ = try await store.applyGlobal(.init(
+            manifests: [
+                "offline-dir": .init(status: .ready, position: "e1.10", publicationId: 10, dirEpoch: 1, shards: [accRef, bandRef]),
+                "offline-bandboards": .init(status: .ready, position: "e1.10", publicationId: 10, dirEpoch: 1, shards: [bbRef]),
+            ],
+            shards: [
+                "offline-dir": [
+                    accRef.shardKey: try OfflineShardCodec.decode(accJSON, ref: accRef, domain: "offline-dir", dirEpoch: 1),
+                    bandRef.shardKey: try OfflineShardCodec.decode(bandJSON, ref: bandRef, domain: "offline-dir", dirEpoch: 1),
+                ],
+                "offline-bandboards": [
+                    bbRef.shardKey: try OfflineShardCodec.decode(bbJSON, ref: bbRef, domain: "offline-bandboards", dirEpoch: 1),
+                ],
+            ]
+        ))
+
+        let subjectKey = "p:\(acctId)"
+        let bandScoresDoc = Data("""
+        {"fmt":"fstc/1","domain":"offline-subjects","shard":"p.band_song_scores","pub":10,"dirEpoch":null,"doc":{"songs":{"song-1":{"Band_Duets":{"bandId":"22222222-2222-4222-8222-222222222222","bandType":"Band_Duets","teamKey":"my-duo","members":[{"accountId":"\(acctId)","displayName":"Me","instruments":["Lead"],"score":300000,"accuracy":99,"isFullCombo":true,"stars":5,"difficulty":3,"season":10}],"score":600000,"rank":42,"accuracy":99,"isFullCombo":true,"stars":5,"season":10,"difficulty":3,"percentile":16.0}}}}}
+        """.utf8)
+        let docRef = OfflineShardRef(shardKey: "p.band_song_scores", sha256: String(repeating: "d", count: 64), wireBytes: 10, rawBytes: bandScoresDoc.count, rows: 1)
+        let docShard = try OfflineShardCodec.decode(bandScoresDoc, ref: docRef, domain: "offline-subjects", dirEpoch: nil)
+        _ = try await store.applySubjects(.init(
+            manifests: [subjectKey: .init(status: .ready, position: "s1.10", publicationId: 10, dirEpoch: nil, shards: [docRef])],
+            shards: [subjectKey: [docRef.shardKey: docShard]],
+            wantedFamilies: [subjectKey: [.scores]],
+            selected: [subjectKey]
+        ))
+
+        let page = try XCTUnwrap(try store.readStore.bandBoard(
+            songId: "song-1", bandType: .duets, comboId: nil, page: 1, pageSize: 10, accountId: acctId
+        ))
+        XCTAssertTrue(page.hasSelectedPlayerBandScores)
+        XCTAssertEqual(page.response.selectedPlayerEntry?.rank, 42)
+        XCTAssertEqual(page.response.selectedPlayerEntry?.score, 600000)
+        XCTAssertEqual(page.response.selectedPlayerEntry?.members.first?.displayName, "Me")
+
+        // A mismatched subject publication must not project onto an older board.
+        let newerDoc = Data("""
+        {"fmt":"fstc/1","domain":"offline-subjects","shard":"p.band_song_scores","pub":11,"dirEpoch":null,"doc":{"songs":{"song-1":{"Band_Duets":{"bandId":"22222222-2222-4222-8222-222222222222","bandType":"Band_Duets","teamKey":"my-duo","members":[{"accountId":"\(acctId)","displayName":"Me","instruments":["Lead"],"score":300000,"accuracy":99,"isFullCombo":true,"stars":5,"difficulty":3,"season":10}],"score":600000,"rank":42,"accuracy":99,"isFullCombo":true,"stars":5,"season":10,"difficulty":3,"percentile":16.0}}}}}
+        """.utf8)
+        let newerRef = OfflineShardRef(shardKey: "p.band_song_scores", sha256: String(repeating: "f", count: 64), wireBytes: 10, rawBytes: newerDoc.count, rows: 1)
+        let newerShard = try OfflineShardCodec.decode(newerDoc, ref: newerRef, domain: "offline-subjects", dirEpoch: nil)
+        _ = try await store.applySubjects(.init(
+            manifests: [subjectKey: .init(status: .ready, position: "s1.11", publicationId: 11, dirEpoch: nil, shards: [newerRef])],
+            shards: [subjectKey: [newerRef.shardKey: newerShard]],
+            wantedFamilies: [subjectKey: [.scores]],
+            selected: [subjectKey]
+        ))
+        let mismatched = try XCTUnwrap(try store.readStore.bandBoard(
+            songId: "song-1", bandType: .duets, comboId: nil, page: 1, pageSize: 10, accountId: acctId
+        ))
+        XCTAssertFalse(mismatched.hasSelectedPlayerBandScores)
+        XCTAssertNil(mismatched.response.selectedPlayerEntry)
+    }
+
+    func testPlayerNotificationsReadsSyncedArtifactAndWriteThroughFallback() async throws {
+        let store = OfflineSQLiteStore()
+        let acctId = "000000000000000000000000000000aa"
+        let cachedJSON = Data("""
+        {"generatedAt":"2026-04-12T00:00:00Z","expiresAfterHours":72,"notificationsGenerated":true,"items":[{"eventId":1,"notificationGuid":"cached-1","accountId":"\(acctId)","eventKind":"song_high_score","songId":"song-1","instrument":"Lead","detectedAt":"2026-04-12T00:00:00Z","expiresAt":"2026-04-15T00:00:00Z"}]}
+        """.utf8)
+        await store.saveCachedPlayerNotifications(accountId: acctId, data: cachedJSON, publicationId: 20)
+
+        let cached = try XCTUnwrap(try store.readStore.playerNotifications(accountId: acctId))
+        XCTAssertEqual(cached.envelope.items.map(\.notificationGuid), ["cached-1"])
+        XCTAssertEqual(cached.publicationId, 20)
+        XCTAssertFalse(cached.isSyncedArtifact)
+
+        let syncedJSON = Data("""
+        {"fmt":"fstc/1","domain":"offline-subjects","shard":"p.notifications","pub":21,"dirEpoch":null,"doc":{"generatedAt":"2026-04-12T01:00:00Z","expiresAfterHours":72,"notificationsGenerated":true,"items":[{"eventId":2,"notificationGuid":"synced-1","accountId":"\(acctId)","eventKind":"song_high_score","songId":"song-1","instrument":"Lead","detectedAt":"2026-04-12T01:00:00Z","expiresAt":"2026-04-15T01:00:00Z"}]}}
+        """.utf8)
+        let subjectKey = "p:\(acctId)"
+        let ref = OfflineShardRef(shardKey: "p.notifications", sha256: String(repeating: "e", count: 64), wireBytes: 10, rawBytes: syncedJSON.count, rows: 1)
+        let shard = try OfflineShardCodec.decode(syncedJSON, ref: ref, domain: "offline-subjects", dirEpoch: nil)
+        _ = try await store.applySubjects(.init(
+            manifests: [subjectKey: .init(status: .ready, position: "s1.21", publicationId: 21, dirEpoch: nil, shards: [ref])],
+            shards: [subjectKey: [ref.shardKey: shard]],
+            wantedFamilies: [subjectKey: [.scores]],
+            selected: [subjectKey]
+        ))
+
+        let synced = try XCTUnwrap(try store.readStore.playerNotifications(accountId: acctId))
+        XCTAssertEqual(synced.envelope.items.map(\.notificationGuid), ["synced-1"])
+        XCTAssertEqual(synced.publicationId, 21)
+        XCTAssertTrue(synced.isSyncedArtifact)
+
+        _ = try await store.clearDomain(.selectedProfileScores)
+        XCTAssertNil(try store.readStore.playerNotifications(accountId: acctId))
+    }
 }

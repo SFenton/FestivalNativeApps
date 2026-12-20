@@ -5,7 +5,7 @@ import Foundation
 extension FestivalAPI {
     /// Request one player's improvement-notification feed.
     ///
-    /// `GET /api/player/{accountId}/notifications?limit=` is a pure, keyless read
+    /// `GET /api/player/{accountId}/notifications` is a pure, keyless read
     /// (`FSTService/Api/ImprovementNotificationEndpoints.cs:10`): it runs a single
     /// `SELECT` over `player_improvement_events`/`service_notifications`
     /// (`FSTService/Persistence/ImprovementNotificationService.cs:441-553`) and never
@@ -14,11 +14,11 @@ extension FestivalAPI {
     ///
     /// - Parameters:
     ///   - accountId: Validated public player key.
-    ///   - limit: Rows requested, one to 200; the service defaults to 50.
+    ///   - limit: Optional positive row cap; `nil` requests all active notifications without a limit.
     /// - Returns: Validated envelope and offline freshness.
     /// - Throws: Invalid parameters, transport failures or malformed wire responses.
     public func playerNotifications(
-        accountId: String, limit: Int = 50
+        accountId: String, limit: Int? = nil
     ) async throws -> PlayerNotificationsPayload {
         let resource = PublicEndpoint.playerNotifications(accountId: accountId, limit: limit)
         let payload = try await read(resource)
@@ -27,7 +27,8 @@ extension FestivalAPI {
         )
         return PlayerNotificationsPayload(
             envelope: envelope, publicationId: payload.publicationId,
-            observedPublicationId: payload.observedPublicationId, isStale: payload.isStale
+            observedPublicationId: payload.observedPublicationId, isStale: payload.isStale,
+            rawData: payload.data
         )
     }
 }

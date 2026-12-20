@@ -18,7 +18,7 @@ public struct ComboRankingEntry: Decodable, Sendable, Equatable {
     public let totalScore: Int
     public let maxScorePercent: Double
     public let songsPlayed: Int
-    public let totalChartedSongs: Int
+    public private(set) var totalChartedSongs: Int
     public let fullComboCount: Int
 
     /// Fill `displayName` from the normalized offline directory when omitted from the shard payload.
@@ -26,6 +26,14 @@ public struct ComboRankingEntry: Decodable, Sendable, Equatable {
         guard (displayName?.isEmpty ?? true), let fallback, !fallback.isEmpty else { return self }
         var copy = self
         copy.displayName = fallback
+        return copy
+    }
+
+    /// Fill `totalChartedSongs` from constituent instrument totals when an older offline shard omitted `tcs`.
+    public func hydratingTotalChartedSongs(_ fallback: Int) -> Self {
+        guard totalChartedSongs == 0, fallback > 0 else { return self }
+        var copy = self
+        copy.totalChartedSongs = fallback
         return copy
     }
 

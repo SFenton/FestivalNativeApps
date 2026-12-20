@@ -681,7 +681,7 @@ private func renderSongBandPreviews(
         members: top.members, score: top.score, rank: top.rank, accuracy: -1, isFullCombo: true,
         stars: top.stars, season: top.season, difficulty: top.difficulty, percentile: top.percentile, endTime: top.endTime)
     #expect(SongBandPreviewText.spokenLabel(missing, selected: false) == "Rank 1, Fixture Rank One + Unknown User, score 999,999, 5 stars, full combo")
-    #expect(PurpleActionName.spoken(ViewAllCta.fullLeaderboardAvailableOnline, card: BandType.duets.label) == "Full Leaderboard Available Online, Duos")
+    #expect(PurpleActionName.spoken(ViewAllCta.viewFullLeaderboard, card: BandType.duets.label) == "View Full Leaderboard, Duos")
 }
 
 @MainActor
@@ -925,11 +925,27 @@ private final class StaleBandFooterStubTransport: HTTPTransport, @unchecked Send
     let window = nativeHostedWindow(host, size: CGSize(width: 402, height: 600))
     defer { window.orderOut(nil) }
     let id = "fst.song-detail.band-leaderboard.Band_Duets"
-    try await nativeHostedSettle(host) { nativeHostedAccessibilityElement(id, in: host) != nil }
-    let button = try #require(nativeHostedAccessibilityElement(id, in: host))
-    #expect(nativeHostedAccessibilityString(button, "accessibilityLabel") == "Full Leaderboard Available Online, Duos")
-    #expect(!macAccessibilityTree(host).contains { $0.identifier == id && $0.isEnabled })
-    #expect(nativeHostedAccessibilityElement("fst.song-detail.band-offline-note.Band_Duets", in: host) != nil)
+    let noteId = "fst.song-detail.band-offline-note.Band_Duets"
+    try await nativeHostedSettle(host) { nativeHostedAccessibilityElement(noteId, in: host) != nil }
+    #expect(nativeHostedAccessibilityElement(id, in: host) == nil)
+    #expect(nativeHostedAccessibilityElement(noteId, in: host) != nil)
+
+    // When p.band_song_scores is synced for this publication, the offline reconnect footnote is suppressed too.
+    let syncedPayload = SongBandLeaderboardsPayload(
+        response: .init(songId: song.songId, bands: [preview]),
+        publicationId: 1,
+        observedPublicationId: 1,
+        isStale: false,
+        hasSelectedPlayerBandScores: true
+    )
+    let syncedHost = nativeHostedView(NavigationStack {
+        SongBandPreviewSection(song: song, bandType: .duets, state: .loaded(syncedPayload, playerBandTypes: [.duets]), session: session, onRetry: {})
+    }.preferredColorScheme(.dark), size: CGSize(width: 402, height: 600))
+    let syncedWindow = nativeHostedWindow(syncedHost, size: CGSize(width: 402, height: 600))
+    defer { syncedWindow.orderOut(nil) }
+    try await nativeHostedSettle(syncedHost) { nativeHostedAccessibilityElement("fst.song-detail.band-row.Band_Duets.0", in: syncedHost) != nil }
+    #expect(nativeHostedAccessibilityElement(id, in: syncedHost) == nil)
+    #expect(nativeHostedAccessibilityElement(noteId, in: syncedHost) == nil)
 }
 
 @MainActor

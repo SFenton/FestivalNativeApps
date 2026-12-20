@@ -5,7 +5,7 @@ public enum OfflineRankingPayload {
     private static let account = ["tcs":"totalChartedSongs","cov":"coverage","rsr":"rawSkillRating","asr":"adjustedSkillRating","ask":"adjustedSkillRank","wr":"weightedRating","wrk":"weightedRank","fcr":"fcRate","fck":"fcRateRank","tsk":"totalScoreRank","msp":"maxScorePercent","msk":"maxScorePercentRank","aa":"avgAccuracy","as":"avgStars","br":"bestRank","ar":"avgRank","rmp":"rawMaxScorePercent","rwr":"rawWeightedRating"]
     private static let family = account.filter { !["aa","as","br","ar"].contains($0.key) }
     private static let composite = ["ip":"instrumentsPlayed","cr":"compositeRating","crk":"compositeRank","g_s":"guitarAdjustedSkill","g_r":"guitarSkillRank","b_s":"bassAdjustedSkill","b_r":"bassSkillRank","d_s":"drumsAdjustedSkill","d_r":"drumsSkillRank","v_s":"vocalsAdjustedSkill","v_r":"vocalsSkillRank","pg_s":"proGuitarAdjustedSkill","pg_r":"proGuitarSkillRank","pb_s":"proBassAdjustedSkill","pb_r":"proBassSkillRank","pv_s":"proVocalsAdjustedSkill","pv_r":"proVocalsSkillRank","pc_s":"proCymbalsAdjustedSkill","pc_r":"proCymbalsSkillRank","pd_s":"proDrumsAdjustedSkill","pd_r":"proDrumsSkillRank","cw_s":"compositeRatingWeighted","cw_r":"compositeRankWeighted","cf_s":"compositeRatingFcRate","cf_r":"compositeRankFcRate","ct_s":"compositeRatingTotalScore","ct_r":"compositeRankTotalScore","cm_s":"compositeRatingMaxScore","cm_r":"compositeRankMaxScore"]
-    private static let combo = ["ar":"adjustedRating","wr":"weightedRating","fcr":"fcRate","msp":"maxScorePercent"]
+    private static let combo = ["tcs":"totalChartedSongs","ar":"adjustedRating","wr":"weightedRating","fcr":"fcRate","msp":"maxScorePercent"]
     private static let band = account.filter { !["msp","msk","rmp"].contains($0.key) }
 
     /// Decode an instrument ranking, hydrating its directory display name.
@@ -24,9 +24,15 @@ public enum OfflineRankingPayload {
         return value.hydratingDisplayName(row.displayName)
     }
     /// Decode a combo ranking, preserving the row's rank and score columns.
-    public static func decodeComboRanking(_ row: OfflineRankingRow, scope: String) throws -> ComboRankingEntry {
+    public static func decodeComboRanking(
+        _ row: OfflineRankingRow,
+        scope: String,
+        fallbackTotalChartedSongs: Int = 0
+    ) throws -> ComboRankingEntry {
         let value: ComboRankingEntry = try decode(row, scope: scope, fields: combo, kind: .combo)
-        return value.hydratingDisplayName(row.displayName)
+        return value
+            .hydratingDisplayName(row.displayName)
+            .hydratingTotalChartedSongs(fallbackTotalChartedSongs)
     }
     /// Decode a band ranking and reconstruct its ordered directory roster.
     public static func decodeBandRanking(_ row: OfflineRankingRow, scope: String) throws -> BandRankingEntry {

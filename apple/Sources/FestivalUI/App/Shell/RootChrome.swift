@@ -810,7 +810,7 @@ struct NotificationsButton: View {
         // stale after the badge clears; the label alone announces "N unread".
         .accessibilityValue(Text(""))
         .accessibilityIdentifier("fst.shell.notifications")
-        .task(id: session.selectionRevision) { await center.refresh(session: session) }
+        .task(id: "\(session.selectionRevision):\(session.offlineDataSyncRevision)") { await center.refresh(session: session) }
         // Settings › Experimental Ranks re-projects the feed and the badge count.
         .onChange(of: experimentalRanks, initial: true) { _, enabled in center.setExperimentalRanks(enabled) }
         .sheet(isPresented: $presented) {

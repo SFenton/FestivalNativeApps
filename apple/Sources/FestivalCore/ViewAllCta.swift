@@ -10,8 +10,6 @@ public enum ViewAllCta {
     public static let viewAllScores = "View All Scores"
     /// Song Detail leaderboard action.
     public static let viewFullLeaderboard = "View Full Leaderboard"
-    /// Calm offline availability for a full song board.
-    public static let fullLeaderboardAvailableOnline = "Full Leaderboard Available Online"
     /// Rivals overview action.
     public static let viewAllRivals = "View All Rivals"
     /// Leaderboards player-ranking action.

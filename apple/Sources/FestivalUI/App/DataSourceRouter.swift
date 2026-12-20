@@ -213,6 +213,7 @@ final class DataSourceRouter {
             if case let .playerRankHistory(id) = effectiveRequest { presence = await playerPresence(id, artifacts: request.requiredArtifacts) }
             if case let .playerScoreHistory(id, _, _) = effectiveRequest { presence = await playerPresence(id, artifacts: request.requiredArtifacts) }
             if case let .playerBands(id) = effectiveRequest { presence = await playerPresence(id, artifacts: request.requiredArtifacts) }
+            if case let .notifications(id) = effectiveRequest { presence = await playerPresence(id, artifacts: request.requiredArtifacts) }
             if case let .bandProfile(id, _, _) = effectiveRequest { presence = await bandPresence(id, artifacts: request.requiredArtifacts) }
             if case let .bandRankHistory(id) = effectiveRequest { presence = await bandPresence(id, artifacts: request.requiredArtifacts) }
             if case let .bandSongExtremes(id) = effectiveRequest { presence = await bandPresence(id, artifacts: request.requiredArtifacts) }
@@ -221,12 +222,16 @@ final class DataSourceRouter {
         if effectiveRequest.isProfile || effectiveRequest.isProfileDetail {
             let key: String?
             switch effectiveRequest {
-            case let .playerProfile(id), let .selectedPlayerRanking(id), let .playerRankHistory(id), let .playerScoreHistory(id, _, _), let .playerBands(id): key = "p:\(id)"
+            case let .playerProfile(id), let .selectedPlayerRanking(id), let .playerRankHistory(id), let .playerScoreHistory(id, _, _), let .playerBands(id), let .notifications(id): key = "p:\(id)"
             case let .bandProfile(id, _, _), let .bandRankHistory(id), let .bandSongExtremes(id), let .bandSongRows(id, _): key = "b:\(id)"
             default: key = nil
             }
             if let key, let publication = await subjectPublication(key) {
                 domains[.selectedProfileScores] = .init(enabled: domains[.selectedProfileScores]?.enabled ?? false, committedPublicationId: publication)
+            } else if case let .notifications(id) = effectiveRequest,
+                      let cached = try? await read({ try $0.playerNotifications(accountId: id) }) {
+                let pub = cached.publicationId ?? domains[.selectedProfileScores]?.committedPublicationId ?? domains[.songs]?.committedPublicationId ?? 0
+                domains[.selectedProfileScores] = .init(enabled: domains[.selectedProfileScores]?.enabled ?? false, committedPublicationId: pub)
             }
         }
         switch request {
@@ -384,7 +389,8 @@ final class DataSourceRouter {
         guard let snapshot = try await read({
             try $0.rankingsWithPublication(scope: key, metric: code, page: page, pageSize: size)
         }) else { return nil }
-        let entries = try snapshot.rows.map { try rankingEntry($0, scope: scope, metric: metric) }
+        let fallbackTotal = await comboFallbackTotalChartedSongs(for: scope, rows: snapshot.rows)
+        let entries = try snapshot.rows.map { try rankingEntry($0, scope: scope, metric: metric, fallbackTotalChartedSongs: fallbackTotal) }
         let total = connectivity == .offline || (capTotalToLocal && snapshot.localRowCount < OfflineSyncLimits.topN)
             ? min(snapshot.localRowCount, OfflineSyncLimits.topN)
             : snapshot.totalRanked
@@ -492,17 +498,42 @@ final class DataSourceRouter {
         guard let snapshot = try await read({ try $0.playerRankRowWithPublication(scope: key, metric: metricCode, accountId: accountId) }) else {
             return nil
         }
+        let fallbackTotal = await comboFallbackTotalChartedSongs(for: scope, rows: [snapshot.row])
         let ranking = PlayerInstrumentRanking(
-            entry: try rankingEntry(snapshot.row, scope: scope, metric: metric),
+            entry: try rankingEntry(snapshot.row, scope: scope, metric: metric, fallbackTotalChartedSongs: fallbackTotal),
             instrument: scope.id,
             totalRankedAccounts: snapshot.totalRanked
         )
         return (ranking, snapshot.publicationId)
     }
 
-    private func rankingEntry(_ row: OfflineRankingRow, scope: RankingScope, metric: RankingMetric) throws -> AccountRankingEntry {
+    private func comboFallbackTotalChartedSongs(for scope: RankingScope, rows: [OfflineRankingRow]) async -> Int {
+        guard case let .combo(combo) = scope else { return 0 }
+        let needsFallback = rows.contains { row in
+            guard let payload = row.payload?.data(using: .utf8),
+                  let object = try? JSONSerialization.jsonObject(with: payload) as? [String: Any] else { return true }
+            let tcs = (object["tcs"] as? Int) ?? (object["totalChartedSongs"] as? Int) ?? 0
+            return tcs <= 0
+        }
+        guard needsFallback else { return 0 }
+        return (try? await read { try $0.comboTotalChartedSongs(instruments: combo.instruments) }) ?? 0
+    }
+
+    private func rankingEntry(
+        _ row: OfflineRankingRow,
+        scope: RankingScope,
+        metric: RankingMetric,
+        fallbackTotalChartedSongs: Int = 0
+    ) throws -> AccountRankingEntry {
         if case .combo = scope {
-            return .init(combo: try OfflineRankingPayload.decodeComboRanking(row, scope: scope.offlineCode), metric: metric)
+            return .init(
+                combo: try OfflineRankingPayload.decodeComboRanking(
+                    row,
+                    scope: scope.offlineCode,
+                    fallbackTotalChartedSongs: fallbackTotalChartedSongs
+                ),
+                metric: metric
+            )
         }
         return try OfflineRankingPayload.decodeAccountRanking(row, scope: scope.offlineCode)
     }
@@ -536,6 +567,10 @@ final class DataSourceRouter {
         let start = max(0, page - 1) * max(1, size)
         return .init(accountId: list.accountId, totalCount: list.totalCount,
                      entries: Array(list.entries.dropFirst(start).prefix(max(1, size))))
+    }
+
+    func selectedPlayerNotifications(_ accountId: String) async throws -> (envelope: ImprovementNotificationsEnvelope, publicationId: Int?, isSyncedArtifact: Bool)? {
+        try await read { try $0.playerNotifications(accountId: accountId) }
     }
 
     /// Band groups represented by a committed selected-player bands document.

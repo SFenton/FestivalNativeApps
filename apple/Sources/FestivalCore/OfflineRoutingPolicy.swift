@@ -58,21 +58,22 @@ public enum OfflineReadRequest: Equatable, Sendable {
     case rivalDetail(accountId: String, rivalId: String)
     case rivalry(accountId: String, rivalId: String)
     case suggestions(OfflineSuggestionsSubject)
-    case shop, playerSearch, bandSearch, pathImage, notifications, feedbackSubmit
+    case notifications(accountId: String)
+    case shop, playerSearch, bandSearch, pathImage, feedbackSubmit
 
     /// The owning settings domain; profile summaries instead derive their own availability.
     public func domain(isSelectedSubject: Bool) -> SyncDomainID? {
         switch self {
         case .catalog, .shop: .songs
         case .selectedPlayerScores, .selectedBandScores, .selectedPlayerRanking, .playerRankHistory, .playerScoreHistory,
-             .playerBands, .bandRankHistory, .bandSongExtremes, .bandSongRows: .selectedProfileScores
+             .playerBands, .bandRankHistory, .bandSongExtremes, .bandSongRows, .notifications: .selectedProfileScores
         case .playerProfile, .bandProfile: isSelectedSubject ? .selectedProfileScores : nil
         case let .songSoloBoard(_, _, _, _, _, purpose): purpose == .full ? nil : .topSongLeaderboards
         case let .songBandBoard(_, _, combo, _, _, purpose): purpose == .full || combo?.isEmpty == false ? nil : .topSongLeaderboards
         case .globalRankings, .globalRankingsOverview, .playerRankRow, .bandRankings: .topGlobalLeaderboards
         case .rivals, .rivalsLeaderboard, .rivalDetail, .rivalry: .selectedProfileRivals
         case .suggestions: .offlineSuggestions
-        case .playerSearch, .bandSearch, .pathImage, .notifications, .feedbackSubmit: nil
+        case .playerSearch, .bandSearch, .pathImage, .feedbackSubmit: nil
         }
     }
 
@@ -94,7 +95,8 @@ public enum OfflineReadRequest: Equatable, Sendable {
 
     public var isProfileDetail: Bool {
         switch self {
-        case .selectedPlayerRanking, .playerRankHistory, .playerScoreHistory, .playerBands, .bandRankHistory, .bandSongExtremes, .bandSongRows: true
+        case .selectedPlayerRanking, .playerRankHistory, .playerScoreHistory, .playerBands, .notifications,
+             .bandRankHistory, .bandSongExtremes, .bandSongRows: true
         default: false
         }
     }
@@ -127,6 +129,7 @@ public enum OfflineReadRequest: Equatable, Sendable {
         case .playerRankHistory: ["p.rank_history"]
         case .playerScoreHistory: ["p.score_history"]
         case .playerBands: ["p.bands"]
+        case .notifications: ["p.notifications"]
         case .bandProfile: ["b.profile", "b.song_rows", "b.rank_history", "b.extremes"]
         case .bandRankHistory: ["b.rank_history"]
         case .bandSongExtremes: ["b.extremes"]

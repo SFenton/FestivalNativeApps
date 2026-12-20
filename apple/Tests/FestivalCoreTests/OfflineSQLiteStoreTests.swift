@@ -1475,4 +1475,84 @@ final class OfflineSQLiteStoreTests: XCTestCase {
         let afterReplace = await store1.storageMetrics()
         XCTAssertTrue(afterReplace.isEmpty, "store1 must invalidate cached storageMetrics after store2 clears/replaces the database: \(afterReplace)")
     }
+
+    func testStorageMetricsAttributesOfflineProfilesProportionallyAndNeverBillsInactiveGlobalDomain() async throws {
+        let tmp = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("fna-profiles-metrics-\(UUID().uuidString)")
+        let root = tmp.appendingPathComponent("Sync/Offline/v1")
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let store = OfflineSQLiteStore(rootDirectory: root)
+
+        let songCount = 40
+        let allOrds = Array(1...(songCount + 1))
+        let idsJSON = allOrds.map { String(format: "\"%032x\"", $0) }.joined(separator: ",")
+        let namesJSON = allOrds.map { "\"Player\($0)\"" }.joined(separator: ",")
+        let foldsJSON = allOrds.map { "\"player\($0)\"" }.joined(separator: ",")
+        let acctJSON = Data("{\"fmt\":\"fstc/1\",\"domain\":\"offline-dir\",\"shard\":\"acct:0\",\"pub\":1,\"dirEpoch\":1,\"cols\":{\"ord\":[\(allOrds.map(String.init).joined(separator: ","))],\"id\":[\(idsJSON)],\"name\":[\(namesJSON)],\"fold\":[\(foldsJSON)]}}".utf8)
+        let acctRef = OfflineShardRef(shardKey: "acct:0", sha256: String(repeating: "1", count: 64), wireBytes: 8, rawBytes: acctJSON.count, rows: allOrds.count)
+
+        let songOrds = Array(1...songCount)
+        let boardRows = songOrds.map(String.init).joined(separator: ",")
+        let ranks = (1...songCount).map(String.init).joined(separator: ",")
+        let scores = (1...songCount).map { String(100_000 - $0) }.joined(separator: ",")
+        let accs = Array(repeating: "1000000", count: songCount).joined(separator: ",")
+        let fls = Array(repeating: "223", count: songCount).joined(separator: ",")
+        let seasons = Array(repeating: "1", count: songCount).joined(separator: ",")
+        let leadJSON = Data("{\"fmt\":\"fstc/1\",\"domain\":\"offline-boards\",\"shard\":\"inst:0:b0\",\"pub\":1,\"dirEpoch\":1,\"cols\":{\"songId\":[\"s1\"],\"reportedTotalEntries\":[\(songCount)],\"localEntries\":[\(songCount)],\"showTotals\":[1],\"rawMaxScore\":[null],\"leewayRemovedAbove\":[null],\"leewayExact\":[null],\"rowStart\":[0],\"rowCount\":[\(songCount)],\"row\":{\"account\":[\(boardRows)],\"rank\":[\(ranks)],\"apiRank\":[\(ranks)],\"score\":[\(scores)],\"accuracy\":[\(accs)],\"fl\":[\(fls)],\"season\":[\(seasons)],\"pct\":[\(accs)]}}}".utf8)
+        let leadRef = OfflineShardRef(shardKey: "inst:0:b0", sha256: String(repeating: "2", count: 64), wireBytes: 8, rawBytes: leadJSON.count, rows: songCount)
+
+        // Build many `offline-profiles` rows with `payload = null` (domain = 1) across 4 instruments for the song-only accounts.
+        let profInstruments = ["Solo_Guitar", "Solo_Bass", "Solo_Drums", "Solo_Vocals"]
+        let profSubjects = Array(repeating: songOrds, count: profInstruments.count).flatMap { $0 }
+        let profTotal = profSubjects.count
+        let profRowStarts = profInstruments.indices.map { String($0 * songCount) }.joined(separator: ",")
+        let profRowCounts = Array(repeating: String(songCount), count: profInstruments.count).joined(separator: ",")
+        let profCodes = profInstruments.map { "\"\($0)\"" }.joined(separator: ",")
+        let profKinds = Array(repeating: "0", count: profInstruments.count).joined(separator: ",")
+        let profMetrics = Array(repeating: "0", count: profInstruments.count).joined(separator: ",")
+        let profTotals = Array(repeating: String(songCount), count: profInstruments.count).joined(separator: ",")
+        let profRanks = Array(repeating: ranks, count: profInstruments.count).joined(separator: ",")
+        let profScores = Array(repeating: scores, count: profInstruments.count).joined(separator: ",")
+        let profNulls = Array(repeating: "null", count: profTotal).joined(separator: ",")
+        let profFcs = Array(repeating: "5", count: profTotal).joined(separator: ",")
+        let profPlayed = Array(repeating: "10", count: profTotal).joined(separator: ",")
+        let profJSON = Data("{\"fmt\":\"fstc/1\",\"domain\":\"offline-profiles\",\"shard\":\"prof:0\",\"pub\":1,\"dirEpoch\":1,\"cols\":{\"scopeKind\":[\(profKinds)],\"code\":[\(profCodes)],\"metric\":[\(profMetrics)],\"totalRanked\":[\(profTotals)],\"rowStart\":[\(profRowStarts)],\"rowCount\":[\(profRowCounts)],\"stat\":{\"subject\":[\(profSubjects.map(String.init).joined(separator: ","))],\"rank\":[\(profRanks)],\"score\":[\(profScores)],\"pct\":[\(profNulls)],\"fc\":[\(profFcs)],\"played\":[\(profPlayed)],\"payload\":[\(profNulls)]}}}".utf8)
+        let profRef = OfflineShardRef(shardKey: "prof:0", sha256: String(repeating: "3", count: 64), wireBytes: 8, rawBytes: profJSON.count, rows: profTotal)
+
+        // 1. Only Top Song Leaderboards + offline-profiles synced: Top Global must not appear or receive bytes.
+        _ = try await store.applyGlobal(.init(
+            manifests: [
+                "offline-dir": .init(status: .ready, position: "e1.1", publicationId: 1, dirEpoch: 1, reset: true, shards: [acctRef]),
+                "offline-boards": .init(status: .ready, position: "e1.1", publicationId: 1, dirEpoch: 1, reset: true, shards: [leadRef]),
+                "offline-profiles": .init(status: .ready, position: "e1.1", publicationId: 1, dirEpoch: 1, reset: true, shards: [profRef]),
+            ],
+            shards: [
+                "offline-dir": ["acct:0": try OfflineShardCodec.decode(acctJSON, ref: acctRef, domain: "offline-dir", dirEpoch: 1)],
+                "offline-boards": ["inst:0:b0": try OfflineShardCodec.decode(leadJSON, ref: leadRef, domain: "offline-boards", dirEpoch: 1)],
+                "offline-profiles": ["prof:0": try OfflineShardCodec.decode(profJSON, ref: profRef, domain: "offline-profiles", dirEpoch: 1)],
+            ],
+            wantedSoloInstruments: [.lead]
+        ))
+        let songOnly = await store.storageMetrics()
+        XCTAssertNil(songOnly[.topGlobalLeaderboards])
+        XCTAssertGreaterThan(songOnly[.topSongLeaderboards]?.bytes ?? 0, 0)
+
+        // 2. Add a tiny Top Global ranking (1 account); the 160 null-payload offline-profiles rows for song-only accounts
+        // must remain mostly attributed to Top Song Leaderboards rather than billed 100% to Top Global.
+        let rankJSON = Data(#"{"fmt":"fstc/1","domain":"offline-rankings","shard":"solo:inst:0","pub":1,"dirEpoch":1,"cols":{"scopeKind":[0],"code":["Solo_Guitar"],"metric":[0],"totalRanked":[1],"rowStart":[0],"rowCount":[1],"stat":{"subject":[41],"rank":[1],"score":[100000],"pct":[null],"fc":[10],"played":[20],"payload":["{\"dn\":\"GlobalOne\"}"]}}}"#.utf8)
+        let rankRef = OfflineShardRef(shardKey: "solo:inst:0", sha256: String(repeating: "4", count: 64), wireBytes: 8, rawBytes: rankJSON.count, rows: 1)
+        _ = try await store.applyGlobal(.init(
+            manifests: [
+                "offline-rankings": .init(status: .ready, position: "e1.1", publicationId: 1, dirEpoch: 1, shards: [rankRef]),
+            ],
+            shards: [
+                "offline-rankings": ["solo:inst:0": try OfflineShardCodec.decode(rankJSON, ref: rankRef, domain: "offline-rankings", dirEpoch: 1)],
+            ],
+            wantedSoloInstruments: [.lead]
+        ))
+        let both = await store.storageMetrics()
+        let songBytes = both[.topSongLeaderboards]?.bytes ?? 0
+        let globalBytes = both[.topGlobalLeaderboards]?.bytes ?? 0
+        XCTAssertGreaterThan(globalBytes, 0)
+        XCTAssertGreaterThan(songBytes, globalBytes, "Null-payload offline-profiles rows for song-only accounts must not be billed 100% to Top Global (song=\(songBytes), global=\(globalBytes))")
+    }
 }

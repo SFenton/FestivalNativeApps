@@ -80,8 +80,19 @@ public struct OfflineBandBoardPage: Sendable {
     public let response: SongBandLeaderboardResponse
     public let coverage: OfflineBoardCoverage
     public let publicationId: Int?
-    public init(response: SongBandLeaderboardResponse, coverage: OfflineBoardCoverage, publicationId: Int? = nil) {
-        self.response = response; self.coverage = coverage; self.publicationId = publicationId
+    /// True when the selected player's `p.band_song_scores` artifact matched this board's
+    /// publication so an absent `selectedPlayerEntry` is authoritative rather than unknown.
+    public let hasSelectedPlayerBandScores: Bool
+    public init(
+        response: SongBandLeaderboardResponse,
+        coverage: OfflineBoardCoverage,
+        publicationId: Int? = nil,
+        hasSelectedPlayerBandScores: Bool = false
+    ) {
+        self.response = response
+        self.coverage = coverage
+        self.publicationId = publicationId
+        self.hasSelectedPlayerBandScores = hasSelectedPlayerBandScores
     }
 }
 public struct OfflineRankingRow: Sendable {
@@ -224,9 +235,13 @@ public protocol OfflineReadSource: Sendable {
     func subjectStatus(_ key: String) throws -> OfflineSubjectStatus?
     func suggestionsSnapshot(mode: String, includeRivals: Bool) throws -> OfflineSuggestionsRawSnapshot
     func meta(_ key: String) throws -> String?
+    func playerNotifications(accountId: String) throws -> (envelope: ImprovementNotificationsEnvelope, publicationId: Int?, isSyncedArtifact: Bool)?
+    func comboTotalChartedSongs(instruments: [Instrument]) throws -> Int
 }
 
 public extension OfflineReadSource {
+    func playerNotifications(accountId: String) throws -> (envelope: ImprovementNotificationsEnvelope, publicationId: Int?, isSyncedArtifact: Bool)? { nil }
+    func comboTotalChartedSongs(instruments: [Instrument]) throws -> Int { 0 }
     func bandMembers(bandType: BandType, teamKey: String) throws -> [BandMember]? { nil }
     func bandBoard(songId: String, bandType: BandType, comboId: String?, page: Int, pageSize: Int, accountId: String?) throws -> OfflineBandBoardPage? {
         try bandBoard(songId: songId, bandType: bandType, comboId: comboId, page: page, pageSize: pageSize)

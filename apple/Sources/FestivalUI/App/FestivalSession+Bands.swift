@@ -250,9 +250,10 @@ extension FestivalSession {
             case let .accept(stale):
                 guard let local, let publication = local.publicationId else { return .fallthroughLive(.prohibited) }
                 // Online, a non-exhausted top-N local board cannot prove whether the selected player
-                // has an appended band beyond top-N; route live first while allowing stale fallback.
+                // has an appended band beyond top-N unless p.band_song_scores matched this publication.
                 if !fallback, dataRouter.connectivity == .online, hasSelectedAccount,
-                   local.response.selectedPlayerEntry == nil, !local.coverage.isExhausted {
+                   local.response.selectedPlayerEntry == nil, !local.coverage.isExhausted,
+                   !local.hasSelectedPlayerBandScores {
                     return .fallthroughLive(.page(page))
                 }
                 return .payload(.init(
@@ -320,6 +321,7 @@ extension FestivalSession {
         var showTotalsFlags: [Bool] = []
         var anyStale = fallback
         let hasSelectedAccount = accountId.map { !$0.isEmpty } ?? false
+        var allHaveSelectedPlayerBandScores = hasSelectedAccount
         for band in BandType.allCases {
             guard let decision = decisions[band] else { return nil }
             let request = OfflineReadRequest.songBandBoard(songId: songId, bandType: band, page: 1, pageSize: 10, purpose: .preview)
@@ -337,9 +339,11 @@ extension FestivalSession {
             case let .accept(stale):
                 guard let local, let pub = local.publicationId else { return nil }
                 if !fallback, dataRouter.connectivity == .online, hasSelectedAccount,
-                   local.response.selectedPlayerEntry == nil, !local.coverage.isExhausted {
+                   local.response.selectedPlayerEntry == nil, !local.coverage.isExhausted,
+                   !local.hasSelectedPlayerBandScores {
                     return nil
                 }
+                allHaveSelectedPlayerBandScores = allHaveSelectedPlayerBandScores && local.hasSelectedPlayerBandScores
                 publications.insert(pub)
                 anyStale = anyStale || stale
                 if let show = local.response.showLeaderboardEntryTotals {
@@ -368,7 +372,10 @@ extension FestivalSession {
                 showLeaderboardEntryTotals: showTotals,
                 bands: BandType.allCases.compactMap { previews[$0] }
             ),
-            publicationId: publication, observedPublicationId: publication, isStale: anyStale
+            publicationId: publication,
+            observedPublicationId: publication,
+            isStale: anyStale,
+            hasSelectedPlayerBandScores: allHaveSelectedPlayerBandScores
         )
     }
 }

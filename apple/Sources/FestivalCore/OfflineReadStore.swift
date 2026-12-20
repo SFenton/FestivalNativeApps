@@ -110,6 +110,7 @@ public final class OfflineReadStore: OfflineReadSource, Sendable {
                 if let entry = try decodeBandRow(item) { entries.append(entry) }
             }
             var selectedPlayerEntry: SongBandLeaderboardEntry?
+            var hasSelectedPlayerBandScores = false
             if let accountId, !accountId.isEmpty {
                 let normalizedAccountId = accountId.lowercased()
                 let selectedRows = try db.query(
@@ -119,9 +120,24 @@ public final class OfflineReadStore: OfflineReadSource, Sendable {
                 if let match = selectedRows.first {
                     selectedPlayerEntry = try decodeBandRow(match)
                 }
+                let subjectKey = "p:\(accountId)"
+                if let subjectPub = try db.optionalInt("SELECT publication_id FROM subject WHERE key=?", [subjectKey]),
+                   subjectPub == publication,
+                   let body = try db.query("SELECT body FROM subject_doc WHERE subject_key=? AND artifact_key='p.band_song_scores'", [subjectKey]).first?.first as? Data,
+                   let doc = try? JSONDecoder().decode(OfflineBandSongScoresDoc.self, from: body) {
+                    hasSelectedPlayerBandScores = true
+                    if selectedPlayerEntry == nil, let synced = doc.songs[songId]?[bandType.rawValue] {
+                        selectedPlayerEntry = synced
+                    }
+                }
             }
             let response = SongBandLeaderboardResponse(songId: songId, bandType: bandType.rawValue, count: entries.count, totalEntries: max(Int(reported), Int(local)), localEntries: Int(local), entries: entries, selectedPlayerEntry: selectedPlayerEntry, showLeaderboardEntryTotals: show != 0)
-            return .init(response: response, coverage: .init(hasCommittedRow: true, validRowCount: Int(count), isExhausted: count >= local), publicationId: publication)
+            return .init(
+                response: response,
+                coverage: .init(hasCommittedRow: true, validRowCount: Int(count), isExhausted: count >= local),
+                publicationId: publication,
+                hasSelectedPlayerBandScores: hasSelectedPlayerBandScores
+            )
         }
     }
     public func rankings(scope: String, metric: Int, page: Int, pageSize: Int) throws -> OfflineRankingPage? {
@@ -151,6 +167,29 @@ public final class OfflineReadStore: OfflineReadSource, Sendable {
     }
     public func playerRankRow(scope: String, metric: Int, accountId: String) throws -> OfflineRankingRow? {
         try gate.withReader { try Self.stats($0, scope: scope, metric: metric, domain: 0, kind: 0, account: accountId).first }
+    }
+
+    /// Sums `totalChartedSongs` across a combo's constituent instruments from committed instrument
+    /// ranking payloads so older shards that omitted `tcs` on combo rows still show the denominator.
+    public func comboTotalChartedSongs(instruments: [Instrument]) throws -> Int {
+        guard !instruments.isEmpty else { return 0 }
+        return try gate.withReader { db in
+            var total = 0
+            for instrument in instruments {
+                let row = try db.query(
+                    "SELECT payload FROM player_stat JOIN scope ON scope.id=player_stat.scope WHERE scope.kind=0 AND scope.code=? AND domain=0 AND payload IS NOT NULL LIMIT 1",
+                    [instrument.rawValue]
+                ).first
+                let payload = (row?[0] as? Data).map { String(decoding: $0, as: UTF8.self) } ?? (row?[0] as? String)
+                if let data = payload?.data(using: .utf8),
+                   let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                   let count = (object["tcs"] as? Int) ?? (object["totalChartedSongs"] as? Int),
+                   count > 0 {
+                    total += count
+                }
+            }
+            return total
+        }
     }
     public func playerRankRowWithPublication(scope: String, metric: Int, accountId: String) throws -> OfflinePlayerRankRowSnapshot? {
         try gate.withReader { db in
@@ -195,11 +234,33 @@ public final class OfflineReadStore: OfflineReadSource, Sendable {
         guard !accountId.isEmpty else { return .absent }
         return try gate.withReader { db in
             let exists = try db.scalar("SELECT COUNT(*) FROM account WHERE account_id=?", [accountId]) > 0
-            let available = Set(try db.query("SELECT shard_key FROM shard WHERE domain=?", ["p:\(accountId)"]).compactMap { $0.first as? String })
-            if try db.scalar("SELECT COUNT(*) FROM subject WHERE key=?", ["p:\(accountId)"]) > 0,
+            var available = Set(try db.query("SELECT shard_key FROM shard WHERE domain=?", ["p:\(accountId)"]).compactMap { $0.first as? String })
+            let hasCachedNotifications = try db.text("SELECT value FROM meta WHERE key=?", ["local:notifications_body:\(accountId)"]) != nil
+            if hasCachedNotifications { available.insert("p.notifications") }
+            if (try db.scalar("SELECT COUNT(*) FROM subject WHERE key=?", ["p:\(accountId)"]) > 0 || (requiredArtifacts == ["p.notifications"] && hasCachedNotifications)),
                requiredArtifacts.isSubset(of: available) { return .selectedPack(artifacts: available) }
             if exists, try db.scalar("SELECT COUNT(*) FROM player_stat JOIN account ON account.ord=player_stat.account WHERE account.account_id=? AND domain=1", [accountId]) > 0 { return .summary }
             return .absent
+        }
+    }
+
+    /// Read synced (`p.notifications`) or locally cached player notifications for offline use.
+    public func playerNotifications(accountId: String) throws -> (envelope: ImprovementNotificationsEnvelope, publicationId: Int?, isSyncedArtifact: Bool)? {
+        guard !accountId.isEmpty else { return nil }
+        return try gate.withReader { db in
+            let subjectKey = "p:\(accountId)"
+            if let body = try db.query("SELECT body FROM subject_doc WHERE subject_key=? AND artifact_key='p.notifications'", [subjectKey]).first?.first as? Data,
+               let envelope = try? JSONDecoder().decode(ImprovementNotificationsEnvelope.self, from: body) {
+                let pub = try db.optionalInt("SELECT publication_id FROM subject WHERE key=?", [subjectKey])
+                return (envelope, pub, true)
+            }
+            if let text = try db.text("SELECT value FROM meta WHERE key=?", ["local:notifications_body:\(accountId)"]),
+               let data = text.data(using: .utf8),
+               let envelope = try? JSONDecoder().decode(ImprovementNotificationsEnvelope.self, from: data) {
+                let pub = try db.text("SELECT value FROM meta WHERE key=?", ["local:notifications_pub:\(accountId)"]).flatMap(Int.init)
+                return (envelope, pub, false)
+            }
+            return nil
         }
     }
     public func bandPresence(bandId: String, requiredArtifacts: Set<String>) throws -> OfflineEntityPresence {
@@ -341,6 +402,10 @@ public final class OfflineReadStore: OfflineReadSource, Sendable {
         }
     }
     public func meta(_ key: String) throws -> String? { try gate.withReader { try $0.text("SELECT value FROM meta WHERE key=?", [key]) } }
+
+    private struct OfflineBandSongScoresDoc: Decodable {
+        let songs: [String: [String: SongBandLeaderboardEntry]]
+    }
 
     private static func scores(_ db: OfflineSQLiteConnection, account: String) throws -> [PlayerScore] {
         try db.query("SELECT song_id,instrument,score,accuracy,fl,season,rank,total_entries,percentile,end_time,last_played_at,min_leeway,valid_scores,is_valid,valid_score,valid_accuracy,valid_is_fc,valid_stars,valid_rank,valid_total_entries,valid_last_played_at FROM subject_score WHERE owner_account_id=? ORDER BY api_ord", [account]).compactMap { row in
