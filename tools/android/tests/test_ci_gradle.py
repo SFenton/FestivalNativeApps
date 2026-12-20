@@ -1,4 +1,4 @@
-"""Retry classification for the CI Gradle wrapper (#697, #702).
+"""Retry classification for the CI Gradle wrapper (#697, #702, #720).
 
 Run: ``python -m unittest discover -s tools/android/tests`` from the repo root.
 """
@@ -6,6 +6,8 @@ Run: ``python -m unittest discover -s tools/android/tests`` from the repo root.
 import unittest
 
 from tools.android.ci_gradle import (
+    INIT_SCRIPT_FLAG,
+    MIRROR_INIT_SCRIPT,
     REFRESH_FLAG,
     SERVER_RETRY_DELAYS_SECONDS,
     classify_download_failure,
@@ -40,6 +42,18 @@ RATE_LIMITED_CLASSPATH = [
     "         > Could not get resource 'https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-stdlib/2.0.21/kotlin-stdlib-2.0.21.pom'.\n",
     "            > Could not GET 'https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-stdlib/2.0.21/kotlin-stdlib-2.0.21.pom'. Received status code 429 from server: Too Many Requests\n",
 ]
+# The failure from releases/2612.14 android-device run 50622549879 (#720): every attempt got this 429,
+# across ten minutes of #702 backoff.
+RATE_LIMITED_RELEASE_2612_14 = [
+    "* What went wrong:\n",
+    "Execution failed for task ':app:checkDebugDuplicateClasses'.\n",
+    "> Could not resolve all files for configuration ':app:debugRuntimeClasspath'.\n",
+    "   > Failed to transform listenablefuture-1.0.jar (com.google.guava:listenablefuture:1.0) to match attributes {artifactType=enumerated-runtime-classes, org.gradle.category=library, org.gradle.libraryelements=jar, org.gradle.status=release, org.gradle.usage=java-runtime}.\n",
+    "      > Could not download listenablefuture-1.0.jar (com.google.guava:listenablefuture:1.0)\n",
+    "         > Could not get resource 'https://repo.maven.apache.org/maven2/com/google/guava/listenablefuture/1.0/listenablefuture-1.0.jar'.\n",
+    "            > Could not GET 'https://repo.maven.apache.org/maven2/com/google/guava/listenablefuture/1.0/listenablefuture-1.0.jar'. Received status code 429 from server: Too Many Requests\n",
+    "BUILD FAILED in 1m 8s\n",
+]
 COMPILE_ERROR = [
     "e: file:///android/app/src/main/java/Foo.kt:3:5 Unresolved reference 'bar'.\n",
     "> Task :app:compileDebugKotlin FAILED\n",
@@ -69,6 +83,18 @@ class ClassificationTests(unittest.TestCase):
         failure = classify_download_failure(ARTIFACT_404)
         self.assertTrue(failure.cached_miss)
         self.assertFalse(failure.server_error)
+
+    def test_maven_central_rate_limit_needs_the_mirror(self):
+        failure = classify_download_failure(RATE_LIMITED_RELEASE_2612_14)
+        self.assertTrue(failure.server_error)
+        self.assertTrue(failure.maven_central)
+        self.assertFalse(failure.cached_miss)
+
+    def test_google_maven_error_does_not_need_the_mirror(self):
+        self.assertFalse(classify_download_failure(HTTP_ERROR).maven_central)
+
+    def test_maven_central_404_does_not_need_the_mirror(self):
+        self.assertFalse(classify_download_failure(ARTIFACT_404).maven_central)
 
     def test_compile_error_is_not_transient(self):
         self.assertFalse(is_transient_dependency_failure(COMPILE_ERROR))
@@ -130,6 +156,29 @@ class RetryTests(unittest.TestCase):
         self.assertEqual(calls[1].count(REFRESH_FLAG), 1)
         self.assertEqual(calls[2].count(REFRESH_FLAG), 1)
         self.assertEqual(sleeps[1], SERVER_RETRY_DELAYS_SECONDS[1] + 7.0)
+
+    def test_maven_central_rate_limit_is_retried_through_the_mirror(self):
+        code, calls, sleeps = self.run_script([(1, RATE_LIMITED_RELEASE_2612_14), (0, [])])
+        self.assertEqual((code, len(calls)), (0, 2))
+        self.assertNotIn(INIT_SCRIPT_FLAG, calls[0])
+        self.assertNotIn(REFRESH_FLAG, calls[1])
+        index = calls[1].index(INIT_SCRIPT_FLAG)
+        self.assertEqual(calls[1][index + 1], str(MIRROR_INIT_SCRIPT))
+        self.assertTrue(MIRROR_INIT_SCRIPT.is_file())
+        self.assertEqual(sleeps, [SERVER_RETRY_DELAYS_SECONDS[0] + 7.0])
+
+    def test_mirror_stays_on_after_a_later_non_central_failure(self):
+        code, calls, _ = self.run_script([(1, RATE_LIMITED_RELEASE_2612_14), (1, HTTP_ERROR), (0, [])])
+        self.assertEqual((code, len(calls)), (0, 3))
+        self.assertEqual(calls[2].count(INIT_SCRIPT_FLAG), 1)
+
+    def test_google_maven_error_is_retried_without_the_mirror(self):
+        _, calls, _ = self.run_script([(1, HTTP_ERROR), (0, [])])
+        self.assertNotIn(INIT_SCRIPT_FLAG, calls[1])
+
+    def test_compile_error_through_the_mirror_stops(self):
+        code, calls, _ = self.run_script([(1, RATE_LIMITED_RELEASE_2612_14), (1, COMPILE_ERROR), (0, [])])
+        self.assertEqual((code, len(calls)), (1, 2))
 
     def test_unknown_module_after_rate_limit_stops(self):
         code, calls, _ = self.run_script([(1, RATE_LIMITED_ARTIFACT), (1, UNKNOWN_MODULE), (0, [])])
