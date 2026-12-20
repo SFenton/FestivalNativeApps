@@ -297,7 +297,7 @@ public enum FirstRunCatalog {
         FirstRunSlide(
             id: "leaderboards-your-rank", version: 3, title: "Your Rank",
             description: "Your position appears in purple. Tap "
-                + "\(ViewAllCta.viewAllRankings) to see the full leaderboard for any instrument.",
+                + "\(ViewAllCta.viewFullLeaderboard) to see the full leaderboard for any instrument.",
             gate: .hasPlayer
         ),
     ]

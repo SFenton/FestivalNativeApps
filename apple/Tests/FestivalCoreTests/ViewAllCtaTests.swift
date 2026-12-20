@@ -10,17 +10,10 @@ struct ViewAllCtaTests {
         #expect(ViewAllCta.viewAllScores == "View All Scores")
         #expect(ViewAllCta.viewFullLeaderboard == "View Full Leaderboard")
         #expect(ViewAllCta.viewAllRivals == "View All Rivals")
-        #expect(ViewAllCta.viewAllRankings == "View All Rankings")
-        #expect(ViewAllCta.viewAllBandRankings == "View All Band Rankings")
         #expect(ViewAllCta.viewAllBands == "View All Bands")
     }
 
-    @Test func rankingLabelsIncludeOnlyPositiveCounts() {
-        let count = 868_901.formatted(.number.grouping(.automatic))
-        #expect(ViewAllCta.rankings(count: 868_901) == "View All Rankings (\(count))")
-        #expect(ViewAllCta.rankings(count: 0) == "View All Rankings")
-        #expect(ViewAllCta.bandRankings(count: 72_450) == "View All Band Rankings (\(72_450.formatted(.number.grouping(.automatic))))")
-        #expect(ViewAllCta.bandRankings(count: 0) == "View All Band Rankings")
+    @Test func bandLabelsIncludeOnlyPositiveCounts() {
         #expect(ViewAllCta.bands(count: 12) == "View All Bands (12)")
         #expect(ViewAllCta.bands(count: 0) == "View All Bands")
         #expect(ViewAllCta.viewAll(listName: "Rivalry") == "View All Rivalry")
@@ -29,6 +22,8 @@ struct ViewAllCtaTests {
     @Test func accessibleNameKeepsTheVisibleLabelFirst() {
         #expect(ViewAllCta.name(label: ViewAllCta.viewFullLeaderboard, card: "Lead")
             == "View Full Leaderboard, Lead")
+        #expect(ViewAllCta.name(label: ViewAllCta.viewFullLeaderboard, card: "Duos")
+            == "View Full Leaderboard, Duos")
     }
 
     @Test func controlNamesAreModuleCycleFreeLiterals() {

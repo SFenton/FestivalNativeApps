@@ -1195,24 +1195,52 @@ final class OfflineSQLiteStoreTests: XCTestCase {
 
         let (enteredStream, enteredContinuation) = AsyncStream<Void>.makeStream()
         let releaseReader = DispatchSemaphore(value: 0)
-        let readerTask = Task.detached {
+        let entryTimeout = Task.detached {
+            try? await Task.sleep(for: .seconds(15))
+            if !Task.isCancelled {
+                enteredContinuation.finish()
+                releaseReader.signal()
+            }
+        }
+        defer {
+            entryTimeout.cancel()
+            releaseReader.signal()
+        }
+        Task.detached {
+            defer { enteredContinuation.finish() }
             _ = try? gate.withReader { db -> Int64 in
                 enteredContinuation.yield(())
                 enteredContinuation.finish()
-                releaseReader.wait()
+                _ = releaseReader.wait(timeout: .now() + 15)
                 return try db.scalar("SELECT COUNT(*) FROM t")
             }
         }
-        for await _ in enteredStream { break }
+        var entered = false
+        for await _ in enteredStream { entered = true; break }
+        XCTAssertTrue(entered, "Reader did not enter the SQLite gate")
+        guard entered else { return }
+        entryTimeout.cancel()
 
-        let drain1 = Task.detached { await gate.drain(releaseHandles: false) }
-        let drain2 = Task.detached { await gate.drain(releaseHandles: true) }
+        let (drainedStream, drainedContinuation) = AsyncStream<Void>.makeStream()
+        let drainTimeout = Task.detached {
+            try? await Task.sleep(for: .seconds(15))
+            if !Task.isCancelled { drainedContinuation.finish() }
+        }
+        defer {
+            drainTimeout.cancel()
+            drainedContinuation.finish()
+        }
+        Task.detached { await gate.drain(releaseHandles: false); _ = drainedContinuation.yield(()) }
+        Task.detached { await gate.drain(releaseHandles: true); _ = drainedContinuation.yield(()) }
         try await Task.sleep(for: .milliseconds(50))
         releaseReader.signal()
 
-        await readerTask.value
-        await drain1.value
-        await drain2.value
+        var drained = 0
+        for await _ in drainedStream {
+            drained += 1
+            if drained == 2 { break }
+        }
+        XCTAssertEqual(drained, 2, "Concurrent drains did not both complete")
     }
 
     func testDirectoryShardRemovalAndReplacementDeletesRemovedAccountsAndBands() async throws {

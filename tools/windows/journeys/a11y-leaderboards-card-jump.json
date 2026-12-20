@@ -1,7 +1,7 @@
 [
   {
     "name": "card-jump-row",
-    "note": "Issue #370 (#493): the selected player's separate row under a Leaderboards card (Fixture Rank 40, outside the top ten) is one 40x40 epx Button stop named with its destination, \"Your rank, 40th. Jump to your position. Fixture Rank 40. Total Score ..., button\"; it reads after the card's rows and before View All Rankings, inside the card's Lead group.",
+    "note": "Issue #370 (#493): the selected player's separate row under a Leaderboards card (Fixture Rank 40, outside the top ten) is one 40x40 epx Button stop named with its destination, \"Your rank, 40th. Jump to your position. Fixture Rank 40. Total Score ..., button\"; it reads after the card's rows and before View Full Leaderboard, inside the card's Lead group.",
     "route": "/leaderboards",
     "profile": "fixture-rank-40:Fixture Rank 40",
     "fixture": ["rankings_fixture.py"],
@@ -25,7 +25,7 @@
   },
   {
     "name": "card-jump-row-keyboard",
-    "note": "Issue #370 (#493): by keyboard the card's \"your rank\" row sits between the card's rows and View All Rankings (Shift+Tab / Tab); Enter opens Full Rankings on the player's page (Page 2 of 48) with their row brought on screen (also under in-app Reduce Motion, where the instant reveal once ran before the list's layout and left the row off screen), the pinned row now reading Open your statistics; Back returns to Leaderboards with focus on the row it left from.",
+    "note": "Issue #370 (#493): by keyboard the card's \"your rank\" row sits between the card's rows and View Full Leaderboard (Shift+Tab / Tab); Enter opens Full Rankings on the player's page (Page 2 of 48) with their row brought on screen (also under in-app Reduce Motion, where the instant reveal once ran before the list's layout and left the row off screen), the pinned row now reading Open your statistics; Back returns to Leaderboards with focus on the row it left from.",
     "route": "/leaderboards",
     "profile": "fixture-rank-40:Fixture Rank 40",
     "fixture": ["rankings_fixture.py"],

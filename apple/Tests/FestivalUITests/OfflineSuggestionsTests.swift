@@ -33,7 +33,7 @@ enum WS8SuggestionsFixture {
         private var paths: [String] = []
         private var blockedPath: String?
         private var blockOnce = false
-        private var releaseContinuation: CheckedContinuation<Void, Never>?
+        private var releaseContinuations: [CheckedContinuation<Void, Never>] = []
         private var didEnterBlockedPath = false
         private var releasedBlockedPath = false
 
@@ -78,10 +78,10 @@ enum WS8SuggestionsFixture {
         func releaseBlockedPath() {
             lock.lock()
             releasedBlockedPath = true
-            let waiter = releaseContinuation
-            releaseContinuation = nil
+            let waiters = releaseContinuations
+            releaseContinuations.removeAll()
             lock.unlock()
-            waiter?.resume()
+            waiters.forEach { $0.resume() }
         }
         func send(_ request: URLRequest) async throws -> HTTPResult {
             let path = request.url?.path
@@ -94,7 +94,7 @@ enum WS8SuggestionsFixture {
                         lock.unlock()
                         continuation.resume()
                     } else {
-                        releaseContinuation = continuation
+                        releaseContinuations.append(continuation)
                         lock.unlock()
                     }
                 }
@@ -287,6 +287,18 @@ enum WS8SuggestionsFixture {
 }
 
 // MARK: - View model
+
+/// Waits for a test gate without leaving the test runner spinning forever.
+@MainActor
+private func waitForSuggestionsGate(_ entered: @MainActor () -> Bool) async throws {
+    let deadline = ContinuousClock.now + .seconds(10)
+    while !entered() {
+        guard ContinuousClock.now < deadline else {
+            throw NSError(domain: "OfflineSuggestionsTests.gate", code: 1)
+        }
+        try await Task.sleep(for: .milliseconds(10))
+    }
+}
 
 @Suite("Offline Suggestions", .serialized)
 @MainActor
@@ -552,21 +564,21 @@ struct OfflineSuggestionsTests {
 
         var dEntered = false
         var dRelease: CheckedContinuation<Void, Never>?
-        SuggestionsViewModel.debugLoadMoreGate = {
+        lmModel.debugLoadMoreGate = {
             await withCheckedContinuation { continuation in
                 dEntered = true
                 dRelease = continuation
             }
         }
         defer {
-            SuggestionsViewModel.debugLoadMoreGate = nil
+            lmModel.debugLoadMoreGate = nil
             dRelease?.resume()
             dRelease = nil
         }
         let staleLoadMore = Task { await lmModel.loadMore() }
-        while !dEntered { await Task.yield() }
+        try await waitForSuggestionsGate { dEntered }
         #expect(lmModel.isLoadingMore)
-        SuggestionsViewModel.debugLoadMoreGate = nil
+        lmModel.debugLoadMoreGate = nil
         lmSession.dispatchPublication(.deselectPlayer)
         lmSession.dispatchPublication(.selectDebugBand(WS8SuggestionsFixture.band))
         await lmModel.ensureLoaded(session: lmSession)
@@ -595,21 +607,21 @@ struct OfflineSuggestionsTests {
 
         var eEntered = false
         var eRelease: CheckedContinuation<Void, Never>?
-        SuggestionsViewModel.debugLoadMoreGate = {
+        reModel.debugLoadMoreGate = {
             await withCheckedContinuation { continuation in
                 eEntered = true
                 eRelease = continuation
             }
         }
         defer {
-            SuggestionsViewModel.debugLoadMoreGate = nil
+            reModel.debugLoadMoreGate = nil
             eRelease?.resume()
             eRelease = nil
         }
         let page2Task = Task { await reModel.loadMore() }
-        while !eEntered { await Task.yield() }
+        try await waitForSuggestionsGate { eEntered }
         #expect(reModel.isLoadingMore)
-        SuggestionsViewModel.debugLoadMoreGate = nil
+        reModel.debugLoadMoreGate = nil
         await reModel.ensureLoaded(session: reSession)
         #expect(reModel.isLoadingMore)
         eRelease?.resume()
@@ -637,21 +649,21 @@ struct OfflineSuggestionsTests {
 
         var fEntered = false
         var fRelease: CheckedContinuation<Void, Never>?
-        SuggestionsViewModel.debugLoadMoreGate = {
+        rfModel.debugLoadMoreGate = {
             await withCheckedContinuation { continuation in
                 fEntered = true
                 fRelease = continuation
             }
         }
         defer {
-            SuggestionsViewModel.debugLoadMoreGate = nil
+            rfModel.debugLoadMoreGate = nil
             fRelease?.resume()
             fRelease = nil
         }
         let cancelledFirstPage = Task { await rfModel.loadMore() }
-        while !fEntered { await Task.yield() }
+        try await waitForSuggestionsGate { fEntered }
         #expect(rfModel.isLoadingMore)
-        SuggestionsViewModel.debugLoadMoreGate = nil
+        rfModel.debugLoadMoreGate = nil
         let recoveringEnsure = Task { await rfModel.ensureLoaded(session: rfSession) }
         await Task.yield()
         cancelledFirstPage.cancel()
@@ -679,36 +691,36 @@ struct OfflineSuggestionsTests {
         var gRelease: CheckedContinuation<Void, Never>?
         var gWaitEntered = false
         var gWaitRelease: CheckedContinuation<Void, Never>?
-        SuggestionsViewModel.debugLoadMoreGate = {
+        rgModel.debugLoadMoreGate = {
             await withCheckedContinuation { continuation in
                 gEntered = true
                 gRelease = continuation
             }
         }
-        SuggestionsViewModel.debugRefreshWaitGate = {
+        rgModel.debugRefreshWaitGate = {
             await withCheckedContinuation { continuation in
                 gWaitEntered = true
                 gWaitRelease = continuation
             }
         }
         defer {
-            SuggestionsViewModel.debugLoadMoreGate = nil
-            SuggestionsViewModel.debugRefreshWaitGate = nil
+            rgModel.debugLoadMoreGate = nil
+            rgModel.debugRefreshWaitGate = nil
             gRelease?.resume()
             gRelease = nil
             gWaitRelease?.resume()
             gWaitRelease = nil
         }
         let initialLoad = Task { await rgModel.ensureLoaded(session: rgSession) }
-        while !gEntered { await Task.yield() }
+        try await waitForSuggestionsGate { gEntered }
         #expect(rgModel.isLoadingMore)
         #expect(rgModel.categories.isEmpty)
-        SuggestionsViewModel.debugLoadMoreGate = nil
+        rgModel.debugLoadMoreGate = nil
         rgSession.bumpSyncRevisions([.offlineData])
         let concurrentRefresh = Task { await rgModel.refreshInPlace(session: rgSession) }
         // Deterministically wait until refreshInPlace reconciles the new token and reaches its active-loadMore wait point.
-        while !gWaitEntered { await Task.yield() }
-        SuggestionsViewModel.debugRefreshWaitGate = nil
+        try await waitForSuggestionsGate { gWaitEntered }
+        rgModel.debugRefreshWaitGate = nil
         #expect(rgModel.loadState == .loading)
         #expect(rgModel.categories.isEmpty)
         gWaitRelease?.resume()
@@ -736,20 +748,20 @@ struct OfflineSuggestionsTests {
 
         var hEntered = false
         var hRelease: CheckedContinuation<Void, Never>?
-        SuggestionsViewModel.debugRefreshProjectGate = {
+        rhModel.debugRefreshProjectGate = {
             await withCheckedContinuation { continuation in
                 hEntered = true
                 hRelease = continuation
             }
         }
         defer {
-            SuggestionsViewModel.debugRefreshProjectGate = nil
+            rhModel.debugRefreshProjectGate = nil
             hRelease?.resume()
             hRelease = nil
         }
         let refreshTask = Task { await rhModel.refreshInPlace(session: rhSession) }
-        while !hEntered { await Task.yield() }
-        SuggestionsViewModel.debugRefreshProjectGate = nil
+        try await waitForSuggestionsGate { hEntered }
+        rhModel.debugRefreshProjectGate = nil
         // Same-token continuation completes and appends page 2 while refreshInPlace is paused pre-project.
         await rhModel.loadMore()
         #expect(rhModel.categories.count == 6)

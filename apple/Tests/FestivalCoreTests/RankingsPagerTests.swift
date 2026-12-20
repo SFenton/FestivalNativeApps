@@ -49,14 +49,6 @@ import Testing
 
 // MARK: - Count labels
 
-@Test func viewAllLabelsIncludeCountOnlyWhenPositive() {
-    let count = 868_901.formatted(.number.grouping(.automatic))
-    #expect(RankingsCountText.viewAllRankings(totalAccounts: 868_901) == "View All Rankings (\(count))")
-    #expect(RankingsCountText.viewAllRankings(totalAccounts: 0) == "View All Rankings")
-    #expect(RankingsCountText.viewAllBandRankings(totalTeams: 3) == "View All Band Rankings (3)")
-    #expect(RankingsCountText.viewAllBandRankings(totalTeams: 0) == "View All Band Rankings")
-}
-
 @Test func rankedCountSubtitlesPluralize() {
     #expect(RankingsCountText.rankedPlayers(1) == "1 ranked player")
     #expect(RankingsCountText.rankedPlayers(3) == "3 ranked players")

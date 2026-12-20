@@ -5,18 +5,15 @@ namespace Festival.Core.Domain;
 /// Labels and accessible names of the full-width accent "View all" buttons below a card's rows (XAML
 /// <c>FSTViewAllButtonStyle</c>; web <c>ViewFullLeaderboardCta</c>, Rivals <c>viewAllButton</c> and <c>GraphCard</c>).
 /// Song Detail's View Full Leaderboard and View All Scores, the Rivals hub's View All Rivals and the Leaderboards cards'
-/// View All Rankings share one name rule (issues #207, #268; pattern <c>view-all-cta</c>).
+/// View Full Leaderboard share one name rule (issues #207, #268; pattern <c>view-all-cta</c>).
 /// </summary>
 public static class ViewAllCta
 {
-    /// <summary>Song Detail instrument and band cards (web <c>leaderboard.viewFullLeaderboard</c>, Title Case).</summary>
+    /// <summary>Song Detail and Leaderboards instrument, combo and band cards (Title Case).</summary>
     public const string FullLeaderboardLabel = "View Full Leaderboard";
 
     /// <summary>Rivals hub cards (web <c>rivals.viewAllRivals</c>, Title Case).</summary>
     public const string RivalsLabel = "View All Rivals";
-
-    /// <summary>Leaderboards cards before the optional count (web <c>viewAllRankingsWithCount</c>, Title Case).</summary>
-    public const string RankingsLabel = "View All Rankings";
 
     /// <summary>Song Detail Score History list (web <c>chart.viewAllScores</c>, Title Case).</summary>
     public const string ScoresLabel = "View All Scores";

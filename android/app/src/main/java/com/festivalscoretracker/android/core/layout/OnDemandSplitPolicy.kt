@@ -35,7 +35,7 @@ enum class SplitListPage {
     /** Compete: only Rival Detail opens beside it (#369); View All and rankings push full width. */
     Compete,
 
-    /** Leaderboards overview: Full Rankings and Band Rankings ("View all rankings", #352). */
+    /** Leaderboards overview: Full Rankings and Band Rankings ("View Full Leaderboard", #352). */
     Leaderboards,
 
     /** Song Detail: the song's instrument board, band board (#367) and Score History (#342). */

@@ -159,7 +159,7 @@ public static class FirstRunCatalog
     [
         new("leaderboards-overview", 2, "Global Rankings", "See how players rank across all songs on each instrument. Rankings are computed after every scrape pass."),
         new("leaderboards-experimental-metrics", 1, "Experimental Ranking Metrics", "Sort by Adjusted Percentile, Popularity-Weighted Percentile, FC Rate, or Max Score %. These experimental metrics estimate performance from rank percentiles, score counts, and population weighting — tap the ? icon on any metric for details.", Gate: FirstRunGate.ExperimentalRanksEnabled),
-        new("leaderboards-your-rank", 2, "Your Rank", "Your position appears in purple. Tap 'View all rankings' to see the full leaderboard for any instrument.", Gate: FirstRunGate.HasPlayer),
+        new("leaderboards-your-rank", 2, "Your Rank", $"Your position appears in purple. Tap '{ViewAllCta.FullLeaderboardLabel}' to see the full leaderboard for any instrument.", Gate: FirstRunGate.HasPlayer),
     ];
 
     /// <summary>Compete (3).</summary>

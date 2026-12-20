@@ -59,7 +59,7 @@ final class UKCardRowControl: UIControl {
 
 /// `/leaderboards` (ports ``LeaderboardsScreen``): top-ten cards per Settings-visible
 /// instrument, then every band size, each a group card of ranking rows with the selected
-/// player's own row below the top ten and a "View all rankings" button ending the card; a
+/// player's own row below the top ten and a "View Full Leaderboard" button ending the card; a
 /// shared Rank By page tool and Quick Links. The page shows a spinner until every card's
 /// read settles, then the cards fade in.
 @MainActor
@@ -802,7 +802,7 @@ final class UKLeaderboardsViewController:
                 }
             }
             if !entries.isEmpty {
-                let actionTitle = RankingsCountText.viewAllRankings(totalAccounts: payload.rankings.totalAccounts)
+                let actionTitle = ViewAllCta.viewFullLeaderboard
                 let detail: AppRoute = .fullRankings(instrument: instrument, rankBy: metric.rawValue)
                 if let existingAction = retained.actionButton {
                     existingAction.update(title: actionTitle, card: instrument.label, detail: detail, context: context)
@@ -1036,7 +1036,7 @@ final class UKLeaderboardsViewController:
                     fittedContents.append(pair.rowView)
                     rows.append(pair.control)
                 }
-                let actionTitle = RankingsCountText.viewAllBandRankings(totalTeams: payload.rankings.totalTeams)
+                let actionTitle = ViewAllCta.viewFullLeaderboard
                 let detail: AppRoute = .bandRankings(bandType: bandType.rawValue)
                 if let existingAction = retained.actionButton {
                     existingAction.update(title: actionTitle, card: bandType.label, detail: detail, context: context)

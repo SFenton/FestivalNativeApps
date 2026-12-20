@@ -1229,9 +1229,10 @@ struct UKSuggestionsOfflineAndBandTests {
             }, detail: { "b3-init: \(String(describing: latestProbe))" })
 
             // Exhaust the finite mix via loadMore, then apply the filter hiding all categories.
-            while vm3.hasMore {
+            for _ in 0..<100 where vm3.hasMore {
                 await vm3.loadMore()
             }
+            try #require(!vm3.hasMore, "Suggestion mix did not exhaust")
             PagePreferenceStore(defaults: session.syncSettingsStorage).set(PagePreferences.suggestionsFilter, hideAll)
             if let encoded = try? JSONEncoder().encode(hideAll) {
                 appStorage.set(encoded, forKey: PagePreferences.suggestionsFilter.primaryKey)

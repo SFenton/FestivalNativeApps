@@ -90,7 +90,7 @@ private func windowGeometry(_ layout: DeviceLayout) -> OnDemandSplitPolicy.Geome
     typealias Page = OnDemandSplitPolicy.ListPage
     #expect(Page.rivals.accepts(rival("r")) && !Page.rivals.accepts(player("p")))
     #expect(Page.leaderboards.accepts(player("p")) && Page.leaderboards.accepts(band("b")))
-    // View All Rankings opens the full boards beside the overview (issue #352).
+    // View Full Leaderboard opens the full boards beside the overview (issue #352).
     #expect(Page.leaderboards.accepts(rankings) && Page.leaderboards.accepts(bandRankings))
     #expect(Page.songDetail.accepts(board) && Page.songDetail.accepts(history))
     // Duos, Trios and Quads boards open beside their song like instrument boards
@@ -150,7 +150,7 @@ private func windowGeometry(_ layout: DeviceLayout) -> OnDemandSplitPolicy.Geome
         == .init(list: [allRivals], detail: [rival("x")], page: .rivals))
     #expect(OnDemandSplitPolicy.cut(section: .leaderboards, path: [player("p")])
         == .init(list: [], detail: [player("p")], page: .leaderboards))
-    // View All Rankings opens Full or Band Rankings in the trailing pane (issue #352);
+    // View Full Leaderboard opens Full or Band Rankings in the trailing pane (issue #352);
     // their rows push inside it.
     #expect(OnDemandSplitPolicy.cut(section: .leaderboards, path: [rankings])
         == .init(list: [], detail: [rankings], page: .leaderboards))

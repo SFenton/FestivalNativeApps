@@ -5,6 +5,11 @@ import FestivalCore
 @testable import FestivalUI
 
 @Suite(.serialized)
+enum SyncDomainSerializedTests {}
+
+extension SyncDomainSerializedTests {
+@MainActor
+@Suite(.serialized)
 struct SyncSettingsTests {
 @MainActor
 @Test func resetAppSettingsPreservesOfflineStructuredChanges() throws {
@@ -144,7 +149,7 @@ struct SyncSettingsTests {
 }
 
 @MainActor
-@Test(.serialized) func instrumentChangesDebounceBeforeClearingAndTriggerOnlineDomainSync() async throws {
+@Test func instrumentChangesDebounceBeforeClearingAndTriggerOnlineDomainSync() async throws {
     #expect(SyncActivityCenter.defaultInstrumentDebounce == .milliseconds(500))
     let defaults = UserDefaults.standard
     let keys = ["fst.settings.showLead", SyncDomainSettings.topSongLeaderboards.rawValue,
@@ -220,7 +225,7 @@ struct SyncSettingsTests {
 }
 
 @MainActor
-@Test(.serialized) func instrumentClearErrorIsPublishedAndRetriedUntilSuccess() async throws {
+@Test func instrumentClearErrorIsPublishedAndRetriedUntilSuccess() async throws {
     let defaults = UserDefaults.standard
     let key = SyncDomainSettings.selectedInstrumentsOnly.rawValue
     let old = defaults.object(forKey: key)
@@ -266,7 +271,7 @@ struct SyncSettingsTests {
 }
 
 @MainActor
-@Test(.serialized) func relaunchReconcilesUnprunedExcludedInstrumentsFromDisk() async throws {
+@Test func relaunchReconcilesUnprunedExcludedInstrumentsFromDisk() async throws {
     let defaults = UserDefaults.standard
     let keys = ["fst.settings.showLead", SyncDomainSettings.topSongLeaderboards.rawValue,
                 SyncDomainSettings.selectedInstrumentsOnly.rawValue]
@@ -426,7 +431,7 @@ struct SyncSettingsTests {
 }
 
 @MainActor
-@Test func reenablingStructuredDomainDuringAsyncClearDefersResyncUntilClearCompletes() async {
+@Test func reenablingStructuredDomainDuringAsyncClearDefersResyncUntilClearCompletes() async throws {
     let key = SyncDomainSettings.selectedProfileScores.rawValue
     let previous = UserDefaults.standard.object(forKey: key)
     UserDefaults.standard.set(false, forKey: key)
@@ -440,35 +445,43 @@ struct SyncSettingsTests {
     )
     let engine = SyncTestEngine(.selectedProfileScores)
     var didStartClear = false
+    var finished = false
     var resumeClear: CheckedContinuation<SyncClearResult, Never>?
-    var clearStarted: CheckedContinuation<Void, Never>?
+    defer {
+        finished = true
+        resumeClear?.resume(returning: .cleared)
+        resumeClear = nil
+    }
     engine.onClear = {
         await withCheckedContinuation { continuation in
-            resumeClear = continuation
             didStartClear = true
-            clearStarted?.resume()
-            clearStarted = nil
+            if finished {
+                continuation.resume(returning: .cleared)
+            } else {
+                resumeClear = continuation
+            }
         }
     }
     session.syncActivity.register(engine)
     let clearTask = Task { @MainActor in
         await session.clearOfflineDomain(.selectedProfileScores)
     }
-    if !didStartClear {
-        await withCheckedContinuation { continuation in
-            clearStarted = continuation
-        }
+    for _ in 0..<400 {
+        if didStartClear { break }
+        try await Task.sleep(for: .milliseconds(25))
     }
+    try #require(didStartClear, "Timed out waiting for the clear to start")
     UserDefaults.standard.set(true, forKey: key)
     session.syncActivity.settingsChanged()
     #expect(engine.syncCalls == 0)
     resumeClear?.resume(returning: .cleared)
+    resumeClear = nil
     #expect(await clearTask.value)
     #expect(engine.syncCalls == 1)
 }
 
 @MainActor
-@Test func overlappingDisableJoinsInFlightClearWithoutExtraCancelOrFalseFailure() async {
+@Test func overlappingDisableJoinsInFlightClearWithoutExtraCancelOrFalseFailure() async throws {
     let key = SyncDomainSettings.selectedProfileScores.rawValue
     let previous = UserDefaults.standard.object(forKey: key)
     UserDefaults.standard.set(true, forKey: key)
@@ -482,25 +495,32 @@ struct SyncSettingsTests {
     )
     let engine = SyncTestEngine(.selectedProfileScores)
     var didStartClear = false
+    var finished = false
     var resumeClear: CheckedContinuation<SyncClearResult, Never>?
-    var clearStarted: CheckedContinuation<Void, Never>?
+    defer {
+        finished = true
+        resumeClear?.resume(returning: .cleared)
+        resumeClear = nil
+    }
     engine.onClear = {
         await withCheckedContinuation { continuation in
-            resumeClear = continuation
             didStartClear = true
-            clearStarted?.resume()
-            clearStarted = nil
+            if finished {
+                continuation.resume(returning: .cleared)
+            } else {
+                resumeClear = continuation
+            }
         }
     }
     session.syncActivity.register(engine)
     let firstClear = Task { @MainActor in
         await session.clearOfflineDomain(.selectedProfileScores)
     }
-    if !didStartClear {
-        await withCheckedContinuation { continuation in
-            clearStarted = continuation
-        }
+    for _ in 0..<400 {
+        if didStartClear { break }
+        try await Task.sleep(for: .milliseconds(25))
     }
+    try #require(didStartClear, "Timed out waiting for the clear to start")
     UserDefaults.standard.set(false, forKey: key)
     session.syncActivity.settingsChanged()
     let secondClear = Task { @MainActor in
@@ -510,6 +530,7 @@ struct SyncSettingsTests {
     #expect(engine.cancelCalls == 1)
     #expect(engine.clearCalls == 1)
     resumeClear?.resume(returning: .cleared)
+    resumeClear = nil
     #expect(await firstClear.value)
     #expect(await secondClear.value)
     #expect(engine.syncCalls == 0)
@@ -714,7 +735,7 @@ struct SyncSettingsTests {
 }
 
 @MainActor
-@Test(.serialized) func instrumentPruningAwaitsActualInventoryBeforeDeciding() async {
+@Test func instrumentPruningAwaitsActualInventoryBeforeDeciding() async {
     let defaults = UserDefaults.standard
     let key = "fst.settings.showLead"
     let old = defaults.object(forKey: key)
@@ -768,6 +789,7 @@ struct SyncSettingsTests {
     center.refreshConnectivity()
     #expect(center.indicatorMode == .offline)
     #expect(center.headerAccessibilityLabel == "Offline")
+}
 }
 }
 

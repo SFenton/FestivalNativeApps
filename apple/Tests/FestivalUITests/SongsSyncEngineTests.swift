@@ -1657,10 +1657,13 @@ private actor CoalesceRetryGate {
     )
     // Pass 1: .publication probe; Pass 2: first scheduled .hint retry; Pass 3+: park until released.
     let gate = CoalesceRetryGate(allowInitialPasses: 2)
+    defer { Task { await gate.release() } }
     let engine = SongsSyncEngine(session: session, sleep: { duration in
         if duration == .milliseconds(250) {
             if !(await gate.enterCoalesce()) {
+                let deadline = ContinuousClock.now + .seconds(10)
                 while !(await gate.isReleased()) {
+                    guard ContinuousClock.now < deadline else { throw URLError(.timedOut) }
                     try await Task.sleep(for: .milliseconds(5))
                 }
             }
@@ -1831,10 +1834,13 @@ private actor CoalesceRetryGate {
     )
     // Pass 1: first scheduled .hint retry after launch 404; Pass 2+: park until released.
     let gate = CoalesceRetryGate(allowInitialPasses: 1)
+    defer { Task { await gate.release() } }
     let engine = SongsSyncEngine(session: session, sleep: { duration in
         if duration == .milliseconds(250) {
             if !(await gate.enterCoalesce()) {
+                let deadline = ContinuousClock.now + .seconds(10)
                 while !(await gate.isReleased()) {
+                    guard ContinuousClock.now < deadline else { throw URLError(.timedOut) }
                     try await Task.sleep(for: .milliseconds(5))
                 }
             }

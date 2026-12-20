@@ -101,8 +101,10 @@ private func hasActiveAnimation(in layer: CALayer?) -> Bool {
     return layer.sublayers?.contains(where: { hasActiveAnimation(in: $0) }) ?? false
 }
 
+@Suite(.serialized)
 @MainActor
-@Test(.serialized) func macSyncIndicatorForcedHideInterruptsRunningFadeAndPreservesSlot() async throws {
+struct MacSyncSettingsAccessibilityTests {
+@Test func macSyncIndicatorForcedHideInterruptsRunningFadeAndPreservesSlot() async throws {
     let model = MacSyncIndicatorModel()
     let size = CGSize(width: 24, height: 24)
     let host = nativeHostedView(MacSyncIndicatorHarness(model: model), size: size)
@@ -171,7 +173,7 @@ private func hasActiveAnimation(in layer: CALayer?) -> Bool {
 }
 
 @MainActor
-@Test(.serialized) func macSyncClearErrorIsVisibleStaticTextUntilSubsequentSuccess() async throws {
+@Test func macSyncClearErrorIsVisibleStaticTextUntilSubsequentSuccess() async throws {
     let message = "Couldn’t clear all synced data. Try again."
     let view = SyncSettingsClearError(message: message)
     let host = nativeHostedView(view, size: CGSize(width: 420, height: 70))
@@ -185,6 +187,7 @@ private func hasActiveAnimation(in layer: CALayer?) -> Bool {
     #expect(error.spokenName == message)
     #expect(error.role == "AXStaticText" || error.role == "AXUnknown")
     #expect(SyncSettingsClearError(message: nil).message == nil)
+}
 }
 #endif
 

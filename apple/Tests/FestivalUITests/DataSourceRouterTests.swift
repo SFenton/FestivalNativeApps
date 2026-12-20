@@ -1,10 +1,12 @@
 import Foundation
-import XCTest
+import Testing
 import FestivalCore
 @testable import FestivalUI
 
+extension SyncDomainSerializedTests {
 @MainActor
-final class DataSourceRouterTests: XCTestCase {
+@Suite(.serialized)
+struct DataSourceRouterTests {
     private final class Clock: @unchecked Sendable {
         var now = Date(timeIntervalSince1970: 1_000)
     }
@@ -52,107 +54,107 @@ final class DataSourceRouterTests: XCTestCase {
         func meta(_ key: String) throws -> String? { nil }
     }
 
-    func testPreferOfflineHitMakesNoHTTPAndNeverObservesPublication() async {
+    @Test func testPreferOfflineHitMakesNoHTTPAndNeverObservesPublication() async {
         let router = DataSourceRouter(source: Source(publication: 7))
         router.updateConnectivity(.online)
         let decision = await router.route(.catalog, input: .init(connectivity: .online, liveObservedPublicationId: 7,
             activeCatalogPublicationId: 7))
-        XCTAssertEqual(decision.route, .local(stale: false))
-        XCTAssertEqual(decision.publicationId, 7)
+        #expect(decision.route == .local(stale: false))
+        #expect(decision.publicationId == 7)
         let publication = await router.subjectPublication("p:unknown")
         let presence = await router.playerPresence("a")
-        XCTAssertEqual(publication, nil)
-        XCTAssertEqual(presence, .summary)
+        #expect(publication == nil)
+        #expect(presence == .summary)
     }
 
-    func testTransportOnlyStaleAndSummaryFallback() async {
+    @Test func testTransportOnlyStaleAndSummaryFallback() async {
         let router = DataSourceRouter(source: Source(publication: 7))
         router.updateConnectivity(.online)
         let stale = await router.route(.catalog, input: .init(connectivity: .online, liveObservedPublicationId: 8,
             activeCatalogPublicationId: 7))
-        XCTAssertEqual(stale.route, .live(fallback: .staleLocal))
+        #expect(stale.route == .live(fallback: .staleLocal))
         router.transportFailed(URLError(.timedOut))
-        XCTAssertEqual(router.connectivity, .online)
+        #expect(router.connectivity == .online)
         router.transportFailed(URLError(.notConnectedToInternet))
         let previous = UserDefaults.standard.object(forKey: SyncDomainSettings.topGlobalLeaderboards.rawValue)
         UserDefaults.standard.set(true, forKey: SyncDomainSettings.topGlobalLeaderboards.rawValue)
         defer { if let previous { UserDefaults.standard.set(previous, forKey: SyncDomainSettings.topGlobalLeaderboards.rawValue) } else { UserDefaults.standard.removeObject(forKey: SyncDomainSettings.topGlobalLeaderboards.rawValue) } }
         let summary = await router.route(.playerProfile(accountId: "a"), input: .init(connectivity: .offline,
             domains: [.topGlobalLeaderboards: .init(enabled: true)]))
-        XCTAssertEqual(summary.route, .summary())
-        XCTAssertEqual(router.connectivity, .offline)
+        #expect(summary.route == .summary())
+        #expect(router.connectivity == .offline)
     }
 
-    func testHardenedLatchCooldownAndRetry() {
+    @Test func testHardenedLatchCooldownAndRetry() {
         let clock = Clock()
         var published = 0
         let router = DataSourceRouter(source: Source(publication: 7), clock: { clock.now }, publish: { published += 1 })
         router.updateConnectivity(.online)
         router.transportFailed(URLError(.timedOut))
-        XCTAssertEqual(router.connectivity, .online)
+        #expect(router.connectivity == .online)
         router.transportFailed(URLError(.networkConnectionLost))
-        XCTAssertEqual(router.connectivity, .offline)
+        #expect(router.connectivity == .offline)
         let beforeExpiry = published
         clock.now.addTimeInterval(29)
-        XCTAssertEqual(router.connectivity, .offline)
+        #expect(router.connectivity == .offline)
         clock.now.addTimeInterval(1)
-        XCTAssertEqual(router.connectivity, .online)
-        XCTAssertEqual(published, beforeExpiry + 1)
+        #expect(router.connectivity == .online)
+        #expect(published == beforeExpiry + 1)
         router.transportFailed(URLError(.dataNotAllowed))
         router.retry()
-        XCTAssertEqual(router.connectivity, .online)
+        #expect(router.connectivity == .online)
     }
 
-    func testOnlineSettlesAfter250Milliseconds() async {
+    @Test func testOnlineSettlesAfter250Milliseconds() async {
         let router = DataSourceRouter(source: Source(publication: 7))
         router.updateConnectivity(.offline)
-        XCTAssertEqual(router.connectivity, .offline)
+        #expect(router.connectivity == .offline)
         router.updateConnectivity(.online)
-        XCTAssertEqual(router.connectivity, .offline)
+        #expect(router.connectivity == .offline)
         try? await Task.sleep(for: .milliseconds(100))
-        XCTAssertEqual(router.connectivity, .offline)
+        #expect(router.connectivity == .offline)
         try? await Task.sleep(for: .milliseconds(200))
-        XCTAssertEqual(router.connectivity, .online)
+        #expect(router.connectivity == .online)
     }
 
-    func testLatchExpiryPublishesAutomatically() async {
+    @Test func testLatchExpiryPublishesAutomatically() async {
         var published = 0
         let router = DataSourceRouter(source: Source(publication: 7), latchDuration: .milliseconds(40),
             publish: { published += 1 })
         router.updateConnectivity(.online)
         let before = published
         router.transportFailed(URLError(.networkConnectionLost))
-        XCTAssertEqual(published, before + 1)
+        #expect(published == before + 1)
         try? await Task.sleep(for: .milliseconds(100))
-        XCTAssertEqual(published, before + 2)
-        XCTAssertEqual(router.connectivity, .online)
+        #expect(published == before + 2)
+        #expect(router.connectivity == .online)
     }
 
-    func testRetryWhileLatchedPublishesAndClears() {
+    @Test func testRetryWhileLatchedPublishesAndClears() {
         var published = 0
         let router = DataSourceRouter(source: Source(publication: 7), publish: { published += 1 })
         router.updateConnectivity(.online)
         router.transportFailed(URLError(.notConnectedToInternet))
         let before = published
         router.retry()
-        XCTAssertEqual(published, before + 1)
-        XCTAssertEqual(router.connectivity, .online)
+        #expect(published == before + 1)
+        #expect(router.connectivity == .online)
         router.retry()
-        XCTAssertEqual(published, before + 1)
+        #expect(published == before + 1)
     }
 
-    func testConnectivityTransitionClearsLatchAndPublishes() {
+    @Test func testConnectivityTransitionClearsLatchAndPublishes() {
         var published = 0
         let router = DataSourceRouter(source: Source(publication: 7), publish: { published += 1 })
         router.updateConnectivity(.online)
         router.transportFailed(URLError(.dataNotAllowed))
         let before = published
         router.updateConnectivity(.online)
-        XCTAssertEqual(published, before + 1)
-        XCTAssertEqual(router.connectivity, .online)
+        #expect(published == before + 1)
+        #expect(router.connectivity == .online)
     }
 
-    func testUnavailableActionsAreExplicitNoneRatherThanNil() {
+    @Test func testUnavailableActionsAreExplicitNoneRatherThanNil() {
         let issues: [ServiceIssue] = [
             .offlineUnavailable(.sync(.make(surface: .songs, reason: .notYetSynced(.songs)))),
             .offlineUnavailable(.publicationMismatchPaused(domain: .songs, catalogPub: 7, domainPub: 8)),
@@ -161,42 +163,42 @@ final class DataSourceRouterTests: XCTestCase {
         ]
         for issue in issues {
             let resolved = StatusAction.offline(issue, openSettings: { _ in }, onViewTop: nil)
-            XCTAssertTrue(resolved != nil)
-            XCTAssertEqual(resolved, StatusAction.none)
-            XCTAssertEqual(ServiceStatusView(issue, title: "", retry: {}).resolvedAction, StatusAction.none)
-            XCTAssertEqual(ServiceStatusInline(issue, scope: "", retry: {}).resolvedAction, StatusAction.none)
+            #expect(resolved != nil)
+            #expect(resolved == StatusAction.none)
+            #expect(ServiceStatusView(issue, title: "", retry: {}).resolvedAction == StatusAction.none)
+            #expect(ServiceStatusInline(issue, scope: "", retry: {}).resolvedAction == StatusAction.none)
             #if os(iOS)
-            XCTAssertEqual(UKServiceStatusView.offlineAction(issue, navigator: nil, onViewTop: nil), StatusAction.none)
+            #expect(UKServiceStatusView.offlineAction(issue, navigator: nil, onViewTop: nil) == StatusAction.none)
             #endif
         }
     }
 
-    func testExactServiceMetricCodes() {
-        XCTAssertEqual(DataSourceRouter.metric("adjusted"), 0)
-        XCTAssertEqual(DataSourceRouter.metric("weighted"), 1)
-        XCTAssertEqual(DataSourceRouter.metric("totalscore"), 2)
-        XCTAssertEqual(DataSourceRouter.metric("fcrate"), 3)
-        XCTAssertEqual(DataSourceRouter.metric("maxscore"), 4)
+    @Test func testExactServiceMetricCodes() {
+        #expect(DataSourceRouter.metric("adjusted") == 0)
+        #expect(DataSourceRouter.metric("weighted") == 1)
+        #expect(DataSourceRouter.metric("totalscore") == 2)
+        #expect(DataSourceRouter.metric("fcrate") == 3)
+        #expect(DataSourceRouter.metric("maxscore") == 4)
     }
 
-    func testGlobalRankingPayloadsKeepTheirDistinctServiceShapes() async throws {
+    @Test func testGlobalRankingPayloadsKeepTheirDistinctServiceShapes() async throws {
         let router = DataSourceRouter(source: Source(publication: 7))
         let composite = try await router.globalRankingRows(scope: "composite", metric: .fcrate, page: 1, size: 25)
-        guard let first = composite.first, case let .composite(value) = first else { XCTAssertTrue(false, "Expected composite DTO"); return }
-        XCTAssertEqual(value.compositeRankFcRate, 2)
-        XCTAssertEqual(value.guitarAdjustedSkill, 0.9)
+        guard let first = composite.first, case let .composite(value) = first else { Issue.record("Expected composite DTO"); return }
+        #expect(value.compositeRankFcRate == 2)
+        #expect(value.guitarAdjustedSkill == 0.9)
         for scope in ["pad", "pro_strings", "pro_vocals", "pro_drums"] {
             let rows = try await router.globalRankingRows(scope: scope, metric: .totalscore, page: 1, size: 25)
-            guard let first = rows.first, case let .soloFamily(family) = first else { XCTAssertTrue(false, "Expected solo family DTO"); return }
-            XCTAssertEqual(family.scopeId, scope)
-            XCTAssertEqual(family.totalScore, 3_000_000_000)
+            guard let first = rows.first, case let .soloFamily(family) = first else { Issue.record("Expected solo family DTO"); return }
+            #expect(family.scopeId == scope)
+            #expect(family.totalScore == 3_000_000_000)
         }
         let instruments = try await router.globalRankingRows(scope: "Solo_Guitar", metric: .adjusted, page: 1, size: 25)
-        guard let firstInstrument = instruments.first, case let .instrument(instrument) = firstInstrument else { XCTAssertTrue(false, "Expected instrument DTO"); return }
-        XCTAssertEqual(instrument.accountId, "i")
+        guard let firstInstrument = instruments.first, case let .instrument(instrument) = firstInstrument else { Issue.record("Expected instrument DTO"); return }
+        #expect(instrument.accountId == "i")
         let combos = try await router.globalRankingRows(scope: "03", metric: .weighted, page: 1, size: 25)
-        guard let firstCombo = combos.first, case let .combo(combo) = firstCombo else { XCTAssertTrue(false, "Expected combo DTO"); return }
-        XCTAssertEqual(combo.rank, 6)
+        guard let firstCombo = combos.first, case let .combo(combo) = firstCombo else { Issue.record("Expected combo DTO"); return }
+        #expect(combo.rank == 6)
     }
 
     // MARK: - End-to-End Request-Counting Session & Router Regressions (R2)
@@ -296,21 +298,21 @@ final class DataSourceRouterTests: XCTestCase {
         return (SongsSyncStore(rootDirectory: dir), dir)
     }
 
-    func testSuccessfulReadDuringSettleRecoversEffectiveConnectivity() {
+    @Test func testSuccessfulReadDuringSettleRecoversEffectiveConnectivity() {
         var published = 0
         let router = DataSourceRouter(source: Source(publication: 7), publish: { published += 1 })
         router.updateConnectivity(.offline)
-        XCTAssertEqual(router.connectivity, .offline)
+        #expect(router.connectivity == .offline)
         router.updateConnectivity(.online)
         // Still inside the 250 ms settle window.
-        XCTAssertEqual(router.connectivity, .offline)
+        #expect(router.connectivity == .offline)
         let before = published
         router.successfulRead()
-        XCTAssertEqual(router.connectivity, .online)
-        XCTAssertEqual(published, before + 1)
+        #expect(router.connectivity == .online)
+        #expect(published == before + 1)
     }
 
-    func testCatalogPullToRefreshOfflineAndStaleSnapshotMakeZeroHTTP() async throws {
+    @Test func testCatalogPullToRefreshOfflineAndStaleSnapshotMakeZeroHTTP() async throws {
         let (songsStore, dir) = try await makeSeededSongsStore(publicationId: 7)
         defer { try? FileManager.default.removeItem(at: dir.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()) }
         let transport = CountingTransport { _ in
@@ -327,19 +329,19 @@ final class DataSourceRouterTests: XCTestCase {
 
         // Pull-to-refresh (forceLive: true) while actually offline returns local snapshot with 0 HTTP.
         let refreshed = try await session.catalog(preferCommitted: false, forceLive: true)
-        XCTAssertEqual(transport.count, 0)
-        XCTAssertEqual(refreshed.observedPublicationId, 7)
-        XCTAssertTrue(refreshed.isStale)
+        #expect(transport.count == 0)
+        #expect(refreshed.observedPublicationId == 7)
+        #expect(refreshed.isStale)
 
         // Offline read with a newer previously-observed session publicationId (8) still serves local pub 7 with 0 HTTP.
         try await session.observe(publicationId: 8)
         let staleOffline = try await session.catalog(preferCommitted: false, forceLive: false)
-        XCTAssertEqual(transport.count, 0)
-        XCTAssertEqual(staleOffline.observedPublicationId, 7)
-        XCTAssertTrue(staleOffline.isStale)
+        #expect(transport.count == 0)
+        #expect(staleOffline.observedPublicationId == 7)
+        #expect(staleOffline.isStale)
     }
 
-    func testRefreshSelectedPlayerUsesPartialScoresPackOfflineWithZeroHTTP() async throws {
+    @Test func testRefreshSelectedPlayerUsesPartialScoresPackOfflineWithZeroHTTP() async throws {
         let previous = UserDefaults.standard.object(forKey: SyncDomainSettings.selectedProfileScores.rawValue)
         UserDefaults.standard.set(true, forKey: SyncDomainSettings.selectedProfileScores.rawValue)
         defer {
@@ -372,12 +374,12 @@ final class DataSourceRouterTests: XCTestCase {
         session.dataRouter.updateConnectivity(.offline)
 
         await session.refreshSelectedPlayer()
-        XCTAssertEqual(transport.count, 0)
-        XCTAssertEqual(session.playerLoadState, SelectedPlayerLoadState.available)
-        XCTAssertEqual(session.selectedPlayerScores["song-1"]?[.lead]?.score, 123_456)
+        #expect(transport.count == 0)
+        #expect(session.playerLoadState == SelectedPlayerLoadState.available)
+        #expect(session.selectedPlayerScores["song-1"]?[.lead]?.score == 123_456)
     }
 
-    func testViewPlayerSummaryOfflineThrowsWithoutHTTP() async throws {
+    @Test func testViewPlayerSummaryOfflineThrowsWithoutHTTP() async throws {
         let previous = UserDefaults.standard.object(forKey: SyncDomainSettings.topGlobalLeaderboards.rawValue)
         UserDefaults.standard.set(true, forKey: SyncDomainSettings.topGlobalLeaderboards.rawValue)
         defer {
@@ -404,14 +406,14 @@ final class DataSourceRouterTests: XCTestCase {
 
         do {
             _ = try await session.viewPlayer(accountId: otherId)
-            XCTFail("Expected OfflineRoutingError.unavailable")
+            Issue.record("Expected OfflineRoutingError.unavailable")
         } catch let error as OfflineRoutingError {
-            if case .unavailable = error {} else { XCTFail("Unexpected error: \(error)") }
+            if case .unavailable = error {} else { Issue.record("Unexpected error: \(error)") }
         }
-        XCTAssertEqual(transport.count, 0)
+        #expect(transport.count == 0)
     }
 
-    func testBandProfileLiveTransportFallbackSetsIsSummaryTrue() async throws {
+    @Test func testBandProfileLiveTransportFallbackSetsIsSummaryTrue() async throws {
         let bandUUID = UUID()
         let bandId = bandUUID.uuidString.lowercased()
         let summary = OfflineBandSummary(rows: [
@@ -437,12 +439,12 @@ final class DataSourceRouterTests: XCTestCase {
         session.dataRouter.updateConnectivity(.online)
 
         let payload = try await session.bandProfile(bandType: .duets, teamKey: "a+b")
-        XCTAssertEqual(transport.count, 1)
-        XCTAssertTrue(payload.isSummary)
-        XCTAssertEqual(payload.detail.teamKey, "a+b")
+        #expect(transport.count == 1)
+        #expect(payload.isSummary)
+        #expect(payload.detail.teamKey == "a+b")
     }
 
-    func testRivalsLeaderboardAndDetailArtifactsAndOfflineLocalMissNeverCallHTTP() async throws {
+    @Test func testRivalsLeaderboardAndDetailArtifactsAndOfflineLocalMissNeverCallHTTP() async throws {
         let prevRivals = UserDefaults.standard.object(forKey: SyncDomainSettings.selectedProfileRivals.rawValue)
         let prevGlobal = UserDefaults.standard.object(forKey: SyncDomainSettings.topGlobalLeaderboards.rawValue)
         UserDefaults.standard.set(true, forKey: SyncDomainSettings.selectedProfileRivals.rawValue)
@@ -454,8 +456,8 @@ final class DataSourceRouterTests: XCTestCase {
             else { UserDefaults.standard.removeObject(forKey: SyncDomainSettings.topGlobalLeaderboards.rawValue) }
         }
 
-        XCTAssertEqual(OfflineReadRequest.rivalsLeaderboard(accountId: "p1").requiredArtifacts, ["p.rivals_lb"])
-        XCTAssertEqual(OfflineReadRequest.rivalDetail(accountId: "p1", rivalId: "r1").requiredArtifacts, ["p.rivals_all"])
+        #expect(OfflineReadRequest.rivalsLeaderboard(accountId: "p1").requiredArtifacts == ["p.rivals_lb"])
+        #expect(OfflineReadRequest.rivalDetail(accountId: "p1", rivalId: "r1").requiredArtifacts == ["p.rivals_all"])
 
         let player = try JSONDecoder().decode(
             SelectedPlayerIdentity.self,
@@ -479,29 +481,29 @@ final class DataSourceRouterTests: XCTestCase {
 
         // leaderboardRivals succeeds locally with only p.rivals_lb committed (0 HTTP).
         let lb = try await session.leaderboardRivals(instrument: .lead, rankBy: .totalscore)
-        XCTAssertEqual(lb.userRank, 5)
-        XCTAssertEqual(transport.count, 0)
+        #expect(lb.userRank == 5)
+        #expect(transport.count == 0)
 
         // leaderboardRivalDetail requires p.rivals_all, so it throws unavailable offline (0 HTTP).
         do {
             _ = try await session.leaderboardRivalDetail(instrument: .lead, rivalId: "r1")
-            XCTFail("Expected OfflineRoutingError.unavailable")
+            Issue.record("Expected OfflineRoutingError.unavailable")
         } catch let error as OfflineRoutingError {
-            if case .unavailable = error {} else { XCTFail("Unexpected error: \(error)") }
+            if case .unavailable = error {} else { Issue.record("Unexpected error: \(error)") }
         }
-        XCTAssertEqual(transport.count, 0)
+        #expect(transport.count == 0)
 
         // Offline local miss on rankings (domain coverage present, shard missing) throws unavailable (0 HTTP).
         do {
             _ = try await session.rankings(instrument: .lead, rankBy: .totalscore, page: 1, pageSize: 25)
-            XCTFail("Expected OfflineRoutingError.unavailable")
+            Issue.record("Expected OfflineRoutingError.unavailable")
         } catch let error as OfflineRoutingError {
-            if case .unavailable = error {} else { XCTFail("Unexpected error: \(error)") }
+            if case .unavailable = error {} else { Issue.record("Unexpected error: \(error)") }
         }
-        XCTAssertEqual(transport.count, 0)
+        #expect(transport.count == 0)
     }
 
-    func testCommittedRankingCoverageChecksActualShardsNotJustToggle() async {
+    @Test func testCommittedRankingCoverageChecksActualShardsNotJustToggle() async {
         let prev = UserDefaults.standard.object(forKey: SyncDomainSettings.topGlobalLeaderboards.rawValue)
         UserDefaults.standard.set(true, forKey: SyncDomainSettings.topGlobalLeaderboards.rawValue)
         defer {
@@ -515,9 +517,9 @@ final class DataSourceRouterTests: XCTestCase {
         )
         let router = DataSourceRouter(source: source)
         let playerScopes = await router.committedPlayerRankingScopes(instruments: [.lead, .bass], metrics: ["totalscore", "adjusted"])
-        XCTAssertTrue(playerScopes.contains("\(Instrument.lead.rawValue)|totalscore"))
-        XCTAssertFalse(playerScopes.contains("\(Instrument.bass.rawValue)|totalscore"))
-        XCTAssertFalse(playerScopes.contains("\(Instrument.lead.rawValue)|adjusted"))
+        #expect(playerScopes.contains("\(Instrument.lead.rawValue)|totalscore"))
+        #expect(!(playerScopes.contains("\(Instrument.bass.rawValue)|totalscore")))
+        #expect(!(playerScopes.contains("\(Instrument.lead.rawValue)|adjusted")))
 
         let resolvePlayer = ProfileLinkCapabilities.resolve(
             tier: .leaderboardSummary, connectivity: .offline,
@@ -528,11 +530,11 @@ final class DataSourceRouterTests: XCTestCase {
                 return false
             }
         )
-        XCTAssertFalse(resolvePlayer(.fullRankings(.lead, rankBy: "totalscore")).isGated)
-        XCTAssertEqual(resolvePlayer(.fullRankings(.bass, rankBy: "totalscore")), .gated(.fullRankings(.bass, rankBy: "totalscore"), .rankingsNotSynced))
+        #expect(!(resolvePlayer(.fullRankings(.lead, rankBy: "totalscore")).isGated))
+        #expect(resolvePlayer(.fullRankings(.bass, rankBy: "totalscore")) == .gated(.fullRankings(.bass, rankBy: "totalscore"), .rankingsNotSynced))
 
         let bandMetrics = await router.committedBandRankingMetrics(bandType: .duets)
-        XCTAssertEqual(bandMetrics, [.totalscore])
+        #expect(bandMetrics == [.totalscore])
         let resolveBand = ProfileLinkCapabilities.resolve(
             tier: .leaderboardSummary, connectivity: .offline,
             isRankingAvailable: { link in
@@ -540,7 +542,8 @@ final class DataSourceRouterTests: XCTestCase {
                 return false
             }
         )
-        XCTAssertFalse(resolveBand(.bandRankings(.duets, rankBy: .totalscore, page: 1)).isGated)
-        XCTAssertEqual(resolveBand(.bandRankings(.duets, rankBy: .adjusted, page: 1)), .gated(.bandRankings(.duets, rankBy: .adjusted, page: 1), .rankingsNotSynced))
+        #expect(!(resolveBand(.bandRankings(.duets, rankBy: .totalscore, page: 1)).isGated))
+        #expect(resolveBand(.bandRankings(.duets, rankBy: .adjusted, page: 1)) == .gated(.bandRankings(.duets, rankBy: .adjusted, page: 1), .rankingsNotSynced))
     }
+}
 }

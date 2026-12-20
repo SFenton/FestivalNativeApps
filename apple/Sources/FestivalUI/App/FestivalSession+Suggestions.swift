@@ -694,9 +694,9 @@ final class SuggestionsViewModel {
     }
     #if DEBUG
     static var debugBatchDelayOverride: Duration?
-    static var debugLoadMoreGate: (@MainActor () async -> Void)?
-    static var debugRefreshProjectGate: (@MainActor () async -> Void)?
-    static var debugRefreshWaitGate: (@MainActor () async -> Void)?
+    @ObservationIgnored var debugLoadMoreGate: (@MainActor () async -> Void)?
+    @ObservationIgnored var debugRefreshProjectGate: (@MainActor () async -> Void)?
+    @ObservationIgnored var debugRefreshWaitGate: (@MainActor () async -> Void)?
     static var debugBatchDelay: Duration? {
         debugBatchDelayOverride ?? ProcessInfo.processInfo.environment["FST_DEBUG_SUGGESTIONS_BATCH_DELAY_MS"]
             .flatMap(Int.init)
@@ -1100,7 +1100,7 @@ final class SuggestionsViewModel {
             let snapshot = categories
             let capturedBatch = batchGeneration
             #if DEBUG
-            if let gate = Self.debugRefreshProjectGate {
+            if let gate = debugRefreshProjectGate {
                 await gate()
             }
             #endif
@@ -1140,7 +1140,7 @@ final class SuggestionsViewModel {
         self.sourceIdentity = subject.sourceIdentity(for: anchor)
         if categories.isEmpty, activeLoadMoreToken != nil || (loadState == .loading && hasMore) {
             #if DEBUG
-            if let gate = Self.debugRefreshWaitGate {
+            if let gate = debugRefreshWaitGate {
                 await gate()
                 guard !Task.isCancelled, loadGeneration == capturedLoad, mixGeneration == capturedMix,
                       self.generator === generator, activeSubject(session) == subject else { return }
@@ -1226,7 +1226,7 @@ final class SuggestionsViewModel {
         isLoadingMore = true
         defer { finishActiveLoadMore(token: myToken) }
         #if DEBUG
-        if let gate = Self.debugLoadMoreGate {
+        if let gate = debugLoadMoreGate {
             await gate()
             guard !Task.isCancelled, expectedMixGeneration == mixGeneration,
                   self.generator === generator, let currentSession = sourceSession,

@@ -315,13 +315,25 @@ private final class AccordionPressCounter {
 @MainActor
 func nativeHostedClick(_ point: CGPoint, in host: NSView, window: NSWindow) {
     let location = host.convert(host.isFlipped ? point : CGPoint(x: point.x, y: host.bounds.height - point.y), to: nil)
-    for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-        if let event = NSEvent.mouseEvent(
-            with: type, location: location, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
-        ) {
-            window.sendEvent(event)
-        }
+    let timestamp = ProcessInfo.processInfo.systemUptime
+    guard let down = NSEvent.mouseEvent(
+        with: .leftMouseDown, location: location, modifierFlags: [], timestamp: timestamp,
+        windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
+    ), let up = NSEvent.mouseEvent(
+        with: .leftMouseUp, location: location, modifierFlags: [], timestamp: timestamp + 0.001,
+        windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 0
+    ) else { return }
+    // Enqueue mouse-up before dispatching mouse-down: AppKit controls such as NSSwitch enter
+    // NSControlTrackMouse inside sendEvent(.leftMouseDown) and block in an event-tracking
+    // runloop until a matching .leftMouseUp is dequeued from NSApplication.shared.
+    NSApplication.shared.postEvent(up, atStart: false)
+    window.sendEvent(down)
+    // Non-tracking views (e.g. SwiftUI Button) do not consume the queued mouse-up inside
+    // mouseDown; drain and dispatch it directly so their click completes too.
+    if let pendingUp = NSApplication.shared.nextEvent(
+        matching: .leftMouseUp, until: nil, inMode: .default, dequeue: true
+    ) {
+        window.sendEvent(pendingUp)
     }
 }
 

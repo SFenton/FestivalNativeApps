@@ -1,11 +1,13 @@
 import Darwin
 import Foundation
-import XCTest
+import Testing
 @testable import FestivalCore
 @testable import FestivalUI
 
+extension SyncDomainSerializedTests {
 @MainActor
-final class OfflineSyncEngineTests: XCTestCase {
+@Suite(.serialized)
+struct OfflineSyncEngineTests {
     private final class StubConnectivity: SyncConnectivitySource {
         var state: SyncConnectivityState = .online
     }
@@ -47,7 +49,7 @@ final class OfflineSyncEngineTests: XCTestCase {
         )
     }
 
-    func testOfflineGlobalAndSubjectEnginesExposePerDomainFacadeStates() async throws {
+    @Test func testOfflineGlobalAndSubjectEnginesExposePerDomainFacadeStates() async throws {
         let api = try FestivalAPI(
             baseURL: URL(string: "https://festival.example.test")!,
             appVersion: Self.testAppVersion
@@ -57,28 +59,28 @@ final class OfflineSyncEngineTests: XCTestCase {
         defer { setDomain(.topSongLeaderboards, previous) }
 
         setDomain(.topSongLeaderboards, false)
-        XCTAssertEqual(session.offlineGlobalSyncEngine.activity(for: .topSongLeaderboards), .disabled)
+        #expect(session.offlineGlobalSyncEngine.activity(for: .topSongLeaderboards) == .disabled)
 
         setDomain(.topSongLeaderboards, true)
-        XCTAssertNotEqual(session.offlineGlobalSyncEngine.activity(for: .topSongLeaderboards), .disabled)
+        #expect(session.offlineGlobalSyncEngine.activity(for: .topSongLeaderboards) != .disabled)
 
         let suggestionsFacade = OfflineSuggestionsDomainFacade()
         let clearResult = await suggestionsFacade.clear()
-        XCTAssertEqual(clearResult, .cleared)
+        #expect(clearResult == .cleared)
     }
 
-    func testBareSessionUsesInMemoryOfflineStoreWithoutDiskSideEffects() async throws {
+    @Test func testBareSessionUsesInMemoryOfflineStoreWithoutDiskSideEffects() async throws {
         let api = try FestivalAPI(
             baseURL: URL(string: "https://festival.example.test")!,
             appVersion: Self.testAppVersion
         )
         let session = FestivalSession(factory: { api })
-        XCTAssertNil(try session.offlineReadStore.meta("topN"))
+        #expect(try session.offlineReadStore.meta("topN") == nil)
         let cleared = await session.offlineStore.clear()
-        XCTAssertTrue(cleared)
+        #expect(cleared)
     }
 
-    func testGlobalEngineReportsUnsupportedWhenOfflineProfilesMissing() async throws {
+    @Test func testGlobalEngineReportsUnsupportedWhenOfflineProfilesMissing() async throws {
         let prevBoards = SyncDomainSettings.topSongLeaderboards.value()
         let prevRankings = SyncDomainSettings.topGlobalLeaderboards.value()
         defer {
@@ -110,11 +112,11 @@ final class OfflineSyncEngineTests: XCTestCase {
         for _ in 0..<40 where session.offlineGlobalSyncEngine.isRunning {
             try await Task.sleep(for: .milliseconds(25))
         }
-        XCTAssertEqual(session.offlineGlobalSyncEngine.activity(for: .topSongLeaderboards), .paused(.unsupported))
-        XCTAssertEqual(session.offlineGlobalSyncEngine.activity(for: .topGlobalLeaderboards), .paused(.unsupported))
+        #expect(session.offlineGlobalSyncEngine.activity(for: .topSongLeaderboards) == .paused(.unsupported))
+        #expect(session.offlineGlobalSyncEngine.activity(for: .topGlobalLeaderboards) == .paused(.unsupported))
     }
 
-    func testGlobalEngineExcludesBuildingProfilesWithoutBlockingReadyBoards() async throws {
+    @Test func testGlobalEngineExcludesBuildingProfilesWithoutBlockingReadyBoards() async throws {
         let prevBoards = SyncDomainSettings.topSongLeaderboards.value()
         let prevRankings = SyncDomainSettings.topGlobalLeaderboards.value()
         defer {
@@ -147,11 +149,11 @@ final class OfflineSyncEngineTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(25))
         }
         let coverage = try session.offlineReadStore.domainCoverage()
-        XCTAssertEqual(coverage.domains["offline-boards"]?.publicationId, 9)
-        XCTAssertNil(coverage.domains["offline-profiles"])
+        #expect(coverage.domains["offline-boards"]?.publicationId == 9)
+        #expect(coverage.domains["offline-profiles"] == nil)
     }
 
-    func testDisablingOneDomainClearsAndRestartsEnabledSiblingEvenOnBusyClear() async throws {
+    @Test func testDisablingOneDomainClearsAndRestartsEnabledSiblingEvenOnBusyClear() async throws {
         let prevBoards = SyncDomainSettings.topSongLeaderboards.value()
         let prevRankings = SyncDomainSettings.topGlobalLeaderboards.value()
         defer {
@@ -188,26 +190,26 @@ final class OfflineSyncEngineTests: XCTestCase {
         // Hold the writer lock so clearing topSongLeaderboards returns .busy, then verify sibling still restarts.
         let lockURL = base.appendingPathComponent("Sync/.offline-writer.lock")
         let fd = Darwin.open(lockURL.path, O_CREAT | O_RDWR, 0o600)
-        XCTAssertGreaterThanOrEqual(fd, 0)
-        XCTAssertEqual(flock(fd, LOCK_EX | LOCK_NB), 0)
+        #expect(fd >= 0)
+        #expect(flock(fd, LOCK_EX | LOCK_NB) == 0)
         let busyResult = await session.clearOfflineDomain(.topSongLeaderboards)
         flock(fd, LOCK_UN)
         Darwin.close(fd)
 
-        XCTAssertFalse(busyResult)
+        #expect(!(busyResult))
         for _ in 0..<40 where session.offlineGlobalSyncEngine.isRunning {
             try await Task.sleep(for: .milliseconds(25))
         }
         let countAfterBusy = await requests.count
-        XCTAssertGreaterThanOrEqual(countAfterBusy, 1)
-        XCTAssertEqual(session.offlineGlobalSyncEngine.activity(for: .topSongLeaderboards), .disabled)
-        XCTAssertNotEqual(session.offlineGlobalSyncEngine.activity(for: .topGlobalLeaderboards), .disabled)
+        #expect(countAfterBusy >= 1)
+        #expect(session.offlineGlobalSyncEngine.activity(for: .topSongLeaderboards) == .disabled)
+        #expect(session.offlineGlobalSyncEngine.activity(for: .topGlobalLeaderboards) != .disabled)
 
         let cleared = await session.clearOfflineDomain(.topSongLeaderboards)
-        XCTAssertTrue(cleared)
+        #expect(cleared)
     }
 
-    func testSubjectEnginePurgesUnselectedSubjectsAndRespectsRivalsOnly() async throws {
+    @Test func testSubjectEnginePurgesUnselectedSubjectsAndRespectsRivalsOnly() async throws {
         let prevScores = SyncDomainSettings.selectedProfileScores.value()
         let prevRivals = SyncDomainSettings.selectedProfileRivals.value()
         defer {
@@ -229,17 +231,17 @@ final class OfflineSyncEngineTests: XCTestCase {
             selected: [staleKey]
         ))
         let hadRivals = await session.offlineStore.hasStoredState(for: .selectedProfileRivals)
-        XCTAssertTrue(hadRivals)
+        #expect(hadRivals)
 
         session.offlineSubjectSyncEngine.syncNow()
         for _ in 0..<40 where session.offlineSubjectSyncEngine.isRunning {
             try await Task.sleep(for: .milliseconds(25))
         }
         let hasRivalsAfter = await session.offlineStore.hasStoredState(for: .selectedProfileRivals)
-        XCTAssertFalse(hasRivalsAfter)
+        #expect(!(hasRivalsAfter))
     }
 
-    func testResumeIfPolicyAllowsRestartsPausedEnginesAfterBackgroundAndOffline() async throws {
+    @Test func testResumeIfPolicyAllowsRestartsPausedEnginesAfterBackgroundAndOffline() async throws {
         let prevBoards = SyncDomainSettings.topSongLeaderboards.value()
         let prevScores = SyncDomainSettings.selectedProfileScores.value()
         defer {
@@ -270,10 +272,10 @@ final class OfflineSyncEngineTests: XCTestCase {
         for _ in 0..<40 where session.offlineGlobalSyncEngine.isRunning || session.offlineSubjectSyncEngine.isRunning {
             try await Task.sleep(for: .milliseconds(25))
         }
-        XCTAssertEqual(session.offlineGlobalSyncEngine.activity(for: .topSongLeaderboards), .paused(.backgrounded))
-        XCTAssertEqual(session.offlineSubjectSyncEngine.activity(for: .selectedProfileScores), .paused(.backgrounded))
+        #expect(session.offlineGlobalSyncEngine.activity(for: .topSongLeaderboards) == .paused(.backgrounded))
+        #expect(session.offlineSubjectSyncEngine.activity(for: .selectedProfileScores) == .paused(.backgrounded))
         let requestsWhilePaused = await requests.count
-        XCTAssertEqual(requestsWhilePaused, 0)
+        #expect(requestsWhilePaused == 0)
 
         // Returning to foreground triggers observable resume and performs sync requests.
         session.syncActivity.sceneBackgrounded(false)
@@ -285,12 +287,12 @@ final class OfflineSyncEngineTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(25))
         }
         let requestsAfterResume = await requests.count
-        XCTAssertGreaterThanOrEqual(requestsAfterResume, 2)
-        XCTAssertNotEqual(session.offlineGlobalSyncEngine.activity(for: .topSongLeaderboards), .paused(.backgrounded))
-        XCTAssertNotEqual(session.offlineSubjectSyncEngine.activity(for: .selectedProfileScores), .paused(.backgrounded))
+        #expect(requestsAfterResume >= 2)
+        #expect(session.offlineGlobalSyncEngine.activity(for: .topSongLeaderboards) != .paused(.backgrounded))
+        #expect(session.offlineSubjectSyncEngine.activity(for: .selectedProfileScores) != .paused(.backgrounded))
     }
 
-    func testRateLimitDelayUsesJitteredExponentialBackoffAndRespectsRetryAfterFloor() {
+    @Test func testRateLimitDelayUsesJitteredExponentialBackoffAndRespectsRetryAfterFloor() {
         let now = Date(timeIntervalSince1970: 1_792_567_680) // Wed, 21 Oct 2026 07:28:00 GMT
         let d0 = OfflineGlobalSyncEngine.rateLimitDelayMs(retryAfter: nil, attempt: 0, randomUnit: 0.0, now: now)
         let d1 = OfflineGlobalSyncEngine.rateLimitDelayMs(retryAfter: nil, attempt: 1, randomUnit: 0.0, now: now)
@@ -299,37 +301,37 @@ final class OfflineSyncEngineTests: XCTestCase {
         let dHeaderFloor = OfflineGlobalSyncEngine.rateLimitDelayMs(retryAfter: "45", attempt: 0, randomUnit: 0.5, now: now)
         let dUncappedDelta = OfflineGlobalSyncEngine.rateLimitDelayMs(retryAfter: "600", attempt: 0, randomUnit: 0.0, now: now)
         let dHttpDate = OfflineGlobalSyncEngine.rateLimitDelayMs(retryAfter: "Wed, 21 Oct 2026 07:38:00 GMT", attempt: 0, randomUnit: 0.0, now: now)
-        XCTAssertEqual(d0, 5_000)
-        XCTAssertEqual(d1, 10_000)
-        XCTAssertEqual(d2, 20_000)
-        XCTAssertEqual(d2Jittered, 25_000)
-        XCTAssertEqual(dHeaderFloor, 45_625)
-        XCTAssertEqual(dUncappedDelta, 600_000)
-        XCTAssertEqual(dHttpDate, 600_000)
+        #expect(d0 == 5_000)
+        #expect(d1 == 10_000)
+        #expect(d2 == 20_000)
+        #expect(d2Jittered == 25_000)
+        #expect(dHeaderFloor == 45_625)
+        #expect(dUncappedDelta == 600_000)
+        #expect(dHttpDate == 600_000)
     }
 
-    func testGlobalSyncProgressMappingSpansDownloadAndApplyWithoutPinningAtOneHundredPercent() {
+    @Test func testGlobalSyncProgressMappingSpansDownloadAndApplyWithoutPinningAtOneHundredPercent() {
         let dlStart = OfflineGlobalSyncEngine.downloadPhaseProgress(completed: 0, total: 340)
         let dlHalf = OfflineGlobalSyncEngine.downloadPhaseProgress(completed: 170, total: 340)
         let dlDone = OfflineGlobalSyncEngine.downloadPhaseProgress(completed: 340, total: 340)
-        XCTAssertEqual(dlStart.completed, 0)
-        XCTAssertEqual(dlStart.total, 1_000)
-        XCTAssertEqual(dlHalf.completed, 150)
-        XCTAssertEqual(dlDone.completed, 300)
+        #expect(dlStart.completed == 0)
+        #expect(dlStart.total == 1_000)
+        #expect(dlHalf.completed == 150)
+        #expect(dlDone.completed == 300)
 
         let applyStart = OfflineGlobalSyncEngine.applyPhaseProgress(applied: 0, total: 340, hadDownloads: true)
         let applyHalf = OfflineGlobalSyncEngine.applyPhaseProgress(applied: 170, total: 340, hadDownloads: true)
         let applyDone = OfflineGlobalSyncEngine.applyPhaseProgress(applied: 340, total: 340, hadDownloads: true)
-        XCTAssertEqual(applyStart.completed, 300)
-        XCTAssertEqual(applyHalf.completed, 645)
-        XCTAssertEqual(applyDone.completed, 990)
-        XCTAssertLessThan(applyDone.completed, applyDone.total)
+        #expect(applyStart.completed == 300)
+        #expect(applyHalf.completed == 645)
+        #expect(applyDone.completed == 990)
+        #expect(applyDone.completed < applyDone.total)
 
         let applyOnlyHalf = OfflineGlobalSyncEngine.applyPhaseProgress(applied: 5, total: 10, hadDownloads: false)
-        XCTAssertEqual(applyOnlyHalf.completed, 495)
+        #expect(applyOnlyHalf.completed == 495)
     }
 
-    func testDualFacadeManualSyncCoalescesWithoutCancellingBackoffAndHintRespectsRetryAfter() async throws {
+    @Test func testDualFacadeManualSyncCoalescesWithoutCancellingBackoffAndHintRespectsRetryAfter() async throws {
         let prevBoards = SyncDomainSettings.topSongLeaderboards.value()
         let prevRankings = SyncDomainSettings.topGlobalLeaderboards.value()
         let prevScores = SyncDomainSettings.selectedProfileScores.value()
@@ -380,14 +382,14 @@ final class OfflineSyncEngineTests: XCTestCase {
         }
         let g1 = await globalRequests.count
         let s1 = await subjectRequests.count
-        XCTAssertEqual(g1, 1)
-        XCTAssertEqual(s1, 1)
-        XCTAssertEqual(session.offlineGlobalSyncEngine.activity(for: .topSongLeaderboards), .paused(.backoff))
-        XCTAssertEqual(session.offlineSubjectSyncEngine.activity(for: .selectedProfileScores), .paused(.backoff))
+        #expect(g1 == 1)
+        #expect(s1 == 1)
+        #expect(session.offlineGlobalSyncEngine.activity(for: .topSongLeaderboards) == .paused(.backoff))
+        #expect(session.offlineSubjectSyncEngine.activity(for: .selectedProfileScores) == .paused(.backoff))
 
         // Automatic hints and scheduleResyncWhenOnline must NOT cancel active Retry-After backoff.
         let v2Frame = Data(#"{"v":2,"type":"sync_changed","seq":1,"publicationId":10,"spreadMs":0,"domains":{"offline-boards":"e1.10","offline-subjects":"s1.10"}}"#.utf8)
-        let hint = try XCTUnwrap(SyncHint.parse(v2Frame))
+        let hint = try #require(SyncHint.parse(v2Frame))
         session.offlineGlobalSyncEngine.hint(hint)
         session.offlineSubjectSyncEngine.hint(hint)
         session.syncActivity.scheduleResyncWhenOnline(.topSongLeaderboards)
@@ -395,10 +397,10 @@ final class OfflineSyncEngineTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(320))
         let gAfterAuto = await globalRequests.count
         let sAfterAuto = await subjectRequests.count
-        XCTAssertEqual(gAfterAuto, 1)
-        XCTAssertEqual(sAfterAuto, 1)
-        XCTAssertEqual(session.offlineGlobalSyncEngine.activity(for: .topSongLeaderboards), .paused(.backoff))
-        XCTAssertEqual(session.offlineSubjectSyncEngine.activity(for: .selectedProfileScores), .paused(.backoff))
+        #expect(gAfterAuto == 1)
+        #expect(sAfterAuto == 1)
+        #expect(session.offlineGlobalSyncEngine.activity(for: .topSongLeaderboards) == .paused(.backoff))
+        #expect(session.offlineSubjectSyncEngine.activity(for: .selectedProfileScores) == .paused(.backoff))
 
         // Manual syncNow() MUST bypass active Retry-After backoff immediately.
         session.offlineGlobalSyncEngine.syncNow()
@@ -408,13 +410,13 @@ final class OfflineSyncEngineTests: XCTestCase {
         }
         let gAfterManual = await globalRequests.count
         let sAfterManual = await subjectRequests.count
-        XCTAssertEqual(gAfterManual, 2)
-        XCTAssertEqual(sAfterManual, 2)
-        XCTAssertNotEqual(session.offlineGlobalSyncEngine.activity(for: .topSongLeaderboards), .paused(.backoff))
-        XCTAssertNotEqual(session.offlineSubjectSyncEngine.activity(for: .selectedProfileScores), .paused(.backoff))
+        #expect(gAfterManual == 2)
+        #expect(sAfterManual == 2)
+        #expect(session.offlineGlobalSyncEngine.activity(for: .topSongLeaderboards) != .paused(.backoff))
+        #expect(session.offlineSubjectSyncEngine.activity(for: .selectedProfileScores) != .paused(.backoff))
     }
 
-    func testSelectionChangeRespectsActiveRetryAfterBackoff() async throws {
+    @Test func testSelectionChangeRespectsActiveRetryAfterBackoff() async throws {
         let prevScores = SyncDomainSettings.selectedProfileScores.value()
         let prevRivals = SyncDomainSettings.selectedProfileRivals.value()
         defer {
@@ -442,18 +444,18 @@ final class OfflineSyncEngineTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(25))
         }
         let beforeChange = await subjectRequests.count
-        XCTAssertEqual(beforeChange, 1)
-        XCTAssertEqual(session.offlineSubjectSyncEngine.activity(for: .selectedProfileScores), .paused(.backoff))
+        #expect(beforeChange == 1)
+        #expect(session.offlineSubjectSyncEngine.activity(for: .selectedProfileScores) == .paused(.backoff))
 
         // Selection change while backed off must NOT cancel Retry-After or issue a network request.
         session.deselectPlayer()
         try await Task.sleep(for: .milliseconds(100))
         let afterChange = await subjectRequests.count
-        XCTAssertEqual(afterChange, 1)
-        XCTAssertEqual(session.offlineSubjectSyncEngine.activity(for: .selectedProfileScores), .paused(.backoff))
+        #expect(afterChange == 1)
+        #expect(session.offlineSubjectSyncEngine.activity(for: .selectedProfileScores) == .paused(.backoff))
     }
 
-    func testReconcileDisabledOfflineDomainsClearsOrphanedSharedGlobalState() async throws {
+    @Test func testReconcileDisabledOfflineDomainsClearsOrphanedSharedGlobalState() async throws {
         let prevBoards = SyncDomainSettings.topSongLeaderboards.value()
         let prevRankings = SyncDomainSettings.topGlobalLeaderboards.value()
         defer {
@@ -479,15 +481,15 @@ final class OfflineSyncEngineTests: XCTestCase {
             ]
         ))
         let hadSharedBefore = await session.offlineStore.hasStoredSharedGlobalState()
-        XCTAssertTrue(hadSharedBefore)
+        #expect(hadSharedBefore)
 
         await session.reconcileDisabledOfflineDomains()
         let hadSharedAfter = await session.offlineStore.hasStoredSharedGlobalState()
-        XCTAssertFalse(hadSharedAfter)
-        XCTAssertNil(try session.offlineStore.readStore.meta("topN"))
+        #expect(!(hadSharedAfter))
+        #expect(try session.offlineStore.readStore.meta("topN") == nil)
     }
 
-    func testReselectingSameAccountWithUpdatedDisplayNamePreservesInFlightSubjectSync() async throws {
+    @Test func testReselectingSameAccountWithUpdatedDisplayNamePreservesInFlightSubjectSync() async throws {
         let prevScores = SyncDomainSettings.selectedProfileScores.value()
         let prevRivals = SyncDomainSettings.selectedProfileRivals.value()
         defer {
@@ -499,25 +501,19 @@ final class OfflineSyncEngineTests: XCTestCase {
 
         actor SyncGate {
             var entered = false
-            var enterContinuation: CheckedContinuation<Void, Never>?
-            var releaseContinuation: CheckedContinuation<Void, Never>?
+            var releaseContinuations: [CheckedContinuation<Void, Never>] = []
             var released = false
             func arriveAndWait() async {
                 entered = true
-                enterContinuation?.resume()
-                enterContinuation = nil
                 if !released {
-                    await withCheckedContinuation { releaseContinuation = $0 }
+                    await withCheckedContinuation { releaseContinuations.append($0) }
                 }
-            }
-            func waitUntilEntered() async {
-                if entered { return }
-                await withCheckedContinuation { enterContinuation = $0 }
             }
             func release() {
                 released = true
-                releaseContinuation?.resume()
-                releaseContinuation = nil
+                let pending = releaseContinuations
+                releaseContinuations.removeAll()
+                pending.forEach { $0.resume() }
             }
         }
 
@@ -565,7 +561,15 @@ final class OfflineSyncEngineTests: XCTestCase {
 
         // Start in-flight subject sync and wait until the HTTP call is suspended mid-flight.
         session.offlineSubjectSyncEngine.syncNow()
-        await gate.waitUntilEntered()
+        defer { Task { await gate.release() } }
+        for _ in 0..<400 {
+            if await gate.entered { break }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        guard await gate.entered else {
+            Issue.record("Timed out waiting for the subject sync request")
+            return
+        }
 
         // Reselecting the SAME accountId with an updated display name increments selectionRevision
         // without changing the subject key or cancelling the in-flight sync.
@@ -582,11 +586,11 @@ final class OfflineSyncEngineTests: XCTestCase {
         }
 
         let requests = await subjectRequests.count
-        XCTAssertEqual(requests, 1)
-        XCTAssertEqual(try session.offlineStore.readStore.subjectStatus(subjectKey), .ready)
+        #expect(requests == 1)
+        #expect(try session.offlineStore.readStore.subjectStatus(subjectKey) == .ready)
     }
 
-    func testCorruptPerDomainClearResetsOppositeEngineETagsAndReschedulesAllEnabledDomains() async throws {
+    @Test func testCorruptPerDomainClearResetsOppositeEngineETagsAndReschedulesAllEnabledDomains() async throws {
         let prevSong = SyncDomainSettings.topSongLeaderboards.value()
         let prevGlobal = SyncDomainSettings.topGlobalLeaderboards.value()
         let prevScores = SyncDomainSettings.selectedProfileScores.value()
@@ -642,7 +646,7 @@ final class OfflineSyncEngineTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(25))
         }
         let initialRecorded = await recorder.subjectIfNoneMatch
-        XCTAssertEqual(initialRecorded.count, 1)
+        #expect(initialRecorded.count == 1)
 
         // 2. Point the store at a corrupt generation so per-domain global clear triggers full-store recovery.
         let corruptGenDir = root.appendingPathComponent("gen-\(UUID().uuidString)")
@@ -653,17 +657,17 @@ final class OfflineSyncEngineTests: XCTestCase {
         // 3. Clearing a global domain replaces the whole store and must cancel/clear ETags
         //    on the subject engine and reschedule enabled subject domains with no stale If-None-Match.
         let cleared = await session.clearOfflineDomain(.topSongLeaderboards)
-        XCTAssertTrue(cleared)
+        #expect(cleared)
         for _ in 0..<60 where session.offlineGlobalSyncEngine.isRunning || session.offlineSubjectSyncEngine.isRunning {
             try await Task.sleep(for: .milliseconds(25))
         }
         let recorded = await recorder.subjectIfNoneMatch
-        XCTAssertGreaterThanOrEqual(recorded.count, 2)
-        XCTAssertNil(recorded[1])
-        XCTAssertEqual(try session.offlineStore.readStore.subjectStatus(subjectKey), .ready)
+        try #require(recorded.count >= 2)
+        #expect(recorded[1] == nil)
+        #expect(try session.offlineStore.readStore.subjectStatus(subjectKey) == .ready)
     }
 
-    func testCorruptGlobalCommitResetsSubjectEngineETagsAndRepopulatesBothEngines() async throws {
+    @Test func testCorruptGlobalCommitResetsSubjectEngineETagsAndRepopulatesBothEngines() async throws {
         let prevSong = SyncDomainSettings.topSongLeaderboards.value()
         let prevGlobal = SyncDomainSettings.topGlobalLeaderboards.value()
         let prevScores = SyncDomainSettings.selectedProfileScores.value()
@@ -740,7 +744,7 @@ final class OfflineSyncEngineTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(25))
         }
         let initial = await recorder.subjectIfNoneMatch
-        XCTAssertEqual(initial.count, 1)
+        #expect(initial.count == 1)
 
         // 2. Trigger a global sync whose cursor read succeeds on the healthy DB and whose applyGlobal commit hits corruption.
         session.offlineGlobalSyncEngine.syncNow()
@@ -751,15 +755,15 @@ final class OfflineSyncEngineTests: XCTestCase {
         // Both engines must have been reset (no stale ETag) and repopulated after corrupt commit recovery.
         let recorded = await recorder.subjectIfNoneMatch
         let globals = await recorder.globalCount
-        XCTAssertGreaterThanOrEqual(recorded.count, 2)
-        XCTAssertNil(recorded[1])
-        XCTAssertGreaterThanOrEqual(globals, 2)
-        XCTAssertEqual(try session.offlineStore.readStore.domainCoverage().domains["offline-meta"]?.publicationId, 9)
-        XCTAssertEqual(try session.offlineStore.readStore.subjectStatus(subjectKey), .ready)
+        try #require(recorded.count >= 2)
+        #expect(recorded[1] == nil)
+        #expect(globals >= 2)
+        #expect(try session.offlineStore.readStore.domainCoverage().domains["offline-meta"]?.publicationId == 9)
+        #expect(try session.offlineStore.readStore.subjectStatus(subjectKey) == .ready)
     }
 
     @MainActor
-    func testCorruptGlobalCursorBypassesCached304AndRecoversStore() async throws {
+    @Test func testCorruptGlobalCursorBypassesCached304AndRecoversStore() async throws {
         let saved: [(SyncDomainSettings, Bool)] = [
             (.topSongLeaderboards, SyncDomainSettings.topSongLeaderboards.value()),
             (.topGlobalLeaderboards, SyncDomainSettings.topGlobalLeaderboards.value()),
@@ -815,7 +819,7 @@ final class OfflineSyncEngineTests: XCTestCase {
         for _ in 0..<60 where session.offlineGlobalSyncEngine.isRunning {
             try await Task.sleep(for: .milliseconds(25))
         }
-        XCTAssertEqual(try session.offlineStore.readStore.domainCoverage().domains["offline-meta"]?.publicationId, 9)
+        #expect(try session.offlineStore.readStore.domainCoverage().domains["offline-meta"]?.publicationId == 9)
 
         // 2. Corrupt the database generation on disk; next sync must NOT fall back to an empty cursor + cached 304.
         let corruptGenDir = root.appendingPathComponent("gen-\(UUID().uuidString)")
@@ -830,9 +834,10 @@ final class OfflineSyncEngineTests: XCTestCase {
 
         let headers = await recorder.ifNoneMatch
         let count304 = await recorder.returned304
-        XCTAssertEqual(count304, 0)
-        XCTAssertGreaterThanOrEqual(headers.count, 2)
-        XCTAssertNil(headers.last ?? "non-nil")
-        XCTAssertEqual(try session.offlineStore.readStore.domainCoverage().domains["offline-meta"]?.publicationId, 9)
+        #expect(count304 == 0)
+        #expect(headers.count >= 2)
+        #expect(headers.last ?? "non-nil" == nil)
+        #expect(try session.offlineStore.readStore.domainCoverage().domains["offline-meta"]?.publicationId == 9)
     }
+}
 }

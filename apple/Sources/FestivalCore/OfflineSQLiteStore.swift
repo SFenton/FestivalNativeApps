@@ -211,13 +211,14 @@ public actor OfflineSQLiteStore {
             let canonical = Self.hasCanonicalOfflineLayout(root)
             let parent = canonical ? root.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent() : root.deletingLastPathComponent()
             let target = canonical ? root.deletingLastPathComponent() : root
+            let trashPrefix = Self.trashPrefix(for: root, canonical: canonical)
             initLease = Self.tryAcquireWriterSync(root: root, fileManager: fileManager)
             if initLease != nil {
                 if !fileManager.fileExists(atPath: target.path) {
                     let activeTrash = ArtworkDiskStore.activeTrashLock.withLock { $0 }
                     if let entries = try? fileManager.contentsOfDirectory(at: parent, includingPropertiesForKeys: [.contentModificationDateKey]),
                        let orphan = entries
-                        .filter({ $0.lastPathComponent.hasPrefix("Sync.trash-Offline-") && !activeTrash.contains($0.standardizedFileURL.path) })
+                        .filter({ $0.lastPathComponent.hasPrefix(trashPrefix) && !activeTrash.contains($0.standardizedFileURL.path) })
                         .sorted(by: {
                             let a = (try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
                             let b = (try? $1.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
@@ -335,11 +336,12 @@ public actor OfflineSQLiteStore {
         let canonical = Self.hasCanonicalOfflineLayout(root)
         let parent = canonical ? root.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent() : root.deletingLastPathComponent()
         let target = canonical ? root.deletingLastPathComponent() : root
+        let trashPrefix = Self.trashPrefix(for: root, canonical: canonical)
         if !fileManager.fileExists(atPath: target.path) {
             let activeTrash = ArtworkDiskStore.activeTrashLock.withLock { $0 }
             if let entries = try? fileManager.contentsOfDirectory(at: parent, includingPropertiesForKeys: [.contentModificationDateKey]),
                let orphan = entries
-                .filter({ $0.lastPathComponent.hasPrefix("Sync.trash-Offline-") && !activeTrash.contains($0.standardizedFileURL.path) })
+                .filter({ $0.lastPathComponent.hasPrefix(trashPrefix) && !activeTrash.contains($0.standardizedFileURL.path) })
                 .sorted(by: {
                     let a = (try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
                     let b = (try? $1.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
@@ -476,6 +478,12 @@ public actor OfflineSQLiteStore {
     public nonisolated static func hasCanonicalOfflineLayout(_ url: URL) -> Bool {
         url.lastPathComponent == "v1" && url.deletingLastPathComponent().lastPathComponent == "Offline" &&
         url.deletingLastPathComponent().deletingLastPathComponent().lastPathComponent == "Sync"
+    }
+
+    /// Returns the orphan-trash directory prefix for `root`, keeping canonical `Sync/Offline/v1`
+    /// roots on `Sync.trash-Offline-` while scoping shallow test roots to their own leaf name.
+    private nonisolated static func trashPrefix(for root: URL, canonical: Bool) -> String {
+        canonical ? "Sync.trash-Offline-" : "Sync.trash-Offline-" + root.lastPathComponent + "-"
     }
 
     /// The distinct committed chart inventory, including empty instrument shards.
@@ -1365,7 +1373,8 @@ public actor OfflineSQLiteStore {
             let parent = canonical ? root.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent() : root.deletingLastPathComponent()
             let target = canonical ? root.deletingLastPathComponent() : root
             let targetParent = target.deletingLastPathComponent()
-            let trash = parent.appendingPathComponent("Sync.trash-Offline-\(UUID().uuidString)")
+            let trashSuffix = canonical ? UUID().uuidString : "\(root.lastPathComponent)-\(UUID().uuidString)"
+            let trash = parent.appendingPathComponent("Sync.trash-Offline-\(trashSuffix)")
             let stageRoot = targetParent.appendingPathComponent(".\(target.lastPathComponent).stage-\(UUID().uuidString)", isDirectory: true)
             let stageV1 = canonical ? stageRoot.appendingPathComponent("v1", isDirectory: true) : stageRoot
             let nextGeneration = UUID()

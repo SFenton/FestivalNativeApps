@@ -88,7 +88,7 @@ final class UKFirstRunRankingsPreview: UIView, UKFirstRunDemoHosting {
         case .yourRank:
             rows = Self.rankingRows(FirstRunDemoPool.rankingNeighborhood, showsSongsColumn: false)
             action = UKPurpleActionButton(
-                title: ViewAllCta.viewAllRankings, card: nil,
+                title: ViewAllCta.viewFullLeaderboard, card: nil,
                 identifier: "fst.first-run.demo.leaderboards-your-rank.view-all"
             )
             card.accessibilityIdentifier = "fst.first-run.demo.leaderboards-your-rank.card"

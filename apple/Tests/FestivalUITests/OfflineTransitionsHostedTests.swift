@@ -299,11 +299,16 @@ private func waitForCondition(
         if predicate() { return }
         try await Task.sleep(for: .milliseconds(30))
     }
-    Issue.record("Timed out waiting for \(label())")
+    throw NSError(
+        domain: "OfflineTransitionsHostedTests.waitForCondition",
+        code: 1,
+        userInfo: [NSLocalizedDescriptionKey: "Timed out waiting for \(label())"]
+    )
 }
 
 // MARK: - Tests
 
+extension SyncDomainSerializedTests {
 @MainActor
 @Suite(.serialized)
 struct OfflineTransitionsHostedTests {
@@ -691,6 +696,7 @@ struct OfflineTransitionsHostedTests {
         let store = OfflineSQLiteStore()
         let router = DataSourceRouter(source: store.readStore, settleInterval: .milliseconds(30))
         let transport = SuspendedHistoryTransport()
+        defer { transport.resumeSuspendedHistory(throwing: CancellationError()) }
         let api = try FestivalAPI(baseURL: URL(string: "https://example.invalid")!, transport: transport)
         let defaults = try #require(UserDefaults(suiteName: "fst.tests.band-cancelled-recovery.\(UUID().uuidString)"))
         let session = FestivalSession(factory: { api }, dataRouter: router, selectionStorage: defaults)
@@ -851,6 +857,10 @@ struct OfflineTransitionsHostedTests {
         let store = OfflineSQLiteStore()
         let router = DataSourceRouter(source: store.readStore, settleInterval: .milliseconds(30))
         let transport = OverlappingCancellationTransport()
+        defer {
+            transport.resumeAllSuspendedHistory(throwing: CancellationError())
+            transport.resumeAllSuspendedSongs(throwing: CancellationError())
+        }
         let api = try FestivalAPI(baseURL: URL(string: "https://example.invalid")!, transport: transport)
         let defaults = try #require(UserDefaults(suiteName: "fst.tests.band-overlap-cancel.\(UUID().uuidString)"))
         let session = FestivalSession(factory: { api }, dataRouter: router, selectionStorage: defaults)
@@ -1352,5 +1362,6 @@ struct OfflineTransitionsHostedTests {
             }
         }
     }
+}
 }
 #endif

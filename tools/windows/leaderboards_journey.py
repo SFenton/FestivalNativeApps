@@ -67,7 +67,7 @@ SCENARIOS: dict[str, tuple[dict[str, str], list[str], list[str]]] = {
             "waitfor:id=fst.rankings.row.fixture-player-1@15",
             "waitfor:id=fst.rankings.row.fixture-rank-3",
             # The View All name starts with its visible label (WCAG 2.5.3), then names the board.
-            "waitfor:name=View All Rankings (3), Lead",
+            "waitfor:name=View Full Leaderboard, Lead",
             # Rank By needs Settings' Experimental Ranks (off by default, as on the web; issue #541).
             "waitgone:id=fst.rankings.rank-by-menu",
             "waitgone:name=Loading leaderboards",
@@ -76,7 +76,7 @@ SCENARIOS: dict[str, tuple[dict[str, str], list[str], list[str]]] = {
             *quick_link("band:Band_Duets"),
             "waitfor:id=fst.leaderboards.bands-header@10",
             "waitfor:id=fst.band-rankings.row.fixture-team-1@10",
-            "waitfor:name=View All Rankings (2), Duos",
+            "waitfor:name=View Full Leaderboard, Duos",
             "{shot:leaderboards-bands}",
         ],
     ),
@@ -99,8 +99,8 @@ SCENARIOS: dict[str, tuple[dict[str, str], list[str], list[str]]] = {
             # carries the spotlight ID (issue #208), not the board row's fst.rankings.row.<accountId>.
             f"scrollinto:id={LEAD}.spotlight@20",
             f"waitfor:id={LEAD}.spotlight",
-            "scrollinto:name=View All Rankings (1,200), Lead",
-            "waitfor:name=View All Rankings (1,200), Lead",
+            "scrollinto:name=View Full Leaderboard, Lead",
+            "waitfor:name=View Full Leaderboard, Lead",
             "waitgone:name=Loading your rank@10",
             "{shot:leaderboards-spotlight}",
         ],
