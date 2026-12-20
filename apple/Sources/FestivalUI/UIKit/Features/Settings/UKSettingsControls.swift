@@ -499,7 +499,7 @@ final class UKSettingsReorderList<Item: Hashable>: UIView {
             rows[index].superview?.bringSubviewToFront(rows[index])
             feedback.prepare()
             UIView.animate(withDuration: UKAccessibility.reduceMotion ? 0 : 0.15) {
-                self.rows[index].backgroundColor = BrandUIColors.surfaceFrosted
+                self.rows[index].backgroundColor = UKCardView.currentFill(self.traitCollection)
                 self.rows[index].transform = CGAffineTransform(scaleX: 1.02, y: 1.02)
                 self.rows[index].layer.shadowColor = UIColor.black.cgColor
                 self.rows[index].layer.shadowOpacity = 0.4
@@ -633,6 +633,122 @@ final class UKSettingsLeewayBlock: UIStackView {
     private func changed() {
         UKSettingsStore.set(InvalidScoreFilter.normalized(Double(slider.value)), forKey: Self.key)
         sync()
+    }
+}
+
+// MARK: - Card opacity block
+
+/// A native opacity slider; a drag previews mounted cards and only its release persists.
+@MainActor
+final class UKSettingsCardOpacityBlock: UIStackView {
+    private let title = UKLabel("Card Background Opacity", style: .body, weight: .semibold)
+    private let valueLabel = UKLabel(style: .body, lines: 1)
+    private let subtitle = UKLabel(style: .footnote)
+    private let slider = UISlider()
+    private let header = UIStackView()
+    private var observer: UKAccessibilityObserver?
+    private var stacked = false
+    private let overrideText = "Locked to opaque while Reduce Transparency or Increase Contrast is on."
+
+    /// Creates the slider and its accessible header, subtitle and decorative endpoints.
+    init() {
+        super.init(frame: .zero)
+        axis = .vertical
+        spacing = 4
+        translatesAutoresizingMaskIntoConstraints = false
+        header.axis = .horizontal
+        header.spacing = 8
+        header.alignment = .fill
+        header.translatesAutoresizingMaskIntoConstraints = false
+        title.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        // Stay below UKSettingsScrollPage's priority-999 column fill so AX5 vertical stacking never crushes the card.
+        valueLabel.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+        valueLabel.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+        valueLabel.textAlignment = .right
+        valueLabel.isAccessibilityElement = false
+        header.addArrangedSubview(title)
+        header.addArrangedSubview(valueLabel)
+        slider.minimumValue = 0
+        slider.maximumValue = 1
+        slider.isContinuous = true
+        slider.translatesAutoresizingMaskIntoConstraints = false
+        slider.isAccessibilityElement = true
+        slider.accessibilityIdentifier = "fst.settings.card-background-opacity"
+        slider.accessibilityLabel = "Card Background Opacity"
+        slider.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+        slider.addAction(UIAction { [weak self] _ in self?.sliderChanged(isTracking: self?.slider.isTracking ?? false) }, for: .valueChanged)
+        slider.addAction(UIAction { [weak self] _ in self?.commit() }, for: .touchUpInside)
+        slider.addAction(UIAction { [weak self] _ in self?.commit() }, for: .touchUpOutside)
+        slider.addAction(UIAction { [weak self] _ in self?.commit() }, for: .touchCancel)
+        let endpoints = UIStackView()
+        endpoints.axis = .horizontal
+        endpoints.distribution = .equalSpacing
+        for (index, text) in ["Default", "Opaque"].enumerated() {
+            let caption = UKLabel(text, style: .caption1, color: BrandUIColors.textSecondary)
+            caption.isAccessibilityElement = false
+            caption.textAlignment = index == 0 ? .left : .right
+            endpoints.addArrangedSubview(caption)
+        }
+        endpoints.isAccessibilityElement = false
+        endpoints.accessibilityElementsHidden = true
+        for view in [header, subtitle, slider, endpoints] { addArrangedSubview(view) }
+        isAccessibilityElement = false
+        accessibilityElements = [title, subtitle, slider]
+        observer = UKAccessibilityObserver { [weak self] in self?.sync() }
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self, UITraitAccessibilityContrast.self]) {
+            (block: UKSettingsCardOpacityBlock, _) in block.sync()
+        }
+        sync()
+    }
+
+    @available(*, unavailable)
+    required init(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    /// Reads the effective value and accessibility state, without discarding an active preview.
+    func sync() {
+        let opaque = UKAccessibility.cardIsOpaque
+        slider.isEnabled = !opaque
+        slider.accessibilityTraits = opaque ? .adjustable.union(.notEnabled) : .adjustable
+        let value = opaque ? 1 : UKCardOpacity.effective
+        slider.value = Float(value)
+        updateValue(value, opaque: opaque)
+        let copy = opaque ? overrideText : "Adjusts card transparency over artwork."
+        subtitle.attributedText = NSAttributedString(
+            string: copy, attributes: [.paragraphStyle: UKFont.swiftUILeading(.footnote, traits: traitCollection)]
+        )
+        slider.minimumTrackTintColor = UKAccessibility.formControlTint(traitCollection)
+        let stack = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+        if stacked != stack {
+            stacked = stack
+            header.axis = stack ? .vertical : .horizontal
+            valueLabel.setContentHuggingPriority(stack ? .defaultLow : .defaultHigh, for: .horizontal)
+            valueLabel.textAlignment = stack ? .natural : .right
+        }
+    }
+
+    private func updateValue(_ value: Double, opaque: Bool = UKAccessibility.cardIsOpaque) {
+        let formatted = opaque ? "Opaque" : CardBackgroundOpacity.formattedValue(value)
+        valueLabel.text = formatted
+        slider.accessibilityValue = opaque ? "Opaque, managed by accessibility settings" : formatted
+    }
+
+    /// Handles native tracking and VoiceOver/programmatic value changes separately.
+    ///
+    /// - Parameter isTracking: Whether a touch is still scrubbing the slider.
+    func sliderChanged(isTracking: Bool) {
+        let value = Double(slider.value)
+        if isTracking {
+            UKCardOpacity.preview(value)
+        } else {
+            UKCardOpacity.commit(value)
+        }
+        updateValue(value)
+    }
+
+    private func commit() {
+        UKCardOpacity.commit(Double(slider.value))
+        updateValue(Double(slider.value))
     }
 }
 #endif

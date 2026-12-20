@@ -74,6 +74,11 @@ final class UKCardView: UIView {
     private let tint = UIView()
     private let rim = UKRimView()
     private var observer: UKAccessibilityObserver?
+    nonisolated(unsafe) private var opacityObserver: NSObjectProtocol?
+    #if DEBUG
+    /// Layout passes observed by the UIKit performance test; absent in Release.
+    private(set) var surfaceLayoutCount = 0
+    #endif
     private lazy var tintFade = UKEdgeFadeMask(view: tint)
     private lazy var rimFade = UKEdgeFadeMask(view: rim)
 
@@ -126,6 +131,9 @@ final class UKCardView: UIView {
             }
         )
         observer = UKAccessibilityObserver { [weak self] in self?.applySurface() }
+        opacityObserver = NotificationCenter.default.addObserver(
+            forName: UKCardOpacity.liveDidChange, object: nil, queue: .main
+        ) { [weak self] _ in MainActor.assumeIsolated { self?.applySurface() } }
         registerForTraitChanges([UITraitAccessibilityContrast.self]) { (self: UKCardView, _) in self.applySurface() }
         translatesAutoresizingMaskIntoConstraints = false
         applyShape()
@@ -134,8 +142,13 @@ final class UKCardView: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
+    deinit { if let opacityObserver { NotificationCenter.default.removeObserver(opacityObserver) } }
+
     override func layoutSubviews() {
         super.layoutSubviews()
+        #if DEBUG
+        surfaceLayoutCount += 1
+        #endif
         if isCapsule {
             let radius = min(bounds.width, bounds.height) / 2
             tint.layer.cornerRadius = radius
@@ -193,16 +206,48 @@ final class UKCardView: UIView {
     /// - Parameter increasedContrast: System Increase Contrast is on; the card remains
     ///   translucent and strengthens its tint.
     func applySurface(increasedContrast: Bool) {
-        let opaque = UKAccessibility.cardIsOpaque
-        if opaque {
-            tint.backgroundColor = BrandUIColors.cardBackground
-            rim.color = BrandUIColors.borderSubtle
-        } else if FestivalGlassSurface.glassAvailable {
-            tint.backgroundColor = UKCardView.tint(increasedContrast: increasedContrast)
-            rim.color = UKCardView.rimColor
-        } else {
-            tint.backgroundColor = BrandUIColors.surfaceFrosted
-            rim.color = BrandUIColors.glassBorder
+        let surface = Self.resolve(increasedContrast: increasedContrast, normalized: UKCardOpacity.effective)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        tint.backgroundColor = Self.fill(surface)
+        rim.color = Self.rim(surface.rim)
+        CATransaction.commit()
+    }
+
+    /// The mounted card's resolved surface state for the given trait collection.
+    static func resolvedSurface(_ traits: UITraitCollection) -> CardBackgroundOpacity.Surface {
+        resolve(increasedContrast: UKAccessibility.systemIncreasedContrast(traits), normalized: UKCardOpacity.effective)
+    }
+
+    /// The mounted card's current fill, also used by a lifted reorder row.
+    static func currentFill(_ traits: UITraitCollection) -> UIColor {
+        fill(resolvedSurface(traits))
+    }
+
+    private static func resolve(increasedContrast: Bool, normalized: Double) -> CardBackgroundOpacity.Surface {
+        CardBackgroundOpacity.resolve(
+            normalized: normalized,
+            systemReduceTransparency: UKAccessibility.systemReduceTransparency,
+            lessTransparency: UKAccessibility.lessTransparency, moreContrast: UKAccessibility.moreContrast,
+            systemIncreasedContrast: increasedContrast, glassAvailable: FestivalGlassSurface.glassAvailable
+        )
+    }
+
+    private static func fill(_ surface: CardBackgroundOpacity.Surface) -> UIColor {
+        switch surface.fill {
+        case .cardBackground: return BrandUIColors.cardBackground
+        case .glassTint:
+            let rgb = RowCardStyle.tintRGB
+            return UIColor(red: rgb.red, green: rgb.green, blue: rgb.blue, alpha: surface.alpha)
+        case .surfaceFrosted: return BrandUIColors.surfaceFrosted.withAlphaComponent(surface.alpha)
+        }
+    }
+
+    private static func rim(_ rim: CardBackgroundOpacity.Rim) -> UIColor {
+        switch rim {
+        case .borderSubtle: return BrandUIColors.borderSubtle
+        case .card: return rimColor
+        case .glassBorder: return BrandUIColors.glassBorder
         }
     }
 
@@ -218,10 +263,8 @@ final class UKCardView: UIView {
     /// - Parameter increasedContrast: System Increase Contrast is on.
     static func tint(increasedContrast: Bool) -> UIColor {
         let rgb = RowCardStyle.tintRGB
-        return UIColor(
-            red: rgb.red, green: rgb.green, blue: rgb.blue,
-            alpha: increasedContrast ? RowCardStyle.contrastTintOpacity : RowCardStyle.baseTintOpacity
-        )
+        let alpha = increasedContrast ? RowCardStyle.contrastTintOpacity : RowCardStyle.baseTintOpacity
+        return UIColor(red: rgb.red, green: rgb.green, blue: rgb.blue, alpha: alpha)
     }
 
     // MARK: Convenience
