@@ -100,7 +100,18 @@ final class SyncActivityCenter {
     private(set) var instrumentClearError: String?
     var registeredDomains: Set<SyncDomainID> { Set(engines.keys) }
     var isBusy: Bool { !progress.activeDomains.isEmpty }
-    var headerAccessibilityLabel: String { isBusy ? "Syncing offline data" : "Syncing" }
+    var indicatorMode: SyncHeaderIndicatorMode {
+        if sceneBackgrounded { return .hidden }
+        if connectivity == .offline { return .offline }
+        return indicatorVisible ? .syncing : .hidden
+    }
+    var headerAccessibilityLabel: String {
+        switch indicatorMode {
+        case .offline: "Offline"
+        case .syncing: isBusy ? "Syncing offline data" : "Syncing"
+        case .hidden: "Syncing"
+        }
+    }
     var isSceneBackgrounded: Bool { sceneBackgrounded }
 
     init(connectivity: (any SyncConnectivitySource)? = nil,

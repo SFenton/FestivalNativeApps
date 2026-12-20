@@ -80,8 +80,11 @@ final class OfflineRoutingPolicyTests: XCTestCase {
         XCTAssertEqual(OfflineRoutingPolicy.route(.playerProfile(accountId: "a"), input()), .unavailable(.onlineOnly))
         XCTAssertEqual(OfflineRoutingPolicy.route(.playerBands(accountId: "a"), input(presence: .summary)),
                        .unavailable(.profileDetailRequiresConnection(.playerBands)))
-        XCTAssertEqual(OfflineRoutingPolicy.route(.shop, input()), .unavailable(.onlineOnly))
-        XCTAssertEqual(OfflineRoutingPolicy.route(.shop, input(.unknown)), .live(fallback: .none))
+        XCTAssertEqual(OfflineRoutingPolicy.route(.shop, input()), .local(stale: false))
+        XCTAssertEqual(OfflineRoutingPolicy.route(.shop, input(publication: nil)),
+                       .unavailable(.sync(.make(surface: .songs, reason: .notYetSynced(.songs)))))
+        XCTAssertEqual(OfflineRoutingPolicy.route(.shop, input(.unknown)), .local(stale: false))
+        XCTAssertEqual(OfflineRoutingPolicy.route(.shop, input(.unknown, publication: nil)), .live(fallback: .none))
         XCTAssertEqual(RankingsPagerState.localPageLimit(fetchedRowCount: 199), 8)
         XCTAssertEqual(RankingsPagerState.localPageLimit(fetchedRowCount: 0), 1)
     }

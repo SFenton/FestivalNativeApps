@@ -50,8 +50,6 @@ struct SongsScreen: View, Equatable {
     @Binding private var instrument: Instrument?
     @Binding private var navigationNotice: String?
     @State private var refreshFailure: String?
-    @State private var shopRefreshFailure: String?
-    @State private var shopRetryRevision = 0
     @State private var sortPresented = false
     @State private var filterPresented = false
     @State private var manualHeaderRefresh = false
@@ -140,7 +138,6 @@ struct SongsScreen: View, Equatable {
         let token: SyncRefreshToken
         let visible: Bool
         let hidden: Bool
-        let retryRevision: Int
     }
 
     private struct ProfileTaskKey: Equatable {
@@ -414,7 +411,7 @@ struct SongsScreen: View, Equatable {
                     ServiceUnavailableView(
                         title: "Song sort unavailable", message: error.localizedDescription
                     ) {
-                        shopRetryRevision += 1
+                        Task { await reloadShop() }
                     }
                 case let .success(visible):
                 if visible.isEmpty {
@@ -639,12 +636,17 @@ struct SongsScreen: View, Equatable {
         }
         .task(id: ShopTaskKey(
             token: session.syncToken(for: [.shop, .publication]),
-            visible: isVisible, hidden: hideShop, retryRevision: shopRetryRevision
+            visible: isVisible, hidden: hideShop
         )) {
             guard isVisible && !hideShop else { return }
-            guard session.dataRouter.connectivity != .offline else { return }
-            guard session.currentShop?.observedPublicationId != session.publicationId
-                || session.shopError != nil else {
+            if session.dataRouter.connectivity == .offline {
+                if session.currentShop == nil {
+                    await session.loadShopFromDisk()
+                }
+                return
+            }
+            guard session.currentShop == nil
+                || session.currentShop?.observedPublicationId != session.publicationId else {
                 return
             }
             await reloadShop()
@@ -804,9 +806,7 @@ struct SongsScreen: View, Equatable {
     /// - Parameter payload: Catalogue state to check for visible disclosure.
     /// - Returns: True when at least one warning must appear above the rows.
     private func hasDisclosure(for payload: CatalogPayload) -> Bool {
-        !pipeline.disclosures(
-            refreshFailure: refreshFailure, shopRefreshFailure: shopRefreshFailure
-        ).isEmpty
+        !pipeline.disclosures(refreshFailure: refreshFailure).isEmpty
     }
 
     /// Show freshness and update errors even when search finds no matching rows.
@@ -871,25 +871,6 @@ struct SongsScreen: View, Equatable {
             .accessibilityIdentifier("fst.songs.profile-status")
             Button("Choose Profile") { openProfile() }
                 .accessibilityIdentifier("fst.songs.profile-retry")
-        }
-        if !hideShop, let shopFailure = session.shopError
-            ?? (session.currentShop == nil ? shopRefreshFailure : nil) {
-            FreshnessDisclosure(
-                message: "Item Shop status unavailable: \(shopFailure)",
-                symbol: "exclamationmark.triangle"
-            )
-            .accessibilityIdentifier("fst.songs.shop-error")
-            Button("Retry Item Shop status") { shopRetryRevision += 1 }
-                .font(.body)
-                .foregroundStyle(FestivalText.primary)
-                .frame(minHeight: 44)
-                .padding(.horizontal, 12)
-                .background(
-                    BrandTokens.cardBackground,
-                    in: RoundedRectangle(cornerRadius: 10)
-                )
-                .buttonStyle(HighContrastPagerStyle())
-                .accessibilityIdentifier("fst.songs.shop-retry")
         }
     }
 
@@ -1730,20 +1711,9 @@ struct SongsScreen: View, Equatable {
         )
     }
 
-    /// Keep Shop status distinct from Songs while revealing a usable retry on failure.
+    /// Refresh Shop silently; failures fall back to synced local data without an error banner.
     private func reloadShop() async {
-        do {
-            _ = try await session.shop()
-            try Task.checkCancellation()
-            shopRefreshFailure = nil
-        } catch is CancellationError {
-            return
-        } catch let error as URLError where error.code == .cancelled {
-            return
-        } catch {
-            guard !Task.isCancelled else { return }
-            shopRefreshFailure = error.localizedDescription
-        }
+        _ = try? await session.shop()
     }
 }
 

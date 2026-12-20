@@ -142,7 +142,7 @@ private func hostedSongsState(
         await #expect(throws: FestivalAPIError.unavailable(retryAfter: nil)) {
             try await session.shop()
         }
-        #expect(session.currentShop == nil && session.shopError != nil)
+        #expect(session.currentShop == nil)
     } else {
         let feed = try await session.shop()
         #expect(feed.shop.count == (scenario.shop == .empty ? 0 : 2))

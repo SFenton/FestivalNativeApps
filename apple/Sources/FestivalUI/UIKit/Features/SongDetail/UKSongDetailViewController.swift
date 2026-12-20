@@ -37,7 +37,6 @@ final class UKSongDetailViewController:
     private var requestedGate: GateKey?
     private var bandPreviews: SongBandPreviewState = .loading
     private var bandKey: BandKey?
-    private var shopRefreshFailure: String?
     private var heroTitleBottom: CGFloat = 0
     private var heroTitleHidden = false
     private var gateTask: Task<Void, Never>?
@@ -76,7 +75,6 @@ final class UKSongDetailViewController:
     private var heroTitle: UKMarqueeLabel?
     private var heroArtist: UKMarqueeLabel?
     private var heroYearLabel: UKLabel?
-    private let shopErrorHolder = UIView()
     private var intensity: UIStackView?
     private var intensityHeader: UIView?
     private var intensityCard: UIView?
@@ -131,7 +129,7 @@ final class UKSongDetailViewController:
     private var hideShop: Bool { UKSettings.bool("fst.settings.hideShop", default: false) }
     private var showsScoreHistory: Bool { session.selectedPlayer != nil && !historyEntries.isEmpty }
 
-    private var shopOffer: ShopSong? { hideShop || session.dataRouter.connectivity == .offline ? nil : session.shopOffersById[song.songId] }
+    private var shopOffer: ShopSong? { hideShop ? nil : session.shopOffersById[song.songId] }
 
     private var shopTone: ShopStatusTone? {
         ShopStatusTone.tone(
@@ -347,7 +345,6 @@ final class UKSongDetailViewController:
         _ = session.selectedBand?.bandType
         _ = session.selectedBand?.teamKey
         _ = session.shopOffersById[song.songId]
-        _ = session.shopError
         _ = session.currentShop?.publicationId
         guard isViewLoaded else { return }
         if let latest = session.committedCatalog?.catalog.songs.first(where: { $0.songId == song.songId }),
@@ -367,7 +364,6 @@ final class UKSongDetailViewController:
         }
         gateChanged()
         shopTaskMaybeChanged()
-        refreshShopError()
         ukPageToolsDidChange()
         refreshQuickLinks()
     }
@@ -575,28 +571,18 @@ final class UKSongDetailViewController:
         shopTask?.cancel()
         shopTask = Task { [weak self] in
             await self?.loadShopIfNeeded()
-            self?.refreshShopError()
             self?.ukPageToolsDidChange()
         }
     }
 
-    /// Read the Item Shop feed unless it is hidden, already known or already failed. A
-    /// failure is the explicit completed-no-offer state (the page shows the Shop status
-    /// error instead of the action).
+    /// Read the Item Shop feed unless it is hidden or already loaded/synced.
     private func loadShopIfNeeded() async {
-        guard !hideShop, session.currentShop == nil, session.shopError == nil else { return }
-        do {
-            _ = try await session.shop()
-            try Task.checkCancellation()
-            shopRefreshFailure = nil
-        } catch is CancellationError {
+        guard !hideShop, session.currentShop == nil else { return }
+        if session.dataRouter.connectivity == .offline {
+            await session.loadShopFromDisk()
             return
-        } catch let error as URLError where error.code == .cancelled {
-            return
-        } catch {
-            guard !Task.isCancelled else { return }
-            shopRefreshFailure = error.localizedDescription
         }
+        _ = try? await session.shop()
     }
 
     // MARK: Content
@@ -647,7 +633,6 @@ final class UKSongDetailViewController:
         updateTopScrollEdge()
         if prepared {
             applyHistory()
-            refreshShopError()
             fadeContent()
         } else { rebuildContent() }
         shopTaskKey = ShopTaskKey(hidden: hideShop, contentShown: true)
@@ -664,8 +649,6 @@ final class UKSongDetailViewController:
         let hero = makeHero()
         self.hero = hero
         contentStack.addArrangedSubview(hero)
-        contentStack.addArrangedSubview(shopErrorHolder)
-        refreshShopError()
         let intensity = makeIntensity()
         contentStack.addArrangedSubview(intensity)
         historyHolder.translatesAutoresizingMaskIntoConstraints = false
@@ -908,25 +891,6 @@ final class UKSongDetailViewController:
             let hidden = limitsPreviewDrawing && !viewport.isEmpty && !frame.isEmpty && !lead.intersects(frame)
             if let body = card.currentBody, body.isHidden != hidden { body.isHidden = hidden }
         }
-    }
-
-    // MARK: Shop error
-
-    private func refreshShopError() {
-        shopErrorHolder.subviews.forEach { $0.removeFromSuperview() }
-        guard ready, !hideShop, let error = session.shopError ?? (session.currentShop == nil ? shopRefreshFailure : nil) else {
-            shopErrorHolder.isHidden = true
-            return
-        }
-        shopErrorHolder.isHidden = false
-        let disclosure = UKFreshnessDisclosureView(message: "Item Shop status unavailable: \(error)", symbol: "exclamationmark.triangle")
-        disclosure.accessibilityIdentifier = "fst.song-detail.shop-error"
-        disclosure.translatesAutoresizingMaskIntoConstraints = false
-        shopErrorHolder.addSubview(disclosure)
-        NSLayoutConstraint.activate([
-            disclosure.leadingAnchor.constraint(equalTo: shopErrorHolder.leadingAnchor), disclosure.trailingAnchor.constraint(equalTo: shopErrorHolder.trailingAnchor),
-            disclosure.topAnchor.constraint(equalTo: shopErrorHolder.topAnchor), disclosure.bottomAnchor.constraint(equalTo: shopErrorHolder.bottomAnchor),
-        ])
     }
 
     // MARK: Intensity

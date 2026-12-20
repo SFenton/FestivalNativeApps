@@ -947,7 +947,7 @@ final class SongsJourneyTests: XCTestCase {
         app.launchEnvironment["FST_FIXTURE_SCENARIO"] = "shop-error"
         app.launch()
         let shopPause = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "label CONTAINS %@", "Shop data loads"),
+            predicate: NSPredicate(format: "label CONTAINS %@", "Item Shop data syncs"),
             object: paused
         )
         XCTAssertEqual(
@@ -955,8 +955,9 @@ final class SongsJourneyTests: XCTestCase {
             "Expected a Shop-specific pause; last notice: \(paused.label)"
         )
         XCTAssertTrue(orbit.waitForExistence(timeout: 10))
-        XCTAssertTrue(app.descendants(matching: .any)
+        XCTAssertFalse(app.descendants(matching: .any)
             .matching(identifier: "fst.songs.shop-error").firstMatch.exists)
+        XCTAssertFalse(app.buttons["fst.songs.shop-retry"].exists)
         SongsUITestSupport.openShopFilter(in: app)
         XCTAssertEqual(unavailable.value as? String, "0")
         XCTAssertTrue(app.staticTexts[
@@ -1385,10 +1386,11 @@ final class SongsJourneyTests: XCTestCase {
         app.launch()
         XCTAssertTrue(orbit.waitForExistence(timeout: 15))
         XCTAssertTrue(paused.waitForExistence(timeout: 10))
-        XCTAssertTrue(paused.label.contains("until public Shop data loads"))
-        XCTAssertTrue(app.descendants(matching: .any).matching(
+        XCTAssertTrue(paused.label.contains("until Item Shop data syncs"))
+        XCTAssertFalse(app.descendants(matching: .any).matching(
             identifier: "fst.songs.shop-error"
         ).firstMatch.exists)
+        XCTAssertFalse(app.buttons["fst.songs.shop-retry"].exists)
         XCTAssertLessThan(pulse.frame.minY, orbit.frame.minY)
         XCTAssertTrue(sortState().contains("paused; showing Title"))
         XCTAssertFalse(inShop.exists)

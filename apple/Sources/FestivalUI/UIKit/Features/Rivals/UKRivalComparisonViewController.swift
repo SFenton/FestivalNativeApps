@@ -59,9 +59,9 @@ class UKRivalComparisonViewController: UKRivalsPageViewController, UKPageMenuPro
         rivalName: String,
         pillBenchmark: RivalPillWidthBenchmark
     ) {
-        let match = songsById[song.songId]
+        let match = songsById[song.songId] ?? songsById[song.songId.lowercased()]
         row.update(
-            song: song, albumArt: match?.albumArt, session: session,
+            song: song.hydrated(with: match), albumArt: match?.albumArt, session: session,
             playerName: session.selectedPlayer?.displayName ?? "You",
             rivalName: rivalName, opensSong: match != nil,
             pillBenchmark: pillBenchmark
@@ -79,9 +79,9 @@ class UKRivalComparisonViewController: UKRivalsPageViewController, UKPageMenuPro
         rivalName: String,
         pillBenchmark: RivalPillWidthBenchmark
     ) -> UKRivalSongRowView {
-        let match = songsById[song.songId]
+        let match = songsById[song.songId] ?? songsById[song.songId.lowercased()]
         let row = UKRivalSongRowView(
-            song: song, albumArt: match?.albumArt, session: session,
+            song: song.hydrated(with: match), albumArt: match?.albumArt, session: session,
             playerName: session.selectedPlayer?.displayName ?? "You",
             rivalName: rivalName, opensSong: match != nil,
             pillBenchmark: pillBenchmark
@@ -208,7 +208,7 @@ class UKRivalComparisonViewController: UKRivalsPageViewController, UKPageMenuPro
                 if let payload = try? await self.session.catalog() {
                     guard !Task.isCancelled, self.loadGeneration == generation else { return }
                     self.songsById = Dictionary(
-                        payload.catalog.songs.map { ($0.songId, $0) }, uniquingKeysWith: { first, _ in first }
+                        payload.catalog.songs.map { ($0.songId.lowercased(), $0) }, uniquingKeysWith: { first, _ in first }
                     )
                 }
                 guard !Task.isCancelled, self.loadGeneration == generation else { return }

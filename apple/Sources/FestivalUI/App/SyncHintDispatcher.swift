@@ -23,6 +23,9 @@ struct SyncHintDispatcher {
         if hint.positions["songs"] != nil {
             session.songsSyncEngine.hint(hint)
         }
+        if hint.positions["shop"] != nil {
+            session.shopSyncEngine.hint(hint)
+        }
         if hint.positions["artwork"] != nil {
             session.artworkSyncEngine.hint(hint, spreadMs: hint.spreadMs)
         }

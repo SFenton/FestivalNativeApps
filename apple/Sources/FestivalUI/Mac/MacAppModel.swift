@@ -93,6 +93,7 @@ public final class MacAppModel {
             liveConnection: PublicationLiveConnection.isEnabled() ? PublicationLiveConnection() : nil
         )
         session.startSongsSync()
+        session.startShopSync()
         session.startArtworkSync()
         session.startOfflineSync()
         self.init(

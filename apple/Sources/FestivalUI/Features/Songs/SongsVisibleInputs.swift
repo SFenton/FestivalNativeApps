@@ -44,7 +44,6 @@ struct SongsVisibleInputs: Equatable {
     let currentSeason: Int?
     let isStale: Bool
     let shopOffers: [String: VisibleShopOffer]?
-    let shopError: String?
     let playerState: VisiblePlayerState?
     let bandState: VisibleBandState?
 
@@ -80,10 +79,8 @@ struct SongsVisibleInputs: Equatable {
             )
         }
         let shopOffers: [String: VisibleShopOffer]?
-        let shopError: String?
         if pipeline.settings.hideShop {
             shopOffers = nil
-            shopError = nil
         } else {
             shopOffers = pipeline.shopOffersForCurrentSongs?.mapValues {
                 VisibleShopOffer(
@@ -91,7 +88,6 @@ struct SongsVisibleInputs: Equatable {
                     isNew: $0.isNew
                 )
             }
-            shopError = pipeline.session.shopError
         }
         let playerState = pipeline.session.selectedPlayer.map { player in
             let current = pipeline.session.hasCurrentPlayerScores(
@@ -121,7 +117,6 @@ struct SongsVisibleInputs: Equatable {
             currentSeason: payload.catalog.currentSeason,
             isStale: payload.isStale,
             shopOffers: shopOffers,
-            shopError: shopError,
             playerState: playerState,
             bandState: bandState
         )

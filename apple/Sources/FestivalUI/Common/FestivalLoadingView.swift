@@ -198,34 +198,66 @@ struct FestivalInlineArcSpinner: View {
 
 }
 
-/// Persistent 24 pt toolbar slot; the decorative arc itself remains 16 pt.
+/// Persistent 24 pt toolbar slot; hosts either the 16 pt sync arc or the offline cloud icon.
 struct FestivalNavSyncIndicator: View {
-    let visible: Bool
+    let mode: SyncHeaderIndicatorMode
     var hidesImmediately = false
     @Environment(\.accessibilityReduceMotion) private var systemMotion
     @AppStorage("fst.accessibility.reduceMotion") private var appMotion = false
-    @State private var renderedOpacity: Double = 0
+    @State private var syncingOpacity: Double = 0
+    @State private var offlineOpacity: Double = 0
     @State private var interruptionGeneration = 0
 
+    init(mode: SyncHeaderIndicatorMode, hidesImmediately: Bool = false) {
+        self.mode = mode
+        self.hidesImmediately = hidesImmediately
+    }
+
+    init(visible: Bool, hidesImmediately: Bool = false) {
+        self.mode = visible ? .syncing : .hidden
+        self.hidesImmediately = hidesImmediately
+    }
+
     struct AnimationState: Equatable {
-        let visible: Bool
+        let mode: SyncHeaderIndicatorMode
         let hidesImmediately: Bool
         let reduceMotion: Bool
+
+        init(mode: SyncHeaderIndicatorMode, hidesImmediately: Bool, reduceMotion: Bool) {
+            self.mode = mode
+            self.hidesImmediately = hidesImmediately
+            self.reduceMotion = reduceMotion
+        }
+
+        init(visible: Bool, hidesImmediately: Bool, reduceMotion: Bool) {
+            self.mode = visible ? .syncing : .hidden
+            self.hidesImmediately = hidesImmediately
+            self.reduceMotion = reduceMotion
+        }
     }
 
     var body: some View {
-        let state = AnimationState(visible: visible, hidesImmediately: hidesImmediately,
+        let state = AnimationState(mode: mode, hidesImmediately: hidesImmediately,
             reduceMotion: appMotion || systemMotion)
         ZStack {
             FestivalLoadingView(accessibilityLabel: "Syncing", size: FestivalArcMetrics.navHeader,
-                identifier: "fst.shell.sync-activity")
-                .opacity(renderedOpacity)
+                identifier: mode == .syncing ? "fst.shell.sync-activity" : nil)
+                .opacity(syncingOpacity)
                 .id(interruptionGeneration)
+                .accessibilityHidden(mode != .syncing)
+            Image(systemName: "icloud.slash")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(Color.white)
+                .opacity(offlineOpacity)
+                .accessibilityLabel("Offline")
+                .accessibilityIdentifier(mode == .offline ? "fst.shell.sync-activity" : "")
+                .accessibilityHidden(mode != .offline)
         }
         .frame(width: 24, height: 24)
-        .accessibilityHidden(!visible)
+        .accessibilityHidden(mode == .hidden)
         .onAppear {
-            renderedOpacity = visible ? 1 : 0
+            syncingOpacity = mode == .syncing ? 1 : 0
+            offlineOpacity = mode == .offline ? 1 : 0
         }
         .onChange(of: state) { _, next in
             applyTransition(next)
@@ -234,19 +266,23 @@ struct FestivalNavSyncIndicator: View {
 
     /// Commit opacity immediately on forced hides or Reduce Motion, interrupting any running fade.
     private func applyTransition(_ state: AnimationState) {
-        if let duration = Self.animationDuration(visible: state.visible,
+        let nextSyncing: Double = state.mode == .syncing ? 1 : 0
+        let nextOffline: Double = state.mode == .offline ? 1 : 0
+        if let duration = Self.animationDuration(visible: state.mode != .hidden,
             hidesImmediately: state.hidesImmediately, reduceMotion: state.reduceMotion) {
             withAnimation(.easeInOut(duration: duration)) {
-                renderedOpacity = state.visible ? 1 : 0
+                syncingOpacity = nextSyncing
+                offlineOpacity = nextOffline
             }
         } else {
             var transaction = Transaction(animation: nil)
             transaction.disablesAnimations = true
             withTransaction(transaction) {
-                if !state.visible {
+                if state.mode != .syncing {
                     interruptionGeneration &+= 1
                 }
-                renderedOpacity = state.visible ? 1 : 0
+                syncingOpacity = nextSyncing
+                offlineOpacity = nextOffline
             }
         }
     }

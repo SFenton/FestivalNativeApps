@@ -116,4 +116,23 @@ public enum SongShopPublicationPolicy {
             current: currentObservation
         )
     }
+
+    /// Publication provenance check supporting cold-offline committed Shop + Songs snapshots.
+    ///
+    /// - Parameters:
+    ///   - catalogue: Generation observed with the catalogue rows.
+    ///   - shop: Generation observed with the Shop offers.
+    ///   - current: Latest live generation observed by the session, or nil on cold offline boot.
+    ///   - committedCatalogue: Cold-offline committed catalogue publication ID.
+    ///   - sourceIsLocal: Whether both Shop and Songs are local committed disk snapshots.
+    /// - Returns: True only when provenance matches without mixing live and stale generations.
+    public static func matchesRetained(
+        catalogue: Int?, shop: Int?, current: Int?,
+        committedCatalogue: Int?, sourceIsLocal: Bool
+    ) -> Bool {
+        SongRelatedPublicationPolicy.matchesRetained(
+            catalogue: catalogue, related: shop, current: current,
+            committedCatalogue: committedCatalogue, sourceIsLocal: sourceIsLocal
+        )
+    }
 }

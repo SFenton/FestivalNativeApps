@@ -229,6 +229,122 @@ public struct SyncSongsDomain: Decodable, Sendable, Equatable {
     }
 }
 
+/// Availability of the public Item Shop sync domain.
+public enum SyncShopStatus: String, Codable, Sendable {
+    case ready
+    case unavailable
+}
+
+/// One losslessly retained service-provided Item Shop offer object.
+public struct SyncShopItem: Codable, Sendable, Equatable {
+    public let songId: String
+    public let sha256: String
+    public let offerJSON: Data
+
+    public init(songId: String, sha256: String, offerJSON: Data) {
+        self.songId = songId
+        self.sha256 = sha256
+        self.offerJSON = offerJSON
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case songId, sha256, offer, offerJSON
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        songId = try container.decode(String.self, forKey: .songId)
+        sha256 = try container.decode(String.self, forKey: .sha256)
+        if let value = try? container.decode(LosslessJSON.self, forKey: .offer) {
+            offerJSON = try JSONSerialization.data(
+                withJSONObject: value.foundation,
+                options: [.sortedKeys, .withoutEscapingSlashes]
+            )
+        } else {
+            offerJSON = try container.decode(Data.self, forKey: .offerJSON)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(songId, forKey: .songId)
+        try container.encode(sha256, forKey: .sha256)
+        try container.encode(offerJSON, forKey: .offerJSON)
+    }
+
+    /// Validate the immutable server item and its `/api/shop` offer shape.
+    public func validate() throws {
+        guard !songId.isEmpty, songId.utf8.count <= 128,
+              SyncArtworkItem.isValidSHA256(sha256) else {
+            throw FestivalAPIError.invalidResponse
+        }
+        let offer = try JSONDecoder().decode(ShopSong.self, from: offerJSON)
+        guard offer.songId == songId else {
+            throw FestivalAPIError.invalidResponse
+        }
+    }
+}
+
+/// Incremental public Item Shop state from `/api/sync`.
+public struct SyncShopDomain: Decodable, Sendable, Equatable {
+    public let schemaVersion: Int
+    public let status: SyncShopStatus
+    public let position: String?
+    public let publicationId: Int?
+    public let totalCount: Int
+    public let manifestDigest: String
+    public let lastUpdated: String?
+    public let reset: Bool
+    public let items: [SyncShopItem]
+    public let removed: [String]
+
+    public init(
+        schemaVersion: Int = 1, status: SyncShopStatus, position: String?,
+        publicationId: Int?, totalCount: Int, manifestDigest: String,
+        lastUpdated: String? = nil, reset: Bool, items: [SyncShopItem],
+        removed: [String]
+    ) {
+        self.schemaVersion = schemaVersion
+        self.status = status
+        self.position = position
+        self.publicationId = publicationId
+        self.totalCount = totalCount
+        self.manifestDigest = manifestDigest
+        self.lastUpdated = lastUpdated
+        self.reset = reset
+        self.items = items
+        self.removed = removed
+    }
+
+    /// Validate one server shop domain before it can alter the durable snapshot.
+    public func validate() throws {
+        guard schemaVersion == 1,
+              (0...10_000).contains(totalCount),
+              items.count <= totalCount,
+              removed.allSatisfy({ !$0.isEmpty && $0.utf8.count <= 128 }),
+              Set(items.map(\.songId)).count == items.count,
+              Set(removed).count == removed.count else {
+            throw FestivalAPIError.invalidResponse
+        }
+        switch status {
+        case .ready:
+            guard let position,
+                  publicationId.map({ $0 > 0 }) ?? true,
+                  SyncArtworkItem.isValidSHA256(manifestDigest) else {
+                throw FestivalAPIError.invalidResponse
+            }
+            _ = try SyncPosition(rawValue: position)
+        case .unavailable:
+            guard position == nil, publicationId == nil,
+                  totalCount == 0, manifestDigest.isEmpty, !reset,
+                  items.isEmpty, removed.isEmpty else {
+                throw FestivalAPIError.invalidResponse
+            }
+        }
+        try items.forEach { try $0.validate() }
+    }
+}
+
 private indirect enum LosslessJSON: Decodable {
     case object([String: LosslessJSON])
     case array([LosslessJSON])
@@ -310,12 +426,14 @@ public struct SyncManifest: Decodable, Sendable {
         ]
         public let artwork: SyncArtworkDomain?
         public let songs: SyncSongsDomain?
+        public let shop: SyncShopDomain?
         public let offline: [String: OfflineDomainManifest]
-        private enum CodingKeys: String, CodingKey { case artwork, songs }
+        private enum CodingKeys: String, CodingKey { case artwork, songs, shop }
         public init(from decoder: any Decoder) throws {
             let c = try decoder.container(keyedBy: DynamicJSONKey.self)
             artwork = try c.decodeIfPresent(SyncArtworkDomain.self, forKey: DynamicJSONKey(stringValue: "artwork")!)
             songs = try c.decodeIfPresent(SyncSongsDomain.self, forKey: DynamicJSONKey(stringValue: "songs")!)
+            shop = try c.decodeIfPresent(SyncShopDomain.self, forKey: DynamicJSONKey(stringValue: "shop")!)
             var offline: [String: OfflineDomainManifest] = [:]
             for key in c.allKeys {
                 if key.stringValue == "offline-subjects" {
@@ -326,8 +444,8 @@ public struct SyncManifest: Decodable, Sendable {
             }
             self.offline = offline
         }
-        public init(artwork: SyncArtworkDomain? = nil, songs: SyncSongsDomain? = nil, offline: [String: OfflineDomainManifest] = [:]) {
-            self.artwork = artwork; self.songs = songs; self.offline = offline
+        public init(artwork: SyncArtworkDomain? = nil, songs: SyncSongsDomain? = nil, shop: SyncShopDomain? = nil, offline: [String: OfflineDomainManifest] = [:]) {
+            self.artwork = artwork; self.songs = songs; self.shop = shop; self.offline = offline
         }
     }
 
@@ -339,6 +457,7 @@ public struct SyncManifest: Decodable, Sendable {
         }
         try domains.artwork?.validate()
         try domains.songs?.validate()
+        try domains.shop?.validate()
         for (key, value) in domains.offline {
             guard key != "offline-subjects" else { throw FestivalAPIError.invalidResponse }
             try value.validate(isSubject: false, rankings: key == "offline-rankings")

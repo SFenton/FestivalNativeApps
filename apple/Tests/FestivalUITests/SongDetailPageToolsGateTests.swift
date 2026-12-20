@@ -368,7 +368,7 @@ private let songDetailToolIDs = ["fst.song-detail.shop", "fst.song-detail.paths"
             remaining.allSatisfy { nativeHostedAccessibilityElement($0, in: host) != nil }
         })
         #expect(nativeHostedAccessibilityElement("fst.song-detail.shop", in: host) == nil)
-        #expect(nativeHostedAccessibilityElement("fst.song-detail.shop-error", in: host) != nil)
+        #expect(nativeHostedAccessibilityElement("fst.song-detail.shop-error", in: host) == nil)
         #expect(registry.frontItems.count == 2)
         #expect(recorder.counts == [0, 2], "the tools appear together: \(recorder.counts)")
     }

@@ -117,6 +117,7 @@ struct FestivalLaunch {
             processSession = session
         }
         session.startSongsSync()
+        session.startShopSync()
         session.startArtworkSync()
         session.startOfflineSync()
         if let windowRoute { initialSection = windowRoute.section }

@@ -94,12 +94,14 @@ public enum ShopOfferSort {
     ///   publication (the publication-provenance invariant; never a guess).
     public static func durations(
         catalogue: [String: Song]?, catalogueObservation: Int?,
-        shopObservation: Int?, currentObservation: Int?
+        shopObservation: Int?, currentObservation: Int?,
+        committedCatalogue: Int? = nil, sourceIsLocal: Bool = false
     ) -> [String: Int]? {
         guard let catalogue, let catalogueObservation,
-              SongShopPublicationPolicy.matches(
+              SongShopPublicationPolicy.matchesRetained(
                 catalogue: catalogueObservation, shop: shopObservation,
-                current: currentObservation
+                current: currentObservation, committedCatalogue: committedCatalogue,
+                sourceIsLocal: sourceIsLocal
               ) else { return nil }
         return catalogue.compactMapValues(\.durationSeconds)
     }

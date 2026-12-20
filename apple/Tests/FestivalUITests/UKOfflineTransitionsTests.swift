@@ -4137,7 +4137,7 @@ struct UKOfflineTransitionsTests {
         #expect(baseline.scoreFilterAvailable)
         #expect(baseline.effectiveSortMode == .shop)
         #expect(try baseline.visibleSongs(in: catalog123, search: "").get().map(\.songId) == ["song-1"])
-        #expect(!baseline.disclosures(refreshFailure: nil, shopRefreshFailure: nil).contains {
+        #expect(!baseline.disclosures(refreshFailure: nil).contains {
             if case .freshness(_, _, "fst.songs.publication-paused") = $0 { return true }
             return false
         })
@@ -4189,7 +4189,7 @@ struct UKOfflineTransitionsTests {
         #expect(!pausedAfterFailure.scoreFilterAvailable)
         #expect(pausedAfterFailure.effectiveSortMode == .title)
         #expect(try pausedAfterFailure.visibleSongs(in: catalog123, search: "").get().map(\.songId).sorted() == ["song-1", "song-2"])
-        let failureDisclosureIDs = pausedAfterFailure.disclosures(refreshFailure: nil, shopRefreshFailure: nil).compactMap { disclosure -> String? in
+        let failureDisclosureIDs = pausedAfterFailure.disclosures(refreshFailure: nil).compactMap { disclosure -> String? in
             if case let .freshness(_, _, id) = disclosure { return id }
             return nil
         }
@@ -4292,7 +4292,7 @@ struct UKOfflineTransitionsTests {
         #expect(pausedAfterExhaustion.shopOffersForCurrentSongs == nil)
         #expect(!pausedAfterExhaustion.scoreFilterAvailable)
         #expect(pausedAfterExhaustion.effectiveSortMode == .title)
-        let exhaustionDisclosureIDs = pausedAfterExhaustion.disclosures(refreshFailure: nil, shopRefreshFailure: nil).compactMap { disclosure -> String? in
+        let exhaustionDisclosureIDs = pausedAfterExhaustion.disclosures(refreshFailure: nil).compactMap { disclosure -> String? in
             if case let .freshness(_, _, id) = disclosure { return id }
             return nil
         }

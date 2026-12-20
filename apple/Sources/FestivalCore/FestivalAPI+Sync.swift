@@ -15,13 +15,14 @@ public enum SyncSubjectsResult: Sendable {
 /// Network and response bounds for one public sync-manifest read.
 public enum SyncRequestPolicy: Sendable, Equatable {
     case songs
+    case shop
     case artwork(allowsCellular: Bool)
     case offlineManifest
     case offlineBlob(allowsCellular: Bool, allowsConstrained: Bool)
 
     public var allowsExpensive: Bool {
         switch self {
-        case .songs: true
+        case .songs, .shop: true
         case let .artwork(allowsCellular): allowsCellular
         case .offlineManifest: true
         case let .offlineBlob(allowsCellular, _): allowsCellular
@@ -30,7 +31,7 @@ public enum SyncRequestPolicy: Sendable, Equatable {
 
     public var allowsConstrained: Bool {
         switch self {
-        case .songs: true
+        case .songs, .shop: true
         case .artwork: false
         case .offlineManifest: true
         case let .offlineBlob(_, allowsConstrained): allowsConstrained
@@ -39,7 +40,7 @@ public enum SyncRequestPolicy: Sendable, Equatable {
 
     public var requestTimeout: TimeInterval {
         switch self {
-        case .songs: 20
+        case .songs, .shop: 20
         case .artwork: 15
         case .offlineManifest: 15
         case .offlineBlob: 20
@@ -48,7 +49,7 @@ public enum SyncRequestPolicy: Sendable, Equatable {
 
     public var resourceTimeout: TimeInterval {
         switch self {
-        case .songs: 60
+        case .songs, .shop: 60
         case .artwork: 20
         case .offlineManifest: 30
         case .offlineBlob: 60
@@ -58,6 +59,7 @@ public enum SyncRequestPolicy: Sendable, Equatable {
     public var maxBytes: Int {
         switch self {
         case .songs: 16 << 20
+        case .shop: 4 << 20
         case .artwork: 8_388_608
         case .offlineManifest, .offlineBlob: 4_194_304
         }

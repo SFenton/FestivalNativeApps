@@ -149,7 +149,7 @@ private struct RivalDualDetailContent: View {
     private func loadSongLookup() async {
         guard let payload = try? await session.catalog() else { return }
         songsById = Dictionary(
-            payload.catalog.songs.map { ($0.songId, $0) }, uniquingKeysWith: { first, _ in first }
+            payload.catalog.songs.map { ($0.songId.lowercased(), $0) }, uniquingKeysWith: { first, _ in first }
         )
     }
 }
@@ -173,9 +173,9 @@ struct RivalDualCategoryCard: View {
     var body: some View {
         FestivalGlassSection(category.title, subtitle: category.subtitle) {
             ForEach(category.songs.prefix(5)) { song in
-                let match = songsById[song.songId]
+                let match = songsById[song.songId] ?? songsById[song.songId.lowercased()]
                 let row = RivalSongRowContent(
-                    song: song, albumArt: match?.albumArt, session: session,
+                    song: song.hydrated(with: match), albumArt: match?.albumArt, session: session,
                     playerName: playerName, rivalName: rivalName, pillBenchmark: pillBenchmark
                 )
                 if let match {

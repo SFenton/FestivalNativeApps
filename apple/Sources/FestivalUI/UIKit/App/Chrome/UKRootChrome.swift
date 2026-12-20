@@ -327,7 +327,7 @@ enum UKRootChrome {
                 item.rightBarButtonItems = trailing
             }
         }
-        installation.syncIndicator.setVisible(actions.chromeSession.syncActivity.indicatorVisible, animated: false)
+        installation.syncIndicator.setMode(actions.chromeSession.syncActivity.indicatorMode, animated: false)
     }
 
     /// Finds the shell-installed sync activity indicator regardless of horizontal or vertical bar placement.
@@ -627,12 +627,13 @@ final class UKRootChromeInstallation {
 }
 
 /// Non-interactive, zero-layout-shift header activity: the app's standard small white arc
-/// (24 pt, 3 pt stroke) filling its reserved 24 pt slot.
+/// (24 pt, 3 pt stroke) or an offline cloud icon filling its reserved 24 pt slot.
 @MainActor
 final class UKSyncActivityIndicator: UIView {
     private let arc = UKArcView(size: .small)
+    private let offlineIcon = UIImageView()
     private var activity: UIActivityIndicatorView?
-    private var visible = false
+    private(set) var mode: SyncHeaderIndicatorMode = .hidden
     private var transitionToken = UUID()
     override var intrinsicContentSize: CGSize { CGSize(width: 24, height: 24) }
     override init(frame: CGRect) {
@@ -640,52 +641,94 @@ final class UKSyncActivityIndicator: UIView {
         super.init(frame: resolved)
         translatesAutoresizingMaskIntoConstraints = false
         isUserInteractionEnabled = false
+        offlineIcon.translatesAutoresizingMaskIntoConstraints = false
+        offlineIcon.image = UIImage(
+            systemName: "icloud.slash",
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold)
+        )
+        offlineIcon.tintColor = BrandUIColors.textPrimary
+        offlineIcon.contentMode = .scaleAspectFit
+        offlineIcon.isAccessibilityElement = false
+        offlineIcon.accessibilityLabel = "Offline"
+        offlineIcon.accessibilityIdentifier = "fst.shell.sync-activity"
+        offlineIcon.accessibilityTraits = .staticText
+        offlineIcon.alpha = 0
         addSubview(arc)
+        addSubview(offlineIcon)
         NSLayoutConstraint.activate([
             widthAnchor.constraint(equalToConstant: 24), heightAnchor.constraint(equalToConstant: 24),
             arc.centerXAnchor.constraint(equalTo: centerXAnchor), arc.centerYAnchor.constraint(equalTo: centerYAnchor),
+            offlineIcon.centerXAnchor.constraint(equalTo: centerXAnchor),
+            offlineIcon.centerYAnchor.constraint(equalTo: centerYAnchor),
+            offlineIcon.widthAnchor.constraint(lessThanOrEqualToConstant: 22),
+            offlineIcon.heightAnchor.constraint(lessThanOrEqualToConstant: 22),
         ])
         arc.isAccessibilityElement = false
         arc.exposeAsActivityIndicator(label: "Syncing", identifier: "fst.shell.sync-activity")
         arc.isAccessibilityElement = false
+        arc.alpha = 0
         activity = arc.subviews.compactMap { $0 as? UIActivityIndicatorView }.first
         activity?.isAccessibilityElement = false
         accessibilityElements = []
         alpha = 0
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
     func setVisible(_ next: Bool, animated: Bool) {
-        if next {
+        setMode(next ? .syncing : .hidden, animated: animated)
+    }
+
+    func setMode(_ next: SyncHeaderIndicatorMode, animated: Bool) {
+        if next == .syncing {
             arc.refreshAnimation()
         }
-        if !next && !animated {
+        if next == .hidden && !animated {
             transitionToken = UUID()
             layer.removeAllAnimations()
-            visible = false
+            mode = .hidden
             activity?.isAccessibilityElement = false
+            offlineIcon.isAccessibilityElement = false
             accessibilityElements = []
             UIView.performWithoutAnimation {
                 alpha = 0
+                arc.alpha = 0
+                offlineIcon.alpha = 0
             }
             return
         }
-        guard visible != next else { return }
+        guard mode != next else { return }
         transitionToken = UUID()
         let token = transitionToken
-        visible = next
-        activity?.isAccessibilityElement = next
-        if let activity, next { accessibilityElements = [activity] } else { accessibilityElements = [] }
-        let apply = { self.alpha = next ? 1 : 0 }
+        mode = next
+        switch next {
+        case .syncing:
+            activity?.isAccessibilityElement = true
+            offlineIcon.isAccessibilityElement = false
+            accessibilityElements = activity.map { [$0] } ?? []
+        case .offline:
+            activity?.isAccessibilityElement = false
+            offlineIcon.isAccessibilityElement = true
+            accessibilityElements = [offlineIcon]
+        case .hidden:
+            activity?.isAccessibilityElement = false
+            offlineIcon.isAccessibilityElement = false
+            accessibilityElements = []
+        }
+        let apply = {
+            self.alpha = next == .hidden ? 0 : 1
+            self.arc.alpha = next == .syncing ? 1 : 0
+            self.offlineIcon.alpha = next == .offline ? 1 : 0
+        }
         if animated && !UKAccessibility.reduceMotion {
             UIView.animate(
-                withDuration: next ? SyncActivityIndicatorTransition.fadeInDuration
-                    : SyncActivityIndicatorTransition.fadeOutDuration,
+                withDuration: next == .hidden ? SyncActivityIndicatorTransition.fadeOutDuration
+                    : SyncActivityIndicatorTransition.fadeInDuration,
                 delay: 0,
                 options: [.beginFromCurrentState],
                 animations: apply
             ) { [weak self] finished in
                 guard let self, finished, self.transitionToken == token else { return }
-                self.alpha = next ? 1 : 0
+                apply()
             }
         } else {
             layer.removeAllAnimations()

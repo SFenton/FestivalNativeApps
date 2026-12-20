@@ -273,7 +273,9 @@ extension UKSongsViewController {
         case let .savedFiltersInvalid(message):
             content = invalidFiltersView(message)
         case let .sortFailed(message):
-            let retry = UKSongsButtons.plated("Retry", identifier: "fst.songs.sort-retry") { [weak self] in self?.shopRetryRevision += 1 }
+            let retry = UKSongsButtons.plated("Retry", identifier: "fst.songs.sort-retry") { [weak self] in
+                self?.restartTasks()
+            }
             content = UKEmptyStateView("Song sort unavailable", systemImage: "exclamationmark.triangle", subtitle: message, actions: [retry])
         case let .empty(search, filtersApplied, restricting, notices):
             let stack = UIStackView()
@@ -418,10 +420,6 @@ extension UKSongsViewController {
             return UKSongsButtons.plain("Choose Profile", identifier: "fst.songs.profile-retry", inList: inList) { [weak self] in
                 self?.context.navigator?.presentProfile()
             }
-        case .retryShop:
-            return leading(UKSongsButtons.plated("Retry Item Shop status", identifier: "fst.songs.shop-retry") { [weak self] in
-                self?.shopRetryRevision += 1
-            })
         }
     }
 

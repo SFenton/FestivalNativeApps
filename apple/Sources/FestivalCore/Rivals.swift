@@ -250,6 +250,31 @@ public struct RivalSongComparison: Decodable, Sendable, Equatable, Identifiable 
         self.userScore = userScore
         self.rivalScore = rivalScore
     }
+
+    /// Fills missing catalogue title and artist from a matched ``Song`` while
+    /// preserving any metadata already present on the comparison.
+    ///
+    /// - Parameter song: Matched catalogue song, if available.
+    /// - Returns: A comparison with non-empty title/artist hydrated from `song`.
+    public func hydrated(with song: Song?) -> RivalSongComparison {
+        guard let song else { return self }
+        let resolvedTitle = (title?.isEmpty == false) ? title : song.title
+        let resolvedArtist = (artist?.isEmpty == false) ? artist : song.artist
+        guard resolvedTitle != title || resolvedArtist != artist else { return self }
+        return RivalSongComparison(
+            songId: songId,
+            title: resolvedTitle,
+            artist: resolvedArtist,
+            instrument: instrument,
+            userInstrument: userInstrument,
+            rivalInstrument: rivalInstrument,
+            userRank: userRank,
+            rivalRank: rivalRank,
+            rankDelta: rankDelta,
+            userScore: userScore,
+            rivalScore: rivalScore
+        )
+    }
 }
 
 /// A song either player has scored that the other has not (`songsToCompete` /

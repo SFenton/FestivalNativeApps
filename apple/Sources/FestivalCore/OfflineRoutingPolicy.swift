@@ -63,7 +63,7 @@ public enum OfflineReadRequest: Equatable, Sendable {
     /// The owning settings domain; profile summaries instead derive their own availability.
     public func domain(isSelectedSubject: Bool) -> SyncDomainID? {
         switch self {
-        case .catalog: .songs
+        case .catalog, .shop: .songs
         case .selectedPlayerScores, .selectedBandScores, .selectedPlayerRanking, .playerRankHistory, .playerScoreHistory,
              .playerBands, .bandRankHistory, .bandSongExtremes, .bandSongRows: .selectedProfileScores
         case .playerProfile, .bandProfile: isSelectedSubject ? .selectedProfileScores : nil
@@ -72,7 +72,7 @@ public enum OfflineReadRequest: Equatable, Sendable {
         case .globalRankings, .globalRankingsOverview, .playerRankRow, .bandRankings: .topGlobalLeaderboards
         case .rivals, .rivalsLeaderboard, .rivalDetail, .rivalry: .selectedProfileRivals
         case .suggestions: .offlineSuggestions
-        case .shop, .playerSearch, .bandSearch, .pathImage, .notifications, .feedbackSubmit: nil
+        case .playerSearch, .bandSearch, .pathImage, .notifications, .feedbackSubmit: nil
         }
     }
 

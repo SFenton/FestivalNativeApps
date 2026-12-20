@@ -57,14 +57,19 @@ import SwiftUI
 @Observable
 @MainActor
 private final class MacSyncIndicatorModel {
-    var visible = false
+    var mode: SyncHeaderIndicatorMode = .hidden
+    var visible: Bool {
+        get { mode == .syncing }
+        set { mode = newValue ? .syncing : .hidden }
+    }
     var hidesImmediately = false
 }
 
 private struct MacSyncIndicatorHarness: View {
     let model: MacSyncIndicatorModel
+
     var body: some View {
-        FestivalNavSyncIndicator(visible: model.visible, hidesImmediately: model.hidesImmediately)
+        FestivalNavSyncIndicator(mode: model.mode, hidesImmediately: model.hidesImmediately)
             .background(Color.black)
     }
 }
@@ -137,6 +142,35 @@ private func hasActiveAnimation(in layer: CALayer?) -> Bool {
 }
 
 @MainActor
+@Test func macSyncIndicatorShowsOfflineCloudWithOfflineAccessibilityLabel() async throws {
+    let model = MacSyncIndicatorModel()
+    model.mode = .offline
+    let size = CGSize(width: 24, height: 24)
+    let host = nativeHostedView(MacSyncIndicatorHarness(model: model), size: size)
+    let window = nativeHostedWindow(host, size: size)
+    defer { window.orderOut(nil) }
+
+    try await nativeHostedSettle(host) {
+        nativeHostedAccessibilityElement("fst.shell.sync-activity", in: host) != nil
+    }
+    let nodes = macAccessibilityTree(host)
+    let indicator = try #require(nodes.first { $0.identifier == "fst.shell.sync-activity" })
+    #expect(indicator.spokenName == "Offline")
+    #expect(maxLuminance(in: try nativeHostedImage(host)) > 80)
+    #expect(host.fittingSize == size)
+
+    model.hidesImmediately = true
+    model.mode = .hidden
+    let hidden = try await nativeHostedSettle(
+        host, timeout: .milliseconds(250), animationGrace: .milliseconds(25)
+    ) {
+        nativeHostedAccessibilityElement("fst.shell.sync-activity", in: host) == nil
+    }
+    #expect(maxLuminance(in: hidden) == 0)
+    #expect(host.fittingSize == size)
+}
+
+@MainActor
 @Test(.serialized) func macSyncClearErrorIsVisibleStaticTextUntilSubsequentSuccess() async throws {
     let message = "Couldn’t clear all synced data. Try again."
     let view = SyncSettingsClearError(message: message)
@@ -170,6 +204,17 @@ import QuartzCore
     #expect(indicator.alpha == 0)
     #expect(!indicator.isHidden)
     #expect(indicator.subviews.first?.subviews.first?.isAccessibilityElement == false)
+
+    indicator.setMode(.offline, animated: false)
+    #expect(indicator.alpha == 1)
+    #expect(!indicator.isHidden)
+    let offlineView = indicator.subviews.first(where: { $0.accessibilityLabel == "Offline" })
+    #expect(offlineView?.isAccessibilityElement == true)
+    #expect(offlineView?.accessibilityIdentifier == "fst.shell.sync-activity")
+    #expect(offlineView?.isHidden == false)
+    indicator.setMode(.hidden, animated: false)
+    #expect(indicator.alpha == 0)
+    #expect(offlineView?.isAccessibilityElement == false)
 }
 
 @MainActor

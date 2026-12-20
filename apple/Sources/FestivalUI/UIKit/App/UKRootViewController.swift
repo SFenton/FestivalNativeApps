@@ -158,6 +158,7 @@ final class UKRootViewController: UIViewController {
         observations.observe { [weak self] in
             guard let self else { return }
             let activity = self.session.syncActivity
+            let mode = activity.indicatorMode
             _ = activity.isBusy
             _ = activity.indicatorVisible
             _ = activity.indicatorHidesImmediately
@@ -166,8 +167,8 @@ final class UKRootViewController: UIViewController {
             _ = activity.headerAccessibilityLabel
             for controller in self.chromeControllers.allObjects {
                 if let indicator = UKRootChrome.syncIndicator(in: controller.navigationItem) {
-                    indicator.setVisible(activity.indicatorVisible,
-                        animated: activity.indicatorVisible || !activity.indicatorHidesImmediately)
+                    indicator.setMode(mode,
+                        animated: mode != .hidden || !activity.indicatorHidesImmediately)
                 }
             }
         }

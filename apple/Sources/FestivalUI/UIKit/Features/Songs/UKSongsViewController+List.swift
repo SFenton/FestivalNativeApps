@@ -372,7 +372,7 @@ extension UKSongsViewController: UKContentColumnProviding {
                     songsByIdCatalogRevision = session.catalogRevision
                 }
                 mode = pipeline.effectiveSortMode
-                newDisclosures = pipeline.disclosures(refreshFailure: refreshFailure, shopRefreshFailure: shopRefreshFailure)
+                newDisclosures = pipeline.disclosures(refreshFailure: refreshFailure)
                 switch pipeline.visibleSongs(in: payload, search: settledSearch) {
                 case let .failure(error):
                     next = .sortFailed(error.localizedDescription)

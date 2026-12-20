@@ -203,7 +203,6 @@ final class UKFirstRunSongsPreview: UIView, UKFirstRunDemoHosting {
             _ = session.firstRunSongPoolObservation
             _ = session.isCatalogLoading
             _ = session.currentShop
-            _ = session.shopError
             _ = session.publicationRevision
             self?.rebindData()
         }
@@ -440,7 +439,6 @@ final class UKFirstRunSongsPreview: UIView, UKFirstRunDemoHosting {
 
     private func liveShopSamples() -> FirstRunDemoSongs.ShopSampleSet? {
         guard let shop = session.currentShop,
-              session.shopError == nil,
               !shop.isStale,
               !shop.shop.songs.isEmpty,
               SongShopPublicationPolicy.matches(
@@ -924,8 +922,7 @@ final class UKFirstRunSongsPreview: UIView, UKFirstRunDemoHosting {
     ) -> String {
         let shop = session.currentShop
         return "\(kind.slideID):\(session.publicationRevision):"
-            + "\(session.firstRunSongPool.count):\(shop?.shop.songs.count ?? -1):"
-            + "\(session.shopError == nil)"
+            + "\(session.firstRunSongPool.count):\(shop?.shop.songs.count ?? -1)"
     }
 
     private func revealContent() {

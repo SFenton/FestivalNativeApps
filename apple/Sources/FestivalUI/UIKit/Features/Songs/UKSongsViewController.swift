@@ -19,7 +19,7 @@ enum UKSongsItem: Hashable, Sendable {
 
 /// Stable semantic identity for a notice, independent of its index or changing text.
 enum UKSongsDisclosureKind: Hashable, Sendable {
-    case refreshError, freshness(String), retryPlayer, chooseProfile, retryShop
+    case refreshError, freshness(String), retryPlayer, chooseProfile
 
     init(_ disclosure: SongsDisclosure) {
         switch disclosure {
@@ -27,7 +27,6 @@ enum UKSongsDisclosureKind: Hashable, Sendable {
         case let .freshness(_, symbol, identifier): self = .freshness(identifier ?? symbol)
         case .retryPlayer: self = .retryPlayer
         case .chooseProfile: self = .chooseProfile
-        case .retryShop: self = .retryShop
         }
     }
 }
@@ -81,8 +80,6 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
 
     var state: LoadState = .loading
     var refreshFailure: String?
-    var shopRefreshFailure: String?
-    var shopRetryRevision = 0 { didSet { restartTasks() } }
     var searchText = ""
     var settledSearch = ""
     var instrument: Instrument? {
@@ -958,18 +955,14 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
     }
 
     private func reloadShop() async {
-        do {
-            _ = try await session.shop()
-            try Task.checkCancellation()
-            shopRefreshFailure = nil
-        } catch is CancellationError {
-            return
-        } catch let error as URLError where error.code == .cancelled {
-            return
-        } catch {
-            guard !Task.isCancelled else { return }
-            shopRefreshFailure = error.localizedDescription
+        if session.dataRouter.connectivity == .offline {
+            if session.currentShop == nil {
+                await session.loadShopFromDisk()
+            }
+        } else {
+            _ = try? await session.shop()
         }
+        guard !Task.isCancelled else { return }
         pendingRefreshReason = .backgroundSync
         recompute()
     }

@@ -740,6 +740,35 @@ struct SyncSettingsTests {
     #expect(await center.instrumentPruningRequiresConfirmation() == false)
     #expect(!center.hasSyncedHiddenInstruments)
 }
+
+@MainActor
+@Test func offlineBootExposesOfflineCloudModeAndTransitionsOnline() {
+    let connectivity = SyncTestConnectivity(.offline)
+    let center = SyncActivityCenter(connectivity: connectivity)
+    #expect(center.indicatorMode == .offline)
+    #expect(center.headerAccessibilityLabel == "Offline")
+    #expect(!center.indicatorVisible)
+
+    connectivity.state = .online
+    center.refreshConnectivity()
+    #expect(center.indicatorMode == .hidden)
+    #expect(!center.indicatorVisible)
+
+    let engine = SyncTestEngine(.songs)
+    center.register(engine)
+    engine.activity = .syncing(nil)
+    center.register(engine)
+    center.syncNow()
+    #expect(center.indicatorMode == .syncing)
+    #expect(center.headerAccessibilityLabel == "Syncing offline data")
+    #expect(center.indicatorVisible)
+
+    engine.activity = .idle(lastCompleted: Date())
+    connectivity.state = .offline
+    center.refreshConnectivity()
+    #expect(center.indicatorMode == .offline)
+    #expect(center.headerAccessibilityLabel == "Offline")
+}
 }
 
 @MainActor @Observable private final class SyncTestConnectivity: SyncConnectivitySource {

@@ -123,12 +123,15 @@ struct ShopScreen: View {
     /// Validated catalogue rows that match both the loaded Shop feed and the session's
     /// current publication; empty on mismatch so Shop badges never combine with stale rows.
     private func coherentSongs(for snapshot: ShopSnapshot) -> [String: Song] {
+        let isLocal = snapshot.payload.isStale && session.committedCatalog?.isStale == true
         guard snapshot.songDetailsError == nil,
               let catalogueObservation = snapshot.catalogueObservation,
-              SongShopPublicationPolicy.matches(
+              SongShopPublicationPolicy.matchesRetained(
                   catalogue: catalogueObservation,
                   shop: snapshot.payload.observedPublicationId,
-                  current: session.publicationId
+                  current: session.publicationId,
+                  committedCatalogue: session.committedCatalog?.observedPublicationId,
+                  sourceIsLocal: isLocal
               ) else { return [:] }
         return snapshot.songsById
     }
@@ -138,13 +141,16 @@ struct ShopScreen: View {
     /// - Parameter snapshot: The loaded Shop and its catalogue.
     /// - Returns: The offers every layout renders, and whether Duration paused.
     private func displayedOffers(_ snapshot: ShopSnapshot) -> ShopOfferSort.Result {
-        ShopOfferSort.sorted(
+        let isLocal = snapshot.payload.isStale && session.committedCatalog?.isStale == true
+        return ShopOfferSort.sorted(
             appliedFilter.filtered(snapshot.payload.sortedSongs), by: appliedSort,
             durations: ShopOfferSort.durations(
                 catalogue: snapshot.songDetailsError == nil ? snapshot.songsById : nil,
                 catalogueObservation: snapshot.catalogueObservation,
                 shopObservation: snapshot.payload.observedPublicationId,
-                currentObservation: session.publicationId
+                currentObservation: session.publicationId,
+                committedCatalogue: session.committedCatalog?.observedPublicationId,
+                sourceIsLocal: isLocal
             )
         )
     }

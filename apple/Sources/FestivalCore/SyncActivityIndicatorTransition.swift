@@ -1,5 +1,12 @@
 import Foundation
 
+/// Which visual state the reserved 24 pt navigation sync slot currently displays.
+public enum SyncHeaderIndicatorMode: Equatable, Sendable {
+    case hidden
+    case syncing
+    case offline
+}
+
 /// Debounced, persistent activity indication without a blink between domains.
 public enum SyncActivityIndicatorTransition: Equatable, Sendable {
     case hidden

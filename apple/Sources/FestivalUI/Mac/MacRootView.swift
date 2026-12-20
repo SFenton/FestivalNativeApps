@@ -401,7 +401,7 @@ struct MacGlobalToolbarItems: ToolbarContent {
 
     var body: some ToolbarContent {
         ToolbarItem(placement: .primaryAction) {
-            FestivalNavSyncIndicator(visible: model.session.syncActivity.indicatorVisible,
+            FestivalNavSyncIndicator(mode: model.session.syncActivity.indicatorMode,
                 hidesImmediately: model.session.syncActivity.indicatorHidesImmediately)
         }
         .syncIndicatorItemBackground()

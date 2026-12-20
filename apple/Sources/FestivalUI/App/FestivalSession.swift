@@ -50,6 +50,8 @@ final class FestivalSession {
     @ObservationIgnored
     let songsStore: SongsSyncStore
     @ObservationIgnored
+    let shopStore: ShopSyncStore
+    @ObservationIgnored
     private let thumbnails = NSCache<NSString, DecodedArtwork>()
     @ObservationIgnored
     private let artworkPrefetchConcurrency: Int
@@ -182,6 +184,8 @@ final class FestivalSession {
     @ObservationIgnored
     lazy var songsSyncEngine = SongsSyncEngine(session: self)
     @ObservationIgnored
+    lazy var shopSyncEngine = ShopSyncEngine(session: self)
+    @ObservationIgnored
     lazy var offlineGlobalSyncEngine = OfflineGlobalSyncEngine(session: self)
     @ObservationIgnored
     lazy var offlineSubjectSyncEngine = OfflineSubjectSyncEngine(session: self)
@@ -195,7 +199,6 @@ final class FestivalSession {
     private var observedArtworkPreference = true
     private(set) var currentShop: ShopPayload?
     private(set) var shopOffersById: [String: ShopSong] = [:]
-    private(set) var shopError: String?
     private(set) var selectedPlayerScores: [String: [Instrument: PlayerScore]] = [:]
     /// The selected band's published score per song (`/song-rows`).
     private(set) var selectedBandScores: [String: BandSongPerformanceEntry] = [:]
@@ -281,6 +284,7 @@ final class FestivalSession {
         artwork: ArtworkCache = ArtworkCache(),
         syncStateStore: SyncStateStore? = nil,
         songsStore: SongsSyncStore? = nil,
+        shopStore: ShopSyncStore? = nil,
         offlineStore: OfflineSQLiteStore? = nil,
         dataRouter: DataSourceRouter? = nil,
         artworkPrefetchConcurrency: Int = 6,
@@ -299,6 +303,14 @@ final class FestivalSession {
         self.syncStateStore = syncStateStore ?? SyncStateStore()
         let songs = songsStore ?? SongsSyncStore()
         self.songsStore = songs
+        let shopRoot = songs.rootDirectory.flatMap { root in
+            SongsSyncStore.hasCanonicalSongsLayout(root)
+                ? root.deletingLastPathComponent().deletingLastPathComponent()
+                    .appendingPathComponent("Shop", isDirectory: true)
+                    .appendingPathComponent("v1", isDirectory: true)
+                : nil
+        }
+        self.shopStore = shopStore ?? ShopSyncStore(rootDirectory: shopRoot)
         let offlineRoot = songs.rootDirectory.flatMap { root in
             SongsSyncStore.hasCanonicalSongsLayout(root)
                 ? root.deletingLastPathComponent().deletingLastPathComponent()
@@ -735,7 +747,7 @@ final class FestivalSession {
     }
 
     /// Keep catalogue and currently valid Shop art referenced in the disk manifest.
-    private func retainCachedArtworkReferences() async {
+    func retainCachedArtworkReferences() async {
         guard !sourceArtworkPaths.isEmpty else { return }
         let client: FestivalAPI
         do {
@@ -756,20 +768,34 @@ final class FestivalSession {
         await artwork.retain(urls: urls, rawByURL: rawByURL)
     }
 
-    /// Read the independent, publication-aware public Item Shop feed.
+    /// Read the independent, publication-aware public Item Shop feed (synced offline).
     ///
-    /// - Returns: Validated current or explicitly stale Shop rows.
-    /// - Throws: Configuration, network, publication or invalid-shop errors.
+    /// - Returns: Validated current or synced Shop rows.
+    /// - Throws: Configuration, network, publication, offline or invalid-shop errors.
     func shop() async throws -> ShopPayload {
-        try requireOnline(.shop)
+        if dataRouter.connectivity == .offline {
+            if let currentShop { return currentShop }
+            if let disk = try? await shopStore.loadFromDisk() {
+                if applyShop(disk) { bumpSyncRevisions([.shop]) }
+                return disk
+            }
+            if let cached = try? await shopStore.shopPayload() {
+                if applyShop(cached) { bumpSyncRevisions([.shop]) }
+                return cached
+            }
+            throw OfflineRoutingError.unavailable(
+                .sync(.make(surface: .songs, reason: .notYetSynced(.songs)))
+            )
+        }
         if let atomicShopToConsume,
            atomicShopToConsume.observedPublicationId == publicationId {
             self.atomicShopToConsume = nil
             return atomicShopToConsume
         }
         do {
-            let result = try await client().shop()
+            let (result, rawData) = try await client().shopWithRawData()
             try Task.checkCancellation()
+            try? await shopStore.persistLegacy(rawData: rawData, payload: result)
             try await observe(publicationId: result.observedPublicationId)
             try Task.checkCancellation()
             if publicationId == result.observedPublicationId {
@@ -801,7 +827,11 @@ final class FestivalSession {
             throw error
         } catch {
             guard !Task.isCancelled else { throw CancellationError() }
-            shopError = error.localizedDescription
+            if let currentShop { return currentShop }
+            if let disk = try? await shopStore.loadFromDisk() {
+                if applyShop(disk) { bumpSyncRevisions([.shop]) }
+                return disk
+            }
             throw error
         }
     }
@@ -1801,6 +1831,7 @@ final class FestivalSession {
                 syncActivity.finishClearing(structuredDomains)
                 if songsCleared, syncActivity.connectivity != .offline {
                     songsSyncEngine.sync(.clearAll)
+                    shopSyncEngine.sync(.clearAll)
                 }
                 if artworkCleared, syncActivity.connectivity != .offline, ArtworkSettingsKey.bool(.syncEnabled, default: true) {
                     artworkSyncEngine.refresh()
@@ -1808,6 +1839,7 @@ final class FestivalSession {
             }
             artworkSyncEngine.cancelForClear()
             songsSyncEngine.cancelForClear()
+            shopSyncEngine.cancelForClear()
             syncActivity.cancelOfflineForRootClear()
             cancelSyncObjectLoads()
             cancelAllArtworkPrefetches()
@@ -1822,6 +1854,8 @@ final class FestivalSession {
             else { syncStorage.retainArtworkStorage(after: snapshot) }
             await songsStore.flushPersistence()
             songsCleared = await songsStore.clear()
+            await shopStore.flushPersistence()
+            _ = await shopStore.clear()
             if songsCleared { syncStorage.reset(domain: .songs) }
             else { await refreshSongsStorage(retainKnownWhenEmpty: true) }
             let rootCleared = await offlineStore.clear()
@@ -2532,6 +2566,9 @@ final class FestivalSession {
         if source == .direct, songsSyncEngine.catalogMode != .legacySongs {
             songsSyncEngine.sync(.publication)
         }
+        if shopSyncEngine.isStarted {
+            shopSyncEngine.sync(.publication)
+        }
     }
 
     /// Consume the rollover slots a Songs renderer adopted without rebuilding.
@@ -2553,14 +2590,13 @@ final class FestivalSession {
 
     /// Apply one coherent Shop payload and its ID lookup atomically.
     @discardableResult
-    private func applyShop(_ result: ShopPayload) -> Bool {
+    func applyShop(_ result: ShopPayload) -> Bool {
         let previous = currentShop
         currentShop = result
         shopOffersById = Dictionary(
             result.shop.songs.map { ($0.songId, $0) },
             uniquingKeysWith: { original, _ in original }
         )
-        shopError = nil
         return previous != currentShop
     }
 

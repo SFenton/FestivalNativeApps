@@ -81,7 +81,7 @@ extension SongShopSectionKind {
 
 // MARK: - Disclosures
 
-/// One notice above the Songs rows (``SongsPipeline/disclosures(refreshFailure:shopRefreshFailure:)``).
+/// One notice above the Songs rows (``SongsPipeline/disclosures(refreshFailure:)``).
 enum SongsDisclosure: Equatable {
     /// A last-update failure banner.
     case refreshError(String)
@@ -91,8 +91,6 @@ enum SongsDisclosure: Equatable {
     case retryPlayer
     /// "Choose Profile".
     case chooseProfile
-    /// "Retry Item Shop status".
-    case retryShop
 }
 
 // MARK: - Pipeline
@@ -181,14 +179,8 @@ struct SongsPipeline {
     }
 
     var shopOffersForCurrentSongs: [String: ShopSong]? {
-        guard session.dataRouter.connectivity != .offline, !settings.hideShop, let payload,
-              !publicationPaused,
-              SongShopPublicationPolicy.matches(
-                catalogue: payload.observedPublicationId,
-                shop: session.currentShop?.observedPublicationId,
-                current: session.publicationId
-              ) else { return nil }
-        return session.shopOffersById
+        guard !settings.hideShop, let payload, !publicationPaused else { return nil }
+        return session.shopOffers(forCatalogue: payload.observedPublicationId)
     }
 
     var profilePublicationMismatch: Bool {
@@ -211,16 +203,13 @@ struct SongsPipeline {
         }
         // Both categories off hides every song without classifying (web parity).
         guard appliedShopFilter.needsShopFeed else { return nil }
-        if session.dataRouter.connectivity == .offline {
-            return "Item Shop filters paused while offline. Showing all songs; your choices are saved."
-        }
         if publicationPaused {
             return "Item Shop filters paused while waiting for updated Songs data. "
                 + "Showing all songs; your choices are saved."
         }
         if shopOffersForCurrentSongs == nil {
-            return "Item Shop filters paused until public Shop data loads. "
-                + "Showing all songs; retry Item Shop status if unavailable."
+            return "Item Shop filters paused until Item Shop data syncs. "
+                + "Showing all songs; your choices are saved."
         }
         return nil
     }
@@ -323,16 +312,13 @@ struct SongsPipeline {
             return "Item Shop sort paused while Shop is hidden. Showing title order; "
                 + "your preference is saved."
         }
-        if session.dataRouter.connectivity == .offline {
-            return "Item Shop sort paused while offline. Showing title order; your preference is saved."
-        }
         if publicationPaused {
             return "Item Shop sort paused while waiting for updated Songs data. "
                 + "Showing title order; your preference is saved."
         }
         if shopOffersForCurrentSongs == nil {
-            return "Item Shop sort paused until public Shop data loads. "
-                + "Showing title order; retry Item Shop status if unavailable."
+            return "Item Shop sort paused until Item Shop data syncs. "
+                + "Showing title order; your preference is saved."
         }
         return nil
     }
@@ -565,11 +551,9 @@ struct SongsPipeline {
 
     /// The notices above the rows, in order.
     ///
-    /// - Parameters:
-    ///   - refreshFailure: The last catalogue refresh failure kept beside retained rows.
-    ///   - shopRefreshFailure: The last Item Shop read failure.
+    /// - Parameter refreshFailure: The last catalogue refresh failure kept beside retained rows.
     /// - Returns: Every applicable notice.
-    func disclosures(refreshFailure: String?, shopRefreshFailure: String?) -> [SongsDisclosure] {
+    func disclosures(refreshFailure: String?) -> [SongsDisclosure] {
         guard let payload else { return [] }
         var items: [SongsDisclosure] = []
         if let refreshFailure { items.append(.refreshError(refreshFailure)) }
@@ -617,13 +601,6 @@ struct SongsPipeline {
         } else if let playerError = session.playerError {
             items.append(.freshness(message: playerError, symbol: "exclamationmark.triangle", identifier: "fst.songs.profile-status"))
             items.append(.chooseProfile)
-        }
-        if !settings.hideShop, let shopFailure = session.shopError ?? (session.currentShop == nil ? shopRefreshFailure : nil) {
-            items.append(.freshness(
-                message: "Item Shop status unavailable: \(shopFailure)", symbol: "exclamationmark.triangle",
-                identifier: "fst.songs.shop-error"
-            ))
-            items.append(.retryShop)
         }
         return items
     }

@@ -414,12 +414,15 @@ final class UKShopViewController:
     /// Validated catalogue rows that match both the loaded Shop feed and the session's
     /// current publication; empty on mismatch so Shop badges never combine with stale rows.
     private func coherentSongs(for snapshot: Snapshot) -> [String: Song] {
+        let isLocal = snapshot.payload.isStale && session.committedCatalog?.isStale == true
         guard snapshot.songDetailsError == nil,
               let catalogueObservation = snapshot.catalogueObservation,
-              SongShopPublicationPolicy.matches(
+              SongShopPublicationPolicy.matchesRetained(
                   catalogue: catalogueObservation,
                   shop: snapshot.payload.observedPublicationId,
-                  current: session.publicationId
+                  current: session.publicationId,
+                  committedCatalogue: session.committedCatalog?.observedPublicationId,
+                  sourceIsLocal: isLocal
               ) else { return [:] }
         return snapshot.songsById
     }
@@ -433,12 +436,16 @@ final class UKShopViewController:
     }
 
     private func displayedOffers(_ snapshot: Snapshot) -> ShopOfferSort.Result {
-        ShopOfferSort.sorted(
+        let isLocal = snapshot.payload.isStale && session.committedCatalog?.isStale == true
+        return ShopOfferSort.sorted(
             appliedFilter.filtered(snapshot.payload.sortedSongs), by: appliedSort,
             durations: ShopOfferSort.durations(
                 catalogue: snapshot.songDetailsError == nil ? snapshot.songsById : nil,
                 catalogueObservation: snapshot.catalogueObservation,
-                shopObservation: snapshot.payload.observedPublicationId, currentObservation: session.publicationId
+                shopObservation: snapshot.payload.observedPublicationId,
+                currentObservation: session.publicationId,
+                committedCatalogue: session.committedCatalog?.observedPublicationId,
+                sourceIsLocal: isLocal
             )
         )
     }

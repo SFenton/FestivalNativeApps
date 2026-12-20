@@ -73,13 +73,16 @@ extension FestivalSession {
         let accountId = try requireSelectedAccountId()
         let request = OfflineReadRequest.rivalDetail(accountId: accountId, rivalId: rivalId)
         let decision = await offlineRoute(request, selected: true)
-        if case .local = decision.route, let all = try await dataRouter.document(RivalsAllResponse.self, key: "p:\(accountId)", artifact: "p.rivals_all"),
-           let detail = RivalDetailFallback.detail(from: all, rivalId: rivalId, scopes: [token], songInfo: { _ in nil }) { return detail }
+        if case .local = decision.route, let all = try await dataRouter.document(RivalsAllResponse.self, key: "p:\(accountId)", artifact: "p.rivals_all") {
+            let songInfo = await rivalSongInfoLookup()
+            if let detail = RivalDetailFallback.detail(from: all, rivalId: rivalId, scopes: [token], songInfo: songInfo) { return detail }
+        }
         if case let .unavailable(issue) = decision.route { throw OfflineRoutingError.unavailable(issue) }
         try guardOfflineMiss(request, selected: true)
         let local = { [self] () async throws -> RivalDetailResponse? in
             guard let all = try await dataRouter.document(RivalsAllResponse.self, key: "p:\(accountId)", artifact: "p.rivals_all") else { return nil }
-            return RivalDetailFallback.detail(from: all, rivalId: rivalId, scopes: [token], songInfo: { _ in nil })
+            let songInfo = await self.rivalSongInfoLookup()
+            return RivalDetailFallback.detail(from: all, rivalId: rivalId, scopes: [token], songInfo: songInfo)
         }
         if let instrument = RivalDetailScopes.soloInstrument(forToken: token) {
             return try await routedLive(fallback: offlineFallback(decision), local: local) { try await self.client().rivalDetail(
@@ -230,6 +233,24 @@ extension FestivalSession {
 
     /// Rebuild a detail from `/rivals/all` while the detail endpoint is frozen.
     ///
+    /// Resolves song title and artist from the committed or live catalogue so
+    /// offline and fallback rival song cards never fall back to raw song GUIDs.
+    private func rivalSongInfoLookup() async -> (String) -> (title: String, artist: String)? {
+        let songs: [Song]
+        if let committed = committedCatalogPayload?.catalog.songs, !committed.isEmpty {
+            songs = committed
+        } else {
+            songs = (try? await catalog())?.catalog.songs ?? []
+        }
+        let info = Dictionary(
+            songs.map { ($0.songId.lowercased(), (title: $0.title, artist: $0.artist)) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        return { songId in info[songId.lowercased()] }
+    }
+
+    /// Rebuild a rival detail from `rivalsAll` when live detail falls behind a publication.
+    ///
     /// - Parameters:
     ///   - rivalId: Target rival's account ID.
     ///   - scopes: Scope tokens the detail read asked for.
@@ -239,12 +260,8 @@ extension FestivalSession {
               let all = try? await client().rivalsAll(accountId: accountId) else {
             return nil
         }
-        let songs = (try? await catalog())?.catalog.songs ?? []
-        let info = Dictionary(
-            songs.map { ($0.songId, (title: $0.title, artist: $0.artist)) },
-            uniquingKeysWith: { first, _ in first }
-        )
-        return RivalDetailFallback.detail(from: all, rivalId: rivalId, scopes: scopes) { info[$0] }
+        let songInfo = await rivalSongInfoLookup()
+        return RivalDetailFallback.detail(from: all, rivalId: rivalId, scopes: scopes, songInfo: songInfo)
     }
 
     /// One instrument's global-leaderboard rivals for the selected player.
@@ -284,13 +301,16 @@ extension FestivalSession {
         let account = try requireSelectedAccountId()
         let request = OfflineReadRequest.rivalDetail(accountId: account, rivalId: rivalId)
         let decision = await offlineRoute(request, selected: true)
-        if case .local = decision.route, let all = try await dataRouter.document(RivalsAllResponse.self, key: "p:\(account)", artifact: "p.rivals_all"),
-           let detail = RivalDetailFallback.detail(from: all, rivalId: rivalId, scopes: [instrument.rawValue], songInfo: { _ in nil }) { return detail }
+        if case .local = decision.route, let all = try await dataRouter.document(RivalsAllResponse.self, key: "p:\(account)", artifact: "p.rivals_all") {
+            let songInfo = await rivalSongInfoLookup()
+            if let detail = RivalDetailFallback.detail(from: all, rivalId: rivalId, scopes: [instrument.rawValue], songInfo: songInfo) { return detail }
+        }
         if case let .unavailable(issue) = decision.route { throw OfflineRoutingError.unavailable(issue) }
         try guardOfflineMiss(request, selected: true)
         return try await routedLive(fallback: offlineFallback(decision), local: {
             guard let all = try await self.dataRouter.document(RivalsAllResponse.self, key: "p:\(account)", artifact: "p.rivals_all") else { return nil }
-            return RivalDetailFallback.detail(from: all, rivalId: rivalId, scopes: [instrument.rawValue], songInfo: { _ in nil })
+            let songInfo = await self.rivalSongInfoLookup()
+            return RivalDetailFallback.detail(from: all, rivalId: rivalId, scopes: [instrument.rawValue], songInfo: songInfo)
         }) { try await self.client().leaderboardRivalDetail(
             accountId: account, instrument: instrument, rivalId: rivalId,
             rankBy: rankBy, sort: sort

@@ -38,7 +38,6 @@ struct SongDetailScreen: View {
     @AppStorage("fst.settings.disableShopHighlighting")
     private var disableShopHighlighting = false
     @State private var pathsPresented = false
-    @State private var shopRefreshFailure: String?
     @State private var quickLinks = QuickLinksController()
     /// Whether the hero title has scrolled under the navigation bar (gap #6). Only
     /// the Bool changes while scrolling, so the page body is not re-evaluated every frame.
@@ -91,7 +90,7 @@ struct SongDetailScreen: View {
     private var pathInstruments: [Instrument] { SongDetailPlan.pathInstruments(visible: visibleInstruments) }
 
     private var shopOffer: ShopSong? {
-        hideShop || session.dataRouter.connectivity == .offline ? nil : session.shopOffersById[song.songId]
+        hideShop ? nil : session.shopOffersById[song.songId]
     }
 
     /// Item Shop, Paths and Quick Links wait for the first-load gate and appear with the
@@ -226,24 +225,14 @@ struct SongDetailScreen: View {
         }
     }
 
-    /// Read the Item Shop feed unless it is hidden, already known or already failed.
-    /// A failure is the explicit completed-no-offer state (the page shows the Shop
-    /// status error instead of the action).
+    /// Read the Item Shop feed unless it is hidden or already loaded/synced.
     private func loadShopIfNeeded() async {
-        guard session.dataRouter.connectivity != .offline, !hideShop, session.currentShop == nil,
-              session.shopError == nil else { return }
-        do {
-            _ = try await session.shop()
-            try Task.checkCancellation()
-            shopRefreshFailure = nil
-        } catch is CancellationError {
+        guard !hideShop, session.currentShop == nil else { return }
+        if session.dataRouter.connectivity == .offline {
+            await session.loadShopFromDisk()
             return
-        } catch let error as URLError where error.code == .cancelled {
-            return
-        } catch {
-            guard !Task.isCancelled else { return }
-            shopRefreshFailure = error.localizedDescription
         }
+        _ = try? await session.shop()
     }
 
     /// The toolbar's Paths and Item Shop tools for the Song menu (macOS, iPadOS): listed
@@ -343,15 +332,6 @@ struct SongDetailScreen: View {
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityIdentifier("fst.song-detail.hero-title")
                 .festivalFadeIn(isLoaded: true, index: 0)
-
-                if !hideShop, let error = session.shopError
-                    ?? (session.currentShop == nil ? shopRefreshFailure : nil) {
-                    FreshnessDisclosure(
-                        message: "Item Shop status unavailable: \(error)",
-                        symbol: "exclamationmark.triangle"
-                    )
-                    .accessibilityIdentifier("fst.song-detail.shop-error")
-                }
 
                 VStack(alignment: .leading, spacing: 12) {
                     FestivalSectionHeader("Intensity")

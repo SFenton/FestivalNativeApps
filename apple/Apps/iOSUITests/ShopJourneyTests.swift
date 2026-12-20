@@ -987,8 +987,10 @@ final class ShopJourneyTests: XCTestCase {
     }
 
     /// Shop 503 is disclosed on Songs/Detail, never treated as an empty membership set.
+    /// Songs and Song Detail never show an "Item Shop status unavailable" banner when Shop fails,
+    /// while a genuinely empty Shop still renders its empty state on the Shop page.
     ///
-    /// - Throws: A missing error/retry, invented Shop action or false empty-feed state.
+    /// - Throws: An unexpected Shop error/retry banner, badge, or false empty-feed state.
     @MainActor
     func testShopFeedFailureAndEmptyStaySeparateFromSongs() throws {
         continueAfterFailure = false
@@ -1002,8 +1004,8 @@ final class ShopJourneyTests: XCTestCase {
         XCTAssertTrue(row.waitForExistence(timeout: 15))
         let unavailable = app.descendants(matching: .any)
             .matching(identifier: "fst.songs.shop-error").firstMatch
-        XCTAssertTrue(unavailable.waitForExistence(timeout: 15))
-        XCTAssertTrue(app.buttons["fst.songs.shop-retry"].exists)
+        XCTAssertFalse(unavailable.exists)
+        XCTAssertFalse(app.buttons["fst.songs.shop-retry"].exists)
         XCTAssertFalse(app.descendants(matching: .any).matching(
             identifier: "fst.songs.shop-badge.fixture-pulse"
         ).firstMatch.exists)
@@ -1012,7 +1014,7 @@ final class ShopJourneyTests: XCTestCase {
         let detailError = app.descendants(matching: .any).matching(
             identifier: "fst.song-detail.shop-error"
         ).firstMatch
-        XCTAssertTrue(detailError.waitForExistence(timeout: 10))
+        XCTAssertFalse(detailError.exists)
         XCTAssertFalse(app.descendants(matching: .any).matching(
             identifier: "fst.song-detail.shop"
         ).firstMatch.exists)
@@ -1029,48 +1031,6 @@ final class ShopJourneyTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["No songs in the Item Shop"]
             .waitForExistence(timeout: 15))
         SongsUITestSupport.record(app, name: "songs-populated-shop-genuinely-empty")
-        SongsUITestSupport.restoreFixtureShopVisibility(originallyHidden, in: app)
-    }
-
-    /// Prove the Songs Shop Retry text actually scales on a real iPhone.
-    ///
-    /// - Throws: Missing 503 action, clipped large text or unreadable rendered glyphs.
-    @MainActor
-    func testSongsShopRetryScalesAtLargestText() throws {
-        continueAfterFailure = false
-        XCUIDevice.shared.orientation = .portrait
-        let app = SongsUITestSupport.fixtureApp()
-        app.launchEnvironment["FST_API_BASE_URL"] = "http://127.0.0.1:8765"
-        app.launchEnvironment["FST_FIXTURE_SCENARIO"] = "shop-error"
-        app.launchEnvironment["FST_UI_TEST_RESET_VISUALS"] = "1"
-        app.launch()
-        let originallyHidden = try SongsUITestSupport.showFixtureShop(in: app)
-        let retry = app.buttons["fst.songs.shop-retry"]
-        XCTAssertTrue(retry.waitForExistence(timeout: 15))
-        let normalGlyphHeight = try SongsUITestSupport.brightGlyphHeight(in: retry)
-        try SongsUITestSupport.assertHeaderContrast(retry, in: app, leadingTextWidth: 220)
-        SongsUITestSupport.record(app, name: "songs-shop-retry-normal-text")
-
-        app.terminate()
-        app.launchArguments += [
-            "-UIPreferredContentSizeCategoryName",
-            UIContentSizeCategory.accessibilityExtraExtraExtraLarge.rawValue,
-        ]
-        app.launch()
-        let list = app.collectionViews["fst.songs.list"]
-        XCTAssertTrue(list.waitForExistence(timeout: 15))
-        SongsUITestSupport.record(app, name: "songs-shop-retry-ax5-before-scroll")
-        SongsUITestSupport.revealSongsControlAboveTab(
-            retry, in: list, app: app,
-            failureName: "songs-shop-retry-ax5-unreachable"
-        )
-        let largeGlyphHeight = try SongsUITestSupport.brightGlyphHeight(in: retry)
-        XCTAssertGreaterThan(
-            Double(largeGlyphHeight), Double(normalGlyphHeight) * 1.35,
-            "Shop Retry rendered glyphs did not grow with Dynamic Type"
-        )
-        try SongsUITestSupport.assertHeaderContrast(retry, in: app, leadingTextWidth: 220)
-        SongsUITestSupport.record(app, name: "songs-shop-retry-accessibility-xxxlarge")
         SongsUITestSupport.restoreFixtureShopVisibility(originallyHidden, in: app)
     }
 

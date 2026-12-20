@@ -25,6 +25,7 @@ final class SongsSyncEngine: SyncDomainEngine {
         manualSyncPending = true
         activity = .syncing(nil)
         sync(.pull)
+        session?.shopSyncEngine.sync(.pull)
     }
     func clear() async -> SyncClearResult { await session?.songsStore.clear() == true ? .cleared : .failed("Couldn’t clear the song list.") }
     nonisolated private static let log = Logger(
