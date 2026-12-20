@@ -5,9 +5,14 @@ import Foundation
 /// The committed offline boundary shared by routing and page controls.
 public enum OfflineSyncLimits {
     public static let topN = 200
+    public static let songTopN = 10
+    public static let songOverflowCap = 30
     public static let leaderboardPageSize = 25
     public static let maxOfflinePage = 8
 }
+
+/// Full song boards require the service; previews can use a committed Top 10.
+public enum SongBoardPurpose: Equatable, Sendable { case preview, full }
 
 /// The settings and committed publication for one routable domain.
 public struct OfflineRoutingDomainState: Equatable, Sendable {
@@ -33,8 +38,8 @@ public enum OfflineReadRequest: Equatable, Sendable {
     case catalog
     case selectedPlayerScores(accountId: String)
     case selectedBandScores(bandId: String)
-    case songSoloBoard(songId: String, instrument: Instrument, page: Int, pageSize: Int, leeway: Double?)
-    case songBandBoard(songId: String, bandType: BandType, combo: String? = nil, page: Int, pageSize: Int)
+    case songSoloBoard(songId: String, instrument: Instrument, page: Int, pageSize: Int, leeway: Double?, purpose: SongBoardPurpose = .full)
+    case songBandBoard(songId: String, bandType: BandType, combo: String? = nil, page: Int, pageSize: Int, purpose: SongBoardPurpose = .full)
     case globalRankings(scope: RankingScope, rankBy: String, page: Int, pageSize: Int)
     case globalRankingsOverview
     case playerRankRow(scope: RankingScope, accountId: String, rankBy: String)
@@ -62,8 +67,8 @@ public enum OfflineReadRequest: Equatable, Sendable {
         case .selectedPlayerScores, .selectedBandScores, .selectedPlayerRanking, .playerRankHistory, .playerScoreHistory,
              .playerBands, .bandRankHistory, .bandSongExtremes, .bandSongRows: .selectedProfileScores
         case .playerProfile, .bandProfile: isSelectedSubject ? .selectedProfileScores : nil
-        case .songSoloBoard: .topSongLeaderboards
-        case let .songBandBoard(_, _, combo, _, _): combo?.isEmpty == false ? nil : .topSongLeaderboards
+        case let .songSoloBoard(_, _, _, _, _, purpose): purpose == .full ? nil : .topSongLeaderboards
+        case let .songBandBoard(_, _, combo, _, _, purpose): purpose == .full || combo?.isEmpty == false ? nil : .topSongLeaderboards
         case .globalRankings, .globalRankingsOverview, .playerRankRow, .bandRankings: .topGlobalLeaderboards
         case .rivals, .rivalsLeaderboard, .rivalDetail, .rivalry: .selectedProfileRivals
         case .suggestions: .offlineSuggestions
@@ -106,7 +111,7 @@ public enum OfflineReadRequest: Equatable, Sendable {
 
     public var page: (page: Int, size: Int)? {
         switch self {
-        case let .songSoloBoard(_, _, page, size, _), let .songBandBoard(_, _, _, page, size),
+        case let .songSoloBoard(_, _, page, size, _, _), let .songBandBoard(_, _, _, page, size, _),
              let .globalRankings(_, _, page, size), let .bandRankings(_, _, _, page, size): (page, size)
         default: nil
         }
@@ -167,13 +172,15 @@ public struct OfflineRoutingInput: Equatable, Sendable {
 
 /// Profile details that have an explicit calm offline explanation.
 public enum OfflineProfileDetailKind: Equatable, Sendable {
-    case rankHistory, playerBands, bandRankHistory, bandExtremes
+    case rankHistory, playerBands, bandRankHistory, bandExtremes, soloSongLeaderboard, bandSongLeaderboard
 
     public var message: String {
         switch self {
         case .rankHistory, .bandRankHistory: "Rank history is available when online."
         case .playerBands: "Band memberships are available when online."
         case .bandExtremes: "Band song extremes are available when online."
+        case .soloSongLeaderboard: "Song previews show the Top 10 offline. Reconnect to view the full leaderboard."
+        case .bandSongLeaderboard: "Song previews show the Top 10 offline. Reconnect to view the full band leaderboard."
         }
     }
 }
@@ -192,6 +199,7 @@ public enum OfflineUnavailability: Equatable, Sendable {
         case let .beyondTopN(limit, _, _): "Beyond Offline Top \(limit)"
         case .onlineOnly: ServiceIssue.offline.title
         case .publicationMismatchPaused: "Offline Data Updating"
+        case .profileDetailRequiresConnection(.soloSongLeaderboard), .profileDetailRequiresConnection(.bandSongLeaderboard): "Full Leaderboard Available Online"
         case .profileDetailRequiresConnection: nil
         }
 
@@ -216,6 +224,8 @@ public enum OfflineUnavailability: Equatable, Sendable {
         case .profileDetailRequiresConnection(.playerBands): "fst.player.bands-preview.offline"
         case .profileDetailRequiresConnection(.bandRankHistory): "fst.band.rank-history.offline"
         case .profileDetailRequiresConnection(.bandExtremes): "fst.band.extremes.offline"
+        case .profileDetailRequiresConnection(.soloSongLeaderboard): "fst.song-leaderboard.offline"
+        case .profileDetailRequiresConnection(.bandSongLeaderboard): "fst.band-song-leaderboard.offline"
         default: nil
         }
     }
@@ -254,6 +264,8 @@ public enum OfflineRoutingPolicy {
     public static func route(_ request: OfflineReadRequest, _ input: OfflineRoutingInput) -> OfflineRoute {
         let domain = request.domain(isSelectedSubject: input.isSelectedSubject)
         let offline = input.connectivity == .offline
+        if case .songSoloBoard(_, _, _, _, _, .full) = request { return offline ? .unavailable(.profileDetailRequiresConnection(.soloSongLeaderboard)) : .live(fallback: .none) }
+        if case .songBandBoard(_, _, _, _, _, .full) = request { return offline ? .unavailable(.profileDetailRequiresConnection(.bandSongLeaderboard)) : .live(fallback: .none) }
         let surface = request.surface(isSelectedSubject: input.isSelectedSubject)
         let coverage = domain.flatMap { input.domains[$0] }
         func unavailable(_ state: OfflineUnavailability) -> OfflineRoute { offline ? .unavailable(state) : .live(fallback: .none) }
@@ -303,8 +315,9 @@ public enum OfflineRoutingPolicy {
                 return unavailable(.onlineOnly)
             }
         }
-        if let (page, size) = request.page, page * size > input.topN {
-            return unavailable(.beyondTopN(limit: input.topN, requestedPage: page))
+        if let (page, size) = request.page {
+            let limit = domain == .topSongLeaderboards ? OfflineSyncLimits.songTopN : input.topN
+            if page * size > limit { return unavailable(.beyondTopN(limit: limit, requestedPage: page)) }
         }
         if request.isProfile, !input.isSelectedSubject {
             let enabled = input.domains[.topGlobalLeaderboards]?.enabled == true
@@ -313,7 +326,7 @@ public enum OfflineRoutingPolicy {
         }
         if let domain, let coverage {
             if !coverage.enabled { return sync(domain, .syncDisabled(domain)) }
-            if case let .songSoloBoard(_, instrument, _, _, _) = request,
+            if case let .songSoloBoard(_, instrument, _, _, _, _) = request,
                let charts = coverage.soloInstruments, !charts.contains(instrument) {
                 return sync(domain, .instrumentExcluded(instrument))
             }
@@ -336,7 +349,11 @@ public enum OfflineRoutingPolicy {
             if !(page == 1 && board.isExhausted)
                 && !(board.isExhausted && (page - 1) * size < board.validRowCount)
                 && !(!board.isExhausted && board.validRowCount >= page * size) {
-                return unavailable(.beyondTopN(limit: input.topN, requestedPage: page, leewayTruncated: true))
+                if offline, page == 1, case .songSoloBoard(_, _, _, _, _, .preview) = request, board.hasCommittedRow {
+                    return .local(stale: stale)
+                }
+                let limit = domain == .topSongLeaderboards ? OfflineSyncLimits.songTopN : input.topN
+                return unavailable(.beyondTopN(limit: limit, requestedPage: page, leewayTruncated: true))
             }
         }
         return fresh(stale, offline)

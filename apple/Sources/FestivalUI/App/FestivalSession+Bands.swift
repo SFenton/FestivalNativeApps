@@ -191,10 +191,9 @@ extension FestivalSession {
     /// - Throws: Client configuration, transport, decoding or validation failures.
     func songBandLeaderboard(
         songId: String, bandType: BandType, page: Int, pageSize: Int = 25, combo: String? = nil,
-        accountId: String? = nil
+        accountId: String? = nil, purpose: SongBoardPurpose = .full
     ) async throws -> SongBandLeaderboardPayload {
-        #if os(iOS)
-        let request = OfflineReadRequest.songBandBoard(songId: songId, bandType: bandType, combo: combo, page: page, pageSize: pageSize)
+        let request = OfflineReadRequest.songBandBoard(songId: songId, bandType: bandType, combo: combo, page: page, pageSize: pageSize, purpose: purpose)
         let decision = await offlineRoute(request)
         var fallbackPlan: LocalBoardFallbackPlan = .deriveFromDecision
         if case .local = decision.route {
@@ -226,17 +225,8 @@ extension FestivalSession {
         ) }
         if !usedLocal { try await observe(publicationId: payload.observedPublicationId) }
         return payload
-        #else
-        let payload = try await client().songBandLeaderboard(
-            songId: songId, bandType: bandType, page: page, pageSize: pageSize, combo: combo,
-            accountId: accountId
-        )
-        try await observe(publicationId: payload.observedPublicationId)
-        return payload
-        #endif
     }
 
-    #if os(iOS)
     private func reconciledSongBandBoard(
         _ request: OfflineReadRequest, _ decision: DataSourceRouter.Decision,
         songId: String, bandType: BandType, combo: String?, page: Int, size: Int,
@@ -281,8 +271,6 @@ extension FestivalSession {
             }
         }
     }
-    #endif
-
     /// Read Song Detail's Duos/Trios/Quads previews in one public request.
     ///
     /// - Parameters:
@@ -291,9 +279,8 @@ extension FestivalSession {
     /// - Returns: Validated previews and publication provenance.
     /// - Throws: Client configuration, transport, decoding or validation failures.
     func songBandLeaderboards(songId: String, accountId: String?) async throws -> SongBandLeaderboardsPayload {
-        #if os(iOS)
         let decisions = await withTaskGroup(of: (BandType, DataSourceRouter.Decision).self) { group in
-            for band in BandType.allCases { group.addTask { (band, await self.offlineRoute(.songBandBoard(songId: songId, bandType: band, page: 1, pageSize: 10))) } }
+            for band in BandType.allCases { group.addTask { (band, await self.offlineRoute(.songBandBoard(songId: songId, bandType: band, page: 1, pageSize: 10, purpose: .preview))) } }
             var values: [BandType: DataSourceRouter.Decision] = [:]
             for await (band, decision) in group { values[band] = decision }
             return values
@@ -303,7 +290,7 @@ extension FestivalSession {
             return payload
         }
         if let issue = decisions.values.compactMap({ if case let .unavailable(issue) = $0.route { return issue }; return nil }).first { throw OfflineRoutingError.unavailable(issue) }
-        try guardOfflineMiss(.songBandBoard(songId: songId, bandType: .duets, page: 1, pageSize: 10))
+        try guardOfflineMiss(.songBandBoard(songId: songId, bandType: .duets, page: 1, pageSize: 10, purpose: .preview))
         let allowsStaleFallback = decisions.values.allSatisfy {
             switch $0.route {
             case .local, .live(.staleLocal): true
@@ -320,14 +307,8 @@ extension FestivalSession {
         }) { try await self.client().songBandLeaderboards(songId: songId, accountId: accountId) }
         if !usedLocal { try await observe(publicationId: payload.observedPublicationId) }
         return payload
-        #else
-        let payload = try await client().songBandLeaderboards(songId: songId, accountId: accountId)
-        try await observe(publicationId: payload.observedPublicationId)
-        return payload
-        #endif
     }
 
-    #if os(iOS)
     private func reconciledCombinedSongBandPreviews(
         songId: String,
         accountId: String?,
@@ -341,7 +322,7 @@ extension FestivalSession {
         let hasSelectedAccount = accountId.map { !$0.isEmpty } ?? false
         for band in BandType.allCases {
             guard let decision = decisions[band] else { return nil }
-            let request = OfflineReadRequest.songBandBoard(songId: songId, bandType: band, page: 1, pageSize: 10)
+            let request = OfflineReadRequest.songBandBoard(songId: songId, bandType: band, page: 1, pageSize: 10, purpose: .preview)
             let local = try await dataRouter.bandBoard(songId: songId, bandType: band, page: 1, size: 10, accountId: accountId)
             let facts = local.flatMap { board in
                 board.publicationId.map { SongBoardSnapshotFacts(publicationId: $0, coverage: board.coverage, servedPage: 1, pageSize: 10) }
@@ -390,5 +371,4 @@ extension FestivalSession {
             publicationId: publication, observedPublicationId: publication, isStale: anyStale
         )
     }
-    #endif
 }

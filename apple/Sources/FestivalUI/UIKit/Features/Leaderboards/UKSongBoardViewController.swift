@@ -119,6 +119,12 @@ class UKSongBoardViewController: UIViewController, UKPageToolsProviding, UKBackg
         settingsObserver = NotificationCenter.default.addObserver(forName: UKSettings.didChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.settingsChanged() }
         }
+        observations.observe { [weak self] in
+            guard let self else { return }
+            _ = self.session.offlineDataSyncRevision
+            _ = self.session.dataRouter.connectivity
+            self.syncFullBoardOfflineState()
+        }
         boardDidLoad()
     }
 
@@ -142,7 +148,7 @@ class UKSongBoardViewController: UIViewController, UKPageToolsProviding, UKBackg
     /// - Parameter scroll: The proposed native scroll owner.
     /// - Returns: Whether this controller owns the scroll view and has visible bound rows.
     func ukDisplaysBoardRows(in scroll: UIScrollView) -> Bool {
-        scroll === boardView.collectionView && !boardView.rowIDs.isEmpty
+        offlineOverlay == nil && scroll === boardView.collectionView && !boardView.rowIDs.isEmpty
             && !boardView.collectionView.visibleCells.isEmpty
     }
 
@@ -357,10 +363,7 @@ class UKSongBoardViewController: UIViewController, UKPageToolsProviding, UKBackg
             let pager = self.pager ?? UKRankingsPagerView(idPrefix: idPrefix, shell: context.shell)
             self.pager = pager
             pager.onChange = onPage
-            let effective = session.dataRouter.connectivity == .offline
-                ? RankingsPagerState(page: pagerState.page, totalPages: min(pagerState.totalPages, OfflineSyncLimits.maxOfflinePage))
-                : pagerState
-            pager.show(effective)
+            pager.show(pagerState)
             chrome.addArrangedSubview(ukChromePadded(
                 pager,
                 UIEdgeInsets(
@@ -370,13 +373,9 @@ class UKSongBoardViewController: UIViewController, UKPageToolsProviding, UKBackg
                     right: 0
                 )
             ))
-            if session.dataRouter.connectivity == .offline, pagerState.page >= OfflineSyncLimits.maxOfflinePage {
-                let note = UKLabel("Only the Top \(OfflineSyncLimits.topN) entries are stored offline.", style: .footnote, color: BrandUIColors.textMuted)
-                note.accessibilityIdentifier = "\(idPrefix).offline-boundary"
-                chrome.addArrangedSubview(ukChromePadded(note, UIEdgeInsets(top: 0, left: 16, bottom: 4, right: 16)))
-            }
         }
         chrome.accessibilityElements = chrome.arrangedSubviews
+        syncFullBoardOfflineState()
     }
 
     /// Whether a footer pins above the pager at this text size (leaderboard-row R12).
@@ -398,6 +397,9 @@ class UKSongBoardViewController: UIViewController, UKPageToolsProviding, UKBackg
         statusHost?.removeFromSuperview()
         statusHost = status
         guard let status else { return }
+        enableFullBoardOfflineRetry(in: status)
+        offlineOverlay?.removeFromSuperview()
+        offlineOverlay = nil
         status.translatesAutoresizingMaskIntoConstraints = false
         boardView.gate.contentView.addSubview(status)
         NSLayoutConstraint.activate([
@@ -409,6 +411,111 @@ class UKSongBoardViewController: UIViewController, UKPageToolsProviding, UKBackg
     }
 
     private var statusHost: UIView?
+    private var offlineOverlay: UIView?
+
+    private var fullBoardOfflineUnavailability: OfflineUnavailability {
+        .profileDetailRequiresConnection(
+            idPrefix == "fst.song-band-leaderboard" ? .bandSongLeaderboard : .soloSongLeaderboard
+        )
+    }
+
+    private var fullBoardOfflineIssue: ServiceIssue {
+        .offlineUnavailable(fullBoardOfflineUnavailability)
+    }
+
+    private static func hasVisibleOfflineStatus(_ view: UIView?, id: String?) -> Bool {
+        guard let view, let id, !view.isHidden, view.alpha > 0 else { return false }
+        if view.accessibilityIdentifier == id { return true }
+        return view.subviews.contains { hasVisibleOfflineStatus($0, id: id) }
+    }
+
+    private static let fullBoardRetryActionID = UIAction.Identifier("fst.full-board-offline-retry")
+
+    private func wireFullBoardOfflineRetry(in view: UIView) {
+        if let button = view as? UIButton, button.accessibilityIdentifier == "fst.service-status.retry" {
+            button.isHidden = false
+            var alreadyWired = false
+            var existing: [UIAction] = []
+            button.enumerateEventHandlers { action, _, events, _ in
+                guard let action, events.contains(.primaryActionTriggered) else { return }
+                if action.identifier == Self.fullBoardRetryActionID {
+                    alreadyWired = true
+                } else {
+                    existing.append(action)
+                }
+            }
+            guard !alreadyWired else { return }
+            for action in existing {
+                button.removeAction(action, for: .primaryActionTriggered)
+            }
+            button.addAction(UIAction(identifier: Self.fullBoardRetryActionID) { [weak self] _ in
+                self?.session.dataRouter.retry()
+            }, for: .primaryActionTriggered)
+            for action in existing {
+                button.addAction(action, for: .primaryActionTriggered)
+            }
+            return
+        }
+        for subview in view.subviews { wireFullBoardOfflineRetry(in: subview) }
+    }
+
+    private func enableFullBoardOfflineRetry(in status: UIView) {
+        guard Self.hasVisibleOfflineStatus(status, id: fullBoardOfflineUnavailability.identifier) else { return }
+        wireFullBoardOfflineRetry(in: status)
+    }
+
+    private func retryOfflineFullBoard() {
+        session.dataRouter.retry()
+        syncFullBoardOfflineState()
+    }
+
+    /// Full song boards are online-only: replace any previously-loaded live rows and bottom
+    /// chrome with the unavailable status whenever connectivity transitions offline.
+    private func syncFullBoardOfflineState() {
+        guard isViewLoaded else { return }
+        if session.dataRouter.connectivity == .offline {
+            if boardView.rowIDs.isEmpty,
+               Self.hasVisibleOfflineStatus(statusHost, id: fullBoardOfflineUnavailability.identifier)
+                || Self.hasVisibleOfflineStatus(boardView.collectionView, id: fullBoardOfflineUnavailability.identifier) {
+                if let statusHost { enableFullBoardOfflineRetry(in: statusHost) }
+                enableFullBoardOfflineRetry(in: boardView.collectionView)
+                offlineOverlay?.removeFromSuperview()
+                offlineOverlay = nil
+                return
+            }
+            if statusHost != nil {
+                statusHost?.removeFromSuperview()
+                statusHost = nil
+            }
+            if !boardView.rowIDs.isEmpty || !boardView.chrome.arrangedSubviews.isEmpty {
+                boardView.setContent(headViews: [], rowItems: [])
+                boardView.alignsToSearchRow = false
+                boardView.chrome.arrangedSubviews.forEach { boardView.chrome.removeArrangedSubview($0); $0.removeFromSuperview() }
+                boardView.chrome.accessibilityElements = []
+            }
+            guard offlineOverlay == nil else { return }
+            let title = idPrefix == "fst.song-band-leaderboard" ? "Band scores unavailable" : "Leaderboard unavailable"
+            let status = UKServiceStatusView(
+                fullBoardOfflineIssue, title: title,
+                retry: { [weak self] in self?.retryOfflineFullBoard() },
+                action: .retry { [weak self] in self?.retryOfflineFullBoard() },
+                navigator: context.navigator
+            )
+            status.translatesAutoresizingMaskIntoConstraints = false
+            boardView.gate.contentView.addSubview(status)
+            NSLayoutConstraint.activate([
+                status.leadingAnchor.constraint(equalTo: boardView.gate.contentView.leadingAnchor),
+                status.trailingAnchor.constraint(equalTo: boardView.gate.contentView.trailingAnchor),
+                status.topAnchor.constraint(equalTo: boardView.gate.contentView.safeAreaLayoutGuide.topAnchor),
+                status.bottomAnchor.constraint(equalTo: boardView.gate.contentView.bottomAnchor),
+            ])
+            offlineOverlay = status
+        } else if let overlay = offlineOverlay {
+            overlay.removeFromSuperview()
+            offlineOverlay = nil
+            revealChanged()
+        }
+    }
 
     /// Scrolls the selected row into view once its entrance has finished (web `navToPlayer`).
     ///
@@ -433,6 +540,7 @@ class UKSongBoardViewController: UIViewController, UKPageToolsProviding, UKBackg
         let height = headerHidden ? boardView.collectionView.bounds.height : boardView.bounds.height - 160
         holder.heightAnchor.constraint(equalToConstant: max(1, height)).isActive = true
         if let status {
+            enableFullBoardOfflineRetry(in: status)
             status.translatesAutoresizingMaskIntoConstraints = false
             holder.addSubview(status)
             NSLayoutConstraint.activate([

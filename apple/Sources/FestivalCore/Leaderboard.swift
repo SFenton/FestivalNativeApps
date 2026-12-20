@@ -99,10 +99,11 @@ public struct LeaderboardPayload: Sendable {
     public let publicationId: Int?
     public let observedPublicationId: Int
     public let isStale: Bool
+    public let isLeewayTruncated: Bool
 
-    public init(page: Int, leaderboard: LeaderboardResponse, publicationId: Int?, observedPublicationId: Int, isStale: Bool) {
+    public init(page: Int, leaderboard: LeaderboardResponse, publicationId: Int?, observedPublicationId: Int, isStale: Bool, isLeewayTruncated: Bool = false) {
         self.page = page; self.leaderboard = leaderboard; self.publicationId = publicationId
-        self.observedPublicationId = observedPublicationId; self.isStale = isStale
+        self.observedPublicationId = observedPublicationId; self.isStale = isStale; self.isLeewayTruncated = isLeewayTruncated
     }
 }
 

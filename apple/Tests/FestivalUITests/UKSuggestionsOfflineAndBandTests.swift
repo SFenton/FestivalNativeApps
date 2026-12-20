@@ -8,6 +8,373 @@ import UIKit
 @testable import FestivalUI
 
 @MainActor
+private func songTop10FixtureSong() throws -> Song {
+    try JSONDecoder().decode(Song.self, from: Data(#"{"songId":"s1","title":"Song 1","artist":"Artist 1","difficulty":{"guitar":4,"bass":4,"drums":4,"vocals":4}}"#.utf8))
+}
+
+private func songTop10BandEntry(accuracy: Int = -1) -> SongBandLeaderboardEntry {
+    SongBandLeaderboardEntry(bandId: "11111111-1111-1111-1111-111111111111", bandType: BandType.duets.rawValue,
+        teamKey: "a:b", comboId: nil, members: [BandMember(accountId: "a", displayName: "Alice", instruments: [], score: nil, accuracy: nil, isFullCombo: nil, stars: nil, difficulty: nil, season: nil)],
+        score: 1234, rank: 14, accuracy: accuracy, isFullCombo: true, stars: 5, season: 1, difficulty: -1,
+        percentile: 10, endTime: nil)
+}
+
+@Suite("Song score preview offline CTA", .serialized)
+@MainActor
+struct UKSongScorePreviewTests {
+    @Test func offlineCTAIsOpaqueDisabledNamedAndHasAnIcon() throws {
+        let button = UKPurpleActionButton(title: ViewAllCta.viewFullLeaderboard, card: Instrument.lead.label, identifier: "song-preview")
+        button.setOfflineDisabled(true, title: ViewAllCta.fullLeaderboardAvailableOnline, card: Instrument.lead.label, hint: "Reconnect to view scores beyond the Top 10.")
+        #expect(!button.isEnabled)
+        #expect(button.alpha == 1)
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        #expect(button.backgroundColor?.getRed(&r, green: &g, blue: &b, alpha: &a) == true)
+        #expect(abs(r - 0x4B / 255.0) < 0.01 && abs(g - 0x2E / 255.0) < 0.01 && abs(b - 0x7A / 255.0) < 0.01 && a == 1)
+        let label = try #require(wsViews(button).compactMap { $0 as? UILabel }.first)
+        var lr: CGFloat = 0, lg: CGFloat = 0, lb: CGFloat = 0, la: CGFloat = 0
+        #expect(label.textColor.getRed(&lr, green: &lg, blue: &lb, alpha: &la) == true)
+        #expect(lr == 1 && lg == 1 && lb == 1 && la == 1 && label.alpha == 1)
+        #expect(button.accessibilityTraits.contains(.notEnabled))
+        #expect(button.accessibilityLabel == "Full Leaderboard Available Online, Lead")
+        #expect(button.accessibilityHint == "Reconnect to view scores beyond the Top 10.")
+        #expect(wsViews(button).contains { ($0 as? UIImageView)?.image != nil && !$0.isHidden })
+        button.setOfflineDisabled(false, title: ViewAllCta.viewFullLeaderboard, card: Instrument.lead.label, hint: nil)
+        #expect(button.isEnabled)
+        #expect(!button.accessibilityTraits.contains(.notEnabled))
+        #expect(button.accessibilityLabel == "View Full Leaderboard, Lead")
+    }
+
+    @Test func offlineRoutingErrorMapsToUnavailableWithDisabledCTA() async throws {
+        let (session, _, root) = try await WS8SuggestionsFixture.session(band: false, subjectPublication: 7)
+        defer { try? FileManager.default.removeItem(at: root) }
+        session.syncSettingsStorage.set(false, forKey: SyncDomainSettings.topSongLeaderboards.rawValue)
+        let song = try songTop10FixtureSong()
+        let navigator = WSSuggestionsNavigator()
+        let view = UKSongScorePreviewView(song: song, instrument: .lead, context: .init(session: session, navigator: navigator), preloaded: nil)
+        let host = UIViewController()
+        host.view.addSubview(view)
+        let window = wsMount(host)
+        defer { window.isHidden = true }
+        try await wsWait {
+            wsViews(view).contains { $0 is UKServiceStatusInlineView }
+                && (wsView("fst.song-detail.leaderboard.\(Instrument.lead.rawValue)", view) as? UKPurpleActionButton)?.isEnabled == false
+        }
+        let cta = try #require(wsView("fst.song-detail.leaderboard.\(Instrument.lead.rawValue)", view) as? UKPurpleActionButton)
+        #expect(cta.accessibilityLabel == "Full Leaderboard Available Online, Lead")
+        #expect(cta.accessibilityTraits.contains(.notEnabled))
+    }
+
+    @Test func emptyLeewayTruncatedPreviewShowsUpdatedFootnoteAndDisabledCTA() async throws {
+        let (session, _, root) = try await WS8SuggestionsFixture.session(band: false, subjectPublication: 7)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let song = try songTop10FixtureSong()
+        let emptyPayload = LeaderboardPayload(
+            page: 1,
+            leaderboard: LeaderboardResponse(songId: song.songId, instrument: Instrument.lead.rawValue, showLeaderboardEntryTotals: true, count: 0, totalEntries: 25, localEntries: 0, entries: []),
+            publicationId: 7, observedPublicationId: 7, isStale: false, isLeewayTruncated: true
+        )
+        let navigator = WSSuggestionsNavigator()
+        let view = UKSongScorePreviewView(song: song, instrument: .lead, context: .init(session: session, navigator: navigator), preloaded: .loaded(emptyPayload))
+        let labels = wsViews(view).compactMap { ($0 as? UILabel)?.text }
+        #expect(labels.contains("25 entries"))
+        let empty = try #require(wsView("fst.song-detail.filtered-empty.\(Instrument.lead.rawValue)", view) as? UILabel)
+        #expect(empty.text == "No valid Lead scores match the current invalid-score filter.")
+        let note = try #require(wsView("fst.song-detail.leeway-note.\(Instrument.lead.rawValue)", view) as? UILabel)
+        #expect(note.text == "Showing 0 valid scores from offline Top 10. Reconnect for more filtered scores.")
+        #expect(!labels.contains { $0.contains("No scores recorded yet") || $0.contains("When scores are submitted") })
+        let cta = try #require(wsView("fst.song-detail.leaderboard.\(Instrument.lead.rawValue)", view) as? UKPurpleActionButton)
+        #expect(!cta.isEnabled)
+        #expect(cta.accessibilityLabel == "Full Leaderboard Available Online, Lead")
+    }
+
+    @Test func onlineTimeoutFallbackStillShowsLeewayFootnoteWhenTruncated() async throws {
+        let (session, _, root) = try await WS8SuggestionsFixture.session(band: false, subjectPublication: 7, online: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let song = try songTop10FixtureSong()
+        let entry = try JSONDecoder().decode(LeaderboardEntry.self, from: Data(#"{"accountId":"p1","displayName":"Player 1","rank":1,"score":100000,"accuracy":100000,"isFullCombo":true,"stars":5,"season":1,"difficulty":4,"percentile":100}"#.utf8))
+        let staleTruncated = LeaderboardPayload(
+            page: 1,
+            leaderboard: LeaderboardResponse(songId: song.songId, instrument: Instrument.lead.rawValue, showLeaderboardEntryTotals: true, count: 1, totalEntries: 25, localEntries: 1, entries: [entry]),
+            publicationId: 7, observedPublicationId: 7, isStale: true, isLeewayTruncated: true
+        )
+        let navigator = WSSuggestionsNavigator()
+        let view = UKSongScorePreviewView(song: song, instrument: .lead, context: .init(session: session, navigator: navigator), preloaded: .loaded(staleTruncated))
+        #expect(session.dataRouter.connectivity == .online)
+        let note = try #require(wsView("fst.song-detail.leeway-note.\(Instrument.lead.rawValue)", view) as? UILabel)
+        #expect(note.text == "Showing 1 valid scores from offline Top 10. Reconnect for more filtered scores.")
+    }
+}
+
+@Suite("Song band preview offline CTA", .serialized)
+@MainActor
+struct UKSongBandPreviewTests {
+    @Test func missingAccuracyOmitsBadgeAndVoiceOverButKeepsFullCombo() {
+        let entry = songTop10BandEntry()
+        let footer = UKSongBandScoreFooterView(entry: entry, highlighted: true, layout: .inline)
+        #expect(!wsViews(footer).contains { $0 is UKAccuracyBadgeView })
+        #expect(SongBandPreviewText.spokenLabel(entry, selected: true).contains("full combo"))
+        #expect(!SongBandPreviewText.spokenLabel(entry, selected: true).contains("accuracy"))
+        #expect(wsViews(UKSongBandScoreFooterView(entry: songTop10BandEntry(accuracy: 99_000), highlighted: true, layout: .inline)).contains { $0 is UKAccuracyBadgeView })
+    }
+
+    @Test func retainedPreviewRecomputesCTAAndOfflineFootnoteDuringLoadingAndFailure() async throws {
+        let (session, _, root) = try await WS8SuggestionsFixture.session(band: false, subjectPublication: 7, online: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let song = try songTop10FixtureSong()
+        let preview = SongBandLeaderboardPreview(bandType: BandType.duets.rawValue, totalEntries: 12, entries: [songTop10BandEntry(accuracy: 99_000)])
+        let payload = SongBandLeaderboardsPayload(response: .init(songId: song.songId, showLeaderboardEntryTotals: true, bands: [preview]), publicationId: 7, observedPublicationId: 7, isStale: false)
+        let navigator = WSSuggestionsNavigator()
+        let view = UKSongBandPreviewView(song: song, bandType: .duets, state: .loaded(payload, playerBandTypes: [.duets]), context: .init(session: session, navigator: navigator), onRetry: {})
+        #expect(wsView("fst.song-detail.band-offline-note.Band_Duets", view) == nil)
+        let onlineCTA = try #require(wsView("fst.song-detail.band-leaderboard.Band_Duets", view) as? UKPurpleActionButton)
+        #expect(onlineCTA.isEnabled)
+
+        // Transition into .loading while offline: retained preview must add the offline footnote and disable CTA.
+        session.dataRouter.updateConnectivity(.offline)
+        view.state = .loading
+        #expect(wsView("fst.song-detail.band-offline-note.Band_Duets", view) != nil)
+        let offlineCTA = try #require(wsView("fst.song-detail.band-leaderboard.Band_Duets", view) as? UKPurpleActionButton)
+        #expect(!offlineCTA.isEnabled)
+        #expect(offlineCTA.accessibilityLabel == "Full Leaderboard Available Online, Duos")
+
+        // Transition back online during .failed while retaining the payload: footnote clears and CTA re-enables.
+        session.dataRouter.updateConnectivity(.online)
+        try await wsWait { session.dataRouter.connectivity == .online }
+        view.state = .failed(ServiceIssue(stringLiteral: "Temporary failure"))
+        #expect(wsView("fst.song-detail.band-offline-note.Band_Duets", view) == nil)
+        let restoredCTA = try #require(wsView("fst.song-detail.band-leaderboard.Band_Duets", view) as? UKPurpleActionButton)
+        #expect(restoredCTA.isEnabled)
+        #expect(restoredCTA.accessibilityLabel == "View Full Leaderboard, Duos")
+    }
+
+    @Test func emptyLoadedOfflinePreviewShowsDisabledCTA() async throws {
+        let (session, _, root) = try await WS8SuggestionsFixture.session(band: false, subjectPublication: 7)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let song = try songTop10FixtureSong()
+        let preview = SongBandLeaderboardPreview(bandType: BandType.duets.rawValue, totalEntries: 0, entries: [])
+        let payload = SongBandLeaderboardsPayload(response: .init(songId: song.songId, showLeaderboardEntryTotals: true, bands: [preview]), publicationId: 7, observedPublicationId: 7, isStale: false)
+        let navigator = WSSuggestionsNavigator()
+        let view = UKSongBandPreviewView(song: song, bandType: .duets, state: .loaded(payload, playerBandTypes: []), context: .init(session: session, navigator: navigator), onRetry: {})
+        let cta = try #require(wsView("fst.song-detail.band-leaderboard.Band_Duets", view) as? UKPurpleActionButton)
+        #expect(!cta.isEnabled)
+        #expect(cta.accessibilityLabel == "Full Leaderboard Available Online, Duos")
+    }
+
+    @Test func retainedPreviewDropsStaleSelectedBandFooterOnSelectionChange() async throws {
+        let transport = UKLiveBoardStubTransport()
+        let client = try FestivalAPI(baseURL: URL(string: "https://example.invalid")!, transport: transport)
+        let oldBand = SelectedBandIdentity(bandType: .duets, teamKey: "a:b", displayName: "Old Band")
+        let song = try songTop10FixtureSong()
+        let topEntry = SongBandLeaderboardEntry(
+            bandId: "22222222-2222-2222-2222-222222222222", bandType: BandType.duets.rawValue,
+            teamKey: "x:y", comboId: nil, members: songTop10BandEntry().members,
+            score: 5000, rank: 1, accuracy: 99_500, isFullCombo: true, stars: 5, season: 1, difficulty: 4,
+            percentile: 1, endTime: nil
+        )
+        let preview = SongBandLeaderboardPreview(
+            bandType: BandType.duets.rawValue, totalEntries: 25,
+            entries: [topEntry], selectedBandEntry: songTop10BandEntry(accuracy: 99_000)
+        )
+        let payload = SongBandLeaderboardsPayload(
+            response: .init(songId: song.songId, showLeaderboardEntryTotals: true, bands: [preview]),
+            publicationId: 7, observedPublicationId: 7, isStale: false
+        )
+        let navigator = WSSuggestionsNavigator()
+        let selectedID = "fst.song-detail.band-selected.Band_Duets"
+
+        // Provenance invalidation: same band stays selected, but band scores advance to pub 8
+        // while payload retains pub 7 -> drop footer.
+        let provTransport = UKLiveBoardStubTransport()
+        let provClient = try FestivalAPI(baseURL: URL(string: "https://example.invalid")!, transport: provTransport)
+        let provSession = FestivalSession(factory: { provClient }, debugSelectedBand: oldBand)
+        provSession.dataRouter.updateConnectivity(.online)
+        await provSession.refreshSelectedBand()
+        #expect(provSession.hasCurrentBandScores(forCatalogue: 7))
+        let provView = UKSongBandPreviewView(song: song, bandType: .duets, state: .loaded(payload, playerBandTypes: []), context: .init(session: provSession, navigator: navigator), onRetry: {})
+        #expect(wsView(selectedID, provView) != nil)
+        provTransport.publicationId = 8
+        await provSession.refreshSelectedBand()
+        await provSession.awaitPublicationStaging()
+        #expect(!provSession.hasCurrentBandScores(forCatalogue: 7))
+        provView.state = .failed(ServiceIssue(stringLiteral: "Temporary failure"))
+        try await wsWait { wsView(selectedID, provView) == nil }
+        #expect(wsView(selectedID, provView) == nil)
+
+        // Switching selection while a refresh fails and retains the old payload must drop the old band footer.
+        let session = FestivalSession(factory: { client }, debugSelectedBand: oldBand)
+        session.dataRouter.updateConnectivity(.online)
+        await session.refreshSelectedBand()
+        let view = UKSongBandPreviewView(song: song, bandType: .duets, state: .loaded(payload, playerBandTypes: []), context: .init(session: session, navigator: navigator), onRetry: {})
+        #expect(wsView(selectedID, view) != nil)
+
+        let profile = try JSONDecoder().decode(PlayerProfileResponse.self, from: Data(#"{"accountId":"p1","displayName":"Player 1","totalScores":0,"scores":[]}"#.utf8))
+        let profilePayload = PlayerProfilePayload(profile: profile, state: .available, publicationId: 7, observedPublicationId: 7, isStale: false)
+        try session.selectPlayer(PlayerSearchResult(accountId: "p1", displayName: "Player 1"), from: profilePayload)
+        view.state = .failed(ServiceIssue(stringLiteral: "Temporary failure"))
+        try await wsWait { wsView(selectedID, view) == nil }
+        #expect(wsView(selectedID, view) == nil)
+
+        // A different selected band must not display the prior band's synthesized footer either.
+        let otherSession = FestivalSession(
+            factory: { client },
+            debugSelectedBand: SelectedBandIdentity(bandType: .duets, teamKey: "c:d", displayName: "New Band")
+        )
+        let otherView = UKSongBandPreviewView(song: song, bandType: .duets, state: .loaded(payload, playerBandTypes: []), context: .init(session: otherSession, navigator: navigator), onRetry: {})
+        #expect(wsView(selectedID, otherView) == nil)
+    }
+}
+
+private final class UKLiveBoardStubTransport: HTTPTransport, @unchecked Sendable {
+    nonisolated(unsafe) var publicationId = 7
+
+    func send(_ request: URLRequest) async throws -> HTTPResult {
+        let path = request.url?.path ?? ""
+        let pub = publicationId
+        if !path.hasSuffix("/api/publication"),
+           let pinned = request.value(forHTTPHeaderField: "X-FST-Publication-Id"),
+           pinned != "\(pub)" {
+            return HTTPResult(status: 409, data: Data(#"{"status":"publication_changed"}"#.utf8), headers: [:])
+        }
+        let body: String
+        if path.hasSuffix("/api/publication") {
+            body = #"{"contractVersion":1,"publicationId":\#(pub),"publishedScrapeId":\#(pub),"pinningEnabled":true,"readyForPinning":true,"unreadySurfaces":[]}"#
+        } else if path.hasSuffix("/api/songs") {
+            body = #"{"count":1,"songs":[{"songId":"s1","title":"Song 1","artist":"Artist","duration":180,"difficulties":{"Solo_Guitar":4}}]}"#
+        } else if path.hasSuffix("/api/shop") {
+            body = #"{"count":0,"songs":[]}"#
+        } else if path.hasSuffix("/song-rows") {
+            body = #"{"bandType":"Band_Duets","teamKey":"a:b","comboId":null,"count":1,"entries":[{"songId":"s1","comboId":null,"rank":14,"totalEntries":25,"percentile":56,"score":1234,"accuracy":99000,"isFullCombo":true,"stars":5,"season":1,"endTime":"2026-01-01T00:00:00Z"}]}"#
+        } else if path.contains("/bands/") {
+            body = #"{"songId":"s1","bandType":"Band_Duets","showLeaderboardEntryTotals":true,"count":1,"totalEntries":12,"localEntries":1,"entries":[{"bandId":"11111111-1111-1111-1111-111111111111","bandType":"Band_Duets","teamKey":"a:b","members":[{"accountId":"a","displayName":"Alice","instruments":[]}],"score":1234,"rank":1,"accuracy":99000,"isFullCombo":true,"stars":5,"season":1,"difficulty":4,"percentile":1}]}"#
+        } else {
+            body = #"{"songId":"s1","instrument":"Solo_Guitar","showLeaderboardEntryTotals":true,"count":1,"totalEntries":12,"localEntries":1,"entries":[{"accountId":"p1","displayName":"Player 1","rank":1,"score":100000,"accuracy":100000,"isFullCombo":true,"stars":5,"season":1,"difficulty":4,"percentile":100}]}"#
+        }
+        return HTTPResult(status: 200, data: Data(body.utf8), headers: ["X-FST-Publication-Id": "\(pub)"])
+    }
+}
+
+@Suite("Song board offline routing", .serialized)
+@MainActor
+struct UKSongBoardViewControllerTests {
+    @Test func fullBoardsAreUnavailableWithoutAViewTopAction() async throws {
+        let solo = OfflineReadRequest.songSoloBoard(songId: "s", instrument: .lead, page: 1, pageSize: 25, leeway: nil)
+        let band = OfflineReadRequest.songBandBoard(songId: "s", bandType: .duets, page: 1, pageSize: 25)
+        #expect(OfflineRoutingPolicy.route(solo, .init(connectivity: .offline)) == .unavailable(.profileDetailRequiresConnection(.soloSongLeaderboard)))
+        #expect(OfflineRoutingPolicy.route(band, .init(connectivity: .offline)) == .unavailable(.profileDetailRequiresConnection(.bandSongLeaderboard)))
+        #expect(OfflineUnavailability.profileDetailRequiresConnection(.soloSongLeaderboard).title == "Full Leaderboard Available Online")
+
+        let (session, _, root) = try await WS8SuggestionsFixture.session(band: false, subjectPublication: 7)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let song = try songTop10FixtureSong()
+        let navigator = WSSuggestionsNavigator()
+        let soloTitleID = try #require(OfflineUnavailability.profileDetailRequiresConnection(.soloSongLeaderboard).identifier)
+        let soloVC = UKSongLeaderboardViewController(context: .init(session: session, navigator: navigator), song: song, instrument: .lead, page: 1, focusSelected: false)
+        let soloWindow = wsMount(soloVC)
+        defer { soloWindow.isHidden = true }
+        try await wsWait { (wsView(soloTitleID, soloVC.view) as? UILabel)?.text == "Full Leaderboard Available Online" }
+        let soloRetry = try #require(wsView("fst.service-status.retry", soloVC.view) as? UIButton)
+        #expect(!soloRetry.isHidden && soloRetry.isEnabled && soloRetry.configuration?.title == "Retry")
+        #expect(!wsViews(soloVC.view).compactMap { ($0 as? UIButton)?.configuration?.title ?? ($0 as? UILabel)?.text }.contains { $0.hasPrefix("View Top") })
+
+        let bandTitleID = try #require(OfflineUnavailability.profileDetailRequiresConnection(.bandSongLeaderboard).identifier)
+        let bandVC = UKSongBandLeaderboardViewController(context: .init(session: session, navigator: navigator), song: song, bandType: BandType.duets.rawValue, page: 1, focus: nil)
+        let bandWindow = wsMount(bandVC)
+        defer { bandWindow.isHidden = true }
+        try await wsWait { (wsView(bandTitleID, bandVC.view) as? UILabel)?.text == "Full Leaderboard Available Online" }
+        let bandRetry = try #require(wsView("fst.service-status.retry", bandVC.view) as? UIButton)
+        #expect(!bandRetry.isHidden && bandRetry.isEnabled && bandRetry.configuration?.title == "Retry")
+        #expect(!wsViews(bandVC.view).compactMap { ($0 as? UIButton)?.configuration?.title ?? ($0 as? UILabel)?.text }.contains { $0.hasPrefix("View Top") })
+
+        // Cold full-board Retry must clear a transport-offline latch and load live rows.
+        let liveClient = try FestivalAPI(baseURL: URL(string: "https://example.invalid")!, transport: UKLiveBoardStubTransport())
+        let latchedSession = FestivalSession(factory: { liveClient })
+        latchedSession.dataRouter.updateConnectivity(.online)
+        latchedSession.dataRouter.transportFailed(URLError(.notConnectedToInternet))
+        #expect(latchedSession.dataRouter.connectivity == .offline)
+
+        let latchedSoloVC = UKSongLeaderboardViewController(context: .init(session: latchedSession, navigator: navigator), song: song, instrument: .lead, page: 1, focusSelected: false)
+        let latchedSoloWindow = wsMount(latchedSoloVC)
+        defer { latchedSoloWindow.isHidden = true }
+        try await wsWait { (wsView(soloTitleID, latchedSoloVC.view) as? UILabel)?.text == "Full Leaderboard Available Online" }
+        let latchedSoloRetry = try #require(wsView("fst.service-status.retry", latchedSoloVC.view) as? UIButton)
+        #expect(!latchedSoloRetry.isHidden && latchedSoloRetry.isEnabled)
+        latchedSoloRetry.sendActions(for: .primaryActionTriggered)
+        try await wsWait { latchedSession.dataRouter.connectivity == .online && !latchedSoloVC.boardView.rowIDs.isEmpty }
+        #expect(latchedSession.dataRouter.connectivity == .online)
+        #expect(!latchedSoloVC.boardView.rowIDs.isEmpty)
+
+        latchedSession.dataRouter.transportFailed(URLError(.notConnectedToInternet))
+        #expect(latchedSession.dataRouter.connectivity == .offline)
+        let latchedBandVC = UKSongBandLeaderboardViewController(context: .init(session: latchedSession, navigator: navigator), song: song, bandType: BandType.duets.rawValue, page: 1, focus: nil)
+        let latchedBandWindow = wsMount(latchedBandVC)
+        defer { latchedBandWindow.isHidden = true }
+        try await wsWait { (wsView(bandTitleID, latchedBandVC.view) as? UILabel)?.text == "Full Leaderboard Available Online" }
+        let latchedBandRetry = try #require(wsView("fst.service-status.retry", latchedBandVC.view) as? UIButton)
+        #expect(!latchedBandRetry.isHidden && latchedBandRetry.isEnabled)
+        latchedBandRetry.sendActions(for: .primaryActionTriggered)
+        try await wsWait { latchedSession.dataRouter.connectivity == .online && !latchedBandVC.boardView.rowIDs.isEmpty }
+        #expect(latchedSession.dataRouter.connectivity == .online)
+        #expect(!latchedBandVC.boardView.rowIDs.isEmpty)
+    }
+
+    @Test func liveFullBoardsClearRowsAndShowUnavailableWhenGoingOffline() async throws {
+        let client = try FestivalAPI(baseURL: URL(string: "https://example.invalid")!, transport: UKLiveBoardStubTransport())
+        let session = FestivalSession(factory: { client })
+        session.dataRouter.updateConnectivity(.online)
+        let song = try songTop10FixtureSong()
+        let navigator = WSSuggestionsNavigator()
+
+        let soloTitleID = try #require(OfflineUnavailability.profileDetailRequiresConnection(.soloSongLeaderboard).identifier)
+        let soloVC = UKSongLeaderboardViewController(context: .init(session: session, navigator: navigator), song: song, instrument: .lead, page: 1, focusSelected: false)
+        let soloWindow = wsMount(soloVC)
+        defer { soloWindow.isHidden = true }
+        try await wsWait { !soloVC.boardView.rowIDs.isEmpty }
+        session.dataRouter.transportFailed(URLError(.notConnectedToInternet))
+        try await wsWait {
+            soloVC.boardView.rowIDs.isEmpty
+                && (wsView(soloTitleID, soloVC.view) as? UILabel)?.text == "Full Leaderboard Available Online"
+        }
+        #expect(soloVC.boardView.rowIDs.isEmpty)
+        let soloRetry = try #require(wsView("fst.service-status.retry", soloVC.view) as? UIButton)
+        #expect(!soloRetry.isHidden && soloRetry.isEnabled && soloRetry.configuration?.title == "Retry")
+        #expect(!wsViews(soloVC.view).compactMap { ($0 as? UIButton)?.configuration?.title ?? ($0 as? UILabel)?.text }.contains { $0.hasPrefix("View Top") })
+        soloRetry.sendActions(for: .primaryActionTriggered)
+        try await wsWait { session.dataRouter.connectivity == .online && !soloVC.boardView.rowIDs.isEmpty }
+        #expect(session.dataRouter.connectivity == .online)
+        #expect(!soloVC.boardView.rowIDs.isEmpty)
+
+        let bandTitleID = try #require(OfflineUnavailability.profileDetailRequiresConnection(.bandSongLeaderboard).identifier)
+        let bandVC = UKSongBandLeaderboardViewController(context: .init(session: session, navigator: navigator), song: song, bandType: BandType.duets.rawValue, page: 1, focus: nil)
+        let bandWindow = wsMount(bandVC)
+        defer { bandWindow.isHidden = true }
+        try await wsWait { !bandVC.boardView.rowIDs.isEmpty }
+        session.dataRouter.transportFailed(URLError(.notConnectedToInternet))
+        try await wsWait {
+            bandVC.boardView.rowIDs.isEmpty
+                && (wsView(bandTitleID, bandVC.view) as? UILabel)?.text == "Full Leaderboard Available Online"
+        }
+        #expect(bandVC.boardView.rowIDs.isEmpty)
+        let bandRetry = try #require(wsView("fst.service-status.retry", bandVC.view) as? UIButton)
+        #expect(!bandRetry.isHidden && bandRetry.isEnabled && bandRetry.configuration?.title == "Retry")
+        #expect(!wsViews(bandVC.view).compactMap { ($0 as? UIButton)?.configuration?.title ?? ($0 as? UILabel)?.text }.contains { $0.hasPrefix("View Top") })
+        bandRetry.sendActions(for: .primaryActionTriggered)
+        try await wsWait { session.dataRouter.connectivity == .online && !bandVC.boardView.rowIDs.isEmpty }
+        #expect(session.dataRouter.connectivity == .online)
+        #expect(!bandVC.boardView.rowIDs.isEmpty)
+    }
+}
+
+@Suite("Offline routing policy", .serialized)
+@MainActor
+struct OfflineRoutingPolicyTests {
+    @Test func fullBoardsAreLiveOnlineAndUnavailableOffline() {
+        let request = OfflineReadRequest.songSoloBoard(songId: "s", instrument: .lead, page: 1, pageSize: 25, leeway: nil)
+        #expect(OfflineRoutingPolicy.route(request, .init(connectivity: .online)) == .live(fallback: .none))
+        #expect(OfflineRoutingPolicy.route(request, .init(connectivity: .offline)) == .unavailable(.profileDetailRequiresConnection(.soloSongLeaderboard)))
+    }
+}
+
+@MainActor
 private final class WSSuggestionsNavigator: UKNavigating {
     var routes: [AppRoute] = []
     var focus: [SyncSettingsFocusRequest?] = []

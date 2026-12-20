@@ -21,8 +21,6 @@ struct SelectedScoreFooterRow: View {
     /// Applies the same page boundary to a spotlight jump without changing its identity.
     static func allowsJump(rank: Int, connectivity: SyncConnectivityState) -> Bool {
         connectivity != .offline
-            || LeaderboardPaging.page(forRank: rank, pageSize: OfflineSyncLimits.leaderboardPageSize)
-                <= OfflineSyncLimits.maxOfflinePage
     }
 
     var body: some View {

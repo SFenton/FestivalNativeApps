@@ -423,12 +423,12 @@ final class DataSourceRouter {
         let code = Self.metric(metric.rawValue)
         let local = try await read { try $0.rankings(scope: scope, metric: code, page: page, pageSize: size) }
         return try (local?.rows ?? []).map { row in
-            if scope == "composite" { return .composite(try decode(CompositeRankingEntry.self, from: row.payload).hydratingDisplayName(row.displayName)) }
+            if scope == "composite" { return .composite(try OfflineRankingPayload.decodeCompositeRanking(row, scope: scope)) }
             if ["pad", "pro_strings", "pro_vocals", "pro_drums"].contains(scope) {
-                return .soloFamily(try decode(SoloFamilyRankingEntry.self, from: row.payload).hydratingDisplayName(row.displayName))
+                return .soloFamily(try OfflineRankingPayload.decodeSoloFamilyRanking(row, scope: scope))
             }
-            if Instrument(rawValue: scope) != nil { return .instrument(try decode(AccountRankingEntry.self, from: row.payload).hydratingDisplayName(row.displayName)) }
-            return .combo(try decode(ComboRankingEntry.self, from: row.payload).hydratingDisplayName(row.displayName))
+            if Instrument(rawValue: scope) != nil { return .instrument(try OfflineRankingPayload.decodeAccountRanking(row, scope: scope)) }
+            return .combo(try OfflineRankingPayload.decodeComboRanking(row, scope: scope))
         }
     }
 
@@ -443,7 +443,7 @@ final class DataSourceRouter {
             try $0.bandRankingsWithPublication(scope: scope, metric: metricCode, page: page, pageSize: size)
         }) else { return nil }
         let entries = try snapshot.rows.map {
-            try decode(BandRankingEntry.self, from: $0.payload).hydratingMemberDisplayNames($0.memberDisplayNames)
+            try OfflineRankingPayload.decodeBandRanking($0, scope: scope)
         }
         let total = connectivity == .offline || (capTotalToLocal && snapshot.localRowCount < OfflineSyncLimits.topN)
             ? min(snapshot.localRowCount, OfflineSyncLimits.topN)
@@ -502,9 +502,9 @@ final class DataSourceRouter {
 
     private func rankingEntry(_ row: OfflineRankingRow, scope: RankingScope, metric: RankingMetric) throws -> AccountRankingEntry {
         if case .combo = scope {
-            return .init(combo: try decode(ComboRankingEntry.self, from: row.payload).hydratingDisplayName(row.displayName), metric: metric)
+            return .init(combo: try OfflineRankingPayload.decodeComboRanking(row, scope: scope.offlineCode), metric: metric)
         }
-        return try decode(AccountRankingEntry.self, from: row.payload).hydratingDisplayName(row.displayName)
+        return try OfflineRankingPayload.decodeAccountRanking(row, scope: scope.offlineCode)
     }
 
     func selectedPlayerRankings(_ accountId: String) async throws -> [Instrument: PlayerInstrumentRanking] {
@@ -536,6 +536,30 @@ final class DataSourceRouter {
         let start = max(0, page - 1) * max(1, size)
         return .init(accountId: list.accountId, totalCount: list.totalCount,
                      entries: Array(list.entries.dropFirst(start).prefix(max(1, size))))
+    }
+
+    /// Band groups represented by a committed selected-player bands document.
+    func selectedPlayerBandTypes(accountId: String) async -> Set<BandType> {
+        guard let document = try? await read({ try $0.subjectDocument("p:\(accountId)", artifact: "p.bands") }),
+              let groups = try? JSONDecoder().decode(SubjectFields<String, PlayerBandListResponse>.self, from: document).values["groups"] else { return [] }
+        return Set(groups.compactMap { key, value in
+            guard value.totalCount > 0, let group = PlayerBandGroup(rawValue: key) else { return nil }
+            switch group { case .duos: return .duets; case .trios: return .trios; case .quads: return .quad; case .all: return nil }
+        })
+    }
+
+    /// Resolve an offline selected-band roster from the committed band directory or `b.profile`.
+    func bandMembers(bandType: BandType, teamKey: String) async -> [BandMember]? {
+        if let members = try? await read({ try $0.bandMembers(bandType: bandType, teamKey: teamKey) }), !members.isEmpty {
+            return members
+        }
+        let resolvedId = await bandId(bandType: bandType, teamKey: teamKey)
+            ?? OfflineBandIdentity.createBandId(bandType: bandType.rawValue, teamKey: teamKey)
+        if let scopes = try? await subjectValues(BandDetail.self, key: "b:\(resolvedId)", artifact: "b.profile", field: "scopes", keyType: String.self) {
+            if let members = scopes[""]?.members, !members.isEmpty { return members }
+            if let members = scopes.values.first(where: { !$0.members.isEmpty })?.members { return members }
+        }
+        return nil
     }
 
     func selectedBandProfile(_ bandId: String, combo: String?) async throws -> BandDetailPayload? {
@@ -612,10 +636,10 @@ final class DataSourceRouter {
 
     private func boardCoverage(_ request: OfflineReadRequest, page: Int, size: Int) async -> OfflineBoardCoverage? {
         switch request {
-        case let .songSoloBoard(id, instrument, _, _, leeway):
+        case let .songSoloBoard(id, instrument, _, _, leeway, _):
             return (try? await soloBoard(songId: id, instrument: instrument, leeway: leeway, page: page, size: size))?.coverage
                 ?? .init(hasCommittedRow: false, validRowCount: 0, isExhausted: false)
-        case let .songBandBoard(id, band, combo, _, _):
+        case let .songBandBoard(id, band, combo, _, _, _):
             return (try? await bandBoard(songId: id, bandType: band, comboId: combo, page: page, size: size))?.coverage
                 ?? .init(hasCommittedRow: false, validRowCount: 0, isExhausted: false)
         case let .globalRankings(scope, rankBy, _, _):

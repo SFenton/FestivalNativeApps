@@ -3,8 +3,10 @@ import XCTest
 
 final class RankingSnapshotReconciliationTests: XCTestCase {
     private let request = OfflineReadRequest.globalRankings(scope: .instrument(.lead), rankBy: "totalscore", page: 2, pageSize: 25)
-    private let soloBoardRequest = OfflineReadRequest.songSoloBoard(songId: "song-1", instrument: .lead, page: 2, pageSize: 25, leeway: nil)
-    private let bandBoardRequest = OfflineReadRequest.songBandBoard(songId: "song-1", bandType: .duets, combo: nil, page: 2, pageSize: 25)
+    private let soloPreviewRequest = OfflineReadRequest.songSoloBoard(songId: "song-1", instrument: .lead, page: 1, pageSize: 10, leeway: nil, purpose: .preview)
+    private let soloFullRequest = OfflineReadRequest.songSoloBoard(songId: "song-1", instrument: .lead, page: 2, pageSize: 25, leeway: nil, purpose: .full)
+    private let bandPreviewRequest = OfflineReadRequest.songBandBoard(songId: "song-1", bandType: .duets, combo: nil, page: 2, pageSize: 5, purpose: .preview)
+    private let bandFullRequest = OfflineReadRequest.songBandBoard(songId: "song-1", bandType: .duets, combo: nil, page: 2, pageSize: 25, purpose: .full)
 
     private func input(_ connectivity: SyncConnectivityState = .offline, publication: Int = 7, pending: Int? = nil,
                        count: Int = 200, enabled: Bool = true) -> OfflineRoutingInput {
@@ -53,20 +55,20 @@ final class RankingSnapshotReconciliationTests: XCTestCase {
             .fallthroughLive(fallbackPage: nil)
         )
 
-        // Same invariant holds for song solo & band boards on consecutive rollovers.
-        let songPage3 = OfflineReadRequest.songBandBoard(songId: "song-1", bandType: .duets, combo: nil, page: 3, pageSize: 25)
+        // Same invariant holds for song band preview boards on consecutive rollovers.
+        let songPage2 = OfflineReadRequest.songBandBoard(songId: "song-1", bandType: .duets, combo: nil, page: 2, pageSize: 5, purpose: .preview)
         let songShrunkFacts = SongBoardSnapshotFacts(
             publicationId: 9,
-            coverage: .init(hasCommittedRow: true, validRowCount: 15, isExhausted: true),
-            servedPage: 3,
-            pageSize: 25
+            coverage: .init(hasCommittedRow: true, validRowCount: 4, isExhausted: true),
+            servedPage: 2,
+            pageSize: 5
         )
         XCTAssertEqual(
-            RankingSnapshotReconciliation.reconcileSongBoard(request: songPage3, postReadInput: songBoardInput(.offline, publication: 9), facts: songShrunkFacts, rereadsLeft: 0),
+            RankingSnapshotReconciliation.reconcileSongBoard(request: songPage2, postReadInput: songBoardInput(.offline, publication: 9), facts: songShrunkFacts, rereadsLeft: 0),
             .unavailable(.sync(.make(surface: .songLeaderboards, reason: .notYetSynced(.topSongLeaderboards))))
         )
         XCTAssertEqual(
-            RankingSnapshotReconciliation.reconcileSongBoard(request: songPage3, postReadInput: songBoardInput(.online, publication: 9), facts: songShrunkFacts, rereadsLeft: 0),
+            RankingSnapshotReconciliation.reconcileSongBoard(request: songPage2, postReadInput: songBoardInput(.online, publication: 9), facts: songShrunkFacts, rereadsLeft: 0),
             .fallthroughLive(fallbackPage: nil)
         )
     }
@@ -100,42 +102,69 @@ final class RankingSnapshotReconciliationTests: XCTestCase {
     func testSongSoloAndBandBoardRolloverClampingTruncationAndStaleFallthrough() {
         let shrunk = SongBoardSnapshotFacts(
             publicationId: 8,
-            coverage: .init(hasCommittedRow: true, validRowCount: 10, isExhausted: true),
+            coverage: .init(hasCommittedRow: true, validRowCount: 4, isExhausted: true),
             servedPage: 2,
-            pageSize: 25
+            pageSize: 5
+        )
+        // Full song boards always require a connection offline and never fall back to local snapshots online.
+        XCTAssertEqual(
+            RankingSnapshotReconciliation.reconcileSongBoard(request: soloFullRequest, postReadInput: songBoardInput(.offline, publication: 8), facts: shrunk, rereadsLeft: 1),
+            .unavailable(.profileDetailRequiresConnection(.soloSongLeaderboard))
         )
         XCTAssertEqual(
-            RankingSnapshotReconciliation.reconcileSongBoard(request: soloBoardRequest, postReadInput: songBoardInput(.offline, publication: 8), facts: shrunk, rereadsLeft: 1),
+            RankingSnapshotReconciliation.reconcileSongBoard(request: bandFullRequest, postReadInput: songBoardInput(.offline, publication: 8), facts: shrunk, rereadsLeft: 1),
+            .unavailable(.profileDetailRequiresConnection(.bandSongLeaderboard))
+        )
+        XCTAssertEqual(
+            RankingSnapshotReconciliation.reconcileSongBoard(request: soloFullRequest, postReadInput: songBoardInput(.online, publication: 8, pending: 9), facts: shrunk, rereadsLeft: 1),
+            .fallthroughLive(fallbackPage: nil)
+        )
+
+        // Band preview board clamps shrunk exhausted pages and carries fallbackPage when stale online.
+        XCTAssertEqual(
+            RankingSnapshotReconciliation.reconcileSongBoard(request: bandPreviewRequest, postReadInput: songBoardInput(.offline, publication: 8), facts: shrunk, rereadsLeft: 1),
             .rereadLocal(page: 1, stale: false)
         )
         XCTAssertEqual(
-            RankingSnapshotReconciliation.reconcileSongBoard(request: bandBoardRequest, postReadInput: songBoardInput(.offline, publication: 8), facts: shrunk, rereadsLeft: 1),
-            .rereadLocal(page: 1, stale: false)
-        )
-        XCTAssertEqual(
-            RankingSnapshotReconciliation.reconcileSongBoard(request: soloBoardRequest, postReadInput: songBoardInput(.online, publication: 8, pending: 9), facts: shrunk, rereadsLeft: 1),
+            RankingSnapshotReconciliation.reconcileSongBoard(request: bandPreviewRequest, postReadInput: songBoardInput(.online, publication: 8, pending: 9), facts: shrunk, rereadsLeft: 1),
             .fallthroughLive(fallbackPage: 1)
         )
 
-        // Leeway-truncated (non-exhausted) board with fewer rows than page 2 MUST NOT clamp or offer fallbackPage.
-        let truncated = SongBoardSnapshotFacts(
+        // Solo preview board accepts leeway-truncated rows offline (R13 preview exception) and keeps page 1 fallback online.
+        let soloTruncated = SongBoardSnapshotFacts(
             publicationId: 8,
-            coverage: .init(hasCommittedRow: true, validRowCount: 10, isExhausted: false),
+            coverage: .init(hasCommittedRow: true, validRowCount: 6, isExhausted: false),
+            servedPage: 1,
+            pageSize: 10
+        )
+        XCTAssertEqual(
+            RankingSnapshotReconciliation.reconcileSongBoard(request: soloPreviewRequest, postReadInput: songBoardInput(.offline, publication: 8), facts: soloTruncated, rereadsLeft: 1),
+            .accept(stale: false)
+        )
+        XCTAssertEqual(
+            RankingSnapshotReconciliation.reconcileSongBoard(request: soloPreviewRequest, postReadInput: songBoardInput(.online, publication: 8, pending: 9), facts: soloTruncated, rereadsLeft: 1),
+            .fallthroughLive(fallbackPage: 1)
+        )
+
+        // Non-exhausted band preview board with fewer rows than page 2 MUST NOT clamp or offer fallbackPage.
+        let bandTruncated = SongBoardSnapshotFacts(
+            publicationId: 8,
+            coverage: .init(hasCommittedRow: true, validRowCount: 4, isExhausted: false),
             servedPage: 2,
-            pageSize: 25
+            pageSize: 5
         )
         XCTAssertEqual(
-            RankingSnapshotReconciliation.reconcileSongBoard(request: soloBoardRequest, postReadInput: songBoardInput(.offline, publication: 8), facts: truncated, rereadsLeft: 1),
-            .unavailable(.beyondTopN(limit: OfflineSyncLimits.topN, requestedPage: 2, leewayTruncated: true))
+            RankingSnapshotReconciliation.reconcileSongBoard(request: bandPreviewRequest, postReadInput: songBoardInput(.offline, publication: 8), facts: bandTruncated, rereadsLeft: 1),
+            .unavailable(.beyondTopN(limit: OfflineSyncLimits.songTopN, requestedPage: 2, leewayTruncated: true))
         )
         XCTAssertEqual(
-            RankingSnapshotReconciliation.reconcileSongBoard(request: soloBoardRequest, postReadInput: songBoardInput(.online, publication: 8, pending: 9), facts: truncated, rereadsLeft: 1),
+            RankingSnapshotReconciliation.reconcileSongBoard(request: bandPreviewRequest, postReadInput: songBoardInput(.online, publication: 8, pending: 9), facts: bandTruncated, rereadsLeft: 1),
             .fallthroughLive(fallbackPage: nil)
         )
 
         // Cleared mid-read offline returns unavailable.
         XCTAssertEqual(
-            RankingSnapshotReconciliation.reconcileSongBoard(request: bandBoardRequest, postReadInput: songBoardInput(.offline, publication: 8), facts: nil, rereadsLeft: 1),
+            RankingSnapshotReconciliation.reconcileSongBoard(request: bandPreviewRequest, postReadInput: songBoardInput(.offline, publication: 8), facts: nil, rereadsLeft: 1),
             .unavailable(.sync(.make(surface: .songLeaderboards, reason: .notYetSynced(.topSongLeaderboards))))
         )
     }

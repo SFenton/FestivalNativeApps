@@ -341,7 +341,7 @@ public struct SyncManifest: Decodable, Sendable {
         try domains.songs?.validate()
         for (key, value) in domains.offline {
             guard key != "offline-subjects" else { throw FestivalAPIError.invalidResponse }
-            try value.validate(isSubject: false)
+            try value.validate(isSubject: false, rankings: key == "offline-rankings")
         }
     }
 }
@@ -420,8 +420,8 @@ public struct OfflineDomainManifest: Decodable, Equatable, Sendable {
         retryAfterSec = try c.decodeIfPresent(Int.self, forKey: .retryAfterSec)
         minIntervalSec = try c.decodeIfPresent(Int.self, forKey: .minIntervalSec)
     }
-    public func validate(isSubject: Bool) throws {
-        guard schemaVersion == 1, Set(shards.map(\.shardKey)).count == shards.count,
+    public func validate(isSubject: Bool, rankings: Bool = false) throws {
+        guard (rankings && !isSubject ? (1...2).contains(schemaVersion) : schemaVersion == 1), Set(shards.map(\.shardKey)).count == shards.count,
               Set(removed).count == removed.count, Set(changed).count == changed.count,
               retryAfterSec.map({ $0 >= 0 }) ?? true, minIntervalSec.map({ $0 >= 0 }) ?? true else { throw FestivalAPIError.invalidResponse }
         if let position {

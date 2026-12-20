@@ -675,20 +675,277 @@ private func renderSongBandPreviews(
 }
 
 @MainActor
+@Test func songBandPreviewMissingAccuracyIsNotSpokenButFullComboIs() throws {
+    let top = try #require(try songBandPreviewsFixture().preview(for: .duets).entries.first)
+    let missing = SongBandLeaderboardEntry(bandId: top.bandId, bandType: top.bandType, teamKey: top.teamKey, comboId: top.comboId,
+        members: top.members, score: top.score, rank: top.rank, accuracy: -1, isFullCombo: true,
+        stars: top.stars, season: top.season, difficulty: top.difficulty, percentile: top.percentile, endTime: top.endTime)
+    #expect(SongBandPreviewText.spokenLabel(missing, selected: false) == "Rank 1, Fixture Rank One + Unknown User, score 999,999, 5 stars, full combo")
+    #expect(PurpleActionName.spoken(ViewAllCta.fullLeaderboardAvailableOnline, card: BandType.duets.label) == "Full Leaderboard Available Online, Duos")
+}
+
+@MainActor
+@Test func dataSourceRouterBandMembersFallsBackToCommittedBandProfile() async throws {
+    let store = OfflineSQLiteStore()
+    let teamKey = "acct-alpha:acct-beta"
+    let bandId = OfflineBandIdentity.createBandId(bandType: BandType.duets.rawValue, teamKey: teamKey)
+    let subjectKey = "b:\(bandId)"
+    let docJSON = Data("""
+    {"fmt":"fstc/1","domain":"offline-subjects","shard":"b.profile","pub":7,"dirEpoch":null,"doc":{
+        "scopes":{
+            "":{"bandId":"\(bandId)","comboId":null,"teamKey":"\(teamKey)",
+                "members":[
+                    {"accountId":"acct-alpha","displayName":"Alpha","instruments":["lead"]},
+                    {"accountId":"acct-beta","displayName":"Beta","instruments":["bass"]}
+                ],
+                "configurations":[],"songsPlayed":10,"totalChartedSongs":20,"coverage":0.5,
+                "rawSkillRating":100,"adjustedSkillRating":100,"adjustedSkillRank":42,
+                "weightedRating":100,"weightedRank":42,"fcRate":0.5,"fcRateRank":42,
+                "totalScore":1000000,"totalScoreRank":42,"avgAccuracy":990000,"fullComboCount":5,
+                "avgStars":5.0,"bestRank":1,"avgRank":10.0}
+        }
+    }}
+    """.utf8)
+    let ref = OfflineShardRef(shardKey: "b.profile", sha256: String(repeating: "f", count: 64), wireBytes: 10, rawBytes: docJSON.count, rows: 1)
+    _ = try await store.applySubjects(.init(
+        manifests: [subjectKey: .init(status: .ready, position: "s1.7", publicationId: 7, shards: [ref])],
+        shards: [subjectKey: ["b.profile": try OfflineShardCodec.decode(docJSON, ref: ref, domain: "offline-subjects", dirEpoch: nil)]],
+        wantedFamilies: [subjectKey: [.scores]],
+        selected: [subjectKey]
+    ))
+    let router = DataSourceRouter(source: store.readStore)
+    let members = try #require(await router.bandMembers(bandType: .duets, teamKey: teamKey))
+    #expect(members.map(\.displayName) == ["Alpha", "Beta"])
+}
+
+@MainActor
+@Test func songScorePreviewEmptyAndTimeoutLeewayFootnoteAndSubtitle() async throws {
+    let (session, storage, suite) = try await bandsFixtureSession()
+    defer { if let suite { storage?.removePersistentDomain(forName: suite) } }
+    let song = try await fixtureSong(session, songId: "fixture-pulse")
+    session.dataRouter.updateConnectivity(.online)
+    let emptyTruncated = LeaderboardPayload(
+        page: 1,
+        leaderboard: LeaderboardResponse(songId: song.songId, instrument: Instrument.lead.rawValue, showLeaderboardEntryTotals: true, count: 0, totalEntries: 25, localEntries: 0, entries: []),
+        publicationId: 7, observedPublicationId: 7, isStale: true, isLeewayTruncated: true
+    )
+    let trulyEmpty = LeaderboardPayload(
+        page: 1,
+        leaderboard: LeaderboardResponse(songId: song.songId, instrument: Instrument.lead.rawValue, showLeaderboardEntryTotals: true, count: 0, totalEntries: 0, localEntries: 0, entries: []),
+        publicationId: 7, observedPublicationId: 7, isStale: false, isLeewayTruncated: false
+    )
+    #expect(SongDetailPlan.entriesSubtitle(trulyEmpty) == "No scores recorded yet")
+
+    let host = nativeHostedView(NavigationStack {
+        SongScorePreview(song: song, instrument: .lead, session: session, preloaded: .loaded(emptyTruncated))
+    }.preferredColorScheme(.dark), size: CGSize(width: 402, height: 400))
+    let window = nativeHostedWindow(host, size: CGSize(width: 402, height: 400))
+    defer { window.orderOut(nil) }
+    let emptyID = "fst.song-detail.filtered-empty.\(Instrument.lead.rawValue)"
+    let noteID = "fst.song-detail.leeway-note.\(Instrument.lead.rawValue)"
+    try await nativeHostedSettle(host) {
+        nativeHostedAccessibilityElement(emptyID, in: host) != nil
+            && nativeHostedAccessibilityElement(noteID, in: host) != nil
+    }
+    let tree = nativeHostedAccessibility(host)
+    #expect(tree.contains("25 entries"))
+    #expect(!tree.contains("No scores recorded yet"))
+    #expect(tree.contains("No valid Lead scores match the current invalid-score filter."))
+    #expect(tree.contains("Showing 0 valid scores from offline Top 10. Reconnect for more filtered scores."))
+}
+
+private final class StaleBandFooterStubTransport: HTTPTransport, @unchecked Sendable {
+    nonisolated(unsafe) var songRowsPublicationId = 7
+
+    func send(_ request: URLRequest) async throws -> HTTPResult {
+        let path = request.url?.path ?? ""
+        let pub = songRowsPublicationId
+        if !path.hasSuffix("/api/publication"),
+           let pinned = request.value(forHTTPHeaderField: "X-FST-Publication-Id"),
+           pinned != "\(pub)" {
+            return HTTPResult(status: 409, data: Data(#"{"status":"publication_changed"}"#.utf8), headers: [:])
+        }
+        let body: String
+        if path.hasSuffix("/api/publication") {
+            body = #"{"contractVersion":1,"publicationId":\#(pub),"publishedScrapeId":\#(pub),"pinningEnabled":true,"readyForPinning":true,"unreadySurfaces":[]}"#
+        } else if path.hasSuffix("/api/songs") {
+            body = #"{"count":1,"songs":[{"songId":"fixture-pulse","title":"Pulse","artist":"Fixture","duration":180,"difficulties":{"Solo_Guitar":4}}]}"#
+        } else if path.hasSuffix("/api/shop") {
+            body = #"{"count":0,"songs":[]}"#
+        } else if path.hasSuffix("/song-rows") {
+            body = #"{"bandType":"Band_Duets","teamKey":"old:band","comboId":null,"count":1,"entries":[{"songId":"fixture-pulse","comboId":null,"rank":14,"totalEntries":25,"percentile":56,"score":1234,"accuracy":99000,"isFullCombo":true,"stars":5,"season":1,"endTime":"2026-01-01T00:00:00Z"}]}"#
+        } else {
+            throw FestivalAPIError.invalidResource
+        }
+        return HTTPResult(status: 200, data: Data(body.utf8), headers: ["X-FST-Publication-Id": "\(pub)"])
+    }
+}
+
+@MainActor
+@Test func songBandPreviewDropsStaleSelectedBandFooterOnSelectionChange() async throws {
+    let transport = StaleBandFooterStubTransport()
+    let client = try FestivalAPI(baseURL: URL(string: "https://example.invalid")!, transport: transport)
+    let oldBand = SelectedBandIdentity(bandType: .duets, teamKey: "old:band", displayName: "Old Band")
+    let song = try JSONDecoder().decode(Song.self, from: Data(#"{"songId":"fixture-pulse","title":"Pulse","artist":"Fixture","duration":180,"difficulties":{"Solo_Guitar":4}}"#.utf8))
+    let fixture = try songBandPreviewsFixture().preview(for: .duets)
+    let firstEntry = try #require(fixture.entries.first)
+    let staleSelected = SongBandLeaderboardEntry(
+        bandId: "99999999-9999-9999-9999-999999999999", bandType: BandType.duets.rawValue, teamKey: "old:band", comboId: firstEntry.comboId,
+        members: firstEntry.members, score: 1234, rank: 14, accuracy: 99_000,
+        isFullCombo: true, stars: 5, season: 1,
+        difficulty: -1, percentile: 56, endTime: nil
+    )
+    let preview = SongBandLeaderboardPreview(
+        bandType: BandType.duets.rawValue, totalEntries: 25,
+        entries: Array(fixture.entries.prefix(1)), selectedBandEntry: staleSelected
+    )
+    let payload = SongBandLeaderboardsPayload(
+        response: .init(songId: song.songId, showLeaderboardEntryTotals: true, bands: [preview]),
+        publicationId: 7, observedPublicationId: 7, isStale: false
+    )
+    let selectedID = "fst.song-detail.band-selected.Band_Duets"
+
+    // Provenance invalidation: when the same band stays selected but band scores advance to pub 8
+    // while payload retains pub 7, score provenance no longer matches and the footer is dropped.
+    let provTransport = StaleBandFooterStubTransport()
+    let provClient = try FestivalAPI(baseURL: URL(string: "https://example.invalid")!, transport: provTransport)
+    let staleProvSession = FestivalSession(factory: { provClient }, debugSelectedBand: oldBand)
+    await staleProvSession.refreshSelectedBand()
+    #expect(staleProvSession.hasCurrentBandScores(forCatalogue: 7))
+    let provHost = nativeHostedView(NavigationStack {
+        SongBandPreviewSection(song: song, bandType: .duets, state: .loaded(payload, playerBandTypes: []), session: staleProvSession, onRetry: {})
+    }.preferredColorScheme(.dark), size: CGSize(width: 402, height: 600))
+    let provWindow = nativeHostedWindow(provHost, size: CGSize(width: 402, height: 600))
+    defer { provWindow.orderOut(nil) }
+    try await nativeHostedSettle(provHost) { nativeHostedAccessibilityElement(selectedID, in: provHost) != nil }
+    #expect(nativeHostedAccessibilityElement(selectedID, in: provHost) != nil)
+    provTransport.songRowsPublicationId = 8
+    await staleProvSession.refreshSelectedBand()
+    await staleProvSession.awaitPublicationStaging()
+    #expect(!staleProvSession.hasCurrentBandScores(forCatalogue: 7))
+    try await nativeHostedSettle(provHost) { nativeHostedAccessibilityElement(selectedID, in: provHost) == nil }
+    #expect(nativeHostedAccessibilityElement(selectedID, in: provHost) == nil)
+
+    // Selection changes (to a player, clearing selectedBand) while a failed refresh retains the previous payload: stale footer disappears.
+    let session = FestivalSession(factory: { client }, debugSelectedBand: oldBand)
+    await session.refreshSelectedBand()
+    let host = nativeHostedView(NavigationStack {
+        SongBandPreviewSection(song: song, bandType: .duets, state: .loaded(payload, playerBandTypes: []), session: session, onRetry: {})
+    }.preferredColorScheme(.dark), size: CGSize(width: 402, height: 600))
+    let window = nativeHostedWindow(host, size: CGSize(width: 402, height: 600))
+    defer { window.orderOut(nil) }
+    try await nativeHostedSettle(host) { nativeHostedAccessibilityElement(selectedID, in: host) != nil }
+    #expect(nativeHostedAccessibilityElement(selectedID, in: host) != nil)
+
+    let profileModel = try JSONDecoder().decode(PlayerProfileResponse.self, from: Data(#"{"accountId":"fixture-player-1","displayName":"Fixture Player 1","totalScores":0,"scores":[]}"#.utf8))
+    let profile = PlayerProfilePayload(profile: profileModel, state: .available, publicationId: 7, observedPublicationId: 7, isStale: false)
+    let search = PlayerSearchResult(accountId: "fixture-player-1", displayName: "Fixture Player 1")
+    try session.selectPlayer(search, from: profile)
+    try await nativeHostedSettle(host) { nativeHostedAccessibilityElement(selectedID, in: host) == nil }
+    #expect(nativeHostedAccessibilityElement(selectedID, in: host) == nil)
+
+    // A different selected band also never displays the old band's synthesized footer.
+    let otherSession = FestivalSession(
+        factory: { client },
+        debugSelectedBand: SelectedBandIdentity(bandType: .duets, teamKey: "new:band", displayName: "New Band")
+    )
+    let otherHost = nativeHostedView(NavigationStack {
+        SongBandPreviewSection(song: song, bandType: .duets, state: .loaded(payload, playerBandTypes: []), session: otherSession, onRetry: {})
+    }.preferredColorScheme(.dark), size: CGSize(width: 402, height: 600))
+    let otherWindow = nativeHostedWindow(otherHost, size: CGSize(width: 402, height: 600))
+    defer { otherWindow.orderOut(nil) }
+    try await nativeHostedSettle(otherHost) { nativeHostedAccessibilityElement("fst.song-detail.band-leaderboard.Band_Duets", in: otherHost) != nil }
+    #expect(nativeHostedAccessibilityElement(selectedID, in: otherHost) == nil)
+}
+
+@MainActor
+@Test func fullSongBoardsClearLiveRowsWhenGoingOffline() async throws {
+    let (session, storage, suite) = try await bandsFixtureSession()
+    defer { if let suite { storage?.removePersistentDomain(forName: suite) } }
+    let song = try await fixtureSong(session, songId: "fixture-pulse")
+    session.dataRouter.updateConnectivity(.online)
+
+    let soloHost = nativeHostedView(NavigationStack {
+        SoloLeaderboardScreen(song: song, instrument: .lead, session: session, initialPage: 1, path: .constant([]))
+    }.preferredColorScheme(.dark), size: CGSize(width: 402, height: 700))
+    let soloWindow = nativeHostedWindow(soloHost, size: CGSize(width: 402, height: 700))
+    defer { soloWindow.orderOut(nil) }
+    try await nativeHostedSettle(soloHost) {
+        nativeHostedAccessibility(soloHost).identifiers.contains { $0.hasPrefix("fst.song-leaderboard.row.") }
+    }
+    session.dataRouter.updateConnectivity(.offline)
+    try await nativeHostedSettle(soloHost) {
+        let tree = nativeHostedAccessibility(soloHost)
+        return tree.contains("Full Leaderboard Available Online")
+            && tree.identifiers.contains("fst.service-status.retry")
+            && !tree.identifiers.contains { $0.hasPrefix("fst.song-leaderboard.row.") }
+    }
+    let soloOfflineTree = nativeHostedAccessibility(soloHost)
+    #expect(soloOfflineTree.contains("Full Leaderboard Available Online"))
+    #expect(soloOfflineTree.identifiers.contains("fst.service-status.retry"))
+    #expect(soloOfflineTree.contains("Retry"))
+    #expect(!soloOfflineTree.identifiers.contains { $0.hasPrefix("fst.song-leaderboard.row.") })
+    #expect(!soloOfflineTree.texts.contains { $0.hasPrefix("View Top") })
+
+    session.dataRouter.updateConnectivity(.online)
+    let bandHost = nativeHostedView(NavigationStack {
+        SongBandLeaderboardScreen(session: session, song: song, bandType: "Band_Duets")
+    }.preferredColorScheme(.dark), size: CGSize(width: 402, height: 700))
+    let bandWindow = nativeHostedWindow(bandHost, size: CGSize(width: 402, height: 700))
+    defer { bandWindow.orderOut(nil) }
+    try await nativeHostedSettle(bandHost) {
+        nativeHostedAccessibility(bandHost).identifiers.contains { $0.hasPrefix("fst.song-band-leaderboard.row.") }
+    }
+    session.dataRouter.updateConnectivity(.offline)
+    try await nativeHostedSettle(bandHost) {
+        let tree = nativeHostedAccessibility(bandHost)
+        return tree.contains("Full Leaderboard Available Online")
+            && tree.identifiers.contains("fst.service-status.retry")
+            && !tree.identifiers.contains { $0.hasPrefix("fst.song-band-leaderboard.row.") }
+    }
+    let bandOfflineTree = nativeHostedAccessibility(bandHost)
+    #expect(bandOfflineTree.contains("Full Leaderboard Available Online"))
+    #expect(bandOfflineTree.identifiers.contains("fst.service-status.retry"))
+    #expect(bandOfflineTree.contains("Retry"))
+    #expect(!bandOfflineTree.identifiers.contains { $0.hasPrefix("fst.song-band-leaderboard.row.") })
+    #expect(!bandOfflineTree.texts.contains { $0.hasPrefix("View Top") })
+}
+
+@MainActor
+@Test func songBandPreviewOfflineCTAIsDisabledNamedAndKeepsTheFootnote() async throws {
+    let (session, storage, suite) = try await bandsFixtureSession(selected: "fixture-player-1")
+    defer { if let suite { storage?.removePersistentDomain(forName: suite) } }
+    let song = try await fixtureSong(session, songId: "fixture-pulse")
+    session.dataRouter.updateConnectivity(.offline)
+    let preview = SongBandLeaderboardPreview(bandType: BandType.duets.rawValue, entries: Array(try songBandPreviewsFixture().preview(for: .duets).entries.prefix(1)))
+    let payload = SongBandLeaderboardsPayload(response: .init(songId: song.songId, bands: [preview]), publicationId: 1, observedPublicationId: 1, isStale: false)
+    let host = nativeHostedView(NavigationStack {
+        SongBandPreviewSection(song: song, bandType: .duets, state: .loaded(payload, playerBandTypes: [.duets]), session: session, onRetry: {})
+    }.preferredColorScheme(.dark), size: CGSize(width: 402, height: 600))
+    let window = nativeHostedWindow(host, size: CGSize(width: 402, height: 600))
+    defer { window.orderOut(nil) }
+    let id = "fst.song-detail.band-leaderboard.Band_Duets"
+    try await nativeHostedSettle(host) { nativeHostedAccessibilityElement(id, in: host) != nil }
+    let button = try #require(nativeHostedAccessibilityElement(id, in: host))
+    #expect(nativeHostedAccessibilityString(button, "accessibilityLabel") == "Full Leaderboard Available Online, Duos")
+    #expect(!macAccessibilityTree(host).contains { $0.identifier == id && $0.isEnabled })
+    #expect(nativeHostedAccessibilityElement("fst.song-detail.band-offline-note.Band_Duets", in: host) != nil)
+}
+
+@MainActor
 @Test func songBandPreviewsLoaderReadsTheMockAllRoute() async throws {
     let (session, storage, suite) = try await bandsFixtureSession(selected: "fixture-player-1")
     defer { if let suite { storage?.removePersistentDomain(forName: suite) } }
     let state = await SongBandPreviewLoader.load(
         session: session, songId: "fixture-pulse", accountId: "fixture-player-1"
     )
-    guard case let .loaded(payload)? = state else {
+    guard case let .loaded(payload, _)? = state else {
         Issue.record("Expected loaded band previews, got \(String(describing: state))")
         return
     }
-    let response = payload.response
-    #expect(response.preview(for: .duets).entries.count == 2)
-    #expect(response.preview(for: .duets).footerEntry?.rank == 29)
-    #expect(response.preview(for: .trios).entries.isEmpty)
+    #expect(payload.response.preview(for: .duets).entries.count == 2)
+    #expect(payload.response.preview(for: .duets).footerEntry?.rank == 29)
+    #expect(payload.response.preview(for: .trios).entries.isEmpty)
 }
 // MARK: - Profile bands preview (issue #312)
 

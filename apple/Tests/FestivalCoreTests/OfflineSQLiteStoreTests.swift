@@ -18,6 +18,42 @@ final class OfflineSQLiteStoreTests: XCTestCase {
         XCTAssertTrue(cleared)
         XCTAssertNil(try store.readStore.meta("topN"))
     }
+
+    func testDiskStorageMetricsMatchActivePagesAndInvalidateAcrossGeneration() async throws {
+        let tmp = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("fna-storage-\(UUID().uuidString)")
+        let root = tmp.appendingPathComponent("Sync/Offline/v1")
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let store = OfflineSQLiteStore(rootDirectory: root)
+        let empty = await store.storageMetrics()
+        XCTAssertTrue(empty.isEmpty)
+        let ref = OfflineShardRef(shardKey: "meta", sha256: String(repeating: "a", count: 64), wireBytes: 1, rawBytes: 1, rows: 1)
+        let shard = try JSONDecoder().decode(OfflineShard.self, from: Data("""
+        {"fmt":"fstc/1","domain":"offline-meta","shard":"meta","pub":1,"dirEpoch":1,"cols":{"key":["topN"],"value":["200"]}}
+        """.utf8))
+        let commit = try await store.applyGlobal(.init(manifests: [
+            "offline-meta": .init(status: .ready, position: "e1.1", publicationId: 1, dirEpoch: 1, shards: [ref]),
+            "offline-boards": .init(status: .ready, position: "e1.1", publicationId: 1, dirEpoch: 1),
+            "offline-rankings": .init(status: .ready, position: "e1.1", publicationId: 1, dirEpoch: 1),
+        ], shards: ["offline-meta": ["meta": shard]]))
+        let metrics = await store.storageMetrics()
+        let db = root.appendingPathComponent("gen-\(commit.generation.uuidString)").appendingPathComponent("festival.sqlite")
+        let reader = try OfflineSQLiteConnection(path: db.path, flags: SQLITE_OPEN_READONLY)
+        let size = try (reader.scalar("PRAGMA page_count") - reader.scalar("PRAGMA freelist_count")) * reader.scalar("PRAGMA page_size")
+        let attributed = metrics.values.reduce(Int64(0)) { $0 + $1.bytes }
+        XCTAssertEqual(attributed, size)
+        XCTAssertGreaterThan(metrics[.topSongLeaderboards]?.bytes ?? 0, 0)
+        XCTAssertGreaterThan(metrics[.topGlobalLeaderboards]?.bytes ?? 0, 0)
+        if (try? reader.scalar("SELECT 1 FROM dbstat LIMIT 1")) != nil {
+            let allocatedTables = try reader.scalar("SELECT SUM(d.pgsize) FROM dbstat d WHERE d.aggregate = TRUE")
+            let pageSize = try reader.scalar("PRAGMA page_size")
+            XCTAssertGreaterThanOrEqual(allocatedTables, size - pageSize)
+        }
+        let cleared = await store.clear()
+        XCTAssertTrue(cleared)
+        let after = await store.storageMetrics()
+        XCTAssertTrue(after.isEmpty)
+    }
+
     func testDDLContainsNormalizedTables() throws {
         let ddl = OfflineSQLiteSchema.ddl
         let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("Fixtures/offline-schema.sql")
@@ -1275,5 +1311,168 @@ final class OfflineSQLiteStoreTests: XCTestCase {
         ))
         XCTAssertNil(try memStore.readStore.playerSummary(accountId: "00000000000000000000000000000002"))
         XCTAssertNil(try memStore.readStore.domainCoverage().domains["offline-profiles"])
+    }
+
+    func testStorageMetricsInvalidatesAfterConcurrentClearAndClearDomain() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("fna-concurrent-metrics-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = OfflineSQLiteStore(rootDirectory: root)
+        let acctJSON = Data(#"{"fmt":"fstc/1","domain":"offline-dir","shard":"acct:0","pub":1,"dirEpoch":1,"cols":{"ord":[1],"id":["00000000000000000000000000000001"],"name":["Alice"],"fold":["alice"]}}"#.utf8)
+        let acctRef = OfflineShardRef(shardKey: "acct:0", sha256: String(repeating: "1", count: 64), wireBytes: 8, rawBytes: acctJSON.count, rows: 1)
+        let leadJSON = Data(#"{"fmt":"fstc/1","domain":"offline-boards","shard":"inst:0:b0","pub":1,"dirEpoch":1,"cols":{"songId":["s1"],"reportedTotalEntries":[1],"localEntries":[1],"showTotals":[1],"rawMaxScore":[null],"leewayRemovedAbove":[null],"leewayExact":[null],"rowStart":[0],"rowCount":[1],"row":{"account":[1],"rank":[1],"apiRank":[1],"score":[100000],"accuracy":[1000000],"fl":[223],"season":[1],"pct":[1000000]}}}"#.utf8)
+        let leadRef = OfflineShardRef(shardKey: "inst:0:b0", sha256: String(repeating: "2", count: 64), wireBytes: 8, rawBytes: leadJSON.count, rows: 1)
+        _ = try await store.applyGlobal(.init(
+            manifests: [
+                "offline-dir": .init(status: .ready, position: "e1.1", publicationId: 1, dirEpoch: 1, reset: true, shards: [acctRef]),
+                "offline-boards": .init(status: .ready, position: "e1.1", publicationId: 1, dirEpoch: 1, reset: true, shards: [leadRef]),
+            ],
+            shards: [
+                "offline-dir": ["acct:0": try OfflineShardCodec.decode(acctJSON, ref: acctRef, domain: "offline-dir", dirEpoch: 1)],
+                "offline-boards": ["inst:0:b0": try OfflineShardCodec.decode(leadJSON, ref: leadRef, domain: "offline-boards", dirEpoch: 1)],
+            ],
+            wantedSoloInstruments: [.lead]
+        ))
+        let before = await store.storageMetrics()
+        XCTAssertGreaterThan(before[.topSongLeaderboards]?.bytes ?? 0, 0)
+
+        async let clearing = store.clear()
+        for _ in 0..<8 { _ = await store.storageMetrics() }
+        let cleared = await clearing
+        XCTAssertTrue(cleared)
+        let after = await store.storageMetrics()
+        XCTAssertTrue(after.isEmpty, "storageMetrics() must not retain pre-clear cache after concurrent clear: \(after)")
+    }
+
+    func testStorageMetricsAllocatesBookkeepingBytesProportionally() async throws {
+        let store = OfflineSQLiteStore()
+        let acctJSON = Data(#"{"fmt":"fstc/1","domain":"offline-dir","shard":"acct:0","pub":1,"dirEpoch":1,"cols":{"ord":[1,2],"id":["00000000000000000000000000000001","00000000000000000000000000000002"],"name":["Alice","Bob"],"fold":["alice","bob"]}}"#.utf8)
+        let acctRef = OfflineShardRef(shardKey: "acct:0", sha256: String(repeating: "1", count: 64), wireBytes: 8, rawBytes: acctJSON.count, rows: 2)
+        // Large meta bookkeeping table (~48 KB) alongside tiny song board (1 row) and large global rankings payload.
+        let metaKeys = (0..<120).map { "\"k\($0)\"" }.joined(separator: ",")
+        let metaVals = (0..<120).map { _ in "\"\(String(repeating: "m", count: 400))\"" }.joined(separator: ",")
+        let metaJSON = Data("{\"fmt\":\"fstc/1\",\"domain\":\"offline-meta\",\"shard\":\"meta\",\"pub\":1,\"dirEpoch\":1,\"cols\":{\"key\":[\(metaKeys)],\"value\":[\(metaVals)]}}".utf8)
+        let metaRef = OfflineShardRef(shardKey: "meta", sha256: String(repeating: "2", count: 64), wireBytes: 8, rawBytes: metaJSON.count, rows: 120)
+        let leadJSON = Data(#"{"fmt":"fstc/1","domain":"offline-boards","shard":"inst:0:b0","pub":1,"dirEpoch":1,"cols":{"songId":["s1"],"reportedTotalEntries":[1],"localEntries":[1],"showTotals":[1],"rawMaxScore":[null],"leewayRemovedAbove":[null],"leewayExact":[null],"rowStart":[0],"rowCount":[1],"row":{"account":[1],"rank":[1],"apiRank":[1],"score":[100000],"accuracy":[1000000],"fl":[223],"season":[1],"pct":[1000000]}}}"#.utf8)
+        let leadRef = OfflineShardRef(shardKey: "inst:0:b0", sha256: String(repeating: "3", count: 64), wireBytes: 8, rawBytes: leadJSON.count, rows: 1)
+        let payload = String(repeating: "g", count: 1600)
+        let scopeKinds = Array(repeating: "0", count: 40).joined(separator: ",")
+        let codes = (0..<40).map { i in "\"sc-\(i)\"" }.joined(separator: ",")
+        let metricsCol = Array(repeating: "0", count: 40).joined(separator: ",")
+        let totals = Array(repeating: "1", count: 40).joined(separator: ",")
+        let starts = (0..<40).map(String.init).joined(separator: ",")
+        let counts = Array(repeating: "1", count: 40).joined(separator: ",")
+        let subjects = Array(repeating: "2", count: 40).joined(separator: ",")
+        let ranks = Array(repeating: "1", count: 40).joined(separator: ",")
+        let scores = Array(repeating: "100000", count: 40).joined(separator: ",")
+        let pcts = Array(repeating: "999000", count: 40).joined(separator: ",")
+        let fcs = Array(repeating: "10", count: 40).joined(separator: ",")
+        let played = Array(repeating: "20", count: 40).joined(separator: ",")
+        let payloads = Array(repeating: "\"\(payload)\"", count: 40).joined(separator: ",")
+        let rankJSON = Data("{\"fmt\":\"fstc/1\",\"domain\":\"offline-rankings\",\"shard\":\"rank:0\",\"pub\":1,\"dirEpoch\":1,\"cols\":{\"scopeKind\":[\(scopeKinds)],\"code\":[\(codes)],\"metric\":[\(metricsCol)],\"totalRanked\":[\(totals)],\"rowStart\":[\(starts)],\"rowCount\":[\(counts)],\"stat\":{\"subject\":[\(subjects)],\"rank\":[\(ranks)],\"score\":[\(scores)],\"pct\":[\(pcts)],\"fc\":[\(fcs)],\"played\":[\(played)],\"payload\":[\(payloads)]}}}".utf8)
+        let rankRef = OfflineShardRef(shardKey: "rank:0", sha256: String(repeating: "4", count: 64), wireBytes: 8, rawBytes: rankJSON.count, rows: 40)
+        _ = try await store.applyGlobal(.init(
+            manifests: [
+                "offline-meta": .init(status: .ready, position: "e1.1", publicationId: 1, dirEpoch: 1, reset: true, shards: [metaRef]),
+                "offline-dir": .init(status: .ready, position: "e1.1", publicationId: 1, dirEpoch: 1, reset: true, shards: [acctRef]),
+                "offline-boards": .init(status: .ready, position: "e1.1", publicationId: 1, dirEpoch: 1, reset: true, shards: [leadRef]),
+                "offline-rankings": .init(status: .ready, position: "e1.1", publicationId: 1, dirEpoch: 1, reset: true, shards: [rankRef]),
+            ],
+            shards: [
+                "offline-meta": ["meta": try OfflineShardCodec.decode(metaJSON, ref: metaRef, domain: "offline-meta", dirEpoch: 1)],
+                "offline-dir": ["acct:0": try OfflineShardCodec.decode(acctJSON, ref: acctRef, domain: "offline-dir", dirEpoch: 1)],
+                "offline-boards": ["inst:0:b0": try OfflineShardCodec.decode(leadJSON, ref: leadRef, domain: "offline-boards", dirEpoch: 1)],
+                "offline-rankings": ["rank:0": try OfflineShardCodec.decode(rankJSON, ref: rankRef, domain: "offline-rankings", dirEpoch: 1)],
+            ],
+            wantedSoloInstruments: [.lead]
+        ))
+        let metrics = await store.storageMetrics()
+        let songBytes = metrics[.topSongLeaderboards]?.bytes ?? 0
+        let globalBytes = metrics[.topGlobalLeaderboards]?.bytes ?? 0
+        XCTAssertGreaterThan(songBytes, 0)
+        XCTAssertGreaterThan(globalBytes, songBytes * 3, "Proportional bookkeeping must not inflate tiny song boards via 50/50 split (song=\(songBytes), global=\(globalBytes))")
+    }
+
+    func testStorageMetricsInvalidatesWhenAnotherStoreUpdatesOrReplacesDatabase() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("fna-shared-root-metrics-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store1 = OfflineSQLiteStore(rootDirectory: root)
+        let store2 = OfflineSQLiteStore(rootDirectory: root)
+
+        let acctJSON = Data(#"{"fmt":"fstc/1","domain":"offline-dir","shard":"acct:0","pub":1,"dirEpoch":1,"cols":{"ord":[1],"id":["00000000000000000000000000000001"],"name":["Alice"],"fold":["alice"]}}"#.utf8)
+        let acctRef = OfflineShardRef(shardKey: "acct:0", sha256: String(repeating: "1", count: 64), wireBytes: 8, rawBytes: acctJSON.count, rows: 1)
+        let leadJSON = Data(#"{"fmt":"fstc/1","domain":"offline-boards","shard":"inst:0:b0","pub":1,"dirEpoch":1,"cols":{"songId":["s1"],"reportedTotalEntries":[1],"localEntries":[1],"showTotals":[1],"rawMaxScore":[null],"leewayRemovedAbove":[null],"leewayExact":[null],"rowStart":[0],"rowCount":[1],"row":{"account":[1],"rank":[1],"apiRank":[1],"score":[100000],"accuracy":[1000000],"fl":[223],"season":[1],"pct":[1000000]}}}"#.utf8)
+        let leadRef = OfflineShardRef(shardKey: "inst:0:b0", sha256: String(repeating: "2", count: 64), wireBytes: 8, rawBytes: leadJSON.count, rows: 1)
+        let rankJSON = Data(#"{"fmt":"fstc/1","domain":"offline-rankings","shard":"rank:0","pub":2,"dirEpoch":1,"cols":{"scopeKind":[0],"code":["lead"],"metric":[0],"totalRanked":[1],"rowStart":[0],"rowCount":[1],"stat":{"subject":[1],"rank":[1],"score":[100000],"pct":[999000],"fc":[10],"played":[20],"payload":[null]}}}"#.utf8)
+        let rankRef = OfflineShardRef(shardKey: "rank:0", sha256: String(repeating: "3", count: 64), wireBytes: 8, rawBytes: rankJSON.count, rows: 1)
+
+        // 1. store1 commits song boards and warms its storageMetrics cache.
+        _ = try await store1.applyGlobal(.init(
+            manifests: [
+                "offline-dir": .init(status: .ready, position: "e1.1", publicationId: 1, dirEpoch: 1, reset: true, shards: [acctRef]),
+                "offline-boards": .init(status: .ready, position: "e1.1", publicationId: 1, dirEpoch: 1, reset: true, shards: [leadRef]),
+            ],
+            shards: [
+                "offline-dir": ["acct:0": try OfflineShardCodec.decode(acctJSON, ref: acctRef, domain: "offline-dir", dirEpoch: 1)],
+                "offline-boards": ["inst:0:b0": try OfflineShardCodec.decode(leadJSON, ref: leadRef, domain: "offline-boards", dirEpoch: 1)],
+            ],
+            wantedSoloInstruments: [.lead]
+        ))
+        let warm = await store1.storageMetrics()
+        XCTAssertGreaterThan(warm[.topSongLeaderboards]?.bytes ?? 0, 0)
+        XCTAssertNil(warm[.topGlobalLeaderboards])
+
+        // 2. store2 updates the same generation in place with global rankings; store1 must see the update immediately.
+        _ = try await store2.applyGlobal(.init(
+            manifests: [
+                "offline-rankings": .init(status: .ready, position: "e1.2", publicationId: 2, dirEpoch: 1, shards: [rankRef]),
+            ],
+            shards: [
+                "offline-rankings": ["rank:0": try OfflineShardCodec.decode(rankJSON, ref: rankRef, domain: "offline-rankings", dirEpoch: 1)],
+            ],
+            wantedSoloInstruments: [.lead]
+        ))
+        let afterInPlace = await store1.storageMetrics()
+        XCTAssertGreaterThan(afterInPlace[.topGlobalLeaderboards]?.bytes ?? 0, 0)
+
+        // 3. store2 clears a single domain; store1 must drop it immediately.
+        try await store2.clearDomain(.topSongLeaderboards)
+        let afterClearDomain = await store1.storageMetrics()
+        XCTAssertNil(afterClearDomain[.topSongLeaderboards])
+        XCTAssertGreaterThan(afterClearDomain[.topGlobalLeaderboards]?.bytes ?? 0, 0)
+
+        // 4. An external writer (bypassing OfflineSQLiteStore and its in-process mutation counter)
+        // modifies the active SQLite database directly; DiskStorageStamp must invalidate store1's cache.
+        let currentGen = try String(contentsOf: root.appendingPathComponent("current"), encoding: .utf8)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let dbPath = root.appendingPathComponent(currentGen).appendingPathComponent("festival.sqlite").path
+        var rawDB: OpaquePointer?
+        XCTAssertEqual(sqlite3_open_v2(dbPath, &rawDB, SQLITE_OPEN_READWRITE, nil), SQLITE_OK)
+        defer { sqlite3_close_v2(rawDB) }
+        XCTAssertEqual(
+            sqlite3_exec(
+                rawDB,
+                """
+                BEGIN IMMEDIATE;
+                DELETE FROM player_stat WHERE domain = 0;
+                DELETE FROM band_stat WHERE domain = 0;
+                DELETE FROM scope;
+                DELETE FROM shard WHERE domain = 'offline-rankings';
+                DELETE FROM domain_state WHERE domain = 'offline-rankings';
+                COMMIT;
+                """,
+                nil,
+                nil,
+                nil
+            ),
+            SQLITE_OK
+        )
+        let afterExternalWrite = await store1.storageMetrics()
+        XCTAssertNil(afterExternalWrite[.topGlobalLeaderboards], "DiskStorageStamp must invalidate cached metrics on external SQLite mutations")
+
+        // 5. store2 replaces the generation via clear(); store1 must observe an empty store.
+        let cleared = await store2.clear()
+        XCTAssertTrue(cleared)
+        let afterReplace = await store1.storageMetrics()
+        XCTAssertTrue(afterReplace.isEmpty, "store1 must invalidate cached storageMetrics after store2 clears/replaces the database: \(afterReplace)")
     }
 }

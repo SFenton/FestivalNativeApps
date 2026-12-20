@@ -58,6 +58,8 @@ final class UKSongDetailViewController:
     private struct BandKey: Hashable {
 
         let accountId: String?
+        let bandType: BandType?
+        let bandTeamKey: String?
     }
 
     private struct ShopTaskKey: Equatable {
@@ -342,6 +344,8 @@ final class UKSongDetailViewController:
     private func sessionChanged() {
         _ = session.syncToken(for: [.publication, .songs, .shop, .selectedPlayerScores, .selectedBandScores, .offlineData])
         _ = session.selectedPlayer?.accountId
+        _ = session.selectedBand?.bandType
+        _ = session.selectedBand?.teamKey
         _ = session.shopOffersById[song.songId]
         _ = session.shopError
         _ = session.currentShop?.publicationId
@@ -518,7 +522,7 @@ final class UKSongDetailViewController:
             return count
         }
         let bandCount: Int
-        if case let .loaded(payload) = bandPreviews {
+        if case let .loaded(payload, _) = bandPreviews {
             bandCount = payload.response.bands.reduce(0) { $0 + $1.entries.count }
         } else { bandCount = 0 }
         let viewport = scrollView.bounds.height
@@ -527,10 +531,14 @@ final class UKSongDetailViewController:
     }
 
     private func loadBandsIfNeeded(force: Bool = false) async {
-        let key = BandKey(accountId: session.selectedPlayer?.accountId)
+        let key = BandKey(
+            accountId: session.selectedPlayer?.accountId,
+            bandType: session.selectedBand?.bandType,
+            bandTeamKey: session.selectedBand?.teamKey
+        )
         guard force || bandKey != key else { return }
         guard let state = await SongBandPreviewLoader.load(session: session, songId: song.songId, accountId: key.accountId) else { return }
-        if force, case .failed = state, case .loaded = bandPreviews { return }
+        if force, bandKey == key, case .failed = state, case .loaded = bandPreviews { return }
         bandPreviews = state
         bandKey = key
         for view in bandViews.values { view.state = state }

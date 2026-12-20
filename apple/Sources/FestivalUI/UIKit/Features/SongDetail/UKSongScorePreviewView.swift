@@ -165,8 +165,13 @@ final class UKSongScorePreviewView: UIView, UKSongPreviewCard {
         _ = session.selectedPlayer
         _ = session.selectedPlayerScores[song.songId]?[instrument]
         _ = session.catalogCurrentSeason
+        _ = session.dataRouter.connectivity
         guard started else { return }
-        if case .loaded = state { reload(); return }
+        if case .loaded = state {
+            render()
+            reload()
+            return
+        }
         evaluate()
         render()
     }
@@ -205,7 +210,7 @@ final class UKSongScorePreviewView: UIView, UKSongPreviewCard {
         if case .loaded = state {} else { state = .loading; render() }
         do {
             let payload = try await context.session.leaderboard(
-                songId: song.songId, instrument: instrument, page: 1, top: 10, leeway: requested.leeway
+                songId: song.songId, instrument: instrument, page: 1, top: 10, leeway: requested.leeway, purpose: .preview
             )
             try Task.checkCancellation()
             guard requested == requestKey else { return }
@@ -217,7 +222,8 @@ final class UKSongScorePreviewView: UIView, UKSongPreviewCard {
             return
         } catch {
             guard !Task.isCancelled, requested == requestKey else { return }
-            if case .loaded = state {} else { state = .failed(error.localizedDescription) }
+            if case .loaded = state {} else if let error = error as? OfflineRoutingError { state = .unavailable(.offlineUnavailable(error.unavailability)) }
+            else { state = .failed(error.localizedDescription) }
         }
         task = nil
         loadingKey = nil
@@ -250,13 +256,23 @@ final class UKSongScorePreviewView: UIView, UKSongPreviewCard {
         switch state {
         case .loading: false
         case .failed, .unavailable: true
-        case let .loaded(payload): !payload.leaderboard.entries.isEmpty
+        case let .loaded(payload):
+            !payload.leaderboard.entries.isEmpty || payload.isLeewayTruncated || context.session.dataRouter.connectivity == .offline
         }
     }
 
     private func render() {
         var subtitle: String?
-        if case let .loaded(payload) = state { subtitle = SongDetailPlan.entriesSubtitle(payload) }
+        if case let .loaded(payload) = state {
+            if payload.isLeewayTruncated {
+                if payload.leaderboard.showLeaderboardEntryTotals == true {
+                    let total = payload.leaderboard.totalEntries
+                    subtitle = "\(total.formatted()) \(total == 1 ? "entry" : "entries")"
+                }
+            } else {
+                subtitle = SongDetailPlan.entriesSubtitle(payload)
+            }
+        }
         header.applySubtitle(subtitle)
         renderedLayout = rowLayout
         let next: UIView
@@ -303,11 +319,15 @@ final class UKSongScorePreviewView: UIView, UKSongPreviewCard {
     }
 
     private func viewFullButton() -> UIView {
-        UKPurpleActionButton(
+        let button = UKPurpleActionButton(
             title: ViewAllCta.viewFullLeaderboard, card: instrument.label,
             identifier: "fst.song-detail.leaderboard.\(instrument.rawValue)",
             detail: .songLeaderboard(song, instrument, 1), context: context
         )
+        let offline = context.session.dataRouter.connectivity == .offline
+        button.setOfflineDisabled(offline, title: offline ? ViewAllCta.fullLeaderboardAvailableOnline : ViewAllCta.viewFullLeaderboard,
+            card: instrument.label, hint: offline ? "Reconnect to view scores beyond the Top 10." : nil)
+        return button
     }
 
     private func failedBody(_ message: String) -> UIView {
@@ -346,11 +366,28 @@ final class UKSongScorePreviewView: UIView, UKSongPreviewCard {
         )
         let content: UIView
         if displayed.isEmpty && spotlight == nil {
-            let card = UKCardView(cornerRadius: 12)
-            let text = UKLabel("When scores are submitted for \(instrument.label), they will show up here on the next leaderboard update.")
-            text.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
-            card.embed(text, insets: UIEdgeInsets(top: 14, left: 14, bottom: 14, right: 14))
-            content = card
+            if payload.isLeewayTruncated {
+                let empty = UKLabel("No valid \(instrument.label) scores match the current invalid-score filter.")
+                empty.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+                empty.accessibilityIdentifier = "fst.song-detail.filtered-empty.\(instrument.rawValue)"
+                let section = UKGroupSectionView(rows: .padded)
+                section.setRows([empty, leewayNote(displayed.count)])
+                section.setAction(viewFullButton())
+                content = section
+            } else {
+                let text = UKLabel("When scores are submitted for \(instrument.label), they will show up here on the next leaderboard update.")
+                text.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+                if session.dataRouter.connectivity == .offline {
+                    let section = UKGroupSectionView(rows: .padded)
+                    section.setRows([text])
+                    section.setAction(viewFullButton())
+                    content = section
+                } else {
+                    let card = UKCardView(cornerRadius: 12)
+                    card.embed(text, insets: UIEdgeInsets(top: 14, left: 14, bottom: 14, right: 14))
+                    content = card
+                }
+            }
         } else {
             let all = displayed + [spotlight].compactMap { $0 }
             let columns = LeaderboardRowColumns.fit(
@@ -365,6 +402,7 @@ final class UKSongScorePreviewView: UIView, UKSongPreviewCard {
                 rows.append(row(spotlight, highlighted: true, isFooter: true, columns: columns)
                     .identified("fst.song-detail.spotlight.\(instrument.rawValue)"))
             }
+            if payload.isLeewayTruncated { rows.append(leewayNote(displayed.count)) }
             section.setRows(rows)
             section.setAction(showsViewFull ? viewFullButton() : nil)
             content = section
@@ -374,7 +412,7 @@ final class UKSongScorePreviewView: UIView, UKSongPreviewCard {
 
     private func row(_ entry: LeaderboardEntry, highlighted: Bool, isFooter: Bool, columns: LeaderboardRowColumns) -> UIView {
         let session = context.session
-        let route = SongPreviewSpotlightPolicy.route(
+        let route = isFooter && session.dataRouter.connectivity == .offline ? nil : SongPreviewSpotlightPolicy.route(
             for: entry, selected: session.selectedPlayer, song: song, instrument: instrument, isFooter: isFooter
         )
         let view = UKSongLeaderboardEntryRowView(
@@ -388,6 +426,12 @@ final class UKSongScorePreviewView: UIView, UKSongPreviewCard {
             }
         }
         return view
+    }
+
+    private func leewayNote(_ count: Int) -> UIView {
+        let note = UKLabel("Showing \(count) valid scores from offline Top 10. Reconnect for more filtered scores.", style: .footnote)
+        note.accessibilityIdentifier = "fst.song-detail.leeway-note.\(instrument.rawValue)"
+        return note
     }
 }
 

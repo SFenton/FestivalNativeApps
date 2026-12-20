@@ -292,7 +292,7 @@ struct SoloLeaderboardScreen: View {
                 // The first page failed: no header to keep yet.
                 ServiceStatusView(issue, title: "Leaderboard unavailable", retry: {
                     Task { await loadPage() }
-                }, onViewTop: { move(to: 1) })
+                }, action: fullBoardRetryAction(for: issue), onViewTop: nil)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -369,6 +369,16 @@ struct SoloLeaderboardScreen: View {
                 for entry in entries { profileAccess[entry.accountId] = await session.dataRouter.allowsProfile(entry.accountId) }
             }
         }
+        .onChange(of: session.dataRouter.connectivity) { old, new in
+            guard old != new else { return }
+            if new == .offline {
+                shownPayload = nil
+                settledKey = nil
+                state = .failed(.offlineUnavailable(.profileDetailRequiresConnection(.soloSongLeaderboard)))
+            } else {
+                Task { await loadPage() }
+            }
+        }
     }
 
     // MARK: Rows
@@ -422,6 +432,16 @@ struct SoloLeaderboardScreen: View {
     /// spinner (load-transition R4, issue #316). It is as tall as the visible rows, so
     /// the List keeps a collapsed header under the bar instead of clamping it back.
     ///
+    private func fullBoardRetryAction(for issue: ServiceIssue) -> StatusAction? {
+        if case .offlineUnavailable(.profileDetailRequiresConnection(.soloSongLeaderboard)) = issue {
+            return .retry {
+                session.dataRouter.retry()
+                Task { await loadPage() }
+            }
+        }
+        return nil
+    }
+
     /// - Parameter issue: The failure to show; nil while loading.
     /// - Returns: A full-width List row.
     private func resultArea(_ issue: ServiceIssue?) -> some View {
@@ -429,7 +449,7 @@ struct SoloLeaderboardScreen: View {
             if let issue {
                 ServiceStatusView(issue, title: "Leaderboard unavailable", retry: {
                     Task { await loadPage() }
-                }, onViewTop: { move(to: 1) })
+                }, action: fullBoardRetryAction(for: issue), onViewTop: nil)
             } else {
                 Color.clear
                     .accessibilityHidden(true)
@@ -450,7 +470,7 @@ struct SoloLeaderboardScreen: View {
     private var bottomChrome: some View {
         let spacing = chromeSpacing
         return VStack(spacing: 0) {
-            if pinsFooter {
+            if pinsFooter, shownPayload != nil {
                 selectedPlayerFooter(horizontalPadding: 16)
                     .padding(.top, spacing.footerTop)
                     .padding(.bottom, spacing.footerBottom)
@@ -459,7 +479,7 @@ struct SoloLeaderboardScreen: View {
                 RankingsPagerView(
                     page: page, totalPages: shownPayload.leaderboard.pageCount,
                     idPrefix: "fst.song-leaderboard", topPadding: spacing.pagerTop,
-                    offlinePageLimit: session.dataRouter.connectivity == .offline ? OfflineSyncLimits.maxOfflinePage : nil
+                    offlinePageLimit: nil
                 ) { destination in
                     move(to: destination)
                 }
@@ -700,7 +720,7 @@ struct SoloLeaderboardScreen: View {
             let corrected = LeaderboardPaging.corrected(
                 requested: requested.page, totalPages: payload.leaderboard.pageCount
             )
-            if corrected != requested.page, session.dataRouter.connectivity != .offline || requested.page <= OfflineSyncLimits.maxOfflinePage {
+            if corrected != requested.page {
                 move(to: corrected)
                 return
             }
@@ -716,6 +736,12 @@ struct SoloLeaderboardScreen: View {
             if requested == requestKey, loadGeneration == generation, !isBackground { state = .loading }
         } catch {
             if requested == requestKey, loadGeneration == generation {
+                if error is OfflineRoutingError {
+                    shownPayload = nil
+                    settledKey = nil
+                    state = .failed(ServiceIssue(error))
+                    return
+                }
                 if isBackground, settledKey == requested, case .loaded = state { return }
                 state = .failed(ServiceIssue(error))
             }

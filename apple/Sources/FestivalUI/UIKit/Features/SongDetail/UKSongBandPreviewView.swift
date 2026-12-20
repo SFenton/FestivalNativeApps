@@ -24,8 +24,21 @@ final class UKSongBandPreviewView: UIView, UKSongPreviewCard {
     private var loadedSection: UKGroupSectionView?
     private var rowsByID: [String: UKSongBandRowView] = [:]
     private var rowIDs: [String] = []
+    private var showedOfflineNote = false
     private var retainedPayload: SongBandLeaderboardsPayload?
-    private var lastFreshness: (Int?, Int?, SyncConnectivityState)?
+    private var playerBandTypes: Set<BandType> = []
+    private struct FreshnessState: Equatable {
+        let publicationId: Int?
+        let unresolvedPublicationId: Int?
+        let connectivity: SyncConnectivityState
+        let bandType: BandType?
+        let teamKey: String?
+        let bandScoresRevision: Int
+        let hasCurrentBandScores: Bool
+    }
+
+    private var ctaButton: UKPurpleActionButton?
+    private var lastFreshness: FreshnessState?
     private let observations = UKObservationBag()
     private var syncObserver: UKSyncRefreshObserver?
     private lazy var profileAccess = UKLeaderboardProfileAccess(session: context.session) { [weak self] in self?.render() }
@@ -81,16 +94,24 @@ final class UKSongBandPreviewView: UIView, UKSongPreviewCard {
         observations.observe { [weak self] in
             guard let self else { return }
             _ = self.context.session.offlineDataSyncRevision
-            let freshness = (
-                self.context.session.publicationId,
-                self.context.session.unresolvedPublicationId,
-                self.context.session.dataRouter.connectivity
+            let bandScoresRevision = self.context.session.selectedBandScoresSyncRevision
+            let hasCurrentBandScores = self.context.session.hasCurrentBandScores(
+                forCatalogue: self.retainedPayload?.observedPublicationId
             )
-            let changed = self.lastFreshness.map { $0 != freshness } ?? false
+            let freshness = FreshnessState(
+                publicationId: self.context.session.publicationId,
+                unresolvedPublicationId: self.context.session.unresolvedPublicationId,
+                connectivity: self.context.session.dataRouter.connectivity,
+                bandType: self.context.session.selectedBand?.bandType,
+                teamKey: self.context.session.selectedBand?.teamKey,
+                bandScoresRevision: bandScoresRevision,
+                hasCurrentBandScores: hasCurrentBandScores
+            )
+            let changed = self.lastFreshness != nil && self.lastFreshness != freshness
             self.lastFreshness = freshness
             if changed, self.retainedPayload != nil { self.render() }
         }
-        syncObserver = UKSyncRefreshObserver(session: context.session, domains: [.offlineData], view: self) { [weak self] in
+        syncObserver = UKSyncRefreshObserver(session: context.session, domains: [.offlineData, .selectedBandScores, .publication], view: self) { [weak self] in
             self?.render()
         }
         render()
@@ -102,17 +123,63 @@ final class UKSongBandPreviewView: UIView, UKSongPreviewCard {
     /// The header, for Quick Links' rotor.
     var headerElement: UIView { header }
 
+    private func effectivePreview(from payload: SongBandLeaderboardsPayload) -> SongBandLeaderboardPreview {
+        let preview = payload.response.preview(for: bandType)
+        guard let selectedBandEntry = preview.selectedBandEntry else { return preview }
+        let matchesSelected = context.session.selectedBand.map {
+            $0.bandType.rawValue == selectedBandEntry.bandType && $0.teamKey == selectedBandEntry.teamKey
+        } ?? false
+        let matchesCurrentScore: Bool = {
+            guard context.session.hasCurrentBandScores(forCatalogue: payload.observedPublicationId),
+                  let current = context.session.selectedBandScores[song.songId],
+                  current.rank > 10 else { return false }
+            return current.rank == selectedBandEntry.rank && current.score == selectedBandEntry.score
+        }()
+        guard !(matchesSelected && matchesCurrentScore) else { return preview }
+        return SongBandLeaderboardPreview(
+            bandType: preview.bandType,
+            totalEntries: preview.totalEntries,
+            entries: preview.entries,
+            selectedPlayerEntry: preview.selectedPlayerEntry,
+            selectedBandEntry: nil
+        )
+    }
+
+    private func subtitle(for payload: SongBandLeaderboardsPayload) -> String? {
+        let preview = effectivePreview(from: payload)
+        if preview.entries.isEmpty && preview.footerEntry == nil { return "No scores recorded yet" }
+        guard payload.response.showLeaderboardEntryTotals == true else { return nil }
+        let total = preview.totalEntries
+        return "\(total.formatted()) \(total == 1 ? "band" : "bands")"
+    }
+
     private func render() {
         var subtitle: String?
-        if case let .loaded(payload) = state {
+        if case let .loaded(payload, types) = state {
             retainedPayload = payload
-            subtitle = SongDetailPlan.bandSubtitle(payload.response, bandType: bandType)
+            playerBandTypes = types
+            subtitle = self.subtitle(for: payload)
         }
+        updateCTA()
         if let retainedPayload {
             switch state {
             case .loading, .failed:
+                let retainedSubtitle = self.subtitle(for: retainedPayload)
+                subtitleLabel.text = retainedSubtitle
+                subtitleLabel.isHidden = retainedSubtitle == nil
+                header.accessibilityLabel = [bandType.label, retainedSubtitle].compactMap { $0 }.joined(separator: ", ")
                 updateDisclosure()
-                updateRetainedRowAccess(retainedPayload.response.preview(for: bandType))
+                let next = rows(effectivePreview(from: retainedPayload))
+                if currentBody !== next {
+                    currentBody?.removeFromSuperview()
+                    next.translatesAutoresizingMaskIntoConstraints = false
+                    body.addSubview(next)
+                    NSLayoutConstraint.activate([
+                        next.leadingAnchor.constraint(equalTo: body.leadingAnchor), next.trailingAnchor.constraint(equalTo: body.trailingAnchor),
+                        next.topAnchor.constraint(equalTo: body.topAnchor), next.bottomAnchor.constraint(equalTo: body.bottomAnchor),
+                    ])
+                    currentBody = next
+                }
                 return
             case .loaded:
                 break
@@ -143,8 +210,8 @@ final class UKSongBandPreviewView: UIView, UKSongPreviewCard {
             }, navigator: context.navigator)
             status.accessibilityIdentifier = "fst.song-detail.band-error.\(bandType.rawValue)"
             next = status
-        case let .loaded(payload):
-            next = rows(payload.response.preview(for: bandType))
+        case let .loaded(payload, _):
+            next = rows(effectivePreview(from: payload))
         }
         if currentBody === next { return }
         currentBody?.removeFromSuperview()
@@ -181,23 +248,19 @@ final class UKSongBandPreviewView: UIView, UKSongPreviewCard {
         disclosureHost.isHidden = false
     }
 
-    private func updateRetainedRowAccess(_ preview: SongBandLeaderboardPreview) {
-        let displayed = Array(preview.entries.prefix(10))
-        let footer = preview.footerEntry
-        profileAccess.update(bands: (displayed + (footer.map { [$0] } ?? [])).map { ($0.bandId, bandType, $0.teamKey) })
-        for entry in displayed {
-            let id = entry.bandId.isEmpty ? entry.teamKey : entry.bandId
-            rowsByID[id]?.setAllowsBand(profileAccess.allowsBand(entry.bandId, type: bandType, team: entry.teamKey))
-        }
-        if let footer {
-            let id = footer.bandId.isEmpty ? footer.teamKey : footer.bandId
-            rowsByID[id]?.setAllowsBand(true)
-        }
+    private func updateCTA() {
+        let offline = context.session.dataRouter.connectivity == .offline
+        ctaButton?.setOfflineDisabled(offline, title: offline ? ViewAllCta.fullLeaderboardAvailableOnline : ViewAllCta.viewFullLeaderboard,
+            card: bandType.label, hint: offline ? "Reconnect to view scores beyond the Top 10." : nil)
     }
 
     private func rows(_ preview: SongBandLeaderboardPreview) -> UIView {
         let displayed = Array(preview.entries.prefix(10))
         let footer = preview.footerEntry
+        let offline = context.session.dataRouter.connectivity == .offline
+        let showNote = offline && context.session.selectedPlayer != nil && footer == nil
+            && !displayed.contains(where: { entry in entry.members.contains { $0.accountId.caseInsensitiveCompare(context.session.selectedPlayer?.accountId ?? "") == .orderedSame } })
+            && playerBandTypes.contains(bandType)
         profileAccess.update(bands: (displayed + (footer.map { [$0] } ?? [])).map { ($0.bandId, bandType, $0.teamKey) })
         if displayed.isEmpty && footer == nil {
             if let section = loadedSection {
@@ -205,44 +268,68 @@ final class UKSongBandPreviewView: UIView, UKSongPreviewCard {
                 loadedSection = nil
                 rowIDs = []
                 rowsByID.removeAll()
+                ctaButton = nil
             }
-            let card = UKCardView(cornerRadius: 12)
             let text = UKLabel("When \(bandType.label) scores are submitted for this song, they will show up here on the next leaderboard update.")
             text.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
-            card.embed(text, insets: UIEdgeInsets(top: 14, left: 14, bottom: 14, right: 14))
-            card.accessibilityIdentifier = "fst.song-detail.band-empty.\(bandType.rawValue)"
-            return card
+            text.accessibilityIdentifier = "fst.song-detail.band-empty.\(bandType.rawValue)"
+            guard offline else {
+                let card = UKCardView(cornerRadius: 12)
+                card.embed(text, insets: UIEdgeInsets(top: 14, left: 14, bottom: 14, right: 14))
+                card.accessibilityIdentifier = "fst.song-detail.band-empty.\(bandType.rawValue)"
+                return card
+            }
+            let section = UKGroupSectionView(rows: .padded)
+            var emptyRows: [UIView] = [text]
+            if showNote {
+                let note = UKLabel("Reconnect to see if your \(bandType.label) band ranked outside the Top 10 on this song.", style: .footnote)
+                note.accessibilityIdentifier = "fst.song-detail.band-offline-note.\(bandType.rawValue)"
+                emptyRows.append(note)
+            }
+            section.setRows(emptyRows)
+            let button = UKPurpleActionButton(title: ViewAllCta.viewFullLeaderboard, card: bandType.label,
+                identifier: "fst.song-detail.band-leaderboard.\(bandType.rawValue)",
+                detail: .songBandLeaderboard(song, bandType: bandType.rawValue), context: context)
+            ctaButton = button
+            section.setAction(button)
+            updateCTA()
+            return section
         }
         let section = loadedSection ?? UKGroupSectionView(rows: .flush(separatorInset: 12))
         let isNew = loadedSection == nil
         loadedSection = section
-        var views: [UKSongBandRowView] = displayed.enumerated().map { index, entry in
+        let rows: [UKSongBandRowView] = displayed.enumerated().map { index, entry in
             let id = entry.bandId.isEmpty ? entry.teamKey : entry.bandId
             let row = rowsByID[id] ?? makeRow(entry, highlighted: preview.isSelected(entry), route: nil)
             row.update(entry: entry, highlighted: preview.isSelected(entry), route: nil)
             row.setAllowsBand(profileAccess.allowsBand(entry.bandId, type: bandType, team: entry.teamKey))
             return row.identified("fst.song-detail.band-row.\(bandType.rawValue).\(index)")
         }
+        var views: [UIView] = rows
         if let footer {
             let id = footer.bandId.isEmpty ? footer.teamKey : footer.bandId
             let route = SongBandRowNavigation.previewRoute(for: footer, song: song, bandType: bandType, isAppended: true)
-            let row = rowsByID[id] ?? makeRow(
-                footer, highlighted: true,
-                route: route
-            )
+            let row = rowsByID[id] ?? makeRow(footer, highlighted: true, route: route)
             row.update(entry: footer, highlighted: true, route: route)
-            row.setAllowsBand(true)
+            row.setAllowsBand(!offline)
+            rowsByID[id] = row
             views.append(row.identified("fst.song-detail.band-selected.\(bandType.rawValue)"))
+        }
+        if showNote {
+            let note = UKLabel("Reconnect to see if your \(bandType.label) band ranked outside the Top 10 on this song.", style: .footnote)
+            note.accessibilityIdentifier = "fst.song-detail.band-offline-note.\(bandType.rawValue)"
+            views.append(note)
         }
         let ids = displayed.map { $0.bandId.isEmpty ? $0.teamKey : $0.bandId }
             + (footer.map { [$0.bandId.isEmpty ? $0.teamKey : $0.bandId] } ?? [])
-        if ids != rowIDs || isNew {
+        if ids != rowIDs || isNew || showedOfflineNote != showNote {
             section.setRows(views)
             rowIDs = ids
         }
+        showedOfflineNote = showNote
         let wanted = Set(ids)
         rowsByID = rowsByID.filter { wanted.contains($0.key) }
-        for (id, view) in zip(ids, views) { rowsByID[id] = view }
+        for (id, view) in zip(ids, views.compactMap { $0 as? UKSongBandRowView }) { rowsByID[id] = view }
         let entries = displayed.map { (entry: $0, highlighted: preview.isSelected($0)) }
             + (footer.map { [(entry: $0, highlighted: true)] } ?? [])
         section.observeWidth { [weak self] width, traits in
@@ -251,12 +338,15 @@ final class UKSongBandPreviewView: UIView, UKSongPreviewCard {
             self.rowIDs.compactMap { self.rowsByID[$0] }.forEach { $0.applyFooterLayout(layout, traits: traits) }
         }
         if isNew {
-            section.setAction(UKPurpleActionButton(
+            let button = UKPurpleActionButton(
                 title: ViewAllCta.viewFullLeaderboard, card: bandType.label,
                 identifier: "fst.song-detail.band-leaderboard.\(bandType.rawValue)",
                 detail: .songBandLeaderboard(song, bandType: bandType.rawValue), context: context
-            ))
+            )
+            ctaButton = button
+            section.setAction(button)
         }
+        updateCTA()
         return section
     }
 

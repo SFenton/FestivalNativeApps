@@ -359,6 +359,16 @@ struct SongBandLeaderboardContent: View {
             lastSyncToken = token
             await InPlaceRefreshTask.run { await load() }
         }
+        .onChange(of: session.dataRouter.connectivity) { old, new in
+            guard old != new else { return }
+            if new == .offline {
+                shown = nil
+                settledKey = nil
+                state = .failed(.offlineUnavailable(.profileDetailRequiresConnection(.bandSongLeaderboard)))
+            } else {
+                Task { await load() }
+            }
+        }
         .task(id: requestKey) { await load() }
     }
 
@@ -416,7 +426,7 @@ struct SongBandLeaderboardContent: View {
                 RankingsPagerView(
                     page: page, totalPages: payload.leaderboard.pageCount,
                     idPrefix: "fst.song-band-leaderboard", topPadding: spacing.pagerTop,
-                    offlinePageLimit: session.dataRouter.connectivity == .offline ? OfflineSyncLimits.maxOfflinePage : nil
+                    offlinePageLimit: nil
                 ) { destination in
                     page = destination
                 }
@@ -558,6 +568,16 @@ struct SongBandLeaderboardContent: View {
     ///
     /// - Parameter proxy: The page's scroll reader, to bring a focused row into view.
     /// - Returns: The content for the current state; nothing while loading.
+    private func fullBoardRetryAction(for issue: ServiceIssue) -> StatusAction? {
+        if case .offlineUnavailable(.profileDetailRequiresConnection(.bandSongLeaderboard)) = issue {
+            return .retry {
+                session.dataRouter.retry()
+                Task { await load() }
+            }
+        }
+        return nil
+    }
+
     @ViewBuilder
     private func gatedContent(proxy: ScrollViewProxy) -> some View {
         switch state {
@@ -566,7 +586,7 @@ struct SongBandLeaderboardContent: View {
         case let .failed(issue):
             ServiceStatusView(issue, title: "Band scores unavailable", retry: {
                 Task { await load() }
-            }, onViewTop: { page = 1 })
+            }, action: fullBoardRetryAction(for: issue), onViewTop: nil)
             .frame(maxWidth: .infinity, minHeight: gateMinHeight)
         case let .loaded(result):
             let payload = result.payload
@@ -695,6 +715,12 @@ struct SongBandLeaderboardContent: View {
             return
         } catch {
             guard requested == requestKey, loadGeneration == generation else { return }
+            if error is OfflineRoutingError {
+                shown = nil
+                settledKey = nil
+                state = .failed(ServiceIssue(error))
+                return
+            }
             if isBackground, settledKey == requested, case .loaded = state { return }
             state = .failed(ServiceIssue(error))
         }

@@ -142,6 +142,11 @@ struct SongScorePreview: View {
     /// service asks for totals (`showLeaderboardEntryTotals`).
     private var entriesSubtitle: String? {
         guard case let .loaded(payload) = state else { return nil }
+        if payload.isLeewayTruncated {
+            guard payload.leaderboard.showLeaderboardEntryTotals == true else { return nil }
+            let total = payload.leaderboard.totalEntries
+            return "\(total.formatted()) \(total == 1 ? "entry" : "entries")"
+        }
         return SongDetailPlan.entriesSubtitle(payload)
     }
 
@@ -152,7 +157,8 @@ struct SongScorePreview: View {
         switch state {
         case .loading: false
         case .failed, .unavailable: true
-        case let .loaded(payload): !payload.leaderboard.entries.isEmpty
+        case let .loaded(payload):
+            !payload.leaderboard.entries.isEmpty || payload.isLeewayTruncated || session.dataRouter.connectivity == .offline
         }
     }
 
@@ -194,17 +200,22 @@ struct SongScorePreview: View {
     /// spoken name adds the instrument after the visible label (view-all-cta R4)
     /// because nine otherwise identical actions share the page.
     private var viewFullLink: some View {
-        // The full board opens in the trailing pane where Song Detail can split.
-        ListDetailLink(value: AppRoute.songLeaderboard(song, instrument, 1)) {
-            PurpleActionLabel(title: ViewAllCta.viewFullLeaderboard)
+        let offline = session.dataRouter.connectivity == .offline
+        let title = offline ? ViewAllCta.fullLeaderboardAvailableOnline : ViewAllCta.viewFullLeaderboard
+        return Group {
+            if offline {
+                Button {} label: { PurpleActionLabel(title: title, iconSystemName: "wifi.slash", isEnabled: false) }
+                    .disabled(true)
+                    .accessibilityHint("Reconnect to view scores beyond the Top 10.")
+            } else {
+                ListDetailLink(value: AppRoute.songLeaderboard(song, instrument, 1)) {
+                    PurpleActionLabel(title: title)
+                }
+            }
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(PurpleActionName.spoken(
-            ViewAllCta.viewFullLeaderboard, card: instrument.label
-        ))
-        .accessibilityIdentifier(
-            "fst.song-detail.leaderboard.\(instrument.rawValue)"
-        )
+        .accessibilityLabel(PurpleActionName.spoken(title, card: instrument.label))
+        .accessibilityIdentifier("fst.song-detail.leaderboard.\(instrument.rawValue)")
     }
 
     /// Keep every response's freshness separate from its visible score rows.
@@ -226,18 +237,42 @@ struct SongScorePreview: View {
             displayed: displayed
         )
         if displayed.isEmpty && spotlight == nil {
-            // Web `InstrumentEmptyState` subtitle (`songDetail.noScoresSubtitle`); the
-            // header subtitle already says "No scores recorded yet".
-            Text(
-                "When scores are submitted for \(instrument.label), they will show up here "
-                    + "on the next leaderboard update."
-            )
-            .foregroundStyle(FestivalText.primary)
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-            .padding(14)
-            .festivalCard(cornerRadius: 12)
-            .festivalFadeInOnAppear()
+            if payload.isLeewayTruncated {
+                FestivalGlassSection(rows: .padded) {
+                    Text("No valid \(instrument.label) scores match the current invalid-score filter.")
+                        .foregroundStyle(FestivalText.primary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .accessibilityIdentifier("fst.song-detail.filtered-empty.\(instrument.rawValue)")
+                    leewayNote(displayed.count)
+                } action: {
+                    viewFullLink
+                }
+                .festivalFadeInOnAppear()
+            } else {
+                // Web `InstrumentEmptyState` subtitle (`songDetail.noScoresSubtitle`); the
+                // header subtitle already says "No scores recorded yet".
+                let emptyCopy = Text(
+                    "When scores are submitted for \(instrument.label), they will show up here "
+                        + "on the next leaderboard update."
+                )
+                .foregroundStyle(FestivalText.primary)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                if session.dataRouter.connectivity == .offline {
+                    FestivalGlassSection(rows: .padded) {
+                        emptyCopy
+                    } action: {
+                        viewFullLink
+                    }
+                    .festivalFadeInOnAppear()
+                } else {
+                    emptyCopy
+                        .padding(14)
+                        .festivalCard(cornerRadius: 12)
+                        .festivalFadeInOnAppear()
+                }
+            }
         } else {
             // The top ten and the spotlight row are entries in one group card, like the
             // Rivals cards (issue #381), ending with View Full Leaderboard inside it (#382).
@@ -261,6 +296,7 @@ struct SongScorePreview: View {
                             "fst.song-detail.spotlight.\(instrument.rawValue)"
                         )
                 }
+                if payload.isLeewayTruncated { leewayNote(displayed.count) }
             } action: {
                 if showsViewFull {
                     viewFullLink
@@ -293,7 +329,7 @@ struct SongScorePreview: View {
     private func previewRow(
         _ entry: LeaderboardEntry, highlighted: Bool, isFooter: Bool = false
     ) -> some View {
-        let route = SongPreviewSpotlightPolicy.route(
+        let route = isFooter && session.dataRouter.connectivity == .offline ? nil : SongPreviewSpotlightPolicy.route(
             for: entry, selected: session.selectedPlayer,
             song: song, instrument: instrument, isFooter: isFooter
         )
@@ -338,7 +374,7 @@ struct SongScorePreview: View {
         do {
             let payload = try await session.leaderboard(
                 songId: song.songId, instrument: instrument,
-                page: 1, top: 10, leeway: requested.leeway
+                page: 1, top: 10, leeway: requested.leeway, purpose: .preview
             )
             try Task.checkCancellation()
             guard requested == requestKey, loadGeneration == generation else { return }
@@ -354,6 +390,13 @@ struct SongScorePreview: View {
             if let error = error as? OfflineRoutingError { state = .unavailable(.offlineUnavailable(error.unavailability)) }
             else { state = .failed(error.localizedDescription) }
         }
+    }
+
+    private func leewayNote(_ count: Int) -> some View {
+        Text("Showing \(count) valid scores from offline Top 10. Reconnect for more filtered scores.")
+            .font(.footnote)
+            .foregroundStyle(FestivalText.primary)
+            .accessibilityIdentifier("fst.song-detail.leeway-note.\(instrument.rawValue)")
     }
 }
 
@@ -423,7 +466,7 @@ enum SongPreviewSpotlightPolicy {
     static func footerEntry(
         selected: SelectedPlayerIdentity?, score: PlayerScore?, displayed: [LeaderboardEntry]
     ) -> LeaderboardEntry? {
-        guard let selected, let score, let rank = score.rank, score.score > 0,
+        guard let selected, let score, let rank = score.rank, rank > 10, score.score > 0,
               !displayed.contains(where: { isSelected($0, selected: selected) }) else {
             return nil
         }

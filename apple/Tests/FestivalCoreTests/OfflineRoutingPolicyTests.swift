@@ -47,16 +47,18 @@ final class OfflineRoutingPolicyTests: XCTestCase {
     }
 
     func testBoardBoundariesAndCoveragePrecedence() {
-        let board = OfflineReadRequest.songSoloBoard(songId: "s", instrument: .lead, page: 8, pageSize: 25, leeway: -5)
+        let board = OfflineReadRequest.songSoloBoard(songId: "s", instrument: .lead, page: 1, pageSize: 10, leeway: -5, purpose: .preview)
         let covered = OfflineBoardCoverage(hasCommittedRow: true, validRowCount: 200, isExhausted: false)
         XCTAssertEqual(OfflineRoutingPolicy.route(board, input(board: covered)), .local(stale: false))
-        XCTAssertEqual(OfflineRoutingPolicy.route(board, input(board: .init(hasCommittedRow: true, validRowCount: 190, isExhausted: false))),
-                       .unavailable(.beyondTopN(limit: 200, requestedPage: 8, leewayTruncated: true)))
+        XCTAssertEqual(OfflineRoutingPolicy.route(board, input(board: .init(hasCommittedRow: true, validRowCount: 7, isExhausted: false))),
+                       .local(stale: false))
+        XCTAssertEqual(OfflineRoutingPolicy.route(board, input(.online, board: .init(hasCommittedRow: true, validRowCount: 7, isExhausted: false))),
+                       .live(fallback: .none))
         XCTAssertEqual(OfflineRoutingPolicy.route(board, input(board: .init(hasCommittedRow: true, validRowCount: 0, isExhausted: true))),
-                       .localClampedPage(1, stale: false))
-        let ninth = OfflineReadRequest.songSoloBoard(songId: "s", instrument: .lead, page: 9, pageSize: 25, leeway: nil)
+                       .local(stale: false))
+        let ninth = OfflineReadRequest.songSoloBoard(songId: "s", instrument: .lead, page: 9, pageSize: 25, leeway: nil, purpose: .preview)
         XCTAssertEqual(OfflineRoutingPolicy.route(ninth, input(.online)), .live(fallback: .none))
-        XCTAssertEqual(OfflineRoutingPolicy.route(ninth, input()), .unavailable(.beyondTopN(limit: 200, requestedPage: 9)))
+        XCTAssertEqual(OfflineRoutingPolicy.route(ninth, input()), .unavailable(.beyondTopN(limit: 10, requestedPage: 9)))
         XCTAssertEqual(OfflineRoutingPolicy.route(board, input(instruments: [.bass])),
                        .unavailable(.sync(.make(surface: .songLeaderboards, reason: .instrumentExcluded(.lead)))))
     }
@@ -109,21 +111,23 @@ final class OfflineRoutingPolicyTests: XCTestCase {
         for (fetched, pages) in [(0, 1), (1, 1), (25, 1), (26, 2), (175, 7), (176, 8), (200, 8), (500, 8)] {
             XCTAssertEqual(RankingsPagerState.localPageLimit(fetchedRowCount: fetched), pages)
         }
-        let page = OfflineReadRequest.songBandBoard(songId: "s", bandType: .duets, page: 8, pageSize: 25)
+        let page = OfflineReadRequest.songBandBoard(songId: "s", bandType: .duets, page: 1, pageSize: 10, purpose: .preview)
         XCTAssertEqual(OfflineRoutingPolicy.route(page, input(board: .init(hasCommittedRow: true, validRowCount: 200, isExhausted: false), instruments: [.bass])),
                        .local(stale: false))
         XCTAssertEqual(OfflineRoutingPolicy.route(page, input(board: .init(hasCommittedRow: false, validRowCount: 200, isExhausted: false))),
                        .unavailable(.sync(.make(surface: .songLeaderboards, reason: .notYetSynced(.topSongLeaderboards)))))
+        XCTAssertEqual(OfflineRoutingPolicy.route(.songBandBoard(songId: "s", bandType: .duets, page: 2, pageSize: 10, purpose: .preview), input()),
+                       .unavailable(.beyondTopN(limit: 10, requestedPage: 2)))
     }
 
     func testComboSongBandBoardsAreOnlineOnly() {
         let board = OfflineBoardCoverage(hasCommittedRow: true, validRowCount: 200, isExhausted: false)
-        let plain = OfflineReadRequest.songBandBoard(songId: "s", bandType: .duets, page: 1, pageSize: 25)
+        let plain = OfflineReadRequest.songBandBoard(songId: "s", bandType: .duets, page: 1, pageSize: 10, purpose: .preview)
         let filtered = OfflineReadRequest.songBandBoard(songId: "s", bandType: .duets, combo: "03", page: 1, pageSize: 25)
         XCTAssertEqual(plain.domain(isSelectedSubject: false), .topSongLeaderboards)
         XCTAssertNil(filtered.domain(isSelectedSubject: false))
         XCTAssertEqual(OfflineRoutingPolicy.route(plain, input(board: board)), .local(stale: false))
-        XCTAssertEqual(OfflineRoutingPolicy.route(filtered, input(board: board)), .unavailable(.onlineOnly))
+        XCTAssertEqual(OfflineRoutingPolicy.route(filtered, input(board: board)), .unavailable(.profileDetailRequiresConnection(.bandSongLeaderboard)))
         XCTAssertEqual(OfflineRoutingPolicy.route(filtered, input(.online, board: board)), .live(fallback: .none))
     }
 
@@ -207,10 +211,10 @@ final class OfflineRoutingPolicyTests: XCTestCase {
             .globalRankings(scope: .instrument(.lead), rankBy: "totalscore", page: 2, pageSize: 25),
             .globalRankings(scope: .combo(RankingCombo(instruments: [.lead, .bass])!), rankBy: "totalscore", page: 2, pageSize: 25),
             .bandRankings(bandType: .duets, comboId: nil, rankBy: "totalscore", page: 2, pageSize: 25),
-            .songSoloBoard(songId: "s", instrument: .lead, page: 2, pageSize: 25, leeway: -5),
-            .songBandBoard(songId: "s", bandType: .duets, page: 2, pageSize: 25),
+            .songSoloBoard(songId: "s", instrument: .lead, page: 1, pageSize: 10, leeway: -5, purpose: .preview),
+            .songBandBoard(songId: "s", bandType: .duets, page: 1, pageSize: 10, purpose: .preview),
         ]
-        for request in requests {
+        for (index, request) in requests.enumerated() {
             let exhausted = OfflineBoardCoverage(hasCommittedRow: true, validRowCount: 10, isExhausted: true)
             let truncated = OfflineBoardCoverage(hasCommittedRow: true, validRowCount: 10, isExhausted: false)
             let stale = OfflineRoutingInput(connectivity: .online, domains: input().domains, liveObservedPublicationId: 8,
@@ -220,9 +224,45 @@ final class OfflineRoutingPolicyTests: XCTestCase {
             let limited = OfflineRoutingInput(connectivity: .online, domains: input().domains, liveObservedPublicationId: 8,
                 boardCoverage: truncated)
             XCTAssertEqual(OfflineRoutingPolicy.route(request, limited), .live(fallback: .staleLocal))
-            XCTAssertNil(OfflineRoutingPolicy.offlineFallbackPage(for: request, from: limited))
+            if index >= 3 { XCTAssertEqual(OfflineRoutingPolicy.offlineFallbackPage(for: request, from: limited), 1) }
+            else { XCTAssertNil(OfflineRoutingPolicy.offlineFallbackPage(for: request, from: limited)) }
             let offline = OfflineRoutingInput(connectivity: .offline, domains: input().domains, liveObservedPublicationId: 7, boardCoverage: truncated)
-            XCTAssertEqual(OfflineRoutingPolicy.route(request, offline), .unavailable(.beyondTopN(limit: 200, requestedPage: 2, leewayTruncated: true)))
+            if index == 3 { XCTAssertEqual(OfflineRoutingPolicy.route(request, offline), .local(stale: false)) }
+            else if index == 4 { XCTAssertEqual(OfflineRoutingPolicy.route(request, offline), .local(stale: false)) }
+            else { XCTAssertEqual(OfflineRoutingPolicy.route(request, offline), .unavailable(.beyondTopN(limit: 200, requestedPage: 2, leewayTruncated: true))) }
         }
+    }
+
+    func testFullSongBoardsAreOnlineOnlyBeforeDomainCheck() {
+        let solo = OfflineReadRequest.songSoloBoard(songId: "s", instrument: .lead, page: 1, pageSize: 25, leeway: nil)
+        let band = OfflineReadRequest.songBandBoard(songId: "s", bandType: .duets, page: 1, pageSize: 25)
+        XCTAssertNil(solo.domain(isSelectedSubject: false))
+        XCTAssertNil(band.domain(isSelectedSubject: false))
+        XCTAssertEqual(OfflineRoutingPolicy.route(solo, .init(connectivity: .offline)), .unavailable(.profileDetailRequiresConnection(.soloSongLeaderboard)))
+        XCTAssertEqual(OfflineRoutingPolicy.route(band, .init(connectivity: .offline)), .unavailable(.profileDetailRequiresConnection(.bandSongLeaderboard)))
+        XCTAssertEqual(OfflineRoutingPolicy.route(solo, .init(connectivity: .online)), .live(fallback: .none))
+        XCTAssertEqual(OfflineRoutingPolicy.route(band, .init(connectivity: .online)), .live(fallback: .none))
+        XCTAssertEqual(OfflineUnavailability.profileDetailRequiresConnection(.soloSongLeaderboard).title, "Full Leaderboard Available Online")
+        XCTAssertEqual(OfflineUnavailability.profileDetailRequiresConnection(.bandSongLeaderboard).identifier, "fst.band-song-leaderboard.offline")
+    }
+
+    func testOfflineSoloPreviewClampsExhaustedPageBeforeLeewayException() {
+        let exhaustedPage2 = OfflineReadRequest.songSoloBoard(
+            songId: "s", instrument: .lead, page: 2, pageSize: 5, leeway: 0, purpose: .preview
+        )
+        let exhaustedInput = OfflineRoutingInput(
+            connectivity: .offline, domains: input().domains, liveObservedPublicationId: 7,
+            boardCoverage: .init(hasCommittedRow: true, validRowCount: 3, isExhausted: true)
+        )
+        XCTAssertEqual(OfflineRoutingPolicy.route(exhaustedPage2, exhaustedInput), .localClampedPage(1, stale: false))
+
+        let truncatedPage1 = OfflineReadRequest.songSoloBoard(
+            songId: "s", instrument: .lead, page: 1, pageSize: 10, leeway: 0, purpose: .preview
+        )
+        let truncatedInput = OfflineRoutingInput(
+            connectivity: .offline, domains: input().domains, liveObservedPublicationId: 7,
+            boardCoverage: .init(hasCommittedRow: true, validRowCount: 3, isExhausted: false)
+        )
+        XCTAssertEqual(OfflineRoutingPolicy.route(truncatedPage1, truncatedInput), .local(stale: false))
     }
 }

@@ -10,6 +10,7 @@ import FestivalCore
 /// (row click, Song Detail's leaderboard and history links, Edit › Copy on the selected
 /// row), per HIG Context menus.
 struct MacSongRowMenu: View {
+    @Environment(\.festivalSession) private var session
     let song: Song
     /// The row's chart (filtered instrument, else the first visible one).
     let chart: Instrument?
@@ -23,6 +24,7 @@ struct MacSongRowMenu: View {
         if let chart {
             Divider()
             Button("\(chart.label) Leaderboard") { open(.songLeaderboard(song, chart, 1)) }
+                .disabled(session?.dataRouter.connectivity == .offline)
             if hasPlayer {
                 Button("\(chart.label) Score History") { open(.playerHistory(song, chart)) }
             }

@@ -52,7 +52,7 @@ enum SongDetailPreloader {
     ) async -> Result {
         do {
             let payload = try await session.leaderboard(
-                songId: songId, instrument: instrument, page: 1, top: 10, leeway: leeway
+                songId: songId, instrument: instrument, page: 1, top: 10, leeway: leeway, purpose: .preview
             )
             return .loaded(instrument, payload)
         } catch is CancellationError {

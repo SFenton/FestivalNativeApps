@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import os
 import SQLite3
 
 // MARK: - Offline store
@@ -95,11 +96,97 @@ public actor OfflineSQLiteStore {
         return cleared
     }
 
+    private struct FileStamp: Equatable {
+        let dev: UInt64
+        let inode: UInt64
+        let size: Int64
+        let mtimeSec: Int
+        let mtimeNsec: Int
+    }
+
+    private struct DiskStorageStamp: Equatable {
+        let pointer: UUID?
+        let db: FileStamp
+        let wal: FileStamp?
+    }
+
+    private struct StorageMetricsCacheKey: Equatable {
+        let generation: UUID
+        let version: UInt64
+        let sharedDiskVersion: UInt64
+        let diskStamp: DiskStorageStamp?
+    }
+
+    private static let sharedDiskMutationVersions = OSAllocatedUnfairLock<[String: UInt64]>(initialState: [:])
+
+    private static func fileStamp(at url: URL) -> FileStamp? {
+        var info = stat()
+        guard stat(url.path, &info) == 0 else { return nil }
+        return FileStamp(
+            dev: UInt64(bitPattern: Int64(info.st_dev)),
+            inode: UInt64(info.st_ino),
+            size: Int64(info.st_size),
+            mtimeSec: info.st_mtimespec.tv_sec,
+            mtimeNsec: info.st_mtimespec.tv_nsec
+        )
+    }
+
+    private func diskStorageStamp(for root: URL) -> DiskStorageStamp? {
+        let pointer: UUID?
+        let dbURL: URL
+        switch Self.readCurrentPointer(root: root) {
+        case .valid(let diskGen):
+            pointer = diskGen
+            dbURL = root.appendingPathComponent("gen-\(diskGen.uuidString)").appendingPathComponent("festival.sqlite")
+        case .unreadableOrMalformed:
+            return nil
+        case .absent:
+            pointer = nil
+            dbURL = root.appendingPathComponent("gen-\(generation.uuidString)").appendingPathComponent("festival.sqlite")
+        }
+        guard let db = Self.fileStamp(at: dbURL) else { return nil }
+        let wal = Self.fileStamp(at: URL(fileURLWithPath: dbURL.path + "-wal"))
+        return DiskStorageStamp(pointer: pointer, db: db, wal: wal)
+    }
+
+    private func storageMetricsCacheKey() -> StorageMetricsCacheKey? {
+        if let root = rootDirectory {
+            guard let diskStamp = diskStorageStamp(for: root) else { return nil }
+            let sharedVersion = Self.sharedDiskMutationVersions.withLock { $0[root.path] ?? 0 }
+            return StorageMetricsCacheKey(
+                generation: generation,
+                version: storageMutationVersion,
+                sharedDiskVersion: sharedVersion,
+                diskStamp: diskStamp
+            )
+        }
+        return StorageMetricsCacheKey(
+            generation: generation,
+            version: storageMutationVersion,
+            sharedDiskVersion: 0,
+            diskStamp: nil
+        )
+    }
+
+    /// Clear cached storage metrics synchronously after a committed SQLite mutation.
+    private func invalidateStorageMetrics() {
+        storageMutationVersion &+= 1
+        cachedStorageMetrics = nil
+        if let root = rootDirectory {
+            Self.sharedDiskMutationVersions.withLock { versions in
+                versions[root.path, default: 0] &+= 1
+            }
+        }
+    }
+
     private var writer: OfflineSQLiteConnection?
     private var generation = UUID()
     private var commits = 0
     private var soloBoardPolicyEpoch: UInt64 = 0
     private var cachedRivalsCounts: [String: (shas: String, count: Int)] = [:]
+    private var storageMutationVersion: UInt64 = 0
+    private var cachedStorageMetrics: (key: StorageMetricsCacheKey, metrics: [SyncDomainID: (bytes: Int64, itemCount: Int)])?
+    private var dbstatAvailable: Bool?
     private var corruptOnOpen = false
     private var pendingRestore: (trash: URL, target: URL, generation: UUID, wasCorrupt: Bool)?
     private let fileManager: FileManager
@@ -594,6 +681,10 @@ public actor OfflineSQLiteStore {
     /// The SQLite page allocation is attributed to committed domain rows and subject document blobs.
     public func storageMetrics() -> [SyncDomainID: (bytes: Int64, itemCount: Int)] {
         if corruptOnOpen || pendingRestore != nil { return fallbackStorageMetrics() }
+        let cacheKey = storageMetricsCacheKey()
+        if let cached = cachedStorageMetrics, let cacheKey, cached.key == cacheKey { return cached.metrics }
+        if dbstatAvailable == nil { dbstatAvailable = (try? gate.withReader { try $0.scalar("SELECT 1 FROM dbstat LIMIT 1") }) != nil }
+        let supportsDbstat = dbstatAvailable == true
         var result: [SyncDomainID: (bytes: Int64, itemCount: Int)] = [:]
         struct ReaderMetrics {
             let size: Int64
@@ -602,9 +693,16 @@ public actor OfflineSQLiteStore {
             let scoreDocBytes: Int64
             let rivalsMetaCounts: [String: Int]
             let rivalsShas: [String: String]
+            let tables: [String: Int64]
+            let active: Set<SyncDomainID>
+            let scoreRows: Int64
+            let historyRows: Int64
+            let stat: [String: [Int64: Int64]]
+            let references: [String: (song: Set<Int64>, global: Set<Int64>)]
+            let fallback: [String: Int64]
         }
         guard let metrics = try? gate.withReader({ db -> ReaderMetrics in
-            let size = try db.scalar("PRAGMA page_count") * db.scalar("PRAGMA page_size")
+            let size = try (db.scalar("PRAGMA page_count") - db.scalar("PRAGMA freelist_count")) * db.scalar("PRAGMA page_size")
             let rows = try db.query("SELECT domain, shard_key, rows FROM shard")
             let items: [(String, String, Int64)] = rows.compactMap { row in
                 guard let domain = row[0] as? String, let shardKey = row[1] as? String, let count = row[2] as? Int64 else { return nil }
@@ -625,62 +723,130 @@ public actor OfflineSQLiteStore {
                 }
             }
             let rivalsShas = rivalsShaPairs.mapValues { $0.joined(separator: "|") }
+            var tables: [String: Int64] = [:]
+            if supportsDbstat {
+                if let rows = try? db.query("SELECT COALESCE(m.tbl_name, d.name) AS tbl, SUM(d.pgsize) FROM dbstat d LEFT JOIN sqlite_master m ON m.name = d.name WHERE d.aggregate = TRUE GROUP BY tbl") {
+                    for row in rows { if let key = row[0] as? String, let value = row[1] as? Int64 { tables[key] = value } }
+                }
+            }
+            var active = Set<SyncDomainID>()
+            for row in try db.query("SELECT domain FROM domain_state") {
+                switch row.first as? String {
+                case "offline-boards", "offline-bandboards": active.insert(.topSongLeaderboards)
+                case "offline-rankings": active.insert(.topGlobalLeaderboards)
+                default: break
+                }
+            }
+            if rivalsDocBytes > 0 { active.insert(.selectedProfileRivals) }
+            if scoreDocBytes > 0 { active.insert(.selectedProfileScores) }
+            let scoreRows = try db.scalar("SELECT COUNT(*) FROM subject_score")
+            let historyRows = try db.scalar("SELECT COUNT(*) FROM subject_rank_history")
+            if scoreRows + historyRows > 0 { active.insert(.selectedProfileScores) }
+            for (domain, key, _) in items where domain.hasPrefix("p:") || domain.hasPrefix("b:") {
+                if key == "p.rivals_all" || key == "p.rivals_lb" { active.insert(.selectedProfileRivals) }
+                else { active.insert(.selectedProfileScores) }
+            }
+            var stat: [String: [Int64: Int64]] = [:]
+            for table in ["player_stat", "band_stat"] {
+                for row in try db.query("SELECT domain,SUM(LENGTH(COALESCE(payload,''))) FROM \(table) GROUP BY domain") {
+                    if let domain = row[0] as? Int64, let value = row[1] as? Int64 { stat[table, default: [:]][domain] = value }
+                }
+            }
+            func set(_ sql: String) throws -> Set<Int64> {
+                Set(try db.query(sql).compactMap { $0.first as? Int64 })
+            }
+            let references = [
+                "band": (song: try set("SELECT DISTINCT band FROM band_row"), global: try set("SELECT DISTINCT band FROM band_stat")),
+                "account": (song: try set("SELECT DISTINCT account FROM solo_row UNION SELECT DISTINCT bm.account FROM band_member bm WHERE bm.band IN (SELECT DISTINCT band FROM band_row)"),
+                            global: try set("SELECT DISTINCT account FROM player_stat UNION SELECT DISTINCT bm.account FROM band_member bm WHERE bm.band IN (SELECT DISTINCT band FROM band_stat)"))
+            ]
+            var fallback: [String: Int64] = [:]
+            for table in ["board","solo_row","band_row","band_row_member","scope","player_stat","band_stat","subject","subject_score","subject_rank_history","subject_doc","account","band","band_member","meta","domain_state","shard"] {
+                fallback[table] = try db.scalar("SELECT COUNT(*) FROM \(table)")
+            }
+            fallback["sqlite_master"] = try db.scalar("SELECT COUNT(*) FROM sqlite_master")
+            fallback["subject_doc"] = rivalsDocBytes + scoreDocBytes
+            for (table, values) in stat { fallback[table] = values.values.reduce(0, +) }
             return ReaderMetrics(
                 size: size,
                 items: items,
                 rivalsDocBytes: rivalsDocBytes,
                 scoreDocBytes: scoreDocBytes,
                 rivalsMetaCounts: rivalsMetaCounts,
-                rivalsShas: rivalsShas
+                rivalsShas: rivalsShas, tables: tables, active: active, scoreRows: scoreRows, historyRows: historyRows,
+                stat: stat, references: references, fallback: fallback
             )
         }) else { return fallbackStorageMetrics() }
 
         let size = metrics.size
-        var relationalWeights: [SyncDomainID: Int64] = [:]
         var counts: [SyncDomainID: Int] = [:]
-        var hasScoresDomain = false
-        var hasRivalsDomain = false
-        var sharedWeight: Int64 = 0
         for (domain, shardKey, rows) in metrics.items {
             switch domain {
             case "offline-boards", "offline-bandboards":
-                relationalWeights[.topSongLeaderboards, default: 0] += max(1, rows)
                 counts[.topSongLeaderboards, default: 0] += Int(rows)
             case "offline-rankings":
-                relationalWeights[.topGlobalLeaderboards, default: 0] += max(1, rows)
                 counts[.topGlobalLeaderboards, default: 0] += Int(rows)
-            case "offline-meta", "offline-dir", "offline-profiles":
-                sharedWeight += max(1, rows)
             case let d where d.hasPrefix("p:") || d.hasPrefix("b:"):
-                if shardKey.hasPrefix("p.rivals_") {
-                    hasRivalsDomain = true
-                } else {
-                    hasScoresDomain = true
-                    if shardKey == "p.scores" {
-                        relationalWeights[.selectedProfileScores, default: 0] += max(1, rows)
-                        counts[.selectedProfileScores, default: 0] += Int(rows)
-                    }
+                if !shardKey.hasPrefix("p.rivals_"), shardKey == "p.scores" {
+                    counts[.selectedProfileScores, default: 0] += Int(rows)
                 }
             default: break
             }
         }
-        if sharedWeight > 0, relationalWeights[.topSongLeaderboards] == nil, relationalWeights[.topGlobalLeaderboards] == nil {
-            relationalWeights[.topSongLeaderboards] = sharedWeight
-            relationalWeights[.topGlobalLeaderboards] = sharedWeight
+        let active = metrics.active
+        var bytes: [SyncDomainID: Int64] = [:]
+        func add(_ domain: SyncDomainID, _ amount: Int64) { if amount > 0 { bytes[domain, default: 0] += amount } }
+        func split(_ amount: Int64, _ weights: [SyncDomainID: Int64]) {
+            let total = weights.values.reduce(0, +)
+            guard total > 0 else { return }
+            var remainder = amount
+            let sorted = weights.keys.sorted { $0.rawValue < $1.rawValue }
+            for (index, domain) in sorted.enumerated() {
+                let part = index == sorted.count - 1 ? remainder : amount * (weights[domain] ?? 0) / total
+                add(domain, part); remainder -= part
+            }
         }
-
-        let totalDocBytes = metrics.rivalsDocBytes + metrics.scoreDocBytes
-        let relationalBytes = max(0, size - totalDocBytes)
-        let totalWeight = relationalWeights.values.reduce(0, +)
-        for (domain, weight) in relationalWeights {
-            let allocated = totalWeight > 0 ? max(1, relationalBytes * weight / totalWeight) : 0
-            result[domain] = (allocated, counts[domain] ?? 0)
+        let tableBytes = metrics.tables.isEmpty ? metrics.fallback : metrics.tables
+        var bookkeepingBytes: Int64 = 0
+        for (table, value) in tableBytes {
+            switch table {
+            case "board", "solo_row", "band_row", "band_row_member": add(.topSongLeaderboards, value)
+            case "scope": add(.topGlobalLeaderboards, value)
+            case "player_stat", "band_stat":
+                let splitStat = metrics.stat[table] ?? [:]
+                if splitStat.count > 1 {
+                    split(value, [.topGlobalLeaderboards: splitStat[0] ?? 0, .selectedProfileScores: splitStat[1] ?? 0])
+                } else { add(.topGlobalLeaderboards, value) }
+            case "subject_doc":
+                split(value, [.selectedProfileRivals: metrics.rivalsDocBytes, .selectedProfileScores: metrics.scoreDocBytes])
+            case "subject_score", "subject_rank_history": add(.selectedProfileScores, value)
+            case "subject": add(metrics.scoreRows + metrics.historyRows + metrics.scoreDocBytes > 0 ? .selectedProfileScores : .selectedProfileRivals, value)
+            case "band", "band_member", "account":
+                let refs = metrics.references[table == "band_member" ? "band" : table]
+                let song = refs?.song ?? [], global = refs?.global ?? []
+                let overlap = song.intersection(global).count
+                let songWeight = Int64(song.subtracting(global).count) * 2 + Int64(overlap)
+                let globalWeight = Int64(global.subtracting(song).count) * 2 + Int64(overlap)
+                if songWeight + globalWeight > 0 { split(value, [.topSongLeaderboards: songWeight, .topGlobalLeaderboards: globalWeight]) }
+                else { split(value, Dictionary(uniqueKeysWithValues: active.map { ($0, 1) })) }
+            case "meta", "domain_state", "shard", "sqlite_master", "sqlite_schema":
+                bookkeepingBytes += value
+            default: break
+            }
         }
-        if hasScoresDomain {
-            let existing = result[.selectedProfileScores] ?? (bytes: 0, itemCount: counts[.selectedProfileScores] ?? 0)
-            result[.selectedProfileScores] = (max(1, existing.bytes + metrics.scoreDocBytes), existing.itemCount)
+        if bookkeepingBytes > 0, !active.isEmpty {
+            let weights = Dictionary(uniqueKeysWithValues: active.map { ($0, bytes[$0] ?? 0) })
+            if weights.values.reduce(0, +) > 0 {
+                split(bookkeepingBytes, weights)
+            } else {
+                split(bookkeepingBytes, Dictionary(uniqueKeysWithValues: active.map { ($0, 1) }))
+            }
         }
-        if hasRivalsDomain {
+        if metrics.tables.isEmpty {
+            let total = bytes.values.reduce(0, +)
+            if total > 0 { for key in bytes.keys { bytes[key] = (bytes[key] ?? 0) * size / total } }
+        }
+        if active.contains(.selectedProfileRivals) {
             var uniqueRivals = 0
             for (subjectKey, shaSignature) in metrics.rivalsShas {
                 if let stored = metrics.rivalsMetaCounts[subjectKey] {
@@ -698,7 +864,17 @@ public actor OfflineSQLiteStore {
                     uniqueRivals += computed
                 }
             }
-            result[.selectedProfileRivals] = (max(1, metrics.rivalsDocBytes), uniqueRivals)
+            counts[.selectedProfileRivals] = uniqueRivals
+        }
+        for domain in active { result[domain] = (bytes[domain] ?? 0, counts[domain] ?? 0) }
+        let allocated = result.values.reduce(Int64(0)) { $0 + $1.bytes }
+        if allocated < size, let largest = result.keys.sorted(by: { (result[$0]?.bytes ?? 0) > (result[$1]?.bytes ?? 0) }).first {
+            result[largest] = ((result[largest]?.bytes ?? 0) + size - allocated, result[largest]?.itemCount ?? 0)
+        }
+        if let cacheKey, storageMetricsCacheKey() == cacheKey {
+            cachedStorageMetrics = (cacheKey, result)
+        } else {
+            cachedStorageMetrics = nil
         }
         return result
     }
@@ -1039,6 +1215,7 @@ public actor OfflineSQLiteStore {
                     if try db.scalar("PRAGMA freelist_count") == 0 { break }
                 }
             }
+            invalidateStorageMetrics()
         } catch OfflineSQLiteStoreError.corrupt {
             releaseWriter(lease); lease = (-1, nil)
             if await recoverFromCorruption() { return }
@@ -1116,6 +1293,7 @@ public actor OfflineSQLiteStore {
                 try db.exec("PRAGMA incremental_vacuum(256); PRAGMA wal_checkpoint(TRUNCATE)")
             }
             cachedRivalsCounts.removeAll()
+            invalidateStorageMetrics()
             return false
         } catch OfflineSQLiteStoreError.corrupt {
             releaseWriter(lease); lease = (-1, nil)
@@ -1190,6 +1368,7 @@ public actor OfflineSQLiteStore {
                 cachedRivalsCounts.removeAll()
                 writer = fresh
                 gate.reopen(generation: nextGeneration, dbURL: finalDB, writer: fresh)
+                invalidateStorageMetrics()
                 let trashesToRemove = ([movedToTrash ? trash : nil, priorPendingTrash]).compactMap { $0 }
                 for item in trashesToRemove {
                     ArtworkDiskStore.activeTrashLock.withLock { _ = $0.insert(item.standardizedFileURL.path) }
@@ -1226,6 +1405,7 @@ public actor OfflineSQLiteStore {
                     writer = nil
                     gate.reopen(generation: previousGeneration, dbURL: nil, writer: nil, corrupt: wasCorrupt)
                 }
+                invalidateStorageMetrics()
                 return false
             }
         }
@@ -1234,9 +1414,12 @@ public actor OfflineSQLiteStore {
             try Self.configure(fresh, disk: false)
             try fresh.transaction { try fresh.exec(OfflineSQLiteSchema.ddl); try fresh.exec("PRAGMA user_version = 1") }
             await gate.drain(releaseHandles: true)
+            let nextGeneration = UUID()
+            generation = nextGeneration
             cachedRivalsCounts.removeAll()
             writer = fresh
-            gate.reopen(generation: UUID(), dbURL: nil, writer: fresh)
+            gate.reopen(generation: nextGeneration, dbURL: nil, writer: fresh)
+            invalidateStorageMetrics()
             return true
         } catch {
             return false
@@ -1370,6 +1553,7 @@ public actor OfflineSQLiteStore {
                 try db.exec("PRAGMA wal_checkpoint(PASSIVE)")
             }
         }
+        invalidateStorageMetrics()
     }
     private static func rebuildRatio(_ batch: OfflineGlobalBatch, db: OfflineSQLiteConnection) throws -> Bool {
         guard batch.manifests.values.contains(where: { $0.status == .ready && $0.reset }) else { return false }
@@ -1884,6 +2068,7 @@ public actor OfflineSQLiteStore {
         }
         try finishCommit()
         generation = UUID()
+        invalidateStorageMetrics()
         return OfflineCommitResult(generation: generation, domains: Set(batch.manifests.keys))
     }
 
@@ -2053,6 +2238,7 @@ public actor OfflineSQLiteStore {
             writer = live
             generation = id
             gate.reopen(generation: id, dbURL: finalDB, writer: live)
+            invalidateStorageMetrics()
             for entry in (try? fileManager.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? [] where entry.lastPathComponent.hasPrefix("gen-") && entry.lastPathComponent != "gen-\(id.uuidString)" { try? fileManager.removeItem(at: entry) }
             return OfflineCommitResult(generation: id, domains: Set(batch.manifests.keys))
         } catch {

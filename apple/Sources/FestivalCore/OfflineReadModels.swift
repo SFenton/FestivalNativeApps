@@ -95,10 +95,13 @@ public struct OfflineRankingRow: Sendable {
     public let scope: String?
     public let displayName: String?
     public let memberDisplayNames: [String: String]
-    public init(subject: String, rank: Int, score: Int64?, pct: Int?, fc: Int?, played: Int?, payload: String?, scope: String? = nil, displayName: String? = nil, memberDisplayNames: [String: String] = [:]) {
+    public let teamKey: String?
+    public let memberAccountIds: [String]
+    public init(subject: String, rank: Int, score: Int64?, pct: Int?, fc: Int?, played: Int?, payload: String?, scope: String? = nil, displayName: String? = nil, memberDisplayNames: [String: String] = [:], teamKey: String? = nil, memberAccountIds: [String] = []) {
         self.subject = subject; self.rank = rank; self.score = score; self.pct = pct
         self.fc = fc; self.played = played; self.payload = payload; self.scope = scope
         self.displayName = displayName; self.memberDisplayNames = memberDisplayNames
+        self.teamKey = teamKey; self.memberAccountIds = memberAccountIds
     }
 }
 public struct OfflineRankingPage: Sendable {
@@ -207,6 +210,7 @@ public protocol OfflineReadSource: Sendable {
     func playerPresence(accountId: String, requiredArtifacts: Set<String>) throws -> OfflineEntityPresence
     func bandPresence(bandId: String, requiredArtifacts: Set<String>) throws -> OfflineEntityPresence
     func bandId(bandType: String, teamKey: String) throws -> UUID?
+    func bandMembers(bandType: BandType, teamKey: String) throws -> [BandMember]?
     func playerSummary(accountId: String) throws -> OfflinePlayerSummary?
     func bandSummary(bandId: String) throws -> OfflineBandSummary?
     func bandSummaryIdentity(bandId: String) throws -> (bandType: BandType, teamKey: String, members: [BandMember])?
@@ -223,6 +227,7 @@ public protocol OfflineReadSource: Sendable {
 }
 
 public extension OfflineReadSource {
+    func bandMembers(bandType: BandType, teamKey: String) throws -> [BandMember]? { nil }
     func bandBoard(songId: String, bandType: BandType, comboId: String?, page: Int, pageSize: Int, accountId: String?) throws -> OfflineBandBoardPage? {
         try bandBoard(songId: songId, bandType: bandType, comboId: comboId, page: page, pageSize: pageSize)
     }

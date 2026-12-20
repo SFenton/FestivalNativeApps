@@ -2100,9 +2100,9 @@ final class FestivalSession {
     /// - Throws: Client configuration, transport, decoding or validation failures.
     func leaderboard(
         songId: String, instrument: Instrument, page: Int,
-        top: Int = 25, leeway: Double?
+        top: Int = 25, leeway: Double?, purpose: SongBoardPurpose = .full
     ) async throws -> LeaderboardPayload {
-        let request = OfflineReadRequest.songSoloBoard(songId: songId, instrument: instrument, page: page, pageSize: top, leeway: leeway)
+        let request = OfflineReadRequest.songSoloBoard(songId: songId, instrument: instrument, page: page, pageSize: top, leeway: leeway, purpose: purpose)
         let decision = await offlineRoute(request)
         var fallbackPlan: LocalBoardFallbackPlan = .deriveFromDecision
         switch decision.route {
@@ -2156,7 +2156,8 @@ final class FestivalSession {
                 guard let local, let publication = local.publicationId else { return .fallthroughLive(.prohibited) }
                 return .payload(LeaderboardPayload(
                     page: page, leaderboard: local.response,
-                    publicationId: publication, observedPublicationId: publication, isStale: fallback || stale
+                    publicationId: publication, observedPublicationId: publication, isStale: fallback || stale,
+                    isLeewayTruncated: leeway != nil && !local.coverage.isExhausted && local.response.entries.count < size
                 ))
             case let .rereadLocal(destination, _):
                 guard remaining > 0 else { return .fallthroughLive(.prohibited) }

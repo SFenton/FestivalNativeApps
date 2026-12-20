@@ -10,7 +10,7 @@ import FestivalDesign
 /// Duos, Trios and Quads sections.
 enum SongBandPreviewState {
     case loading
-    case loaded(SongBandLeaderboardsPayload)
+    case loaded(SongBandLeaderboardsPayload, playerBandTypes: Set<BandType> = [])
     case failed(ServiceIssue)
 }
 
@@ -28,9 +28,31 @@ enum SongBandPreviewLoader {
     /// - Returns: The sections' state, or nil when the read was cancelled.
     static func load(session: FestivalSession, songId: String, accountId: String?) async -> SongBandPreviewState? {
         do {
-            let payload = try await session.songBandLeaderboards(songId: songId, accountId: accountId)
+            var payload = try await session.songBandLeaderboards(songId: songId, accountId: accountId)
+            let types = if let accountId { await session.dataRouter.selectedPlayerBandTypes(accountId: accountId) } else { Set<BandType>() }
+            if let selected = session.selectedBand,
+               session.hasCurrentBandScores(forCatalogue: payload.observedPublicationId),
+               let score = session.selectedBandScores[songId], score.rank > 10 {
+                let preview = payload.response.preview(for: selected.bandType)
+                if preview.footerEntry == nil {
+                    let members = await session.dataRouter.bandMembers(bandType: selected.bandType, teamKey: selected.teamKey)
+                        ?? [BandMember(accountId: selected.teamKey, displayName: selected.displayName, instruments: [], score: nil, accuracy: nil, isFullCombo: nil, stars: nil, difficulty: nil, season: nil)]
+                    let bandId = await session.dataRouter.bandId(bandType: selected.bandType, teamKey: selected.teamKey)
+                        ?? OfflineBandIdentity.createBandId(bandType: selected.bandType.rawValue, teamKey: selected.teamKey)
+                    let entry = SongBandLeaderboardEntry(bandId: bandId, bandType: selected.bandType.rawValue, teamKey: selected.teamKey, comboId: score.comboId,
+                        members: members, score: score.score, rank: score.rank, accuracy: score.accuracy ?? -1, isFullCombo: score.isFullCombo ?? false,
+                        stars: score.stars ?? 0, season: score.season ?? 0, difficulty: -1, percentile: score.percentile, endTime: score.endTime)
+                    if !preview.entries.prefix(10).contains(where: { SongBandLeaderboardPreview.isSameBand($0, entry) }) {
+                        let replacement = SongBandLeaderboardPreview(bandType: selected.bandType.rawValue, totalEntries: preview.totalEntries,
+                            entries: preview.entries, selectedPlayerEntry: preview.selectedPlayerEntry, selectedBandEntry: entry)
+                        let bands = BandType.allCases.map { $0 == selected.bandType ? replacement : payload.response.preview(for: $0) }
+                        payload = .init(response: .init(songId: songId, showLeaderboardEntryTotals: payload.response.showLeaderboardEntryTotals, bands: bands),
+                            publicationId: payload.publicationId, observedPublicationId: payload.observedPublicationId, isStale: payload.isStale)
+                    }
+                }
+            }
             try Task.checkCancellation()
-            return .loaded(payload)
+            return .loaded(payload, playerBandTypes: types)
         } catch is CancellationError {
             return nil
         } catch let error as URLError where error.code == .cancelled {
@@ -69,8 +91,8 @@ struct SongBandPreviewSection: View {
                 )
                 .accessibilityIdentifier(issue.isOfflineUnavailable ? "fst.song-detail.band-offline.\(bandType.rawValue)" : "fst.song-detail.band-error.\(bandType.rawValue)")
                 .accessibilityElement(children: .contain)
-            case let .loaded(payload):
-                rows(payload.response.preview(for: bandType))
+            case let .loaded(payload, types):
+                rows(effectivePreview(from: payload), playerBandTypes: types)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -80,10 +102,42 @@ struct SongBandPreviewSection: View {
 
     // MARK: - Header
 
+    /// Strips any synthesized `selectedBandEntry` that no longer matches the live selected band
+    /// or whose score provenance is no longer current for `payload.observedPublicationId`, so a
+    /// retained payload across a failed refresh never displays a stale or mismatched band footer.
+    private func effectivePreview(from payload: SongBandLeaderboardsPayload) -> SongBandLeaderboardPreview {
+        let preview = payload.response.preview(for: bandType)
+        guard let selectedBandEntry = preview.selectedBandEntry, let session else { return preview }
+        _ = session.selectedBandScoresSyncRevision
+        _ = session.publicationId
+        _ = session.unresolvedPublicationId
+        let matchesSelected = session.selectedBand.map {
+            $0.bandType.rawValue == selectedBandEntry.bandType && $0.teamKey == selectedBandEntry.teamKey
+        } ?? false
+        let matchesCurrentScore: Bool = {
+            guard session.hasCurrentBandScores(forCatalogue: payload.observedPublicationId),
+                  let current = session.selectedBandScores[song.songId],
+                  current.rank > 10 else { return false }
+            return current.rank == selectedBandEntry.rank && current.score == selectedBandEntry.score
+        }()
+        guard !(matchesSelected && matchesCurrentScore) else { return preview }
+        return SongBandLeaderboardPreview(
+            bandType: preview.bandType,
+            totalEntries: preview.totalEntries,
+            entries: preview.entries,
+            selectedPlayerEntry: preview.selectedPlayerEntry,
+            selectedBandEntry: nil
+        )
+    }
+
     /// Total ranked bands, like the solo cards' subtitle, when the service allows it.
     private var subtitle: String? {
-        guard case let .loaded(payload) = state else { return nil }
-        return SongDetailPlan.bandSubtitle(payload.response, bandType: bandType)
+        guard case let .loaded(payload, _) = state else { return nil }
+        let preview = effectivePreview(from: payload)
+        if preview.entries.isEmpty && preview.footerEntry == nil { return "No scores recorded yet" }
+        guard payload.response.showLeaderboardEntryTotals == true else { return nil }
+        let total = preview.totalEntries
+        return "\(total.formatted()) \(total == 1 ? "band" : "bands")"
     }
 
     private var header: some View {
@@ -108,23 +162,38 @@ struct SongBandPreviewSection: View {
     // MARK: - Rows
 
     @ViewBuilder
-    private func rows(_ preview: SongBandLeaderboardPreview) -> some View {
+    private func rows(_ preview: SongBandLeaderboardPreview, playerBandTypes: Set<BandType>) -> some View {
         let displayed = Array(preview.entries.prefix(10))
         let footer = preview.footerEntry
+        let offline = session?.dataRouter.connectivity == .offline
+        let showNote = offline && session?.selectedPlayer != nil && footer == nil
+            && !displayed.contains(where: { entry in entry.members.contains { $0.accountId.caseInsensitiveCompare(session?.selectedPlayer?.accountId ?? "") == .orderedSame } })
+            && playerBandTypes.contains(bandType)
         if displayed.isEmpty && footer == nil {
             // Web `InstrumentEmptyState` with `songDetail.noBandScoresSubtitle`; the
             // header subtitle already says "No scores recorded yet".
-            Text(
+            let emptyCopy = Text(
                 "When \(bandType.label) scores are submitted for this song, they will show up "
                     + "here on the next leaderboard update."
             )
             .foregroundStyle(FestivalText.primary)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-            .padding(14)
-            .festivalCard(cornerRadius: 12)
             .accessibilityIdentifier("fst.song-detail.band-empty.\(bandType.rawValue)")
-            .festivalFadeInOnAppear()
+            if offline {
+                FestivalGlassSection(rows: .padded) {
+                    emptyCopy
+                    if showNote { offlineNote }
+                } action: {
+                    viewFullLink
+                }
+                .festivalFadeInOnAppear()
+            } else {
+                emptyCopy
+                    .padding(14)
+                    .festivalCard(cornerRadius: 12)
+                    .festivalFadeInOnAppear()
+            }
         } else {
             // The top ten and the selected band are entries in one group card, like the
             // Rivals cards (issue #381), ending with View Full Leaderboard inside it (#382).
@@ -140,24 +209,38 @@ struct SongBandPreviewSection: View {
                         entry: footer, highlighted: true,
                         route: SongBandRowNavigation.previewRoute(
                             for: footer, song: song, bandType: bandType, isAppended: true
-                        ), routingSession: session
+                        ), routingSession: session, navigationDisabled: offline
                     )
                     .accessibilityIdentifier("fst.song-detail.band-selected.\(bandType.rawValue)")
                 }
+                if showNote { offlineNote }
             } action: {
-                // The full band board opens in the trailing pane where Song Detail can
-                // split, like the instrument boards (issue #367).
-                ListDetailLink(value: AppRoute.songBandLeaderboard(song, bandType: bandType.rawValue)) {
-                    PurpleActionLabel(title: ViewAllCta.viewFullLeaderboard)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(PurpleActionName.spoken(
-                    ViewAllCta.viewFullLeaderboard, card: bandType.label
-                ))
-                .accessibilityIdentifier("fst.song-detail.band-leaderboard.\(bandType.rawValue)")
+                viewFullLink
             }
             .festivalFadeInOnAppear()
         }
+    }
+
+    private var offlineNote: some View {
+        Text("Reconnect to see if your \(bandType.label) band ranked outside the Top 10 on this song.")
+            .font(.footnote).foregroundStyle(FestivalText.primary)
+            .accessibilityIdentifier("fst.song-detail.band-offline-note.\(bandType.rawValue)")
+    }
+
+    private var viewFullLink: some View {
+        let offline = session?.dataRouter.connectivity == .offline
+        let title = offline ? ViewAllCta.fullLeaderboardAvailableOnline : ViewAllCta.viewFullLeaderboard
+        return Group {
+            if offline {
+                Button {} label: { PurpleActionLabel(title: title, iconSystemName: "wifi.slash", isEnabled: false) }
+                    .disabled(true).accessibilityHint("Reconnect to view scores beyond the Top 10.")
+            } else {
+                ListDetailLink(value: AppRoute.songBandLeaderboard(song, bandType: bandType.rawValue)) { PurpleActionLabel(title: title) }
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(PurpleActionName.spoken(title, card: bandType.label))
+        .accessibilityIdentifier("fst.song-detail.band-leaderboard.\(bandType.rawValue)")
     }
 }
 
@@ -176,6 +259,7 @@ struct SongBandPreviewRow: View {
     /// Where tapping goes (``SongBandRowNavigation``).
     let route: AppRoute
     var routingSession: FestivalSession?
+    var navigationDisabled = false
     @Environment(\.festivalSession) private var environmentSession
     @State private var allowedBand: Bool?
     private var session: FestivalSession? { routingSession ?? environmentSession }
@@ -190,11 +274,12 @@ struct SongBandPreviewRow: View {
     ///   - entry: Band score row.
     ///   - highlighted: Whether it is the selected player's band.
     ///   - route: Tap destination; nil opens the band's page.
-    init(entry: SongBandLeaderboardEntry, highlighted: Bool, route: AppRoute? = nil, routingSession: FestivalSession? = nil) {
+    init(entry: SongBandLeaderboardEntry, highlighted: Bool, route: AppRoute? = nil, routingSession: FestivalSession? = nil, navigationDisabled: Bool = false) {
         self.entry = entry
         self.highlighted = highlighted
         self.route = route ?? SongBandRowNavigation.bandRoute(entry)
         self.routingSession = routingSession
+        self.navigationDisabled = navigationDisabled
     }
 
     var body: some View {
@@ -231,6 +316,7 @@ struct SongBandPreviewRow: View {
     }
 
     private var allowsNavigation: Bool {
+        if navigationDisabled { return false }
         if case .band = route { return session?.dataRouter.connectivity != .offline || allowedBand == true }
         return true
     }
@@ -319,7 +405,7 @@ struct SongBandPreviewRow: View {
             if entry.stars > 0 {
                 StarRating(stars: entry.stars)
             }
-            SongBandAccuracyBadge(accuracy: entry.accuracy, fullCombo: entry.isFullCombo)
+            if entry.accuracy >= 0 { SongBandAccuracyBadge(accuracy: entry.accuracy, fullCombo: entry.isFullCombo) }
         }
     }
 }
@@ -489,8 +575,10 @@ enum SongBandPreviewText {
         } else if entry.stars > 0 {
             parts.append("\(entry.stars) \(entry.stars == 1 ? "star" : "stars")")
         }
-        let accuracy = "accuracy \(ScoreFormatting.accuracy(Double(entry.accuracy)))%"
-        parts.append(entry.isFullCombo ? "full combo, \(accuracy)" : accuracy)
+        if entry.accuracy >= 0 {
+            let accuracy = "accuracy \(ScoreFormatting.accuracy(Double(entry.accuracy)))%"
+            parts.append(entry.isFullCombo ? "full combo, \(accuracy)" : accuracy)
+        } else if entry.isFullCombo { parts.append("full combo") }
         if selected { parts.insert("Your band", at: 0) }
         return parts.joined(separator: ", ")
     }

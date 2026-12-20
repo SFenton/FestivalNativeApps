@@ -76,6 +76,13 @@ final class OfflineReadStoreTests: XCTestCase {
 
         XCTAssertNotNil(try store.readStore.playerSummary(accountId: "00000000000000000000000000000001"))
         XCTAssertEqual(try store.readStore.bandId(bandType: BandType.allCases[0].rawValue, teamKey: "a:b")?.uuidString.lowercased(), "f6cbe362-6e9f-507c-b2c3-81b571fd222e")
+        let roster = try XCTUnwrap(try store.readStore.bandMembers(bandType: BandType.allCases[0], teamKey: "a:b"))
+        XCTAssertEqual(roster.map(\.accountId), ["00000000000000000000000000000001"])
+        let metrics = await store.storageMetrics()
+        XCTAssertGreaterThan(metrics[.topSongLeaderboards]?.bytes ?? 0, 0)
+        XCTAssertGreaterThan(metrics[.topGlobalLeaderboards]?.bytes ?? 0, 0)
+        let cached = await store.storageMetrics()
+        XCTAssertEqual(cached[.topSongLeaderboards]?.bytes, metrics[.topSongLeaderboards]?.bytes)
 
         let (rzRef, rz) = try fixture("boards-reported-zero")
         _ = try await store.applyGlobal(.init(
@@ -85,6 +92,10 @@ final class OfflineReadStoreTests: XCTestCase {
         let rzPage = try XCTUnwrap(try store.readStore.soloBoard(songId: "song-1", instrument: Instrument.allCases[0], leeway: nil, page: 1, pageSize: 25))
         XCTAssertEqual(rzPage.response.totalEntries, 37)
         XCTAssertEqual(rzPage.response.localEntries, 37)
+        try await store.clearDomain(.topSongLeaderboards, keepSharedGlobal: true)
+        let cleared = await store.storageMetrics()
+        XCTAssertNil(cleared[.topSongLeaderboards])
+        XCTAssertGreaterThan(cleared[.topGlobalLeaderboards]?.bytes ?? 0, 0)
     }
 
     func testSubjectScoresAvoidDoubleScalingAndSuggestionsSnapshotHonorsMode() async throws {

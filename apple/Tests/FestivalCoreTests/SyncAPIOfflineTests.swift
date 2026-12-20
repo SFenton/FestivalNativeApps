@@ -3,6 +3,24 @@ import XCTest
 @testable import FestivalCore
 
 final class SyncAPIOfflineTests: XCTestCase {
+    func testRankingsSchemaTwoIsScopedToRankings() throws {
+        for version in [1, 2, 3] {
+            for domain in ["offline-rankings", "offline-boards"] {
+                let manifest = Data("""
+                {"syncVersion":1,"appVersion":"2612.18.01","cursor":"s1.e1","domains":{
+                  "\(domain)":{"schemaVersion":\(version),"status":"ready","position":"e1.1","publicationId":1,"dirEpoch":1,"shards":[]}
+                }}
+                """.utf8)
+                let decoded = try JSONDecoder().decode(SyncManifest.self, from: manifest)
+                if version == 1 || (version == 2 && domain == "offline-rankings") {
+                    XCTAssertNoThrow(try decoded.validate(expectedAppVersion: "2612.18.01"))
+                } else {
+                    XCTAssertThrowsError(try decoded.validate(expectedAppVersion: "2612.18.01"))
+                }
+            }
+        }
+    }
+
     func testOfflineSyncManifestDecodeAndStatusRules() throws {
         let ready = try JSONDecoder().decode(OfflineDomainManifest.self, from: Data("""
         {"status":"ready","position":"e1.2","publicationId":123,"dirEpoch":1,"reset":false,"shards":[],"changed":[],"removed":[]}

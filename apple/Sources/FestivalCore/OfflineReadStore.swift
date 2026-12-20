@@ -70,7 +70,7 @@ public final class OfflineReadStore: OfflineReadSource, Sendable {
                 }
             }
             let all = try db.scalar("SELECT COUNT(*) FROM solo_row WHERE board=?", [id])
-            let coverage = OfflineBoardCoverage(hasCommittedRow: true, validRowCount: stored.count, isExhausted: stored.count >= effective || all >= local)
+            let coverage = OfflineBoardCoverage(hasCommittedRow: true, validRowCount: stored.count, isExhausted: stored.count >= effective || (all >= local && (!filtered || all < OfflineSyncLimits.songOverflowCap)))
             return .init(response: .init(songId: songId, instrument: instrument.rawValue, showLeaderboardEntryTotals: show != 0, count: entries.count, totalEntries: max(Int(reported), effective), localEntries: effective, entries: entries), rankSources: ranks, coverage: coverage, publicationId: publication)
         }
     }
@@ -220,6 +220,17 @@ public final class OfflineReadStore: OfflineReadSource, Sendable {
             return OfflineUUIDCodec.uuid(blob)
         }
     }
+    /// Resolve the committed directory roster in slot order, including unnamed accounts.
+    public func bandMembers(bandType: BandType, teamKey: String) throws -> [BandMember]? {
+        try gate.withReader { db in
+            guard let row = try db.query("SELECT ord FROM band WHERE band_type=? AND team_key=?", [bandType.offlineCode, teamKey]).first,
+                  let ord = row[0] as? Int64 else { return nil }
+            return try db.query("SELECT a.account_id,a.display_name FROM band_member bm JOIN account a ON a.ord=bm.account WHERE bm.band=? ORDER BY bm.slot", [ord]).compactMap { row in
+                guard let id = row[0] as? String else { return nil }
+                return BandMember(accountId: id, displayName: row[1] as? String, instruments: [], score: nil, accuracy: nil, isFullCombo: nil, stars: nil, difficulty: nil, season: nil)
+            }
+        }
+    }
     public func playerSummary(accountId: String) throws -> OfflinePlayerSummary? {
         guard !accountId.isEmpty else { return nil }
         return try gate.withReader { db in
@@ -342,7 +353,9 @@ public final class OfflineReadStore: OfflineReadSource, Sendable {
         _ row: [Any?],
         subject: String,
         displayName: String? = nil,
-        memberDisplayNames: [String: String] = [:]
+        memberDisplayNames: [String: String] = [:],
+        teamKey: String? = nil,
+        memberAccountIds: [String] = []
     ) -> OfflineRankingRow? {
         guard let rank = row[0] as? Int64 else { return nil }
         let payload = (row[5] as? Data).map { String(decoding: $0, as: UTF8.self) } ?? (row[5] as? String)
@@ -356,31 +369,34 @@ public final class OfflineReadStore: OfflineReadSource, Sendable {
             payload: payload,
             scope: row.count > 6 ? row[6] as? String : nil,
             displayName: displayName,
-            memberDisplayNames: memberDisplayNames
+            memberDisplayNames: memberDisplayNames, teamKey: teamKey, memberAccountIds: memberAccountIds
         )
     }
     private static func stats(_ db: OfflineSQLiteConnection, scope: String, metric: Int, domain: Int, kind: Int, account: String?) throws -> [OfflineRankingRow] {
         let table = kind == 0 ? "player_stat" : "band_stat", subject = kind == 0 ? "account" : "band"
         let key = kind == 0 ? "account_id" : "band_id"
-        var sql = "SELECT \(subject).\(key),\(subject).display_name,\(subject).ord,rank,score,pct_e6,fc_count,songs_played,payload FROM \(table) JOIN \(subject) ON \(subject).ord=\(table).\(subject) JOIN scope ON scope.id=\(table).scope WHERE scope.kind=? AND scope.code=? AND scope.metric=? AND domain=?"
+        var sql = "SELECT \(subject).\(key),\(subject).display_name,\(subject).ord,rank,score,pct_e6,fc_count,songs_played,payload\(kind == 1 ? ",band.team_key" : "") FROM \(table) JOIN \(subject) ON \(subject).ord=\(table).\(subject) JOIN scope ON scope.id=\(table).scope WHERE scope.kind=? AND scope.code=? AND scope.metric=? AND domain=?"
         var args: [Any?] = [kind, scope, metric, domain]
         if let account { sql += " AND \(subject).\(key)=?"; args.append(kind == 0 ? account : (UUID(uuidString: account).map(OfflineUUIDCodec.data))) }
         sql += " ORDER BY rank"
         let rows = try db.query(sql, args)
         var membersByBandOrd: [Int64: [String: String]] = [:]
+        var memberIdsByBandOrd: [Int64: [String]] = [:]
         if kind == 1, !rows.isEmpty {
             let ords = rows.compactMap { $0[2] as? Int64 }
             if !ords.isEmpty {
                 let placeholders = Array(repeating: "?", count: ords.count).joined(separator: ",")
                 let memberRows = try db.query(
-                    "SELECT bm.band, a.account_id, a.display_name FROM band_member bm JOIN account a ON a.ord = bm.account WHERE bm.band IN (\(placeholders))",
+                    "SELECT bm.band, a.account_id, a.display_name FROM band_member bm JOIN account a ON a.ord = bm.account WHERE bm.band IN (\(placeholders)) ORDER BY bm.band, bm.slot",
                     ords
                 )
                 for member in memberRows {
                     guard let bandOrd = member[0] as? Int64,
-                          let acctId = member[1] as? String, !acctId.isEmpty,
-                          let name = member[2] as? String, !name.isEmpty else { continue }
-                    membersByBandOrd[bandOrd, default: [:]][acctId.lowercased()] = name
+                          let acctId = member[1] as? String else { continue }
+                    memberIdsByBandOrd[bandOrd, default: []].append(acctId)
+                    if let name = member[2] as? String, !name.isEmpty, !acctId.isEmpty {
+                        membersByBandOrd[bandOrd, default: [:]][acctId.lowercased()] = name
+                    }
                 }
             }
         }
@@ -388,7 +404,9 @@ public final class OfflineReadStore: OfflineReadSource, Sendable {
             let id = (row[0] as? String) ?? (row[0] as? Data).flatMap(OfflineUUIDCodec.uuid)?.uuidString.lowercased() ?? ""
             let name = (row[1] as? String).flatMap { $0.isEmpty ? nil : $0 }
             let memberNames = (row[2] as? Int64).flatMap { membersByBandOrd[$0] } ?? [:]
-            return stat(Array(row.dropFirst(3)), subject: id, displayName: name, memberDisplayNames: memberNames)
+            let ids = (row[2] as? Int64).flatMap { memberIdsByBandOrd[$0] } ?? []
+            return stat(Array(row.dropFirst(3).prefix(6)), subject: id, displayName: name, memberDisplayNames: memberNames,
+                        teamKey: kind == 1 ? row[9] as? String : nil, memberAccountIds: ids)
         }
     }
 }
