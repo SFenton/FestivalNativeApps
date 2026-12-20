@@ -3,7 +3,9 @@
 Run: ``python -m unittest discover -s tools/android/tests`` from the repo root.
 """
 
+import tempfile
 import unittest
+from pathlib import Path
 
 from tools.android.ci_gradle import (
     INIT_SCRIPT_FLAG,
@@ -106,14 +108,16 @@ class ClassificationTests(unittest.TestCase):
 class RetryTests(unittest.TestCase):
     """Retries refresh Gradle's cached miss and stop at the first real failure."""
 
-    def run_script(self, results, attempts=3):
+    def run_script(self, results, attempts=3, marker=None):
         calls, sleeps = [], []
 
         def run(argv):
             calls.append(list(argv))
             return results[len(calls) - 1]
 
-        code = run_with_retry([":app:assembleDebug", "--no-daemon"], run, sleeps.append, attempts, lambda: 7.0)
+        code = run_with_retry(
+            [":app:assembleDebug", "--no-daemon"], run, sleeps.append, attempts, lambda: 7.0, marker
+        )
         return code, calls, sleeps
 
     def test_download_failure_is_retried_with_refresh(self):
@@ -175,6 +179,21 @@ class RetryTests(unittest.TestCase):
     def test_google_maven_error_is_retried_without_the_mirror(self):
         _, calls, _ = self.run_script([(1, HTTP_ERROR), (0, [])])
         self.assertNotIn(INIT_SCRIPT_FLAG, calls[1])
+
+    def test_a_later_step_in_the_job_starts_on_the_mirror(self):
+        with tempfile.TemporaryDirectory() as temp:
+            marker = Path(temp) / "mirror"
+            self.run_script([(1, RATE_LIMITED_RELEASE_2612_14), (0, [])], marker=marker)
+            self.assertTrue(marker.exists())
+            code, calls, sleeps = self.run_script([(0, [])], marker=marker)
+        self.assertEqual((code, len(calls), sleeps), (0, 1, []))
+        self.assertEqual(calls[0].count(INIT_SCRIPT_FLAG), 1)
+
+    def test_non_central_failure_leaves_no_marker(self):
+        with tempfile.TemporaryDirectory() as temp:
+            marker = Path(temp) / "mirror"
+            self.run_script([(1, HTTP_ERROR), (0, [])], marker=marker)
+            self.assertFalse(marker.exists())
 
     def test_compile_error_through_the_mirror_stops(self):
         code, calls, _ = self.run_script([(1, RATE_LIMITED_RELEASE_2612_14), (1, COMPILE_ERROR), (0, [])])

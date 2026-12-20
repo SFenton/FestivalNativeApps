@@ -12,7 +12,8 @@ so those retries keep the cache and back off longer. Gradle does not report ``Re
 backoff is fixed plus jitter, which keeps parallel release jobs from retrying together. Maven Central
 can keep answering 429 for longer than that backoff (releases/2612.14 ``android-device``, run
 50622549879, #720), so after a server error from Maven Central the retries also route Maven Central
-to Google's official mirror through ``maven-central-mirror.init.gradle``. Only
+to Google's official mirror through ``maven-central-mirror.init.gradle``; a marker in ``RUNNER_TEMP``
+keeps the job's later Gradle steps on the mirror instead of waiting out another 429. Only
 download failures are retried: compile, lint and test failures (and a genuinely unknown module,
 ``Could not find group:name:version.``) fail on the first attempt.
 
@@ -44,6 +45,7 @@ REFRESH_FLAG = "--refresh-dependencies"
 INIT_SCRIPT_FLAG = "--init-script"
 # Routes Maven Central to Google's mirror once Maven Central rate-limits or errors (#720).
 MIRROR_INIT_SCRIPT = ROOT / "tools" / "android" / "maven-central-mirror.init.gradle"
+MIRROR_MARKER_NAME = "fst-maven-central-mirror"
 
 # region Failure classification
 
@@ -146,29 +148,44 @@ def run_streaming(argv: Sequence[str]) -> tuple[int, list[str]]:
     return process.returncode, lines
 
 
+def mirror_marker() -> Optional[Path]:
+    """Locates the file that keeps a CI job's later Gradle steps on the Maven Central mirror.
+
+    :return: A path in the job's ``RUNNER_TEMP`` (emptied between jobs), or ``None`` outside CI.
+    """
+    runner_temp = os.environ.get("RUNNER_TEMP")
+    return Path(runner_temp) / MIRROR_MARKER_NAME if runner_temp else None
+
+
 def run_with_retry(
     args: Sequence[str],
     run: Callable[[Sequence[str]], tuple[int, list[str]]] = run_streaming,
     sleep: Callable[[float], None] = time.sleep,
     attempts: int = ATTEMPTS,
     jitter: Callable[[], float] = lambda: random.uniform(0.0, SERVER_RETRY_JITTER_SECONDS),
+    marker: Optional[Path] = None,
 ) -> int:
     """Runs Gradle, retrying a dependency download failure.
 
     A cached 404 is retried with ``--refresh-dependencies`` (kept on every later attempt, since the
     miss stays cached until a refreshed run reaches it); a 429/5xx is retried with the cache intact
     after a longer backoff, and when it came from Maven Central every later attempt resolves Maven
-    Central through its mirror (#720).
+    Central through its mirror (#720). The mirror choice is written to ``marker``, so a later run in
+    the same CI job starts on the mirror.
 
     :param args: Gradle tasks and options.
     :param run: Runs one argv and returns its exit code and output lines.
     :param sleep: Waits between attempts.
     :param attempts: The maximum number of Gradle runs.
     :param jitter: Returns extra seconds added to a server-error backoff.
+    :param marker: A file whose presence starts on the mirror and which is created on switching to it.
     :return: The exit code of the last run.
     """
     code = 1
-    refresh = mirror = False
+    refresh = False
+    mirror = marker is not None and marker.exists()
+    if mirror:
+        print("ci_gradle: an earlier step switched to the Maven Central mirror (#720)", flush=True)
     for attempt in range(1, attempts + 1):
         attempt_args = list(args)
         if refresh and REFRESH_FLAG not in attempt_args:
@@ -182,7 +199,10 @@ def run_with_retry(
         if attempt == attempts or failure is None:
             return code
         refresh = refresh or failure.cached_miss
-        mirror = mirror or failure.maven_central
+        if failure.maven_central and not mirror:
+            mirror = True
+            if marker is not None:
+                marker.touch()
         delay = retry_delay(failure, attempt, jitter)
         if refresh:
             how = f"with {REFRESH_FLAG} (#697)"
@@ -207,7 +227,7 @@ def main(argv: Sequence[str]) -> int:
     if not argv:
         print(__doc__, file=sys.stderr)
         return 2
-    return run_with_retry(argv)
+    return run_with_retry(argv, marker=mirror_marker())
 
 
 if __name__ == "__main__":
