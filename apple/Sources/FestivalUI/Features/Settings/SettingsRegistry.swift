@@ -21,6 +21,7 @@ enum SettingsRegistry {
     /// Key → default, in display order.
     static let defaults: [(key: String, value: SettingDefault)] = [
         ("fst.settings.showInstrumentIcons", .bool(true)),
+        (CardBackgroundOpacity.storageKey, .double(CardBackgroundOpacity.defaultValue)),
         ("fst.settings.enableVisualOrder", .bool(false)),
         ("fst.settings.songRowVisualOrder", .string(SettingsOrder.encode(MetadataField.defaultSongRowOrder))),
         ("fst.settings.pathColumnOrder", .string(SettingsOrder.encode(PathColumnKey.allCases))),

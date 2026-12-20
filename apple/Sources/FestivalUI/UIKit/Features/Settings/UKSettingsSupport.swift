@@ -40,7 +40,7 @@ enum UKSettingsStore {
     ///   - fallback: The value when nothing is stored.
     /// - Returns: The stored or default value.
     static func double(_ key: String, default fallback: Double) -> Double {
-        UserDefaults.standard.object(forKey: key) as? Double ?? fallback
+        UserDefaults.standard.object(forKey: key) == nil ? fallback : UserDefaults.standard.double(forKey: key)
     }
 
     /// A string setting, falling back to its default.

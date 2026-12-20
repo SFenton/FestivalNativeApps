@@ -45,6 +45,52 @@ final class UKSettingsJourneyTests: XCTestCase {
         app.descendants(matching: .any).matching(identifier: id).firstMatch
     }
 
+    /// Opens App Settings explicitly so a restored root never hides the native slider.
+    @MainActor
+    private func openOpacitySettings(in app: XCUIApplication) -> XCUIElement {
+        let slider = app.sliders["fst.settings.card-background-opacity"]
+        if !slider.exists {
+            let settings = app.buttons["Settings"].firstMatch
+            if settings.waitForExistence(timeout: FestivalApp.budget(5)), settings.isHittable {
+                settings.tap()
+            }
+            ShellUITestSupport.openSettingsTopic("appSettings", showing: slider, in: app)
+        }
+        return slider
+    }
+
+    /// Move to the middle or default, falling back to a native track drag when AX adjustment is imprecise.
+    @MainActor
+    private func setOpacity(_ slider: XCUIElement, position: Double, value: String) -> String {
+        func matches(_ observed: String?) -> Bool {
+            guard position == 0.5 else { return observed == value }
+            guard let observed, observed.hasSuffix("%"), let percent = Int(observed.dropLast()) else { return false }
+            return (40...60).contains(percent)
+        }
+        slider.adjust(toNormalizedSliderPosition: position)
+        let deadline = Date().addingTimeInterval(FestivalApp.budget(1))
+        var observed: String?
+        while Date() < deadline {
+            observed = slider.value as? String
+            if matches(observed) { return observed ?? value }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        }
+        for _ in 0..<3 {
+            let current = (observed?.hasSuffix("%") == true)
+                ? Double(String(observed?.dropLast() ?? "")).map { $0 / 100 } : (observed == "Default" ? 0 : nil)
+            let from = current.map { $0 <= 0.04 ? 0.04 : $0 } ?? (position == 0 ? 0.5 : 0.04)
+            slider.coordinate(withNormalizedOffset: CGVector(dx: from, dy: 0.5)).press(
+                forDuration: 0.05,
+                thenDragTo: slider.coordinate(withNormalizedOffset: CGVector(dx: position == 0 ? -0.05 : position, dy: 0.5)),
+                withVelocity: .slow, thenHoldForDuration: 0.15
+            )
+            observed = slider.value as? String
+            if matches(observed) { return observed ?? value }
+        }
+        XCTAssertTrue(matches(observed), "Slider value is \(observed ?? "unavailable"), expected \(value)")
+        return observed ?? value
+    }
+
     /// Assert that the Settings page controls belong to the shared display edge.
     ///
     /// - Parameters:
@@ -182,6 +228,90 @@ final class UKSettingsJourneyTests: XCTestCase {
     // MARK: - Settings page
 
     #if FST_UIKIT_PORT
+    /// Card opacity previews and persists as a named native slider at Large and AX5.
+    @MainActor
+    func testCardBackgroundOpacityPersistsAndPassesScopedAccessibilityAudit() throws {
+        let environment = [
+            "FST_DEBUG_FIRST_RUN": "off", "FST_DEBUG_WHATS_NEW": "off", "FST_DEBUG_FLAT_BACKDROP": "1",
+            "FST_UI_TEST_RESET_VISUALS": "1",
+        ]
+        for large in [false, true] {
+            let app = launch(environment, topic: "appSettings", largeText: large)
+            let slider = openOpacitySettings(in: app)
+            XCTAssertTrue(slider.waitForExistence(timeout: FestivalApp.budget(15)), app.debugDescription)
+            if !slider.isHittable { SongsUITestSupport.reveal(slider, in: app, scrollingUp: true) }
+            positionWrappedSetting(slider, in: app)
+            if !slider.isHittable { SongsUITestSupport.reveal(slider, in: app, scrollingUp: true) }
+            XCTAssertEqual(slider.label, "Card Background Opacity")
+            XCTAssertEqual(slider.value as? String, "Default")
+            XCTAssertGreaterThanOrEqual(slider.frame.height, 43.5)
+            XCTAssertGreaterThanOrEqual(slider.frame.width, 200, "AX5 \(large), crushed slider frame \(slider.frame)")
+            XCTAssertTrue(slider.isEnabled, "AX5 \(large), value \(slider.value as? String ?? "unavailable")")
+            XCTAssertTrue(slider.isHittable, "AX5 \(large), frame \(slider.frame)")
+            let title = app.staticTexts["Card Background Opacity"]
+            XCTAssertTrue(title.exists)
+            let subtitle = app.staticTexts["Adjusts card transparency over artwork."]
+            XCTAssertTrue(subtitle.exists)
+            if large {
+                let window = app.windows.firstMatch.frame
+                XCTAssertGreaterThanOrEqual(title.frame.minX, window.minX)
+                XCTAssertLessThanOrEqual(title.frame.maxX, window.maxX)
+                XCTAssertGreaterThanOrEqual(slider.frame.minX, window.minX)
+                XCTAssertLessThanOrEqual(slider.frame.maxX, window.maxX)
+            }
+            let chosen = setOpacity(slider, position: 0.5, value: "40%–60%")
+            SongsUITestSupport.record(app, name: "settings-card-opacity-\(large ? "ax5" : "large")")
+            var issues: [String] = []
+            try app.performAccessibilityAudit(for: [.elementDetection, .sufficientElementDescription, .hitRegion]) { issue in
+                guard issue.element?.identifier == slider.identifier else { return true }
+                issues.append(issue.compactDescription)
+                return true
+            }
+            XCTAssertEqual(issues, [])
+            app.terminate()
+
+            let reopened = launch(
+                ["FST_DEBUG_FIRST_RUN": "off", "FST_DEBUG_WHATS_NEW": "off"],
+                topic: "appSettings", largeText: large
+            )
+            let persisted = openOpacitySettings(in: reopened)
+            XCTAssertTrue(persisted.waitForExistence(timeout: FestivalApp.budget(15)))
+            XCTAssertEqual(persisted.value as? String, chosen)
+            if !persisted.isHittable { SongsUITestSupport.reveal(persisted, in: reopened, scrollingUp: true) }
+            _ = setOpacity(persisted, position: 0, value: "Default")
+            reopened.terminate()
+        }
+    }
+
+    /// Reduce Transparency owns the slider, including its disabled and spoken state.
+    @MainActor
+    func testCardBackgroundOpacityIsDisabledByReduceTransparency() throws {
+        let app = launch([
+            "FST_DEBUG_FIRST_RUN": "off", "FST_DEBUG_WHATS_NEW": "off",
+            "FST_UI_TEST_RESET_VISUALS": "1",
+        ], topic: "appSettings", arguments: ["-fst.settings.cardBackgroundOpacity", "0.5"])
+        defer { app.terminate() }
+        XCTAssertTrue(openOpacitySettings(in: app).waitForExistence(timeout: FestivalApp.budget(15)))
+        ShellUITestSupport.leaveSettingsTopic(in: app)
+        let toggle = app.switches["fst.settings.less-transparency"]
+        ShellUITestSupport.openSettingsTopic("accessibility", showing: toggle, in: app)
+        SongsUITestSupport.setSwitch(toggle, to: "1")
+        ShellUITestSupport.leaveSettingsTopic(in: app)
+        let slider = openOpacitySettings(in: app)
+        XCTAssertTrue(slider.waitForExistence(timeout: FestivalApp.budget(15)), app.debugDescription)
+        positionWrappedSetting(slider, in: app)
+        let disabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == false"), object: slider)
+        XCTAssertEqual(XCTWaiter.wait(for: [disabled], timeout: FestivalApp.budget(5)), .completed,
+                       "Slider is \(slider.isEnabled ? "enabled" : "disabled"), value \(slider.value as? String ?? "unavailable")")
+        XCTAssertEqual(slider.label, "Card Background Opacity")
+        XCTAssertEqual(slider.value as? String, "Opaque, managed by accessibility settings")
+        XCTAssertTrue(app.staticTexts[
+            "Locked to opaque while Reduce Transparency or Increase Contrast is on."
+        ].exists)
+        XCTAssertGreaterThanOrEqual(slider.frame.height, 43.5)
+        SongsUITestSupport.record(app, name: "settings-card-opacity-accessibility")
+    }
+
     /// Opening a split topic changes its accessibility state, not its rendered row.
     @MainActor
     func testSplitSettingsSelectionHasNoVisibleMarker() throws {

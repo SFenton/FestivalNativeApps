@@ -132,6 +132,8 @@ targets:
       - path: Tests/FestivalUITests/UIKitNativeScrollEdgeTests.swift
       - path: Tests/FestivalUITests/UKObservedPageDragTests.swift
       - path: Tests/FestivalUITests/UKCardViewTests.swift
+      - path: Tests/FestivalUITests/CardBackgroundOpacityTests.swift
+      - path: Tests/FestivalUITests/UKCardOpacityTests.swift
       - path: Tests/FestivalUITests/UKPageToolAppearanceTests.swift
       - path: Tests/FestivalUITests/UKPagerAppearanceTests.swift
       - path: Tests/FestivalUITests/UKBottomRowAnchorTests.swift
