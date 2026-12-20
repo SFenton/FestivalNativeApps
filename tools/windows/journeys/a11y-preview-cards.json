@@ -1,6 +1,6 @@
 [
   {"name": "preview-card-leaderboards", "route": "/leaderboards", "profile": "fixture-player-1:Fixture Player 1", "scan": true, "tabs": 0,
-   "note": "Issue #643: each Leaderboards board is one card (leaderboard-row R10, surface-materials R6): its rows are in-card GroupedRows slices that touch (hairlines between them, the player's row purple), read in rank order inside the board's named group, and View All Rankings is the card's last stop, a 40+ epx button. Tab from View All goes back to the rows' Button stops in order.",
+   "note": "Issue #643: each Leaderboards board is one card (leaderboard-row R10, surface-materials R6): its rows are in-card GroupedRows slices that touch (hairlines between them, the player's row purple), read in rank order inside the board's named group, and View Full Leaderboard is the card's last stop, a 40+ epx button. Tab from View All goes back to the rows' Button stops in order.",
    "ready": ["waitfor:id=fst.leaderboards.card.0f@20", "waitfor:id=fst.leaderboards.card.0f.view-all@20", "scrollinset:id=fst.leaderboards.card.0f|id=fst.leaderboards|24", "wait:1.5"],
    "after_ready": [
      "assertgap:id=fst.rankings.row.fixture-player-1|id=fst.rankings.row.fixture-player-2|0",
@@ -16,7 +16,7 @@
      "assertfocus:id=fst.leaderboards.card.0f.view-all@3"
    ]},
   {"name": "preview-card-band-leaderboards", "route": "/leaderboards", "profile": "fixture-player-1:Fixture Player 1", "scan": true, "tabs": 0,
-   "note": "Issue #643: each Duos/Trios/Quads board on Leaderboards is one card like the instrument boards, ending with its 40+ epx View All Rankings.",
+   "note": "Issue #643: each Duos/Trios/Quads board on Leaderboards is one card like the instrument boards, ending with its 40+ epx View Full Leaderboard.",
    "ready": ["waitfor:id=fst.leaderboards.card.0f@20", "scrollinto:id=fst.leaderboards.band-card.Band_Duets.view-all@20", "wait:1.5"],
    "after_ready": [
      "assertsize:id=fst.leaderboards.band-card.Band_Duets.view-all|0x40",

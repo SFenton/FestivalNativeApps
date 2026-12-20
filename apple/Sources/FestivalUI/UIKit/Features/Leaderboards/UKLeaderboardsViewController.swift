@@ -51,7 +51,7 @@ final class UKCardRowControl: UIControl {
 
 /// `/leaderboards` (ports ``LeaderboardsScreen``): top-ten cards per Settings-visible
 /// instrument, then every band size, each a group card of ranking rows with the selected
-/// player's own row below the top ten and a "View all rankings" button ending the card; a
+/// player's own row below the top ten and a "View Full Leaderboard" button ending the card; a
 /// shared Rank By page tool and Quick Links. The page shows a spinner until every card's
 /// read settles, then the cards fade in.
 @MainActor
@@ -610,7 +610,7 @@ final class UKLeaderboardsViewController:
                     fittedContents.forEach { $0.applyColumns(fitted) }
                 }
                 action = UKPurpleActionButton(
-                    title: RankingsCountText.viewAllRankings(totalAccounts: payload.rankings.totalAccounts), card: instrument.label,
+                    title: ViewAllCta.viewFullLeaderboard, card: instrument.label,
                     identifier: "fst.leaderboards.card.\(instrument.rawValue).view-all",
                     detail: .fullRankings(instrument: instrument, rankBy: metric.rawValue), context: context
                 )
@@ -708,7 +708,7 @@ final class UKLeaderboardsViewController:
                     })
                 }
                 action = UKPurpleActionButton(
-                    title: RankingsCountText.viewAllBandRankings(totalTeams: payload.rankings.totalTeams), card: bandType.label,
+                    title: ViewAllCta.viewFullLeaderboard, card: bandType.label,
                     identifier: "fst.leaderboards.band-card.\(bandType.rawValue).view-all",
                     detail: .bandRankings(bandType: bandType.rawValue), context: context
                 )

@@ -72,16 +72,19 @@ struct GroupedCardAccessibilityTests {
     ///   - width: Page width in points.
     ///   - typeSize: Dynamic Type size for the page.
     ///   - ready: Accessibility identifiers that must be in the tree.
+    ///   - configureStorage: Additional isolated settings for the hosted page.
     ///   - content: The page under test.
     /// - Returns: The settled host.
     /// - Throws: A page that never settles.
     static func host(
         width: CGFloat = 402, typeSize: DynamicTypeSize, ready: [String],
+        configureStorage: (UserDefaults) -> Void = { _ in },
         @ViewBuilder content: () -> some View
     ) async throws -> Hosted {
         let suiteName = "fst-grouped-card-a11y-\(UUID().uuidString)"
         let storage = try #require(UserDefaults(suiteName: suiteName))
         storage.set(true, forKey: "fst.accessibility.reduceMotion")
+        configureStorage(storage)
         let size = CGSize(width: width, height: 1600)
         let host = nativeHostedView(
             AnyView(
@@ -207,9 +210,12 @@ struct GroupedCardAccessibilityTests {
     static let leadCard = "fst.leaderboards.card.\(Instrument.lead.rawValue)"
     static let leadViewAll = "\(leadCard).view-all"
     static let rankingRows = (1...3).map { "fst.rankings.row.fixture-rank-\($0)" }
+    static let bandCard = "fst.leaderboards.band-card.Band_Duets"
+    static let bandViewAll = "\(bandCard).view-all"
+    static let bandRows = (1...2).map { "fst.band-rankings.row.team-\($0)" }
 
     /// The Lead card of the Leaderboards overview reads "Lead", its three rows (the
-    /// selected player's second, spoken "Your rank, 2nd"), then View All Rankings: one
+    /// selected player's second, spoken "Your rank, 2nd"), then View Full Leaderboard: one
     /// named button per row, no hairline or extra stop between, every row a full-width
     /// 44 pt target in one card, at the default and the largest text size.
     @Test(arguments: [DynamicTypeSize.large, .accessibility5])
@@ -225,7 +231,7 @@ struct GroupedCardAccessibilityTests {
         macAccessibilityDump(nodes, name: "grouped-leaderboards-\(typeSize)")
 
         let heading = try Self.index(nodes, "Lead heading") { $0.role == "AXHeading" && $0.spokenName == "Lead" }
-        let viewAll = try Self.index(nodes, "View All Rankings") { $0.identifier == Self.leadViewAll }
+        let viewAll = try Self.index(nodes, "View Full Leaderboard") { $0.identifier == Self.leadViewAll }
         let stops = Self.stops(nodes, after: heading, before: viewAll)
         #expect(stops.map(\.identifier) == Self.rankingRows,
                 "\(context): heading, the rows in rank order, then View All:\n\(Self.dump(stops))")
@@ -243,13 +249,44 @@ struct GroupedCardAccessibilityTests {
                     "\(context): rows are named by their player: \(Self.dump(stops))")
         }
         let button = nodes[viewAll]
-        #expect(button.role == "AXButton" && button.spokenName == "View All Rankings (3), Lead",
+        #expect(button.role == "AXButton" && button.spokenName == "View Full Leaderboard, Lead",
                 "\(context): \(button)")
 
         let rows = try Self.rankingRows.map { try hosted.frame($0) }
         let viewAllFrame = try hosted.frame(Self.leadViewAll)
         let card = viewAllFrame.width + 2 * FestivalGlassSection<EmptyView, EmptyView>.actionInset
         Self.expectRowsTileTheCard(rows, cardWidth: card, viewAll: viewAllFrame, context)
+        #expect(macAccessibilityFindings(nodes) == [], "\(context)")
+    }
+
+    /// The Duos card keeps its label-first button after its rows with no instruments shown.
+    @Test(arguments: [DynamicTypeSize.large, .accessibility5])
+    func leaderboardsBandCardReadsHeadingRowsThenViewAll(_ typeSize: DynamicTypeSize) async throws {
+        let context = "Leaderboards Duos, \(typeSize)"
+        let client = try FestivalAPI(baseURL: URL(string: "http://localhost")!, transport: HostedRankingsTransport())
+        let session = try Self.session(client: client, selecting: "fixture-rank-2", displayName: "Fixture Rank 2")
+        let hosted = try await Self.host(
+            typeSize: typeSize, ready: Self.bandRows + [Self.bandViewAll],
+            configureStorage: { storage in
+                for key in [
+                    "fst.settings.showLead", "fst.settings.showBass", "fst.settings.showDrums",
+                    "fst.settings.showVocals", "fst.settings.showProLead", "fst.settings.showProBass",
+                    "fst.settings.showKaraoke", "fst.settings.showProCymbals", "fst.settings.showProDrums",
+                ] { storage.set(false, forKey: key) }
+            }
+        ) {
+            NavigationStack { LeaderboardsScreen(session: session) }
+        }
+        defer { hosted.close() }
+        let nodes = hosted.order()
+        let heading = try Self.index(nodes, "Duos heading") { $0.role == "AXHeading" && $0.spokenName == "Duos" }
+        let viewAll = try Self.index(nodes, "View Full Leaderboard") { $0.identifier == Self.bandViewAll }
+        let stops = Self.stops(nodes, after: heading, before: viewAll)
+        #expect(stops.map(\.identifier) == Self.bandRows, "\(context): \(Self.dump(stops))")
+        #expect(stops.allSatisfy { $0.role == "AXButton" }, "\(context): \(Self.dump(stops))")
+        let button = nodes[viewAll]
+        #expect(button.role == "AXButton" && button.spokenName == "View Full Leaderboard, Duos",
+                "\(context): \(button)")
         #expect(macAccessibilityFindings(nodes) == [], "\(context)")
     }
 

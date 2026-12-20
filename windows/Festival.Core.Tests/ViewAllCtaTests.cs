@@ -7,7 +7,7 @@ namespace Festival.Core.Tests;
 /// <summary>
 /// Issue #268 (check of #68/#41), pattern <c>view-all-cta</c>: every "View all" call to action below a card's rows
 /// (Song Detail's View Full Leaderboard and View All Scores, the Rivals hub's View All Rivals, Rival Detail's category
-/// View All (#321), Leaderboards' View All Rankings, the profile Bands groups' View All Bands (N) (#596)) is the same button: one shared style
+/// View All (#321), Leaderboards' View Full Leaderboard, the profile Bands groups' View All Bands (N) (#596)) is the same button: one shared style
 /// with no per-page layout overrides, a Fluent 40 epx minimum target, and a UIA name that starts with its visible label.
 /// </summary>
 public class ViewAllCtaTests
@@ -47,7 +47,7 @@ public class ViewAllCtaTests
     [Theory]
     [InlineData("View Full Leaderboard", "Lead", "View Full Leaderboard, Lead")]
     [InlineData("View All Rivals", "Common Rivals", "View All Rivals, Common Rivals")]
-    [InlineData("View All Rankings (3)", "Duos", "View All Rankings (3), Duos")]
+    [InlineData("View Full Leaderboard", "Duos", "View Full Leaderboard, Duos")]
     public void Name_StartsWithVisibleLabelThenCard(string label, string card, string expected)
     {
         Assert.Equal(expected, ViewAllCta.Name(label, card));
@@ -55,15 +55,10 @@ public class ViewAllCtaTests
     }
 
     [Fact]
-    public void RankingName_UsesTheSharedRule() =>
-        Assert.Equal(ViewAllCta.Name("View All Rankings (12)", "Lead"), RankingViewAll.Name("View All Rankings (12)", "Lead"));
-
-    [Fact]
-    public void Labels_MatchTheWebCopyInTitleCase()
+    public void Labels_MatchTheSharedCopyInTitleCase()
     {
         Assert.Equal("View Full Leaderboard", ViewAllCta.FullLeaderboardLabel);
         Assert.Equal("View All Rivals", ViewAllCta.RivalsLabel);
-        Assert.Equal("View All Rankings", ViewAllCta.RankingsLabel);
         Assert.Equal("View All Scores", ViewAllCta.ScoresLabel);
         Assert.Equal("View All Bands", ViewAllCta.BandsLabel);
         Assert.Equal("View All", ViewAllCta.ListLabel);

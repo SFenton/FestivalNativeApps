@@ -267,7 +267,7 @@ struct LeaderboardsScreen: View {
     /// One instrument's top ten: an icon header, then one group card holding the rows
     /// and the selected player's spotlight row (like the Rivals cards, issue #381; the
     /// web's `RankingCard.tsx` draws each row as its own frosted card), ending with the
-    /// "View all rankings (N)" button inside the card (#382).
+    /// "View Full Leaderboard" button inside the card (#382).
     @ViewBuilder
     private func instrumentCard(_ instrument: Instrument, fadeIndex: Int) -> some View {
         let state = instrumentStates[instrument] ?? .loading
@@ -305,9 +305,7 @@ struct LeaderboardsScreen: View {
                 if case let .loaded(payload) = state, !payload.rankings.entries.isEmpty {
                     viewAllLink(
                         AppRoute.fullRankings(instrument: instrument, rankBy: rankBy.rawValue),
-                        title: RankingsCountText.viewAllRankings(
-                            totalAccounts: payload.rankings.totalAccounts
-                        ),
+                        title: ViewAllCta.viewFullLeaderboard,
                         card: instrument.label,
                         id: "fst.leaderboards.card.\(instrument.rawValue).view-all"
                     )
@@ -496,9 +494,7 @@ struct LeaderboardsScreen: View {
                 if case let .loaded(payload) = state, !payload.rankings.entries.isEmpty {
                     viewAllLink(
                         AppRoute.bandRankings(bandType: bandType.rawValue),
-                        title: RankingsCountText.viewAllBandRankings(
-                            totalTeams: payload.rankings.totalTeams
-                        ),
+                        title: ViewAllCta.viewFullLeaderboard,
                         card: bandType.label,
                         id: "fst.leaderboards.band-card.\(bandType.rawValue).view-all"
                     )
@@ -527,7 +523,7 @@ struct LeaderboardsScreen: View {
             .modifier(CardMessageSurface())
     }
 
-    /// The card's last element, "View all rankings (868,901)" (web `viewAllButton`), as a
+    /// The card's last element, "View Full Leaderboard", as a
     /// purple button inside the card below the top ten (and below the selected player's
     /// spotlight row when they are outside it; #382).
     ///
@@ -537,7 +533,7 @@ struct LeaderboardsScreen: View {
     ///
     /// - Parameters:
     ///   - route: Full board to open.
-    ///   - title: Label including the ranked count when known.
+    ///   - title: Visible button label.
     ///   - card: Card title spoken after the label (view-all-cta R4).
     ///   - id: Existing per-card `…view-all` identifier.
     /// - Returns: A full-width purple navigation row.

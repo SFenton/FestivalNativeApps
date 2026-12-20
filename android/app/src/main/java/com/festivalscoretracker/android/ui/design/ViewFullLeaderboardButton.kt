@@ -29,7 +29,7 @@ import com.festivalscoretracker.android.ui.theme.BrandTokens
  *
  * @param onClick Open the full leaderboard.
  * @param modifier Modifier (callers add padding inside their card).
- * @param label Visible label, for example "View full leaderboard" or "View all rankings (1,234)".
+ * @param label Visible label, for example "View Full Leaderboard" or "View All Rivals".
  * @param testTag Test tag.
  * @param cardName The card the button ends, spoken after the label ([viewAllSpokenName]); `null` speaks the label only.
  */

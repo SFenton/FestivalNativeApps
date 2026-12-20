@@ -1317,7 +1317,7 @@ final class FirstRunJourneyTests: XCTestCase {
         XCTAssertFalse(page.buttons.firstMatch.exists, file: file, line: line)
         XCTAssertFalse(page.descendants(matching: .any).matching(
             NSPredicate(format: "label CONTAINS %@ OR label CONTAINS %@ OR label == %@",
-                        score, hiddenName, "View All Rankings")
+                        score, hiddenName, "View Full Leaderboard")
         ).firstMatch.exists, "the sample is decorative", file: file, line: line)
     }
 

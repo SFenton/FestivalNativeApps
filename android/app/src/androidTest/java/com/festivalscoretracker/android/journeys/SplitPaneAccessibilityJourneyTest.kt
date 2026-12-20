@@ -157,7 +157,7 @@ class SplitPaneAccessibilityJourneyTest {
             val closeAt = indexOf(order, "Close")
             assertTrue("half open: TalkBack never reaches the overview title or Close: $order", overview >= 0 && closeAt >= 0)
             assertTrue("half open: the pane is read before the overview's title: $order", overview < closeAt)
-            assertTrue("half open: an overview card is read after the pane's Close: $order", order.drop(closeAt).none { it.startsWith("View All Rankings") })
+            assertTrue("half open: an overview card is read after the pane's Close: $order", order.drop(closeAt).none { it.startsWith("View Full Leaderboard") })
             assertEquals("half open: global search shows twice", 1, rule.onAllNodesWithTagUnmerged(SEARCH).size)
 
             // Back closes the pane first and keeps the overview.

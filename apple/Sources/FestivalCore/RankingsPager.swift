@@ -64,7 +64,6 @@ public struct RankingsPagerState: Equatable, Sendable {
 // MARK: - Count labels
 
 /// Count-bearing labels on the rankings pages, mirroring the web client's
-/// `rankings.viewAllRankingsWithCount`, `viewAllBandRankingsWithCount`,
 /// `totalRanked` and `totalRankedBands` strings (`FortniteFestivalWeb/src/i18n/en.json`).
 public enum RankingsCountText {
     /// Group an integer with the current locale's separators ("868,901").
@@ -73,23 +72,6 @@ public enum RankingsCountText {
     /// - Returns: The grouped decimal string.
     public static func grouped(_ value: Int) -> String {
         value.formatted(.number.grouping(.automatic))
-    }
-
-    /// Instrument card footer: "View All Rankings (868,901)", or the bare label when
-    /// the board reports no ranked accounts (web `RankingCard.tsx` `viewAllLabel`).
-    ///
-    /// - Parameter totalAccounts: `totalAccounts` from the top-ten response.
-    /// - Returns: The footer button title.
-    public static func viewAllRankings(totalAccounts: Int) -> String {
-        ViewAllCta.rankings(count: totalAccounts)
-    }
-
-    /// Band card footer: "View All Band Rankings (72,450)", or the bare label.
-    ///
-    /// - Parameter totalTeams: `totalTeams` from the top-ten response.
-    /// - Returns: The footer button title.
-    public static func viewAllBandRankings(totalTeams: Int) -> String {
-        ViewAllCta.bandRankings(count: totalTeams)
     }
 
     /// Full-board subtitle, e.g. "868,901 ranked players" (singular for one).

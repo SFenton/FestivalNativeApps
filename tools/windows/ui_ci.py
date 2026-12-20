@@ -460,7 +460,7 @@ RUNS: tuple[Run, ...] = (
     Run("rivals-cards-text-225", "a11y-rivals-cards.json", sizes="compact", mode="text-225", tabs=0),
     Run("rival-titles", "a11y-rival-titles.json", tabs=0),
     Run("rival-titles-text-225", "a11y-rival-titles.json", sizes="compact", mode="text-225", tabs=0),
-    # Combo boards (issue #602): the OG band combo card is a level-2 heading group before Lead, its View All Rankings is
+    # Combo boards (issue #602): the OG band combo card is a level-2 heading group before Lead, its View Full Leaderboard is
     # a 40+ epx Button named with the board label, Enter opens combo Full Rankings (no instrument picker, combo title,
     # pinned combo rank) and Back restores focus; rows stay 40+ epx stops with Down between them.
     Run("combo-boards", "a11y-combo-boards.json", tabs=0),

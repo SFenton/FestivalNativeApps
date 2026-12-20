@@ -95,7 +95,7 @@ public sealed class LeaderboardsOverviewTests
         Assert.Equal("fst.leaderboards.card.03.view-all", combo.ViewAllAutomationId);
         Assert.Equal(new AppRoute.FullRankings(Instrument.Lead, "totalscore", Combo: "03"), combo.ViewAllRoute);
         Assert.Equal("/leaderboards/all?combo=03&rankBy=totalscore", combo.ViewAllRoute.ToPath());
-        Assert.Equal("View All Rankings (60), Lead + Bass", combo.ViewAllName);
+        Assert.Equal("View Full Leaderboard, Lead + Bass", combo.ViewAllName);
         Assert.Equal("Player 1", combo.Rows[0].Name);
         var lead = vm.InstrumentCards[1];
         Assert.Empty(lead.IconFiles);
@@ -108,7 +108,7 @@ public sealed class LeaderboardsOverviewTests
         Assert.Equal("fst.leaderboards.card.Solo_Guitar.view-all", lead.ViewAllAutomationId);
         Assert.Equal(new AppRoute.FullRankings(Instrument.Lead, "totalscore"), lead.ViewAllRoute);
         Assert.Equal(lead.ViewAllText + ", Lead", lead.ViewAllName);
-        Assert.StartsWith("View All Rankings", lead.ViewAllName, StringComparison.Ordinal);
+        Assert.Equal("View Full Leaderboard, Lead", lead.ViewAllName);
         Assert.False(lead.Spotlight.IsVisible);
         var band = vm.BandCards[2];
         Assert.True(band.ShowRows);
@@ -118,7 +118,7 @@ public sealed class LeaderboardsOverviewTests
         Assert.Equal("fst.leaderboards.band-card.Band_Quad.view-all", band.ViewAllAutomationId);
         Assert.Equal(new AppRoute.BandRankings("Band_Quad"), band.ViewAllRoute);
         Assert.Equal(band.ViewAllText + ", Quads", band.ViewAllName);
-        Assert.StartsWith("View All Rankings", band.ViewAllName, StringComparison.Ordinal);
+        Assert.Equal("View Full Leaderboard, Quads", band.ViewAllName);
         Assert.Equal("Leaderboards Quick Links", vm.QuickLinks.Title);
         Assert.Equal(["combo:03", "instrument:Solo_Guitar", "instrument:Solo_Bass", "band:Band_Duets", "band:Band_Trios", "band:Band_Quad"],
             vm.QuickLinks.Items.Select(i => i.Section.Id));
@@ -135,6 +135,40 @@ public sealed class LeaderboardsOverviewTests
         await vm.ActivateAsync();
         Assert.Equal(before, fake.Service.Handler.Requests.Count);
         vm.Deactivate();
+    }
+
+    [Fact]
+    public async Task InstrumentAndComboViewAllKeepsItsLabelBeforeAndAfterLoading()
+    {
+        var fake = new RankingsFake { TotalAccounts = 60 };
+        var session = fake.Session(new AppSettings { VisibleInstruments = [Instrument.Lead, Instrument.Bass] });
+        var lead = new RankingCardViewModel(session, Instrument.Lead, RankingMetric.TotalScore, null);
+        var combo = new RankingCardViewModel(session, RankingBoard.Combo("03")!, RankingMetric.TotalScore, null, null);
+        Assert.Equal(ViewAllCta.FullLeaderboardLabel, lead.ViewAllText);
+        Assert.Equal("View Full Leaderboard, Lead", lead.ViewAllName);
+        Assert.Equal(ViewAllCta.FullLeaderboardLabel, combo.ViewAllText);
+        Assert.Equal("View Full Leaderboard, Lead + Bass", combo.ViewAllName);
+        await lead.LoadAsync();
+        await combo.LoadAsync();
+        Assert.True(lead.ShowRows);
+        Assert.True(combo.ShowRows);
+        Assert.Equal(ViewAllCta.FullLeaderboardLabel, lead.ViewAllText);
+        Assert.Equal("View Full Leaderboard, Lead", lead.ViewAllName);
+        Assert.Equal(ViewAllCta.FullLeaderboardLabel, combo.ViewAllText);
+        Assert.Equal("View Full Leaderboard, Lead + Bass", combo.ViewAllName);
+    }
+
+    [Fact]
+    public async Task BandViewAllKeepsItsLabelBeforeAndAfterLoading()
+    {
+        var fake = new RankingsFake { TotalTeams = 30 };
+        var band = new BandRankingCardViewModel(fake.Session(), BandType.Duets, BandRankingMetric.TotalScore);
+        Assert.Equal(ViewAllCta.FullLeaderboardLabel, band.ViewAllText);
+        Assert.Equal("View Full Leaderboard, Duos", band.ViewAllName);
+        await band.LoadAsync();
+        Assert.True(band.ShowRows);
+        Assert.Equal(ViewAllCta.FullLeaderboardLabel, band.ViewAllText);
+        Assert.Equal("View Full Leaderboard, Duos", band.ViewAllName);
     }
 
     [Fact]
@@ -1486,43 +1520,5 @@ public sealed class SongLeaderboardViewModelTests
         Assert.Equal("", row.Season);
         Assert.Equal("", row.AccuracyPill);
         Assert.Null(new SongLeaderboardRowViewModel(new LeaderboardEntry { AccountId = "" }, false).Route);
-    }
-}
-
-/// <summary>Leaderboards card "View all rankings (N)" label (web <c>viewAllRankingsWithCount</c>).</summary>
-public sealed class RankingViewAllTests
-{
-    [Fact]
-    public void Label_CarriesTheGroupedCountWhenKnown()
-    {
-        System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.InvariantCulture;
-        Assert.Equal("View All Rankings (868,901)", RankingViewAll.Label(868_901));
-        Assert.Equal("View All Rankings", RankingViewAll.Label(0));
-    }
-
-    [Fact]
-    public void Name_StartsWithTheVisibleLabelThenTheBoard()
-    {
-        Assert.Equal("View All Rankings (868,901), Lead", RankingViewAll.Name("View All Rankings (868,901)", "Lead"));
-        Assert.Equal("View All Rankings, Duos", RankingViewAll.Name("View All Rankings", "Duos"));
-    }
-
-    [Fact]
-    public void ViewAllName_FollowsTheLoadedCount()
-    {
-        var fake = new RankingsFake();
-        var session = fake.Session(new AppSettings());
-        var card = new RankingCardViewModel(session, Instrument.Lead, RankingMetric.TotalScore, null);
-        var band = new BandRankingCardViewModel(session, BandType.Duets, BandRankingMetric.TotalScore);
-        var changed = new List<string?>();
-        card.PropertyChanged += (_, e) => changed.Add(e.PropertyName);
-        band.PropertyChanged += (_, e) => changed.Add("band." + e.PropertyName);
-        Assert.Equal("View All Rankings, Lead", card.ViewAllName);
-        card.ViewAllText = "View All Rankings (12)";
-        band.ViewAllText = "View All Rankings (3)";
-        Assert.Equal("View All Rankings (12), Lead", card.ViewAllName);
-        Assert.Equal("View All Rankings (3), Duos", band.ViewAllName);
-        Assert.Contains(nameof(RankingCardViewModel.ViewAllName), changed);
-        Assert.Contains("band." + nameof(BandRankingCardViewModel.ViewAllName), changed);
     }
 }

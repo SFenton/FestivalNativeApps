@@ -19,7 +19,7 @@ import FestivalDesign
 /// (`MaterialCardControlsAccessibilityTests`) already have accessibility tests. These pin
 /// the remaining consumers #382 moved: Song Detail's instrument preview (View Full
 /// Leaderboard), Song Detail's Score History (View All Scores), the Leaderboards overview
-/// (View All Rankings (N)) and Rival Detail's category cards (View All).
+/// (View Full Leaderboard) and Rival Detail's category cards (View All).
 ///
 /// For each card, at the default and the largest accessibility size:
 /// - name, role and state: one button, named label first and then its card (R4, WCAG
@@ -61,7 +61,7 @@ struct InCardViewAllAccessibilityTests {
             switch self {
             case .songPreview: ViewAllCta.viewFullLeaderboard
             case .scoreHistory: ViewAllCta.viewAllScores
-            case .leaderboards: RankingsCountText.viewAllRankings(totalAccounts: 3)
+            case .leaderboards: ViewAllCta.viewFullLeaderboard
             case .rivalDetail: ViewAllCta.viewAll
             }
         }
