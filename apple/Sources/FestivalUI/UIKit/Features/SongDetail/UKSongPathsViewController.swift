@@ -171,6 +171,12 @@ final class UKSongPathsViewController: UIViewController, UKModalScrollProviding 
     private var tasks: [PathDisplayMode: Task<Void, Never>] = [:]
     private let observations = UKObservationBag()
     private var lastSyncToken: SyncRefreshToken?
+    private struct ObservedInputs: Equatable {
+        let syncToken: SyncRefreshToken
+        let layout: DeviceLayout?
+    }
+    private var lastObservedInputs: ObservedInputs?
+    private var pendingObservedInputs: ObservedInputs?
     private var pullDowns: [UKPullDownToDismiss] = []
     private var lastShownMode: PathViewMode?
     private var lastLayout: DeviceLayout?
@@ -247,11 +253,18 @@ final class UKSongPathsViewController: UIViewController, UKModalScrollProviding 
         zoomLabel.font = UKFont.font(.subheadline, monospacedDigit: true)
         zoomLabel.textColor = BrandUIColors.textPrimary
         zoomLabel.adjustsFontForContentSizeCategory = true
-        observations.observe { [weak self] in
-            _ = self?.context.session.syncToken(for: [.publication, .songs])
-            _ = self?.context.shell?.layout
-            self?.refresh()
-        }
+        observations.observe(
+            track: { [weak self] in
+                guard let self else { return }
+                self.pendingObservedInputs = ObservedInputs(syncToken: self.context.session.syncToken(for: [.publication, .songs]),
+                                                            layout: self.context.shell?.layout)
+            },
+            apply: { [weak self] in
+                guard let self, let input = self.pendingObservedInputs, input != self.lastObservedInputs else { return }
+                self.lastObservedInputs = input
+                self.refresh()
+            }
+        )
         NotificationCenter.default.addObserver(self, selector: #selector(contentSizeChanged), name: UIContentSizeCategory.didChangeNotification, object: nil)
     }
 

@@ -23,6 +23,34 @@ final class UKRootViewController: UIViewController {
     let launch: FestivalLaunch
     let shellState = UKShellState()
     let observations = UKObservationBag()
+    private struct ChromeStateInput: Equatable {
+        let selectionRevision: Int
+        let accountId: String?
+        let displayName: String?
+        let selectedBandId: String?
+        let notificationsState: NotificationsLoadState
+        let unreadBadgeCount: Int
+    }
+    private struct NavigationSessionInput: Equatable {
+        let accountId: String?
+        let bandType: BandType?
+        let bandTeamKey: String?
+    }
+    private struct SyncIndicatorInput: Equatable {
+        let indicatorMode: SyncHeaderIndicatorMode
+        let isBusy: Bool
+        let indicatorVisible: Bool
+        let indicatorHidesImmediately: Bool
+        let isManualSyncInFlight: Bool
+        let connectivity: SyncConnectivityState
+        let headerAccessibilityLabel: String
+    }
+    private var pendingChromeStateInput: ChromeStateInput?
+    private var pendingNavigationSessionInput: NavigationSessionInput?
+    private var pendingSyncIndicatorInput: SyncIndicatorInput?
+    private var lastChromeStateInput: ChromeStateInput?
+    private var lastNavigationSessionInput: NavigationSessionInput?
+    private var lastSyncIndicatorInput: SyncIndicatorInput?
 
     // MARK: Structure
 
@@ -161,25 +189,55 @@ final class UKRootViewController: UIViewController {
             },
             apply: { [weak self] in self?.refreshNotifications() }
         )
-        observations.observe { [weak self] in self?.refreshChromeFromState() }
-        observations.observe { [weak self] in self?.sessionChanged() }
-        observations.observe { [weak self] in
-            guard let self else { return }
-            let activity = self.session.syncActivity
-            let mode = activity.indicatorMode
-            _ = activity.isBusy
-            _ = activity.indicatorVisible
-            _ = activity.indicatorHidesImmediately
-            _ = activity.isManualSyncInFlight
-            _ = activity.connectivity
-            _ = activity.headerAccessibilityLabel
-            for controller in self.chromeControllers.allObjects {
-                if let indicator = UKRootChrome.syncIndicator(in: controller.navigationItem) {
-                    indicator.setMode(mode,
-                        animated: mode != .hidden || !activity.indicatorHidesImmediately)
+        observations.observe(
+            track: { [weak self] in
+                guard let self else { return }
+                let player = self.session.selectedPlayer
+                self.pendingChromeStateInput = ChromeStateInput(
+                    selectionRevision: self.session.selectionRevision, accountId: player?.accountId, displayName: player?.displayName,
+                    selectedBandId: self.session.selectedBand?.id, notificationsState: self.session.notificationsCenter.state,
+                    unreadBadgeCount: self.session.notificationsCenter.unreadBadgeCount(forAccount: player?.accountId))
+            },
+            apply: { [weak self] in
+                guard let self, self.isViewLoaded, let input = self.pendingChromeStateInput,
+                      input != self.lastChromeStateInput else { return }
+                self.lastChromeStateInput = input
+                self.refreshChrome(animation: .accountTransition)
+            }
+        )
+        observations.observe(
+            track: { [weak self] in
+                guard let self else { return }
+                self.pendingNavigationSessionInput = NavigationSessionInput(accountId: self.session.selectedPlayer?.accountId,
+                    bandType: self.session.selectedBand?.bandType, bandTeamKey: self.session.selectedBand?.teamKey)
+            },
+            apply: { [weak self] in
+                guard let self, self.isViewLoaded, let input = self.pendingNavigationSessionInput,
+                      input != self.lastNavigationSessionInput else { return }
+                self.lastNavigationSessionInput = input
+                self.sessionChanged()
+            }
+        )
+        observations.observe(
+            track: { [weak self] in
+                guard let self else { return }
+                let activity = self.session.syncActivity
+                self.pendingSyncIndicatorInput = SyncIndicatorInput(
+                    indicatorMode: activity.indicatorMode, isBusy: activity.isBusy, indicatorVisible: activity.indicatorVisible,
+                    indicatorHidesImmediately: activity.indicatorHidesImmediately, isManualSyncInFlight: activity.isManualSyncInFlight,
+                    connectivity: activity.connectivity, headerAccessibilityLabel: activity.headerAccessibilityLabel)
+            },
+            apply: { [weak self] in
+                guard let self, self.isViewLoaded, let input = self.pendingSyncIndicatorInput,
+                      input != self.lastSyncIndicatorInput else { return }
+                self.lastSyncIndicatorInput = input
+                for controller in self.chromeControllers.allObjects {
+                    if let indicator = UKRootChrome.syncIndicator(in: controller.navigationItem) {
+                        indicator.setMode(input.indicatorMode, animated: input.indicatorMode != .hidden || !input.indicatorHidesImmediately)
+                    }
                 }
             }
-        }
+        )
         NotificationCenter.default.addObserver(
             self, selector: #selector(settingsChanged), name: UKSettings.didChange, object: nil
         )

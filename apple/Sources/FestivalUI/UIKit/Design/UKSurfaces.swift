@@ -117,7 +117,6 @@ final class UKCardView: UIView {
         self.isCapsule = capsule
         super.init(frame: .zero)
         tint.isUserInteractionEnabled = false
-        tint.clipsToBounds = true
         tint.layer.cornerCurve = .continuous
         for view in [tint, contentView, rim] {
             view.translatesAutoresizingMaskIntoConstraints = false

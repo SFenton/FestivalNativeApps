@@ -15,6 +15,7 @@ final class UKSongBandPreviewView: UIView, UKSongPreviewCard {
     private let bandType: BandType
     private let context: UKContext
     private let onRetry: () -> Void
+    private let refreshGate: UKInPlaceRefreshGate?
     private let titleLabel: UKLabel
     private let subtitleLabel = UKLabel(style: .subheadline)
     private let header = UIView()
@@ -28,24 +29,47 @@ final class UKSongBandPreviewView: UIView, UKSongPreviewCard {
     private var retainedPayload: SongBandLeaderboardsPayload?
     private var playerBandTypes: Set<BandType> = []
     private struct FreshnessState: Equatable {
+        let syncToken: SyncRefreshToken
         let publicationId: Int?
         let unresolvedPublicationId: Int?
         let connectivity: SyncConnectivityState
+        let selectedAccountId: String?
         let bandType: BandType?
         let teamKey: String?
         let bandScoresRevision: Int
+        let bandScoreObservation: Int?
         let hasCurrentBandScores: Bool
+    }
+    private enum Phase: Equatable { case loading, loaded, failed(ServiceIssue) }
+    private struct BandStateSignature: Equatable {
+        let phase: Phase
+        let preview: SongBandLeaderboardPreview?
+        let showLeaderboardEntryTotals: Bool?
+        let hasSelectedPlayerBandScores: Bool
+        let isPlayerBandType: Bool
+        let publicationId: Int?
+        let observedPublicationId: Int?
+        let isStale: Bool
     }
 
     private var ctaButton: UKPurpleActionButton?
     private var lastFreshness: FreshnessState?
+    private var pendingFreshness: FreshnessState?
+    private var lastStateSignature: BandStateSignature?
+    private var needsRenderWhenVisible = false
+    private var isTornDown = false
+    private var renderedDisclosure: (message: String, symbol: String)?
     private let observations = UKObservationBag()
-    private var syncObserver: UKSyncRefreshObserver?
-    private lazy var profileAccess = UKLeaderboardProfileAccess(session: context.session) { [weak self] in self?.render() }
+    private lazy var profileAccess = UKLeaderboardProfileAccess(session: context.session) { [weak self] in self?.scheduleRender(reason: .backgroundSync) }
 
     /// The shared band read's state; setting it redraws the section.
     var state: SongBandPreviewState {
-        didSet { render() }
+        didSet {
+            let next = signature(for: state)
+            guard next != lastStateSignature else { return }
+            lastStateSignature = next
+            render()
+        }
     }
 
     /// Creates the section.
@@ -56,12 +80,14 @@ final class UKSongBandPreviewView: UIView, UKSongPreviewCard {
     ///   - state: The shared read's state.
     ///   - context: The page's context.
     ///   - onRetry: Re-reads the band previews after a failure.
-    init(song: Song, bandType: BandType, state: SongBandPreviewState, context: UKContext, onRetry: @escaping () -> Void) {
+    init(song: Song, bandType: BandType, state: SongBandPreviewState, context: UKContext,
+         refreshGate: UKInPlaceRefreshGate? = nil, onRetry: @escaping () -> Void) {
         self.song = song
         self.bandType = bandType
         self.state = state
         self.context = context
         self.onRetry = onRetry
+        self.refreshGate = refreshGate
         titleLabel = UKLabel(bandType.label, style: .title3, weight: .bold)
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
@@ -91,30 +117,26 @@ final class UKSongBandPreviewView: UIView, UKSongPreviewCard {
         ])
         accessibilityContainerType = .semanticGroup
         accessibilityIdentifier = "fst.song-detail.band.\(bandType.rawValue)"
-        observations.observe { [weak self] in
-            guard let self else { return }
-            _ = self.context.session.offlineDataSyncRevision
-            let bandScoresRevision = self.context.session.selectedBandScoresSyncRevision
-            let hasCurrentBandScores = self.context.session.hasCurrentBandScores(
-                forCatalogue: self.retainedPayload?.observedPublicationId
-            )
-            let freshness = FreshnessState(
-                publicationId: self.context.session.publicationId,
-                unresolvedPublicationId: self.context.session.unresolvedPublicationId,
-                connectivity: self.context.session.dataRouter.connectivity,
-                bandType: self.context.session.selectedBand?.bandType,
-                teamKey: self.context.session.selectedBand?.teamKey,
-                bandScoresRevision: bandScoresRevision,
-                hasCurrentBandScores: hasCurrentBandScores
-            )
-            let changed = self.lastFreshness != nil && self.lastFreshness != freshness
-            self.lastFreshness = freshness
-            if changed, self.retainedPayload != nil { self.render() }
-        }
-        syncObserver = UKSyncRefreshObserver(session: context.session, domains: [.offlineData, .selectedBandScores, .publication], view: self) { [weak self] in
-            self?.render()
-        }
         render()
+        observations.observe(
+            track: { [weak self] in
+                guard let self else { return }
+                let session = self.context.session
+                self.pendingFreshness = FreshnessState(syncToken: session.syncToken(for: [.offlineData, .selectedBandScores, .publication]),
+                    publicationId: session.publicationId, unresolvedPublicationId: session.unresolvedPublicationId,
+                    connectivity: session.dataRouter.connectivity, selectedAccountId: session.selectedPlayer?.accountId,
+                    bandType: session.selectedBand?.bandType, teamKey: session.selectedBand?.teamKey,
+                    bandScoresRevision: session.selectedBandScoresSyncRevision, bandScoreObservation: session.selectedBandScoreObservation,
+                    hasCurrentBandScores: session.hasCurrentBandScores(forCatalogue: self.retainedPayload?.observedPublicationId))
+            },
+            apply: { [weak self] in
+                guard let self, let input = self.pendingFreshness else { return }
+                guard let previous = self.lastFreshness else { self.lastFreshness = input; return }
+                guard input != previous else { return }
+                self.lastFreshness = input
+                if self.retainedPayload != nil { self.scheduleRender(reason: .backgroundSync) }
+            }
+        )
     }
 
     @available(*, unavailable)
@@ -122,6 +144,47 @@ final class UKSongBandPreviewView: UIView, UKSongPreviewCard {
 
     /// The header, for Quick Links' rotor.
     var headerElement: UIView { header }
+
+    private func signature(for state: SongBandPreviewState) -> BandStateSignature {
+        switch state {
+        case .loading: return .init(phase: .loading, preview: nil, showLeaderboardEntryTotals: nil,
+            hasSelectedPlayerBandScores: false, isPlayerBandType: playerBandTypes.contains(bandType),
+            publicationId: nil, observedPublicationId: nil, isStale: false)
+        case let .failed(issue): return .init(phase: .failed(issue), preview: nil, showLeaderboardEntryTotals: nil,
+            hasSelectedPlayerBandScores: false, isPlayerBandType: playerBandTypes.contains(bandType),
+            publicationId: nil, observedPublicationId: nil, isStale: false)
+        case let .loaded(payload, types): return .init(phase: .loaded, preview: payload.response.preview(for: bandType),
+            showLeaderboardEntryTotals: payload.response.showLeaderboardEntryTotals,
+            hasSelectedPlayerBandScores: payload.hasSelectedPlayerBandScores, isPlayerBandType: types.contains(bandType),
+            publicationId: payload.publicationId, observedPublicationId: payload.observedPublicationId, isStale: payload.isStale)
+        }
+    }
+
+    /// Cancels observers and queued gate work when a rebuild replaces this band section.
+    func teardown() {
+        isTornDown = true
+        needsRenderWhenVisible = false
+        refreshGate?.cancel(key: ObjectIdentifier(self))
+        observations.removeAll()
+    }
+
+    private func scheduleRender(reason: InPlaceRefreshReason) {
+        guard !isTornDown else { return }
+        guard window != nil, window?.isHidden != true else { needsRenderWhenVisible = true; return }
+        if reason == .backgroundSync {
+            if let refreshGate { refreshGate.perform(ObjectIdentifier(self)) { [weak self] in self?.render() } }
+            else { render() }
+        } else { render() }
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        guard !isTornDown else { return }
+        if window != nil, window?.isHidden != true, needsRenderWhenVisible {
+            needsRenderWhenVisible = false
+            scheduleRender(reason: .backgroundSync)
+        }
+    }
 
     private func effectivePreview(from payload: SongBandLeaderboardsPayload) -> SongBandLeaderboardPreview {
         let preview = payload.response.preview(for: bandType)
@@ -154,6 +217,7 @@ final class UKSongBandPreviewView: UIView, UKSongPreviewCard {
     }
 
     private func render() {
+        lastStateSignature = signature(for: state)
         var subtitle: String?
         if case let .loaded(payload, types) = state {
             retainedPayload = payload
@@ -231,7 +295,6 @@ final class UKSongBandPreviewView: UIView, UKSongPreviewCard {
     }
 
     private func updateDisclosure() {
-        disclosureHost.arrangedSubviews.forEach { $0.removeFromSuperview() }
         guard let payload = retainedPayload,
               let disclosure = RankingBoardDisclosure.resolve(
                 isStale: payload.isStale,
@@ -243,9 +306,14 @@ final class UKSongBandPreviewView: UIView, UKSongPreviewCard {
                 identifier: "fst.song-detail.band-stale.\(bandType.rawValue)",
                 content: .scores
               ) else {
+            if renderedDisclosure != nil { disclosureHost.arrangedSubviews.forEach { $0.removeFromSuperview() } }
+            renderedDisclosure = nil
             disclosureHost.isHidden = true
             return
         }
+        if renderedDisclosure?.message == disclosure.message, renderedDisclosure?.symbol == disclosure.symbol { return }
+        renderedDisclosure = (disclosure.message, disclosure.symbol)
+        disclosureHost.arrangedSubviews.forEach { $0.removeFromSuperview() }
         disclosureHost.addArrangedSubview(UKFreshnessDisclosureView(
             message: disclosure.message,
             symbol: disclosure.symbol,

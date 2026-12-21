@@ -36,6 +36,7 @@ class UKProfileScrollViewController: UIViewController, UIScrollViewDelegate, UKP
     private(set) var quickLinks: UKQuickLinks?
     /// Quick-link anchors by section id, in page order.
     private(set) var quickLinkViews: [(section: QuickLinkSection, view: UIView)] = []
+    private var quickLinkViewsByID: [String: UIView] = [:]
     /// Window layout and observation helpers.
     let observations = UKObservationBag()
     private var pageTopScrollEdge: UKScrollEdge?
@@ -186,7 +187,7 @@ class UKProfileScrollViewController: UIViewController, UIScrollViewDelegate, UKP
         super.viewDidLayoutSubviews()
         updateMargins()
         columnDidLayout()
-        quickLinks?.scrollViewDidScroll()
+        quickLinks?.invalidateSectionFrames()
         scrollView.ukScrollReflowLayoutDidFinish()
     }
 
@@ -312,11 +313,11 @@ class UKProfileScrollViewController: UIViewController, UIScrollViewDelegate, UKP
         links.attach(
             to: scrollView,
             rect: { [weak self] id in
-                guard let view = self?.quickLinkViews.first(where: { $0.section.id == id })?.view, view.window != nil,
+                guard let view = self?.quickLinkViewsByID[id], view.window != nil,
                       let scroll = self?.scrollView else { return nil }
                 return view.convert(view.bounds, to: scroll)
             },
-            element: { [weak self] id in self?.quickLinkViews.first(where: { $0.section.id == id })?.view }
+            element: { [weak self] id in self?.quickLinkViewsByID[id] }
         )
         links.onToolChange = { [weak self] in self?.pageToolsChanged() }
         quickLinks = links
@@ -327,8 +328,12 @@ class UKProfileScrollViewController: UIViewController, UIScrollViewDelegate, UKP
     /// - Parameter anchors: Sections with the view each one scrolls to, in page order.
     func setQuickLinks(_ anchors: [(QuickLinkSection, UIView)]) {
         quickLinkViews = anchors.map { (section: $0.0, view: $0.1) }
+        var byID: [String: UIView] = [:]
+        byID.reserveCapacity(anchors.count)
+        for (section, view) in anchors { byID[section.id] = view }
+        quickLinkViewsByID = byID
         quickLinks?.discover(anchors.map(\.0))
-        quickLinks?.scrollViewDidScroll()
+        quickLinks?.invalidateSectionFrames()
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {

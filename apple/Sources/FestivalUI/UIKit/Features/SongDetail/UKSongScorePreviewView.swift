@@ -100,6 +100,40 @@ final class UKSongScorePreviewView: UIView, UKSongPreviewCard {
     private var started = false
     nonisolated(unsafe) private var settingsObserver: NSObjectProtocol?
     private var loadingKey: RequestKey?
+    private let refreshGate: UKInPlaceRefreshGate?
+    private var loadGeneration = 0
+    private struct ObservedInputs: Equatable {
+        let reloadToken: SyncRefreshToken
+        let selectedAccountId: String?
+        let selectedDisplayName: String?
+        let playerScore: PlayerScore?
+        let playerScoresRevision: Int
+        let playerScoreObservation: Int?
+        let hasCurrentPlayerScores: Bool
+        let catalogCurrentSeason: Int?
+        let connectivity: SyncConnectivityState
+        let publicationId: Int?
+    }
+    private struct LoadedPayloadSignature: Equatable {
+        let publicationId: Int?
+        let observedPublicationId: Int
+        let isStale: Bool
+        let showLeaderboardEntryTotals: Bool?
+        let totalEntries: Int
+        let isLeewayTruncated: Bool
+        let entries: [LeaderboardEntry]
+    }
+    private var lastObservedInputs: ObservedInputs?
+    private var pendingObservedInputs: ObservedInputs?
+    private var lastRenderedPayloadSignature: LoadedPayloadSignature?
+    private var hasPendingRenderInputChange = false
+    private var isTornDown = false
+    private var pendingBackgroundPayload: (payload: LeaderboardPayload, generation: Int, requestKey: RequestKey)?
+    private var loadedSection: UKGroupSectionView?
+    private var rowViewsByKey: [String: UIView] = [:]
+    private var renderedRowKeys: [String] = []
+    private var viewFullActionButton: UKPurpleActionButton?
+    private var loadedPayload: LeaderboardPayload? { if case let .loaded(payload) = state { return payload }; return nil }
 
     /// Creates the card.
     ///
@@ -108,10 +142,11 @@ final class UKSongScorePreviewView: UIView, UKSongPreviewCard {
     ///   - instrument: The chart.
     ///   - context: The page's context (session and navigator).
     ///   - preloaded: The page's finished read for this chart, if any.
-    init(song: Song, instrument: Instrument, context: UKContext, preloaded: LoadState?) {
+    init(song: Song, instrument: Instrument, context: UKContext, preloaded: LoadState?, refreshGate: UKInPlaceRefreshGate? = nil) {
         self.song = song
         self.instrument = instrument
         self.context = context
+        self.refreshGate = refreshGate
         state = preloaded ?? .loading
         if case .loading? = preloaded { hasPreload = false } else { hasPreload = preloaded != nil }
         header = UKSongInstrumentHeaderView(
@@ -132,11 +167,24 @@ final class UKSongScorePreviewView: UIView, UKSongPreviewCard {
         body.onLayout = { [weak self] in self?.bodyLaidOut() }
         accessibilityContainerType = .semanticGroup
         accessibilityIdentifier = "fst.song-detail.card.\(instrument.rawValue)"
-        observations.observe { [weak self] in self?.sessionChanged() }
+        observations.observe(
+            track: { [weak self] in
+                guard let self else { return }
+                let session = self.context.session
+                self.pendingObservedInputs = ObservedInputs(
+                    reloadToken: session.syncToken(for: [.publication, .offlineData]),
+                    selectedAccountId: session.selectedPlayer?.accountId, selectedDisplayName: session.selectedPlayer?.displayName,
+                    playerScore: session.selectedPlayerScores[self.song.songId]?[self.instrument],
+                    playerScoresRevision: session.selectedPlayerScoresSyncRevision, playerScoreObservation: session.selectedPlayerScoreObservation,
+                    hasCurrentPlayerScores: session.hasCurrentPlayerScores(forCatalogue: self.loadedPayload?.observedPublicationId),
+                    catalogCurrentSeason: session.catalogCurrentSeason, connectivity: session.dataRouter.connectivity, publicationId: session.publicationId)
+            },
+            apply: { [weak self] in self?.applyObservedInputs() }
+        )
         settingsObserver = NotificationCenter.default.addObserver(forName: UKSettings.didChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.evaluate() }
         }
-        render()
+        render(reason: .initialLoad)
     }
 
     @available(*, unavailable)
@@ -145,6 +193,22 @@ final class UKSongScorePreviewView: UIView, UKSongPreviewCard {
     deinit {
         task?.cancel()
         if let settingsObserver { NotificationCenter.default.removeObserver(settingsObserver) }
+    }
+
+    /// Cancels in-flight loads, observers, and queued gate work when a rebuild replaces this card.
+    func teardown() {
+        isTornDown = true
+        task?.cancel()
+        task = nil
+        loadingKey = nil
+        pendingBackgroundPayload = nil
+        hasPendingRenderInputChange = false
+        refreshGate?.cancel(key: ObjectIdentifier(self))
+        observations.removeAll()
+        if let settingsObserver {
+            NotificationCenter.default.removeObserver(settingsObserver)
+            self.settingsObserver = nil
+        }
     }
 
     // MARK: Keys
@@ -157,30 +221,50 @@ final class UKSongScorePreviewView: UIView, UKSongPreviewCard {
         )
     }
 
-    /// Re-renders when anything the rows read changes (the selected player, their scores,
-    /// the current season) and re-evaluates the read for a new publication.
-    private func sessionChanged() {
-        let session = context.session
-        _ = session.syncToken(for: [.publication, .selectedPlayerScores, .selectedBandScores, .offlineData])
-        _ = session.selectedPlayer
-        _ = session.selectedPlayerScores[song.songId]?[instrument]
-        _ = session.catalogCurrentSeason
-        _ = session.dataRouter.connectivity
+    private func applyObservedInputs() {
+        guard let current = pendingObservedInputs else { return }
+        guard let previous = lastObservedInputs else { lastObservedInputs = current; return }
+        let reloadChanged = current.reloadToken != previous.reloadToken
+        let renderChanged = current != previous && (current.selectedAccountId != previous.selectedAccountId
+            || current.selectedDisplayName != previous.selectedDisplayName || current.playerScore != previous.playerScore
+            || current.playerScoresRevision != previous.playerScoresRevision || current.playerScoreObservation != previous.playerScoreObservation
+            || current.hasCurrentPlayerScores != previous.hasCurrentPlayerScores || current.catalogCurrentSeason != previous.catalogCurrentSeason
+            || current.connectivity != previous.connectivity || current.publicationId != previous.publicationId)
+        guard reloadChanged || renderChanged else { return }
+        lastObservedInputs = current
         guard started else { return }
-        if case .loaded = state {
-            render()
-            reload()
-            return
+        if reloadChanged {
+            hasPendingRenderInputChange = hasPendingRenderInputChange || renderChanged
+            reload(reason: .backgroundSync)
+        } else if renderChanged {
+            if loadedPayload != nil {
+                hasPendingRenderInputChange = true
+                scheduleDeferredBackgroundUpdate()
+            } else { evaluate(); render(reason: .initialLoad) }
         }
-        evaluate()
-        render()
+    }
+
+    private func scheduleDeferredBackgroundUpdate() {
+        guard !isTornDown else { return }
+        if let refreshGate { refreshGate.perform(ObjectIdentifier(self)) { [weak self] in self?.flushPendingBackgroundUpdate() } }
+        else { flushPendingBackgroundUpdate() }
+    }
+
+    private func flushPendingBackgroundUpdate() {
+        guard !isTornDown else { return }
+        if let pending = pendingBackgroundPayload {
+            pendingBackgroundPayload = nil
+            if pending.requestKey == requestKey, pending.generation == loadGeneration { state = .loaded(pending.payload) }
+        }
+        hasPendingRenderInputChange = false
+        render(reason: .backgroundSync)
     }
 
     // MARK: Loading
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        guard window != nil, !started else { return }
+        guard !isTornDown, window != nil, !started else { return }
         started = true
         evaluate()
     }
@@ -196,39 +280,64 @@ final class UKSongScorePreviewView: UIView, UKSongPreviewCard {
             return
         }
         if task != nil, loadingKey == key { return }
-        reload()
+        reload(reason: .initialLoad)
     }
 
-    private func reload() {
+    private func reload(reason: InPlaceRefreshReason = .userIntentChange) {
         task?.cancel()
         loadingKey = requestKey
-        task = Task { [weak self] in await self?.load() }
+        task = Task { [weak self] in await self?.load(reason: reason) }
     }
 
-    private func load() async {
+    private func load(reason: InPlaceRefreshReason) async {
+        loadGeneration &+= 1
+        pendingBackgroundPayload = nil
+        let generation = loadGeneration
         let requested = requestKey
-        if case .loaded = state {} else { state = .loading; render() }
+        let wasLoaded = loadedPayload != nil
+        if !wasLoaded { state = .loading; render(reason: reason) }
         do {
             let payload = try await context.session.leaderboard(
                 songId: song.songId, instrument: instrument, page: 1, top: 10, leeway: requested.leeway, purpose: .preview
             )
             try Task.checkCancellation()
-            guard requested == requestKey else { return }
-            state = .loaded(payload)
+            guard !isTornDown, requested == requestKey, generation == loadGeneration else { return }
             loadedKey = requested
+            if wasLoaded, reason == .backgroundSync {
+                if signature(payload) == lastRenderedPayloadSignature, !hasPendingRenderInputChange {
+                    task = nil; loadingKey = nil
+                    return
+                }
+                pendingBackgroundPayload = (payload, generation, requested)
+                task = nil; loadingKey = nil
+                scheduleDeferredBackgroundUpdate()
+                return
+            }
+            state = .loaded(payload)
         } catch is CancellationError {
             return
         } catch let error as URLError where error.code == .cancelled {
             return
         } catch {
-            guard !Task.isCancelled, requested == requestKey else { return }
+            guard !isTornDown, !Task.isCancelled, requested == requestKey, generation == loadGeneration else { return }
+            if wasLoaded, reason == .backgroundSync {
+                task = nil; loadingKey = nil
+                if hasPendingRenderInputChange { scheduleDeferredBackgroundUpdate() }
+                return
+            }
             if case .loaded = state {} else if let error = error as? OfflineRoutingError { state = .unavailable(.offlineUnavailable(error.unavailability)) }
             else { state = .failed(error.localizedDescription) }
         }
         task = nil
         loadingKey = nil
-        render()
-        UKFadeIn.fadeIn(body, rises: false)
+        render(reason: reason)
+        if !wasLoaded { UKFadeIn.fadeIn(body, rises: false) }
+    }
+
+    private func signature(_ payload: LeaderboardPayload) -> LoadedPayloadSignature {
+        .init(publicationId: payload.publicationId, observedPublicationId: payload.observedPublicationId, isStale: payload.isStale,
+              showLeaderboardEntryTotals: payload.leaderboard.showLeaderboardEntryTotals, totalEntries: payload.leaderboard.totalEntries,
+              isLeewayTruncated: payload.isLeewayTruncated, entries: payload.leaderboard.entries)
     }
 
     // MARK: Rendering
@@ -242,7 +351,8 @@ final class UKSongScorePreviewView: UIView, UKSongPreviewCard {
             guard let self else { return }
             self.layoutRenderPending = false
             guard case .loaded = self.state, self.rowLayout != self.renderedLayout else { return }
-            self.render()
+            self.resetLoadedViews()
+            self.render(reason: .backgroundSync)
         }
     }
 
@@ -261,7 +371,8 @@ final class UKSongScorePreviewView: UIView, UKSongPreviewCard {
         }
     }
 
-    private func render() {
+    private func render(reason: InPlaceRefreshReason) {
+        if case .loaded = state {} else { resetLoadedViews() }
         var subtitle: String?
         if case let .loaded(payload) = state {
             if payload.isLeewayTruncated {
@@ -302,9 +413,14 @@ final class UKSongScorePreviewView: UIView, UKSongPreviewCard {
             section.setAction(viewFullButton())
             next = section
         case let .loaded(payload):
-            next = loadedBody(payload)
+            next = loadedBody(payload, reason: reason)
         }
-        swapBody(to: next)
+        if currentBody !== next { swapBody(to: next) }
+    }
+
+    private func resetLoadedViews() {
+        loadedSection = nil; rowViewsByKey.removeAll(); renderedRowKeys = []; viewFullActionButton = nil
+        lastRenderedPayloadSignature = nil
     }
 
     private func swapBody(to view: UIView) {
@@ -319,12 +435,19 @@ final class UKSongScorePreviewView: UIView, UKSongPreviewCard {
     }
 
     private func viewFullButton() -> UIView? {
-        guard context.session.dataRouter.connectivity != .offline else { return nil }
-        return UKPurpleActionButton(
+        guard context.session.dataRouter.connectivity != .offline else { viewFullActionButton = nil; return nil }
+        if let button = viewFullActionButton {
+            button.update(title: ViewAllCta.viewFullLeaderboard, card: instrument.label,
+                          detail: .songLeaderboard(song, instrument, 1), context: context)
+            return button
+        }
+        let button = UKPurpleActionButton(
             title: ViewAllCta.viewFullLeaderboard, card: instrument.label,
             identifier: "fst.song-detail.leaderboard.\(instrument.rawValue)",
             detail: .songLeaderboard(song, instrument, 1), context: context
         )
+        viewFullActionButton = button
+        return button
     }
 
     private func failedBody(_ message: String) -> UIView {
@@ -348,7 +471,7 @@ final class UKSongScorePreviewView: UIView, UKSongPreviewCard {
         return section
     }
 
-    private func loadedBody(_ payload: LeaderboardPayload) -> UIView {
+    private func loadedBody(_ payload: LeaderboardPayload, reason: InPlaceRefreshReason) -> UIView {
         let session = context.session
         let displayed = Array(payload.leaderboard.entries.prefix(10))
         let key = requestKey
@@ -363,6 +486,11 @@ final class UKSongScorePreviewView: UIView, UKSongPreviewCard {
         )
         let content: UIView
         if displayed.isEmpty && spotlight == nil {
+            let focused = UKAccessibility.focusedVoiceOverElement() as? UIView
+            let oldKeys = renderedRowKeys
+            let oldViews = rowViewsByKey
+            let focusedKey = oldKeys.first { key in oldViews[key].map { focused?.isDescendant(of: $0) == true } == true }
+            resetLoadedViews()
             if payload.isLeewayTruncated {
                 let empty = UKLabel("No valid \(instrument.label) scores match the current invalid-score filter.")
                 empty.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
@@ -378,26 +506,104 @@ final class UKSongScorePreviewView: UIView, UKSongPreviewCard {
                 card.embed(text, insets: UIEdgeInsets(top: 14, left: 14, bottom: 14, right: 14))
                 content = card
             }
+            lastRenderedPayloadSignature = signature(payload)
+            if let focusedKey {
+                UKInPlaceRefresh.postFocusFallbackIfDeleted(focus: focusedKey, old: oldKeys, new: [],
+                    viewForItem: { _ in nil }, emptyFallbackView: { self.header })
+            }
         } else {
             let all = displayed + [spotlight].compactMap { $0 }
-            let columns = LeaderboardRowColumns.fit(
+            var columns = LeaderboardRowColumns.fit(
                 .topScores, width: Double(bodyWidth), ranks: all.map(\.rank), scores: all.map(\.score)
             )
-            let section = UKGroupSectionView(rows: .flush(separatorInset: 12))
-            var rows: [UIView] = displayed.map { entry in
-                row(entry, highlighted: SongPreviewSpotlightPolicy.isSelected(entry, selected: session.selectedPlayer), isFooter: false, columns: columns)
+            columns.rankLabel = UKInPlaceRefresh.numericTemplate(columns.rankLabel)
+            columns.scoreLabel = UKInPlaceRefresh.numericTemplate(columns.scoreLabel)
+            let section = loadedSection ?? UKGroupSectionView(rows: .flush(separatorInset: 12))
+            loadedSection = section
+            let focused = UKAccessibility.focusedVoiceOverElement() as? UIView
+            let oldKeys = renderedRowKeys
+            let oldViews = rowViewsByKey
+            let focusedKey = oldKeys.first { key in oldViews[key].map { focused?.isDescendant(of: $0) == true } == true }
+            let focusedOldView = focusedKey.flatMap { oldViews[$0] }
+            var occurrences: [String: Int] = [:]
+            var rows: [UIView] = []
+            var keys: [String] = []
+            var nextViews: [String: UIView] = [:]
+            for (index, entry) in displayed.enumerated() {
+                let key: String
+                if entry.accountId.isEmpty { key = "top:anon:\(index)" }
+                else {
+                    let occurrence = occurrences[entry.accountId, default: 0]
+                    occurrences[entry.accountId] = occurrence + 1
+                    key = "top:\(entry.accountId)#\(occurrence)"
+                }
+                keys.append(key)
+                let view = reconciledRow(existing: oldViews[key], entry: entry,
+                    highlighted: SongPreviewSpotlightPolicy.isSelected(entry, selected: session.selectedPlayer), isFooter: false, columns: columns)
                     .identified("fst.song-detail.preview-row.\(instrument.rawValue).\(entry.accountId)")
+                nextViews[key] = view
+                rows.append(view)
             }
             if let spotlight {
-                rows.append(row(spotlight, highlighted: true, isFooter: true, columns: columns)
-                    .identified("fst.song-detail.spotlight.\(instrument.rawValue)"))
+                let key = "spotlight:\(spotlight.accountId)"
+                keys.append(key)
+                let view = reconciledRow(existing: oldViews[key], entry: spotlight, highlighted: true, isFooter: true, columns: columns)
+                    .identified("fst.song-detail.spotlight.\(instrument.rawValue)")
+                nextViews[key] = view
+                rows.append(view)
             }
-            if payload.isLeewayTruncated { rows.append(leewayNote(displayed.count)) }
-            section.setRows(rows)
+            if payload.isLeewayTruncated {
+                keys.append("leeway-note")
+                if let note = oldViews["leeway-note"] as? UKLabel {
+                    note.text = leewayMessage(displayed.count)
+                    nextViews["leeway-note"] = note
+                    rows.append(note)
+                } else {
+                    let note = leewayNote(displayed.count)
+                    nextViews["leeway-note"] = note
+                    rows.append(note)
+                }
+            }
+            let motion = UKInPlaceRefresh.motion(for: nil, isUserInteracting: false, reason: reason, hasLoadedContent: true)
+            switch motion {
+            case let .instant(value), let .animated(value):
+                UKInPlaceValueUpdater.crossfade(section, motion: value) { section.setRows(rows) }
+            case .deferred: break
+            }
+            rowViewsByKey = nextViews
+            renderedRowKeys = keys
+            if let focusedKey, let focusedOldView {
+                if !keys.contains(focusedKey) {
+                    UKInPlaceRefresh.postFocusFallbackIfDeleted(focus: focusedKey, old: oldKeys, new: keys,
+                        viewForItem: { self.rowViewsByKey[$0] }, emptyFallbackView: { self.header })
+                } else if let replacement = rowViewsByKey[focusedKey], replacement !== focusedOldView,
+                          UKAccessibility.isVoiceOverRunning() {
+                    UKAccessibility.post(.layoutChanged, argument: replacement)
+                }
+            }
             section.setAction(showsViewFull ? viewFullButton() : nil)
+            lastRenderedPayloadSignature = signature(payload)
             content = section
         }
         return content
+    }
+
+    private func reconciledRow(existing: UIView?, entry: LeaderboardEntry, highlighted: Bool, isFooter: Bool, columns: LeaderboardRowColumns) -> UIView {
+        let session = context.session
+        let route = isFooter && session.dataRouter.connectivity == .offline ? nil : SongPreviewSpotlightPolicy.route(
+            for: entry, selected: session.selectedPlayer, song: song, instrument: instrument, isFooter: isFooter)
+        let hint = route.map(SongPreviewSpotlightPolicy.hint(for:))
+        let chevron = route != nil
+        if let existing = existing as? UKSongLeaderboardEntryRowView,
+           existing.updateIfCompatible(entry: entry, isPlayer: highlighted, columns: columns, currentSeason: session.catalogCurrentSeason,
+                                       chevron: chevron, hint: hint) {
+            existing.onTap = route.map { route in { [weak self] in
+                guard let navigator = self?.context.navigator else { return }
+                if case .songLeaderboard = route { navigator.selectDetail(route) } else { navigator.push(route) }
+            } }
+            return existing
+        }
+        return row(entry, highlighted: highlighted, isFooter: isFooter, columns: columns)
     }
 
     private func row(_ entry: LeaderboardEntry, highlighted: Bool, isFooter: Bool, columns: LeaderboardRowColumns) -> UIView {
@@ -419,10 +625,21 @@ final class UKSongScorePreviewView: UIView, UKSongPreviewCard {
     }
 
     private func leewayNote(_ count: Int) -> UIView {
-        let note = UKLabel("Showing \(count) valid scores from offline Top 10. Reconnect for more filtered scores.", style: .footnote)
+        let note = UKLabel(leewayMessage(count), style: .footnote)
         note.accessibilityIdentifier = "fst.song-detail.leeway-note.\(instrument.rawValue)"
         return note
     }
+
+    private func leewayMessage(_ count: Int) -> String {
+        "Showing \(count) valid scores from offline Top 10. Reconnect for more filtered scores."
+    }
+
+#if DEBUG
+    func applyPayloadForTesting(_ payload: LeaderboardPayload, reason: InPlaceRefreshReason = .backgroundSync) {
+        state = .loaded(payload)
+        render(reason: reason)
+    }
+#endif
 }
 
 extension UIView {

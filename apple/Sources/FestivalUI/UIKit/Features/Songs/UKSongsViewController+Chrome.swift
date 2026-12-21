@@ -803,6 +803,12 @@ extension UKSongsViewController {
             quickLinks?.willDisappear()
             let binding = UKQuickLinks(controller: quickLinksController, title: title, sections: sections, activationOffset: 0)
             binding.onToolChange = { [weak self] in self?.quickLinksToolDidChange() }
+            binding.onActiveSectionChange = { [weak self] in
+                guard let self else { return }
+                let value = self.quickLinksController.activeSection?.title ?? ""
+                self.topFilterRow?.actions.setQuickLinksValue(value)
+                self.bottomFilterActions?.setQuickLinksValue(value)
+            }
             binding.attach(
                 to: collectionView,
                 rect: { [weak self] id in self?.navigationHeaderFrame(forQuickLink: id) },

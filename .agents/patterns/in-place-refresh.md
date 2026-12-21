@@ -7,10 +7,10 @@ Status: **current**, 2026-12-17. Provenance: operator WS-7; [load transition](lo
 ## Rules
 
 - **R1. Keep coherent content mounted.** Initial loads, explicit user-intent changes and empty/error recovery retain standard load transitions. A coherent publication update never remounts a page or starts a whole-page spinner.
-- **R2. Observe only requested domains.** `SyncRefreshToken` is an ordered revision vector. Publication and songs are distinct; Shop, selected-player scores, selected-band scores and offline data are independently observable.
+- **R2. Observe only requested domains.** `SyncRefreshToken` is an ordered revision vector. Publication and songs are distinct; Shop, selected-player scores, selected-band scores and offline data are independently observable. UIKit uses two-phase `observe(track:apply:)` with `Equatable` model snapshots: track reads only owned domains; apply diffs and updates mounted views outside observation tracking. Never read shell chrome or Quick Links from a consumer's tracking closure.
 - **R3. Preserve provenance.** Songs and score views adopt only coherent matching publications and score observations. A failed read retains the prior coherent data and its paused disclosure; never project newer Shop badges or scores onto older catalogue rows.
 - **R4. Animate differences, not entrances.** In-place motion uses a 200 ms value crossfade and 280 ms layout change; Reduce Motion, inactive scenes without Keep Fades, and disabled fades suppress motion without losing the anchor.
-- **R5. Defer interaction.** A reader tracking, dragging, decelerating, refreshing or holding a sheet defers adoption; settle flushes only the newest snapshot.
+- **R5. Defer interaction.** A reader tracking, dragging, decelerating, refreshing or holding a sheet defers adoption; settle flushes only the newest snapshot. `UKInPlaceRefreshGate` coalesces by key, preserves insertion order and retries bounded native settle flags; fetched data and concurrent render requests share an adoption key without dropping either.
 - **R6. Diff logical identities.** Use stable semantic IDs and reconfigure only changed items; a cell-class swap is the only authorized reload. Retain a leading anchor and clamp restoration to 0.5 pt drift; never replay an entrance on reuse.
 - **R7. Preserve focus silently.** Normal refresh posts no VoiceOver notification. A deleted focused logical ID moves focus once to the nearest surviving sibling. Chunked board rows are unchunked for VoiceOver.
 - **R8. Reconcile mounted stack cards.** Reuse stable IDs and update surviving views in place; never fade a whole profile or replay a card's entrance.
@@ -21,7 +21,7 @@ Status: **current**, 2026-12-17. Provenance: operator WS-7; [load transition](lo
 
 | Platform | Canonical owner | Consumers |
 |---|---|---|
-| Apple | `FestivalCore/InPlaceRefreshPolicy.swift` (`InPlaceRefreshMotion`, `InPlaceDiffPlan`), `FestivalCore/SyncRefreshDomain.swift`, `FestivalUI/Common/InPlaceRefresh.swift`, `FestivalUI/Common/PublicationRefreshBoundary.swift`, `FestivalUI/UIKit/Common/UKInPlaceRefresh.swift`, `FestivalUI/UIKit/Common/UKIdentityReuse.swift` | macOS data roots and pushed routes; UIKit data surfaces and native collection/stack hosts |
+| Apple | `FestivalCore/InPlaceRefreshPolicy.swift` (`InPlaceRefreshMotion`, `InPlaceDiffPlan`), `FestivalCore/SyncRefreshDomain.swift`, `FestivalUI/Common/InPlaceRefresh.swift`, `FestivalUI/Common/PublicationRefreshBoundary.swift`, `FestivalUI/UIKit/Common/UKInPlaceRefresh.swift` (`UKInPlaceRefreshGate`, `UKSyncRefreshObserver`), `FestivalUI/UIKit/Common/UKIdentityReuse.swift` | macOS data roots and pushed routes; UIKit data surfaces and native collection/stack hosts |
 | Android | Follow-up: native diff and retained list policy | Cross-platform debt, not an Apple copy |
 | Windows | Follow-up: native diff and retained list policy | Cross-platform debt, not an Apple copy |
 
@@ -34,6 +34,10 @@ Status: **current**, 2026-12-17. Provenance: operator WS-7; [load transition](lo
 - `in-place-refresh/no-reload-data`
 - `in-place-refresh/no-unauthorized-reload-items`
 - `in-place-refresh/no-pub-rev-in-loadkey`
+- `in-place-refresh/uikit-two-phase-observe-common`
+- `in-place-refresh/uikit-two-phase-observe-quick-links`
+- `in-place-refresh/uikit-two-phase-observe-root`
+- `in-place-refresh/uikit-two-phase-observe-song-detail`
 
 ## Tests
 

@@ -32,6 +32,7 @@ class UKRivalsPageViewController:
     private var shownSubjectKey: String??
     private var accountChromeInstalled = false
     private var quickLinkEntries: [(section: QuickLinkSection, view: UIView)] = []
+    private var quickLinkEntriesByID: [String: (section: QuickLinkSection, view: UIView)] = [:]
     private var scrollReflowAnchors: [(String, UIView)] = []
     /// Set when the column was rebuilt: the next layout scrolls to the top under the bars.
     var needsInitialOffset = true
@@ -137,7 +138,7 @@ class UKRivalsPageViewController:
            UKPageScrollViewport.placeAtInitialTop(registeredContentScrollView) {
             needsInitialOffset = false
         }
-        quickLinks?.scrollViewDidScroll()
+        quickLinks?.invalidateSectionFrames()
         updatePairedCardGrids()
         registeredContentScrollView?.ukScrollReflowLayoutDidFinish()
     }
@@ -225,6 +226,7 @@ class UKRivalsPageViewController:
         clearScrollReflowAnchors()
         column.arrangedSubviews.forEach { $0.removeFromSuperview() }
         quickLinkEntries = []
+        quickLinkEntriesByID = [:]
         quickLinks?.discover([])
         pairedCardGrids = []
         showScroll()
@@ -393,15 +395,16 @@ class UKRivalsPageViewController:
             self?.ukPageToolsDidChange()
             self?.refreshSheetTools()
         }
+        links.onActiveSectionChange = { [weak self] in self?.refreshSheetTools() }
         links.attach(
             to: scrollView,
             rect: { [weak self] id in
                 guard let self,
-                      let entry = self.quickLinkEntries.first(where: { $0.section.id == id })
+                      let entry = self.quickLinkEntriesByID[id]
                 else { return nil }
                 return self.quickLinkFrame(for: entry.section, view: entry.view)
             },
-            element: { [weak self] id in self?.quickLinkEntries.first(where: { $0.section.id == id })?.view }
+            element: { [weak self] id in self?.quickLinkEntriesByID[id]?.view }
         )
         quickLinks = links
         ukPageToolsDidChange()
@@ -429,6 +432,7 @@ class UKRivalsPageViewController:
     func registerQuickLink(_ section: QuickLinkSection, view: UIView) {
         quickLinkEntries.removeAll { $0.section.id == section.id }
         quickLinkEntries.append((section, view))
+        quickLinkEntriesByID[section.id] = (section, view)
         view.isAccessibilityElement = false
         publishQuickLinks()
     }
@@ -436,6 +440,7 @@ class UKRivalsPageViewController:
     /// Forgets every registered section (the page is rebuilding them).
     func clearQuickLinks() {
         quickLinkEntries = []
+        quickLinkEntriesByID = [:]
         quickLinks?.discover([])
     }
 

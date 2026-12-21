@@ -2363,6 +2363,120 @@ struct UIKitRootChromeInstallationTests {
 @MainActor
 @Suite("UIKit root chrome reconciliation")
 struct UKRootChromeReconcileTests {
+    @Test func forwardedQuickLinksValuesStayLiveWithoutChromeChanges() async throws {
+        let controller = QuickLinksController()
+        let links = UKQuickLinks(controller: controller, title: "Sections", sections: [
+            QuickLinkSection(id: "a", title: "A"), QuickLinkSection(id: "b", title: "B")
+        ])
+        var chrome = 0
+        var active = 0
+        links.onToolChange = { chrome += 1 }
+        links.onActiveSectionChange = { active += 1 }
+        let source = try #require(links.tool?.item)
+        let installation = UKRootChromeInstallation()
+        let retained = try #require(installation.reconcile([source], scope: "split").first as? UKForwardedBarButtonItem)
+        let floating = UKFloatingPageToolsView()
+        floating.update(tools: [try #require(links.tool)], scope: nil, covered: false)
+        let button = try #require(floating.subviews.flatMap(\.subviews).first { $0 is UIButton } as? UIButton)
+        controller.jump(to: "b")
+        for _ in 0..<8 {
+            await Task.yield()
+            try await Task.sleep(for: .milliseconds(10))
+            if source.accessibilityValue == "B" { break }
+        }
+        #expect(source.accessibilityValue == "B")
+        #expect(retained.accessibilityValue == "B")
+        #expect(button.accessibilityValue == "B")
+        #expect(chrome == 0)
+        #expect(active == 1)
+        let replacement = try #require(installation.reconcile([source], scope: "split").first)
+        #expect(replacement === retained)
+        #expect(replacement.accessibilityValue == "B")
+        for index in 0..<20 {
+            controller.jump(to: index.isMultiple(of: 2) ? "a" : "b")
+            for _ in 0..<8 {
+                await Task.yield()
+                try await Task.sleep(for: .milliseconds(10))
+                if source.accessibilityValue == (index.isMultiple(of: 2) ? "A" : "B") { break }
+            }
+            #expect(retained.accessibilityValue == source.accessibilityValue)
+            #expect(button.accessibilityValue == source.accessibilityValue)
+        }
+        #expect(chrome == 0)
+        #expect(active == 21)
+
+        // Title change updates ToolButton's sheet and fires onToolChange.
+        controller.configure(title: "Updated Sections", explicit: [
+            QuickLinkSection(id: "a", title: "A"), QuickLinkSection(id: "b", title: "B")
+        ])
+        for _ in 0..<8 {
+            await Task.yield()
+            try await Task.sleep(for: .milliseconds(10))
+            if chrome == 1 { break }
+        }
+        #expect(chrome == 1)
+        let updatedTool = try #require(links.tool)
+        #expect(updatedTool.sheet?.title == "Updated Sections")
+        floating.update(tools: [updatedTool], scope: nil, covered: false)
+        #expect(button.accessibilityValue == source.accessibilityValue)
+    }
+
+    @Test("Songs filter actions and Rivals sheet Quick Links update active values without chrome churn")
+    func quickLinksConsumerActiveSectionCallbacksStayLive() async throws {
+        // 1. Songs filter actions quickLinks button updates accessibilityValue directly via setQuickLinksValue.
+        let actions = UKSongsFilterActions()
+        actions.setQuickLinksValue("B")
+        let songsQuickLinksButton = try #require(
+            actions.subviews.flatMap { [$0] + $0.subviews }.compactMap { $0 as? UIButton }
+                .first { $0.accessibilityIdentifier == "fst.quick-links.open" }
+        )
+        #expect(songsQuickLinksButton.accessibilityValue == "B")
+
+        // 2. Rivals sheet page wires onActiveSectionChange via makeQuickLinks and keeps sheet bar item live.
+        let session = FestivalSession(factory: { throw FestivalAPIError.invalidResource })
+        let page = UKRivalsPageViewController(context: UKContext(session: session).with { $0.surface = .sheet })
+        page.makeQuickLinks(title: "Rivals")
+        let links = try #require(page.quickLinks)
+        links.controller.configure(title: "Rivals", explicit: [
+            QuickLinkSection(id: "a", title: "A"), QuickLinkSection(id: "b", title: "B"),
+        ])
+        for _ in 0..<8 {
+            await Task.yield()
+            try await Task.sleep(for: .milliseconds(10))
+            if links.tool != nil { break }
+        }
+        page.refreshSheetTools()
+        let initialItem = try #require(page.navigationItem.rightBarButtonItems?.first)
+        links.controller.jump(to: "b")
+        for _ in 0..<8 {
+            await Task.yield()
+            try await Task.sleep(for: .milliseconds(10))
+            if initialItem.accessibilityValue == "B" { break }
+        }
+        #expect(page.navigationItem.rightBarButtonItems?.first === initialItem)
+        #expect(initialItem.accessibilityValue == "B")
+
+        // 3. Real account/sync update on session does not invalidate split retained Quick Links anchor.
+        session.setPublicationForTesting(publicationId: 7)
+        let installation = UKRootChromeInstallation()
+        let source = try #require(links.tool?.item)
+        let retained = try #require(installation.reconcile([source], scope: "split").first)
+        let player = try JSONDecoder().decode(PlayerSearchResult.self, from: Data("""
+        {"accountId":"44444444444444444444444444444444","displayName":"Chrome Test Player"}
+        """.utf8))
+        let profile = try JSONDecoder().decode(PlayerProfileResponse.self, from: Data("""
+        {"accountId":"44444444444444444444444444444444","displayName":"Chrome Test Player","totalScores":0,"scores":[]}
+        """.utf8))
+        try session.selectPlayer(player, from: PlayerProfilePayload(
+            profile: profile, state: .available, publicationId: 7, observedPublicationId: 7, isStale: false
+        ))
+        session.bumpSyncRevisions([.publication, .selectedPlayerScores])
+        await Task.yield()
+        let afterSync = try #require(installation.reconcile([source], scope: "split").first)
+        #expect(afterSync === retained)
+        #expect(afterSync.accessibilityValue == "B")
+    }
+
     private static let states: [UIControl.State] = [
         .normal, .highlighted, .disabled, .selected, .focused,
     ]

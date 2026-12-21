@@ -133,6 +133,42 @@ public final class QuickLinksController {
         refresh()
     }
 
+    /// Record the viewport height and every section's content-space frame in one pass,
+    /// recomputing the active section at most once per scroll frame.
+    ///
+    /// - Parameters:
+    ///   - height: Visible viewport height in points.
+    ///   - offsetY: Current scroll view `contentOffset.y`.
+    ///   - topInset: Top obstruction inset in viewport coordinates.
+    ///   - contentFrames: Section content-space geometry; entries with `height <= 0` clear that id.
+    func reportBatch(
+        viewportHeight height: Double,
+        offsetY: Double,
+        topInset: Double,
+        contentFrames: [(id: String, minY: Double, height: Double)]
+    ) {
+        var changed = false
+        if height > 0, viewportHeight != height {
+            viewportHeight = height
+            changed = true
+        }
+        let origin = offsetY + topInset
+        for entry in contentFrames {
+            if entry.height > 0 {
+                let minY = entry.minY - origin
+                let next = QuickLinkFrame(minY: minY, maxY: minY + entry.height)
+                if frames[entry.id] != next {
+                    frames[entry.id] = next
+                    changed = true
+                }
+            } else if frames[entry.id] != nil {
+                frames[entry.id] = nil
+                changed = true
+            }
+        }
+        if changed { refresh() }
+    }
+
     /// Record the height of the scroll view's visible region.
     ///
     /// - Parameter height: Visible height in points.
@@ -180,7 +216,13 @@ public final class QuickLinksController {
 
     private func resolveSections() {
         let resolved = QuickLinks.ordered(explicit: explicitSections, discovered: discoveredSections)
-        if resolved != sections { sections = resolved }
+        if resolved != sections {
+            sections = resolved
+            if !frames.isEmpty {
+                let valid = Set(resolved.map(\.id))
+                frames = frames.filter { valid.contains($0.key) }
+            }
+        }
         refresh()
     }
 

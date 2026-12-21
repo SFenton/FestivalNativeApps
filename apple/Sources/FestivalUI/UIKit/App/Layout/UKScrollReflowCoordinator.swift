@@ -253,20 +253,54 @@ private final class UKScrollReflowActivity {
     var intentRevision = 0
     weak var coordinator: UKScrollReflowCoordinator?
     weak var owner: UIViewController?
-    var settle: (() -> Void)?
+    let settleStorage = UKScrollReflowSettleStorage()
 
     func intentDidChange() { intentRevision &+= 1 }
+}
+
+final class UKScrollReflowSettleStorage: @unchecked Sendable {
+    private let lock = NSLock()
+    private var handlers: [UUID: @MainActor () -> Void] = [:]
+
+    func insert(_ id: UUID, handler: @escaping @MainActor () -> Void) {
+        lock.lock(); defer { lock.unlock() }
+        handlers[id] = handler
+    }
+
+    func remove(_ id: UUID) {
+        lock.lock(); defer { lock.unlock() }
+        handlers.removeValue(forKey: id)
+    }
+
+    func snapshot() -> [@MainActor () -> Void] {
+        lock.lock(); defer { lock.unlock() }
+        return Array(handlers.values)
+    }
+}
+
+/// Retains one independently removable scroll-settle handler for its owner.
+final class UKScrollReflowSettleToken: NSObject {
+    private weak var storage: UKScrollReflowSettleStorage?
+    private let id: UUID
+
+    init(storage: UKScrollReflowSettleStorage, id: UUID) {
+        self.storage = storage
+        self.id = id
+    }
+
+    nonisolated deinit { storage?.remove(id) }
 }
 
 nonisolated(unsafe) private var scrollReflowActivityKey: UInt8 = 0
 
 extension UIScrollView {
-    /// Registers one weakly owned in-place refresh completion for this scroller.
-    func ukScrollReflowOnSettle(_ action: @escaping () -> Void) -> NSObjectProtocol? {
+    /// Registers an independently retained in-place refresh completion for this scroller.
+    func ukScrollReflowOnSettle(_ action: @escaping @MainActor () -> Void) -> NSObjectProtocol? {
         let activity = ukScrollReflowActivity ?? UKScrollReflowActivity()
         ukScrollReflowActivity = activity
-        activity.settle = action
-        return nil
+        let id = UUID()
+        activity.settleStorage.insert(id, handler: action)
+        return UKScrollReflowSettleToken(storage: activity.settleStorage, id: id)
     }
 
     fileprivate var ukScrollReflowActivity: UKScrollReflowActivity? {
@@ -721,7 +755,7 @@ final class UKScrollReflowCoordinator {
             $0.value.pass != activePassGeneration
         }
         for settled in settledScrollViews {
-            settled?.ukScrollReflowActivity?.settle?()
+            settled?.ukScrollReflowActivity?.settleStorage.snapshot().forEach { $0() }
         }
         #if DEBUG
         finishTrace(pass.snapshots)

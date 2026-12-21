@@ -13,12 +13,17 @@ import UIKit
 /// ``spoken`` (static text) with the identifier `fst.score.accuracy.<account>`.
 final class UKAccuracyBadgeView: UIView {
     private static let bandWidth: CGFloat = 72
+    private static let plainCornerRadius: CGFloat = 8
     private let label: UKLabel
-    private let outline = CAShapeLayer()
-    private let fill = CAShapeLayer()
+    private var outline: CAShapeLayer?
+    private var fill: CAShapeLayer?
+    private var lastSkewedBounds: CGRect = .zero
     private var fullCombo: Bool
+    private var currentTint: ScoreAccuracyTint?
     private let compact: Bool
     private let skewsAlways: Bool
+
+    private var usesSkewedShape: Bool { fullCombo && (compact || skewsAlways) }
 
     /// Creates a badge.
     ///
@@ -48,11 +53,10 @@ final class UKAccuracyBadgeView: UIView {
         )
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
+        layer.cornerCurve = .continuous
         label.font = UKFont.font(.body, weight: fullCombo ? .bold : nil, italic: fullCombo)
         label.adjustsFontSizeToFitWidth = singleLine
         label.minimumScaleFactor = 0.8
-        layer.addSublayer(fill)
-        layer.addSublayer(outline)
         addSubview(label)
         let padding: CGFloat = compact ? 0 : 4
         NSLayoutConstraint.activate([
@@ -71,7 +75,10 @@ final class UKAccuracyBadgeView: UIView {
             label.setContentCompressionResistancePriority(.required, for: .horizontal)
         }
         applyContent(text: text, spoken: spoken, tint: tint, fullCombo: fullCombo, identifier: identifier)
-        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (self: UKAccuracyBadgeView, _) in self.setNeedsLayout() }
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self, UITraitUserInterfaceStyle.self]) { (self: UKAccuracyBadgeView, _) in
+            self.applyDecoration()
+            self.setNeedsLayout()
+        }
     }
 
     @available(*, unavailable)
@@ -79,12 +86,18 @@ final class UKAccuracyBadgeView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        let shape = GoldSkewBadgeShape(skewed: fullCombo && (compact || skewsAlways))
-        let path = shape.path(in: bounds).cgPath
-        fill.path = path
-        outline.path = shape.inset(by: 1).path(in: bounds).cgPath
-        fill.frame = bounds
-        outline.frame = bounds
+        guard usesSkewedShape else { return }
+        guard bounds != lastSkewedBounds else { return }
+        lastSkewedBounds = bounds
+        let shape = GoldSkewBadgeShape(skewed: true)
+        if let fill {
+            fill.frame = bounds
+            fill.path = shape.path(in: bounds).cgPath
+        }
+        if let outline {
+            outline.frame = bounds
+            outline.path = shape.inset(by: 1).path(in: bounds).cgPath
+        }
     }
 
     /// The badge for a solo or history score: graded tint, gold full combo, or the
@@ -205,21 +218,62 @@ final class UKAccuracyBadgeView: UIView {
         text: String, spoken: String, tint: ScoreAccuracyTint?, fullCombo: Bool, identifier: String?
     ) {
         self.fullCombo = fullCombo
+        self.currentTint = tint
         label.text = text
         label.font = UKFont.font(.body, weight: fullCombo ? .bold : nil, italic: fullCombo)
         label.textColor = fullCombo ? BrandUIColors.gold : BrandUIColors.textPrimary
-        fill.fillColor = tint.map {
-            UIColor(red: CGFloat($0.red) / 255, green: CGFloat($0.green) / 255, blue: CGFloat($0.blue) / 255, alpha: 0.25).cgColor
-        } ?? UIColor.clear.cgColor
-        outline.fillColor = nil
-        outline.strokeColor = fullCombo ? BrandUIColors.goldStroke.cgColor : nil
-        outline.lineWidth = 2
+        applyDecoration()
         isAccessibilityElement = true
         accessibilityLabel = spoken
         accessibilityTraits = .staticText
         accessibilityIdentifier = identifier
         label.accessibilityLabel = spoken
         label.accessibilityIdentifier = identifier
+    }
+
+    private func applyDecoration() {
+        let tintColor = currentTint.map {
+            UIColor(red: CGFloat($0.red) / 255, green: CGFloat($0.green) / 255, blue: CGFloat($0.blue) / 255, alpha: 0.25).cgColor
+        }
+        let strokeColor = fullCombo ? BrandUIColors.goldStroke.resolvedColor(with: traitCollection).cgColor : nil
+        if usesSkewedShape {
+            layer.backgroundColor = nil
+            layer.cornerRadius = 0
+            layer.borderWidth = 0
+            layer.borderColor = nil
+            if let tintColor {
+                let shape = fill ?? makeShapeLayer(at: 0)
+                fill = shape
+                shape.fillColor = tintColor
+                shape.isHidden = false
+            } else {
+                fill?.removeFromSuperlayer()
+                fill = nil
+            }
+            let shape = outline ?? makeShapeLayer(at: fill == nil ? 0 : 1)
+            outline = shape
+            shape.fillColor = nil
+            shape.strokeColor = strokeColor
+            shape.lineWidth = 2
+            shape.isHidden = false
+            lastSkewedBounds = .zero
+        } else {
+            fill?.removeFromSuperlayer()
+            fill = nil
+            outline?.removeFromSuperlayer()
+            outline = nil
+            lastSkewedBounds = .zero
+            layer.backgroundColor = tintColor
+            layer.cornerRadius = Self.plainCornerRadius
+            layer.borderWidth = fullCombo ? 2 : 0
+            layer.borderColor = strokeColor
+        }
+    }
+
+    private func makeShapeLayer(at index: UInt32) -> CAShapeLayer {
+        let shape = CAShapeLayer()
+        layer.insertSublayer(shape, at: index)
+        return shape
     }
 }
 
@@ -684,6 +738,7 @@ final class UKPurpleActionButton: UIControl {
         stack.axis = .horizontal
         stack.spacing = 8
         stack.alignment = .center
+        stack.isUserInteractionEnabled = false
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
         NSLayoutConstraint.activate([

@@ -3719,6 +3719,151 @@ struct UIKitLayoutReuseTests {
         }
     }
 
+    @Test("Quick Links batches reports and caches static scroll section frames until invalidated")
+    func quickLinksCachesContentFramesAndBatchesActiveSection() {
+        let sections = [
+            QuickLinkSection(id: "first", title: "First"),
+            QuickLinkSection(id: "second", title: "Second"),
+            QuickLinkSection(id: "third", title: "Third"),
+        ]
+        let batch = QuickLinksController()
+        let single = QuickLinksController()
+        batch.configure(title: "Sections", explicit: sections)
+        single.configure(title: "Sections", explicit: sections)
+        batch.reportBatch(viewportHeight: 600, offsetY: 500, topInset: 0, contentFrames: [
+            (id: "first", minY: 0, height: 300),
+            (id: "second", minY: 320, height: 400),
+            (id: "third", minY: 740, height: 400),
+        ])
+        single.reportViewport(height: 600)
+        single.report("first", frame: QuickLinkFrame(minY: -500, maxY: -200))
+        single.report("second", frame: QuickLinkFrame(minY: -180, maxY: 220))
+        single.report("third", frame: QuickLinkFrame(minY: 240, maxY: 640))
+        #expect(batch.activeID == single.activeID)
+        #expect(batch.activeID == "second")
+
+        let controller = QuickLinksController()
+        let binding = UKQuickLinks(controller: controller, title: "Sections", sections: sections)
+        let scroll = UIScrollView(frame: CGRect(x: 0, y: 0, width: 402, height: 600))
+        scroll.contentSize = CGSize(width: 402, height: 1_800)
+        let rects: [String: CGRect] = [
+            "first": CGRect(x: 0, y: 0, width: 402, height: 400),
+            "second": CGRect(x: 0, y: 420, width: 402, height: 400),
+            "third": CGRect(x: 0, y: 840, width: 402, height: 500),
+        ]
+        binding.attach(to: scroll, rect: { rects[$0] })
+        #expect(binding.debugMeasurePassCount == 1)
+        #expect(controller.activeID == "first")
+
+        scroll.contentOffset.y = 480
+        binding.scrollViewDidScroll()
+        #expect(binding.debugMeasurePassCount == 1)
+        #expect(controller.activeID == "second")
+
+        scroll.contentOffset.y = 900
+        binding.scrollViewDidScroll()
+        #expect(binding.debugMeasurePassCount == 1)
+        #expect(controller.activeID == "third")
+
+        binding.invalidateSectionFrames()
+        #expect(binding.debugMeasurePassCount == 2)
+
+        scroll.contentSize = CGSize(width: 402, height: 2_100)
+        scroll.contentOffset.y = 100
+        binding.scrollViewDidScroll()
+        #expect(binding.debugMeasurePassCount == 3)
+        #expect(controller.activeID == "first")
+
+        let collectionController = QuickLinksController()
+        let collectionBinding = UKQuickLinks(controller: collectionController, title: "Sections", sections: sections)
+        let collection = UICollectionView(
+            frame: CGRect(x: 0, y: 0, width: 402, height: 600),
+            collectionViewLayout: UICollectionViewFlowLayout()
+        )
+        collection.contentSize = CGSize(width: 402, height: 1_800)
+        collectionBinding.attach(to: collection, rect: { rects[$0] })
+        #expect(collectionBinding.debugMeasurePassCount == 1)
+        collection.contentOffset.y = 500
+        collectionBinding.scrollViewDidScroll()
+        #expect(collectionBinding.debugMeasurePassCount == 2)
+    }
+
+    @Test("Pinned title slot reuses one bar view and pauses its marquee while hidden")
+    func pinnedTitleSlotReusesOneTitleAndPausesHiddenMarquee() throws {
+        let item = UINavigationItem()
+        let slot = UKPinnedTitleSlot(item: item)
+        let song = try songsReuseFixture(id: "fixture-slot", title: String(repeating: "Long Title ", count: 6))
+        let session = FestivalSession(factory: { throw FestivalAPIError.invalidResource })
+        let title = UKSongBarTitleView(song: song, session: session, caption: "Fixture Artist")
+        slot.setTitle(title)
+
+        #expect(item.titleView === title)
+        #expect(title.isHidden)
+        #expect(title.accessibilityElementsHidden)
+        #expect(!title.marqueeEnabled)
+
+        slot.setShown(true, animated: false)
+        #expect(item.titleView === title)
+        #expect(!title.isHidden)
+        #expect(!title.accessibilityElementsHidden)
+        #expect(title.marqueeEnabled)
+
+        item.titleView = nil
+        slot.ensureAttached()
+        #expect(item.titleView === title)
+
+        slot.setShown(false, animated: false)
+        #expect(item.titleView === title)
+        #expect(title.isHidden)
+        #expect(title.accessibilityElementsHidden)
+        #expect(!title.marqueeEnabled)
+    }
+
+    @Test("Accuracy badges skip shape layers for non-skewed pills and toggle cleanly on rebind")
+    func accuracyBadgeSkipsShapeLayersForPlainAndAccessibilityPills() throws {
+        func shapeCount(_ badge: UKAccuracyBadgeView) -> Int {
+            (badge.layer.sublayers ?? []).filter { $0 is CAShapeLayer }.count
+        }
+        let plain = try #require(UKAccuracyBadgeView.make(
+            accuracy: 980_000, fullCombo: false, accessibilitySize: false, identifier: "fst.test.acc"
+        ))
+        plain.bounds = CGRect(x: 0, y: 0, width: 72, height: 24)
+        plain.layoutSubviews()
+        #expect(shapeCount(plain) == 0)
+        #expect(plain.layer.cornerRadius == 8)
+        #expect(plain.layer.backgroundColor != nil)
+        #expect(plain.layer.borderWidth == 0)
+        #expect(plain.accessibilityLabel == "Accuracy 98%")
+        #expect(plain.accessibilityIdentifier == "fst.test.acc")
+
+        #expect(plain.apply(
+            accuracy: 1_000_000, fullCombo: true, accessibilitySize: false, identifier: "fst.test.acc.fc"
+        ))
+        plain.layoutSubviews()
+        #expect(shapeCount(plain) == 1)
+        #expect(plain.layer.backgroundColor == nil)
+        #expect(plain.accessibilityLabel == "Full combo, accuracy 100%")
+        #expect(plain.accessibilityIdentifier == "fst.test.acc.fc")
+
+        #expect(plain.apply(
+            accuracy: 950_000, fullCombo: false, accessibilitySize: false, identifier: "fst.test.acc.back"
+        ))
+        plain.layoutSubviews()
+        #expect(shapeCount(plain) == 0)
+        #expect(plain.layer.cornerRadius == 8)
+        #expect(plain.layer.backgroundColor != nil)
+        #expect(plain.accessibilityLabel == "Accuracy 95%")
+
+        let accessibleFC = try #require(UKAccuracyBadgeView.make(
+            accuracy: 1_000_000, fullCombo: true, accessibilitySize: true, identifier: "fst.test.acc.ax"
+        ))
+        accessibleFC.bounds = CGRect(x: 0, y: 0, width: 120, height: 34)
+        accessibleFC.layoutSubviews()
+        #expect(shapeCount(accessibleFC) == 0)
+        #expect(accessibleFC.layer.cornerRadius == 8)
+        #expect(accessibleFC.layer.borderWidth == 2)
+    }
+
     private func hasRunningAnimation(in root: UIView) -> Bool {
         var pending = [root.layer]
         while let layer = pending.popLast() {

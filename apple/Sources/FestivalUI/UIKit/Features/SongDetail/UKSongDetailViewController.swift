@@ -45,6 +45,35 @@ final class UKSongDetailViewController:
     private var shopTask: Task<Void, Never>?
     private var shopTaskKey: ShopTaskKey?
     private var visibleInstruments: Set<Instrument>
+    private static let historySyncDomains: [SyncRefreshDomain] = [.publication, .selectedPlayerScores, .offlineData]
+    private static let bandSyncDomains: [SyncRefreshDomain] = [.publication, .selectedPlayerScores, .selectedBandScores, .offlineData]
+    private let refreshGate = UKInPlaceRefreshGate()
+    private var historySyncObserver: UKSyncRefreshObserver?
+    private var bandSyncObserver: UKSyncRefreshObserver?
+    private let historyRefresh = UKBackgroundRefresh<SyncRefreshToken>()
+    private let bandRefresh = UKBackgroundRefresh<SyncRefreshToken>()
+    private var gateGeneration = 0
+    private var pendingHistoryPreToken: SyncRefreshToken?
+    private var pendingBandPreToken: SyncRefreshToken?
+    private var pendingHistoryEntries: (entries: [ScoreHistoryEntry], accountId: String?)?
+    private var pendingHistoryReason: InPlaceRefreshReason = .backgroundSync
+    private var pendingBandState: (state: SongBandPreviewState, key: BandKey)?
+    private var pendingSessionInput: SessionInput?
+    private var lastSessionInput: SessionInput?
+    private var lastQuickLinkSectionIDs: [String]?
+    private var needsQuickLinksMeasure = false
+    private var reflowSettleToken: NSObjectProtocol?
+
+    private struct SessionInput: Equatable {
+        let accountId: String?
+        let bandType: BandType?
+        let bandTeamKey: String?
+        let shopOffer: ShopSong?
+        let hasCurrentShop: Bool
+        let shopPublicationId: Int?
+        let catalogCurrentSeason: Int?
+        let songsSyncToken: SyncRefreshToken
+    }
 
     /// What the page's first-appearance reads depend on.
     private struct GateKey: Hashable {
@@ -80,14 +109,29 @@ final class UKSongDetailViewController:
     private var intensityCard: UIView?
     private var historyHolder = UIView()
     private var historyView: UKSongScoreHistoryView?
+    private var deferredSwapHistoryReason: InPlaceRefreshReason?
+    #if DEBUG
+    var hasDeferredSwapHistoryUpdateForTesting: Bool { deferredSwapHistoryReason != nil }
+    var deferredSwapHistoryReasonForTesting: InPlaceRefreshReason? { deferredSwapHistoryReason }
+    #endif
     private var cardViews: [Instrument: UKSongScorePreviewView] = [:]
     private var bandViews: [BandType: UKSongBandPreviewView] = [:]
     private var cardGrid: UKProfileColumnGrid?
     private var bandGrid: UKProfileColumnGrid?
+    private struct PreviewLayoutKey: Equatable {
+        let width: CGFloat
+        let contentSize: CGSize
+        let cardCount: Int
+        let bandCount: Int
+        let limited: Bool
+    }
     private var previewFrames: [(CGRect, any UKSongPreviewCard)] = []
+    private var previewLayoutKey: PreviewLayoutKey?
     private var limitsPreviewDrawing = false
-    nonisolated(unsafe) private var accessibilityObserver: NSObjectProtocol?
+    nonisolated(unsafe) private var accessibilityObservers: [NSObjectProtocol] = []
+    private lazy var titleSlot = UKPinnedTitleSlot(item: navigationItem)
     private var barTitleView: UKSongBarTitleView?
+    private var barTitleKey: String?
     private var pageTopScrollEdge: UKScrollEdge?
     private var needsInitialOffset = true
 
@@ -114,12 +158,15 @@ final class UKSongDetailViewController:
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-    deinit {
+    isolated deinit {
         gateTask?.cancel()
         firstMount?.cancel()
         shopTask?.cancel()
+        historyRefresh.cancel()
+        bandRefresh.cancel()
+        refreshGate.cancel()
         if let settingsObserver { NotificationCenter.default.removeObserver(settingsObserver) }
-        if let accessibilityObserver { NotificationCenter.default.removeObserver(accessibilityObserver) }
+        for observer in accessibilityObservers { NotificationCenter.default.removeObserver(observer) }
     }
 
     // MARK: State derived
@@ -127,7 +174,9 @@ final class UKSongDetailViewController:
     private var previewInstruments: [Instrument] { SongDetailPlan.previewInstruments(song, visible: visibleInstruments) }
     private var pathInstruments: [Instrument] { SongDetailPlan.pathInstruments(visible: visibleInstruments) }
     private var hideShop: Bool { UKSettings.bool("fst.settings.hideShop", default: false) }
-    private var showsScoreHistory: Bool { session.selectedPlayer != nil && !historyEntries.isEmpty }
+    private var showsScoreHistory: Bool {
+        session.selectedPlayer != nil && !SongScoreHistoryModel.instruments(with: historyEntries, in: previewInstruments).isEmpty
+    }
 
     private var shopOffer: ShopSong? { hideShop ? nil : session.shopOffersById[song.songId] }
 
@@ -159,17 +208,44 @@ final class UKSongDetailViewController:
         view.backgroundColor = .clear
         configureScroll()
         configureLoading()
+        refreshGate.attach(to: scrollView)
+        reflowSettleToken = scrollView.ukScrollReflowOnSettle { [weak self] in self?.refreshGate.flush() }
         #if compiler(>=6.4)
         if #available(iOS 27.0, *) {
-            accessibilityObserver = NotificationCenter.default.addObserver(
+            accessibilityObservers.append(NotificationCenter.default.addObserver(
                 forName: AccessibilitySettings.applicationAccessibilityEnabledDidChangeNotification, object: nil, queue: .main
-            ) { [weak self] _ in MainActor.assumeIsolated { self?.locatePreviewBodies() } }
+            ) { [weak self] _ in MainActor.assumeIsolated { self?.invalidatePreviewFramesAndLocate() } })
+        } else {
+            for name in [UIAccessibility.voiceOverStatusDidChangeNotification, UIAccessibility.switchControlStatusDidChangeNotification] {
+                accessibilityObservers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.invalidatePreviewFramesAndLocate() }
+                })
+            }
+        }
+        #else
+        for name in [UIAccessibility.voiceOverStatusDidChangeNotification, UIAccessibility.switchControlStatusDidChangeNotification] {
+            accessibilityObservers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.invalidatePreviewFramesAndLocate() }
+            })
         }
         #endif
         #if DEBUG
         configureSafeAreaProbe()
         #endif
-        observations.observe { [weak self] in self?.sessionChanged() }
+        observations.observe(
+            track: { [weak self] in self?.pendingSessionInput = self?.readSessionInput() },
+            apply: { [weak self] in self?.applySessionInputIfChanged() }
+        )
+        historySyncObserver = UKSyncRefreshObserver(session: session, domains: Self.historySyncDomains, view: view, gate: refreshGate) { [weak self] in
+            guard let self, self.ready, self.gateTask == nil, self.loadedGate == self.gateKey else { return false }
+            self.scheduleHistoryBackgroundRefresh(token: self.session.syncToken(for: Self.historySyncDomains))
+            return true
+        }
+        bandSyncObserver = UKSyncRefreshObserver(session: session, domains: Self.bandSyncDomains, view: view, gate: refreshGate) { [weak self] in
+            guard let self, self.ready, self.gateTask == nil, self.loadedGate == self.gateKey else { return false }
+            self.scheduleBandBackgroundRefresh(token: self.session.syncToken(for: Self.bandSyncDomains), force: false)
+            return true
+        }
         settingsObserver = NotificationCenter.default.addObserver(forName: UKSettings.didChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.settingsChanged() }
         }
@@ -195,7 +271,16 @@ final class UKSongDetailViewController:
         applyBarTitle(animated: false)
         ukInstallAccountItems()
         quickLinks.didAppear()
+        historySyncObserver?.viewWillAppear()
+        bandSyncObserver?.viewWillAppear()
+        refreshGate.flush()
         if !ready, loadedGate == gateKey, firstMount == nil { prepareFirstContent(for: gateKey) }
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        historySyncObserver?.viewDidAppear()
+        bandSyncObserver?.viewDidAppear()
     }
 
     override func viewDidDisappear(_ animated: Bool) {
@@ -219,7 +304,11 @@ final class UKSongDetailViewController:
             needsInitialOffset = false
         }
         measureHeroTitle()
-        quickLinks.scrollViewDidScroll()
+        if needsQuickLinksMeasure {
+            needsQuickLinksMeasure = false
+            contentStack.layoutIfNeeded()
+        }
+        quickLinks.invalidateSectionFrames()
         scrollView.ukScrollReflowLayoutDidFinish()
     }
 
@@ -337,35 +426,49 @@ final class UKSongDetailViewController:
 
     // MARK: Observation
 
-    /// Everything the page reads from the session: a new publication or profile restarts the
-    /// gate, a Shop change updates the tools and the error line.
-    private func sessionChanged() {
-        _ = session.syncToken(for: [.publication, .songs, .shop, .selectedPlayerScores, .selectedBandScores, .offlineData])
-        _ = session.selectedPlayer?.accountId
-        _ = session.selectedBand?.bandType
-        _ = session.selectedBand?.teamKey
-        _ = session.shopOffersById[song.songId]
-        _ = session.currentShop?.publicationId
-        guard isViewLoaded else { return }
-        if let latest = session.committedCatalog?.catalog.songs.first(where: { $0.songId == song.songId }),
-           latest != song {
-            let previous = song
-            song = latest
-            updateSongMetadata(from: previous)
+    private func readSessionInput() -> SessionInput {
+        SessionInput(accountId: session.selectedPlayer?.accountId, bandType: session.selectedBand?.bandType,
+                     bandTeamKey: session.selectedBand?.teamKey, shopOffer: shopOffer, hasCurrentShop: session.currentShop != nil,
+                     shopPublicationId: session.currentShop?.publicationId, catalogCurrentSeason: session.catalogCurrentSeason,
+                     songsSyncToken: session.syncToken(for: [.songs]))
+    }
+
+    /// Applies only changed model inputs, outside observation tracking.
+    private func applySessionInputIfChanged() {
+        guard isViewLoaded, let input = pendingSessionInput else { return }
+        guard let previous = lastSessionInput else {
+            lastSessionInput = input
+            gateChanged(); shopTaskMaybeChanged(); ukPageToolsDidChange()
+            return
         }
-        if ready {
-            gateTask?.cancel()
-            gateTask = Task { @MainActor [weak self] in
-                guard let self else { return }
-                await self.loadHistory()
-                await self.loadBandsIfNeeded(force: true)
-                self.applyHistory()
+        guard input != previous else { return }
+        lastSessionInput = input
+        if input.songsSyncToken != previous.songsSyncToken {
+            if let latest = session.committedCatalog?.catalog.songs.first(where: { $0.songId == song.songId }), latest != song {
+                refreshGate.perform("song-detail.metadata") { [weak self] in
+                    guard let self,
+                          let current = self.session.committedCatalog?.catalog.songs.first(where: { $0.songId == self.song.songId }),
+                          current != self.song else { return }
+                    let previous = self.song
+                    self.song = current
+                    self.updateSongMetadata(from: previous)
+                }
+            } else {
+                refreshGate.cancel(key: "song-detail.metadata")
             }
         }
-        gateChanged()
-        shopTaskMaybeChanged()
-        ukPageToolsDidChange()
-        refreshQuickLinks()
+        if input.accountId != previous.accountId {
+            gateChanged()
+        } else if input.bandType != previous.bandType || input.bandTeamKey != previous.bandTeamKey {
+            if ready, gateTask == nil { scheduleBandBackgroundRefresh(token: session.syncToken(for: Self.bandSyncDomains), force: true) }
+        }
+        if input.catalogCurrentSeason != previous.catalogCurrentSeason, ready, gateTask == nil {
+            schedulePendingHistoryAdoption(reason: .backgroundSync)
+        }
+        if input.shopOffer != previous.shopOffer || input.hasCurrentShop != previous.hasCurrentShop
+            || input.shopPublicationId != previous.shopPublicationId {
+            shopTaskMaybeChanged(); ukPageToolsDidChange()
+        }
     }
 
     private func settingsChanged() {
@@ -480,8 +583,18 @@ final class UKSongDetailViewController:
         firstMount?.cancel()
         firstMount = nil
         gateTask?.cancel()
+        gateTask = nil
+        gateGeneration &+= 1
+        pendingHistoryPreToken = nil; pendingBandPreToken = nil
+        let cancelledHistory = historyRefresh.cancel() || pendingHistoryEntries != nil || deferredSwapHistoryReason != nil
+        let cancelledBands = bandRefresh.cancel() || pendingBandState != nil
+        pendingHistoryEntries = nil; pendingBandState = nil; deferredSwapHistoryReason = nil
+        refreshGate.cancel(key: "song-detail.history"); refreshGate.cancel(key: "song-detail.bands")
+        if cancelledHistory { historySyncObserver?.invalidateApplied() }
+        if cancelledBands { bandSyncObserver?.invalidateApplied() }
         if loadedGate == key {
             if !ready { prepareFirstContent(for: key) }
+            else { finalizeGateSyncTokensIfReady() }
             return
         }
         gateTask = Task { [weak self] in await self?.loadGate(key) }
@@ -492,15 +605,25 @@ final class UKSongDetailViewController:
     /// page. Later key changes refresh the history quietly; the cards reload themselves.
     private func loadGate(_ key: GateKey) async {
         guard loadedGate != key else { return }
+        let generation = gateGeneration
+        func clearTask() {
+            if gateGeneration == generation { gateTask = nil }
+        }
         if ready {
+            pendingHistoryPreToken = session.syncToken(for: Self.historySyncDomains)
+            pendingBandPreToken = bandKey != currentBandKey ? session.syncToken(for: Self.bandSyncDomains) : nil
             async let bands: Void = loadBandsIfNeeded()
             await loadHistory()
             await bands
-            guard !Task.isCancelled, key == gateKey else { return }
+            guard !Task.isCancelled, key == gateKey else { clearTask(); return }
+            clearTask()
             loadedGate = key
-            applyHistory()
+            applyHistory(reason: .userIntentChange)
+            finalizeGateSyncTokensIfReady()
             return
         }
+        pendingHistoryPreToken = session.syncToken(for: Self.historySyncDomains)
+        pendingBandPreToken = bandKey != currentBandKey ? session.syncToken(for: Self.bandSyncDomains) : nil
         async let history: Void = loadHistory()
         async let bands: Void = loadBandsIfNeeded()
         async let shop: Void = loadShopIfNeeded()
@@ -510,7 +633,8 @@ final class UKSongDetailViewController:
         await history
         await bands
         await shop
-        guard !Task.isCancelled, key == gateKey else { return }
+        guard !Task.isCancelled, key == gateKey else { clearTask(); return }
+        clearTask()
         previewPreloads = previews
         loadedGate = key
         let scoreCount = previews.values.reduce(0) { count, state in
@@ -526,14 +650,20 @@ final class UKSongDetailViewController:
         prepareFirstContent(for: key)
     }
 
+    private func finalizeGateSyncTokensIfReady() {
+        guard ready, gateTask == nil else { return }
+        if let token = pendingHistoryPreToken { pendingHistoryPreToken = nil; historySyncObserver?.markApplied(token) }
+        if let token = pendingBandPreToken { pendingBandPreToken = nil; bandSyncObserver?.markApplied(token) }
+        historySyncObserver?.flushIfNeeded()
+        bandSyncObserver?.flushIfNeeded()
+    }
+
     private func loadBandsIfNeeded(force: Bool = false) async {
-        let key = BandKey(
-            accountId: session.selectedPlayer?.accountId,
-            bandType: session.selectedBand?.bandType,
-            bandTeamKey: session.selectedBand?.teamKey
-        )
+        let key = currentBandKey
         guard force || bandKey != key else { return }
+        pendingBandState = nil
         guard let state = await SongBandPreviewLoader.load(session: session, songId: song.songId, accountId: key.accountId) else { return }
+        guard !Task.isCancelled, key == currentBandKey else { return }
         if force, bandKey == key, case .failed = state, case .loaded = bandPreviews { return }
         bandPreviews = state
         bandKey = key
@@ -553,14 +683,77 @@ final class UKSongDetailViewController:
             historyEntries = []
             return
         }
+        if let entries = await fetchHistoryEntries() {
+            guard !Task.isCancelled, session.selectedPlayer?.accountId == accountId else { return }
+            historyEntries = entries
+        } else if !Task.isCancelled, !(ready && !historyEntries.isEmpty) { historyEntries = [] }
+    }
+
+    private func fetchHistoryEntries() async -> [ScoreHistoryEntry]? {
+        guard let accountId = session.selectedPlayer?.accountId else { return [] }
         do {
             let payload = try await session.songHistory(accountId: accountId, songId: song.songId)
             try Task.checkCancellation()
-            historyEntries = payload.state == .available ? payload.response.history.filter { $0.songId == song.songId } : []
+            return payload.state == .available ? payload.response.history.filter { $0.songId == song.songId } : []
         } catch {
-            guard !Task.isCancelled else { return }
-            if !(ready && !historyEntries.isEmpty) { historyEntries = [] }
+            return nil
         }
+    }
+
+    private func schedulePendingHistoryAdoption(reason: InPlaceRefreshReason) {
+        pendingHistoryReason = reason
+        refreshGate.perform("song-detail.history") { [weak self] in self?.adoptPendingHistory() }
+    }
+
+    private func adoptPendingHistory() {
+        guard ready, gateTask == nil, loadedGate == gateKey else { return }
+        if let pending = pendingHistoryEntries {
+            pendingHistoryEntries = nil
+            if pending.accountId == session.selectedPlayer?.accountId { historyEntries = pending.entries }
+        }
+        applyHistory(reason: pendingHistoryReason)
+    }
+
+    private func scheduleHistoryBackgroundRefresh(token: SyncRefreshToken) {
+        let expectedGateGeneration = gateGeneration
+        historyRefresh.refresh(token) { [weak self] in
+            guard let self else { return }
+            let expectedAccountId = self.session.selectedPlayer?.accountId
+            guard let entries = await self.fetchHistoryEntries() else { return }
+            guard !Task.isCancelled, self.gateGeneration == expectedGateGeneration,
+                  self.session.selectedPlayer?.accountId == expectedAccountId, self.ready,
+                  self.gateTask == nil, self.loadedGate == self.gateKey else { return }
+            self.pendingHistoryEntries = (entries, expectedAccountId)
+            self.schedulePendingHistoryAdoption(reason: .backgroundSync)
+        }
+    }
+
+    private var currentBandKey: BandKey {
+        BandKey(accountId: session.selectedPlayer?.accountId, bandType: session.selectedBand?.bandType,
+                bandTeamKey: session.selectedBand?.teamKey)
+    }
+
+    private func scheduleBandBackgroundRefresh(token: SyncRefreshToken, force: Bool) {
+        if force { bandRefresh.cancel(); pendingBandState = nil }
+        let expectedGateGeneration = gateGeneration
+        bandRefresh.refresh(token) { [weak self] in
+            guard let self else { return }
+            let expected = self.currentBandKey
+            guard let state = await SongBandPreviewLoader.load(session: self.session, songId: self.song.songId, accountId: expected.accountId) else { return }
+            guard !Task.isCancelled, self.gateGeneration == expectedGateGeneration,
+                  self.ready, self.gateTask == nil, self.loadedGate == self.gateKey, self.currentBandKey == expected else { return }
+            if case .failed = state, case .loaded = self.bandPreviews { return }
+            self.pendingBandState = (state, expected)
+            self.refreshGate.perform("song-detail.bands") { [weak self] in self?.adoptPendingBandState() }
+        }
+    }
+
+    private func adoptPendingBandState() {
+        guard ready, gateTask == nil, loadedGate == gateKey, let pending = pendingBandState else { return }
+        pendingBandState = nil
+        guard pending.key == currentBandKey else { return }
+        bandKey = pending.key; bandPreviews = pending.state
+        for view in bandViews.values { view.state = pending.state }
     }
 
     private func shopTaskMaybeChanged() {
@@ -606,7 +799,7 @@ final class UKSongDetailViewController:
         scrollView.alpha = 0
         scrollView.isUserInteractionEnabled = false
         scrollView.accessibilityElementsHidden = true
-        let mounts = rebuildContent(covered: true)
+        let mounts = rebuildContent(covered: true, historyReason: .initialLoad)
         firstMount = Task { @MainActor [weak self] in
             let frame = UKOpeningFrame()
             for (slot, preview) in mounts {
@@ -632,17 +825,22 @@ final class UKSongDetailViewController:
         pageTopScrollEdge = UKScrollEdge(scrollView: scrollView)
         updateTopScrollEdge()
         if prepared {
-            applyHistory()
+            applyHistory(reason: .initialLoad)
             fadeContent()
-        } else { rebuildContent() }
+        } else { rebuildContent(historyReason: .initialLoad) }
+        previewPreloads = [:]
+        finalizeGateSyncTokensIfReady()
         shopTaskKey = ShopTaskKey(hidden: hideShop, contentShown: true)
         ukPageToolsDidChange()
-        refreshQuickLinks()
+        refreshQuickLinks(measureAfterLayout: true)
     }
 
     @discardableResult
-    private func rebuildContent(covered: Bool = false) -> [(UIView, Preview)] {
+    private func rebuildContent(covered: Bool = false, historyReason: InPlaceRefreshReason = .userIntentChange) -> [(UIView, Preview)] {
         previewFrames.removeAll()
+        previewLayoutKey = nil
+        cardViews.values.forEach { $0.teardown() }
+        bandViews.values.forEach { $0.teardown() }
         contentStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         cardViews = [:]
         bandViews = [:]
@@ -653,7 +851,7 @@ final class UKSongDetailViewController:
         contentStack.addArrangedSubview(intensity)
         historyHolder.translatesAutoresizingMaskIntoConstraints = false
         contentStack.addArrangedSubview(historyHolder)
-        applyHistory()
+        applyHistory(reason: historyReason)
         var mounts: [(UIView, Preview)] = []
         func place(_ preview: Preview) -> UIView {
             guard covered else { return makePreview(preview) }
@@ -670,6 +868,7 @@ final class UKSongDetailViewController:
         self.bandGrid = bandGrid
         contentStack.addArrangedSubview(bandGrid)
         if !covered { fadeContent() }
+        refreshQuickLinks(measureAfterLayout: true)
         view.setNeedsLayout()
         return mounts
     }
@@ -677,11 +876,13 @@ final class UKSongDetailViewController:
     private func makePreview(_ preview: Preview) -> UIView {
         switch preview {
         case let .chart(instrument):
-            let card = UKSongScorePreviewView(song: song, instrument: instrument, context: context, preloaded: previewPreloads[instrument])
+            let card = UKSongScorePreviewView(song: song, instrument: instrument, context: context,
+                                              preloaded: previewPreloads.removeValue(forKey: instrument),
+                                              refreshGate: refreshGate)
             cardViews[instrument] = card
             return card
         case let .band(bandType):
-            let view = UKSongBandPreviewView(song: song, bandType: bandType, state: bandPreviews, context: context) { [weak self] in
+            let view = UKSongBandPreviewView(song: song, bandType: bandType, state: bandPreviews, context: context, refreshGate: refreshGate) { [weak self] in
                 guard let self else { return }
                 Task { await self.reloadBands() }
             }
@@ -831,29 +1032,23 @@ final class UKSongDetailViewController:
         updateTopScrollEdge()
     }
 
-    /// The pinned bar title: empty until the hero title scrolls away, then the song's
-    /// identity (also in the iPhone Duo vertical bar, where the bar stays at the top).
+    /// The pinned bar title: one persistent view mounted in ``UKPinnedTitleSlot``, hidden
+    /// until the hero title scrolls away so crossing the threshold mid-scroll allocates no
+    /// views, starts no artwork spinner, and triggers no `UINavigationBar` transition.
     private func applyBarTitle(animated: Bool) {
-        let next: UIView
-        if heroTitleHidden {
+        let key = "\(song.songId)|\(song.title)|\(song.artist)|\(song.year.map(String.init) ?? "")|\(song.albumArt ?? "")"
+        if barTitleKey != key || barTitleView == nil {
             let title = UKSongBarTitleView(
                 song: song, session: session, caption: UKSongBarTitleView.detailCaption(for: song),
                 identifier: "fst.song-detail.pinned-title"
             )
             barTitleView = title
-            next = title
+            barTitleKey = key
+            titleSlot.setTitle(title)
         } else {
-            let clear = UIView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
-            clear.isAccessibilityElement = false
-            clear.accessibilityElementsHidden = true
-            clear.isUserInteractionEnabled = false
-            next = clear
+            titleSlot.ensureAttached()
         }
-        if animated, let bar = navigationController?.navigationBar {
-            UIView.transition(with: bar, duration: 0.2, options: [.transitionCrossDissolve, .curveEaseInOut]) { self.navigationItem.titleView = next }
-        } else {
-            navigationItem.titleView = next
-        }
+        titleSlot.setShown(heroTitleHidden, animated: animated)
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
@@ -862,31 +1057,67 @@ final class UKSongDetailViewController:
         quickLinks.scrollViewDidScroll()
     }
 
-    /// Cache frames after layout, never during a scroll. Keep the entire tree available on
-    /// older systems and whenever an assistive technology or an accessibility text size is active.
-    private func locatePreviewBodies() {
-        let limited: Bool
+    private var isPreviewCullingBlocked: Bool {
+        if traitCollection.preferredContentSizeCategory.isAccessibilityCategory { return true }
         #if compiler(>=6.4)
         if #available(iOS 27.0, *) {
-            limited = hasDensePreviews && !AccessibilitySettings.isApplicationAccessibilityEnabled
-                && !traitCollection.preferredContentSizeCategory.isAccessibilityCategory
-                && traitCollection.horizontalSizeClass == .compact && view.window != nil
-        } else { limited = false }
-        #else
-        limited = false
+            return AccessibilitySettings.isApplicationAccessibilityEnabled
+        }
         #endif
+        if UIAccessibility.isVoiceOverRunning
+            || UIAccessibility.isSwitchControlRunning
+            || UIAccessibility.isAssistiveTouchRunning {
+            return true
+        }
+        return ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+    }
+
+    private func invalidatePreviewFramesAndLocate() {
+        previewLayoutKey = nil
+        locatePreviewBodies()
+    }
+
+    /// Cache preview card frames after layout changes, never during a scroll. Applies on
+    /// both compact and regular widths (including iPhone Duo unfolded and iPad) while
+    /// keeping the entire tree available whenever assistive technology or an accessibility
+    /// text size is active.
+    private func locatePreviewBodies() {
+        let limited = hasDensePreviews && !isPreviewCullingBlocked && view.window != nil
         guard limited || limitsPreviewDrawing else { return }
+        let key = PreviewLayoutKey(
+            width: scrollView.bounds.width,
+            contentSize: scrollView.contentSize,
+            cardCount: cardViews.count,
+            bandCount: bandViews.count,
+            limited: limited
+        )
+        if previewLayoutKey == key, limitsPreviewDrawing == limited {
+            updatePreviewPaint()
+            return
+        }
+        previewLayoutKey = key
         limitsPreviewDrawing = limited
-        let cards: [any UKSongPreviewCard] = cardViews.values.map { $0 as any UKSongPreviewCard }
-            + bandViews.values.map { $0 as any UKSongPreviewCard }
-        previewFrames = cards.map { ($0.convert($0.bounds, to: scrollView), $0) }
-        updatePreviewPaint()
-        if !limited { previewFrames.removeAll() }
+        if limited {
+            previewFrames.removeAll(keepingCapacity: true)
+            previewFrames.reserveCapacity(cardViews.count + bandViews.count)
+            for card in cardViews.values {
+                previewFrames.append((card.convert(card.bounds, to: scrollView), card))
+            }
+            for card in bandViews.values {
+                previewFrames.append((card.convert(card.bounds, to: scrollView), card))
+            }
+            updatePreviewPaint()
+        } else {
+            for (_, card) in previewFrames {
+                if let body = card.currentBody, body.isHidden { body.isHidden = false }
+            }
+            previewFrames.removeAll()
+        }
     }
 
     private func updatePreviewPaint() {
         let viewport = scrollView.bounds
-        let lead = viewport.insetBy(dx: 0, dy: -viewport.height / 2)
+        let lead = viewport.insetBy(dx: 0, dy: -120)
         for (frame, card) in previewFrames {
             let hidden = limitsPreviewDrawing && !viewport.isEmpty && !frame.isEmpty && !lead.intersects(frame)
             if let body = card.currentBody, body.isHidden != hidden { body.isHidden = hidden }
@@ -948,41 +1179,117 @@ final class UKSongDetailViewController:
 
     // MARK: Score History
 
-    private func applyHistory() {
+    private func applyHistory(reason: InPlaceRefreshReason = .initialLoad) {
         guard ready else { return }
+        let motion: InPlaceRefreshMotion
+        switch UKInPlaceRefresh.motion(for: scrollView, isUserInteracting: refreshGate.isUserInteracting,
+                                       reason: reason, hasLoadedContent: historyView != nil) {
+        case .deferred:
+            schedulePendingHistoryAdoption(reason: reason)
+            return
+        case let .instant(value), let .animated(value): motion = value
+        }
         let shows = showsScoreHistory
         if shows {
+            if let existing = historyView {
+                if existing.isSwapping {
+                    deferredSwapHistoryReason = (deferredSwapHistoryReason == .backgroundSync || reason == .backgroundSync) ? .backgroundSync : reason
+                    return
+                }
+                let changed = preserveHistoryAnchor(reason: reason) {
+                    existing.update(song: song, entries: historyEntries, pool: previewInstruments,
+                                    currentSeason: session.catalogCurrentSeason, viewportWidth: view.bounds.width.rounded(), motion: motion)
+                }
+                if changed {
+                    needsQuickLinksMeasure = true
+                    view.setNeedsLayout()
+                }
+                return
+            }
             let preferred = historyView?.chosen ?? historyInstrument
             let section = UKSongScoreHistoryView(
                 song: song, entries: historyEntries, pool: previewInstruments, preferred: preferred,
                 currentSeason: session.catalogCurrentSeason, viewportWidth: view.bounds.width.rounded(), context: context
             )
-            historyView?.removeFromSuperview()
+            section.onContentSizeChange = { [weak self] in
+                self?.applyHistory(reason: .backgroundSync)
+            }
+            section.onSwapFinished = { [weak self] in
+                guard let self, let pending = self.deferredSwapHistoryReason else { return }
+                self.deferredSwapHistoryReason = nil
+                self.applyHistory(reason: pending)
+            }
             historyView = section
             historyHolder.addSubview(section)
             NSLayoutConstraint.activate([
                 section.leadingAnchor.constraint(equalTo: historyHolder.leadingAnchor), section.trailingAnchor.constraint(equalTo: historyHolder.trailingAnchor),
                 section.topAnchor.constraint(equalTo: historyHolder.topAnchor), section.bottomAnchor.constraint(equalTo: historyHolder.bottomAnchor),
             ])
-            historyHolder.isHidden = false
-            if fadesEnabled { UKFadeIn.fadeIn(section, staggerIndex: 2) }
+            preserveHistoryAnchor(reason: reason) { historyHolder.isHidden = false; return true }
+            if reason == .initialLoad, fadesEnabled { UKFadeIn.fadeIn(section, staggerIndex: 2) }
+            refreshQuickLinks(measureAfterLayout: true)
         } else {
+            deferredSwapHistoryReason = nil
+            guard historyView != nil || !historyHolder.isHidden else { return }
+            let focused = historyView.flatMap { history in
+                (UKAccessibility.focusedVoiceOverElement() as? UIView)?.isDescendant(of: history) == true ? history : nil
+            }
             historyInstrument = historyView?.chosen ?? historyInstrument
             historyView?.removeFromSuperview()
             historyView = nil
-            historyHolder.isHidden = true
+            preserveHistoryAnchor(reason: reason) { historyHolder.isHidden = true; return true }
+            if focused != nil {
+                UKInPlaceRefresh.postFocusFallbackIfDeleted(focus: "history", old: ["history", "cards"], new: ["cards"],
+                    viewForItem: { _ in self.cardGrid }, emptyFallbackView: { self.bandGrid })
+            }
+            refreshQuickLinks(measureAfterLayout: true)
         }
-        refreshQuickLinks()
+    }
+
+    @discardableResult
+    private func preserveHistoryAnchor(reason: InPlaceRefreshReason, changes: () -> Bool) -> Bool {
+        guard reason == .backgroundSync, let anchor = cardGrid ?? bandGrid,
+              anchor.window != nil, anchor.superview != nil else { return changes() }
+        let captured = anchor.convert(anchor.bounds, to: scrollView).minY - scrollView.contentOffset.y
+        let min = -scrollView.adjustedContentInset.top
+        let wasAtTop = scrollView.contentOffset.y <= min + 1
+        let changed = changes()
+        guard changed else { return false }
+        view.layoutIfNeeded()
+        let current = anchor.convert(anchor.bounds, to: scrollView).minY - scrollView.contentOffset.y
+        let postMin = -scrollView.adjustedContentInset.top
+        let postMax = max(postMin, scrollView.contentSize.height - scrollView.bounds.height + scrollView.adjustedContentInset.bottom)
+        let target = InPlaceDiffPlan<String>.clampedTargetOffset(capturedViewportY: captured, currentViewportY: current,
+            currentOffset: scrollView.contentOffset.y, minOffset: postMin, maxOffset: postMax, wasAtTop: wasAtTop)
+        if abs(target - scrollView.contentOffset.y) > 0.5 { scrollView.contentOffset.y = target }
+        return true
     }
 
     // MARK: Quick Links
 
-    private func refreshQuickLinks() {
+    private func refreshQuickLinks(measureAfterLayout: Bool = false) {
         let sections = tools.quickLinks
             ? SongDetailPlan.quickLinkSections(previewInstruments: previewInstruments, showsScoreHistory: showsScoreHistory) : []
-        quickLinks.controller.configure(title: "Quick Links", explicit: sections)
-        quickLinks.scrollViewDidScroll()
+        let ids = sections.map(\.id)
+        if lastQuickLinkSectionIDs != ids {
+            lastQuickLinkSectionIDs = ids
+            quickLinks.controller.configure(title: "Quick Links", explicit: sections)
+        }
+        if measureAfterLayout {
+            needsQuickLinksMeasure = true
+            view.setNeedsLayout()
+        } else { quickLinks.scrollViewDidScroll() }
     }
+
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) { refreshGate.setUserInteracting(true) }
+
+    func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+        if !decelerate { refreshGate.setUserInteracting(false) }
+    }
+
+    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { refreshGate.setUserInteracting(false) }
+
+    func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) { refreshGate.flush() }
 
     private func sectionView(_ id: String) -> UIView? {
         if id == "intensity" { return intensity }

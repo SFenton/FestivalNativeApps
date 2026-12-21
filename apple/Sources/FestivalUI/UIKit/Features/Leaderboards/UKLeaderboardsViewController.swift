@@ -265,7 +265,7 @@ final class UKLeaderboardsViewController:
                 if !reflowCards() { renderCards() }
             }
         }
-        quickLinks.scrollViewDidScroll()
+        quickLinks.invalidateSectionFrames()
         scroll.ukScrollReflowLayoutDidFinish()
     }
 

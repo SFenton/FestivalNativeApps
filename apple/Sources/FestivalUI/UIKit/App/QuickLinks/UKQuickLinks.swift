@@ -38,11 +38,30 @@ final class UKQuickLinks {
     private var viewportTopInset: (() -> CGFloat)?
     private let observations = UKObservationBag()
     private var lastJump = 0
+    private var lastJumpTarget: String?
+    private struct ItemInput: Equatable {
+        let isAvailable: Bool
+        let title: String
+        let activeTitle: String
+    }
+    private var lastItemInput: ItemInput?
+    private var pendingItemInput: ItemInput?
+    private var pendingJump: (serial: Int, target: String?)?
     private let feedback = UISelectionFeedbackGenerator()
     private var item: UIBarButtonItem?
     private var sheet: UKPageToolSheet?
+    private var cachedContentFrames: [(id: String, minY: Double, height: Double)] = []
+    private var cachedContentSize: CGSize = .zero
+    private var cachedBoundsWidth: CGFloat = -1
+    private var framesDirty = true
+    private var lastScrollState: (offsetY: CGFloat, topInset: CGFloat, viewport: CGFloat)?
+    #if DEBUG
+    private(set) var debugMeasurePassCount = 0
+    #endif
     /// Called when the tool appears, disappears or changes (the page then refreshes its bar).
     var onToolChange: (() -> Void)?
+    /// Publishes active-section values to page-owned controls without rebuilding shell chrome.
+    var onActiveSectionChange: (() -> Void)?
 
     /// Creates the binding.
     ///
@@ -63,8 +82,25 @@ final class UKQuickLinks {
         controller.activationOffset = activationOffset
         controller.configure(title: title, explicit: sections)
         lastJump = controller.jumpSerial
-        observations.observe { [weak self] in self?.jumpRequested() }
-        observations.observe { [weak self] in self?.rebuildItem() }
+        observations.observe(
+            track: { [weak self] in
+                guard let self else { return }
+                self.pendingJump = (self.controller.jumpSerial, self.controller.jumpTarget)
+            },
+            apply: { [weak self] in self?.jumpRequested() }
+        )
+        observations.observe(
+            track: { [weak self] in
+                guard let self else { return }
+                self.pendingItemInput = ItemInput(isAvailable: self.controller.isAvailable, title: self.controller.title,
+                                                  activeTitle: self.controller.activeSection?.title ?? "")
+            },
+            apply: { [weak self] in
+                guard let self, let input = self.pendingItemInput, input != self.lastItemInput else { return }
+                self.lastItemInput = input
+                self.rebuildItem()
+            }
+        )
     }
 
     /// Attaches the page's scroll view.
@@ -84,6 +120,8 @@ final class UKQuickLinks {
         self.rect = rect
         self.element = element
         self.viewportTopInset = viewportTopInset
+        framesDirty = true
+        lastScrollState = nil
         scrollView.accessibilityCustomRotors = [rotor()]
         scrollViewDidScroll()
     }
@@ -92,29 +130,74 @@ final class UKQuickLinks {
     ///
     /// - Parameter sections: Sections in page order.
     func discover(_ sections: [QuickLinkSection]) {
+        framesDirty = true
         controller.discover(sections)
     }
 
-    /// The page's scroll view moved or resized: reports the viewport and each frame.
+    /// Marks cached section content-space frames dirty after a layout or content pass and
+    /// re-reports the current scroll position.
+    func invalidateSectionFrames() {
+        framesDirty = true
+        lastScrollState = nil
+        scrollViewDidScroll()
+    }
+
+    /// The page's scroll view moved or resized: reports the viewport and each frame in one pass.
     func scrollViewDidScroll() {
         guard let scrollView, let rect else { return }
         let top = topInset(in: scrollView)
         let viewport = scrollView.bounds.height - top - scrollView.adjustedContentInset.bottom
-        controller.reportViewport(height: Double(viewport))
-        for section in controller.sections {
-            if let frame = rect(section.id), frame.height > 0 {
-                let minY = frame.minY - scrollView.contentOffset.y - top
-                controller.report(section.id, frame: QuickLinkFrame(minY: Double(minY), maxY: Double(minY + frame.height)))
-            } else {
-                controller.report(section.id, frame: nil)
+        let offsetY = scrollView.contentOffset.y
+        let sections = controller.sections
+        let usesLiveFrames = (scrollView is UICollectionView) || (scrollView is UITableView)
+        let contentSize = scrollView.contentSize
+        let boundsWidth = scrollView.bounds.width
+        let needsMeasure = usesLiveFrames
+            || framesDirty
+            || cachedContentSize != contentSize
+            || cachedBoundsWidth != boundsWidth
+            || !sectionIDsMatch(sections)
+        if !needsMeasure,
+           let last = lastScrollState,
+           last.offsetY == offsetY,
+           last.topInset == top,
+           last.viewport == viewport {
+            return
+        }
+        if needsMeasure {
+            cachedContentFrames.removeAll(keepingCapacity: true)
+            if cachedContentFrames.capacity < sections.count {
+                cachedContentFrames.reserveCapacity(sections.count)
+            }
+            for section in sections {
+                if let frame = rect(section.id), frame.height > 0 {
+                    cachedContentFrames.append((id: section.id, minY: Double(frame.minY), height: Double(frame.height)))
+                } else {
+                    cachedContentFrames.append((id: section.id, minY: 0, height: 0))
+                }
+            }
+            #if DEBUG
+            debugMeasurePassCount += 1
+            #endif
+            if !usesLiveFrames {
+                cachedContentSize = contentSize
+                cachedBoundsWidth = boundsWidth
+                framesDirty = false
             }
         }
+        lastScrollState = (offsetY: offsetY, topInset: top, viewport: viewport)
+        controller.reportBatch(
+            viewportHeight: Double(viewport),
+            offsetY: Double(offsetY),
+            topInset: Double(top),
+            contentFrames: cachedContentFrames
+        )
     }
 
     /// The page appeared: it becomes the menu bar's Quick Links.
     func didAppear() {
         UKQuickLinksRegistry.shared.front = controller
-        scrollViewDidScroll()
+        invalidateSectionFrames()
     }
 
     /// The page disappeared.
@@ -122,13 +205,22 @@ final class UKQuickLinks {
         if UKQuickLinksRegistry.shared.front === controller { UKQuickLinksRegistry.shared.front = nil }
     }
 
+    private func sectionIDsMatch(_ sections: [QuickLinkSection]) -> Bool {
+        guard cachedContentFrames.count == sections.count else { return false }
+        for index in sections.indices where cachedContentFrames[index].id != sections[index].id {
+            return false
+        }
+        return true
+    }
+
     // MARK: Jumping
 
     private func jumpRequested() {
-        let serial = controller.jumpSerial
-        guard serial != lastJump else { return }
+        guard let (serial, target) = pendingJump else { return }
+        guard serial != lastJump || target != lastJumpTarget else { return }
         lastJump = serial
-        guard let target = controller.jumpTarget else { return }
+        lastJumpTarget = target
+        guard let target else { return }
         scrollView?.ukScrollReflowIntentDidChange()
         feedback.selectionChanged()
         Task { @MainActor in await self.land(on: target, serial: serial) }
@@ -143,7 +235,7 @@ final class UKQuickLinks {
         let deadline = ContinuousClock.now + .seconds(3)
         while ContinuousClock.now < deadline {
             guard controller.jumpSerial == serial, let scrollView else { return }
-            scrollViewDidScroll()
+            invalidateSectionFrames()
             let frame = controller.currentFrame(for: target)
             if frame == last, frame != nil { stable += 1 } else { stable = 0 }
             last = frame
@@ -196,11 +288,12 @@ final class UKQuickLinks {
         let available = controller.isAvailable
         let menuTitle = controller.title
         let value = controller.activeSection?.title ?? ""
+        let titleChanged = sheet?.title != menuTitle
         guard available else {
-            if item != nil { item = nil; onToolChange?() }
+            if item != nil { item = nil; sheet = nil; onToolChange?() }
             return
         }
-        sheet = UKPageToolSheet(title: menuTitle) { [weak self] in
+        if titleChanged || sheet == nil { sheet = UKPageToolSheet(title: menuTitle) { [weak self] in
             guard let self else { return [] }
             return self.controller.sections.map { section in
                 UKPageToolChoice(
@@ -210,25 +303,27 @@ final class UKQuickLinks {
                     isSelected: section.id == self.controller.activeID
                 ) { [weak self] in self?.controller.jump(to: section.id) }
             }
-        }
+        } }
         let created = item == nil
         let valueChanged = item?.accessibilityValue != value
-        let bar = item ?? UIBarButtonItem(title: "Quick Links", image: UIImage(systemName: "list.bullet.indent"), target: nil, action: nil)
+        let bar = item ?? UKForwardedBarButtonItem(title: "Quick Links", image: UIImage(systemName: "list.bullet.indent"), target: nil, action: nil)
         if created {
             let choices = UIDeferredMenuElement.uncached { [weak self] complete in
                 complete(self?.menuActions() ?? [])
             }
             bar.menu = UIMenu(children: [UIMenu(options: [.displayInline, .singleSelection], children: [choices])])
+            bar.preferredMenuElementOrder = .fixed
+            bar.tintColor = BrandUIColors.textPrimary
+            bar.accessibilityLabel = "Quick Links"
+            bar.accessibilityHint = "Jumps to a section of this page"
+            bar.accessibilityIdentifier = "fst.quick-links.open"
+            item = bar
         }
-        bar.preferredMenuElementOrder = .fixed
-        bar.tintColor = BrandUIColors.textPrimary
-        bar.accessibilityLabel = "Quick Links"
-        bar.accessibilityValue = value
-        bar.accessibilityHint = "Jumps to a section of this page"
-        bar.accessibilityIdentifier = "fst.quick-links.open"
-        item = bar
-        // The floating button reads the current section, so it needs the new value.
-        if created || valueChanged { onToolChange?() }
+        if created || valueChanged {
+            bar.accessibilityValue = value
+        }
+        if created || titleChanged { onToolChange?() }
+        else if valueChanged { onActiveSectionChange?() }
     }
 
     /// Builds the native menu from the current sections and traits when UIKit opens it.
