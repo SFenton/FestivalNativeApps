@@ -39,8 +39,9 @@ import org.junit.runner.RunWith
  *   pager rests 16 dp above the bottom navigation bar, its rows end above the pager, and the
  *   pager buttons stay 48 dp targets that TalkBack reads after the rows.
  * - Full Rankings (pinned row and toolbar): the pager rests 16 dp above the toolbar.
- * - Leaderboards, Rival Detail and Rivalry (toolbar) end 16 dp above the toolbar; All Rivals (no
- *   tools) ends 16 dp above the bottom bar. Scrolled to the end, the last row clears the chrome.
+ * - Leaderboards, Rival Detail, Rivalry and All Rivals with Ahead and Behind groups (Quick Links in
+ *   the toolbar) end 16 dp above the toolbar; All Rivals with one group (no tools) ends 16 dp above
+ *   the bottom bar. Scrolled to the end, the last row clears the chrome.
  *
  * Each runs at 100 % and 200 % text; ATF checks every interaction. Fixtures only; `@DeviceCi`
  * runs it in the `android-device` job. Run with `device.py test
@@ -143,11 +144,18 @@ class BottomChromeSpacingAccessibilityJourneyTest {
         toolbar = true,
     )
 
+    // All Rivals offers Ahead/Behind Quick Links (so the toolbar) only when both groups exist.
     @Test
-    fun allRivalsEndOneGapAboveTheBottomBar() = rivals(1f, RivalRoutes.allRivals(RivalScopes.song(listOf(Instrument.Lead))), "fst.all-rivals.list", toolbar = false)
+    fun allRivalsEndOneGapAboveTheToolbar() = rivals(1f, allRivals, "fst.all-rivals.list", toolbar = true)
 
     @Test
-    fun allRivalsEndOneGapAboveTheBottomBarAtDoubleText() = rivals(2f, RivalRoutes.allRivals(RivalScopes.song(listOf(Instrument.Lead))), "fst.all-rivals.list", toolbar = false)
+    fun allRivalsEndOneGapAboveTheToolbarAtDoubleText() = rivals(2f, allRivals, "fst.all-rivals.list", toolbar = true)
+
+    @Test
+    fun allRivalsWithOneGroupEndOneGapAboveTheBottomBar() = rivals(1f, allRivals, "fst.all-rivals.list", toolbar = false, oneGroup = true)
+
+    @Test
+    fun allRivalsWithOneGroupEndOneGapAboveTheBottomBarAtDoubleText() = rivals(2f, allRivals, "fst.all-rivals.list", toolbar = false, oneGroup = true)
 
     @Test
     fun rivalDetailEndsOneGapAboveTheToolbar() = rivals(1f, detail, "fst.rival-detail.grid", toolbar = true)
@@ -163,11 +171,19 @@ class BottomChromeSpacingAccessibilityJourneyTest {
 
     private val detail = RivalRoutes.detail(RivalsFixtures.RIVALS[0], RIVAL_NAME, RivalScopes.song(listOf(Instrument.Lead)))
 
-    /** A Rivals page with long synthetic lists, so every page scrolls to an end. */
-    private fun rivals(scale: Float, route: AppRoute, list: String, toolbar: Boolean) {
+    private val allRivals = RivalRoutes.allRivals(RivalScopes.song(listOf(Instrument.Lead)))
+
+    /**
+     * A Rivals page with long synthetic lists, so every page scrolls to an end.
+     *
+     * @param oneGroup Put all 24 rivals Ahead and none Behind (All Rivals then has no Quick Links).
+     */
+    private fun rivals(scale: Float, route: AppRoute, list: String, toolbar: Boolean, oneGroup: Boolean = false) {
         val transport = RivalsFixtures.transport().apply(songs).apply {
             val many = (1..24).map { RivalsFixtures.rival("%032x".format(it + 0x1000), "Synthetic Rival $it", 90.0 - it) }
-            on("/api/player/${RivalsFixtures.PLAYER}/rivals/Solo_Guitar") { RivalsFixtures.list("Solo_Guitar", many.take(12), many.drop(12)) }
+            on("/api/player/${RivalsFixtures.PLAYER}/rivals/Solo_Guitar") {
+                if (oneGroup) RivalsFixtures.list("Solo_Guitar", many, emptyList()) else RivalsFixtures.list("Solo_Guitar", many.take(12), many.drop(12))
+            }
             on("/api/player/${RivalsFixtures.PLAYER}/rivals/Solo_Guitar/${RivalsFixtures.RIVALS[0]}") {
                 RivalsFixtures.detail(RivalsFixtures.RIVALS[0], deltas = (1..30).map { if (it % 2 == 0) it else -it }, name = RIVAL_NAME)
             }

@@ -18,6 +18,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.festivalscoretracker.android.core.model.SelectedPlayer
 import com.festivalscoretracker.android.core.nav.DebugLaunch
 import com.festivalscoretracker.android.core.settings.SettingsRegistry
+import com.festivalscoretracker.android.core.songs.SongsHeaderSubtitleTransition
 import com.festivalscoretracker.android.testing.Fixtures
 import com.festivalscoretracker.android.testing.SuggestionFixtures
 import com.festivalscoretracker.android.ui.common.PUBLICATION_REFRESH_LABEL
@@ -54,18 +55,29 @@ class SongsPublicationRefreshAccessibilityJourneyTest {
 
     private fun pausedShown() = rule.onAllNodes(hasText(PAUSED, substring = true), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
 
+    /** Whether the Songs header subtitle still shows a work status ("Loading Songs…", …) rather than its count. */
+    private fun headerBusy() = SongsHeaderSubtitleTransition.Status.entries.any {
+        rule.onAllNodes(hasText(it.text), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+    }
+
     /**
-     * The reading order once Songs settled with the player's scores (no paused rows).
+     * The reading order once Songs settled with the player's scores (no paused rows) and its
+     * header subtitle back on the song count: the status spinner holds at least 400 ms after
+     * the work ends, so reading right after the rows appear would catch "Loading Songs…" before
+     * and "Updating Songs…" after the refresh (#721).
      *
      * @param screen Reading-order log name.
      * @return Songs' reading order.
      */
     private fun settledOrder(screen: String): List<String> {
         h.waitForTag(FIRST_ROW)
-        rule.waitUntil(15_000) { !h.exists(PUBLICATION_REFRESH_TAG) && !pausedShown() }
-        h.awaitAccessibilityTree(present = FIRST_ROW, absent = PUBLICATION_REFRESH_TAG)
+        rule.waitUntil(15_000) { !h.exists(PUBLICATION_REFRESH_TAG) && !pausedShown() && h.exists(COUNT) && !headerBusy() }
+        // The count fades in; wait until TalkBack can reach it so both orders include it.
+        h.awaitAccessibilityTree(present = FIRST_ROW, absent = PUBLICATION_REFRESH_TAG, visible = listOf(COUNT))
         val order = h.readingOrder(screen, fresh = true)
         assertTrue("TalkBack reads paused scores on Songs: $order", order.none { PAUSED in it })
+        val busy = SongsHeaderSubtitleTransition.Status.entries.map { it.text }
+        assertTrue("TalkBack reads a stale Songs header status once Songs settled: $order", order.none { it in busy })
         return order
     }
 
@@ -143,6 +155,7 @@ class SongsPublicationRefreshAccessibilityJourneyTest {
 
     private companion object {
         const val FIRST_ROW = "fst.songs.row.sg-0"
+        const val COUNT = "fst.nav.subtitle"
         const val PAUSED = "paused until songs update"
         const val IN_PROGRESS = "In progress"
         const val UNLABELLED = "<unlabelled>"
