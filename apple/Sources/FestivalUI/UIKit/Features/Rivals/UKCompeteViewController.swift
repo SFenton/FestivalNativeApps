@@ -36,7 +36,7 @@ final class UKCompeteViewController: UKRivalsPageViewController {
     private var lastRenderedKey: CompetePageLoadKey?
     private weak var failureStatus: UIView?
 
-    override var columnInsets: (top: CGFloat, bottom: CGFloat) { (12, 12) }
+    override var columnInsets: (top: CGFloat, bottom: CGFloat) { (12, BottomChromeSpacing.pageEndGap) }
     override var columnSpacing: CGFloat { 24 }
 
     /// Creates the page.

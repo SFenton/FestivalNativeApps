@@ -261,6 +261,21 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
         )
     }
 
+    /// The bottom inset that preserves the shared page-end gap after a list's own padding.
+    ///
+    /// - Parameters:
+    ///   - container: The host page view whose coordinates and safe area bound the list.
+    ///   - existingBottomInset: The list section's own trailing padding.
+    /// - Returns: The additional bottom inset, or zero before layout or while hidden.
+    func scrollBottomInset(in container: UIView, existingBottomInset: CGFloat) -> CGFloat {
+        guard !isHidden else { return 0 }
+        let frame = container.convert(bounds, from: self)
+        return BottomChromeSpacing.bottomFieldScrollInset(
+            containerMaxY: container.bounds.maxY, fieldMinY: frame.minY, fieldHeight: frame.height,
+            safeAreaBottom: container.safeAreaInsets.bottom, existingBottomInset: existingBottomInset
+        )
+    }
+
     private func applyPrompt(_ prompt: String) {
         UKSearchFieldAppearance.setPrompt(prompt, on: field)
     }

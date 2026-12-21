@@ -51,6 +51,8 @@ extension UKSongsViewController: UKContentColumnProviding {
 
     /// The gap between a section's native header and its first row.
     var songSectionTopInset: CGFloat { songRowInsets.top }
+    /// The section's existing bottom padding, separate from the shared page-end gap.
+    var songSectionBottomInset: CGFloat { songRowInsets.bottom }
 
     /// Horizontal bounds of the song section inside the collection's safe area and row margins.
     private var songRowFrame: CGRect {

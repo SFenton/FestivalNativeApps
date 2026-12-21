@@ -382,6 +382,14 @@ enum FloatingPageToolsFit {
     /// last content row scrolls clear of the buttons (issue #678).
     static var reservedHeight: CGFloat { slot + verticalPadding * 2 }
 
+    /// The top-edge reserve, including breathing room above and below its controls.
+    ///
+    /// - Parameter controlHeight: The height of the top-row controls.
+    /// - Returns: The space reserved for the row.
+    nonisolated static func topRowReserve(controlHeight: CGFloat) -> CGFloat {
+        controlHeight + verticalPadding * 2
+    }
+
     /// Bottom padding that ends a tool-bearing page's content at the floating row's top
     /// (issue #678).
     ///

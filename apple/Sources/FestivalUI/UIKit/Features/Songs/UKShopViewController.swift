@@ -738,7 +738,7 @@ final class UKShopViewController:
             let section = NSCollectionLayoutSection(group: group)
             section.interGroupSpacing = grid ? ShopGridPolicy.spacing : 6
             section.contentInsets = NSDirectionalEdgeInsets(
-                top: grid ? 12 : 8, leading: Self.offerInset, bottom: grid ? 16 : 8, trailing: Self.offerInset
+                top: grid ? 12 : 8, leading: Self.offerInset, bottom: BottomChromeSpacing.pageEndGap, trailing: Self.offerInset
             )
             return section
         }

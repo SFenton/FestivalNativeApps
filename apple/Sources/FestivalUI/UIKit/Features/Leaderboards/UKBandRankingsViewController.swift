@@ -35,6 +35,7 @@ final class UKBandRankingsViewController: UIViewController, UKPageToolsProviding
     private var lastFreshness: (Int?, Int?, SyncConnectivityState)?
     nonisolated(unsafe) private var settingsObserver: NSObjectProtocol?
     private var bar: UKRankingsFloatingBar?
+    private var installedOfflineBoundary: Bool?
     private var lastRankBy: BandRankingMetric?
     private var statusHost: UIView?
     private var lastFitKey = ""
@@ -388,7 +389,9 @@ final class UKBandRankingsViewController: UIViewController, UKPageToolsProviding
         }
     }
 
-    private func applyChrome() {
+    /// Updates the pager in place and rebuilds chrome slots only when attachment or the
+    /// offline boundary state actually changes, preserving VoiceOver focus on background refreshes.
+    func applyChrome() {
         let chrome = boardView.chrome
         boardView.alignsToSearchRow = chromeGate.isRevealed && board != nil
         guard chromeGate.isRevealed else { return }
@@ -402,23 +405,23 @@ final class UKBandRankingsViewController: UIViewController, UKPageToolsProviding
             state: board.map { RankingsPagerState(page: page, totalPages: session.dataRouter.connectivity == .offline ? min($0.totalPages, OfflineSyncLimits.maxOfflinePage) : $0.totalPages) },
             menu: bandTypeMenu(), menuTitle: bandType.label, verticalBar: verticalBar
         )
+        let showsOfflineBoundary = session.dataRouter.connectivity == .offline
+            && page >= OfflineSyncLimits.maxOfflinePage
+        if bar.superview == nil || installedOfflineBoundary != showsOfflineBoundary {
+            installedOfflineBoundary = showsOfflineBoundary
+            chrome.arrangedSubviews.forEach { chrome.removeArrangedSubview($0); $0.removeFromSuperview() }
+            bar.removeFromSuperview()
+            let note: UKLabel?
+            if showsOfflineBoundary {
+                note = UKLabel("Only the Top \(OfflineSyncLimits.topN) entries are stored offline.", style: .footnote, color: BrandUIColors.textMuted)
+                note?.accessibilityIdentifier = "fst.band-rankings.offline-boundary"
+            } else {
+                note = nil
+            }
+            boardView.installPagerChrome(bar, top: 0, footnote: note).forEach { chrome.addArrangedSubview($0) }
+            chrome.accessibilityElements = chrome.arrangedSubviews
+        }
         chromeGate.manage(bar)
-        if bar.superview == nil {
-            chrome.addArrangedSubview(ukChromePadded(
-                bar,
-                UIEdgeInsets(
-                    top: 0,
-                    left: 0,
-                    bottom: UKBoardView.pagerBottomPadding,
-                    right: 0
-                )
-            ))
-        }
-        if session.dataRouter.connectivity == .offline, page >= OfflineSyncLimits.maxOfflinePage {
-            let note = UKLabel("Only the Top \(OfflineSyncLimits.topN) entries are stored offline.", style: .footnote, color: BrandUIColors.textMuted)
-            note.accessibilityIdentifier = "fst.band-rankings.offline-boundary"
-            chrome.addArrangedSubview(ukChromePadded(note, UIEdgeInsets(top: 0, left: 16, bottom: 4, right: 16)))
-        }
     }
 
     private func revealChromeIfReady() {

@@ -364,15 +364,7 @@ class UKSongBoardViewController: UIViewController, UKPageToolsProviding, UKBackg
             self.pager = pager
             pager.onChange = onPage
             pager.show(pagerState)
-            chrome.addArrangedSubview(ukChromePadded(
-                pager,
-                UIEdgeInsets(
-                    top: spacing.pagerTop,
-                    left: 0,
-                    bottom: UKBoardView.pagerBottomPadding,
-                    right: 0
-                )
-            ))
+            boardView.installPagerChrome(pager, top: spacing.pagerTop).forEach { chrome.addArrangedSubview($0) }
         }
         chrome.accessibilityElements = chrome.arrangedSubviews
         syncFullBoardOfflineState()

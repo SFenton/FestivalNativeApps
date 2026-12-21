@@ -6,6 +6,18 @@ import UIKit
 
 // MARK: - Layout for pages
 
+extension UIView {
+    /// The nearest controller in this view's responder chain, if mounted in one.
+    var ukOwningViewController: UIViewController? {
+        var responder: UIResponder? = next
+        while let current = responder {
+            if let controller = current as? UIViewController { return controller }
+            responder = current.next
+        }
+        return nil
+    }
+}
+
 extension UIViewController {
     /// The window layout the shell last published (pose, hinge, section chrome, cutout-safe
     /// insets), or ``DeviceLayout/standardPhone`` outside a shell (a test host).

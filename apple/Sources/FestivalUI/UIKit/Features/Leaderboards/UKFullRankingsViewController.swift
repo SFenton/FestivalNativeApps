@@ -747,20 +747,14 @@ final class UKFullRankingsViewController: UIViewController, UKPageToolsProviding
             pager.onChange = { [weak self] destination in self?.go(to: destination) }
             let limit = session.dataRouter.connectivity == .offline ? min(board.totalPages, OfflineSyncLimits.maxOfflinePage) : board.totalPages
             pager.show(RankingsPagerState(page: page, totalPages: limit))
-            chrome.addArrangedSubview(ukChromePadded(
-                pager,
-                UIEdgeInsets(
-                    top: spacing.pagerTop,
-                    left: 0,
-                    bottom: UKBoardView.pagerBottomPadding,
-                    right: 0
-                )
-            ))
+            let note: UKLabel?
             if session.dataRouter.connectivity == .offline, page >= OfflineSyncLimits.maxOfflinePage {
-                let note = UKLabel("Only the Top \(OfflineSyncLimits.topN) entries are stored offline.", style: .footnote, color: BrandUIColors.textMuted)
-                note.accessibilityIdentifier = "fst.full-rankings.offline-boundary"
-                chrome.addArrangedSubview(ukChromePadded(note, UIEdgeInsets(top: 0, left: 16, bottom: 4, right: 16)))
+                note = UKLabel("Only the Top \(OfflineSyncLimits.topN) entries are stored offline.", style: .footnote, color: BrandUIColors.textMuted)
+                note?.accessibilityIdentifier = "fst.full-rankings.offline-boundary"
+            } else {
+                note = nil
             }
+            boardView.installPagerChrome(pager, top: spacing.pagerTop, footnote: note).forEach { chrome.addArrangedSubview($0) }
         }
         chrome.accessibilityElements = chrome.arrangedSubviews
     }

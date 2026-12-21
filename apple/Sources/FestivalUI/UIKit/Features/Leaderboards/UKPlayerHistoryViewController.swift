@@ -62,6 +62,7 @@ final class UKPlayerHistoryViewController: UKSongBoardViewController {
     override func boardDidLoad() {
         boardView.separateCards = true
         boardView.rowSpacing = 2 * rowInset
+        boardView.rowsInsets = NSDirectionalEdgeInsets(top: rowInset, leading: 16, bottom: BottomChromeSpacing.pageEndGap, trailing: 16)
         boardView.columnsProvider = { [weak self, weak boardView] width in
             guard let self else { return 1 }
             if traitCollection.preferredContentSizeCategory.isAccessibilityCategory { return 1 }

@@ -157,7 +157,7 @@ class UKProfileScrollViewController: UIViewController, UIScrollViewDelegate, UKP
         NSLayoutConstraint.activate([
             centre, width,
             column.topAnchor.constraint(equalTo: content.topAnchor, constant: pad),
-            column.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -pad),
+            column.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -BottomChromeSpacing.pageEndGap),
         ])
         observations.observe { [weak self] in
             guard let self else { return }

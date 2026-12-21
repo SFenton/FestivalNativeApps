@@ -56,7 +56,7 @@ final class UKPlayerBandsViewController:
         UIEdgeInsets(
             top: Self.rowGap,
             left: 0,
-            bottom: UKBoardView.pagerBottomPadding,
+            bottom: BottomChromeSpacing.pagerBottomPadding,
             right: 0
         )
     )
@@ -74,7 +74,7 @@ final class UKPlayerBandsViewController:
     private lazy var rowAnchor: UKBottomRowAnchor? = pagerBottom.map {
         UKBottomRowAnchor(
             bottom: $0,
-            slotBottomPadding: UKBoardView.pagerBottomPadding
+            slotBottomPadding: BottomChromeSpacing.pagerBottomPadding
         )
     }
     private var layoutObservation: UKObservation?

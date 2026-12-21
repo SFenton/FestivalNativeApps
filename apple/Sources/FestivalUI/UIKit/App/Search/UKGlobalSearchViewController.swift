@@ -275,11 +275,10 @@ final class UKGlobalSearchViewController:
                     scopeControl.trailingAnchor.constraint(equalTo: field.trailingAnchor),
                     resultsHost.bottomAnchor.constraint(equalTo: field.topAnchor),
                     statusRegion.bottomAnchor.constraint(
-                        lessThanOrEqualTo: field.topAnchor, constant: -BottomSearchFieldPlacement.rowPadding
+                        lessThanOrEqualTo: field.topAnchor, constant: -BottomChromeSpacing.pageEndGap
                     ),
                 ]
                 NSLayoutConstraint.activate(bottomFieldConstraints)
-                collection.contentInset.bottom = BottomSearchFieldPlacement.rowPadding
             }
             bottomField?.refreshPlacement()
             focusBottomFieldIfNeeded()
@@ -291,13 +290,18 @@ final class UKGlobalSearchViewController:
                 self.bottomField = nil
                 NSLayoutConstraint.activate(systemScopeConstraints)
                 resultsBottomConstraint.isActive = true
-                collection.contentInset.bottom = 0
             }
             if navigationItem.searchController == nil {
                 navigationItem.searchController = searchController
                 navigationItem.preferredSearchBarPlacement = .stacked
                 navigationItem.hidesSearchBarWhenScrolling = false
             }
+        }
+        let bottomInset = BottomChromeSpacing.trailingScrollInset(
+            existingBottomInset: GlobalSearchResultLayout.cardVerticalInset
+        )
+        if abs(collection.contentInset.bottom - bottomInset) > 0.5 {
+            collection.contentInset.bottom = bottomInset
         }
         view.setNeedsLayout()
     }
@@ -373,6 +377,9 @@ final class UKGlobalSearchViewController:
         collection.keyboardDismissMode = .onDrag
         collection.allowsSelection = false
         collection.delegate = self
+        collection.contentInset.bottom = BottomChromeSpacing.trailingScrollInset(
+            existingBottomInset: GlobalSearchResultLayout.cardVerticalInset
+        )
         view.addSubview(resultsHost)
         resultsHost.ukPin(collection)
         ukRegisterScrollReflow(collection, source: self)

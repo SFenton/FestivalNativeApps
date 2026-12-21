@@ -1429,6 +1429,10 @@
             "symbol": "SlabPhoneChrome"
           },
           {
+            "path": "apple/Sources/FestivalUI/App/Shell/BottomChromeSpacing.swift",
+            "symbol": "BottomChromeSpacing"
+          },
+          {
             "path": "apple/Sources/FestivalUI/UIKit/App/UKRootViewController+Chrome.swift",
             "symbol": "pageToolsUseFloatingRow"
           },
@@ -1631,6 +1635,14 @@
         ]
       },
       "guards": [
+        {
+          "id": "apple-uikit-bottom-reserve-policy",
+          "glob": "apple/Sources/FestivalUI/UIKit/**/*.swift",
+          "regex": "(?:controlHeight\\s*\\+\\s*FloatingPageToolsFit\\.verticalPadding\\s*\\*\\s*2|FloatingPageToolsFit\\.verticalPadding\\s*\\*\\s*2\\s*\\+\\s*controlHeight|FloatingPageToolsFit\\.reservedHeight)",
+          "allow": [],
+          "debt": [],
+          "message": "Route UIKit floating-row reserves through BottomChromeSpacing.shellBottomReserve(...) or FloatingPageToolsFit.topRowReserve(controlHeight:) instead of hardcoded controlHeight + 2 * verticalPadding."
+        },
         {
           "id": "apple-uikit-account-chrome",
           "glob": "apple/Sources/FestivalUI/UIKit/**/*.swift",

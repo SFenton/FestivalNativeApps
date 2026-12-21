@@ -346,7 +346,7 @@ extension UKSongsViewController {
         statusFieldLimit?.isActive = false
         guard let statusView, let field = bottomField, !field.isHidden else { return }
         let limit = statusView.bottomAnchor.constraint(
-            lessThanOrEqualTo: field.topAnchor, constant: -BottomSearchFieldPlacement.rowPadding
+            lessThanOrEqualTo: field.topAnchor, constant: -BottomChromeSpacing.pageEndGap
         )
         limit.isActive = true
         statusFieldLimit = limit
@@ -628,7 +628,12 @@ extension UKSongsViewController {
     }
 
     func layoutChrome() {
-        let inset = bottomField?.scrollBottomInset(in: view) ?? 0
+        let inset: CGFloat
+        if let field = bottomField, !field.isHidden {
+            inset = field.scrollBottomInset(in: view, existingBottomInset: songSectionBottomInset)
+        } else {
+            inset = BottomChromeSpacing.trailingScrollInset(existingBottomInset: songSectionBottomInset)
+        }
         if abs(collectionView.contentInset.bottom - inset) > 0.5 {
             let keepsEnd = inset > 0 && isRestingAtBottomEnd
             collectionView.contentInset.bottom = inset

@@ -147,7 +147,7 @@ class UKRivalsPageViewController:
     /// Spacing between the column's arranged subviews.
     var columnSpacing: CGFloat { 20 }
     /// Padding above and below the column.
-    var columnInsets: (top: CGFloat, bottom: CGFloat) { (8, 24) }
+    var columnInsets: (top: CGFloat, bottom: CGFloat) { (8, BottomChromeSpacing.pageEndGap) }
 
     /// The safe width the page assigns its scroll view, including the first
     /// layout of a resized pane before its nested content column has refitted.

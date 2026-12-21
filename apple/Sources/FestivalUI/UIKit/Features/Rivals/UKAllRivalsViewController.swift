@@ -97,7 +97,7 @@ final class UKAllRivalsViewController:
             section.boundarySupplementaryItems = [header]
             section.supplementariesFollowContentInsets = false
             let total = sectionCount()
-            let bottom: CGFloat = sectionIndex + 1 < total ? 24 : 12
+            let bottom: CGFloat = sectionIndex + 1 < total ? 24 : BottomChromeSpacing.pageEndGap
             section.contentInsets = NSDirectionalEdgeInsets(
                 top: sectionTopInset, leading: 0, bottom: bottom, trailing: 0
             )
