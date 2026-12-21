@@ -10,6 +10,11 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
 
+if __package__:
+    from .apple_xccov_gate import MAC_PROBE_GUARD, entirely_guarded
+else:
+    from apple_xccov_gate import MAC_PROBE_GUARD, entirely_guarded
+
 ROOT = Path(__file__).resolve().parents[1]
 RULES = ROOT / "contracts" / "coverage-rules.json"
 
@@ -171,8 +176,19 @@ def xml_file_totals(
     }
 
 
+def omitted_by_swiftpm(root: Path, name: str) -> bool:
+    """Recognize only code compiled out of the standard native macOS host."""
+    guards = {"#if os(iOS)", "#if DEBUG && os(iOS)", "#if os(iOS) && DEBUG", "#if canImport(UIKit)"}
+    if name.startswith("apple/Sources/FestivalUI/UIKit/Perf/"):
+        guards.update({"#if FST_PERF_TOUCH_DRIVER", "#if os(iOS) && FST_PERF_TOUCH_DRIVER"})
+    if name == "apple/Sources/FestivalUI/Mac/AppKit/Perf/AKMacPerf.swift":
+        guards.add(MAC_PROBE_GUARD)
+    return entirely_guarded(root / name, guards)
+
+
 def check_coverage(
-    totals: dict[str, tuple[int, int]], root: Path, rules: dict[str, Any], language: str
+    totals: dict[str, tuple[int, int]], root: Path, rules: dict[str, Any], language: str,
+    *, swiftpm_macos: bool = False,
 ) -> list[str]:
     """Check source-file completeness and separate threshold ratios.
 
@@ -181,6 +197,7 @@ def check_coverage(
         root: Repository root.
         rules: Versioned coverage classification and numeric thresholds.
         language: Language section to validate.
+        swiftpm_macos: Check absent files against the Mac SwiftPM compilation guards.
 
     Returns:
         Errors for missing files, category overlap and low measured coverage.
@@ -219,6 +236,10 @@ def check_coverage(
             errors.append(f"{language}.{category}: source classified twice: {sorted(overlap)}")
         classified.update(files)
         missing = files - totals.keys()
+        if swiftpm_macos and language == "swift":
+            inactive = {name for name in missing if omitted_by_swiftpm(root, name)}
+            missing -= inactive
+            files -= inactive
         if missing:
             errors.append(f"{language}.{category}: missing coverage for {sorted(missing)}")
             continue
@@ -228,9 +249,10 @@ def check_coverage(
             errors.append(f"{language}.{category}: report has zero executable lines")
             continue
         percent = covered * 100 / executable
-        print(f"{language}.{category}: {covered}/{executable} lines = {percent:.2f}% (need {threshold}%)")
+        scope = "swift.swiftpm-macos" if swiftpm_macos else language
+        print(f"{scope}.{category}: {covered}/{executable} lines = {percent:.2f}% (need {threshold}%)")
         if covered * 100 < threshold * executable:
-            errors.append(f"{language}.{category}: {percent:.2f}% is below {threshold}%")
+            errors.append(f"{scope}.{category}: {percent:.2f}% is below {threshold}%")
     source_roots = rules[language].get("sourceRoots")
     if source_roots is not None:
         if (
@@ -270,7 +292,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--report", type=Path, action="append", required=True)
     parser.add_argument("--root", type=Path, default=ROOT)
     parser.add_argument("--rules", type=Path, default=RULES)
+    parser.add_argument("--swiftpm-macos", action="store_true",
+                        help="Scope Swift LLVM exports to the standard macOS SwiftPM host")
     args = parser.parse_args(argv)
+    if args.swiftpm_macos and args.language != "swift":
+        parser.error("--swiftpm-macos requires --language swift")
     try:
         rules = json.loads(args.rules.read_text(encoding="utf-8"))
         if args.language == "swift":
@@ -281,7 +307,7 @@ def main(argv: list[str] | None = None) -> int:
                 [pattern for category in ("logic", "ux") for pattern in rules[args.language][category]]
             )
             totals = xml_file_totals(args.report, candidates)
-        errors = check_coverage(totals, args.root, rules, args.language)
+        errors = check_coverage(totals, args.root, rules, args.language, swiftpm_macos=args.swiftpm_macos)
     except (OSError, json.JSONDecodeError, ValueError) as error:
         print(f"Coverage gate error: {error}", file=sys.stderr)
         return 2

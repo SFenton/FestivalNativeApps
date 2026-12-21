@@ -6,7 +6,9 @@
 
 - Iterate: `DEVELOPER_DIR=… swift test --package-path apple --filter <names>`.
 - Gate: `bash tools/apple_coverage.sh` — runs all three SwiftPM test bundles, merges real LLVM line coverage per binary, checks `apple/Sources` for missing/nested files, requires **95% logic / 90% UX**, and runs `python3 -m tools.contrast_gate`. Re-run after compiled-source edits; targeted tests cannot certify a new source state.
-- `FestivalAppSupport` counts with `FestivalCore` as logic. Exclusions (`contracts/coverage-rules.json`'s `swift.exclude`): generated `BrandTokens.swift`, `FestivalAppSupport/AppRoute.swift` and `Features/Settings/LicenseManifest.swift`. They have no executable lines in the host export. The gate rejects an excluded file if it gains executable lines.
+- `FestivalAppSupport` counts with `FestivalCore` as logic. `contracts/coverage-rules.json` lists the declaration-only files under `swift.exclude`; the gate rejects any that gain executable lines. `LicenseManifest.hasThirdPartyLicenses` is executable and must be measured.
+- Use `--language swift --swiftpm-macos` only for the standard Mac SwiftPM build. An absent file must consist entirely of inactive iOS/UIKit blocks or the scoped opt-in performance driver guards. An outer alternate branch or shared declaration requires coverage. Every reported executable line counts. The unscoped gate still requires all platforms; neither host report substitutes for device results.
+- Keep mixed AppKit/UIKit regression files in `FestivalMobileUnitTests` in `apple/project.yml`. The host run cannot exercise the `os(iOS)` branches. With Xcode pinned, run `FST_API_BASE_URL=http://127.0.0.1:9 TEST_RUNNER_FST_API_BASE_URL=http://127.0.0.1:9 python3 tools/ios_sim.py unittest --rebuild --device duo --only UKRetirementMeterTests --only UKRetirementLayoutTests --only UKHingeColumnsRetirementTests` and verify the meter pixels and spoken value, marquee wrapping, Paths width and type-size transitions, and flat/folded pane geometry all execute without skips.
 
 ### Fixed 2026-09-28 (Lane C): non-recursive glob undercounted UX by ~25,800 lines
 
@@ -32,6 +34,7 @@ found). Regression tests: `tools/tests/test_coverage_gate.py`'s
 - `DEVELOPER_DIR=… python3 tools/apple_xccov_gate.py --result <iphone.xcresult> --result <ipad.xcresult>` (default `--scope paired`); `--scope iphone` for the phone-only phase. It unions **unique executable lines** across passing shards from the same simulator per family for the 90% device UX gate. Every result must include `FestivalUI` and `FestivalMobile.app`, with matching executable-line sets and source timestamps older than the results. Only specifically listed Mac-only or declaration-only files may be absent from the iOS report. Never add or average target summaries.
 - Xcode sometimes omits `FestivalUI` from a passing `.xcresult`; the gate rejects such bundles. Timestamps are not hashes: freeze sources across shards.
 - The iOS result does not report `FestivalAppSupport`, `FestivalCore` or `FestivalDesign` as coverage targets. The separate SwiftPM gate measures `FestivalAppSupport` and `FestivalCore` against the 95% logic threshold; host coverage does not certify device behavior.
+- `Mac/AppKit/**/*.swift`, `MacAppModel.swift` and `MacDebugHooks.swift` may be absent only if every top-level block is guarded by `#if os(macOS)`. The Mac probe alone may additionally require `FST_PERF_MAC_DRIVER`. Nested conditionals are allowed; outer alternatives and shared declarations are not. Reported lines always count. Regression: `tools/tests/test_apple_xccov_gate.py`.
 
 ## Last measured
 

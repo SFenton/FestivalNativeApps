@@ -1,0 +1,17 @@
+# Full Rankings — macOS
+
+> **What:** native account and combo board rules. **Read when:** changing Mac Full Rankings.
+
+- Use [reflow motion](../../patterns/reflow-motion.md) for realized rows changing columns, never for a page fetch. HIG `motion.md` recommends brief feedback and requires optional motion.
+
+- The native board owns instrument and within-group combo variants, 25 rows a page, metric selection, explicit out-of-range correction and a pinned selected row. The combo variant has no instrument picker.
+- A different instrument or metric clears the previous rows, selection, pager and spotlight before reading the new board. Keep rows during a same-scope publication refresh. Update the accessible table name with the heading.
+- Preserve selection by stable player or band ID across row reordering and both directions of a column change. Native column removal can report a transient physical row, which must not change the keyboard or VoiceOver target. HIG `focus-and-selection.md` recommends avoiding focus changes without user interaction.
+- The first content line below the heading is the shared `RankingsCountText.rankedPlayers` total: `fst.full-rankings.ranked-count`. It is a single static-text AX element before the rows, including zero on an empty board; hide it while loading or failed, and show it when the current board commits. It is not a toolbar or pinned footer. HIG `references/hig/accessibility.md` (should): describe content for VoiceOver; `references/hig/typography.md` (should): maintain hierarchy when text scales.
+- When replacing rows, the shared AppKit reload gate holds the named spinner for the [load transition](../../patterns/load-transition.md) minimum before revealing the current response. Keep selectors operable while waiting. Reduce Motion omits the fades, not the hold (HIG `references/hig/motion.md`, should: make motion optional).
+- The selected row is separate from the current page; it jumps to its rank's page when off-page and opens Statistics when on it. The pager stays in board content below rows and only appears once the loaded board has more than one page.
+- The native `AKFullRankingsViewController` shares the `AKRankingTable` and `AKRankingsPager`. Its AX order is header, rows, selected footer, then pager; names, rank and metric stay readable together.
+- `AKRankingsPager` exposes one adjustable Page value between Previous and Next. Its increment and decrement actions follow the same bounds as those buttons, including pending page changes. HIG `references/hig/accessibility.md` (should): label controls for Voice Control and support alternative input.
+- For a wide full board, keep ranks in row-major order. Use native physical table rows for layout and `rectForRank(at:)` for logical selection. Reserve both outer half-gutters; never let the last column run under a scroller. The shared [board edge](../../patterns/scroll-edge.md) applies only to the clip above the pinned controls.
+- HIG `references/hig/lists-and-tables.md`: "Provide appropriate selection feedback"; `references/hig/toolbars.md`: every toolbar item must also be a menu-bar command. Shared: [leaderboard row](../../patterns/leaderboard-row.md), [experimental ranks](../../patterns/experimental-ranks.md).
+- The live experimental gate and metric selection share the board's preference domain; an explicit route is coerced while the switch is off and is restored when it is enabled again. Rank By remains a single toolbar/menu command.

@@ -243,6 +243,7 @@ final class UKSongPathsViewController: UIViewController, UKModalScrollProviding 
         ])
         columns.layoutProvider = { [weak self] in self?.layout ?? .standardPhone }
         columns.spacing = 16
+        columns.stacksAcrossHorizontalFold = true
         zoomLabel.font = UKFont.font(.subheadline, monospacedDigit: true)
         zoomLabel.textColor = BrandUIColors.textPrimary
         zoomLabel.adjustsFontForContentSizeCategory = true

@@ -1,8 +1,8 @@
+import Foundation
 import CoreGraphics
 import FestivalCore
 import Observation
 import os
-import SwiftUI
 
 // MARK: - Scroll-driven Songs chrome
 
@@ -10,7 +10,7 @@ import SwiftUI
 ///
 /// Whether the List has left its top, which in-list section titles have scrolled up to the section bar, and where that bar
 /// ends all change while the user scrolls, mostly
-/// near the top of the list. As `@State` on `SongsScreen` every change re-ran the whole
+/// near the top of the list. As screen state every change re-ran the whole
 /// screen: re-filter and re-sort the catalogue, re-diff every List row and re-render
 /// every visible row. Quick scrolling near the top produced bursts of those passes:
 /// stutters, hangs and, on device, freezes. Here only the views that show the state (the
@@ -499,7 +499,7 @@ final class SongsScrollChrome {
     // MARK: Row mask inputs (issue #383)
 
     /// What each row's mask under the section bar draws
-    /// (``SwiftUI/View/pinnedHeaderEdgeFadeRowMask(edge:active:depthLimit:rowLimit:)``).
+    /// (the pinned-header edge fade row mask).
     struct RowFade: Equatable {
         /// The section bar's bottom edge (global).
         let edge: CGFloat
@@ -593,7 +593,7 @@ final class SongsScrollChrome {
 // MARK: - Top inset
 
 /// One measured length (the List's top content inset, the landing line, the visible
-/// height), readable from the section titles' geometry checks, which SwiftUI may run
+/// height), readable from the section titles' geometry checks, which rendering may run
 /// off the main actor.
 final class TopInset: Sendable {
     private let storage = OSAllocatedUnfairLock<CGFloat>(initialState: 0)

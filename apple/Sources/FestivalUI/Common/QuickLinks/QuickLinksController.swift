@@ -1,4 +1,4 @@
-import SwiftUI
+import Foundation
 import Observation
 import FestivalCore
 
@@ -6,10 +6,8 @@ import FestivalCore
 
 /// Page-owned state for one page's quick links ("Jump to Section").
 ///
-/// A page creates one with `@State`, hands it to both `.quickLinks(_:title:sections:)`
-/// on its scroll view and `QuickLinksToolbarItem(_:)` in its toolbar, and tags each
-/// anchor view with `.quickLinkSection(…)`. Frames are observation-ignored so
-/// scrolling only invalidates views when the *active section* changes.
+/// Native scroll owners report section geometry and publish the same controller
+/// to the menu and toolbar. Scrolling only invalidates views when the active section changes.
 @MainActor
 @Observable
 public final class QuickLinksController {
@@ -37,7 +35,7 @@ public final class QuickLinksController {
     /// Deferred application of an empty discovery (see ``discover(_:)``).
     @ObservationIgnored private var pendingEmptyDiscovery: Task<Void, Never>?
 
-    /// Create an empty controller; the `.quickLinks` modifier fills it in.
+    /// Create an empty controller for a native scroll owner.
     public init() {}
 
     // MARK: Derived
@@ -52,8 +50,7 @@ public final class QuickLinksController {
 
     // MARK: Jumping
 
-    /// Request an animated jump to a section. The `.quickLinks` modifier performs the
-    /// scroll (instantly under Reduce Motion) and calls back when it lands.
+    /// Request a jump to a section. The scroll owner calls back when it lands.
     ///
     /// - Parameter id: Target section id; ignored when the page does not offer it.
     public func jump(to id: String) {
@@ -143,11 +140,17 @@ public final class QuickLinksController {
         refresh()
     }
 
+    /// Replace a finite native list's complete measured frame set in one tracker update.
+    func reportViewport(height: Double, frames: [String: QuickLinkFrame]) {
+        guard height > 0, viewportHeight != height || self.frames != frames else { return }
+        viewportHeight = height
+        self.frames = frames
+        refresh()
+    }
+
     /// The most recently reported frame for a section, if any.
     ///
-    /// Used by `QuickLinksContainerModifier.correctAndSettle` to poll a jump
-    /// target's geometry until it stops changing before calling
-    /// `jumpDidSettle()`, instead of guessing a fixed delay.
+    /// Used to check the measured landing before calling `jumpDidSettle()`.
     ///
     /// - Parameter id: Section id.
     /// - Returns: The last frame `report(_:frame:)` recorded, or `nil`.
@@ -159,12 +162,12 @@ public final class QuickLinksController {
     /// - Parameter id: Section id.
     /// - Returns: The anchor, or `.top` while the section or viewport is unmeasured
     ///   (a lazy container has not built it yet).
-    func landingAnchor(for id: String) -> UnitPoint {
+    func landingAnchor(for id: String) -> QuickLinkAnchor {
         guard let frame = frames[id], let y = QuickLinks.landingAnchorY(
             inset: activationOffset, viewportHeight: viewportHeight,
             sectionHeight: frame.maxY - frame.minY
         ) else { return .top }
-        return UnitPoint(x: 0, y: y)
+        return QuickLinkAnchor(x: 0, y: y)
     }
 
     /// Whether a section's top sits on its landing line, within a point.

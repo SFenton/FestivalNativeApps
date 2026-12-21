@@ -400,6 +400,8 @@ final class DuoBoardPagerAccessibilityJourneyTests: XCTestCase {
             XCTAssertTrue(button.exists, "\(board.id(arrow.suffix)) is not a button (\(context))")
             XCTAssertTrue(button.label.localizedCaseInsensitiveContains(arrow.word),
                           "\(board.id(arrow.suffix)) reads '\(button.label)' (\(context))")
+            XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label == %@", button.label)).count, 1,
+                           "Duplicate spoken pager action '\(button.label)' (\(context))")
             XCTAssertEqual(button.isEnabled, arrow.enabled, "\(board.id(arrow.suffix)) enabled on page 1 (\(context))")
             if arrow.enabled { XCTAssertTrue(button.isHittable, "\(board.id(arrow.suffix)) is not reachable (\(context))") }
         }

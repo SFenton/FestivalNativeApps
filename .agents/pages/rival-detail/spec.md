@@ -1,18 +1,19 @@
-# rival-detail (`/rivals/:rivalId`) — spec stub
+# rival-detail (`/rivals/:rivalId`) — spec
 
-> **What:** generated placeholder; this page has not been investigated. **Read when:** starting work on it — replace this stub with real web behavior first ([port-page skill](../../skills/port-page/SKILL.md)).
+> **What:** the selected player's comparison previews against one rival. **Read when:** changing rival scope, categories, drill-down or profile links.
 
-<!-- stub -->
+## Rules
 
-- Guard: `player` · Web source: `FortniteFestivalWeb/src/App.tsx:81` (route declaration)
-- Backlog: route `rival-detail` — Apple `absent`, epics `apple-rivals`; gap text via `python3 tools/parity_backlog.py --list`
+1. **R1. Guard `player`; inputs are `rivalId`, optional `?name=`, and navigation state.** The web reads `rivalName` from state/URL until data resolves, then replaces the URL to add a resolved name without losing state. `source` is `song` (default) or `leaderboard`; leaderboard detail also needs state `instrument` and `rankBy`. Song scopes derive from navigation state or Settings; `allowLiveFallback` is explicitly opt-in. Source: `FortniteFestivalWeb/src/App.tsx:78-85`; `FortniteFestivalWeb/src/components/page/RouteGuards.tsx:9-17`; `FortniteFestivalWeb/src/pages/rivals/RivalDetailPage.tsx:40-115`.
+2. **R2. Preserve scope and reads.** Use the web's `resolveRivalCombos`, including a hub row's Settings scope, rather than its instrument alone. The normal song detail fetch is `GET /api/player/{accountId}/rivals/{scope}/{rivalId}?limit=0&sort=closest` (no `offset=0`), adding `allowLiveFallback=true` only when explicitly requested; leaderboard detail uses its separate instrument/rival endpoint. No selected-profile headers. Source: `FortniteFestivalWeb/src/pages/rivals/RivalDetailPage.tsx:55-105`; `FortniteFestivalWeb/src/api/client.ts:594-610`; [service safety](../../platforms/service-safety.md).
+3. **R3. Publish-freeze correction (#95).** While `X-FST-Public-Read-Freeze-Reason` is set, detail serves only `RivalsCache` keys already held in that publication and otherwise answers 503 "Published data unavailable"; `/rivals/{scope}` and `/rivals/all` are prewarmed and may remain 200. Detail keys include account, canonical scope, rival, `limit`, `offset`, `sort`, `allowLiveFallback` and `includeGaps`. The web's exact query above still 503s on a cold key. `/rivals/all` embeds the same `rival_song_samples` as `{s,i,ur,rr,us,rs}`: natives can rebuild comparisons, filter `i` to scope instruments, use `rankDelta = rr − ur` and sort by `|rankDelta|`; retain retry only when that rival has no samples. Source: `FortniteFestivalWeb/src/api/client.ts:594-610,784-788`; [service safety](../../platforms/service-safety.md) (Rivals detail/list and `FSTService/Api/RivalsEndpoints.cs:207-273` for the list; `FSTService/Api/CacheHelper.cs:230-240` for freeze).
+4. **R4. Categories and navigation.** Loaded data is categorized; each populated category previews up to five songs, then its heading/CTA opens `/rivals/:rivalId/rivalry?mode=<key>` with scope/source/instrument/rank state intact. Song rows open Song Detail, and View Profile opens the rival's Player Profile. Empty comparison is explicit; a held/failed catalogue lookup must not block comparison categories or actions. Source: `FortniteFestivalWeb/src/pages/rivals/RivalDetailPage.tsx:118-132,188-263`.
+5. **R5. Pinned delta.** `c9e5fba` changes the category header link from "See All" to `common.viewAll`; `47090ef1` has the same category and navigation behavior. Native category CTA follows [view-all-cta](../../patterns/view-all-cta.md): visible "View All" and spoken "View All, <category>". Source: `FortniteFestivalWeb/src/pages/rivals/RivalDetailPage.tsx:223-242`.
 
-## Parity gaps (from the pre-2026-09-27 parity audit)
+## Accessibility and identifiers
 
-- Native acceptance: Rival drill-down; player-only guard.
+Reading order: Back → `<player> vs. <rival>` → View Profile (when available) → category heading → its preview rows → its View All; mobile Quick Links list populated categories. Song artwork is decorative; comparison rank and player/rival scores remain spoken. Contract: `fst.rival-detail.*`; web Quick Links prefix `rival-detail`. Follow [rival-rows](../../patterns/rival-rows.md).
 
-## Native correction: publish freeze (#95, 2026-10-02)
+## Test matrix
 
-- While the service publishes (`X-FST-Public-Read-Freeze-Reason`), `GET /api/player/{id}/rivals/{scope}/{rivalId}` serves only `RivalsCache` entries stored earlier in the same publication and answers 503 "Published data unavailable" otherwise (`FSTService/Api/RivalsEndpoints.cs` detail handler → `CacheHelper.ServeUnavailableIfFrozen`). The cache key is account, canonical scope, rival, `limit`, `offset`, `sort`, `allowLiveFallback`, `includeGaps`; detail is never prewarmed. `/rivals/{scope}` and `/rivals/all` are prewarmed and keep answering 200.
-- Natives must therefore send the web's scope and query (`FortniteFestivalWeb/src/pages/rivals/helpers/rivalRouteState.ts` `resolveRivalCombos`; `api/client.ts` `getRivalDetail`: `?limit=0&sort=closest[&allowLiveFallback=true]`, no `offset=0`). Rivals hub rows open with the Settings scope, not the row's instrument.
-- A cold key still 503s even in the web shape. `/rivals/all` embeds each rival's song samples `{s, i, ur, rr, us, rs}` (the same `rival_song_samples` rows), so a client can rebuild the comparison (filter `i` to the scope's instruments, `rankDelta = rr − ur`, sort by `|rankDelta|`) and keep the retry state only when that rival has no samples.
+Player guard; direct link/name fallback; Settings and explicit scopes; song/leaderboard source; empty/error/freeze and retry; populated category previews; View All state; song/profile navigation; catalogue failure; large text.

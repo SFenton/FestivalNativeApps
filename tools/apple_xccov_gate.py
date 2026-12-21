@@ -15,20 +15,96 @@ TARGET_SOURCES = {
     "FestivalUI": "apple/Sources/FestivalUI/**/*.swift",
     "FestivalMobile.app": "apple/Apps/iOS/**/*.swift",
 }
-# Entirely Mac-only or declaration-only in the iOS build. Xcode can omit these
-# files, but if a report includes them their executable lines still count.
-OPTIONAL_IOS_SOURCES = {
-    "apple/Sources/FestivalUI/Design/LeaderboardRowMetrics.swift",
-    "apple/Sources/FestivalUI/Features/Rivals/FindRivalSheet.swift",
-    "apple/Sources/FestivalUI/Features/Settings/LicenseManifest.swift",
-    "apple/Sources/FestivalUI/Mac/MacAppModel.swift",
-    "apple/Sources/FestivalUI/Mac/MacContextMenus.swift",
-    "apple/Sources/FestivalUI/Mac/MacDebugHooks.swift",
-    "apple/Sources/FestivalUI/Mac/MacListDetailStack.swift",
-    "apple/Sources/FestivalUI/Mac/MacRootView.swift",
-    "apple/Sources/FestivalUI/Mac/MacRouteDestination.swift",
-    "apple/Sources/FestivalUI/Mac/MacSettingsView.swift",
-}
+MAC_SHARED_SOURCES = {"MacAppModel.swift", "MacDebugHooks.swift"}
+MAC_PROBE_GUARD = "#if os(macOS) && FST_PERF_MAC_DRIVER"
+
+
+def entirely_macos_guarded(source: Path) -> bool:
+    """Only an entirely Mac-guarded AppKit or known shared Mac file may be absent.
+
+    The outer conditional must guard every non-comment token. Nested conditionals
+    are fine; declarations or an alternate `#else` outside that guard are not.
+    """
+    parts = source.parts
+    appkit = any(
+        parts[index:index + 5] == ("apple", "Sources", "FestivalUI", "Mac", "AppKit")
+        for index in range(len(parts) - 4)
+    )
+    shared = any(
+        parts[index:index + 5] == ("apple", "Sources", "FestivalUI", "Mac", source.name)
+        for index in range(len(parts) - 4)
+    ) and source.name in MAC_SHARED_SOURCES
+    if (not appkit and not shared) or source.suffix != ".swift":
+        return False
+    guards = {"#if os(macOS)"}
+    if appkit and parts[-2:] == ("Perf", "AKMacPerf.swift"):
+        guards.add(MAC_PROBE_GUARD)
+    return entirely_guarded(source, guards)
+
+
+def entirely_guarded(source: Path, guards: set[str]) -> bool:
+    """Require every top-level Swift block to have an allowed guard and no alternate."""
+    try:
+        text = source.read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        return False
+    # Swift permits nested /* */; remove them with a small state machine so a
+    # nested close cannot accidentally expose a declaration outside the guard.
+    stripped = []
+    index = 0
+    block = 0
+    while index < len(text):
+        if not block and (text[index] == '"' or text[index] == '#' and text[index:index + 2] in ('#"', '##')):
+            start = index
+            while index < len(text) and text[index] == '#':
+                index += 1
+            if index >= len(text) or text[index] != '"':
+                stripped.append(text[start:index])
+                continue
+            hashes = index - start
+            quote = '"""' if text.startswith('"""', index) else '"'
+            closing = quote + '#' * hashes
+            end = index + len(quote)
+            while end < len(text):
+                if text.startswith(closing, end):
+                    end += len(closing)
+                    break
+                if not hashes and text[end] == "\\":
+                    end += 2
+                    continue
+                end += 1
+            value = text[start:end]
+            stripped.append('"string"' + "\n" * value.count("\n"))
+            index = end
+        elif not block and text.startswith("//", index):
+            end = text.find("\n", index)
+            index = len(text) if end == -1 else end
+        elif text.startswith("/*", index):
+            block += 1
+            index += 2
+        elif block and text.startswith("*/", index):
+            block -= 1
+            index += 2
+        else:
+            if not block or text[index] == "\n":
+                stripped.append(text[index] if not block else "\n")
+            index += 1
+    if block:
+        return False
+    significant = [line.strip() for line in "".join(stripped).splitlines() if line.strip()]
+    depth = 0
+    for line in significant:
+        if depth == 0:
+            if line not in guards:
+                return False
+            depth = 1
+        elif line.startswith(("#if ", "#if\t")):
+            depth += 1
+        elif line == "#endif":
+            depth -= 1
+        elif depth == 1 and line.startswith("#else"):
+            return False
+    return bool(significant) and depth == 0
 
 
 def xcode_json(tool: str, arguments: list[str]) -> dict[str, Any]:
@@ -250,7 +326,10 @@ def collect_result(
         if not expected:
             raise ValueError(f"{root}: no production files match {pattern}")
         actual = {Path(item["path"]).resolve() for item in target["files"]}
-        missing = expected - actual - {root / path for path in OPTIONAL_IOS_SOURCES}
+        missing = {
+            source for source in expected - actual
+            if not entirely_macos_guarded(source)
+        }
         unexpected = actual - expected
         if missing or unexpected:
             raise ValueError(

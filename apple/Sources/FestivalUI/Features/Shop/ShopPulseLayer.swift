@@ -1,5 +1,7 @@
+import Foundation
+import FestivalDesign
+import CoreGraphics
 import QuartzCore
-import SwiftUI
 #if os(iOS)
 import UIKit
 #elseif os(macOS)
@@ -15,9 +17,9 @@ import AppKit
 /// appears later pulse in lockstep without sharing a timer. The value curve is
 /// pre-sampled once per period at ``framesPerSecond`` and handed to Core Animation as
 /// a repeating discrete keyframe animation, which the render server plays without
-/// waking the app: no per-row `TimelineView`, no SwiftUI update per frame.
+/// waking the app: no per-row timer or frame update.
 enum ShopPulseClock {
-    /// Frame-rate ceiling, as the former `TimelineView(.animation(minimumInterval: 1/30))`.
+    /// Frame-rate ceiling for pulse sampling.
     static let framesPerSecond: Float = Float(DecorationFrameClock.framesPerSecond)
 
     /// Seconds into the current cycle at an instant.
@@ -48,16 +50,14 @@ enum ShopPulseClock {
 
 /// What a pulse layer draws.
 enum ShopPulseShape: Equatable {
-    /// A centred 2-point-style stroke on a continuous rounded rectangle, like
-    /// SwiftUI's `RoundedRectangle(cornerRadius:style: .continuous).stroke(lineWidth:)`
+    /// A centred 2-point-style stroke on a continuous rounded rectangle
     /// (half the line falls outside the frame).
     case roundedStroke(cornerRadius: CGFloat, lineWidth: CGFloat)
-    /// A centred stroke around a capsule (a pill or prominent button), like SwiftUI's
-    /// `Capsule().stroke(lineWidth:)`.
+    /// A centred stroke around a capsule (a pill or prominent button).
     case capsuleStroke(lineWidth: CGFloat)
     /// A filled capsule whose geometry follows the host bounds.
     case capsuleFill
-    /// A filled circle of the frame's shorter side, centred, like SwiftUI's `Circle().fill`.
+    /// A filled circle of the frame's shorter side, centred.
     case disc
 
     /// Layer frame, corner radius and border width for a host size.
@@ -94,7 +94,7 @@ enum ShopPulseShape: Equatable {
 /// override) shows the static `restingOpacity`.
 struct ShopPulseLayer {
     let shape: ShopPulseShape
-    let color: Color
+    let color: BrandColor
     let period: Double
     let restingOpacity: Double
     let running: Bool
@@ -103,24 +103,6 @@ struct ShopPulseLayer {
     /// Opacity at seconds into a cycle.
     let opacity: (Double) -> Double
 }
-
-#if os(iOS)
-extension ShopPulseLayer: UIViewRepresentable {
-    func makeUIView(context: Context) -> ShopPulseView { ShopPulseView() }
-
-    func updateUIView(_ view: ShopPulseView, context: Context) {
-        view.apply(self, color: color.resolve(in: context.environment).cgColor)
-    }
-}
-#elseif os(macOS)
-extension ShopPulseLayer: NSViewRepresentable {
-    func makeNSView(context: Context) -> ShopPulseView { ShopPulseView() }
-
-    func updateNSView(_ view: ShopPulseView, context: Context) {
-        view.apply(self, color: color.resolve(in: context.environment).cgColor)
-    }
-}
-#endif
 
 /// Platform host of one pulse: a single `CALayer` (border or fill), never clipped,
 /// never a hit-test or accessibility target.
@@ -186,7 +168,7 @@ final class ShopPulseView: PlatformLayerHostView {
     /// Apply inputs; the running animation is only replaced when its timing changed.
     ///
     /// - Parameters:
-    ///   - pulse: Representable inputs.
+    ///   - pulse: The pulse inputs.
     ///   - color: Resolved colour.
     func apply(_ pulse: ShopPulseLayer, color: CGColor) {
         CATransaction.begin()

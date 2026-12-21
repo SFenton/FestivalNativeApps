@@ -1,5 +1,4 @@
 import FestivalCore
-import SwiftUI
 import Testing
 @testable import FestivalUI
 
@@ -12,7 +11,7 @@ struct BottomChromeFadeTests {
     @Test func fadesByDefault() {
         let distance = BottomChromeFade.fadeDistance(
             ScrollEdgeFade.distance, systemReduceTransparency: false, lessTransparency: false,
-            systemContrast: .standard, moreContrast: false
+            systemContrast: false, moreContrast: false
         )
         #expect(distance == 40)
         let stops = ScrollEdgeFade.bottom(height: 800, obscured: 200, distance: distance)
@@ -28,7 +27,7 @@ struct BottomChromeFadeTests {
     ) {
         let distance = BottomChromeFade.fadeDistance(
             ScrollEdgeFade.distance, systemReduceTransparency: systemReduceTransparency,
-            lessTransparency: lessTransparency, systemContrast: systemIncreased ? .increased : .standard,
+            lessTransparency: lessTransparency, systemContrast: systemIncreased,
             moreContrast: moreContrast
         )
         #expect(distance == 0)
@@ -39,7 +38,7 @@ struct BottomChromeFadeTests {
     @Test func shrinkingEndOfListFadeIsKeptWhenNoSettingIsOn() {
         #expect(BottomChromeFade.fadeDistance(
             12.5, systemReduceTransparency: false, lessTransparency: false,
-            systemContrast: .standard, moreContrast: false
+            systemContrast: false, moreContrast: false
         ) == 12.5)
     }
 }

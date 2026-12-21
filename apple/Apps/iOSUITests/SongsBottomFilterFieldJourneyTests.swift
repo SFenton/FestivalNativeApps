@@ -141,24 +141,20 @@ final class SongsBottomFilterFieldJourneyTests: XCTestCase {
             XCTAssertGreaterThanOrEqual(lastRow.frame.height, 44)
             XCTAssertTrue(lastRow.isHittable, "Last song row is not hittable at \(name)")
             var identifiers = [last.identifier]
-            #if FST_UIKIT_PORT
             identifiers += ["fst.songs.sort", "fst.songs.filter"]
             for identifier in ["fst.songs.sort", "fst.songs.filter"] {
                 let action = app.buttons[identifier]
                 XCTAssertGreaterThanOrEqual(action.frame.minY - lastRow.frame.maxY, 8,
                                             "Last row \(lastRow.frame) is too close to \(identifier) \(action.frame)")
             }
-            #endif
             let (entries, dump) = try walk(app, name: "songs-duo-last-row-\(name)")
             let lastIndex = try XCTUnwrap(entries.firstIndex { $0.identifier == last.identifier })
             let fieldIndex = try XCTUnwrap(entries.firstIndex { $0.identifier == Self.fieldID })
             XCTAssertLessThan(lastIndex, fieldIndex, "Last row reads after the field\n\(dump)")
-            #if FST_UIKIT_PORT
             for identifier in ["fst.songs.sort", "fst.songs.filter"] {
                 let index = try XCTUnwrap(entries.firstIndex { $0.identifier == identifier })
                 XCTAssertLessThan(lastIndex, index, "Last row reads after \(identifier)\n\(dump)")
             }
-            #endif
             try audit(app, name: "last-row-\(name)", extraIdentifiers: identifiers)
         }
     }
@@ -197,7 +193,6 @@ final class SongsBottomFilterFieldJourneyTests: XCTestCase {
             RecognizedText.showsWhole("Filter Songs", in: promptPaint.text),
             "Filter Songs placeholder did not fully paint at \(name): \(promptPaint.text ?? "none")"
         )
-        #if FST_UIKIT_PORT
         let inlineActions = [("fst.songs.sort", "Sort"), ("fst.songs.filter", "Filter Songs")]
         var actionIndices: [Int] = []
         for (identifier, label) in inlineActions {
@@ -220,7 +215,6 @@ final class SongsBottomFilterFieldJourneyTests: XCTestCase {
         try assertActionGlyphsMatchMagnifier(
             in: app, field: fieldElement.frame, name: name
         )
-        #endif
 
         // At the bottom, inside the window, read after the bar and the rows above it.
         let frame = field.frame
@@ -272,10 +266,8 @@ final class SongsBottomFilterFieldJourneyTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(clearNode.frame.height, 44, "Clear Search \(clearNode.frame)")
         let typedField = try XCTUnwrap(typed.firstIndex { $0.identifier == Self.fieldID })
         XCTAssertGreaterThan(clearIndex, typedField, "Clear Search reads before the field\n\(typedDump)")
-        #if FST_UIKIT_PORT
         XCTAssertLessThanOrEqual(typed[typedField].frame.intersection(clearNode.frame).width, 0.5,
                                  "The editable region must not cover the separate Clear Search button")
-        #endif
         // VoiceOver skips unnamed containers; nothing named comes between. Images are
         // left out: the iOS snapshot also lists views marked `accessibilityHidden(true)`,
         // such as the decorative magnifier at AX5 (testing/apple/accessibility.md), and the
@@ -287,7 +279,6 @@ final class SongsBottomFilterFieldJourneyTests: XCTestCase {
             "\(node.elementType.rawValue) id='\(node.identifier)' label='\(node.label)' \(node.frame)"
         }.joined(separator: "\n")
         XCTAssertTrue(between.isEmpty, "between the field and Clear Search:\n\(betweenDump)")
-        #if FST_UIKIT_PORT
         // R31: Clear Search belongs to the field, so Sort and Filter read after it, in
         // drawn order (field → Clear Search → Sort → Filter).
         let after = typed[(clearIndex + 1)...].filter { node in
@@ -309,7 +300,6 @@ final class SongsBottomFilterFieldJourneyTests: XCTestCase {
             XCTAssertEqual(clearNode.frame.width, 44, accuracy: 0.5,
                            "Clear Search consumed editing width at AX5: \(clearNode.frame)")
         }
-        #endif
         XCTAssertEqual(typed[typedField].value as? String, Self.query, "the field's value")
         XCTAssertTrue(clear.isHittable, "Clear Search is not hittable")
 

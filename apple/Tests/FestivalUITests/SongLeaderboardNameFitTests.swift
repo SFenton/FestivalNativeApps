@@ -1,4 +1,3 @@
-import SwiftUI
 import Testing
 @testable import FestivalCore
 @testable import FestivalUI
@@ -9,13 +8,13 @@ import Testing
 /// cards; full-width and iPhone boards keep the marquee, and accessibility sizes already
 /// stack and wrap every row.
 @Test(arguments: [
-    (true, DynamicTypeSize.large, true),
+    (true, FestivalDynamicTypeSize.large, true),
     (true, .xxxLarge, true),
     (true, .accessibility1, false),
     (false, .large, false),
     (false, .accessibility3, false),
 ])
-func songBoardFitsNamesOnlyInTheTrailingPane(subPage: Bool, size: DynamicTypeSize, expected: Bool) {
+func songBoardFitsNamesOnlyInTheTrailingPane(subPage: Bool, size: FestivalDynamicTypeSize, expected: Bool) {
     #expect(SongLeaderboardNameFit.fitsNames(subPage: subPage, size: size) == expected)
 }
 
@@ -126,137 +125,18 @@ private func labelFrames(_ view: NSView) -> [String: NSRect] {
 /// Stacked columns draw each row as a multi-row card: the name on its own line above
 /// the rank and score, rank and score on one line, and every score (the bold pinned
 /// row's too) ending on the same x, so the section stays aligned (#364).
-@MainActor
-@Test func stackedCardsPutTheNameAboveAlignedRankAndScore() async throws {
-    let entries = [
-        LeaderboardEntry(
-            accountId: "a", displayName: longName, score: 1_234_567, rank: 9, localRank: nil,
-            accuracy: 980_000, isFullCombo: false, stars: nil, season: 8, difficulty: nil
-        ),
-        LeaderboardEntry(
-            accountId: "b", displayName: "Short", score: 99_800, rank: 10, localRank: nil,
-            accuracy: nil, isFullCombo: true, stars: nil, season: 9, difficulty: nil
-        ),
-        LeaderboardEntry(
-            accountId: "c", displayName: "Pinned", score: 708_315, rank: 1_234, localRank: nil,
-            accuracy: 1_000_000, isFullCombo: true, stars: nil, season: nil, difficulty: nil
-        ),
-    ]
-    let width: CGFloat = 360
-    let columns = LeaderboardRowColumns.fit(
-        .songLeaderboard, width: Double(width),
-        ranks: entries.map(\.rank), scores: entries.map(\.score)
-    ).fittingName(availableWidth: Double(width - 32), requiredWidth: Double(width * 2))
-    #expect(columns.stacksName)
-    let size = CGSize(width: width, height: 420)
-    let host = nativeHostedView(
-        VStack(spacing: 8) {
-            ForEach(Array(entries.enumerated()), id: \.offset) { index, entry in
-                SongLeaderboardRowCard(
-                    entry: entry, isPlayer: index == entries.count - 1, currentSeason: 9
-                )
-            }
-        }
-        .leaderboardSectionColumns(columns)
-        .padding(16)
-        .frame(width: size.width, height: size.height, alignment: .top)
-        .background(BrandTokens.appBackground)
-        .preferredColorScheme(.dark),
-        size: size
-    )
-    let window = nativeHostedWindow(host, size: size)
-    defer { window.orderOut(nil) }
-    let image = try await nativeHostedSettle(host, untilText: ["Short", "Pinned"])
-    _ = try nativeHostedPNG(
-        image, filename: "song-leaderboard-stacked-cards.png", environment: "FST_LEADERBOARDS_RENDER_OUT"
-    )
-    let frames = labelFrames(host)
-    var scoreEdges: [CGFloat] = []
-    for (index, entry) in entries.enumerated() {
-        let name = try #require(frames[entry.displayName ?? ""], "frames: \(frames.keys.sorted())")
-        // The pinned (player's) row's rank speaks as "Your rank, …" (issue #457).
-        let rankLabel = SongLeaderboardEntryRow.spokenRank(entry.rank, isPlayer: index == entries.count - 1)
-        let rank = try #require(frames[rankLabel], "frames: \(frames.keys.sorted())")
-        let score = try #require(frames[entry.score.formatted()], "frames: \(frames.keys.sorted())")
-        // AppKit frames grow upward: the name line sits above (greater y than) the
-        // rank and score line, which share one baseline row.
-        #expect(name.minY >= rank.maxY - 1, "\(entry.rank): name \(name), rank \(rank)")
-        #expect(abs(rank.midY - score.midY) <= 1, "\(entry.rank): rank \(rank), score \(score)")
-        #expect(name.minX <= rank.minX + 1, "\(entry.rank): name \(name), rank \(rank)")
-        scoreEdges.append(score.maxX)
-    }
-    #expect(Set(scoreEdges.map { $0.rounded() }).count == 1, "score edges: \(scoreEdges)")
-    // The long name wraps onto more lines, in full, instead of scrolling.
-    let long = try #require(frames[longName])
-    #expect(long.width <= width - 32 && long.height > 30, "long name: \(long)")
-}
 
 // MARK: - Board decision
 
 /// Host the Solo board with `payload`, in the trailing pane beside Song Detail or full
 /// width, and return the heights of rows 1 and 3 once settled (`stacked`: once the rows
 /// have become multi-row cards).
-@MainActor
-private func boardRowHeights(
-    _ payload: LeaderboardPayload, trailing: Bool, stacked: Bool = false, width: CGFloat = 520
-) async throws -> (row1: CGFloat, row3: CGFloat) {
-    let session = FestivalSession(factory: { throw FestivalAPIError.invalidResource })
-    let size = CGSize(width: width, height: 900)
-    let song = try spotlightFixtureSong()
-    let host = nativeHostedView(
-        NavigationStack {
-            SoloLeaderboardScreen(
-                song: song, instrument: .lead, session: session,
-                initialPage: 1, path: .constant([]), initialState: .loaded(payload)
-            )
-            .splitPaneContext(trailing ? SplitPaneContext(role: .trailing, besideList: .songDetail) : nil)
-        }
-        .frame(width: size.width, height: size.height)
-        .preferredColorScheme(.dark),
-        size: size
-    )
-    let window = nativeHostedWindow(host, size: size)
-    defer { window.orderOut(nil) }
-    func heights() -> (row1: CGFloat, row3: CGFloat) {
-        (nativeHostedAccessibilityFrame("fst.song-leaderboard.row.fixture-other-1", in: host)?.height ?? 0,
-         nativeHostedAccessibilityFrame("fst.song-leaderboard.row.fixture-other-3", in: host)?.height ?? 0)
-    }
-    // Settled once both rows are exposed and the frame stops changing, after the
-    // probe's measurement has landed (and, when expected, the rows have stacked).
-    _ = try await nativeHostedSettle(host, timeout: .seconds(60)) {
-        let measured = heights()
-        return nativeHostedAccessibility(host).contains("#1, Row 1")
-            && measured.row1 > 0 && measured.row3 > 0
-            && (!stacked || measured.row1 > LeaderboardRowMetrics.minHeight + 16)
-    }
-    return heights()
-}
 
 /// In the trailing pane, one long name turns **every** row into a multi-row card (rows
 /// stay one height); full width, the same board keeps one-line rows and the long name
 /// scrolls (leaderboard-row R3).
-@MainActor
-@Test(arguments: [true, false])
-func longNameStacksTheWholeTrailingBoard(trailing: Bool) async throws {
-    let heights = try await boardRowHeights(
-        try nameFitLeaderboard(row3Name: longName), trailing: trailing, stacked: trailing
-    )
-    if trailing {
-        #expect(heights.row1 > LeaderboardRowMetrics.minHeight + 16, "heights: \(heights)")
-        #expect(abs(heights.row1 - heights.row3) <= 1, "heights: \(heights)")
-    } else {
-        #expect(abs(heights.row1 - LeaderboardRowMetrics.minHeight) <= 1, "heights: \(heights)")
-        #expect(abs(heights.row3 - LeaderboardRowMetrics.minHeight) <= 1, "heights: \(heights)")
-    }
-}
 
 /// A trailing-pane board whose names all fit keeps today's one-line rows.
-@MainActor
-@Test func fittingNamesKeepOneLineRowsInTheTrailingPane() async throws {
-    let heights = try await boardRowHeights(try nameFitLeaderboard(row3Name: "Row 3"), trailing: true)
-    #expect(abs(heights.row1 - LeaderboardRowMetrics.minHeight) <= 1, "heights: \(heights)")
-    #expect(abs(heights.row3 - LeaderboardRowMetrics.minHeight) <= 1, "heights: \(heights)")
-}
 // MARK: - Band board decision
 
 /// Passes requests to the fixture service, renaming rank 3's first member on the Duos
@@ -286,67 +166,12 @@ private struct LongMemberTransport: HTTPTransport {
 /// Host the Duos band board, in the trailing pane beside Song Detail or full width,
 /// and return the heights of band cards 1 and 3 once settled (`grown`: once card 3 has
 /// grown past card 1).
-@MainActor
-private func bandCardHeights(
-    longMember: String?, trailing: Bool, grown: Bool = false, width: CGFloat = 420
-) async throws -> (card1: CGFloat, card3: CGFloat) {
-    let transport = LongMemberTransport(longMember: longMember)
-    let client = try FestivalAPI(baseURL: try await RivalsMockService.shared.baseURL(), transport: transport)
-    let session = FestivalSession(factory: { client })
-    let catalog = try await session.catalog()
-    let song = try #require(catalog.catalog.songs.first { $0.songId == "fixture-pulse" })
-    let size = CGSize(width: width, height: 900)
-    let host = nativeHostedView(
-        NavigationStack {
-            SongBandLeaderboardContent(session: session, song: song, bandType: .constant(.duets))
-                .splitPaneContext(trailing ? SplitPaneContext(role: .trailing, besideList: .songDetail) : nil)
-        }
-        .frame(width: size.width, height: size.height)
-        .preferredColorScheme(.dark),
-        size: size
-    )
-    let window = nativeHostedWindow(host, size: size)
-    defer { window.orderOut(nil) }
-    func heights() -> (card1: CGFloat, card3: CGFloat) {
-        (nativeHostedAccessibilityFrame("fst.song-band-leaderboard.row.fixture-band-1:1", in: host)?.height ?? 0,
-         nativeHostedAccessibilityFrame("fst.song-band-leaderboard.row.fixture-band-3:3", in: host)?.height ?? 0)
-    }
-    let image = try await nativeHostedSettle(host, timeout: .seconds(60)) {
-        let measured = heights()
-        return measured.card1 > 0 && measured.card3 > 0 && (!grown || measured.card3 > measured.card1 + 4)
-    }
-    if trailing, longMember != nil {
-        _ = try nativeHostedPNG(
-            image, filename: "song-band-leaderboard-trailing-long-member.png",
-            environment: "FST_LEADERBOARDS_RENDER_OUT"
-        )
-    }
-    return heights()
-}
 
 /// In the trailing pane, a band member name that would scroll wraps in full, so its
 /// card grows (leaderboard-row R3 variant, #364); full width, the same name scrolls
 /// and every card keeps its height (base R3).
-@MainActor
-@Test(arguments: [true, false])
-func longBandMemberWrapsOnlyInTheTrailingPane(trailing: Bool) async throws {
-    let heights = try await bandCardHeights(longMember: longName, trailing: trailing, grown: trailing)
-    if trailing {
-        #expect(heights.card3 > heights.card1 + 4, "heights: \(heights)")
-    } else {
-        let short = try await bandCardHeights(longMember: nil, trailing: false)
-        #expect(abs(heights.card3 - short.card3) < 1, "long: \(heights), short: \(short)")
-    }
-}
 
 /// A trailing-pane band board whose member names all fit keeps today's cards.
-@MainActor
-@Test func fittingBandMembersKeepTheirCardsInTheTrailingPane() async throws {
-    let trailing = try await bandCardHeights(longMember: nil, trailing: true)
-    let fullWidth = try await bandCardHeights(longMember: nil, trailing: false)
-    #expect(abs(trailing.card1 - fullWidth.card1) < 1, "trailing: \(trailing), full: \(fullWidth)")
-    #expect(abs(trailing.card3 - fullWidth.card3) < 1, "trailing: \(trailing), full: \(fullWidth)")
-}
 
 /// The section's required width is the wider probe; a section with neither keeps one
 /// line.

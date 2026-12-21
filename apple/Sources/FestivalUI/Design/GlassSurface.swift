@@ -1,4 +1,5 @@
-import SwiftUI
+import CoreGraphics
+import Foundation
 import FestivalDesign
 #if os(iOS)
 import UIKit
@@ -14,8 +15,7 @@ import UIKit
 /// `.agents/design/apple/liquid-glass.md` for which surfaces use which role.
 ///
 /// Content cards and custom floating controls no longer use glass (issue #291): they
-/// draw the material card (``View/festivalCard(cornerRadius:)``,
-/// ``View/festivalCardCapsule()``). Glass ships on the drawer (``overlay``), the
+/// draw the native material card. Glass ships on the drawer (``overlay``), the
 /// iPhone Duo bottom search field (``control``, owner-approved variant, issue #358) and
 /// the backing of the system navigation-bar drawer search field
 /// (``SearchFieldBacking``, issue #559); ``card`` remains for the Debug A/B comparison
@@ -32,7 +32,7 @@ public enum FestivalGlassRole: Sendable {
 
 extension FestivalGlassRole {
     /// Opacity of the `cardBackground` tint on this role's Liquid Glass; nil for untinted
-    /// regular glass. Shared by the SwiftUI modifier and the UIKit port's `UKGlassView`.
+    /// regular glass. Shared with the UIKit port's `UKGlassView`.
     nonisolated var glassTintOpacity: Double? {
         switch self {
         case .card: 0.35
@@ -53,8 +53,7 @@ extension FestivalGlassRole {
 
 // MARK: - Surface policy
 
-/// Which surface a ``FestivalGlassModifier`` draws for the current accessibility
-/// settings and OS.
+/// Which native glass surface to draw for the current accessibility settings and OS.
 ///
 /// surface-materials R4: Reduce Transparency or increased contrast yields an opaque
 /// surface with a visible border. Both the system settings and the app's own
@@ -68,27 +67,7 @@ enum FestivalGlassSurface: Equatable, Sendable {
     /// The pre-26 frosted material with the glass rim.
     case frosted
 
-    /// Resolve the surface.
-    ///
-    /// - Parameters:
-    ///   - reduceTransparency: System Reduce Transparency.
-    ///   - systemContrast: System Increase Contrast (`colorSchemeContrast`).
-    ///   - lessTransparency: The app's Reduce Transparency toggle.
-    ///   - moreContrast: The app's Increase Contrast toggle.
-    ///   - glassAvailable: Whether the OS draws Liquid Glass.
-    /// - Returns: ``opaque`` whenever any accessibility setting asks for it, else
-    ///   ``glass`` or, before iOS/macOS 26, ``frosted``.
-    nonisolated static func resolve(
-        reduceTransparency: Bool, systemContrast: ColorSchemeContrast,
-        lessTransparency: Bool, moreContrast: Bool, glassAvailable: Bool
-    ) -> Self {
-        resolve(
-            reduceTransparency: reduceTransparency, increasedContrast: systemContrast == .increased,
-            lessTransparency: lessTransparency, moreContrast: moreContrast, glassAvailable: glassAvailable
-        )
-    }
-
-    /// Resolve the surface from plain flags (the UIKit port has no `ColorSchemeContrast`).
+    /// Resolve the surface from plain accessibility flags.
     ///
     /// - Parameters:
     ///   - reduceTransparency: System Reduce Transparency.
@@ -96,7 +75,8 @@ enum FestivalGlassSurface: Equatable, Sendable {
     ///   - lessTransparency: The app's Reduce Transparency toggle.
     ///   - moreContrast: The app's Increase Contrast toggle.
     ///   - glassAvailable: Whether the OS draws Liquid Glass.
-    /// - Returns: The same surface as the `ColorSchemeContrast` overload.
+    /// - Returns: Opaque when any accessibility setting asks for it; otherwise glass
+    ///   when available or the pre-26 frosted material.
     nonisolated static func resolve(
         reduceTransparency: Bool, increasedContrast: Bool,
         lessTransparency: Bool, moreContrast: Bool, glassAvailable: Bool
@@ -111,112 +91,6 @@ enum FestivalGlassSurface: Equatable, Sendable {
     nonisolated static var glassAvailable: Bool {
         if #available(iOS 26.0, macOS 26.0, *) { return true }
         return false
-    }
-}
-
-// MARK: - Accessibility settings
-
-/// The system and in-app settings that choose a ``FestivalGlassSurface`` (R4), read
-/// once for every glass consumer.
-struct FestivalGlassSettings: DynamicProperty {
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.colorSchemeContrast) private var systemContrast
-    @AppStorage("fst.accessibility.moreContrast") private var moreContrast = false
-    @AppStorage("fst.accessibility.lessTransparency") private var lessTransparency = false
-
-    /// The surface for the current settings on this OS.
-    var surface: FestivalGlassSurface {
-        FestivalGlassSurface.resolve(
-            reduceTransparency: reduceTransparency, systemContrast: systemContrast,
-            lessTransparency: lessTransparency, moreContrast: moreContrast,
-            glassAvailable: FestivalGlassSurface.glassAvailable
-        )
-    }
-
-    /// The backing for a system drawer search field (``SearchFieldBacking``, #559).
-    var searchFieldBacking: SearchFieldBacking {
-        SearchFieldBacking.resolve(surface, glassAvailable: FestivalGlassSurface.glassAvailable)
-    }
-}
-
-// MARK: - Modifier
-
-/// Apply the shared Festival glass treatment inside a shape.
-struct FestivalGlassModifier<S: Shape>: ViewModifier {
-    let role: FestivalGlassRole
-    let shape: S
-    let interactive: Bool
-    private var settings = FestivalGlassSettings()
-
-    /// Pick system glass when available and allowed, otherwise an opaque-enough fallback.
-    ///
-    /// - Parameter content: Surface content to decorate.
-    /// - Returns: Content with a glass, frosted or opaque background clipped to `shape`.
-    @ViewBuilder
-    func body(content: Content) -> some View {
-        switch settings.surface {
-        case .opaque:
-            content.background(BrandTokens.cardBackground, in: shape)
-                .overlay(shape.stroke(BrandTokens.borderSubtle, lineWidth: 1))
-        case .glass:
-            if #available(iOS 26.0, macOS 26.0, *) {
-                content.glassEffect(glass, in: shape)
-            } else {
-                content
-            }
-        case .frosted:
-            content
-                .background(fallbackTint, in: shape)
-                .background(.ultraThinMaterial, in: shape)
-                .overlay(shape.stroke(BrandTokens.glassBorder, lineWidth: 1))
-        }
-    }
-
-    @available(iOS 26.0, macOS 26.0, *)
-    private var glass: Glass {
-        let base: Glass = role.glassTintOpacity.map {
-            .regular.tint(BrandTokens.cardBackground.opacity($0))
-        } ?? .regular
-        return interactive ? base.interactive() : base
-    }
-
-    private var fallbackTint: Color {
-        let tint = role.frostedTint
-        return (tint.usesCardBackground ? BrandTokens.cardBackground : BrandTokens.surfaceFrosted).opacity(tint.opacity)
-    }
-}
-
-public extension View {
-    /// Render this view on a Festival glass surface.
-    ///
-    /// - Parameters:
-    ///   - role: Semantic surface role; controls tint and fallback opacity.
-    ///   - cornerRadius: Continuous corner radius of the surface.
-    ///   - interactive: Whether iOS 26 glass should respond to touches.
-    /// - Returns: The decorated view.
-    func festivalGlass(
-        _ role: FestivalGlassRole = .card,
-        cornerRadius: CGFloat = 16,
-        interactive: Bool = false
-    ) -> some View {
-        modifier(FestivalGlassModifier(
-            role: role,
-            shape: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous),
-            interactive: interactive
-        ))
-    }
-
-    /// Render this view on a capsule-shaped Festival glass surface.
-    ///
-    /// - Parameters:
-    ///   - role: Semantic surface role.
-    ///   - interactive: Whether iOS 26 glass should respond to touches.
-    /// - Returns: The decorated view.
-    func festivalGlassCapsule(
-        _ role: FestivalGlassRole = .control,
-        interactive: Bool = false
-    ) -> some View {
-        modifier(FestivalGlassModifier(role: role, shape: Capsule(), interactive: interactive))
     }
 }
 
@@ -337,8 +211,8 @@ final class SearchFieldBackingView: UIView {
             addSubview(glass)
             glassView = glass
         case .opaque:
-            backgroundColor = UIColor(BrandTokens.cardBackground)
-            layer.borderColor = UIColor(BrandTokens.borderSubtle).cgColor
+            backgroundColor = BrandTokens.cardBackground.uiColor
+            layer.borderColor = BrandTokens.borderSubtle.cgColor
             layer.borderWidth = 1
         case .none:
             break

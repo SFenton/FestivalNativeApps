@@ -1,7 +1,8 @@
-#if os(iOS)
 import Foundation
 import Testing
+#if os(iOS)
 import UIKit
+#endif
 @testable import FestivalCore
 @testable import FestivalUI
 
@@ -55,6 +56,7 @@ struct FirstRunSongInfoDemoPolicyTests {
         #expect(entries.dropFirst().allSatisfy { $0.isFullCombo == false })
     }
 
+    #if os(iOS)
     @Test("Capsule pulse fills the bounds and keeps a half-height radius")
     func capsuleShape() {
         let wide = ShopPulseShape.capsuleFill.geometry(in: CGSize(width: 255, height: 72))
@@ -1158,6 +1160,6 @@ struct FirstRunSongInfoDemoPolicyTests {
         #expect(abs(stage.bounds.width - 456) <= 0.5)
         return (host, slide, stage)
     }
+    #endif
 }
-#endif
 

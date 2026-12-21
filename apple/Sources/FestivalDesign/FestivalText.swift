@@ -1,5 +1,3 @@
-import SwiftUI
-
 // MARK: - Text colour rule
 
 /// The app's text colour rule (operator, 2026-09-28): **text is white everywhere**.

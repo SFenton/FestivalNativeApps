@@ -175,7 +175,6 @@ final class CompeteAccessibilityJourneyTests: XCTestCase {
         }
     }
 
-#if FST_UIKIT_PORT
     /// Full-width section headings lead into row-major two-column card grids in wide
     /// landscape, while the largest text size keeps the same cards in one readable column.
     @MainActor
@@ -481,7 +480,6 @@ final class CompeteAccessibilityJourneyTests: XCTestCase {
         add(hierarchy)
     }
     #endif
-#endif
 
     /// Headings, rows and View Full Leaderboard buttons grow, stay whole, in order and
     /// reachable above the bottom chrome at AX5.

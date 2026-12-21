@@ -35,7 +35,7 @@ enum FeedbackPhotoLibraryPlacement: Equatable, Sendable {
 /// ticked in the library becomes an attachment, unticking it removes that attachment, and
 /// removing the attachment from the form unticks it (issue #373).
 ///
-/// `Key` is the picker item (`PhotosPickerItem` in the app; any hashable value in tests).
+/// `Key` is a native picker identifier; tests can supply any hashable value.
 struct FeedbackPickerLinks<Key: Hashable> {
     /// Attachment made from each ticked library item.
     private(set) var attachmentIDs: [Key: UUID] = [:]

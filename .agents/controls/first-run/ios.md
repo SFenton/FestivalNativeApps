@@ -216,7 +216,9 @@
   session-free samples. UIKit's `UKStatGridView.maxRows` admits only complete rows
   chosen by `StatGridColumns.fittedRows`; the canonical tile, `.stat` columns, chevrons,
   instrument header, material and value formatting stay unchanged. Percentile Rankings
-  uses the production table with links off and a measured header-plus-row prefix. The
+  uses the production table with links off and a measured header-plus-row prefix.
+  `UKSelfSizing.withUnhiddenArrangedSubviews` measures all rows at the current Dynamic
+  Type size, then restores the visible and accessible prefix before returning. The
   instrument header, tiles and table enter before narration and no sample action or
   identifier reaches VoiceOver
   ([HIG Onboarding](https://developer.apple.com/design/human-interface-guidelines/onboarding),

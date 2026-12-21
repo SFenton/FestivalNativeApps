@@ -13,6 +13,13 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = ROOT / "contracts" / "product.json"
 PLATFORMS = ("ios", "macos", "android", "windows")
+EVIDENCE_ROOTS = {
+    "ios": ("apple/Tests/", "apple/Apps/iOSUITests/", "apple/Apps/iPadOSUITests/"),
+    "macos": ("apple/Tests/", "apple/Apps/macOSUITests/"),
+    "android": ("android/app/src/test/", "android/app/src/androidTest/", "android/reports/", "tools/android/"),
+    "windows": ("windows/Festival.Core.Tests/", "windows/reports/", "tools/windows/"),
+}
+COMPARISON_SCOPES = {"ios": "duo-unfolded-landscape", "macos": "appkit-hosted"}
 GUARDS = frozenset({"none", "player", "selection", "feature"})
 SLUG = re.compile(r"^[a-z][a-z0-9-]*$")
 TEST_ID = re.compile(r"^fst\.[a-z][a-z0-9.-]*(?:\.\*)?$")
@@ -75,14 +82,119 @@ def _is_nonempty_text(value: Any) -> bool:
     return isinstance(value, str) and bool(value.strip())
 
 
+def _valid_states(value: Any) -> bool:
+    """Return whether a value is a nonempty list of distinct state slugs.
+
+    Args:
+        value: Declared or supplied control states.
+
+    Returns:
+        True only when every state is a distinct nonempty slug.
+    """
+    return (
+        isinstance(value, list) and bool(value)
+        and all(isinstance(state, str) and SLUG.fullmatch(state) for state in value)
+        and len(value) == len(set(value))
+    )
+
+
+def _local_file(root: Path, value: Any) -> Path | None:
+    """Resolve an existing repository-local file without following escapes.
+
+    Args:
+        root: Repository root for relative evidence and spec paths.
+        value: Candidate repository-relative POSIX path.
+
+    Returns:
+        The existing local file, or None for a missing or nonlocal path.
+    """
+    if not _is_nonempty_text(value) or "\\" in value or "://" in value:
+        return None
+    path = Path(value)
+    if path.is_absolute() or ".." in path.parts or value.startswith("~"):
+        return None
+    if len(value) >= 2 and value[1] == ":":
+        return None
+    try:
+        candidate = (root / path).resolve()
+        if candidate.is_relative_to(root.resolve()) and candidate.is_file():
+            return candidate
+    except (OSError, RuntimeError, ValueError):
+        return None
+    return None
+
+
+def _check_spec(item: dict[str, Any], *, kind: str, root: Path, prefix: str) -> list[str]:
+    """Require the canonical, existing and non-scaffold spec for a surface.
+
+    Args:
+        item: Page or control whose spec is declared.
+        kind: Inventory collection, ``pages`` or ``controls``.
+        root: Root against which specs are resolved.
+        prefix: Human-readable path to the item for errors.
+
+    Returns:
+        Errors for missing, noncanonical or scaffolded specs.
+    """
+    identifier = item.get("id")
+    if not isinstance(identifier, str) or not SLUG.fullmatch(identifier):
+        return []
+    canonical = f".agents/{kind}/{identifier}/spec.md"
+    spec = item.get("spec")
+    if spec != canonical:
+        return [f"{prefix}: spec must be canonical path {canonical}"]
+    path = _local_file(root, spec)
+    if path is None:
+        return [f"{prefix}: spec must be an existing repository-local file: {canonical}"]
+    if path != root.resolve() / canonical:
+        return [f"{prefix}: spec must resolve to its canonical path: {canonical}"]
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as error:
+        return [f"{prefix}: cannot read spec {canonical}: {error}"]
+    if not text.strip():
+        return [f"{prefix}: spec must not be empty: {canonical}"]
+    if re.search(r"<!--\s*stub\s*-->", text, re.IGNORECASE) or re.search(
+        r"^# [^\n]*\bspec stub\s*$|^>\s*\*\*What:\*\*\s*generated placeholder\b",
+        text, re.IGNORECASE | re.MULTILINE,
+    ):
+        return [f"{prefix}: spec is a scaffold stub: {canonical}"]
+    return []
+
+
+def _platform_file(root: Path, value: Any, platform: str, field: str) -> bool:
+    """Require evidence from the named renderer, not an unrelated file or an alias to one."""
+    path = _local_file(root, value)
+    if path is None or path.stat().st_size == 0:
+        return False
+    relative = path.relative_to(root.resolve()).as_posix()
+    if relative == "tools/apple_parity.py":
+        return platform in ("ios", "macos") and field != "tests"
+    if not relative.startswith(EVIDENCE_ROOTS[platform]):
+        return False
+    if field == "visual" and path.suffix in (".png", ".jpg", ".webp"):
+        return True
+    if platform in ("ios", "macos"):
+        if path.suffix != ".swift":
+            return False
+        if relative.startswith("apple/Tests/"):
+            text = path.read_text(encoding="utf-8")
+            if platform == "ios" and "import AppKit" in text and "import UIKit" not in text:
+                return False
+            if platform == "macos" and "import UIKit" in text and "import AppKit" not in text:
+                return False
+        return True
+    return path.suffix in (".kt", ".py", ".json") if platform == "android" else path.suffix in (".cs", ".py", ".json", ".ps1")
+
+
 def _check_evidence(
     item: dict[str, Any], *, root: Path, prefix: str, states: list[str] | None
 ) -> list[str]:
-    """Check four-platform test evidence for an implemented surface.
+    """Check supplied evidence and require four-platform completion when implemented.
 
     Args:
-        item: Implemented page or control from the manifest.
-        root: Root against which local spec and test paths are resolved.
+        item: Page or control from the manifest.
+        root: Root against which local evidence paths are resolved.
         prefix: Human-readable path to the item for errors.
         states: Required control states, or None for a page.
 
@@ -90,31 +202,52 @@ def _check_evidence(
         Explanations for incomplete or invalid evidence.
     """
     errors: list[str] = []
-    spec = item.get("spec")
-    if not _is_nonempty_text(spec) or not (root / str(spec)).is_file():
-        errors.append(f"{prefix}: implemented surface needs an existing spec file")
+    implemented = item.get("status") == "implemented"
+    if "evidence" not in item:
+        if implemented:
+            errors.append(f"{prefix}: implemented surface needs per-platform evidence")
+        return errors
     evidence = item.get("evidence")
     if not isinstance(evidence, dict):
-        return errors + [f"{prefix}: implemented surface needs per-platform evidence"]
-    if set(evidence) != set(PLATFORMS):
+        return errors + [f"{prefix}: evidence must be a per-platform object"]
+    if implemented and set(evidence) != set(PLATFORMS):
         errors.append(f"{prefix}: evidence platforms must be {', '.join(PLATFORMS)}")
+    if not evidence:
+        errors.append(f"{prefix}: evidence must contain at least one platform")
+    for platform in evidence:
+        if platform not in PLATFORMS:
+            errors.append(f"{prefix}: unknown evidence platform {platform!r}")
     for platform in PLATFORMS:
+        if platform not in evidence:
+            if implemented:
+                errors.append(f"{prefix}.{platform}: missing test evidence")
+            continue
         record = evidence.get(platform)
         if not isinstance(record, dict):
             errors.append(f"{prefix}.{platform}: missing test evidence")
             continue
+        if "scope" in record:
+            if platform not in COMPARISON_SCOPES or record["scope"] != COMPARISON_SCOPES[platform]:
+                errors.append(f"{prefix}.{platform}: invalid comparison scope")
+            if implemented:
+                errors.append(f"{prefix}.{platform}: a scoped comparison cannot certify a platform")
         required = ("tests", "visual", "accessibility")
         for field in required:
             paths = record.get(field)
             if not isinstance(paths, list) or not paths or not all(
-                _is_nonempty_text(path) and (root / path).is_file()
-                for path in paths
+                _platform_file(root, path, platform, field) for path in paths
             ):
-                errors.append(f"{prefix}.{platform}: {field} needs existing file paths")
+                errors.append(f"{prefix}.{platform}: {field} needs existing repository-local file paths")
         if states is not None:
             covered = record.get("states")
-            if not isinstance(covered, list) or set(covered) != set(states):
+            if not _valid_states(covered):
+                errors.append(f"{prefix}.{platform}: states must be distinct nonempty slugs")
+            elif not set(covered) <= set(states):
+                errors.append(f"{prefix}.{platform}: states must belong to {', '.join(states)}")
+            elif implemented and set(covered) != set(states):
                 errors.append(f"{prefix}.{platform}: states must cover {', '.join(states)}")
+        elif "states" in record and not _valid_states(record["states"]):
+            errors.append(f"{prefix}.{platform}: states must be distinct nonempty slugs")
     return errors
 
 
@@ -139,6 +272,10 @@ def validate_product(manifest: Any, *, root: Path, strict: bool = False) -> list
         r"[0-9a-f]{40}", str(source.get("revision", ""))
     ):
         errors.append("source.revision must pin a 40-character git commit")
+    if isinstance(source, dict) and "comparisonRevision" in source and not re.fullmatch(
+        r"[0-9a-f]{40}", str(source["comparisonRevision"])
+    ):
+        errors.append("source.comparisonRevision must pin a 40-character git commit")
     if manifest.get("platforms") != list(PLATFORMS):
         errors.append("platforms must list ios, macos, android, windows in that order")
     pages = manifest.get("pages")
@@ -172,7 +309,7 @@ def validate_product(manifest: Any, *, root: Path, strict: bool = False) -> list
             errors.append(f"{prefix}: duplicate route {path}")
         else:
             seen_paths.add(path)
-        if page.get("guard") not in GUARDS:
+        if not isinstance(page.get("guard"), str) or page["guard"] not in GUARDS:
             errors.append(f"{prefix}: unknown route guard")
         if not isinstance(page.get("source"), str) or not SOURCE_REF.fullmatch(page["source"]):
             errors.append(f"{prefix}: source must contain file:line")
@@ -181,7 +318,8 @@ def validate_product(manifest: Any, *, root: Path, strict: bool = False) -> list
             errors.append(f"{prefix}: status must be pending or implemented")
         if strict and status != "implemented":
             errors.append(f"{prefix}: pending page {identifier}")
-        if status == "implemented":
+        errors.extend(_check_spec(page, kind="pages", root=root, prefix=prefix))
+        if status in ("pending", "implemented"):
             errors.extend(_check_evidence(page, root=root, prefix=prefix, states=None))
 
     for index, control in enumerate(controls):
@@ -197,12 +335,7 @@ def validate_product(manifest: Any, *, root: Path, strict: bool = False) -> list
         else:
             seen_ids.add(identifier)
         states = control.get("states")
-        if (
-            not isinstance(states, list)
-            or not states
-            or any(not isinstance(state, str) or not SLUG.fullmatch(state) for state in states)
-            or len(states) != len(set(states))
-        ):
+        if not _valid_states(states):
             errors.append(f"{prefix}: states must be distinct nonempty slugs")
             states = []
         if not isinstance(control.get("source"), str) or not SOURCE_REF.fullmatch(
@@ -219,7 +352,8 @@ def validate_product(manifest: Any, *, root: Path, strict: bool = False) -> list
             errors.append(f"{prefix}: status must be pending or implemented")
         if strict and status != "implemented":
             errors.append(f"{prefix}: pending control {identifier}")
-        if status == "implemented":
+        errors.extend(_check_spec(control, kind="controls", root=root, prefix=prefix))
+        if status in ("pending", "implemented"):
             errors.extend(_check_evidence(control, root=root, prefix=prefix, states=states))
 
     for test_id, owner in ids.items():
@@ -252,7 +386,8 @@ def main(argv: list[str] | None = None) -> int:
     """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--manifest", type=Path, default=MANIFEST)
-    parser.add_argument("--strict", action="store_true", help="Fail on pending surfaces")
+    parser.add_argument("--strict", action="store_true",
+                        help="Fail unless all surfaces are implemented and evidenced on all four platforms")
     args = parser.parse_args(argv)
     try:
         manifest = json.loads(args.manifest.read_text(encoding="utf-8"))
@@ -266,10 +401,13 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     pending_pages = sum(page["status"] == "pending" for page in manifest["pages"])
     pending_controls = sum(control["status"] == "pending" for control in manifest["controls"])
+    partial = sum(bool(item.get("evidence")) and item["status"] == "pending"
+                  for item in manifest["pages"] + manifest["controls"])
     print(
         f"Inventory valid: {len(manifest['pages'])} routes, "
         f"{len(manifest['controls'])} registered controls; "
-        f"{pending_pages} pages and {pending_controls} controls not yet certified."
+        f"{pending_pages} pages and {pending_controls} controls not yet certified; "
+        f"{partial} pending surfaces have partial evidence."
     )
     return 0
 

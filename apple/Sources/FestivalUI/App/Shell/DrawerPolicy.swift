@@ -1,4 +1,5 @@
-import SwiftUI
+import CoreGraphics
+import Foundation
 import FestivalAppSupport
 import FestivalCore
 
@@ -155,7 +156,7 @@ struct DrawerPlacement: Equatable {
     /// Panel width.
     let width: CGFloat
     /// Padding from the window edges to the panel's glass shape (leading/top/bottom used).
-    let panelPadding: EdgeInsets
+    let panelPadding: FestivalEdgeInsets
     /// Content padding above the first row, inside the panel.
     let contentTop: CGFloat
     /// Content padding below the last row, inside the panel.
@@ -170,11 +171,11 @@ struct DrawerPlacement: Equatable {
     ///   - safeArea: Window safe-area insets.
     ///   - layout: Published device layout.
     /// - Returns: Panel and scrim geometry.
-    static func resolve(size: CGSize, safeArea: EdgeInsets, layout: DeviceLayout) -> DrawerPlacement {
+    static func resolve(size: CGSize, safeArea: FestivalEdgeInsets, layout: DeviceLayout) -> DrawerPlacement {
         guard layout.pose != .standard else {
             return DrawerPlacement(
                 width: min(maximumWidth, size.width * widthFraction),
-                panelPadding: EdgeInsets(top: margin, leading: margin, bottom: margin, trailing: margin),
+                panelPadding: FestivalEdgeInsets(top: margin, leading: margin, bottom: margin, trailing: margin),
                 contentTop: max(16, safeArea.top - margin + 4),
                 contentBottom: max(16, safeArea.bottom),
                 cornerFloors: .uniform(DrawerCorners.minimumRadius)
@@ -182,7 +183,7 @@ struct DrawerPlacement: Equatable {
         }
         // Never less than the drawer's own safe area, whatever the probe reported.
         let overlay = layout.overlayInsets
-        let reserved = EdgeInsets(
+        let reserved = FestivalEdgeInsets(
             top: max(overlay.top, safeArea.top), leading: max(overlay.leading, safeArea.leading),
             bottom: max(overlay.bottom, safeArea.bottom), trailing: max(overlay.trailing, safeArea.trailing)
         )
@@ -192,7 +193,7 @@ struct DrawerPlacement: Equatable {
         let bottom = margin + max(0, reserved.bottom - safeArea.bottom)
         let windowWidth = size.width + safeArea.leading + safeArea.trailing
         let available = max(0, windowWidth - reserved.leading - reserved.trailing)
-        let panelPadding = EdgeInsets(
+        let panelPadding = FestivalEdgeInsets(
             top: top, leading: margin + reserved.leading, bottom: bottom, trailing: margin
         )
         let leadingFloor = panelPadding.leading == margin
@@ -228,8 +229,8 @@ struct DrawerPlacement: Equatable {
     /// The cut-out is laid out at the panel's real window position (rather than offset
     /// there), which keeps any position-dependent (concentric) corners identical to the
     /// panel's.
-    var cutoutPadding: EdgeInsets {
-        EdgeInsets(
+    var cutoutPadding: FestivalEdgeInsets {
+        FestivalEdgeInsets(
             top: panelPadding.top,
             leading: panelPadding.leading,
             bottom: panelPadding.bottom,
@@ -265,7 +266,7 @@ struct DrawerMotion: Equatable {
 
     /// Drives ``presence`` for an open or close; linear because ``scrim`` and ``panel``
     /// carry each stage's own easing.
-    static var animation: Animation { .linear(duration: totalDuration * timeScale) }
+    static var animationDuration: Double { totalDuration * timeScale }
 
     /// Slow-motion factor for the whole sequence: 1 in Release.
     ///

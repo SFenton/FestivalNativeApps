@@ -1,5 +1,4 @@
 import Foundation
-import SwiftUI
 #if os(iOS)
 import UIKit
 #endif
@@ -135,7 +134,7 @@ public final class HingePresence {
     /// - Parameters:
     ///   - hinge: The latest `onHingeChange` value; nil on devices without a hinge.
     ///   - verticalBarEdge: The system vertical-bar edge; nil where none is ever used.
-    func record(hinge: HingeState?, verticalBarEdge: HorizontalEdge? = nil) {
+    func record(hinge: HingeState?, verticalBarEdge: FestivalHorizontalEdge? = nil) {
         guard hinge != nil || verticalBarEdge != nil, !hasHinge else { return }
         hasHinge = true
         onFirstHinge()

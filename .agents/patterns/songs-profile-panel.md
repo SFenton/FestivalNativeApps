@@ -36,10 +36,10 @@ The web has no wide split row; its desktop row puts the same pills inline. The p
 | Sub-behavior | Apple | Android | Windows |
 |---|---|---|---|
 | Gate, fit, tiles, grid (R1–R6) | `apple/Sources/FestivalUI/Features/Songs/SongProfilePanelPolicy.swift` `SongProfilePanelPolicy` (`allows`, `arrangement`, `panelWidth`, `tiles`, `bandTiles`, `gridColumns`) | not ported | not ported |
-| Panel view (R7, R8) | `apple/Sources/FestivalUI/Features/Songs/SongProfilePanel.swift` `SongProfilePanel` | — | — |
-| Card accessibility stops (R8) | `apple/Sources/FestivalUI/Features/Songs/SongProfilePanel.swift` `songProfilePanelAccessibility(songId:)`, applied by `SongsScreen.songCell` | — | — |
+| Panel view (R7, R8) | UIKit `apple/Sources/FestivalUI/UIKit/Features/Songs/UKSongProfilePanelView.swift` `UKSongProfilePanelView` | — | — |
+| Card accessibility stops (R8) | UIKit `apple/Sources/FestivalUI/UIKit/Features/Songs/UKSongRowView.swift` `UKSongRowView`; panel semantics `apple/Sources/FestivalUI/Features/Songs/SongProfilePanelPolicy.swift` `SongProfilePanelPolicy` | — | — |
 | Field order (R3) | `apple/Sources/FestivalUI/Features/Settings/SettingsScreen.swift` `MetadataField.songRowOrder(independent:saved:)`, applied by `SongProfileCardPolicy.reordered` | — | — |
-| Row integration | `apple/Sources/FestivalUI/Features/Songs/SongRowView.swift` `profilePanel` (halves in `HingeRow`) | — | — |
+| Row integration | UIKit `apple/Sources/FestivalUI/UIKit/Features/Songs/UKSongRowView.swift` `UKSongRowView` (shared `SongProfilePanelPolicy` decides the arrangement) | — | — |
 | Band index (R2, R5) | `apple/Sources/FestivalCore/FestivalAPI+Bands.swift` `bandSongRows`; `apple/Sources/FestivalUI/App/FestivalSession.swift` `refreshSelectedBand` | — | — |
 
 Tests: `SongProfilePanelPolicyTests` (gate, fit including the 600 pt threshold, the fold's trailing width, player and band tiles), `SelectedBandSessionTests` (band index load, publication gate, 503), `SelectedSongRowRenderTests` (`wideSongRowsSplitOnlyForASelectedPlayersScores`, `wideSongRowsAtTheBreakpointKeepCompactCardsOnOneLine`, `wideSongRowsShowTheSelectedBandsScoreCard`, `wideSongRowsReadTheProfileCardsAfterTheSongLink`: the real Mac Songs tree reads the link, then the panel, then each player or band card), `FestivalAPIBandsTests` (`bandSongRows…`), `OnDemandSplitPolicyTests.songsGridColumnsWithSelectedPlayer`.

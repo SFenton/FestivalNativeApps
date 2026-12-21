@@ -297,7 +297,7 @@ final class ShellJourneyTests: XCTestCase {
         SongsUITestSupport.record(app, name: "song-tab-reselected-root")
     }
 
-    #if FST_UIKIT_PORT && compiler(>=6.4.4) && targetEnvironment(simulator)
+    #if compiler(>=6.4.4) && targetEnvironment(simulator)
     /// Leaving a real Rankings split replaces only its page content and keeps the native tab rail in place.
     @MainActor
     func testPhysicalDuoRankingsToSongsDoesNotMoveTheRail() throws {

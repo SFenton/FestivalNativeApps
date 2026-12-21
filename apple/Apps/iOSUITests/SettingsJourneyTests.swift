@@ -583,13 +583,8 @@ final class SettingsJourneyTests: XCTestCase {
         continueAfterFailure = false
         let app = fixtureApp()
         app.launch()
-        #if FST_UIKIT_PORT
         XCTAssertTrue(app.buttons["fst.settings.topic.appSettings"].waitForExistence(timeout: 15), "Settings did not load")
         let accessibility = app.buttons["fst.settings.topic.accessibility"]
-        #else
-        XCTAssertTrue(app.staticTexts["App Settings"].waitForExistence(timeout: 15), "Settings did not load")
-        let accessibility = app.switches["fst.settings.more-contrast"]
-        #endif
         XCTAssertFalse(app.buttons["fst.quick-links.open"].exists, "Settings must not offer Quick Links")
         let reset = app.buttons["fst.settings.reset"]
         // Positive control: the sweep must pass Accessibility, where Diagnostics used to sit.

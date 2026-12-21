@@ -1,5 +1,4 @@
 import CoreGraphics
-import SwiftUI
 import Testing
 @testable import FestivalUI
 
@@ -11,7 +10,7 @@ struct WhatsNewPresentationStyleTests {
         ))
         let landscape = DeviceLayout.resolve(LayoutSignals(
             size: CGSize(width: 951, height: 669), widthClass: .regular,
-            safeAreaInsets: EdgeInsets(top: 0, leading: 0, bottom: 20, trailing: 84),
+            safeAreaInsets: FestivalEdgeInsets(top: 0, leading: 0, bottom: 20, trailing: 84),
             verticalBarEdge: .trailing, hinge: .fullyOpen
         ))
         #expect(WhatsNewPresentationStyle.usesSheet(portrait))
@@ -24,7 +23,7 @@ struct WhatsNewPresentationStyleTests {
         ))
         let folded = DeviceLayout.resolve(LayoutSignals(
             size: CGSize(width: 466, height: 678), widthClass: .compact,
-            safeAreaInsets: EdgeInsets(top: 0, leading: 0, bottom: 34, trailing: 84),
+            safeAreaInsets: FestivalEdgeInsets(top: 0, leading: 0, bottom: 34, trailing: 84),
             verticalBarEdge: .trailing, hinge: .closed
         ))
         let iPad = DeviceLayout.resolve(LayoutSignals(

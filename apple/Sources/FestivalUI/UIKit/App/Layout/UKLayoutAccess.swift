@@ -163,6 +163,8 @@ final class UKHingeColumnsView: UIView {
     }
     /// Spacing between the columns when no fold divides them.
     var spacing: CGFloat = 12 { didSet { setNeedsLayout() } }
+    /// Full-height viewers can stack across a horizontal fold; short card rows cannot.
+    var stacksAcrossHorizontalFold = false { didSet { setNeedsLayout() } }
     /// The window layout provider.
     var layoutProvider: () -> DeviceLayout = { .standardPhone } { didSet { setNeedsLayout() } }
     private var fittedLayout: DeviceLayout?
@@ -194,18 +196,21 @@ final class UKHingeColumnsView: UIView {
         fittedLayout = layout
         let width = bounds.width
         let rtl = effectiveUserInterfaceLayoutDirection == .rightToLeft
-        let leadingWidth: CGFloat
-        let gap: CGFloat
-        if let band = UKHinge.band(in: self, layout: layout, gutter: spacing) {
-            leadingWidth = band.leadingWidth
-            gap = band.gap
+        let first: CGRect
+        let second: CGRect
+        if stacksAcrossHorizontalFold, window != nil, let fold = layout.splitHinge,
+           fold.width > fold.height,
+           let split = HingeColumns.paneSplit(frame: convert(bounds, to: nil), fold: fold, spacing: spacing) {
+            first = CGRect(x: 0, y: 0, width: width, height: split.band.leadingWidth)
+            second = CGRect(x: 0, y: first.maxY + split.band.gap, width: width, height: split.band.trailingWidth)
         } else {
-            gap = spacing
-            leadingWidth = (width - gap) / 2
+            let band = UKHinge.band(in: self, layout: layout, gutter: spacing)
+            let gap = band?.gap ?? spacing
+            let leadingWidth = band?.leadingWidth ?? (width - gap) / 2
+            let trailingWidth = max(0, width - leadingWidth - gap)
+            first = CGRect(x: rtl ? width - leadingWidth : 0, y: 0, width: leadingWidth, height: bounds.height)
+            second = CGRect(x: rtl ? 0 : leadingWidth + gap, y: 0, width: trailingWidth, height: bounds.height)
         }
-        let trailingWidth = max(0, width - leadingWidth - gap)
-        let first = CGRect(x: rtl ? width - leadingWidth : 0, y: 0, width: leadingWidth, height: bounds.height)
-        let second = CGRect(x: rtl ? 0 : leadingWidth + gap, y: 0, width: trailingWidth, height: bounds.height)
         guard leadingContent.frame != first || trailingContent.frame != second else { return }
         let fit = {
             self.leadingContent.frame = first

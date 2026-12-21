@@ -1,6 +1,5 @@
 import AppKit
 import ImageIO
-import SwiftUI
 import Testing
 @testable import FestivalCore
 @testable import FestivalUI
@@ -256,6 +255,14 @@ func resumedCarouselCrossfadesOnScheduleWithoutFreezing() async throws {
     await run.value
 }
 
+private extension ManualTestClock {
+    /// The animation and its dwell must advance together, regardless of main actor contention.
+    var motionDate: Date {
+        let time = now.offset.components
+        return Date(timeIntervalSinceReferenceDate: Double(time.seconds) + Double(time.attoseconds) / 1e18)
+    }
+}
+
 /// Coverage keeps a matching decoded standby for the next visible playback run.
 @MainActor
 @Test(.timeLimit(.minutes(10)))
@@ -270,7 +277,7 @@ func coveredPauseReusesStagedStandbyWithoutRefetch() async throws {
         factory: { try FestivalAPI(baseURL: URL(string: "http://127.0.0.1:8765")!) },
         artwork: ArtworkCache(transport: transport)
     )
-    let engine = ArtworkCarouselEngine(session: session)
+    let engine = ArtworkCarouselEngine(session: session, motionDate: { clock.motionDate })
 
     let first = Task {
         await engine.play(
@@ -280,6 +287,7 @@ func coveredPauseReusesStagedStandbyWithoutRefetch() async throws {
     }
     await clock.sleepers(atLeast: 1)
     #expect(await transport.requests(atLeast: 2) == paths)
+    let standby = try #require(engine.state.layers[1 - engine.state.active].image)
     first.cancel()
     await first.value
 
@@ -289,6 +297,8 @@ func coveredPauseReusesStagedStandbyWithoutRefetch() async throws {
         clock: clock
     )
     #expect(engine.state.stagedStandby == paths[1])
+    #expect(engine.state.layers[1 - engine.state.active].raw == paths[1])
+    #expect(engine.state.layers[1 - engine.state.active].image === standby)
 
     let resumed = Task {
         await engine.play(
@@ -298,8 +308,10 @@ func coveredPauseReusesStagedStandbyWithoutRefetch() async throws {
     }
     let sleepers = await clock.sleepers(atLeast: 1)
     #expect(await transport.requestedPaths() == paths)
+    #expect(engine.state.stagedStandby == paths[1])
     #expect(engine.state.layers[1 - engine.state.active].raw == paths[1])
-    #expect(sleepers[0].offset <= .seconds(5))
+    #expect(engine.state.layers[1 - engine.state.active].image === standby)
+    #expect(sleepers[0].offset == .seconds(5))
     resumed.cancel()
     await resumed.value
 }
@@ -368,7 +380,7 @@ func cancelMidFadeSettlesBeforeStaging() async throws {
         factory: { try FestivalAPI(baseURL: URL(string: "http://127.0.0.1:8765")!) },
         artwork: ArtworkCache(transport: transport)
     )
-    let engine = ArtworkCarouselEngine(session: session)
+    let engine = ArtworkCarouselEngine(session: session, motionDate: { clock.motionDate })
     let policy = artworkPlaybackPolicy(artCount: paths.count)
 
     let first = Task {
@@ -386,6 +398,7 @@ func cancelMidFadeSettlesBeforeStaging() async throws {
     }
     #expect(await transport.requests(atLeast: 3) == paths)
     await clock.sleepers(atLeast: 1)
+    #expect(engine.state.stagedStandby == paths[2])
     #expect(engine.state.layers.filter { $0.image != nil }.count <= 2)
     #expect(!engine.state.layers[1 - engine.state.active].moving)
     #expect(!engine.state.isCrossfading)
@@ -409,11 +422,8 @@ func cancelMidFadeSettlesBeforeStaging() async throws {
     let session = FestivalSession(
         factory: { client }, artwork: ArtworkCache(transport: transport)
     )
-    let background = ArtworkBackground(
-        mode: .carousel, session: session, saveDataOverride: false
-    )
-    let prepared = try await background.preloadNext(
-        after: 0, paths: paths, maxPixels: 64, excluding: []
+    let prepared = try await ArtworkCarouselEngine.preloadNext(
+        session: session, after: 0, paths: paths, maxPixels: 64, excluding: []
     )
     #expect(prepared.next?.index == 2)
     #expect(prepared.rejected == [paths[1]])
@@ -434,128 +444,23 @@ func cancelMidFadeSettlesBeforeStaging() async throws {
     let session = FestivalSession(
         factory: { client }, artwork: ArtworkCache(transport: transport)
     )
-    let background = ArtworkBackground(
-        mode: .carousel, session: session, saveDataOverride: false
-    )
-    let first = try await background.preloadNext(
-        after: 0, paths: paths, maxPixels: 64, excluding: []
+    let first = try await ArtworkCarouselEngine.preloadNext(
+        session: session, after: 0, paths: paths, maxPixels: 64, excluding: []
     )
     #expect(first.next == nil && first.rejected.count == 3)
-    let second = try await background.preloadNext(
-        after: 0, paths: paths, maxPixels: 64, excluding: first.rejected
+    let second = try await ArtworkCarouselEngine.preloadNext(
+        session: session, after: 0, paths: paths, maxPixels: 64, excluding: first.rejected
     )
     #expect(second.next == nil && second.rejected.count == 2)
     let rejected = first.rejected.union(second.rejected)
-    let third = try await background.preloadNext(
-        after: 0, paths: paths, maxPixels: 64, excluding: rejected
+    let third = try await ArtworkCarouselEngine.preloadNext(
+        session: session, after: 0, paths: paths, maxPixels: 64, excluding: rejected
     )
     #expect(third.next == nil && third.rejected.isEmpty)
     #expect((await transport.requestedPaths()).count == 5)
 }
 
-/// A 100-cover failure may retry after the dwell but never exhaust 100 URLs.
-///
-/// Paced by a `ManualTestClock`, like
-/// `initialArtworkFailuresRetryAfterDwellAndStopAtPoolLimit` (see its doc comment).
-@MainActor
-@Test(.timeLimit(.minutes(10)))
-func firstArtworkFailureCapsRequestsBeforeShowingBrandSurface() async throws {
-    let clock = ManualTestClock()
-    let url = try #require(Bundle.module.url(forResource: "pulse", withExtension: "png"))
-    let failures = Set((0..<105).map { "/covers/cover-\($0).png" })
-    let transport = ArtworkResponseTransport(
-        data: try Data(contentsOf: url), failures: failures
-    )
-    let client = try FestivalAPI(transport: ArtworkPoolTransport())
-    let session = FestivalSession(
-        factory: { client }, artwork: ArtworkCache(transport: transport)
-    )
-    _ = try await session.catalog()
-    #expect(session.artworkPaths.count == 100)
-    let renderer = ImageRenderer(content: ArtworkBackground(
-        mode: .carousel, session: session, saveDataOverride: false, clock: clock
-    ).environment(\.scenePhase, .active).frame(width: 320, height: 568))
-    renderer.scale = 1
-    _ = try #require(renderer.cgImage)
 
-    // Three initial failures, then a sleep until one dwell after the first attempt.
-    let dwell = ArtworkTransitionSchedule.dwell
-    #expect(await clock.sleepers(atLeast: 1) == [.init(offset: dwell)])
-    #expect((await transport.requestedPaths()).count == 3)
-
-    // One more dwell spends the rest of the five-failure pool budget and stops.
-    clock.advance(by: dwell)
-    let paths = await transport.requests(atLeast: 5)
-    #expect(paths.count == 5)
-    #expect(Set(paths).count == paths.count)
-}
-
-/// Retry timing starts with the view's first attempt, before its first artwork GET.
-///
-/// Three failed covers cannot hide a valid fourth; five failed covers exhaust the pool.
-///
-/// The dwell runs on a `ManualTestClock` passed as `ArtworkBackground.init(clock:)`.
-/// Real sleeps flaked here: hosted snapshot tests share the one main actor, and a busy
-/// suite delayed a short dwell past any fixed wall-clock ceiling. The test now waits for
-/// events (engine asleep, requests arrived) and checks pacing in clock time, so a slow
-/// host only makes it take longer. `.timeLimit` is a hang guard, not a pacing bound.
-@MainActor
-@Test(.timeLimit(.minutes(10)), arguments: [3, 5])
-func initialArtworkFailuresRetryAfterDwellAndStopAtPoolLimit(
-    failedRequests: Int
-) async throws {
-    let clock = ManualTestClock()
-    let dwell = ArtworkTransitionSchedule.dwell
-    let url = try #require(Bundle.module.url(forResource: "pulse", withExtension: "png"))
-    let transport = ArtworkResponseTransport(
-        data: try Data(contentsOf: url), failures: [],
-        failFirstRequests: failedRequests
-    )
-    let client = try FestivalAPI(transport: ArtworkPoolTransport())
-    let session = FestivalSession(
-        factory: { client }, artwork: ArtworkCache(transport: transport)
-    )
-    _ = try await session.catalog()
-    let renderer = ImageRenderer(content: ArtworkBackground(
-        mode: .carousel, session: session, saveDataOverride: false, clock: clock
-    ).environment(\.scenePhase, .active).frame(width: 320, height: 568))
-    renderer.scale = 1
-    func snapshot() throws -> Data {
-        let image = try #require(renderer.cgImage)
-        return try #require(
-            NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
-        )
-    }
-    let blank = try snapshot()
-
-    // Three failed attempts, then the engine sleeps until exactly one dwell after the
-    // view's first attempt; no fourth request can fire before the clock gets there.
-    #expect(await clock.sleepers(atLeast: 1) == [.init(offset: dwell)])
-    #expect((await transport.requestedPaths()).count == 3)
-    #expect(try snapshot() == blank)
-
-    clock.advance(by: dwell)
-    if failedRequests == 3 {
-        // The valid fourth cover shows, the fifth is staged as standby, and the
-        // crossfade waits one more dwell from the retry.
-        #expect(await clock.sleepers(atLeast: 1) == [.init(offset: dwell * 2)])
-        let paths = await transport.requestedPaths()
-        #expect(paths.count == 5)
-        #expect(Set(paths).count == paths.count)
-        // The first cover's one-second fade-in runs on real time; wait it out.
-        var visible = try snapshot()
-        while visible == blank {
-            try await Task.sleep(for: .milliseconds(50))
-            visible = try snapshot()
-        }
-    } else {
-        // Two more failures spend the five-failure pool; the engine stops for good.
-        let paths = await transport.requests(atLeast: 5)
-        #expect(paths.count == 5)
-        #expect(Set(paths).count == paths.count)
-        #expect(try snapshot() == blank)
-    }
-}
 
 /// The carousel engine returns, rather than sleeping again, once five covers fail.
 @MainActor
@@ -586,6 +491,32 @@ func artworkEngineStopsAfterPoolFailureBudget() async throws {
     #expect((await transport.requestedPaths()).count == 5)
     #expect(clock.pendingDeadlines.isEmpty)
     #expect(!engine.state.hasImage)
+}
+
+/// Three initial failures retry on the dwell; a valid fourth cover is not hidden by them.
+@MainActor
+@Test(.timeLimit(.minutes(10)))
+func artworkInitialFailuresRetryAfterDwellAndAllowFourthCover() async throws {
+    let clock = ManualTestClock()
+    let url = try #require(Bundle.module.url(forResource: "pulse", withExtension: "png"))
+    let transport = ArtworkResponseTransport(data: try Data(contentsOf: url), failures: [], failFirstRequests: 3)
+    let client = try FestivalAPI(transport: ArtworkPoolTransport())
+    let session = FestivalSession(factory: { client }, artwork: ArtworkCache(transport: transport))
+    _ = try await session.catalog()
+    let engine = ArtworkCarouselEngine(session: session)
+    let paths = session.artworkPaths
+    let run = Task { await engine.play(paths, maxPixels: 64, policy: artworkPlaybackPolicy(artCount: paths.count), clock: clock) }
+    defer { run.cancel() }
+    await clock.sleepers(atLeast: 1)
+    #expect((await transport.requestedPaths()).count == 3)
+    #expect(!engine.state.hasImage)
+    clock.advance(by: ArtworkTransitionSchedule.dwell)
+    await clock.sleepers(atLeast: 1)
+    #expect(engine.state.hasImage)
+    let requests = await transport.requestedPaths()
+    #expect(requests.count == 5 && Set(requests).count == requests.count)
+    run.cancel()
+    await run.value
 }
 
 /// The original PWA uses ten bounded six-second zoom/pan presets.
@@ -680,157 +611,47 @@ func artworkEngineStopsAfterPoolFailureBudget() async throws {
     #expect(overlay.opacity(at: .distantPast, stillBackground: true) == 1)
 }
 
-/// Data Saver must remove both the cover and dim layer rather than downloading.
+
+
+
+
+
+/// The native backdrop uses aspect fill and crops a wide cover evenly, rather than
+/// stretching its edge colours into the host.
 @MainActor
-@Test func artworkBackdropDimsRealPixelsButDataSavingUsesTheBaseSurface() throws {
-    let image = try fixtureCover()
-    let session = FestivalSession(factory: { throw FestivalAPIError.invalidResource })
-    func snapshot(preview: CGImage?, constrained: Bool) throws -> Data {
-        let renderer = ImageRenderer(content: ArtworkBackground(
-            mode: .song("/__fixture__/art/pulse.png"), session: session,
-            previewImage: preview, saveDataOverride: constrained
-        ).frame(width: 320, height: 568))
-        renderer.scale = 1
-        let rendered = try #require(renderer.cgImage)
-        return try #require(
-            NSBitmapImageRep(cgImage: rendered).representation(using: .png, properties: [:])
-        )
+@Test func coverAspectFillCoversAndCentres() async throws {
+    let source = try #require(CGContext(
+        data: nil, width: 200, height: 100, bitsPerComponent: 8, bytesPerRow: 800,
+        space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+    ))
+    source.setFillColor(red: 1, green: 0, blue: 0, alpha: 1)
+    source.fill(CGRect(x: 0, y: 0, width: 50, height: 100))
+    source.setFillColor(red: 0, green: 1, blue: 0, alpha: 1)
+    source.fill(CGRect(x: 50, y: 0, width: 100, height: 100))
+    source.setFillColor(red: 0, green: 0, blue: 1, alpha: 1)
+    source.fill(CGRect(x: 150, y: 0, width: 50, height: 100))
+    let image = try #require(source.makeImage())
+    let (session, _) = try akArtworkEquivalenceSession(image: image)
+    let raw = "/__fixture__/art/centred.png"
+    try await akArtworkEquivalenceSeed(session, raw: raw)
+    session.backgroundCoordinator.appear(UUID(), mode: .song(raw), visible: true)
+    let (host, window) = akArtworkEquivalenceHost(session)
+    defer { window.close() }
+    let root = try #require(host.layer)
+    try await akJourneyAwait { akMountedArtwork(root) != nil }
+    let artwork = try #require(akMountedArtwork(root))
+    #expect(artwork.contentsGravity == .resizeAspectFill)
+    #expect(artwork.frame == host.bounds)
+    #expect(!host.isAccessibilityElement())
+    let capture = try #require(CGContext(
+        data: nil, width: 100, height: 100, bitsPerComponent: 8, bytesPerRow: 400,
+        space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+    ))
+    artwork.render(in: capture)
+    let pixels = try #require(capture.data).assumingMemoryBound(to: UInt8.self)
+    defer { withExtendedLifetime(capture) {} }
+    for x in [10, 50, 90] {
+        let offset = (50 * 100 + x) * 4
+        #expect(pixels[offset] < 10 && pixels[offset + 1] > 240 && pixels[offset + 2] < 10)
     }
-    let shown = try snapshot(preview: image, constrained: false)
-    let saved = try snapshot(preview: image, constrained: true)
-    let noArt = try snapshot(preview: nil, constrained: true)
-    #expect(shown != saved)
-    #expect(saved == noArt)
-
-    let blankRenderer = ImageRenderer(content: ArtworkBackground(
-        mode: .song(nil), session: session, saveDataOverride: false
-    ).frame(width: 320, height: 568))
-    blankRenderer.scale = 1
-    let blankImage = try #require(blankRenderer.cgImage)
-    let blank = try #require(
-        NSBitmapImageRep(cgImage: blankImage).representation(using: .png, properties: [:])
-    )
-    #expect(blank == saved)
-}
-
-/// In-app contrast and transparency toggles must alter composited artwork.
-@MainActor
-@Test func artworkOverridesAlterHostedPagePixels() throws {
-    let suiteName = "fst.artwork-visual.\(UUID().uuidString)"
-    let preferences = try #require(UserDefaults(suiteName: suiteName))
-    defer { preferences.removePersistentDomain(forName: suiteName) }
-    let session = FestivalSession(factory: { throw FestivalAPIError.invalidResource })
-    let image = try fixtureCover()
-    func snapshot(preview: CGImage?) throws -> Data {
-        let content = ArtworkBackground(
-            mode: .song("/__fixture__/art/pulse.png"), session: session,
-            previewImage: preview, saveDataOverride: false
-        )
-        let renderer = ImageRenderer(content: content.defaultAppStorage(preferences)
-            .frame(width: 320, height: 568))
-        renderer.scale = 1
-        let rendered = try #require(renderer.cgImage)
-        return try #require(
-            NSBitmapImageRep(cgImage: rendered).representation(using: .png, properties: [:])
-        )
-    }
-    let normal = try snapshot(preview: image)
-    preferences.set(true, forKey: "fst.accessibility.moreContrast")
-    let contrasted = try snapshot(preview: image)
-    #expect(normal != contrasted)
-
-    preferences.set(true, forKey: "fst.accessibility.lessTransparency")
-    let opaque = try snapshot(preview: image)
-    let blank = try snapshot(preview: nil)
-    #expect(contrasted != opaque)
-    #expect(opaque == blank)
-}
-
-/// The 100-cover catalogue feeds the same original art compositor as Detail.
-@MainActor
-@Test func carouselBackdropRendersCatalogArtWithoutPrefetchingOtherCovers() async throws {
-    let client = try FestivalAPI(transport: ArtworkPoolTransport())
-    let session = FestivalSession(factory: { client })
-    _ = try await session.catalog()
-    let image = try fixtureCover()
-    func snapshot(constrained: Bool) throws -> Data {
-        let renderer = ImageRenderer(content: ArtworkBackground(
-            mode: .carousel, session: session, previewImage: image,
-            saveDataOverride: constrained
-        ).frame(width: 320, height: 568))
-        renderer.scale = 1
-        let rendered = try #require(renderer.cgImage)
-        return try #require(
-            NSBitmapImageRep(cgImage: rendered).representation(using: .png, properties: [:])
-        )
-    }
-    let art = try snapshot(constrained: false)
-    let saved = try snapshot(constrained: true)
-    #expect(art != saved)
-    #expect(session.artworkPaths.count == 100)
-}
-
-/// A hosted macOS static backdrop should load, decode and visibly dim fixture art.
-@MainActor
-@Test func liveStaticBackdropChangesRealRenderedPixels() async throws {
-    let url = try #require(Bundle.module.url(forResource: "pulse", withExtension: "png"))
-    let transport = ArtworkFixtureTransport(data: try Data(contentsOf: url))
-    let client = try FestivalAPI(baseURL: URL(string: "http://127.0.0.1:8765")!)
-    let session = FestivalSession(
-        factory: { client }, artwork: ArtworkCache(transport: transport)
-    )
-    let renderer = ImageRenderer(content: ArtworkBackground(
-        mode: .song("/__fixture__/art/pulse.png"), session: session,
-        saveDataOverride: false
-    ).environment(\.scenePhase, .active).frame(width: 320, height: 568))
-    renderer.scale = 1
-    func snapshot() throws -> Data {
-        let image = try #require(renderer.cgImage)
-        return try #require(
-            NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
-        )
-    }
-    let initial = try snapshot()
-    var updated = initial
-    for _ in 0..<20 where updated == initial {
-        try await Task.sleep(for: .milliseconds(50))
-        updated = try snapshot()
-    }
-    #expect(updated != initial)
-    #expect(await transport.requestCount() == 1)
-}
-
-/// Global-queue Low Power notifications must not break the live hosted view.
-@MainActor
-@Test func backdropReceivesBackgroundPowerNotificationOnTheMainQueue() async throws {
-    let image = try fixtureCover()
-    let session = FestivalSession(factory: { throw FestivalAPIError.invalidResource })
-    let renderer = ImageRenderer(content: ArtworkBackground(
-        mode: .song("/__fixture__/art/pulse.png"), session: session,
-        previewImage: image, saveDataOverride: false
-    ).environment(\.scenePhase, .active).frame(width: 320, height: 568))
-    renderer.scale = 1
-    _ = try #require(renderer.cgImage)
-    await withCheckedContinuation { continuation in
-        DispatchQueue.global().async {
-            NotificationCenter.default.post(
-                name: .NSProcessInfoPowerStateDidChange, object: nil
-            )
-            continuation.resume()
-        }
-    }
-    try await Task.sleep(for: .milliseconds(50))
-    let after = try #require(renderer.cgImage)
-    #expect(after.width == 320 && after.height == 568)
-}
-
-/// The song cover's Canvas draws like `scaledToFill`: a square cover on a portrait iPad
-/// window is screen-height square and centred (the {-188, 0, 1210, 1210} frame the old
-/// `Image` view reported; Lane A11Y4).
-@Test func coverAspectFillCoversAndCentres() {
-    let rect = CoverLayerView.aspectFill(CGSize(width: 1024, height: 1024), in: CGSize(width: 834, height: 1210))
-    #expect(rect == CGRect(x: -188, y: 0, width: 1210, height: 1210))
-    let wide = CoverLayerView.aspectFill(CGSize(width: 200, height: 100), in: CGSize(width: 100, height: 100))
-    #expect(wide == CGRect(x: -50, y: 0, width: 200, height: 100))
-    #expect(CoverLayerView.aspectFill(.zero, in: CGSize(width: 10, height: 20)) == CGRect(x: 0, y: 0, width: 10, height: 20))
 }

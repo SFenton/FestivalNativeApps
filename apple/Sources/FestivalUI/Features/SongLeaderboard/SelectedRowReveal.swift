@@ -1,4 +1,5 @@
-import SwiftUI
+import Foundation
+
 
 // MARK: - Selected row reveal
 
@@ -59,64 +60,14 @@ enum SelectedRowReveal {
     static var loadFadesPlay: Bool {
         !DebugAnimationOverride.stillBackground || DebugAnimationOverride.keepFades
     }
-
-    /// Scroll a loaded page to a row and centre it, once its entrance has finished.
-    ///
-    /// - Parameters:
-    ///   - id: The row's `id` in the page's `ForEach`.
-    ///   - proxy: The page's scroll proxy.
-    ///   - reduceMotion: Whether the system Reduce Motion is on (with the in-app setting,
-    ///     the scroll is instant and does not wait for fades).
-    ///   - staggerIndex: The row's entrance position (its card's on a board, #614), or nil
-    ///     for a block-fade page.
-    ///   - fadesEnabled: Whether the page's load fades play (off in frozen UI-test runs).
-    ///   - scope: The page's fade scope: a reader who already scrolled cancels the reveal,
-    ///     rows the scroll realizes fade in with its rush, and the scroll waits for the
-    ///     page's content reveal to end.
-    /// - Returns: False when the reveal was cancelled before scrolling.
-    @discardableResult
-    static func reveal<ID: Hashable>(
-        _ id: ID, proxy: ScrollViewProxy, reduceMotion: Bool, staggerIndex: Int? = nil,
-        fadesEnabled: Bool = loadFadesPlay, scope: FestivalFadeInScope? = nil
-    ) async -> Bool {
-        let instant = reduceMotion || appReduceMotion
-        let animates = fadesEnabled && !instant
-        // Rows past the first screen that the list builds early wait for this scroll.
-        let expectation = animates ? scope?.expectAutomaticScroll() : nil
-        try? await Task.sleep(for: wait(staggerIndex: staggerIndex, animates: animates))
-        // The rows' full height: a scroll to a row past the content's current end stops
-        // short and stays there.
-        await scope?.contentRevealed()
-        guard !Task.isCancelled else {
-            scope?.endAutomaticScrollExpectation(expectation)
-            return false
-        }
-        // The reader scrolled while the page was fading in: leave them where they are.
-        if scope?.hasScrolled == true {
-            scope?.endAutomaticScrollExpectation(expectation)
-            return true
-        }
-        if !animates {
-            scope?.endAutomaticScrollExpectation(expectation)
-        }
-        if instant {
-            var transaction = Transaction()
-            transaction.disablesAnimations = true
-            withTransaction(transaction) { proxy.scrollTo(id, anchor: .center) }
-        } else {
-            scope?.prepareForAutomaticScroll(lasting: scrollDuration)
-            withAnimation(.easeInOut(duration: scrollDuration)) { proxy.scrollTo(id, anchor: .center) }
-        }
-        return true
-    }
 }
 
 // MARK: - Board card entrance
 
 /// The entrance of a board's one group card (Solo and band song boards, Full Rankings):
 /// the card and every row in it fade in as one unit, never row by row (owner, #614).
-/// Each row segment applies ``SwiftUICore/View/festivalCardSegmentFadeIn(cardIndex:)``
-/// with this index, and the selected-row reveal waits for it.
+/// Each native row segment applies the card entrance with this index, and the
+/// selected-row reveal waits for it.
 enum BoardCardEntrance {
     /// The board card's place in its page's entrance: first, the page's only card (Full
     /// Rankings' title and count fade at once, before it).

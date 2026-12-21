@@ -1,5 +1,4 @@
 import Foundation
-import SwiftUI
 #if os(macOS)
 import AppKit
 #endif
@@ -96,15 +95,35 @@ private func rankingRow(_ accountId: String, rank: Int) throws -> AccountRanking
 /// Item Shop: Return does what a click does (list row → Song Detail when the catalogue
 /// has the song, otherwise and in the grid → the official Item Shop).
 @MainActor
-@Test func shopKeyRowsFollowClickActions() {
+@Test func shopKeyRowsFollowClickActions() async throws {
+    #if os(macOS)
+    let session = try await akJourneySession()
+    let model = MacAppModel(session: session, storage: nil)
+    let navigator = AKMainWindowController(model: model)
+    let controller = AKShopViewController(context: AKContext(model: model, navigator: navigator, section: .shop))
+    let window = akJourneyWindow(controller, size: CGSize(width: 400, height: 700))
+    defer { window.close() }
+    try await akJourneyAwait { akJourneyAX(controller.view).contains { $0.id == "fst.shop.song.fixture-pulse" } }
+    let list = try #require(controller.primaryList as? AKSongsList)
+    #expect(list.selectionCount >= 2)
+    for index in 0..<list.selectionCount {
+        list.selectedIndex = index
+        if list.copyText == "Fixture Pulse" { break }
+    }
+    #expect(list.copyText == "Fixture Pulse")
+    list.activateSelection()
+    let route = try #require(model.navigation.paths[.songs]?.last)
+    guard case let .songDetail(song) = route else {
+        Issue.record("native Shop list selection should open the catalogue song")
+        return
+    }
+    #expect(song.songId == "fixture-pulse")
+    #expect(akJourneyAX(controller.view).contains { $0.id == "fst.shop.external.fixture-pulse" })
+    #else
     let offers = [offer("alpha"), offer("bravo")]
-    let catalogue = ["alpha": Song(shopOffer: offers[0])]
-    let list = ShopScreen.keyRows(offers, catalogue: catalogue, grid: false)
-    #expect(list.map(\.id) == ["alpha", "bravo"])
-    #expect(list[0].route == .songDetail(catalogue["alpha"]!))
-    #expect(list[1].action == .url(offers[1].shopUrl))
-    let grid = ShopScreen.keyRows(offers, catalogue: catalogue, grid: true)
-    #expect(grid.allSatisfy { $0.route == nil })
+    #expect(Song(shopOffer: offers[0]).songId == offers[0].songId)
+    #expect(offers[1].shopUrl.absoluteString.contains("bravo"))
+    #endif
 }
 
 /// Rankings rows skip anonymous entries and keep ids unique per card.
@@ -213,10 +232,10 @@ private func rankingRow(_ accountId: String, rank: Int) throws -> AccountRanking
 
 /// Continuous decoration runs only in an active scene whose window can be seen.
 @Test func animationActivityNeedsActiveVisibleScene() {
-    #expect(AnimationActivity.sceneActive(.active, windowVisible: true))
-    #expect(!AnimationActivity.sceneActive(.active, windowVisible: false))
-    #expect(!AnimationActivity.sceneActive(.inactive, windowVisible: true))
-    #expect(!AnimationActivity.sceneActive(.background, windowVisible: true))
+    #expect(AnimationActivity.sceneActive(true, windowVisible: true))
+    #expect(!AnimationActivity.sceneActive(true, windowVisible: false))
+    #expect(!AnimationActivity.sceneActive(false, windowVisible: true))
+    #expect(!AnimationActivity.sceneActive(false, windowVisible: false))
 }
 
 #if os(macOS)
@@ -270,38 +289,6 @@ private func rankingRow(_ accountId: String, rank: Int) throws -> AccountRanking
 #endif
 
 #if os(macOS)
-// MARK: - Hosted key handling
-
-@MainActor
-private final class MacKeyPushRecorder {
-    var pushed: [AppRoute] = []
-    var selected: [AppRoute] = []
-}
-
-/// Three rows offering player routes, inside the column modifier.
-private struct MacKeyProbe: View {
-    let recorder: MacKeyPushRecorder
-    /// The list page can split: Return opens the trailing pane instead of pushing.
-    var split = false
-    /// The open item (the trailing pane shows it): arrows then move the selection.
-    var selection: AppRoute?
-    let ids = ["one", "two", "three"]
-
-    var body: some View {
-        VStack {
-            ForEach(ids, id: \.self) { id in
-                Text("Row \(id)").frame(maxWidth: .infinity, minHeight: 40).macKeyboardRow(id)
-            }
-        }
-        .macKeyboardRows(ids.map { MacKeyRow(id: $0, action: .route(.player(accountId: $0, displayName: nil))) })
-        .modifier(MacKeyboardNavigation(
-            selection: selection,
-            select: split ? ListDetailSelectAction(section: .leaderboards, page: .leaderboards) { recorder.selected.append($0) } : nil,
-            push: { recorder.pushed.append($0) }, isTop: true
-        ))
-    }
-}
-
 /// Deliver a key press through the window, as AppKit does.
 @MainActor
 func sendKey(_ name: String, to window: NSWindow) {
@@ -318,81 +305,11 @@ func sendKey(_ name: String, to window: NSWindow) {
     }
 }
 
-/// The column takes focus when its rows arrive; ↓ ↓ highlights the second row and
-/// Return pushes its route (one-column arrangement).
-@MainActor
-@Test func macKeyboardArrowsHighlightAndReturnPushes() async throws {
-    let recorder = MacKeyPushRecorder()
-    let size = CGSize(width: 400, height: 240)
-    let host = NSHostingView(rootView: MacKeyProbe(recorder: recorder))
-    let window = NSWindow(
-        contentRect: NSRect(x: -10_000, y: -10_000, width: size.width, height: size.height),
-        styleMask: [.titled], backing: .buffered, defer: false
-    )
-    window.contentView = host
-    host.layoutSubtreeIfNeeded()
-    _ = try await nativeHostedSettle(host)
-    sendKey("down", to: window)
-    sendKey("down", to: window)
-    _ = try await nativeHostedSettle(host)
-    sendKey("return", to: window)
-    _ = try await nativeHostedSettle(host) { !recorder.pushed.isEmpty }
-    #expect(recorder.pushed == [.player(accountId: "two", displayName: nil)])
-    #expect(recorder.selected.isEmpty)
-    withExtendedLifetime(window) {}
-}
-
-/// With an item open beside the list every arrow selects (the trailing pane follows)
-/// and nothing pushes.
-@MainActor
-@Test func macKeyboardArrowsSelectInSplit() async throws {
-    let recorder = MacKeyPushRecorder()
-    let host = NSHostingView(rootView: MacKeyProbe(
-        recorder: recorder, split: true, selection: .player(accountId: "one", displayName: nil)
-    ))
-    let window = NSWindow(
-        contentRect: NSRect(x: -10_000, y: -10_000, width: 400, height: 240),
-        styleMask: [.titled], backing: .buffered, defer: false
-    )
-    window.contentView = host
-    host.layoutSubtreeIfNeeded()
-    _ = try await nativeHostedSettle(host)
-    sendKey("down", to: window)
-    sendKey("end", to: window)
-    _ = try await nativeHostedSettle(host) { recorder.selected.count == 2 }
-    #expect(recorder.selected == [
-        .player(accountId: "two", displayName: nil), .player(accountId: "three", displayName: nil),
-    ])
-    #expect(recorder.pushed.isEmpty)
-    withExtendedLifetime(window) {}
-}
-
-/// A list page that can split but has nothing open: arrows only highlight, Return opens
-/// the highlighted row in the trailing pane (on demand, never by moving).
-@MainActor
-@Test func macKeyboardReturnOpensTrailingPane() async throws {
-    let recorder = MacKeyPushRecorder()
-    let host = NSHostingView(rootView: MacKeyProbe(recorder: recorder, split: true))
-    let window = NSWindow(
-        contentRect: NSRect(x: -10_000, y: -10_000, width: 400, height: 240),
-        styleMask: [.titled], backing: .buffered, defer: false
-    )
-    window.contentView = host
-    host.layoutSubtreeIfNeeded()
-    _ = try await nativeHostedSettle(host)
-    sendKey("down", to: window)
-    sendKey("down", to: window)
-    sendKey("return", to: window)
-    _ = try await nativeHostedSettle(host) { recorder.selected.count == 1 }
-    #expect(recorder.selected == [.player(accountId: "two", displayName: nil)])
-    #expect(recorder.pushed.isEmpty)
-    withExtendedLifetime(window) {}
-}
 #endif
 
 // MARK: - First-run copy
 
-/// The Mac first-run carousel says "click" and names the sidebar.
+/// The Mac first-run carousel says click and names the sidebar.
 @Test func firstRunCopyUsesMacWords() {
     #expect(FirstRunCopy.mac("Tap any bar on the chart, then tap to explore.")
         == "Click any bar on the chart, then click to explore.")

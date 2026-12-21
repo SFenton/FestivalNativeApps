@@ -364,6 +364,8 @@ final class UKFeedbackFormViewController: UIViewController, UKModalScrollProvidi
             return attributes
         }
         attachMenuButton.configuration = configuration
+        attachMenuButton.isAccessibilityElement = true
+        attachMenuButton.accessibilityLabel = configuration.title
         attachMenuButton.titleLabel?.adjustsFontForContentSizeCategory = true
         attachMenuButton.titleLabel?.numberOfLines = 0
         attachMenuButton.contentHorizontalAlignment = .leading

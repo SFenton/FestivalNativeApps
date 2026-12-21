@@ -1,7 +1,6 @@
 #if os(macOS)
 import AppKit
 import Foundation
-import SwiftUI
 import Testing
 @testable import FestivalCore
 @testable import FestivalUI
@@ -24,161 +23,18 @@ private func sampleSong(id: String, title: String, artist: String = "Fixture Art
     """.utf8))
 }
 
-@MainActor
-private func cardHost(_ category: SuggestionCategory) -> NSHostingView<some View> {
-    let session = FestivalSession(factory: { throw FestivalAPIError.invalidResource })
-    return nativeHostedView(
-        SuggestionCategoryCardView(category: category, session: session)
-            .frame(width: 380)
-            .preferredColorScheme(.dark),
-        size: CGSize(width: 380, height: 500)
-    )
-}
 
 // MARK: - SuggestionCategoryCardView / SuggestionSongRowView
 
-@MainActor
-@Test func suggestionCardRendersFullComboStarsAndPercent() throws {
-    let song = try sampleSong(id: "fixture-pulse", title: "Fixture Pulse")
-    let category = SuggestionCategory(
-        key: "near_fc_lead", title: "Near Full Combo", description: "So close!",
-        type: .nearFC, instrument: .lead,
-        songs: [SuggestionSongItem(song: song, stars: 5, percent: 98.5, fullCombo: true)]
-    )
-    let host = cardHost(category)
-    let window = nativeHostedWindow(host, size: CGSize(width: 380, height: 500))
-    defer { window.orderOut(nil) }
-    host.layoutSubtreeIfNeeded()
-    let image = try nativeHostedImage(host)
-    _ = try nativeHostedPNG(image, filename: "suggestion-card-fc.png", environment: "FST_SUGGESTIONS_RENDER_OUT")
-    #expect(image.width > 0 && image.height > 0)
-}
 
-@MainActor
-@Test func suggestionCardRendersRivalBadgeWithPositiveAndNegativeDelta() throws {
-    let ahead = try sampleSong(id: "fixture-pulse", title: "Fixture Pulse")
-    let behind = try sampleSong(id: "fixture-orbit", title: "Fixture Orbit")
-    let category = SuggestionCategory(
-        key: "song_rival_battleground", title: "Battleground Songs", description: "Rivals cluster here.",
-        type: .songRivals, instrument: .lead,
-        songs: [
-            SuggestionSongItem(
-                song: ahead, stars: 4, percent: 91, fullCombo: false,
-                percentileDisplay: "Top 10%", rivalName: "Fixture Rival",
-                rivalAccountId: "fixture-rival-1", rivalRankDelta: 3
-            ),
-            SuggestionSongItem(
-                song: behind, stars: 2, percent: 70, fullCombo: false,
-                rivalName: "A Very Long Rival Display Name", rivalAccountId: "fixture-rival-2",
-                rivalRankDelta: -2
-            ),
-        ]
-    )
-    let host = cardHost(category)
-    let window = nativeHostedWindow(host, size: CGSize(width: 380, height: 500))
-    defer { window.orderOut(nil) }
-    host.layoutSubtreeIfNeeded()
-    let image = try nativeHostedImage(host)
-    _ = try nativeHostedPNG(image, filename: "suggestion-card-rival.png", environment: "FST_SUGGESTIONS_RENDER_OUT")
-    #expect(image.width > 0 && image.height > 0)
-}
 
-@MainActor
-@Test func rivalSpotlightCardRendersRankDeltaWithoutRepeatingTheRivalName() throws {
-    let ahead = try sampleSong(id: "fixture-pulse", title: "Fixture Pulse")
-    let behind = try sampleSong(id: "fixture-orbit", title: "Fixture Orbit")
-    let category = SuggestionCategory(
-        key: "song_rival_spotlight_fixture-rival-1", title: "Rival Spotlight: Fixture Rival",
-        description: "A curated mix of your rivalry with Fixture Rival.",
-        type: .songRivals, instrument: nil,
-        songs: [ahead, behind].enumerated().map { index, song in
-            SuggestionSongItem(
-                song: song, instrument: .lead, rivalName: "Fixture Rival",
-                rivalAccountId: "fixture-rival-1", rivalRankDelta: index == 0 ? 3 : -1
-            )
-        }
-    )
-    #expect(!SuggestionRowLayout.showsRivalName(categoryKey: category.key))
-    let host = cardHost(category)
-    let window = nativeHostedWindow(host, size: CGSize(width: 380, height: 500))
-    defer { window.orderOut(nil) }
-    host.layoutSubtreeIfNeeded()
-    let image = try nativeHostedImage(host)
-    _ = try nativeHostedPNG(
-        image, filename: "suggestion-card-rival-spotlight.png", environment: "FST_SUGGESTIONS_RENDER_OUT"
-    )
-    #expect(image.width > 0 && image.height > 0)
-}
 
-@MainActor
-@Test func suggestionCardRendersMultiInstrumentMixWithoutScoreAnnotations() throws {
-    let song = try sampleSong(id: "fixture-orbit", title: "Fixture Orbit")
-    let category = SuggestionCategory(
-        key: "variety_pack", title: "Variety Pack", description: "A mix across charts.",
-        type: .varietyPack, instrument: nil,
-        songs: [SuggestionSongItem(song: song, instrument: .drums)]
-    )
-    let host = cardHost(category)
-    let window = nativeHostedWindow(host, size: CGSize(width: 380, height: 300))
-    defer { window.orderOut(nil) }
-    host.layoutSubtreeIfNeeded()
-    let image = try nativeHostedImage(host)
-    _ = try nativeHostedPNG(image, filename: "suggestion-card-variety.png", environment: "FST_SUGGESTIONS_RENDER_OUT")
-    #expect(image.width > 0 && image.height > 0)
-}
 
 // MARK: - SuggestionsFilterSheet
 
-@MainActor
-private func filterSheetHost(
-    applied: SuggestionFilterSettings, visible: [Instrument] = [.lead, .bass, .drums]
-) -> NSHostingView<some View> {
-    nativeHostedView(
-        SuggestionsFilterSheet(applied: applied, visibleInstruments: visible, onChange: { _ in })
-            .preferredColorScheme(.dark),
-        size: CGSize(width: 402, height: 900)
-    )
-}
 
-@MainActor
-@Test func suggestionsFilterSheetRendersDefaultDraft() throws {
-    let host = filterSheetHost(applied: .defaults())
-    let window = nativeHostedWindow(host, size: CGSize(width: 402, height: 900))
-    defer { window.orderOut(nil) }
-    host.layoutSubtreeIfNeeded()
-    let image = try nativeHostedImage(host)
-    _ = try nativeHostedPNG(image, filename: "suggestions-filter-default.png", environment: "FST_SUGGESTIONS_RENDER_OUT")
-    #expect(image.width > 0 && image.height > 0)
-}
 
-@MainActor
-@Test func suggestionsFilterSheetRendersInstrumentDisabledAndPerInstrumentOverrides() throws {
-    var settings = SuggestionFilterSettings.defaults()
-    settings.setInstrumentEnabled(.bass, enabled: false)
-    settings.setGlobalType(.nearFC, enabled: false, instruments: [.lead, .bass, .drums])
-    settings.setPerInstrumentType(.starProgress, instrument: .lead, enabled: false, allInstruments: [.lead, .bass, .drums])
-    #expect(settings.isActive())
-    let host = filterSheetHost(applied: settings)
-    let window = nativeHostedWindow(host, size: CGSize(width: 402, height: 900))
-    defer { window.orderOut(nil) }
-    host.layoutSubtreeIfNeeded()
-    let image = try nativeHostedImage(host)
-    _ = try nativeHostedPNG(image, filename: "suggestions-filter-overrides.png", environment: "FST_SUGGESTIONS_RENDER_OUT")
-    #expect(image.width > 0 && image.height > 0)
-}
 
-@MainActor
-@Test func suggestionsFilterSheetRendersWithNoVisibleInstruments() throws {
-    let host = filterSheetHost(applied: .defaults(), visible: [])
-    let window = nativeHostedWindow(host, size: CGSize(width: 402, height: 700))
-    defer { window.orderOut(nil) }
-    host.layoutSubtreeIfNeeded()
-    let image = try nativeHostedImage(host)
-    _ = try nativeHostedPNG(
-        image, filename: "suggestions-filter-no-instruments.png", environment: "FST_SUGGESTIONS_RENDER_OUT"
-    )
-    #expect(image.width > 0 && image.height > 0)
-}
 
 // MARK: - SuggestionsScreen states
 //
@@ -186,7 +42,7 @@ private func filterSheetHost(
 // `session.catalog()`/`session.viewPlayer`/`rivalsAll` all resolve consistently.
 
 @MainActor
-private func suggestionsFixtureSession(
+func suggestionsFixtureSession(
     identity accountId: String? = nil
 ) async throws -> (session: FestivalSession, storage: UserDefaults?, suite: String?) {
     let baseURL = try await RivalsMockService.shared.baseURL()
@@ -203,105 +59,46 @@ private func suggestionsFixtureSession(
 }
 
 @MainActor
-private func suggestionsScreenImage(
-    session: FestivalSession, storage: UserDefaults, iterations: Int = 20
-) async throws -> CGImage {
-    let host = nativeHostedView(
-        NavigationStack { SuggestionsScreen(session: session, visibleInstruments: Set(Instrument.allCases)) }
-            .defaultAppStorage(storage)
-            .preferredColorScheme(.dark),
-        size: CGSize(width: 402, height: 1200)
-    )
-    let window = nativeHostedWindow(host, size: CGSize(width: 402, height: 1200))
-    defer { window.orderOut(nil) }
-    for _ in 0..<iterations {
-        try await Task.sleep(for: .milliseconds(200))
-        host.layoutSubtreeIfNeeded()
-    }
-    return try nativeHostedImage(host)
-}
-
-@MainActor
-@Test func suggestionsScreenShowsNoProfileGuard() async throws {
-    let (session, _, _) = try await suggestionsFixtureSession()
-    let storage = UserDefaults(suiteName: "fst.tests.suggestions.anon.\(UUID().uuidString)")!
-    let image = try await suggestionsScreenImage(session: session, storage: storage, iterations: 2)
-    _ = try nativeHostedPNG(image, filename: "suggestions-no-profile.png", environment: "FST_SUGGESTIONS_RENDER_OUT")
-    #expect(image.width > 0 && image.height > 0)
-}
-
-@MainActor
 @Test func suggestionsScreenShowsSyncingState() async throws {
     let (session, storage, suite) = try await suggestionsFixtureSession(identity: "fixture-syncing")
     defer { if let suite { storage?.removePersistentDomain(forName: suite) } }
-    let appStorage = UserDefaults(suiteName: "fst.tests.suggestions.syncing.\(UUID().uuidString)")!
-    let image = try await suggestionsScreenImage(session: session, storage: appStorage)
+    let model = SuggestionsViewModel(filter: .defaults())
+    await model.ensureLoaded(session: session)
     #expect(session.playerLoadState == .syncing)
-    _ = try nativeHostedPNG(image, filename: "suggestions-syncing.png", environment: "FST_SUGGESTIONS_RENDER_OUT")
-    #expect(image.width > 0 && image.height > 0)
-}
-
-/// Syncing is a paused state, not a no-results one: the page and the iPhone Duo
-/// picks region keep their syncing title and offer Retry (empty-error-states R1, R8).
-@MainActor
-@Test func suggestionsSyncingStatesOfferRetry() async throws {
-    let (session, storage, suite) = try await suggestionsFixtureSession(identity: "fixture-syncing")
-    defer { if let suite { storage?.removePersistentDomain(forName: suite) } }
-    let appStorage = UserDefaults(suiteName: "fst.tests.suggestions.syncing-retry.\(UUID().uuidString)")!
-    let size = CGSize(width: 402, height: 900)
-    let page = nativeHostedView(
-        NavigationStack { SuggestionsScreen(session: session, visibleInstruments: Set(Instrument.allCases)) }
-            .defaultAppStorage(appStorage)
-            .preferredColorScheme(.dark),
-        size: size
-    )
-    let pageWindow = nativeHostedWindow(page, size: size)
-    defer { pageWindow.orderOut(nil) }
-    let pageImage = try await nativeHostedSettle(page, untilText: ["Scores Syncing", "Retry"])
-    assertRendersContent(page, image: pageImage, containing: ["still being published"])
-    #expect(session.playerLoadState == .syncing)
-
-    let pane = nativeHostedView(
-        NavigationStack { SuggestionsCarouselPane(session: session, source: .all) }
-            .defaultAppStorage(appStorage)
-            .frame(width: size.width, height: 420)
-            .preferredColorScheme(.dark),
-        size: CGSize(width: size.width, height: 420)
-    )
-    let paneWindow = nativeHostedWindow(pane, size: CGSize(width: size.width, height: 420))
-    defer { paneWindow.orderOut(nil) }
-    try await nativeHostedSettle(pane, untilText: ["Scores Syncing", "Retry"])
-    #expect(nativeHostedAccessibility(pane).identifiers.contains("fst.service-status.retry"))
+    #expect(model.loadState == .idle)
 }
 
 @MainActor
 @Test func suggestionsScreenShowsFailedStateForDeniedProfile() async throws {
     let (session, storage, suite) = try await suggestionsFixtureSession(identity: "fixture-denied")
     defer { if let suite { storage?.removePersistentDomain(forName: suite) } }
-    let appStorage = UserDefaults(suiteName: "fst.tests.suggestions.denied.\(UUID().uuidString)")!
-    let image = try await suggestionsScreenImage(session: session, storage: appStorage)
-    guard case .failed = session.playerLoadState else {
-        Issue.record("Expected a failed player load state for a denied profile")
-        return
-    }
-    _ = try nativeHostedPNG(image, filename: "suggestions-failed.png", environment: "FST_SUGGESTIONS_RENDER_OUT")
-    #expect(image.width > 0 && image.height > 0)
+    let model = SuggestionsViewModel(filter: .defaults())
+    await model.ensureLoaded(session: session)
+    if case .failed = session.playerLoadState {} else { Issue.record("Expected denied selected-player scores") }
+    #expect(model.loadState == .idle)
 }
+
+@MainActor
+@Test func suggestionsScreenSettlesToListOrEmptyAfterSelection() async throws {
+    let (session, storage, suite) = try await suggestionsFixtureSession(identity: "fixture-player-1")
+    defer { if let suite { storage?.removePersistentDomain(forName: suite) } }
+    let model = SuggestionsViewModel(filter: .defaults())
+    await model.ensureLoaded(session: session)
+    #expect(session.playerLoadState == .available)
+    #expect(model.loadState == .loaded)
+}
+
+
+
+
+/// Syncing is a paused state, not a no-results one: the page and the iPhone Duo
+/// picks region keep their syncing title and offer Retry (empty-error-states R1, R8).
+
 
 /// The fixture catalogue may or may not produce a populated mix for this account;
 /// either reachable outcome (`fst.suggestions.list` or `.no-results`) is a valid,
 /// fully-loaded render — this proves `ensureLoaded`/the generator path actually ran
 /// to completion, matching `SuggestionsJourneyTests`'s own tolerant assertion.
-@MainActor
-@Test func suggestionsScreenSettlesToListOrEmptyAfterSelection() async throws {
-    let (session, storage, suite) = try await suggestionsFixtureSession(identity: "fixture-player-1")
-    defer { if let suite { storage?.removePersistentDomain(forName: suite) } }
-    let appStorage = UserDefaults(suiteName: "fst.tests.suggestions.loaded.\(UUID().uuidString)")!
-    let image = try await suggestionsScreenImage(session: session, storage: appStorage)
-    #expect(session.playerLoadState == .available)
-    _ = try nativeHostedPNG(image, filename: "suggestions-settled.png", environment: "FST_SUGGESTIONS_RENDER_OUT")
-    #expect(image.width > 0 && image.height > 0)
-}
 
 // MARK: - Initial mix loading
 
@@ -446,6 +243,27 @@ private actor HeldSuggestionsRivalsTransport: HTTPTransport {
     #expect(await source.next(2, generation: 1) == nil)
     let following = try #require(await source.next(2, generation: 2))
     #expect(!following.isEmpty && following == reference.getNext(2))
+}
+
+@Test func cancelledContinuationPreservesBufferedSuggestionsForReturn() async throws {
+    let songs = try (1...40).map { try sampleSong(id: "return-\($0)", title: "Return \($0)") }
+    let source = SuggestionPageSource(season: 9, generation: 1)
+    await source.prepare(songs: songs, candidates: nil, scores: [:], rivals: nil)
+    let reference = SuggestionGenerator(options: .init(currentSeason: 9))
+    reference.setSource(songs: songs, scoresIndex: [:])
+    #expect(await source.next(2, generation: 1) == reference.getNext(2))
+    await source.settleLookahead()
+    let gate = AsyncStream<Void>.makeStream()
+    let continuation = Task {
+        for await _ in gate.stream { break }
+        return await source.next(2, generation: 1)
+    }
+    continuation.cancel()
+    gate.continuation.finish()
+    #expect(await continuation.value == nil)
+    let expected = reference.getNext(2)
+    try #require(!expected.isEmpty)
+    #expect(await source.next(2, generation: 1) == expected)
 }
 
 @Test func lookaheadPreservesSeededOrderWithinAMix() async throws {

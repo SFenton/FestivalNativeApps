@@ -21,15 +21,15 @@ The web search modal renders band results with the same `PlayerBandCard`.
 
 1. **R1. Names lead and share one edge.** Each member gets its own line with its name first. Every name in a card, and across the cards of a list, starts on the same edge. A member's value (song score) and instrument icons follow the name, right-aligned on an inline line. The icons never come before the name.
 2. **R2. Inline or stacked for the whole card.** A card draws all its lines inline (name, then value and icons) only when every member fits: the name's one-line width clamped to 96…180, plus 8 before the value and 8 before the icons. Otherwise, and always at large text, every line stacks: the name on its own line, then its value and icons wrapping under it from the same leading edge. A card never mixes inline and stacked lines.
-3. **R3. Long names stay in their column.** On an inline line the name takes the space left by the trailing icons: UIKit follows [row-text](row-text.md) and tail-truncates at standard size; SwiftUI, Android and Windows keep their existing marquee/tail fallback. Every platform wraps at its accessibility text threshold. It never pushes the icons out of line or moves the leading edge.
-4. **R4. One screen-reader stop per card.** The member lines are decorative inside the card's single accessible element: Search and Player Bands cards read "Members, Size, N appearances", Profile Bands group rows (Android, Windows; owner #596) "Members, N appearances", and song band rows read their own band announcement. Members are never separate TalkBack, VoiceOver or Narrator stops, and instrument icons are not read on their own.
+3. **R3. Long names stay in their column.** On an inline line the name takes the space left by the trailing icons: UIKit follows [row-text](row-text.md) and tail-truncates at standard size; AppKit's Player Bands table uses `AKProfileUI.label`, a wrapping native label rather than a marquee. Android and Windows keep their existing marquee/tail fallback. Every platform wraps at its accessibility text threshold. It never pushes the icons out of line or moves the leading edge. The retired SwiftUI marquee/tail behavior is historical reference only.
+4. **R4. One screen-reader stop per card.** The member lines are decorative inside the card's single accessible element. AppKit Search, Player Bands and Profile Bands read the roster and “N songs together”; Android and Windows Search and Player Bands cards read "Members, Size, N appearances", and their Profile Bands group rows (owner #596) read "Members, N appearances". Song band rows read their own band announcement. Members are never separate TalkBack, VoiceOver or Narrator stops, and instrument icons are not read on their own.
 5. **R5. Not this pattern.** Band Rankings rows show the joined member label ("A + B") in the leaderboard name column ([leaderboard-row](leaderboard-row.md)), with no per-member lines. Band Detail's member cards (one card per member with its own stats) have their own layout, already name-leading.
 
 ## Canonical implementation
 
 | Sub-behavior | Apple | Android | Windows |
 |---|---|---|---|
-| Member lines (R1–R3) | `apple/Sources/FestivalUI/Features/Profile/PlayerBandsScreen.swift` `PlayerBandRow`; `apple/Sources/FestivalUI/Features/SongDetail/SongBandPreviewSection.swift` `SongBandPreviewRow` | `android/app/src/main/java/com/festivalscoretracker/android/ui/bands/BandComponents.kt` `BandMemberRows`; fit rule `android/app/src/main/java/com/festivalscoretracker/android/core/bands/BandLayout.kt` `BandMemberFit` | `windows/Festival.App/Controls/BandCardView.xaml.cs` `BandCardView` (name column, then icons) |
+| Member lines (R1–R3) | Shared `apple/Sources/FestivalUI/Features/SongDetail/SongBandPreviewSection.swift` `SongBandNameRow` (member-line data and fit); UIKit `apple/Sources/FestivalUI/UIKit/Features/SongDetail/UKSongBandPreviewView.swift` `UKSongBandRowView` and `apple/Sources/FestivalUI/UIKit/Features/Profile/UKBandViews.swift` `UKPlayerBandRowView`; AppKit `apple/Sources/FestivalUI/Mac/AppKit/Features/Profile/AKProfileSupport.swift` `AKBandMemberLines` | `android/app/src/main/java/com/festivalscoretracker/android/ui/bands/BandComponents.kt` `BandMemberRows`; fit rule `android/app/src/main/java/com/festivalscoretracker/android/core/bands/BandLayout.kt` `BandMemberFit` | `windows/Festival.App/Controls/BandCardView.xaml.cs` `BandCardView` (name column, then icons) |
 | One stop per card (R4) | the row's combined accessibility element | `PlayerBandCard` and `PlayerBandRow` (merged description, member lines cleared); `BandScoreRow` (`bandScoreAnnouncement`) | `BandCardView` (one button name, member parts `Raw`) |
 
 Android consumers: `PlayerBandCard` (Global Search band results, Player Bands), `PlayerBandRow` (Profile Bands group cards, owner #596) and `BandScoreRow` (song band board rows and Song Detail band previews, with each member's score as the value). Test tags: `fst.band-member.<accountId>.name` and `.icons` on every line. Tests: `BandMemberFitTest` (fit rule), `PlayerBandsLayoutUiTest` and `SongBandLeaderboardLayoutUiTest` (#589 alignment, stacking, long names, 200%), and the `GlobalSearchBandMembersAccessibilityJourneyTest` device journey (alignment at 100% and 200%, one TalkBack stop per result, ATF).
@@ -45,9 +45,10 @@ Agent decision (#589, 2026-10-10, owner may override with `/choose`). Android dr
 
 **Chose B.** The web is the product source of truth, and every other platform and Android's own Band Detail already put the name first, so this is the existing behavior made shared, not a new design.
 
-## Known debt
+## Native roster consumers
 
-None recorded.
+- AppKit `AKProfileUI.bandContents` supplies Profile previews, Player Bands and band results in both search scopes. The count is shared songs, not an individual member's score.
+- `AKSongDetailPage` and `AKRankingTable` use the scored form of `AKBandMemberLines`. Keep a reported score with its own member, never substitute the team's score for a missing one, and remeasure the entire roster when width or text size changes. Numeric board columns still use the [shared section plan](leaderboard-row.md).
 
 ## Guards (`tools/pattern_guard.py`)
 

@@ -1032,7 +1032,7 @@ final class FestivalSession {
         if songsCleared {
             songsSyncEngine.sync(.clearAll)
         }
-        if ArtworkSettingsKey.bool(.syncEnabled, default: true) {
+        if ArtworkSettingsKey.bool(.syncEnabled, default: true, in: artworkSettingsStorage) {
             artworkSyncEngine.refresh()
         }
         return artworkCleared && songsCleared
@@ -1686,6 +1686,14 @@ extension FestivalSession {
         } else {
             artworkPrefetchRequests[handle] = nil
         }
+    }
+
+    /// Observe the exact running prefetch, independently of its shared encoded download.
+    ///
+    /// - Parameter handle: Request returned by ``prefetchArtwork(raw:maxPixels:policy:owner:)``.
+    /// - Returns: The active worker task, or nil when queued, finished or removed.
+    func artworkPrefetchTask(for handle: ArtworkPrefetchHandle) -> Task<Void, Never>? {
+        artworkPrefetchTasks[handle]
     }
 
     /// Cancel every queued or active prefetch owned by one list.

@@ -516,7 +516,17 @@ public struct URLSessionHTTPTransport: HTTPTransport {
     /// - Returns: HTTP status, payload and normalized response headers.
     /// - Throws: `FestivalAPIError.invalidResponse` if the server is not HTTP.
     public func send(_ request: URLRequest) async throws -> HTTPResult {
-        let (data, response) = try await session.data(for: request)
+        try await send(request, delegate: nil)
+    }
+
+    /// Sends via the same cache-free session, with optional per-request redirect policy.
+    /// - Parameters:
+    ///   - request: The validated service request.
+    ///   - delegate: Policy applied before following redirects, if any.
+    /// - Returns: Status, bytes and response headers.
+    /// - Throws: Network failures or a non-HTTP response.
+    package func send(_ request: URLRequest, delegate: (any URLSessionTaskDelegate)?) async throws -> HTTPResult {
+        let (data, response) = try await session.data(for: request, delegate: delegate)
         guard let response = response as? HTTPURLResponse else {
             throw FestivalAPIError.invalidResponse
         }

@@ -51,7 +51,6 @@ final class UKRivalsJourneyTests: XCTestCase {
 
     private static let ax5 = UIContentSizeCategory.accessibilityExtraExtraExtraLarge.rawValue
 
-    #if FST_UIKIT_PORT
     /// Rival Detail's View Profile must leave the accessibility tree when returning to Lead
     /// Rivals while Quick Links swaps cleanly to Lead Rivals' Ahead/Behind sections.
     @MainActor
@@ -173,7 +172,6 @@ final class UKRivalsJourneyTests: XCTestCase {
         (railBack.exists && railBack.isHittable ? railBack : app.navigationBars.buttons.firstMatch).tap()
         try assertReturnedToLeadRivals(title: title, profile: profile, quickLinks: quickLinks, in: app)
     }
-    #endif
 
     // MARK: - All Rivals
 
@@ -599,7 +597,6 @@ final class UKRivalsJourneyTests: XCTestCase {
         }
     }
 
-#if FST_UIKIT_PORT
     /// Wide landscape pairs the same cards under full-width Song and Leaderboard headings;
     /// AX5 uses one readable column without changing their order.
     @MainActor
@@ -749,11 +746,9 @@ final class UKRivalsJourneyTests: XCTestCase {
             )
         }
     }
-#endif
 
     // MARK: - Suggestions
 
-    #if FST_UIKIT_PORT
     /// Suggestions tools become accessible only after the first result is ready.
     @MainActor
     func testSuggestionsFilterWaitsForFirstReveal() async throws {
@@ -782,7 +777,6 @@ final class UKRivalsJourneyTests: XCTestCase {
             issue.element?.identifier != "fst.suggestions.filter-button"
         }
     }
-    #endif
 
     /// The filter sheet's switches carry their identifiers and are switches.
     @MainActor

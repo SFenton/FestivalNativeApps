@@ -5,6 +5,6 @@
 | File | Read when |
 |---|---|
 | [service-safety.md](service-safety.md) | Any network call, fixture or live probe (all platforms) |
-| [apple/](apple/README.md) | SwiftUI iOS/iPadOS/Duo/macOS architecture, build, simulators |
+| [apple/](apple/README.md) | UIKit iOS/iPadOS/Duo and AppKit macOS architecture, build, simulators |
 | [android.md](android.md) | Kotlin/Compose architecture and device rules |
 | [windows.md](windows.md) | WinUI 3 architecture and game-alongside performance (host paused) |

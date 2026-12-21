@@ -1,4 +1,3 @@
-import SwiftUI
 import Testing
 @testable import FestivalUI
 
@@ -6,11 +5,11 @@ import Testing
 /// transparency or more contrast, system or in-app, turns a glass surface opaque.
 struct GlassSurfacePolicyTests {
     private func resolve(
-        reduceTransparency: Bool = false, systemContrast: ColorSchemeContrast = .standard,
+        reduceTransparency: Bool = false, increasedContrast: Bool = false,
         lessTransparency: Bool = false, moreContrast: Bool = false, glassAvailable: Bool = true
     ) -> FestivalGlassSurface {
         FestivalGlassSurface.resolve(
-            reduceTransparency: reduceTransparency, systemContrast: systemContrast,
+            reduceTransparency: reduceTransparency, increasedContrast: increasedContrast,
             lessTransparency: lessTransparency, moreContrast: moreContrast,
             glassAvailable: glassAvailable
         )
@@ -22,8 +21,8 @@ struct GlassSurfacePolicyTests {
     }
 
     @Test func systemIncreaseContrastIsOpaque() {
-        #expect(resolve(systemContrast: .increased) == .opaque)
-        #expect(resolve(systemContrast: .increased, glassAvailable: false) == .opaque)
+        #expect(resolve(increasedContrast: true) == .opaque)
+        #expect(resolve(increasedContrast: true, glassAvailable: false) == .opaque)
     }
 
     @Test func everyOtherAccessibilitySettingIsOpaque() {

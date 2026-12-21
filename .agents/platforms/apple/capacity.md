@@ -29,6 +29,7 @@ Consequences: never boot or drive a simulator outside a hold (a direct `simctl b
 - `ios_sim.sim_lock(udid, purpose)` takes `~/.fst-sim.lock` (FST's one-product-simulator rule) and then `devcap` `--sim udid`. `shot`, `drive`, `uitest` batches, `pose`/shutdown and `pwa_ios.py` all go through it.
 - `ios_sim.build_lock()` takes `~/.fst-build.lock` and then a devcap `build` slot; `mac_app.py build` and `lane_integrate.sh`'s `swift build` do the same.
 - The FST locks are always taken before the devcap gates, and devcap takes devices before pools, so holders never deadlock. A child of a devcap hold inherits `DEVCAP_HELD` and reuses its parent's gates.
+- Keep the real login `HOME` and normal shared state through the outer `~/.fst-build.lock` and `devcap run` acquisition; never override `DEVCAP_DIR`. A build-only private `HOME` belongs solely on the inner compiler command after `--` (for example, `-- env HOME="$BUILD_HOME" swift build …`), never on `devcap`. Setting it before devcap redirects capacity to a different `~/.devcap` even when the outer FST lock is correct.
 - The 5-minute hold rule ([simulator driver](../../workflow/simulator-driver.md)) still bounds FST holds; `sim_lock` adds no devcap watchdog of its own.
 
 ## Slim simulators

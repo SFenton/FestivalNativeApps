@@ -10,19 +10,20 @@ run-name: store-release ${{ inputs.platform }} ${{ inputs.command }} ${{ inputs.
 # manually unless vars.FST_APPSTORE_RELEASE_TYPE == 'AFTER_APPROVAL'; Windows
 # submissions use Manual publish (certification only) unless publish_at schedules them. iOS submits use the build
 # marker's generated What's New and refuse (and rebuild) when a newer version was released since the build.
+# Mac has separate platform/review/publication opt-ins; submit is manual, requires its own marker and rebuilds Mac only.
 on:
   workflow_dispatch:
     inputs:
       platform:
         type: choice
-        options: [ios, windows]
+        options: [ios, macos, windows]
         required: true
       command:
         type: choice
         options: [status, submit, release]
         required: true
       build:
-        description: Build to submit (iOS build number or Windows MSIX version)
+        description: Build to submit (Apple build number or Windows MSIX version)
         type: string
         default: ''
       version:
@@ -57,7 +58,12 @@ concurrency:
   cancel-in-progress: false
 jobs:
   store-release:
-    if: github.ref == 'refs/heads/master'
+    if: >-
+      github.ref == 'refs/heads/master' &&
+      (inputs.platform != 'macos' ||
+       (vars.FST_RELEASE_MACOS_ENABLED == 'true' &&
+        (inputs.command != 'submit' || vars.FST_MACOS_REVIEW_ENABLED == 'true') &&
+        (inputs.command != 'release' || vars.FST_MACOS_RELEASE_ENABLED == 'true')))
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment: store-release
@@ -81,6 +87,10 @@ jobs:
           FST_RELEASE_LEDGER: ${{ runner.temp }}/ledger/builds.json
           FST_APPSTORE_REVIEW_ENABLED: ${{ vars.FST_APPSTORE_REVIEW_ENABLED }}
           FST_APPSTORE_RELEASE_TYPE: ${{ vars.FST_APPSTORE_RELEASE_TYPE }}
+          FST_RELEASE_MACOS_ENABLED: ${{ vars.FST_RELEASE_MACOS_ENABLED }}
+          FST_MACOS_REVIEW_ENABLED: ${{ vars.FST_MACOS_REVIEW_ENABLED }}
+          FST_MACOS_RELEASE_ENABLED: ${{ vars.FST_MACOS_RELEASE_ENABLED }}
+          ASC_MACOS_APP_ID: ${{ vars.ASC_MACOS_APP_ID }}
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           MSSTORE_TENANT_ID: ${{ secrets.MSSTORE_TENANT_ID }}

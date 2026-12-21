@@ -6,6 +6,109 @@ import UIKit
 @testable import FestivalCore
 @testable import FestivalUI
 
+@MainActor
+@Suite("Notification center store install", .serialized)
+struct NotificationsCenterStoreInstallTests {
+    private struct Fixture {
+        let selection: UserDefaults
+        let selectionName: String
+        let seen: UserDefaults
+        let seenName: String
+        let session: FestivalSession
+
+        func remove() {
+            selection.removePersistentDomain(forName: selectionName)
+            seen.removePersistentDomain(forName: seenName)
+            #expect(selection.persistentDomain(forName: selectionName)?.isEmpty != false)
+            #expect(seen.persistentDomain(forName: seenName)?.isEmpty != false)
+        }
+    }
+
+    private func fixture() throws -> Fixture {
+        let selectionName = "fst.tests.st.\(UUID().uuidString)"
+        let seenName = "fst.tests.st.\(UUID().uuidString)"
+        let selection = try #require(UserDefaults(suiteName: selectionName))
+        let seen = try #require(UserDefaults(suiteName: seenName))
+        selection.set(Data(#"{"accountId":"fixture-1","displayName":"Fixture Player"}"#.utf8),
+                      forKey: SelectedPlayerIdentity.storageKey)
+        let transport = GatedNotificationsTransport()
+        let client = try FestivalAPI(baseURL: #require(URL(string: "http://localhost")), transport: transport)
+        let session = FestivalSession(factory: { client }, selectionStorage: selection, artworkSettingsStorage: selection)
+        return Fixture(selection: selection, selectionName: selectionName, seen: seen, seenName: seenName, session: session)
+    }
+
+    @Test func stInstallNotificationsCenterKeepsFirstInstalledIdentity() throws {
+        let f = try fixture()
+        defer { f.remove() }
+        let first = NotificationsCenter(seenDefaults: f.seen)
+        let second = NotificationsCenter(seenDefaults: f.seen)
+        #expect(f.session.installNotificationsCenter(first))
+        #expect(f.session.notificationsCenter === first)
+        #expect(!f.session.installNotificationsCenter(second))
+        #expect(f.session.notificationsCenter === first)
+    }
+
+    @Test func stInstalledNotificationsCentersAreIndependentPerSession() throws {
+        let a = try fixture()
+        defer { a.remove() }
+        let b = try fixture()
+        defer { b.remove() }
+        let first = NotificationsCenter(seenDefaults: a.seen)
+        let second = NotificationsCenter(seenDefaults: b.seen)
+        #expect(a.session.installNotificationsCenter(first))
+        #expect(b.session.installNotificationsCenter(second))
+        #expect(a.session.notificationsCenter === first)
+        #expect(b.session.notificationsCenter === second)
+        #expect(first !== second)
+    }
+
+    @Test func stInstalledNotificationsCenterLoadsFixtureRowsIndependentOfRanks() async throws {
+        let f = try fixture()
+        defer { f.remove() }
+        let center = NotificationsCenter(seenDefaults: f.seen)
+        try #require(f.session.installNotificationsCenter(center))
+        center.setExperimentalRanks(false)
+        await center.refresh(session: f.session)
+        try #require(center.state == .loaded)
+        let ids = Set(center.notifications.map(\.id))
+        try #require(!ids.isEmpty)
+        center.setExperimentalRanks(true)
+        #expect(Set(center.notifications.map(\.id)) == ids)
+        // NC-1 initialization is covered by its separately pinned receipt.
+    }
+
+    @Test func stInstalledNotificationsCenterPersistsSeenOnlyInItsSuite() async throws {
+        let f = try fixture()
+        defer { f.remove() }
+        let center = NotificationsCenter(seenDefaults: f.seen)
+        try #require(f.session.installNotificationsCenter(center))
+        center.setExperimentalRanks(false)
+        await center.refresh(session: f.session)
+        try #require(center.state == .loaded)
+        let id = try #require(center.notifications.first?.id)
+        center.markSeen([id])
+        let readback = try #require(UserDefaults(suiteName: f.seenName))
+        #expect(NotificationSeenStore.seenIds(accountId: "fixture-1", defaults: readback).contains(id))
+    }
+
+    @Test func stNeverInstalledNotificationsSuiteStaysEmpty() throws {
+        let f = try fixture()
+        defer { f.remove() }
+        let otherName = "fst.tests.st.\(UUID().uuidString)"
+        let other = try #require(UserDefaults(suiteName: otherName))
+        defer {
+            other.removePersistentDomain(forName: otherName)
+            #expect(other.persistentDomain(forName: otherName)?.isEmpty != false)
+        }
+        let center = NotificationsCenter(seenDefaults: f.seen)
+        let candidate = NotificationsCenter(seenDefaults: other)
+        try #require(f.session.installNotificationsCenter(center))
+        #expect(f.session.notificationsCenter !== candidate)
+        #expect(NotificationSeenStore.seenIds(accountId: "fixture-1", defaults: other).isEmpty)
+        #expect(other.persistentDomain(forName: otherName)?.isEmpty != false)
+    }
+}
+
 // MARK: - Fixture transport
 
 /// Keyless fixture whose notifications read can be held open, so a test can observe
@@ -153,6 +256,74 @@ private func waitForNotificationRequests(
 }
 
 // MARK: - NotificationsCenter
+
+/// Records reads on a caller-owned suite without using process-global state.
+private final class RecordingNotificationDefaults: UserDefaults {
+    private let readLock = NSLock()
+    private var objectReads = 0
+    private var boolReads = 0
+
+    override func object(forKey defaultName: String) -> Any? {
+        readLock.withLock { objectReads += 1 }
+        return super.object(forKey: defaultName)
+    }
+
+    override func bool(forKey defaultName: String) -> Bool {
+        readLock.withLock { boolReads += 1 }
+        return super.bool(forKey: defaultName)
+    }
+
+    func resetReads() {
+        readLock.withLock {
+            objectReads = 0
+            boolReads = 0
+        }
+    }
+
+    func readCounts() -> (object: Int, bool: Int) {
+        readLock.withLock { (objectReads, boolReads) }
+    }
+}
+
+/// Construction ignores saved preferences until the caller explicitly pushes a value.
+@MainActor
+@Test func notificationsCenterStartsWithConstantRanksWithoutReadingDefaults() throws {
+    let suite = "fst.tests.notifications-center.ranks.\(UUID().uuidString)"
+    let defaults = try #require(RecordingNotificationDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    defaults.set(true, forKey: ExperimentalRanks.storageKey)
+    #expect(defaults.bool(forKey: ExperimentalRanks.storageKey))
+    defaults.resetReads()
+
+    let center = NotificationsCenter(seenDefaults: defaults)
+    #expect(center.experimentalRanks == ExperimentalRanks.defaultValue)
+    #expect(!center.experimentalRanks)
+    #expect(defaults.readCounts().object == 0)
+    #expect(defaults.readCounts().bool == 0)
+
+    center.setExperimentalRanks(true)
+    #expect(center.experimentalRanks)
+    #expect(defaults.readCounts().object == 0)
+    #expect(defaults.readCounts().bool == 0)
+}
+
+/// Guards the default-store path that an injected-suite spy cannot observe.
+@Test func notificationsCenterConstructionContainsNoDefaultsReads() throws {
+    let sourceURL = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        .appendingPathComponent("Sources/FestivalUI/App/FestivalSession+Notifications.swift")
+    let source = try String(contentsOf: sourceURL, encoding: .utf8)
+    let declaration = try #require(source.range(of: "private(set) var experimentalRanks"))
+    let declarationEnd = try #require(source[declaration.lowerBound...].firstIndex(of: "\n"))
+    let declarationLine = source[declaration.lowerBound..<declarationEnd]
+        .trimmingCharacters(in: .whitespaces)
+    #expect(declarationLine == "private(set) var experimentalRanks = ExperimentalRanks.defaultValue")
+
+    let signature = try #require(source.range(of: "init(seenDefaults: UserDefaults = .standard) {"))
+    let end = try #require(source[signature.upperBound...].range(of: "\n    }"))
+    let body = source[signature.upperBound..<end.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
+    #expect(body == "self.seenDefaults = seenDefaults")
+}
 
 /// Reopening the sheet revalidates the same account's feed without regressing the
 /// loaded rows to a spinner; a cancelled revalidation keeps them too.

@@ -2,7 +2,6 @@ import CoreGraphics
 import Foundation
 import Observation
 import OSLog
-import SwiftUI
 
 // MARK: - Background registrations
 
@@ -275,7 +274,7 @@ final class FestivalBackgroundCoordinator {
                     ).error("Song backdrop unavailable: \(error.localizedDescription)")
                 }
             }
-            await session.markVisibleArtworkSettled()
+            session.markVisibleArtworkSettled()
             guard !Task.isCancelled else { return }
             showOverlay(SongOverlay(raw: raw, image: image, start: .now))
         }

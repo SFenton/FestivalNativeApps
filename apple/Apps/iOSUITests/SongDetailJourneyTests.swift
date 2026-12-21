@@ -596,11 +596,7 @@ final class SongDetailJourneyTests: XCTestCase {
 
         let pinned = app.descendants(matching: .any)
             .matching(identifier: "fst.song-detail.pinned-title").firstMatch
-        #if FST_UIKIT_PORT
         let pinnedName = "Fixture Pulse, Synthetic Quartet · 2026"
-        #else
-        let pinnedName = "Fixture Pulse"
-        #endif
         let pinnedShown = NSPredicate(format: "exists == true AND label == %@", pinnedName)
         XCTAssertFalse(
             pinned.exists && pinned.isHittable,
@@ -621,12 +617,10 @@ final class SongDetailJourneyTests: XCTestCase {
             pinned.frame.minY, app.windows.firstMatch.frame.height * 0.2,
             "Pinned title is not in the navigation bar"
         )
-        #if FST_UIKIT_PORT
         let caption = "Synthetic Quartet · 2026"
         let painted = RecognizedText.recognize(pinned, label: caption, frame: pinned.frame)
         XCTAssertTrue(RecognizedText.showsWhole(caption, in: painted.text),
                       "The pinned header must paint the whole artist and year: \(painted)")
-        #endif
         SongsUITestSupport.record(app, name: "song-detail-pinned-title-shown")
 
         let viewFull = app.buttons["fst.song-detail.leaderboard.Solo_Guitar"]

@@ -12,6 +12,8 @@
 
 UIKit shares the [grouped form gutter](../../patterns/modal-shell.md#known-debt) with Songs and Shop. The cover rail's native safe area supplies its own gutter; the inline form and library keep their usual margins on the inner display.
 
+In book pose, opening Photo Library must place the picker beyond the fold on the first layout. Keep Attach Media, the library heading and Hide Photo Library as individually named accessibility elements. HIG `accessibility.md` recommends explicit labels; `layout.md` recommends preserving function on resize. `UKFeedbackBookRegressionTests` exercises opening, hiding and reopening the retained picker, including the AX5 header.
+
 Settings owns the draft above the sheet content, which the system can recreate
 on a display handoff. Keep accepted inline ticks and their attachments with that
 draft. Only the visible picker may remove an attachment; a remote picker reset

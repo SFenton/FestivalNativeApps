@@ -2,7 +2,7 @@
 
 import unittest
 
-from tools.generate_tokens import parse_color, render_kotlin, render_swift, render_xaml
+from tools.generate_tokens import parse_color, render_kotlin, render_swift, render_uikit, render_xaml
 
 
 class TokenGenerationTests(unittest.TestCase):
@@ -18,6 +18,10 @@ class TokenGenerationTests(unittest.TestCase):
         self.assertEqual(colors["surfaceFrosted"], (199, 18, 24, 38))
         self.assertIn("Color(0xFF1A0830)", render_kotlin(colors))
         self.assertIn("red: 26.0 / 255", render_swift(colors))
+        self.assertIn("BrandColor(red: 26.0 / 255", render_swift(colors))
+        self.assertIn("alpha: 199.0 / 255", render_swift(colors))
+        self.assertNotIn("SwiftUI", render_swift(colors))
+        self.assertIn("UIColor(red: 26.0 / 255", render_uikit(colors))
         self.assertIn("#C7121826", render_xaml(colors))
 
     def test_invalid_colors_are_errors(self):

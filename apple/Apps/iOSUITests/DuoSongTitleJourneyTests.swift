@@ -275,13 +275,11 @@ final class DuoSongTitleJourneyTests: XCTestCase {
         }
     }
 
-    #if FST_UIKIT_PORT
     /// The selected band's rank and score stay on one line at the largest standard text size.
     @MainActor
     func testDuosBoardKeepsPaintedScoreThroughPhysicalBookPoseAtXXXL() throws {
         try exerciseDuosSplit(book: true, largestStandardText: true)
     }
-    #endif
 
     /// Open the same fixture board at the flat Duo width before testing Close.
     ///
@@ -308,9 +306,7 @@ final class DuoSongTitleJourneyTests: XCTestCase {
             "FST_DEBUG_PROFILE": "fixture-player-1:Fixture Player 1",
             "FST_UI_TEST_RESET_SONG_CARDS": "1",
         ]
-        #if FST_UIKIT_PORT
         launchEnvironment["FST_DEBUG_SPLIT_ANIMATION_TRACE"] = "1"
-        #endif
         let app = FestivalApp.makeApp(launchEnvironment)
         if largestStandardText {
             app.launchArguments += [
@@ -350,9 +346,7 @@ final class DuoSongTitleJourneyTests: XCTestCase {
         XCTAssertTrue(open.exists && open.isHittable, "No hittable Duos leaderboard action")
         XCTAssertTrue(open.label.localizedCaseInsensitiveContains("Duos"), open.label)
         XCTAssertGreaterThanOrEqual(open.frame.height, 43.5)
-        #if FST_UIKIT_PORT
         let openingTraceGeneration = try splitTraceGeneration(in: app)
-        #endif
         open.tap()
 
         let titleID = "fst.song-band-leaderboard.board-title"
@@ -365,10 +359,8 @@ final class DuoSongTitleJourneyTests: XCTestCase {
         XCTAssertTrue(opened, "Duos must open in a trailing pane, not push a full page")
         XCTAssertTrue(loaded, "The fixture's first Duos row did not load")
         let pane = try XCTUnwrap(SplitBandUITestSupport.trailingPane(app))
-        #if FST_UIKIT_PORT
         let openingTrace = try waitForSplitTrace(in: app, after: openingTraceGeneration, phase: "open")
         assertSplitAnimation(openingTrace, settledPane: pane, phase: "open")
-        #endif
         XCTAssertEqual(titles.count, 1)
         XCTAssertTrue(title.label.hasPrefix("Duos"), title.label)
         XCTAssertTrue(pane.contains(title.frame), "The title is outside the trailing pane")
@@ -379,7 +371,6 @@ final class DuoSongTitleJourneyTests: XCTestCase {
         XCTAssertTrue(rootBack.firstMatch.isHittable)
         XCTAssertEqual(rootBack.firstMatch.label, "Back")
         XCTAssertTrue(pane.contains(CGPoint(x: rootBack.firstMatch.frame.midX, y: rootBack.firstMatch.frame.midY)))
-        #if FST_UIKIT_PORT
         let bandSize = app.buttons.matching(identifier: "fst.song-band-leaderboard.band-type-menu")
         func assertBandSizeRail(in pane: CGRect) {
             XCTAssertEqual(bandSize.count, 1)
@@ -400,7 +391,6 @@ final class DuoSongTitleJourneyTests: XCTestCase {
                            "The pushed detail paired the shell drawer with its tool group")
         }
         assertBandSizeRail(in: pane)
-        #endif
         let jump = app.buttons.matching(identifier: "fst.song-band-leaderboard.spotlight-jump")
         XCTAssertEqual(jump.count, 1)
         let footer = jump.firstMatch
@@ -440,9 +430,7 @@ final class DuoSongTitleJourneyTests: XCTestCase {
                 to angle: CGFloat, phase: String, paneMatches: @escaping (CGRect, CGRect) -> Bool
             ) throws -> XCUIScreenshot {
                 let before = try XCTUnwrap(SplitBandUITestSupport.trailingPane(app))
-                #if FST_UIKIT_PORT
                 let traceGeneration = try splitTraceGeneration(in: app)
-                #endif
                 hinge.angle = angle
                 let settled = FeedbackJourney.waitUntil(timeout: 15) {
                     guard abs(hinge.angle - angle) < 0.05 else { return false }
@@ -454,10 +442,8 @@ final class DuoSongTitleJourneyTests: XCTestCase {
                 let screenshot = recordDuosSplit(in: app, hinge: hinge, phase: phase)
                 XCTAssertTrue(settled, "\(phase): unexpected split at angle \(hinge.angle), window \(window.frame)")
                 let after = try XCTUnwrap(SplitBandUITestSupport.trailingPane(app))
-                #if FST_UIKIT_PORT
                 let trace = try waitForSplitTrace(in: app, after: traceGeneration, phase: phase)
                 assertSplitAnimation(trace, from: before, settledPane: after, phase: phase)
-                #endif
                 return screenshot
             }
 
@@ -485,9 +471,7 @@ final class DuoSongTitleJourneyTests: XCTestCase {
                                "This roster fits on one line in both panes; the rank and score keep their own line")
             }
             XCTAssertEqual(rootBack.count, 1)
-            #if FST_UIKIT_PORT
             assertBandSizeRail(in: try XCTUnwrap(SplitBandUITestSupport.trailingPane(app)))
-            #endif
             let nodes = try FestivalApp.snapshotNodes(in: app) { _ in true }
             SplitBandUITestSupport.assertBandIsSilent(nodes, "physical book pose")
             let selectionIndex = try XCTUnwrap(nodes.firstIndex { $0.identifier == openID })
@@ -542,16 +526,12 @@ final class DuoSongTitleJourneyTests: XCTestCase {
                 return SplitBandUITestSupport.reopen(app, row: openID)
             }
         } else {
-            #if FST_UIKIT_PORT
             let closeTraceGeneration = try splitTraceGeneration(in: app)
-            #endif
             rootBack.firstMatch.tap()
-            #if FST_UIKIT_PORT
             let closeTrace = try waitForSplitTrace(
                 in: app, after: closeTraceGeneration, phase: "close"
             )
             assertSplitCloseAnimation(closeTrace, phase: "close")
-            #endif
         }
 
         XCTAssertTrue(SplitBandUITestSupport.waitForPane(app, open: false))
@@ -913,11 +893,9 @@ final class DuoSongTitleJourneyTests: XCTestCase {
         } while !(title.exists && title.isHittable) && attempts < 5
         XCTAssertTrue(title.waitForExistence(timeout: 10), "The title never appeared once \(header) scrolled away")
         XCTAssertTrue(title.label.hasPrefix(Self.titlePrefix), title.label)
-        #if FST_UIKIT_PORT
         if pinned == "fst.song-detail.pinned-title" {
             XCTAssertTrue(title.label.hasSuffix(", Synthetic Quartet · 2026"), title.label)
         }
-        #endif
         XCTAssertLessThan(title.frame.minY, window.minY + window.height / 4, "The title is not at the top: \(title.frame)")
         XCTAssertTrue(window.contains(title.frame), "The title leaves the window: \(title.frame)")
         SongsUITestSupport.record(app, name: "\(pinned)-scrolled")

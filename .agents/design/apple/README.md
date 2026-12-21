@@ -1,6 +1,6 @@
 # Apple design router
 
-> **What:** per-form-factor SwiftUI design decisions (HIG first, Fluent second). **Read when:** choosing chrome, layout or glass treatment on an Apple device. Ground every new decision in the `apple-hig` skill (and `/duo` for iPhone Duo) and record the HIG file it came from.
+> **What:** per-form-factor Apple design decisions (native UIKit mobile, AppKit Mac; HIG first, Fluent second). **Read when:** choosing chrome, layout or glass treatment on an Apple device. Ground every new decision in the `apple-hig` skill (and `/duo` for iPhone Duo) and record the HIG file it came from.
 
 | File | Read when |
 |---|---|
@@ -10,4 +10,4 @@
 | [ipados.md](ipados.md) | iPad split view, sidebar, window sizes |
 | [duo.md](duo.md) | iPhone Duo outer/inner layouts and poses |
 | [split-view.md](split-view.md) | **List/detail and flyout rules (operator redesign 2026-10-04):** on-demand split at the exact midpoint/fold, page classification, overlay flyout on iPad/Duo |
-| [macos.md](macos.md) | Mac sidebar/split layouts — **current phase (Opus)** |
+| [macos.md](macos.md) | Native Mac AppKit shell, menus, split and accessibility; historical SwiftUI reference is labelled |

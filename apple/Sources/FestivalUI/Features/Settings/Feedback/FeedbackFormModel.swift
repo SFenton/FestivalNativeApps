@@ -1,7 +1,5 @@
 import Foundation
 import Observation
-import PhotosUI
-import SwiftUI
 import UniformTypeIdentifiers
 import FestivalCore
 #if canImport(UIKit)
@@ -45,9 +43,6 @@ final class FeedbackFormModel: Identifiable {
     private(set) var attachmentMessage: String?
     /// Picked items still being copied, so Submit waits for them.
     private(set) var importing = 0
-    /// Accepted inline ticks and their attachments outlive the sheet's content host.
-    @ObservationIgnored var inlineLibrarySelection: [PhotosPickerItem] = []
-    @ObservationIgnored var inlineLibraryLinks = FeedbackPickerLinks<PhotosPickerItem>()
     @ObservationIgnored private var submitTask: Task<Void, Never>?
     /// Time between status reads while filing.
     @ObservationIgnored let pollInterval: Duration
@@ -124,35 +119,6 @@ final class FeedbackFormModel: Identifiable {
             for url in urls { await importFile(at: url) }
         case .failure:
             attachmentMessage = FeedbackAttachmentRejection.unreadable.errorDescription
-        }
-    }
-
-    /// Copy photos and videos chosen in the system photo picker.
-    ///
-    /// - Parameter items: Picker selection; the picker needs no library permission.
-    func importPhotos(_ items: [PhotosPickerItem]) async {
-        for item in items { await importPhoto(item) }
-    }
-
-    /// Copy one photo or video chosen in the system photo picker (presented or inline).
-    ///
-    /// - Parameter item: Picker item; the picker needs no library permission.
-    /// - Returns: The new attachment's ID, or nil when it was refused (the reason is in
-    ///   ``attachmentMessage``).
-    @discardableResult
-    func importPhoto(_ item: PhotosPickerItem) async -> UUID? {
-        importing += 1
-        defer { importing -= 1 }
-        do {
-            guard let picked = try await item.loadTransferable(type: FeedbackPickedMedia.self)
-            else {
-                attachmentMessage = FeedbackAttachmentRejection.unreadable.errorDescription
-                return nil
-            }
-            return await admit(picked.url, displayName: picked.url.lastPathComponent)
-        } catch {
-            attachmentMessage = FeedbackAttachmentRejection.unreadable.errorDescription
-            return nil
         }
     }
 
@@ -314,7 +280,7 @@ final class FeedbackFormModel: Identifiable {
         )
         let attachments = attachments
         phase = .submitting(0)
-        let onProgress: @Sendable (Double) -> Void = { fraction in
+        let onProgress: @Sendable (Double) -> Void = { [weak self] fraction in
             Task { @MainActor [weak self] in self?.reportProgress(fraction) }
         }
         let interval = pollInterval
@@ -439,17 +405,16 @@ final class FeedbackFormModel: Identifiable {
 
 /// A photo or video copied into app temporary storage, from the system photo picker's
 /// temporary file (before its import closure returns) or a file importer URL.
-struct FeedbackPickedMedia: Transferable {
+struct FeedbackPickedMedia {
     let url: URL
 
-    /// Parent of every staged copy, inside the app's temporary directory.
-    static let stagingFolder = FileManager.default.temporaryDirectory
-        .appendingPathComponent("fst-feedback-media", isDirectory: true)
+    /// A whole-folder purge in a parallel hosted test must not remove another form's media.
+    @TaskLocal static var stagingScope: UUID?
 
-    static var transferRepresentation: some TransferRepresentation {
-        // Movies first so a video arrives as its own file, not a still frame.
-        FileRepresentation(importedContentType: .movie) { try stage($0.file) }
-        FileRepresentation(importedContentType: .image) { try stage($0.file) }
+    /// Parent of the current scope's staged copies, always inside the app's temporary directory.
+    static var stagingFolder: URL {
+        let suffix = stagingScope.map { "-\($0.uuidString)" } ?? ""
+        return FileManager.default.temporaryDirectory.appendingPathComponent("fst-feedback-media\(suffix)", isDirectory: true)
     }
 
     /// Content types the form accepts from a drop: movies before images, as above.
@@ -457,10 +422,8 @@ struct FeedbackPickedMedia: Transferable {
 
     /// Copy the media out of dropped item providers, in drop order.
     ///
-    /// Drops use item providers rather than this type's `Transferable` conformance: the
-    /// Photos app offers its photos as image data, not files, and SwiftUI's
-    /// `dropDestination` never matched them to a file-only representation (iPad drive,
-    /// #373). `loadFileRepresentation` writes data-backed items to a temporary file too.
+    /// The Photos app offers photos as image data, not files (iPad drive, #373).
+    /// `loadFileRepresentation` writes data-backed items to a temporary file too.
     ///
     /// - Parameter providers: The dropped items.
     /// - Returns: A staged copy for each provider holding a movie or an image; others,
@@ -490,14 +453,15 @@ struct FeedbackPickedMedia: Transferable {
 
     @MainActor
     fileprivate static func load(_ provider: NSItemProvider, as type: UTType) async throws -> FeedbackPickedMedia {
-        try await withCheckedThrowingContinuation { continuation in
+        let scope = stagingScope
+        return try await withCheckedThrowingContinuation { continuation in
             _ = provider.loadFileRepresentation(for: type, openInPlace: false) { url, _, error in
                 // The file is deleted when this returns, so copy it now.
                 guard let url else {
                     continuation.resume(throwing: error ?? CocoaError(.fileReadUnknown))
                     return
                 }
-                continuation.resume(with: Result { try stage(url) })
+                continuation.resume(with: Result { try $stagingScope.withValue(scope) { try stage(url) } })
             }
         }
     }

@@ -1,5 +1,4 @@
 import CoreGraphics
-import SwiftUI
 import Testing
 @testable import FestivalUI
 
@@ -22,14 +21,14 @@ private enum Duo {
 @Test func standardPhoneKeepsTabBar() {
     let layout = DeviceLayout.resolve(LayoutSignals(
         size: CGSize(width: 402, height: 874), widthClass: .compact,
-        safeAreaInsets: EdgeInsets(top: 62, leading: 0, bottom: 34, trailing: 0)
+        safeAreaInsets: FestivalEdgeInsets(top: 62, leading: 0, bottom: 34, trailing: 0)
     ))
     #expect(layout.pose == .standard)
     #expect(layout.orientation == .portrait)
     #expect(layout.sectionChrome == .tabBar)
     #expect(layout.contentArrangement == .stack)
     #expect(!layout.usesRegularSectionSet)
-    #expect(layout.overlayInsets == EdgeInsets(top: 62, leading: 0, bottom: 34, trailing: 0))
+    #expect(layout.overlayInsets == FestivalEdgeInsets(top: 62, leading: 0, bottom: 34, trailing: 0))
     #expect(layout.foldFrame == nil)
 }
 
@@ -37,7 +36,7 @@ private enum Duo {
 @Test func foldedPortraitUsesSystemVerticalBar() {
     let layout = DeviceLayout.resolve(LayoutSignals(
         size: Duo.outerPortrait, widthClass: .compact,
-        safeAreaInsets: EdgeInsets(top: 0, leading: 0, bottom: 34, trailing: 84),
+        safeAreaInsets: FestivalEdgeInsets(top: 0, leading: 0, bottom: 34, trailing: 84),
         verticalBarEdge: .trailing, hinge: .closed
     ))
     #expect(layout.pose == .folded)
@@ -179,7 +178,7 @@ func verticalBarFallbackPose(widthClass: WidthClass, expected: DeviceLayout.Pose
 @Test func cameraOcclusionRaisesTopOverlayInset() {
     let layout = DeviceLayout.resolve(LayoutSignals(
         size: Duo.outerPortrait, widthClass: .compact,
-        safeAreaInsets: EdgeInsets(top: 0, leading: 0, bottom: 34, trailing: 84),
+        safeAreaInsets: FestivalEdgeInsets(top: 0, leading: 0, bottom: 34, trailing: 84),
         verticalBarEdge: .trailing, hinge: .closed, occlusions: [Duo.cameraTopTrailing]
     ))
     #expect(layout.overlayInsets.top == 44)
@@ -193,14 +192,14 @@ func verticalBarFallbackPose(widthClass: WidthClass, expected: DeviceLayout.Pose
     let bounds = CGRect(origin: .zero, size: Duo.outerLandscape)
     let camera = CGRect(x: 6, y: 200, width: 30, height: 40)
     let insets = DeviceLayout.overlayInsets(
-        safeArea: EdgeInsets(top: 0, leading: 20, bottom: 21, trailing: 0),
+        safeArea: FestivalEdgeInsets(top: 0, leading: 20, bottom: 21, trailing: 0),
         occlusions: [camera], bounds: bounds
     )
     #expect(insets.leading == 36)
     #expect(insets.top == 0)
 
     let wide = DeviceLayout.overlayInsets(
-        safeArea: EdgeInsets(top: 0, leading: 84, bottom: 0, trailing: 0),
+        safeArea: FestivalEdgeInsets(top: 0, leading: 84, bottom: 0, trailing: 0),
         occlusions: [camera], bounds: bounds
     )
     #expect(wide.leading == 84)
@@ -209,27 +208,30 @@ func verticalBarFallbackPose(widthClass: WidthClass, expected: DeviceLayout.Pose
 /// Occlusions entirely outside the window (e.g. the other display) are ignored.
 @Test func offscreenOcclusionIgnored() {
     let insets = DeviceLayout.overlayInsets(
-        safeArea: EdgeInsets(), occlusions: [CGRect(x: 900, y: 10, width: 40, height: 40)],
+        safeArea: FestivalEdgeInsets(), occlusions: [CGRect(x: 900, y: 10, width: 40, height: 40)],
         bounds: CGRect(origin: .zero, size: Duo.outerPortrait)
     )
-    #expect(insets == EdgeInsets())
+    #expect(insets == FestivalEdgeInsets())
 }
 
 /// Bottom-edge occlusions (upside-down outer display) push the bottom inset.
 @Test func bottomOcclusionPushesBottom() {
     let insets = DeviceLayout.overlayInsets(
-        safeArea: EdgeInsets(), occlusions: [CGRect(x: 18, y: 634, width: 44, height: 36)],
+        safeArea: FestivalEdgeInsets(), occlusions: [CGRect(x: 18, y: 634, width: 44, height: 36)],
         bounds: CGRect(origin: .zero, size: Duo.outerPortrait)
     )
     #expect(insets.bottom == 44)
     #expect(insets.leading == 0)
 }
 
-// MARK: - Environment default
+// MARK: - Compact layout
 
-/// Hosted tests and previews without the root publisher see an ordinary phone.
-@Test func environmentDefaultsToStandardPhone() {
-    #expect(EnvironmentValues().deviceLayout == .standardPhone)
+/// No hinge or reserved regions must not create a split on an ordinary phone.
+@Test func compactLayoutUsesStandardPhoneChrome() {
+    let layout = DeviceLayout.resolve(LayoutSignals(size: CGSize(width: 390, height: 844), widthClass: .compact))
+    #expect(layout.pose == DeviceLayout.standardPhone.pose)
+    #expect(layout.sectionChrome == DeviceLayout.standardPhone.sectionChrome)
+    #expect(layout.contentArrangement == .stack)
 }
 
 // MARK: - Insets inside the safe area
@@ -239,13 +241,13 @@ func verticalBarFallbackPose(widthClass: WidthClass, expected: DeviceLayout.Pose
 @Test func cutoutInsetsExcludeTheSafeArea() {
     let folded = DeviceLayout.resolve(LayoutSignals(
         size: Duo.outerPortrait, widthClass: .compact,
-        safeAreaInsets: EdgeInsets(top: 0, leading: 0, bottom: 34, trailing: 84),
+        safeAreaInsets: FestivalEdgeInsets(top: 0, leading: 0, bottom: 34, trailing: 84),
         verticalBarEdge: .trailing, hinge: .closed, occlusions: [Duo.cameraTopTrailing]
     ))
     #expect(folded.overlayInsets.trailing == 84)
     #expect(folded.cutoutInsets.trailing == 0)
     #expect(folded.cutoutInsets.top == Duo.cameraTopTrailing.maxY)
-    #expect(DeviceLayout.standardPhone.cutoutInsets == EdgeInsets())
+    #expect(DeviceLayout.standardPhone.cutoutInsets == FestivalEdgeInsets())
 }
 
 // MARK: - Debug simulated Duo window (#337 journey)
@@ -266,7 +268,7 @@ func verticalBarFallbackPose(widthClass: WidthClass, expected: DeviceLayout.Pose
 @Test func debugDuoWindowResolvesEachPoseWithThePhoneSectionSet() throws {
     let observed = LayoutSignals(
         size: Duo.outerPortrait, widthClass: .compact,
-        safeAreaInsets: EdgeInsets(top: 0, leading: 0, bottom: 34, trailing: 84),
+        safeAreaInsets: FestivalEdgeInsets(top: 0, leading: 0, bottom: 34, trailing: 84),
         verticalBarEdge: .trailing, hinge: .closed, occlusions: [Duo.cameraTopTrailing]
     )
     let folded = DeviceLayout.resolve(DebugDuoWindow.folded.apply(to: observed))

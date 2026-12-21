@@ -42,7 +42,7 @@ final class UKLeaderboardsJourneyTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(element.frame.width, 43.5, "\(name) is narrower than 44 pt", file: file, line: line)
     }
 
-    #if FST_UIKIT_PORT && compiler(>=6.4.4) && targetEnvironment(simulator)
+    #if compiler(>=6.4.4) && targetEnvironment(simulator)
     /// The native instrument menu still exposes readable and operable choices at AX5.
     @MainActor
     func testPhysicalDuoFullRankingsInstrumentChoicesAtAX5() async throws {
@@ -906,7 +906,6 @@ final class UKLeaderboardsJourneyTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode([String: String].self, from: data)["phase"], phase)
     }
 
-    #if FST_UIKIT_PORT
     /// The initial Full Rankings spinner owns the instrument menu until content reveals.
     @MainActor
     func testFullRankingsInstrumentWaitsForFirstReveal() async throws {
@@ -995,7 +994,6 @@ final class UKLeaderboardsJourneyTests: XCTestCase {
         for _ in 0..<4 where !quads.isHittable { app.swipeUp() }
         XCTAssertTrue(quads.isHittable)
     }
-    #endif
 
     /// The Solo Guitar card is a group of rows and a View All button, each a 44 pt target
     /// with its spoken label.

@@ -1,5 +1,4 @@
 import CoreGraphics
-import SwiftUI
 import Testing
 @testable import FestivalUI
 
@@ -8,7 +7,7 @@ import Testing
 /// iPhone Duo inner display, landscape: vertical bar on the trailing edge.
 private let innerLandscape = DeviceLayout.resolve(LayoutSignals(
     size: CGSize(width: 951, height: 669), widthClass: .regular, heightClass: .regular,
-    safeAreaInsets: EdgeInsets(top: 0, leading: 0, bottom: 20, trailing: 84),
+    safeAreaInsets: FestivalEdgeInsets(top: 0, leading: 0, bottom: 20, trailing: 84),
     verticalBarEdge: .trailing, hinge: .fullyOpen
 ))
 
@@ -20,7 +19,7 @@ private let innerPortrait = DeviceLayout.resolve(LayoutSignals(
 /// iPhone Duo inner display, book pose: a vertical fold down the middle.
 private let innerBook = DeviceLayout.resolve(LayoutSignals(
     size: CGSize(width: 951, height: 669), widthClass: .regular, heightClass: .regular,
-    safeAreaInsets: EdgeInsets(top: 0, leading: 0, bottom: 20, trailing: 84),
+    safeAreaInsets: FestivalEdgeInsets(top: 0, leading: 0, bottom: 20, trailing: 84),
     verticalBarEdge: .trailing, hinge: .partiallyOpen,
     divisions: [CGRect(x: 463, y: 0, width: 24, height: 669)]
 ))
@@ -28,7 +27,7 @@ private let innerBook = DeviceLayout.resolve(LayoutSignals(
 /// iPhone Duo outer display, folded portrait.
 private let folded = DeviceLayout.resolve(LayoutSignals(
     size: CGSize(width: 466, height: 678), widthClass: .compact,
-    safeAreaInsets: EdgeInsets(top: 0, leading: 0, bottom: 34, trailing: 84),
+    safeAreaInsets: FestivalEdgeInsets(top: 0, leading: 0, bottom: 34, trailing: 84),
     verticalBarEdge: .trailing, hinge: .closed
 ))
 

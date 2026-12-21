@@ -1,4 +1,4 @@
-import SwiftUI
+import Foundation
 
 // MARK: - Choreography
 
@@ -93,11 +93,11 @@ enum AccordionChoreography {
     /// - Parameters:
     ///   - change: The step being applied.
     ///   - reduceMotion: System or in-app Reduce Motion.
-    /// - Returns: An ease-in-out curve, or nil for the container under Reduce Motion.
-    static func animation(for change: Change, reduceMotion: Bool) -> Animation? {
+    /// - Returns: The duration of an ease-in-out curve, or nil for the container under Reduce Motion.
+    static func animation(for change: Change, reduceMotion: Bool) -> TimeInterval? {
         switch change {
-        case .open, .close: reduceMotion ? nil : .easeInOut(duration: resizeDuration)
-        case .showContent, .hideContent: .easeInOut(duration: fadeDuration)
+        case .open, .close: reduceMotion ? nil : resizeDuration
+        case .showContent, .hideContent: fadeDuration
         }
     }
 
@@ -115,7 +115,7 @@ enum AccordionChoreography {
     ) -> Task<Void, Never>? {
         var remaining = steps[...]
         while let step = remaining.first, step.delay == 0 {
-            withAnimation(animation(for: step.change, reduceMotion: reduceMotion)) { apply(step.change) }
+            apply(step.change)
             remaining = remaining.dropFirst()
         }
         guard !remaining.isEmpty else { return nil }
@@ -124,7 +124,7 @@ enum AccordionChoreography {
             for step in delayed {
                 try? await Task.sleep(for: .seconds(step.delay))
                 guard !Task.isCancelled else { return }
-                withAnimation(animation(for: step.change, reduceMotion: reduceMotion)) { apply(step.change) }
+                apply(step.change)
             }
         }
     }
@@ -132,7 +132,7 @@ enum AccordionChoreography {
 
 // MARK: - State
 
-/// One accordion's state, owned by the screen (`@State`) so the revealed content, a
+/// One accordion's state, owned by the screen so the revealed content, a
 /// header shown while open and the driver all read the same phase.
 ///
 /// `target` is what the person asked for; `shown` is the value whose content is laid out
@@ -181,27 +181,6 @@ struct FestivalAccordionState<Value: Equatable>: Equatable {
         }
     }
 
-    /// Ask for a value and start the shared sequence.
-    ///
-    /// - Parameters:
-    ///   - state: The screen's accordion state.
-    ///   - value: The new target (nil closes).
-    ///   - reduceMotion: System or in-app Reduce Motion.
-    ///   - sequence: The running sequence; cancelled and replaced.
-    @MainActor
-    static func move(
-        _ state: Binding<FestivalAccordionState>, to value: Value?, reduceMotion: Bool,
-        sequence: Binding<Task<Void, Never>?>
-    ) {
-        sequence.wrappedValue?.cancel()
-        state.wrappedValue.request(value)
-        let steps = AccordionChoreography.plan(
-            expanded: value != nil, from: state.wrappedValue.phase, reduceMotion: reduceMotion
-        )
-        sequence.wrappedValue = AccordionChoreography.run(steps, reduceMotion: reduceMotion) { change in
-            state.wrappedValue.apply(change)
-        }
-    }
 }
 
 extension FestivalAccordionState where Value == Bool {
@@ -216,199 +195,14 @@ extension FestivalAccordionState where Value == Bool {
     var isExpanded: Bool { target != nil }
 }
 
-// MARK: - Driver
-
-/// Follows a value with the shared accordion sequence (``View/festivalAccordion(_:follows:)``).
-private struct FestivalAccordionDriver<Value: Equatable>: ViewModifier {
-    @Binding var state: FestivalAccordionState<Value>
-    let value: Value?
-    @State private var sequence: Task<Void, Never>?
-    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
-    @AppStorage("fst.accessibility.reduceMotion") private var appReduceMotion = false
-
-    func body(content: Content) -> some View {
-        content
-            .onAppear {
-                // A value read from storage after the state was created settles without motion.
-                if state.target != value { state = FestivalAccordionState(value) }
-            }
-            .onChange(of: value) { _, target in
-                FestivalAccordionState.move(
-                    $state, to: target, reduceMotion: systemReduceMotion || appReduceMotion,
-                    sequence: $sequence
-                )
-            }
-            .onDisappear {
-                sequence?.cancel()
-                state = FestivalAccordionState(value)
-            }
-    }
-}
-
-extension View {
-    /// Drive an accordion from a value (an instrument chosen, a switch on): when it changes,
-    /// the space opens and then the content fades in, or the content fades out and then
-    /// the space closes (pattern `accordion`). Attach it to a view that is always present
-    /// (the switch, the selector or the enclosing `Form`), never to the revealed content,
-    /// and show that content with ``FestivalAccordionContent``.
-    ///
-    /// - Parameters:
-    ///   - state: The screen's accordion state.
-    ///   - value: The value to follow; nil closes.
-    /// - Returns: The view, driving `state`.
-    func festivalAccordion<Value: Equatable>(
-        _ state: Binding<FestivalAccordionState<Value>>, follows value: Value?
-    ) -> some View {
-        modifier(FestivalAccordionDriver(state: state, value: value))
-    }
-}
-
-// MARK: - Content
-
-/// The content an accordion reveals: laid out while its container is open, transparent,
-/// hidden from VoiceOver and closed to touches and clicks until it fades in, and again
-/// from the moment it starts fading out (pattern `accordion` R4). Works in a `Form`/`List`
-/// (each row of the content becomes a list row), a ``FestivalGlassSection`` and stacks.
-struct FestivalAccordionContent<Value: Equatable, Content: View>: View {
-    private let state: FestivalAccordionState<Value>
-    private let content: (Value) -> Content
-
-    /// Show content for the shown value.
-    ///
-    /// - Parameters:
-    ///   - state: The accordion's state.
-    ///   - content: The content for the shown value.
-    init(_ state: FestivalAccordionState<Value>, @ViewBuilder content: @escaping (Value) -> Content) {
-        self.state = state
-        self.content = content
-    }
-
-    var body: some View {
-        if let shown = state.shown {
-            content(shown)
-                .opacity(state.showsContent ? 1 : 0)
-                .allowsHitTesting(state.showsContent)
-                .accessibilityHidden(while: !state.showsContent)
-        }
-    }
-}
-
-extension FestivalAccordionContent where Value == Bool {
-    /// Show content while an open/closed accordion is open.
-    ///
-    /// - Parameters:
-    ///   - state: The accordion's state.
-    ///   - content: The content.
-    init(_ state: FestivalAccordionState<Bool>, @ViewBuilder content: @escaping () -> Content) {
-        self.init(state) { _ in content() }
-    }
-}
-
-// MARK: - Disclosure group
-
-/// The system `DisclosureGroup` with the shared accordion motion (pattern `accordion`).
-///
-/// HIG Disclosure controls: iOS and iPadOS "provide disclosure controls through SwiftUI
-/// `DisclosureGroup`", so this keeps the system control, its chevron and its expanded or
-/// collapsed look, and only sequences the change: the group expands with its rows
-/// transparent, then they fade in; closing fades them out, then the group collapses. A tap
-/// mid-sequence reverses from where the motion is.
-///
-/// The system group's own state has to follow the layout (setting it false removes the
-/// rows), so the header also speaks the requested state at once (R4): its accessibility
-/// value is "Expanded" or "Collapsed" from the tap, not from the animation. iOS
-/// `DisclosureGroup` exposes no expanded status of its own; on macOS the value becomes the
-/// disclosure triangle's value description, which VoiceOver reads instead of its raw 0/1.
-struct FestivalDisclosureGroup<Label: View, Content: View>: View {
-    private let external: Binding<FestivalAccordionState<Bool>>?
-    private let announcesState: Bool
-    private let content: () -> Content
-    private let label: () -> Label
-    @State private var local: FestivalAccordionState<Bool>
-    @State private var sequence: Task<Void, Never>?
-    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
-    @AppStorage("fst.accessibility.reduceMotion") private var appReduceMotion = false
-
-    /// A disclosure group whose state the screen owns, e.g. to show header actions with
-    /// ``FestivalAccordionContent`` while it is open.
-    ///
-    /// - Parameters:
-    ///   - state: The screen's accordion state.
-    ///   - announcesState: Give the header the "Expanded"/"Collapsed" accessibility value.
-    ///     Pass false only when the label already speaks `state.isExpanded` in its own
-    ///     value (``SettingsChoiceRow``: "Image, Collapsed").
-    ///   - content: Rows shown while open.
-    ///   - label: The always-visible header.
-    init(
-        state: Binding<FestivalAccordionState<Bool>>, announcesState: Bool = true,
-        @ViewBuilder content: @escaping () -> Content, @ViewBuilder label: @escaping () -> Label
-    ) {
-        external = state
-        self.announcesState = announcesState
-        self.content = content
-        self.label = label
-        _local = State(initialValue: state.wrappedValue)
-    }
-
-    /// A disclosure group that keeps its own state.
-    ///
-    /// - Parameters:
-    ///   - initiallyExpanded: Starting state (tests and snapshots).
-    ///   - content: Rows shown while open.
-    ///   - label: The always-visible header.
-    init(
-        initiallyExpanded: Bool = false, @ViewBuilder content: @escaping () -> Content,
-        @ViewBuilder label: @escaping () -> Label
-    ) {
-        external = nil
-        announcesState = true
-        self.content = content
-        self.label = label
-        _local = State(initialValue: FestivalAccordionState(expanded: initiallyExpanded))
-    }
-
-    private var state: Binding<FestivalAccordionState<Bool>> { external ?? $local }
-
-    var body: some View {
-        DisclosureGroup(
-            isExpanded: Binding(
-                get: { state.wrappedValue.shown != nil },
-                // A tap always flips what the person last asked for, so tapping while a
-                // close is still fading reopens it.
-                set: { _ in
-                    FestivalAccordionState.move(
-                        state, to: state.wrappedValue.isExpanded ? nil : true,
-                        reduceMotion: systemReduceMotion || appReduceMotion, sequence: $sequence
-                    )
-                }
-            )
-        ) {
-            FestivalAccordionContent(state.wrappedValue) { content() }
-        } label: {
-            if announcesState {
-                label().accessibilityValue(
-                    FestivalAccordionAccessibility.value(isExpanded: state.wrappedValue.isExpanded)
-                )
-            } else {
-                label()
-            }
-        }
-        .onDisappear {
-            sequence?.cancel()
-            state.wrappedValue = FestivalAccordionState(expanded: state.wrappedValue.isExpanded)
-        }
-    }
-}
-
 // MARK: - Accessibility
 
 /// The disclosure state an accordion header speaks (pattern `accordion` R4).
 enum FestivalAccordionAccessibility {
     /// "Expanded" or "Collapsed" for the state the person asked for.
     ///
-    /// SwiftUI has no public modifier for an element's expanded status, and iOS
-    /// `DisclosureGroup` leaves UIKit's `accessibilityExpandedStatus` unsupported (probed on
-    /// iOS 26.5), so headers speak it as their value.
+    /// iOS leaves UIKit's `accessibilityExpandedStatus` unsupported for a system
+    /// disclosure group (probed on iOS 26.5), so headers speak it as their value.
     ///
     /// - Parameter isExpanded: The requested state (``FestivalAccordionState/isExpanded``).
     /// - Returns: The accessibility value.

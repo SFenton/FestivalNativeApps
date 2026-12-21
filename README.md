@@ -1,7 +1,7 @@
 # Festival Native Apps
 
 Native clients for [Festival Score Tracker](https://festivalscoretracker.com):
-SwiftUI on iOS/iPadOS and macOS, Kotlin/Jetpack Compose on Android, and C#/WinUI 3 on Windows. This is a new product, not a React Native or embedded-web app.
+UIKit on iOS and iPadOS, AppKit on macOS, Kotlin/Jetpack Compose on Android, and C#/WinUI 3 on Windows. The Mac app is a separate native target, not Catalyst.
 
 **Status:** Initial architecture and contract inventory are under construction. No platform or page is currently certified feature-parity with the website. `python3 tools/verify_product.py --strict` must pass before anyone claims parity.
 
@@ -16,6 +16,7 @@ The source-of-truth website and service are in `SFenton/FortniteFestivalLeaderbo
 - [Every React route and 18 dependent native feature gaps](contracts/parity-backlog.json)
 - [Per-page specs and parity status](.agents/pages/README.md) and [deterministic backlog validator](tools/parity_backlog.py)
 - [Plan, lanes and progress](PROGRESS.md)
+- [Build and launch FestivalDesktop](.agents/platforms/apple/macos.md), [native journeys](.agents/testing/apple/mac-journeys.md) and [120 Hz lab](.agents/testing/apple/mac-perf.md)
 
 Run `python3 tools/parity_backlog.py --list` for prioritized work and every route's native gap. Its default mode checks the 24-route contract in CI; `python3 tools/verify_product.py` separately checks control IDs and certification evidence. Use focused tests during feature work, then full native/coverage gates before certifying a release. `python3 tools/verify_product.py --strict` still requires every page/control state on all four platforms.
 

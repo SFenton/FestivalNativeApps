@@ -1,7 +1,6 @@
 import CoreGraphics
 import Foundation
 import QuartzCore
-import SwiftUI
 import Testing
 @testable import FestivalUI
 
@@ -19,28 +18,25 @@ private func movingLayer(
 
 // MARK: - Pose
 
-/// The Core Animation transform (about the layer's center) moves every point exactly where
-/// the SwiftUI `CarouselMotionEffect` puts it, so both platforms draw the same frame.
-@Test func carouselSlotPoseMatchesTheSwiftUIMotionEffect() {
+/// The Core Animation transform (about the layer's center) moves every point by the
+/// preset's scale and point translation, including at intermediate fractions.
+@Test func carouselSlotPoseMatchesTheSharedMotionTransform() {
     let size = CGSize(width: 402, height: 874)
     let center = CGPoint(x: size.width / 2, y: size.height / 2)
     for preset in ArtworkMotionPreset.all {
         for fraction in [0, 0.37, 1] {
-            let effect: ProjectionTransform = CarouselMotionEffect(
-                fraction: fraction, motion: preset
-            ).effectValue(size: size)
+            let value = preset.value(at: fraction)
             let pose: CATransform3D = CarouselSlotPose(preset, at: fraction).transform
             for point in [CGPoint.zero, CGPoint(x: 100, y: 700), CGPoint(x: 402, y: 874)] {
-                let ex: CGFloat = effect.m11 * point.x + effect.m21 * point.y + effect.m31
-                let ey: CGFloat = effect.m12 * point.x + effect.m22 * point.y + effect.m32
-                let swiftUI = CGPoint(x: ex, y: ey)
                 let lx: CGFloat = point.x - center.x
                 let ly: CGFloat = point.y - center.y
+                let expected = CGPoint(x: center.x + value.scale * lx + value.x,
+                                       y: center.y + value.scale * ly + value.y)
                 let cx: CGFloat = center.x + pose.m11 * lx + pose.m21 * ly + pose.m41
                 let cy: CGFloat = center.y + pose.m12 * lx + pose.m22 * ly + pose.m42
                 let coreAnimation = CGPoint(x: cx, y: cy)
-                #expect(abs(swiftUI.x - coreAnimation.x) < 0.001)
-                #expect(abs(swiftUI.y - coreAnimation.y) < 0.001)
+                #expect(abs(expected.x - coreAnimation.x) < 0.001)
+                #expect(abs(expected.y - coreAnimation.y) < 0.001)
             }
         }
     }

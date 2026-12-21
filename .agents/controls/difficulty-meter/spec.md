@@ -1,6 +1,6 @@
 # Difficulty meter (`fst.songs.difficulty-meter`) — spec
 
-> **What:** exact geometry, value mapping and accessibility of the branded seven-bar meter. **Read when:** drawing the meter on any platform. Platform notes: [ios.md](ios.md).
+> **What:** exact geometry, value mapping and accessibility of the branded seven-bar meter. **Read when:** drawing the meter on any platform. Platform notes: [ios.md](ios.md), [macos.md](macos.md).
 
 Source: `FortniteFestivalWeb/src/components/songs/metadata/DifficultyBars.tsx:15-37`, `packages/core/src/api/serverTypes.ts:69-95`. Branded content: match the web shape; never substitute a platform progress bar.
 

@@ -190,7 +190,7 @@ actor SuggestionPageSource {
 
     /// Advances the seeded mix; a delayed request from a superseded mix consumes nothing.
     func next(_ count: Int, generation requested: Int) -> [SuggestionCategory]? {
-        guard requested >= generation else { return nil }
+        guard !Task.isCancelled, requested >= generation else { return nil }
         if requested > generation {
             buffer.removeAll()
             exhausted = false
@@ -215,6 +215,10 @@ actor SuggestionPageSource {
             page = generator.getNext(count)
             if page.isEmpty { exhausted = true }
         }
+        guard !Task.isCancelled else {
+            if !page.isEmpty { buffer.insert(page, at: 0) }
+            return nil
+        }
         scheduleRefill()
         return page
     }
@@ -225,6 +229,12 @@ actor SuggestionPageSource {
         refillTask = Task(priority: .utility) { [weak self] in
             await self?.refill(generation: expectedGeneration)
         }
+    }
+
+    /// Stop speculative generation without losing the already buffered, seeded order.
+    func cancelLookahead() {
+        refillTask?.cancel()
+        refillTask = nil
     }
 
     private func refill(generation expectedGeneration: Int) {
@@ -364,11 +374,12 @@ final class SuggestionsViewModel {
         case .none, .available, .syncing:
             break
         }
-        guard session.playerLoadState == .available else { return }
+        guard !Task.isCancelled, session.playerLoadState == .available else { return }
         if categories.isEmpty, loadState != .loading { loadState = .loading }
         do {
             let payload = try await session.catalog()
-            guard session.selectedPlayer?.accountId == player.accountId, session.playerLoadState == .available else { return }
+            guard !Task.isCancelled, session.selectedPlayer?.accountId == player.accountId,
+                  session.playerLoadState == .available else { return }
             if let required = candidatePublicationId, required != payload.observedPublicationId {
                 generator = nil
                 sourceIdentity = nil
@@ -389,6 +400,11 @@ final class SuggestionsViewModel {
                 mixGeneration += 1
                 isLoadingMore = false
                 let requestedMixGeneration = mixGeneration
+                defer {
+                    if Task.isCancelled, mixGeneration == requestedMixGeneration, generator == nil {
+                        invalidate()
+                    }
+                }
                 generator = nil
                 categories = []
                 latestBatchIds = []
@@ -413,9 +429,9 @@ final class SuggestionsViewModel {
                 )
                 let scores = session.selectedPlayerScores, candidates = candidateSongIds
                 let rivals = await rivalsAll(session: session, accountId: player.accountId)
-                guard mixGeneration == requestedMixGeneration, sourceIdentity == identity else { return }
+                guard !Task.isCancelled, mixGeneration == requestedMixGeneration, sourceIdentity == identity else { return }
                 await engine.prepare(songs: payload.catalog.songs, candidates: candidates, scores: scores, rivals: rivals)
-                guard mixGeneration == requestedMixGeneration, sourceIdentity == identity else { return }
+                guard !Task.isCancelled, mixGeneration == requestedMixGeneration, sourceIdentity == identity else { return }
                 guard session.selectedPlayer?.accountId == player.accountId,
                       session.publicationId == payload.observedPublicationId else { invalidate(); return }
                 sourceSession = session
@@ -427,7 +443,7 @@ final class SuggestionsViewModel {
                 loadState = .loaded
             }
         } catch {
-            guard categories.isEmpty else { return }
+            guard !Task.isCancelled, categories.isEmpty else { return }
             loadState = .failed(ServiceIssue(error))
         }
     }
@@ -496,6 +512,12 @@ final class SuggestionsViewModel {
         latestBatchIds = []
         hasMore = true
         loadState = .idle
+    }
+
+    /// Stop work for a covered list while preserving its completed mix and scroll anchor.
+    func cancelLookahead() {
+        guard let generator else { return }
+        Task { await generator.cancelLookahead() }
     }
 
     /// Categories currently eligible to display, in generated order.

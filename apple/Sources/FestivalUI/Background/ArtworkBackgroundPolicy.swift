@@ -2,10 +2,12 @@ import Foundation
 import Network
 import Observation
 import os
-import SwiftUI
+import CoreGraphics
 import FestivalCore
 #if os(iOS)
 import UIKit
+#elseif os(macOS)
+import AppKit
 #endif
 
 /// Share one system Low Data Mode signal between visible page backgrounds.
@@ -270,14 +272,12 @@ extension ArtworkPlaybackPolicy {
 /// How the shared backdrop is drawn under the user's accessibility settings.
 enum BackdropPresentation {
     /// Solid black base used by every no-art and flattening backdrop surface.
-    static let baseColor = Color.black
+    static let baseColor = CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1)
     #if os(iOS)
     /// UIKit form of ``baseColor``.
     static let baseUIColor = UIColor.black
     /// Core Graphics form of ``baseColor``.
-    static let baseCGColor = CGColor(
-        srgbRed: 0, green: 0, blue: 0, alpha: 1
-    )
+    static let baseCGColor = baseColor
     #endif
 
     /// Black-overlay equivalent: 0.7, or 0.82 with increased contrast.

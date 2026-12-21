@@ -1,5 +1,5 @@
-import SwiftUI
 import Testing
+import Foundation
 @testable import FestivalUI
 
 // MARK: - Trailing glass groups (issues #14, #92)
@@ -35,7 +35,7 @@ struct RootChromeTrailingGroupsTests {
 
     @Test("The Duo vertical bar adds no fixed spacing: one group (HIG iPhone Duo)")
     func verticalBarKeepsOneGroup() {
-        for edge in [HorizontalEdge.leading, .trailing] {
+        for edge in [FestivalHorizontalEdge.leading, .trailing] {
             let chrome = DeviceLayout.SectionChrome.verticalBar(edge)
             #expect(!RootChromeTrailingGroups.separatesAccount(chrome: chrome))
             #expect(RootChromeTrailingGroups.resolve(pageActions: 2, showsQuickLinks: true, showsBell: true, chrome: chrome)
@@ -66,7 +66,7 @@ struct RootChromeTrailingGroupsTests {
 // MARK: - Pushed-page avatar placement (issue #85)
 
 /// iOS pins `.primaryAction` to the far trailing edge, and the pushed-page avatar comes
-/// from an outer modifier (`.pageTrailingItems()`) whose items SwiftUI lays out
+/// from an outer modifier (`.pageTrailingItems()`) whose items legacy renderer lays out
 /// before the page's own. The avatar stays rightmost and standalone only while it is the
 /// sole `.primaryAction` item, so page actions must use `.festivalPageAction`.
 @Suite("Pushed-page avatar placement")
@@ -87,7 +87,7 @@ struct PushedPageAvatarPlacementTests {
         var scanned = 0
         for case let url as URL in files where url.pathExtension == "swift" {
             let relative = String(url.path.dropFirst(sources.path.count + 1))
-            // This rule concerns SwiftUI ToolbarItemPlacement, not UIKit's primary actions.
+            // This rule concerns legacy renderer ToolbarItemPlacement, not UIKit's primary actions.
             guard !relative.hasPrefix("Mac/"), !relative.hasPrefix("UIKit/"),
                   !allowed.contains(relative) else { continue }
             scanned += 1

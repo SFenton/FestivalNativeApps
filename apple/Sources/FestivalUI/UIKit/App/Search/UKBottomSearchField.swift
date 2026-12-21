@@ -1,6 +1,5 @@
 #if os(iOS)
 import FestivalDesign
-import SwiftUI
 import UIKit
 
 // MARK: - Search field appearance
@@ -128,6 +127,7 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
         field.autocorrectionType = .no
         field.autocapitalizationType = .none
         field.delegate = self
+        field.isAccessibilityElement = true
         field.accessibilityLabel = label
         field.accessibilityIdentifier = identifier
         field.accessibilityTraits.insert(.searchField)
@@ -142,6 +142,7 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
         }, for: .editingChanged)
         clearButton.setImage(UIImage(systemName: "xmark.circle.fill"), for: .normal)
         clearButton.tintColor = BrandUIColors.textMuted
+        clearButton.isAccessibilityElement = true
         clearButton.accessibilityLabel = "Clear Search"
         clearButton.accessibilityIdentifier = clearIdentifier
         refreshClearSymbol()
@@ -157,7 +158,7 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
         glass.contentView.addSubview(stack)
         let contentTrailing = stack.trailingAnchor.constraint(equalTo: glass.contentView.trailingAnchor, constant: -12)
         self.contentTrailing = contentTrailing
-        clearWidth = clearButton.widthAnchor.constraint(equalToConstant: GlobalSearchField.clearTarget)
+        clearWidth = clearButton.widthAnchor.constraint(equalToConstant: PageToolMetrics.minimumTarget)
         NSLayoutConstraint.activate([
             glass.topAnchor.constraint(equalTo: topAnchor),
             glass.bottomAnchor.constraint(equalTo: bottomAnchor),
@@ -167,7 +168,7 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
             stack.bottomAnchor.constraint(equalTo: glass.contentView.bottomAnchor),
             stack.leadingAnchor.constraint(equalTo: glass.contentView.leadingAnchor, constant: 12),
             contentTrailing,
-            clearButton.heightAnchor.constraint(greaterThanOrEqualToConstant: GlobalSearchField.clearTarget),
+            clearButton.heightAnchor.constraint(greaterThanOrEqualToConstant: PageToolMetrics.minimumTarget),
         ])
         let tap = UITapGestureRecognizer(target: self, action: #selector(focusField))
         tap.delegate = self
@@ -312,7 +313,7 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
         guard let view = host?.viewIfLoaded, let window = view.window, let layout = layoutProvider?(),
               bounds.width > 0, field.bounds.width > 0 else { return 0 }
         let safeFrame = view.convert(view.safeAreaLayoutGuide.layoutFrame, to: window)
-        let direction: LayoutDirection = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
+        let direction: FestivalLayoutDirection = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
             ? .rightToLeft : .leftToRight
         let container = contentColumn.container(safeFrame, layoutDirection: direction)
         let padding = contentColumn.safeAreaPadding(from: BottomSearchFieldPlacement.actionPadding(
@@ -355,7 +356,7 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
         let safeFrame = view.convert(view.safeAreaLayoutGuide.layoutFrame, to: window)
         let hinge = BottomSearchFieldPlacement.pageHinge(for: layout)
         let rightToLeft = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
-        let direction: LayoutDirection = rightToLeft ? .rightToLeft : .leftToRight
+        let direction: FestivalLayoutDirection = rightToLeft ? .rightToLeft : .leftToRight
         let container = contentColumn.container(safeFrame, layoutDirection: direction)
         let split = bookActionMinimumWidth.flatMap {
             BottomSearchFieldPlacement.bookActionSplit(

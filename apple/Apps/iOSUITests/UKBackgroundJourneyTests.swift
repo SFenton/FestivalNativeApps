@@ -7,11 +7,9 @@ import XCTest
 /// accessibility element, `fst.debug.backgroundProbe`: `mode`, the song `cover`, the active
 /// `slot`, the carousel's current `raw` cover, whether it is `moving`, `plays` (how often the
 /// carousel loader was started), `views` (how often the backdrop view was built) and
-/// the carousel state at real scene transitions. The SwiftUI app has no probe, so every
-/// test here skips there.
+/// the carousel state at real scene transitions.
 ///
-/// Run with `python3 tools/ios_sim.py uitest --app uikit --only UKBackgroundJourneyTests`
-/// (and without `--app` to see the skips on the SwiftUI app).
+/// Run with `python3 tools/ios_sim.py uitest --only UKBackgroundJourneyTests`.
 final class UKBackgroundJourneyTests: XCTestCase {
     override func setUp() {
         continueAfterFailure = false
@@ -40,10 +38,7 @@ final class UKBackgroundJourneyTests: XCTestCase {
     @MainActor
     private func probe(in app: XCUIApplication) throws -> XCUIElement {
         let element = app.descendants(matching: .any)["fst.debug.backgroundProbe"]
-        try XCTSkipUnless(
-            element.waitForExistence(timeout: 20),
-            "This app has no background probe (the SwiftUI app draws one backdrop per page)."
-        )
+        XCTAssertTrue(element.waitForExistence(timeout: 20), "Missing UIKit background probe")
         return element
     }
 

@@ -3,41 +3,11 @@ import AppKit
 import CoreGraphics
 import CoreML
 import Foundation
-import SwiftUI
 import Testing
 import Vision
 import FestivalUI
 
 // MARK: - Hosting
-
-/// Root wrapper every `nativeHostedView` installs around the screen under test.
-///
-/// Any **tinted** Liquid Glass (`Glass.regular.tint(_)`, which every
-/// `festivalGlass(.card/.overlay)` surface uses on macOS 26+) makes the *entire*
-/// `NSHostingView` capture fully transparent through both `cacheDisplay` and
-/// `CALayer.render(in:)` — backgrounds and text included, whether or not the
-/// host has a window. Untinted, shaped, interactive and container glass capture
-/// normally. The wrapper therefore forces the product's own Reduce Transparency
-/// fallback (the same branch as Settings' Increase Contrast / Less Transparency),
-/// whatever `defaultAppStorage` a test injects further down.
-struct NativeHostedRoot<Content: View>: View {
-    /// The screen under test.
-    let content: Content
-    /// Whether to force the deterministic glass fallback (see type docs).
-    let forceGlassFallback: Bool
-
-    var body: some View {
-        // Captures are synchronous: never let `festivalFadeIn` leave content mid-fade.
-        Group {
-            if forceGlassFallback {
-                content.environment(\._accessibilityReduceTransparency, true)
-            } else {
-                content
-            }
-        }
-        .environment(\.festivalFadeInEnabled, false)
-    }
-}
 
 /// The realized accessibility element with `identifier` under `host`, if any.
 ///
@@ -124,13 +94,7 @@ func nativeHostedAccessibilityFrame(of element: NSObject, in host: NSView) -> CG
     )
 }
 
-/// Ask SwiftUI to build its accessibility tree inside this test process.
-///
-/// SwiftUI on macOS creates no accessibility nodes under an `NSHostingView`
-/// (`accessibilityChildren()` stays empty) until an assistive client announces
-/// itself. Setting `AXEnhancedUserInterface` on the in-process `NSApplication`
-/// is that announcement; unlike the AX client API it needs no Accessibility
-/// (TCC) permission. Idempotent.
+/// Request the enhanced accessibility tree for this AppKit test process only.
 @MainActor
 func nativeHostedEnableAccessibility() {
     guard !nativeHostedAccessibilityEnabled else { return }
@@ -144,41 +108,15 @@ func nativeHostedEnableAccessibility() {
 
 @MainActor private var nativeHostedAccessibilityEnabled = false
 
-/// Keep real AppKit-backed controls in a sized native host for fixture tests.
+/// Realize native rows without presenting a window to the operator.
 ///
 /// - Parameters:
-///   - content: SwiftUI screen with its actual native pickers and text fields.
-///   - size: Window-like content dimensions in points, not backing pixels.
-///   - forceGlassFallback: Keep true unless a test proves real glass on purpose;
-///     tinted Liquid Glass captures as a fully transparent page (see `NativeHostedRoot`).
-/// - Returns: Offscreen native host that can survive asynchronous state changes.
-@MainActor
-func nativeHostedView<Content: View>(
-    _ content: Content, size: CGSize, forceGlassFallback: Bool = true
-) -> NSHostingView<NativeHostedRoot<Content>> {
-    nativeHostedEnableAccessibility()
-    let host = NSHostingView(rootView: NativeHostedRoot(
-        content: content, forceGlassFallback: forceGlassFallback
-    ))
-    // The app is dark-only; AppKit-backed controls follow the view's appearance rather than
-    // `preferredColorScheme`, so pin it instead of inheriting the machine's system appearance.
-    host.appearance = NSAppearance(named: .darkAqua)
-    host.frame = CGRect(origin: .zero, size: size)
-    host.layoutSubtreeIfNeeded()
-    host.displayIfNeeded()
-    return host
-}
-
-/// Realize lazy AppKit List rows without presenting a window to the operator.
-///
-/// - Parameters:
-///   - host: Already sized native SwiftUI host.
+///   - host: Root of the native view hierarchy.
 ///   - size: Matching content dimensions in points.
 /// - Returns: A never-shown offscreen window the caller retains while capturing rows.
 @MainActor
-func nativeHostedWindow<Content: View>(
-    _ host: NSHostingView<Content>, size: CGSize
-) -> NSWindow {
+func nativeHostedWindow(_ host: NSView, size: CGSize) -> NSWindow {
+    nativeHostedEnableAccessibility()
     let window = NSWindow(
         contentRect: NSRect(
             x: -10_000, y: -10_000, width: size.width, height: size.height
@@ -200,7 +138,7 @@ func nativeHostedWindow<Content: View>(
 ///   pixel thresholds hold on 1x headless CI displays as on a Retina Mac.
 /// - Throws: An unavailable native bitmap or missing image.
 @MainActor
-func nativeHostedImage<Content: View>(_ host: NSHostingView<Content>) throws -> CGImage {
+func nativeHostedImage(_ host: NSView) throws -> CGImage {
     host.layoutSubtreeIfNeeded()
     host.displayIfNeeded()
     return try nativeHostedCache(host, in: host.bounds)
@@ -220,7 +158,7 @@ func nativeHostedImage<Content: View>(_ host: NSHostingView<Content>) throws -> 
 /// - Returns: The region's composited pixels.
 /// - Throws: An unavailable native bitmap or missing image.
 @MainActor
-func nativeHostedImage<Content: View>(_ host: NSHostingView<Content>, in rect: CGRect) throws -> CGImage {
+func nativeHostedImage(_ host: NSView, in rect: CGRect) throws -> CGImage {
     host.layoutSubtreeIfNeeded()
     host.displayIfNeeded()
     let local = host.isFlipped ? rect : CGRect(
@@ -230,9 +168,6 @@ func nativeHostedImage<Content: View>(_ host: NSHostingView<Content>, in rect: C
 }
 
 /// Cache `local` (view coordinates) of a laid-out, displayed host at no less than 2x.
-///
-/// Internal so a test can capture an AppKit view that is not an `NSHostingView` it
-/// owns, such as a presented sheet window's content view.
 @MainActor
 func nativeHostedCache(_ host: NSView, in local: CGRect) throws -> CGImage {
     var bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: local))
@@ -678,8 +613,8 @@ func nativeHostedRecordExpired(
 /// - Throws: An unavailable native bitmap.
 @MainActor
 @discardableResult
-func nativeHostedSettle<Content: View>(
-    _ host: NSHostingView<Content>,
+func nativeHostedSettle(
+    _ host: NSView,
     timeout: Duration = .seconds(20),
     animationGrace: Duration = .seconds(1),
     sourceLocation: SourceLocation = #_sourceLocation,
@@ -734,8 +669,8 @@ func nativeHostedSettle<Content: View>(
 /// - Throws: An unavailable native bitmap.
 @MainActor
 @discardableResult
-func nativeHostedSettle<Content: View>(
-    _ host: NSHostingView<Content>, untilText texts: [String],
+func nativeHostedSettle(
+    _ host: NSView, untilText texts: [String],
     excluding: [String] = [],
     timeout: Duration = .seconds(20),
     sourceLocation: SourceLocation = #_sourceLocation
@@ -982,11 +917,15 @@ func nativeHostedTextRecognitionProbe() throws -> (available: Bool, attempts: [S
 @MainActor
 func nativeHostedTextRecognitionProbeImage() throws -> CGImage {
     let size = CGSize(width: 320, height: 80)
-    let host = nativeHostedView(
-        Text("850,000").font(.system(size: 32, weight: .bold)).foregroundStyle(.white)
-            .frame(width: size.width, height: size.height).background(Color.black),
-        size: size
-    )
+    let host = NSView(frame: CGRect(origin: .zero, size: size))
+    host.wantsLayer = true
+    host.layer?.backgroundColor = NSColor.black.cgColor
+    let label = NSTextField(labelWithString: "850,000")
+    label.font = .boldSystemFont(ofSize: 32)
+    label.textColor = .white
+    label.sizeToFit()
+    label.setFrameOrigin(CGPoint(x: (size.width - label.frame.width) / 2, y: (size.height - label.frame.height) / 2))
+    host.addSubview(label)
     let window = nativeHostedWindow(host, size: size)
     defer { window.orderOut(nil) }
     return try nativeHostedImage(host)
@@ -1015,7 +954,7 @@ func nativeHostedDigits(_ text: String) -> String {
 
 // MARK: - Accessibility text
 
-/// Text and identifiers SwiftUI exposes to assistive technology for a hosted view.
+/// Text and identifiers AppKit exposes to assistive technology for a hosted view.
 struct NativeHostedAccessibility {
     /// Every non-empty label, title and string value, in tree order.
     let texts: [String]
@@ -1032,13 +971,13 @@ struct NativeHostedAccessibility {
 }
 
 /// Walk the hosted accessibility tree (requires `nativeHostedEnableAccessibility`,
-/// which `nativeHostedView` calls).
+/// which `nativeHostedWindow` calls).
 ///
 /// Follows both accessibility children and AppKit subviews (List rows live in
 /// nested `NSTableView` cell hosts). Uses selector-checked KVC rather than
 /// `NSAccessibilityProtocol` members,
 /// whose optional-requirement imports are ambiguous in Swift and which
-/// SwiftUI's private node classes implement informally.
+/// accessibility proxy objects implement informally.
 ///
 /// - Parameter view: Hosting view (or any AppKit view) to read.
 /// - Returns: Texts and identifiers in depth-first order.
@@ -1063,8 +1002,7 @@ func nativeHostedAccessibility(_ view: NSView) -> NativeHostedAccessibility {
         for child in (read(object, "accessibilityChildren") as? [Any]) ?? [] {
             walk(child, depth: depth + 1)
         }
-        // AppKit-backed `List`/`Form` rows (NSTableView cells) are not reachable
-        // through the SwiftUI root's accessibility children; follow the views too.
+        // A table may expose proxy rows rather than the actual visible cells.
         if let view = object as? NSView {
             for subview in view.subviews { walk(subview, depth: depth + 1) }
         }
@@ -1092,8 +1030,8 @@ func nativeHostedAccessibility(_ view: NSView) -> NativeHostedAccessibility {
 /// - Returns: The measured coverage, for further state-specific assertions.
 @MainActor
 @discardableResult
-func assertRendersContent<Content: View>(
-    _ host: NSHostingView<Content>, image: CGImage,
+func assertRendersContent(
+    _ host: NSView, image: CGImage,
     minimumNonBackgroundFraction: Double = 0.01,
     minimumInkFraction: Double = 0.002,
     containing texts: [String] = [],

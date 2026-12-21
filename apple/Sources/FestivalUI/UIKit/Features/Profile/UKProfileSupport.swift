@@ -204,6 +204,8 @@ final class UKProfileColumnGrid: UIView, UKWidthDependent {
     var columns: Columns { didSet { if columns != oldValue { replan(force: true) } } }
     /// The window layout provider (for the Duo fold).
     var layoutProvider: () -> DeviceLayout = { .standardPhone }
+    /// Full-width preview cards keep their actions on one side of a separating fold.
+    var keepsSingleColumnOffFold = false
     /// Whether a cell fits the proposed column width and current text size.
     var cellFits: (Int, CGFloat, UITraitCollection) -> Bool = { _, _, _ in true }
     private let spacing: CGFloat
@@ -323,22 +325,26 @@ final class UKProfileColumnGrid: UIView, UKWidthDependent {
 
     private func makePlan(width: CGFloat, layout: DeviceLayout) -> Plan {
         guard width > 0 else { return Plan(offsets: [0], widths: [0]) }
+        func singleColumn(_ fold: HingeBand?) -> Plan {
+            if let fold, fold.trailingWidth > fold.leadingWidth {
+                return Plan(offsets: [fold.leadingWidth + fold.gap], widths: [fold.trailingWidth])
+            }
+            return Plan(offsets: [0], widths: [fold?.leadingWidth ?? width])
+        }
         let count: Int
         let band: HingeBand?
         let perSide: HingeColumns.PerSide
         switch columns {
         case let .fixed(fixed):
             count = max(1, fixed)
+            if count == 1, keepsSingleColumnOffFold {
+                return singleColumn(hingeBand(in: layout, minimumSide: HingeColumns.minimumSide))
+            }
             band = count >= 2 ? hingeBand(in: layout, minimumSide: HingeColumns.minimumSide) : nil
             perSide = .columns(max(1, count / 2))
         case .readablePair:
             let fold = hingeBand(in: layout, minimumSide: 0)
-            let single: Plan
-            if let fold, fold.trailingWidth > fold.leadingWidth {
-                single = Plan(offsets: [fold.leadingWidth + fold.gap], widths: [fold.trailingWidth])
-            } else {
-                single = Plan(offsets: [0], widths: [fold?.leadingWidth ?? width])
-            }
+            let single = singleColumn(fold)
             guard WideColumns.count(layout: layout, width: width + WideColumns.rowMargins) == 2 else { return single }
             let proposed: Plan
             if let fold {

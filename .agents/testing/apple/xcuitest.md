@@ -2,6 +2,10 @@
 
 > **What:** running device UI tests and the XCUITest pitfalls already paid for. **Read when:** the UX-test phase of a feature (UITests are frozen during Wave 1), or debugging a flaky journey.
 
+Native macOS GUI journeys are separate from iOS simulators; see
+[the Mac journey matrix](mac-journeys.md) for explicit loopback, authorization and
+compiled-versus-executed evidence.
+
 ## Running journeys
 
 ```bash

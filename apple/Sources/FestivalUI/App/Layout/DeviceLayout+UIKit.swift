@@ -1,13 +1,10 @@
 #if os(iOS)
 import CoreGraphics
-import SwiftUI
 import UIKit
 
 // MARK: - UIKit-facing layout values
 
-/// UIKit-facing views of the shared layout model, so the UIKit port (which never imports
-/// SwiftUI) reads ``DeviceLayout``, ``LayoutSignals`` and ``DrawerPlacement`` without
-/// touching `EdgeInsets`.
+/// UIKit-facing views of the shared layout model.
 extension LayoutSignals {
     /// Signals assembled from UIKit observations.
     ///
@@ -29,7 +26,7 @@ extension LayoutSignals {
     ) {
         self.init(
             size: size, widthClass: widthClass, heightClass: heightClass,
-            safeAreaInsets: EdgeInsets(
+            safeAreaInsets: FestivalEdgeInsets(
                 top: safeArea.top, leading: safeArea.left, bottom: safeArea.bottom, trailing: safeArea.right
             ),
             verticalBarEdge: verticalBarIsLeading.map { $0 ? .leading : .trailing }, hinge: hinge,
@@ -74,7 +71,7 @@ extension DrawerPlacement {
     static func resolve(size: CGSize, uikitSafeArea safeArea: UIEdgeInsets, layout: DeviceLayout) -> DrawerPlacement {
         resolve(
             size: size,
-            safeArea: EdgeInsets(
+            safeArea: FestivalEdgeInsets(
                 top: safeArea.top, leading: safeArea.left, bottom: safeArea.bottom, trailing: safeArea.right
             ),
             layout: layout

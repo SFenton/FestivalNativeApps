@@ -5,7 +5,6 @@ import FestivalDesign
 import Foundation
 import Testing
 import UIKit
-import SwiftUI
 @testable import FestivalUI
 
 private struct UKSearchRailFixtureTransport: HTTPTransport {
@@ -64,7 +63,7 @@ struct UKGlobalSearchReuseTests {
         let hinge = CGRect(x: 470, y: 0, width: 10, height: 669)
         fixture.layout.value = DeviceLayout.resolve(LayoutSignals(
             size: CGSize(width: 951, height: 669), widthClass: .regular,
-            safeAreaInsets: EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 84),
+            safeAreaInsets: FestivalEdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 84),
             hinge: .partiallyOpen, divisions: [hinge]
         ))
         let root = fixture.controller.view!
@@ -103,7 +102,7 @@ struct UKGlobalSearchReuseTests {
     private func foldedLayout(leading: Bool) -> DeviceLayout {
         DeviceLayout.resolve(LayoutSignals(
             size: CGSize(width: 466, height: 678), widthClass: .compact,
-            safeAreaInsets: EdgeInsets(top: 0, leading: leading ? 84 : 0, bottom: 0, trailing: leading ? 0 : 84),
+            safeAreaInsets: FestivalEdgeInsets(top: 0, leading: leading ? 84 : 0, bottom: 0, trailing: leading ? 0 : 84),
             verticalBarEdge: leading ? .leading : .trailing, hinge: .closed
         ))
     }

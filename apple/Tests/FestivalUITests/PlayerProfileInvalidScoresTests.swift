@@ -1,33 +1,18 @@
 #if os(macOS)
 import AppKit
 import Foundation
-import SwiftUI
 import Testing
 @testable import FestivalCore
 @testable import FestivalUI
 
 // MARK: - Filtered player profile (#619, pattern `invalid-scores` R9)
 
-// With Settings › Filter Invalid Scores on, the player page aggregates any player's
-// effective scores (web `PlayerContent` `effectiveScores`), whether or not that player is
-// selected. These hosted checks (macOS host, `apple-ci`) read the real
-// `PlayerProfileContent` tree, which is the same SwiftUI on iPhone, iPad, iPhone Duo and
-// Mac: Best Rank speaks the filtered rank, a chart left with no valid score reads its
-// empty state, and the setting and the leeway re-aggregate the open page in place.
-
-/// The shared loopback fixture service with `fixture-player-2`'s scores made invalid at
-/// a 1% leeway: Lead `fixture-pulse` (raw #2) is valid only as a 95,000 variant ranked
-/// #5, Lead `fixture-orbit` ranks #6, and Drums `fixture-pulse` (raw #1) is invalid
-/// below 3% with no fallback. Counts that player's profile reads.
+/// A keyless loopback fixture with `fixture-player-2`'s scores changed for a 1% leeway.
 private actor InvalidProfileTransport: HTTPTransport {
     let base = URLSessionHTTPTransport()
     private(set) var profileReads = 0
 
-    /// Forward a public GET, rewriting only `/api/player/fixture-player-2`'s scores.
-    ///
-    /// - Parameter request: A keyless public read.
-    /// - Returns: The fixture response, with the edited scores for the viewed player.
-    /// - Throws: Transport errors, or an unexpected fixture shape.
+    /// Forward public GETs, rewriting only the viewed player's scores.
     func send(_ request: URLRequest) async throws -> HTTPResult {
         let result = try await base.send(request)
         guard request.url?.path == "/api/player/fixture-player-2", result.status == 200 else { return result }
@@ -55,126 +40,183 @@ private actor InvalidProfileTransport: HTTPTransport {
         for name in ["Content-Type", "ETag", "X-FST-Publication-Id"] {
             if let value = result.header(name) { headers[name] = value }
         }
-        return HTTPResult(
-            status: result.status, data: try JSONSerialization.data(withJSONObject: profile), headers: headers
-        )
+        return HTTPResult(status: result.status, data: try JSONSerialization.data(withJSONObject: profile), headers: headers)
     }
 }
 
-/// A session over ``InvalidProfileTransport`` with `selected` stored as the selected
-/// player.
+/// Isolated selection and Settings storage; no hosted test changes the operator's defaults.
 @MainActor
-private func invalidProfileSession(
-    selected: String, transport: InvalidProfileTransport
-) async throws -> FestivalSession {
-    let baseURL = try await RivalsMockService.shared.baseURL()
-    let client = try FestivalAPI(baseURL: baseURL, transport: transport)
-    let defaults = try #require(UserDefaults(suiteName: "fst.tests.profile-invalid.\(UUID().uuidString)"))
-    defaults.set(
-        Data(#"{"accountId":"\#(selected)","displayName":"Fixture Player"}"#.utf8),
-        forKey: SelectedPlayerIdentity.storageKey
-    )
-    return FestivalSession(factory: { client }, selectionStorage: defaults)
+private struct InvalidProfileStorage {
+    let settingsSuite: String
+    let selectionSuite: String
+    let settings: UserDefaults
+    let selection: UserDefaults
+
+    init(selected: String) throws {
+        let settingsSuite = "fst.tests.profile-invalid-settings.\(UUID().uuidString)"
+        let selectionSuite = "fst.tests.profile-invalid-selection.\(UUID().uuidString)"
+        self.settingsSuite = settingsSuite
+        self.selectionSuite = selectionSuite
+        settings = try #require(UserDefaults(suiteName: settingsSuite))
+        selection = try #require(UserDefaults(suiteName: selectionSuite))
+        selection.set(Data(#"{"accountId":"\#(selected)","displayName":"Fixture Player"}"#.utf8),
+                      forKey: SelectedPlayerIdentity.storageKey)
+        settings.set(true, forKey: "fst.settings.filterInvalidScores")
+        settings.set(1.0, forKey: "fst.settings.leeway")
+    }
+
+    func session(_ transport: InvalidProfileTransport) async throws -> FestivalSession {
+        let origin = try await RivalsMockService.shared.baseURL()
+        let client = try FestivalAPI(baseURL: origin, transport: transport)
+        return FestivalSession(factory: { client }, selectionStorage: selection)
+    }
+
+    func clean() {
+        settings.removePersistentDomain(forName: settingsSuite)
+        selection.removePersistentDomain(forName: selectionSuite)
+    }
 }
 
-/// Each identified element's spoken value. A static SwiftUI element on macOS exposes
-/// `accessibilityValue(_:)` as its value description (VoiceOver speaks it after the label),
-/// which ``MacAXNode`` does not read.
+private let invalidOverviewBestRank = "fst.player.stat.overview.best-rank"
+private let invalidLeadBestRank = "fst.player.stat.\(Instrument.lead.rawValue).best-rank"
+private let invalidDrumsEmpty = "fst.player.instrument-empty.\(Instrument.drums.rawValue)"
+
+/// Waits for the real AppKit accessibility values, including when Settings changes in place.
 @MainActor
-private func spokenValues(_ root: NSView) -> [String: String] {
-    var values: [String: String] = [:]
-    var seen = Set<ObjectIdentifier>()
-    func string(_ object: NSObject, _ key: String) -> String? {
-        object.responds(to: NSSelectorFromString(key)) ? object.value(forKey: key) as? String : nil
+private func settleInvalidProfileRanks(_ root: NSView, overview: String, lead: String) async throws -> [AKJourneyAXNode] {
+    try await akJourneyAwait {
+        let nodes = akJourneyAX(root)
+        return nodes.contains { $0.id == invalidOverviewBestRank && $0.value == overview }
+            && nodes.contains { $0.id == invalidLeadBestRank && $0.value == lead }
     }
-    func walk(_ node: Any, depth: Int) {
-        guard depth < 90, let object = node as? NSObject, seen.insert(ObjectIdentifier(object)).inserted else { return }
-        if let id = string(object, "accessibilityIdentifier"), !id.isEmpty,
-           let value = string(object, "accessibilityValueDescription") ?? string(object, "accessibilityValue") {
-            values[id] = value
-        }
-        let children = object.responds(to: NSSelectorFromString("accessibilityChildren"))
-            ? object.value(forKey: "accessibilityChildren") as? [Any] : nil
-        for child in children ?? [] { walk(child, depth: depth + 1) }
-        if let view = object as? NSView { for subview in view.subviews { walk(subview, depth: depth + 1) } }
-    }
-    walk(root, depth: 0)
-    return values
+    let nodes = akJourneyAX(root)
+    #expect(nodes.filter { $0.id == invalidOverviewBestRank }.map(\.value) == [overview])
+    #expect(nodes.filter { $0.id == invalidLeadBestRank }.map(\.value) == [lead])
+    return nodes
 }
 
-/// Best Rank tile identifiers: Global Statistics, then the Lead section.
-private let overviewBestRank = "fst.player.stat.overview.best-rank"
-private let leadBestRank = "fst.player.stat.\(Instrument.lead.rawValue).best-rank"
-private let drumsEmpty = "fst.player.instrument-empty.\(Instrument.drums.rawValue)"
-
-/// Wait until both Best Rank tiles speak the expected values, and return the tree and
-/// the spoken values.
-@MainActor
-private func settleBestRanks(
-    _ host: NSHostingView<some View>, overview: String, lead: String
-) async throws -> (nodes: [MacAXNode], values: [String: String]) {
-    var values: [String: String] = [:]
-    _ = try await nativeHostedSettle(host, timeout: .seconds(60)) {
-        values = spokenValues(host)
-        return values[overviewBestRank] == overview && values[leadBestRank] == lead
-    }
-    #expect(values[overviewBestRank] == overview && values[leadBestRank] == lead, "\(values)")
-    let nodes = macAccessibilityTree(host)
-    macAccessibilityDump(nodes, name: "profile-invalid-\(overview)-\(lead)")
-    return (nodes, values)
-}
-
-/// Accessibility of the filtered player profile (HIG Design principles: "Keep visual and
-/// interaction behavior consistent so people learn quickly and can predict new
-/// interactions": the same scores show the same filtered ranks on every page).
+/// Native AppKit regressions for R9, with a separate Settings suite for every scenario.
 @MainActor
 @Suite(.serialized)
 struct PlayerProfileInvalidScoresTests {
-    /// A viewed, non-selected player's Best Rank tiles speak the filtered rank (#5 from
-    /// the valid variant, not the raw #2 or the dropped Drums #1), Drums reads its empty
-    /// state, the content has no accessibility findings, and raising the leeway or
-    /// turning the setting off restores the raw ranks in place without re-reading the
-    /// profile. Statistics (the same player selected) shows the same filtered ranks.
+    @Test func soloBoardUsesTheValidAlternateForItsFooterAndAction() async throws {
+        _ = NSApplication.shared
+        let storage = try InvalidProfileStorage(selected: "fixture-player-2")
+        defer { storage.clean() }
+        let session = try await storage.session(InvalidProfileTransport())
+        let song = try #require(try await session.catalog().catalog.songs.first { $0.songId == "fixture-pulse" })
+        await session.refreshSelectedPlayer()
+        let navigator = AKStateNavigator()
+        let context = AKContext(model: MacAppModel(session: session, storage: nil), navigator: navigator)
+        let board = AKSongLeaderboardViewController(context: context, song: song, instrument: .lead,
+            page: 2, focus: false, settings: storage.settings)
+        let window = akJourneyWindow(board)
+        defer { window.close() }
+        func footer() -> NSButton? {
+            nativeHostedAccessibilityElement("fst.song-leaderboard.spotlight-footer", in: board.view) as? NSButton
+        }
+        try await akJourneyAwait { board.table.rows.first?.rank == 26 && footer() != nil }
+        let jump = try #require(footer())
+        #expect(jump.accessibilityLabel() == "Your rank, 5th. Jump to your position.")
+        #expect((jump.accessibilityValue() as? String)?.contains("95,000") == true)
+        jump.performClick(nil)
+        try await akJourneyAwait { board.table.rows.first?.rank == 1 && footer() != nil }
+        let open = try #require(footer())
+        #expect(open.accessibilityLabel() == "Your rank, 5th. Open your statistics.")
+        open.performClick(nil)
+        #expect(navigator.pushed == [.statistics])
+        storage.settings.set(0.4, forKey: "fst.settings.leeway")
+        try await akJourneyAwait { board.table.rows.first?.rank == 1 && footer() == nil }
+        #expect(board.table.selectionCount == 25)
+    }
+
+    /// The viewed player and Statistics share filtered ranks, and preference changes never reread the profile.
     @Test func viewedProfileShowsFilteredRanksAndUpdatesInPlace() async throws {
         for selected in ["fixture-player-1", "fixture-player-2"] {
             let transport = InvalidProfileTransport()
-            let session = try await invalidProfileSession(selected: selected, transport: transport)
-            let suite = "fst.tests.profile-invalid-settings.\(UUID().uuidString)"
-            let storage = try #require(UserDefaults(suiteName: suite))
-            defer { storage.removePersistentDomain(forName: suite) }
-            storage.set(true, forKey: "fst.settings.filterInvalidScores")
-            storage.set(1.0, forKey: "fst.settings.leeway")
-            let size = CGSize(width: 402, height: 2400)
-            let host = nativeHostedView(
-                NavigationStack {
-                    PlayerProfileContent(session: session, accountId: "fixture-player-2", routeDisplayName: nil)
-                }
-                .defaultAppStorage(storage)
-                .preferredColorScheme(.dark),
-                size: size
-            )
-            let window = nativeHostedWindow(host, size: size)
-            defer { window.orderOut(nil) }
+            let storage = try InvalidProfileStorage(selected: selected)
+            defer { storage.clean() }
+            let session = try await storage.session(transport)
+            let context = AKContext(model: MacAppModel(session: session, storage: nil), navigator: nil, section: .statistics)
+            let controller = AKPlayerProfileController(context: context, accountId: "fixture-player-2", displayName: nil, settings: storage.settings)
+            let window = akJourneyWindow(controller, size: CGSize(width: 900, height: 2400))
+            defer { window.close() }
 
-            let (filtered, values) = try await settleBestRanks(host, overview: "#5", lead: "#5")
-            let best = try #require(filtered.first { $0.isElement && $0.identifier == overviewBestRank })
-            #expect(best.label == "Best Rank", "\(best)")
-            #expect(filtered.contains { $0.identifier == drumsEmpty }, "Drums has no valid score at 1%")
-            #expect(values["fst.player.stat.\(Instrument.lead.rawValue).songs-played"] == "2", "\(values)")
-            #expect(macAccessibilityFindings(filtered) == [], "selected: \(selected)")
+            let filtered = try await settleInvalidProfileRanks(controller.view, overview: "#5", lead: "#5")
+            let overview = try #require(filtered.first { $0.id == invalidOverviewBestRank })
+            #expect(overview.name == "Best Rank")
+            #expect(overview.role == "AXStaticText")
+            #expect(overview.value == "#5")
+            #expect(filtered.contains { $0.id == invalidDrumsEmpty && $0.name == "No Drums scores recorded yet." })
+            #expect(filtered.contains { $0.id == "fst.player.stat.\(Instrument.lead.rawValue).songs-played" && $0.value == "2" })
+            #expect(akJourneyNamedControls(filtered).isEmpty)
+            #expect(macAccessibilityFindings(macAccessibilityTree(controller.view)) == [], "selected: \(selected)")
             let reads = await transport.profileReads
+            #expect(reads == 1)
 
-            storage.set(3.0, forKey: "fst.settings.leeway")
-            let wide = try await settleBestRanks(host, overview: "#1", lead: "#2").nodes
-            #expect(!wide.contains { $0.identifier == drumsEmpty }, "every score is valid at 3%")
+            storage.settings.set(3.0, forKey: "fst.settings.leeway")
+            let wide = try await settleInvalidProfileRanks(controller.view, overview: "#1", lead: "#2")
+            #expect(!wide.contains { $0.id == invalidDrumsEmpty })
+            #expect(wide.contains { $0.id == "fst.player.stat.\(Instrument.drums.rawValue).songs-played" && $0.value == "1" })
 
-            storage.set(1.0, forKey: "fst.settings.leeway")
-            _ = try await settleBestRanks(host, overview: "#5", lead: "#5")
-            storage.set(false, forKey: "fst.settings.filterInvalidScores")
-            let raw = try await settleBestRanks(host, overview: "#1", lead: "#2").nodes
-            #expect(!raw.contains { $0.identifier == drumsEmpty })
-            #expect(await transport.profileReads == reads, "the open page re-aggregates without a re-read")
+            storage.settings.set(1.0, forKey: "fst.settings.leeway")
+            _ = try await settleInvalidProfileRanks(controller.view, overview: "#5", lead: "#5")
+            storage.settings.set(false, forKey: "fst.settings.filterInvalidScores")
+            let raw = try await settleInvalidProfileRanks(controller.view, overview: "#1", lead: "#2")
+            #expect(!raw.contains { $0.id == invalidDrumsEmpty })
+            #expect(await transport.profileReads == reads)
+
+            if selected == "fixture-player-2" {
+                let statistics = AKPlayerProfileController(context: context, accountId: nil, displayName: nil, statistics: true, settings: storage.settings)
+                let statisticsWindow = akJourneyWindow(statistics, size: CGSize(width: 900, height: 2400))
+                defer { statisticsWindow.close() }
+                let statisticsRaw = try await settleInvalidProfileRanks(statistics.view, overview: "#1", lead: "#2")
+                #expect(!statisticsRaw.contains { $0.id == invalidDrumsEmpty })
+                let statisticsReads = await transport.profileReads
+                #expect(statisticsReads == reads + 1)
+                storage.settings.set(true, forKey: "fst.settings.filterInvalidScores")
+                let statisticsFiltered = try await settleInvalidProfileRanks(statistics.view, overview: "#5", lead: "#5")
+                #expect(statisticsFiltered.contains { $0.id == invalidDrumsEmpty })
+                _ = try await settleInvalidProfileRanks(controller.view, overview: "#5", lead: "#5")
+                #expect(await transport.profileReads == statisticsReads)
+            }
         }
+    }
+
+    /// Alternate valid scores are chosen at their own leeway; a dropped chart stays empty until it becomes valid.
+    @Test func viewedProfileUsesTheAlternateValidScoreAtItsLeeway() async throws {
+        let transport = InvalidProfileTransport()
+        let storage = try InvalidProfileStorage(selected: "fixture-player-1")
+        defer { storage.clean() }
+        let session = try await storage.session(transport)
+        let context = AKContext(model: MacAppModel(session: session, storage: nil), navigator: nil, section: .statistics)
+        let controller = AKPlayerProfileController(context: context, accountId: "fixture-player-2", displayName: nil, settings: storage.settings)
+        let window = akJourneyWindow(controller, size: CGSize(width: 900, height: 900))
+        defer { window.close() }
+
+        let first = try await settleInvalidProfileRanks(controller.view, overview: "#5", lead: "#5")
+        #expect(first.contains { $0.id == invalidDrumsEmpty })
+        #expect(!first.contains { $0.id == "fst.player.stat.\(Instrument.drums.rawValue).songs-played" })
+        let reads = await transport.profileReads
+
+        controller.scroll.contentView.scroll(to: NSPoint(x: 0, y: 120))
+        controller.scroll.reflectScrolledClipView(controller.scroll.contentView)
+        let position = controller.scroll.contentView.bounds.minY
+        #expect(position > 0)
+
+        storage.settings.set(0.4, forKey: "fst.settings.leeway")
+        let noAlternate = try await settleInvalidProfileRanks(controller.view, overview: "#6", lead: "#6")
+        #expect(noAlternate.contains { $0.id == invalidDrumsEmpty })
+        #expect(noAlternate.contains { $0.id == "fst.player.stat.\(Instrument.lead.rawValue).songs-played" && $0.value == "1" })
+
+        storage.settings.set(0.5, forKey: "fst.settings.leeway")
+        _ = try await settleInvalidProfileRanks(controller.view, overview: "#5", lead: "#5")
+        #expect(controller.scroll.contentView.bounds.minY == position)
+        storage.settings.set(2.0, forKey: "fst.settings.leeway")
+        let rawLead = try await settleInvalidProfileRanks(controller.view, overview: "#2", lead: "#2")
+        #expect(rawLead.contains { $0.id == invalidDrumsEmpty })
+        #expect(rawLead.contains { $0.id == "fst.player.stat.\(Instrument.lead.rawValue).songs-played" && $0.value == "2" })
+        #expect(await transport.profileReads == reads)
     }
 }
 #endif

@@ -1,9 +1,5 @@
-import SwiftUI
 import FestivalAppSupport
 import FestivalCore
-#if os(iOS)
-import UIKit
-#endif
 
 // MARK: - Window routes
 
@@ -34,59 +30,5 @@ public enum FestivalWindowRoute: Codable, Hashable, Sendable {
         case .song: nil
         case let .player(accountId, displayName): .player(accountId: accountId, displayName: displayName)
         }
-    }
-}
-
-// MARK: - Open in New Window
-
-extension View {
-    /// iPad: a context menu with **Open in New Window** for a row showing `route`
-    /// (HIG Windows, iPadOS). A no-op where the system cannot open windows (iPhone),
-    /// so phone rows keep their plain tap behaviour.
-    ///
-    /// - Parameter route: The content the new window shows.
-    /// - Returns: The row.
-    func openInNewWindowMenu(_ route: FestivalWindowRoute) -> some View {
-        modifier(OpenInNewWindowMenu(entries: [(nil, route)]))
-    }
-
-    /// iPad: one context menu for a list row that shows several items side by side (the
-    /// Songs landscape grid), with an **Open “Title” in New Window** item per item. A
-    /// `List` row honours only one context menu, so each card cannot carry its own.
-    ///
-    /// - Parameter entries: Each item's title and window route, in row order.
-    /// - Returns: The row.
-    func openInNewWindowMenu(_ entries: [(title: String, route: FestivalWindowRoute)]) -> some View {
-        modifier(OpenInNewWindowMenu(entries: entries.count == 1
-            ? [(nil, entries[0].route)] : entries.map { (Optional($0.title), $0.route) }))
-    }
-}
-
-/// Context menu behind ``SwiftUI/View/openInNewWindowMenu(_:)``.
-private struct OpenInNewWindowMenu: ViewModifier {
-    /// The routes to offer; a nil title reads "Open in New Window".
-    let entries: [(title: String?, route: FestivalWindowRoute)]
-    @Environment(\.supportsMultipleWindows) private var supportsMultipleWindows
-    @Environment(\.openWindow) private var openWindow
-
-    func body(content: Content) -> some View {
-        #if os(iOS)
-        if supportsMultipleWindows && UIDevice.current.userInterfaceIdiom == .pad {
-            content.contextMenu {
-                ForEach(Array(entries.enumerated()), id: \.offset) { _, entry in
-                    Button(
-                        entry.title.map { "Open “\($0)” in New Window" } ?? "Open in New Window",
-                        systemImage: "macwindow.badge.plus"
-                    ) {
-                        openWindow(value: entry.route)
-                    }
-                }
-            }
-        } else {
-            content
-        }
-        #else
-        content
-        #endif
     }
 }

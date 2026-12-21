@@ -29,53 +29,8 @@ import Testing
 
 #if os(macOS)
 import AppKit
-import SwiftUI
 
 // MARK: - Hosted placement
 
-/// A filling empty state centres in its whole region, horizontally and vertically.
-@MainActor
-@Test func fillingEmptyStateCentresInItsRegion() async throws {
-    let size = CGSize(width: 390, height: 700)
-    let host = nativeHostedView(
-        FestivalEmptyState(
-            "No Results", systemImage: "magnifyingglass", subtitle: "Try a different search.",
-            accessibilityIdentifier: "fst.test.empty"
-        )
-        .frame(width: size.width, height: size.height)
-        .preferredColorScheme(.dark),
-        size: size
-    )
-    let window = nativeHostedWindow(host, size: size)
-    defer { withExtendedLifetime(window) {} }
-    try await Task.sleep(for: .milliseconds(200))
-    _ = try nativeHostedImage(host)
-    let frame = try #require(nativeHostedAccessibilityFrame("fst.test.empty", in: host))
-    #expect(abs(frame.midX - size.width / 2) < 2)
-    #expect(abs(frame.midY - size.height / 2) < 4)
-    let tree = nativeHostedAccessibility(host)
-    #expect(tree.contains("No Results"))
-    #expect(tree.contains("Try a different search."))
-}
 
-/// A combined state is one static element carrying the identifier, read title first.
-@MainActor
-@Test func combinedEmptyStateIsOneElement() async throws {
-    let size = CGSize(width: 390, height: 500)
-    let host = nativeHostedView(
-        FestivalEmptyState(
-            "No Players Found", subtitle: "Check the spelling.", reading: .combined,
-            accessibilityIdentifier: "fst.test.combined"
-        )
-        .frame(width: size.width, height: size.height),
-        size: size
-    )
-    let window = nativeHostedWindow(host, size: size)
-    defer { withExtendedLifetime(window) {} }
-    try await Task.sleep(for: .milliseconds(200))
-    let tree = nativeHostedAccessibility(host)
-    #expect(tree.identifiers.contains("fst.test.combined"))
-    #expect(tree.texts.contains("No Players Found. Check the spelling."))
-    #expect(!tree.texts.contains("No Players Found"))
-}
 #endif

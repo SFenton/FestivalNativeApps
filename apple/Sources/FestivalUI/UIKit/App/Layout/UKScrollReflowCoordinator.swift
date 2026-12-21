@@ -149,6 +149,35 @@ enum UKHorizontalReflow {
 /// on the shared horizontal-only reflow path.
 @MainActor
 final class UKScrollReflowCollectionView: UKCollectionView {
+    /// Opt in for lists whose pinned supplementaries paint above their section's cells.
+    var accessibilitySectionHeaderKind: String?
+
+    override var accessibilityElements: [Any]? {
+        get {
+            guard let kind = accessibilitySectionHeaderKind else { return super.accessibilityElements }
+            let headers = indexPathsForVisibleSupplementaryElements(ofKind: kind)
+            guard !headers.isEmpty else { return super.accessibilityElements }
+
+            // Resolve only mounted views when queried. Never cache a reusable cell or
+            // rebuild an accessibility array on every scroll callback.
+            var elements: [(section: Int, item: Int, view: UIView)] = []
+            for path in headers {
+                if let header = supplementaryView(forElementKind: kind, at: path),
+                   !header.accessibilityElementsHidden, !header.isHidden {
+                    elements.append((path.section, -1, header))
+                }
+            }
+            for path in indexPathsForVisibleItems {
+                if let cell = cellForItem(at: path), !cell.accessibilityElementsHidden, !cell.isHidden {
+                    elements.append((path.section, path.item, cell))
+                }
+            }
+            elements.sort { ($0.section, $0.item) < ($1.section, $1.item) }
+            return elements.map(\.view)
+        }
+        set { super.accessibilityElements = newValue }
+    }
+
     private struct VisibleFrame {
         let cell: UICollectionViewCell
         let path: IndexPath

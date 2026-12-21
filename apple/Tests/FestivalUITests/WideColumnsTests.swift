@@ -1,8 +1,11 @@
 import CoreGraphics
 import Foundation
-import SwiftUI
 import Testing
+import FestivalCore
 @testable import FestivalUI
+#if os(macOS)
+import AppKit
+#endif
 
 // MARK: - Fixtures
 
@@ -13,7 +16,7 @@ private enum Windows {
     ))
     static let largeIPhoneLandscape = DeviceLayout.resolve(LayoutSignals(
         size: CGSize(width: 956, height: 440), widthClass: .regular, heightClass: .compact,
-        safeAreaInsets: EdgeInsets(top: 0, leading: 62, bottom: 21, trailing: 62)
+        safeAreaInsets: FestivalEdgeInsets(top: 0, leading: 62, bottom: 21, trailing: 62)
     ))
     static let iPadLandscape = DeviceLayout.resolve(LayoutSignals(
         size: CGSize(width: 1194, height: 834), widthClass: .regular, usesSidebarShell: true
@@ -30,12 +33,12 @@ private enum Windows {
     ))
     static let duoFolded = DeviceLayout.resolve(LayoutSignals(
         size: CGSize(width: 466, height: 678), widthClass: .compact,
-        safeAreaInsets: EdgeInsets(top: 0, leading: 0, bottom: 34, trailing: 84),
+        safeAreaInsets: FestivalEdgeInsets(top: 0, leading: 0, bottom: 34, trailing: 84),
         verticalBarEdge: .trailing, hinge: .closed
     ))
     static let duoInnerLandscape = DeviceLayout.resolve(LayoutSignals(
         size: CGSize(width: 951, height: 669), widthClass: .regular,
-        safeAreaInsets: EdgeInsets(top: 0, leading: 0, bottom: 20, trailing: 84),
+        safeAreaInsets: FestivalEdgeInsets(top: 0, leading: 0, bottom: 20, trailing: 84),
         verticalBarEdge: .trailing, hinge: .fullyOpen
     ))
     static let duoInnerPortrait = DeviceLayout.resolve(LayoutSignals(
@@ -120,10 +123,10 @@ private enum Windows {
         span: span, fold: layout.splitHinge, gutter: WideColumns.spacing, minimumSide: HingeColumns.minimumSide
     )
     #expect(band == nil)
-    let cells = HingeRowLayout(spacing: WideColumns.spacing, band: band).cells(width: span.width, count: 2)
-    let gutterMid = span.minX + (cells[0].x + cells[0].width + cells[1].x) / 2
+    let width = (span.width - WideColumns.spacing) / 2
+    let gutterMid = span.minX + width + WideColumns.spacing / 2
     #expect(abs(gutterMid - (951 - 84) / 2) < 0.5)
-    #expect(abs(cells[0].width - cells[1].width) < 0.5)
+    #expect(HingeColumns.fitCount(width: span.width, minimum: 300, spacing: WideColumns.spacing) == 2)
 }
 
 /// In book pose both hinges are the fold, so the columns straddle it.
@@ -133,9 +136,9 @@ private enum Windows {
     let band = try #require(HingeColumns.band(
         span: span, fold: layout.splitHinge, gutter: WideColumns.spacing, minimumSide: HingeColumns.minimumSide
     ))
-    let cells = HingeRowLayout(spacing: WideColumns.spacing, band: band).cells(width: span.width, count: 2)
-    #expect(span.minX + cells[0].x + cells[0].width <= 460)
-    #expect(span.minX + cells[1].x >= 490)
+    let cells = HingeColumns.spec(band: band, spacing: WideColumns.spacing, perSide: .columns(1))
+    #expect(span.minX + cells.offsets[0] + cells.widths[0] <= 460)
+    #expect(span.minX + cells.offsets[1] >= 490)
 }
 
 /// Songs keeps its grid through the shared rule.
@@ -303,9 +306,14 @@ private struct Ranked: Identifiable, Equatable {
 }
 
 /// The Mac Settings window holds two columns of at least ~400 pt.
-@Test func macSettingsWindowHoldsTwoColumns() {
+@MainActor
+@Test func macSettingsWindowHoldsTwoColumns() throws {
     #if os(macOS)
-    let size = MacSettingsView.size
+    let model = MacAppModel(session: FestivalSession(factory: { throw FestivalAPIError.invalidResource }), storage: nil)
+    let controller = AKSettingsWindowController(model: model, navigator: nil)
+    let window = try #require(controller.window)
+    defer { window.close() }
+    let size = window.contentRect(forFrameRect: window.frame).size
     #expect(WideColumns.count(size: size) == 2)
     #expect((size.width - WideColumns.rowMargins - WideColumns.spacing) / 2 >= 400)
     #endif

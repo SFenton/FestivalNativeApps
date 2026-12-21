@@ -1,7 +1,5 @@
 import XCTest
-#if FST_UIKIT_PORT
 import UIKit
-#endif
 
 /// Leaderboards overview, full rankings, band rankings and the Quick Links menu,
 /// fixture-backed against `tools/mock_service.py`'s `/api/rankings/*` routes.
@@ -20,7 +18,6 @@ final class LeaderboardsJourneyTests: XCTestCase {
         ])
     }
 
-#if FST_UIKIT_PORT
     /// A wide standalone overview uses two cards across at Large and stacks at
     /// AX5. Instrument Rankings always gives it one leading column. Back restores
     /// the standalone layout, and Quick Links can still jump to a section.
@@ -183,7 +180,6 @@ final class LeaderboardsJourneyTests: XCTestCase {
         scrolled.lifetime = .keepAlways
         add(scrolled)
     }
-#endif
 
     /// A rankings row navigates to the player's profile (`fixture-player-1`, seeded
     /// by `mock_service.py`'s rankings roster to overlap `player-demo`).

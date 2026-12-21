@@ -6,7 +6,7 @@ import FestivalCore
 
 // MARK: - Settings copy
 
-/// The Settings strings and state mappings the SwiftUI page and the UIKit port both read.
+/// The Settings strings and state mappings the native surfaces both read.
 @Test func metadataSubtitleFollowsPlayerAndIcons() {
     #expect(SettingsCopy.metadataSubtitle(hasPlayer: false, showInstrumentIcons: true)
         == "Select a player to customize score metadata.")

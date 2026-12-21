@@ -1,5 +1,5 @@
+import Foundation
 import CoreGraphics
-import SwiftUI
 
 // MARK: - Sort and Filter overflow
 
@@ -31,7 +31,7 @@ enum SongsToolbarFold {
     ///   - chrome: Current section chrome; only ``DeviceLayout/SectionChrome/tabBar`` folds.
     /// - Returns: True to show one "Sort and Filter" menu instead of two buttons.
     static func folds(
-        width: CGFloat, dynamicTypeSize: DynamicTypeSize, chrome: DeviceLayout.SectionChrome
+        width: CGFloat, dynamicTypeSize: FestivalDynamicTypeSize, chrome: DeviceLayout.SectionChrome
     ) -> Bool {
         guard chrome == .tabBar else { return false }
         if dynamicTypeSize.isAccessibilitySize { return true }

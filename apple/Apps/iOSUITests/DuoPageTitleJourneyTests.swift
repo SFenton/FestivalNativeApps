@@ -111,7 +111,7 @@ final class DuoPageTitleJourneyTests: XCTestCase {
         }
     }
 
-    #if FST_UIKIT_PORT && compiler(>=6.4.4) && targetEnvironment(simulator)
+    #if compiler(>=6.4.4) && targetEnvironment(simulator)
     /// The shared vertical-bar rule keeps ordinary root titles painted on the cover.
     @MainActor
     func testSongsAndCompeteTitlesStayPaintedAfterScroll() throws {

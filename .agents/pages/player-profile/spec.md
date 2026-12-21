@@ -1,13 +1,20 @@
-# player-profile (`/player/:accountId`) — spec stub
+# player-profile (`/player/:accountId`) — spec
 
-> **What:** generated placeholder; this page has not been investigated. **Read when:** starting work on it — replace this stub with real web behavior first ([port-page skill](../../skills/port-page/SKILL.md)).
+> **What:** viewing an arbitrary player without implicitly selecting them. **Read when:** changing profile data, actions or navigation on any platform.
 
-<!-- stub -->
+## Rules
 
-- Guard: `none` · Web source: `FortniteFestivalWeb/src/App.tsx:61` (route declaration)
-- Backlog: route `player-profile` — Apple `absent`, epics `native-profile-selector`, `apple-statistics-history`; gap text via `python3 tools/parity_backlog.py --list`
+1. **R1. Guard `none`; `accountId` is the URL identity.** The viewed account is distinct from the selected profile. The web renders `PlayerPage` without `propAccountId` for this route; it queries the account and treats sync status as local/untracked. The selected Statistics route instead passes the selected account as a prop and uses `PlayerDataContext`. Source: `FortniteFestivalWeb/src/App.tsx:61,95-103`; `FortniteFestivalWeb/src/pages/player/PlayerPage.tsx:38-70,103-114`.
+2. **R2. Data and safety.** The web reads player data, player stats and, if canonical instrument ranks are absent, per-visible-chart rankings; rank history is prefetched after profile/stats readiness. It waits for profile, stats and fallback rankings before content; errors show parsed API text, missing data says player not found, and loading is a centered spinner. Native rules: use keyless public player data and allowed ranking/history reads; never call `GET /api/player/{id}/stats` (it can write tiers), never send selected-profile headers, and never call profile tracking or name refresh. Use the safe profile loader and [service safety](../../platforms/service-safety.md). Source: `FortniteFestivalWeb/src/pages/player/PlayerPage.tsx:58-70,134-185,195-232`.
+3. **R3. Content and order.** The header exposes the viewed name; an untracked account can have a history notice. Overall/global statistics and family-global statistics precede Instrument Statistics; visible charts follow Settings, then Top Songs per Instrument and Bands when stats exist. In each chart, ranking/percentile and chart stats precede Top Songs; a chart without scores still has an empty state. Quick Links follow Global, visible charts, Top Songs, then Bands. Source: `FortniteFestivalWeb/src/pages/leaderboard/player/components/PlayerContent.tsx:443-535,542-596,725-802`.
+4. **R4. Actions and selection.** Select/Switch is distinct from viewing. The web confirms switching to a different selected player; after selecting, it navigates to Statistics. Actions on player songs/leaderboards can select or confirm first; `navigateToSongs`, `navigateToSongDetail` and `navigateToLeaderboard` preserve the originating route where applicable. No player selection is implied by a deep link. Native selection must require matching publication; preserve Settings on deselection and keep non-selection links usable while a selection is paused. Stats, scores and history remain exposed independently of the Select/Deselect action. Source: `FortniteFestivalWeb/src/pages/leaderboard/player/components/PlayerContent.tsx:215-245,350-395,679-765`.
+5. **R5. Loading and revisit.** Account changes are a new identity; an already rendered account can skip stagger, while completion invalidates profile/stats/ranking/history and re-enters content. Keep an existing page's position on ordinary Back; do not replay a settled page's entrance. Source: `FortniteFestivalWeb/src/pages/player/PlayerPage.tsx:153-195`; [back-keeps-place](../../patterns/back-keeps-place.md), [load-transition](../../patterns/load-transition.md).
+6. **R6. Pinned delta.** `47090ef1` and `c9e5fba` have identical route and data behavior; pinned `PlayerPage.tsx` adds a startup-entrance gate to First Run (`:24-55,229-232`). Keep the previously recorded viewed-vs-selected and stats/scores/history/select-deselect acceptance; docs do not certify it.
 
-## Parity gaps (from the pre-2026-09-27 parity audit)
+## Accessibility and identifiers
 
-- Web refs (files under `FortniteFestivalWeb/src/pages/**`): `PlayerPage.tsx:38-153`, `PlayerContent.tsx:214-292`
-- Native acceptance: Distinguish viewed vs selected account; expose stats, scores and history; select/deselect action.
+Reading order: Back → page title → Select/Switch (when offered) → global data → chart headings and their data → Top Songs → Bands; actions expose destination, not just a decorative icon. Contract IDs: `fst.player.*`, including `fst.player.percentile-row.*`; web IDs include `player-header-actions`, `player-select-profile-slot`, `player-grid-list`, `player-section-*`. Shared rules: [stat-tile-grid](../../patterns/stat-tile-grid.md), [quick-links](../../patterns/quick-links.md), [chart-date-axis](../../patterns/chart-date-axis.md).
+
+## Test matrix
+
+Viewed vs selected account; deep link; switching and cancellation; missing/error/loading/syncing; Settings chart changes; canonical ranks vs fallback; history, percentile and band links; ordinary Back, large text and focus.

@@ -1239,15 +1239,12 @@ final class FirstRunJourneyTests: XCTestCase {
         ]
         replayGuide("statistics", in: app)
         waitForPage(app, "1 of 7")
-        #if FST_UIKIT_PORT
         let selection = slide(app, titled: "Select Player Profile")
         XCTAssertTrue(selection.waitForExistence(timeout: FestivalApp.budget(5)))
         try assertGuidePageAccessible(app, slide: selection, page: 1, last: false, form: "Select Player Profile AX5")
-        #endif
         for page in 2...6 {
             app.buttons["fst.first-run.next"].tap()
             waitForPage(app, "\(page) of 7")
-            #if FST_UIKIT_PORT
             if page == 2 {
                 let switchProfile = slide(app, titled: "Switch Player Profile")
                 XCTAssertTrue(switchProfile.waitForExistence(timeout: FestivalApp.budget(5)))
@@ -1260,18 +1257,15 @@ final class FirstRunJourneyTests: XCTestCase {
                 XCTAssertTrue(drillDown.waitForExistence(timeout: FestivalApp.budget(5)))
                 try assertGuidePageAccessible(app, slide: drillDown, page: page, last: false, form: "Drill Into Your Data AX5")
             }
-            #endif
         }
         let narration = slide(app, titled: "Percentile Rankings")
         XCTAssertTrue(narration.waitForExistence(timeout: FestivalApp.budget(5)))
         try assertGuidePageAccessible(app, slide: narration, page: 6, last: false, form: "Percentile Rankings AX5")
-        #if FST_UIKIT_PORT
         app.buttons["fst.first-run.next"].tap()
         waitForPage(app, "7 of 7")
         let rankedSongs = slide(app, titled: "Highest and Lowest Rank Breakdown")
         XCTAssertTrue(rankedSongs.waitForExistence(timeout: FestivalApp.budget(5)))
         try assertGuidePageAccessible(app, slide: rankedSongs, page: 7, last: true, form: "Top Songs AX5")
-        #endif
     }
 
     /// A swiped-to preview settles as one narration; Back restores the preceding lesson.
@@ -1292,9 +1286,7 @@ final class FirstRunJourneyTests: XCTestCase {
         waitForPage(app, "6 of 7")
         XCTAssertTrue(percentile.waitForExistence(timeout: FestivalApp.budget(5)))
         XCTAssertFalse(instrument.exists)
-        #if FST_UIKIT_PORT
         try assertGuidePageAccessible(app, slide: percentile, page: 6, last: false, form: "swiped Statistics guide")
-        #endif
 
         app.buttons["fst.first-run.back"].tap()
         waitForPage(app, "5 of 7")
@@ -1797,11 +1789,7 @@ final class FirstRunJourneyTests: XCTestCase {
         next.tap()
         XCTAssertTrue(back.waitForExistence(timeout: 10), "Previous is enabled after page zero")
         XCTAssertTrue(back.isHittable)
-        #if FST_UIKIT_PORT
         XCTAssertEqual(back.label, "Previous")
-        #else
-        XCTAssertEqual(back.label, "Back")
-        #endif
         let close = app.buttons["fst.first-run.close"]
         let barBack = app.navigationBars.buttons["fst.first-run.back"]
         let barClose = app.navigationBars.buttons["fst.first-run.close"]
@@ -1959,11 +1947,7 @@ final class FirstRunJourneyTests: XCTestCase {
         XCTAssertEqual(back.count, 1, "Back on the last page")
         let backButton = back.firstMatch
         XCTAssertTrue(backButton.isHittable, "Back remains reachable on the last page")
-        #if FST_UIKIT_PORT
         XCTAssertEqual(backButton.label, "Previous")
-        #else
-        XCTAssertEqual(backButton.label, "Back")
-        #endif
         let close = app.buttons["fst.first-run.close"]
         XCTAssertTrue(close.isHittable, "Close remains reachable on the last page")
         // Going back restores Next cleanly.
@@ -2002,11 +1986,7 @@ final class FirstRunJourneyTests: XCTestCase {
             waitForPage(app, "2 of 6")
             let back = app.buttons["fst.first-run.back"]
             XCTAssertTrue(back.waitForExistence(timeout: 5))
-            #if FST_UIKIT_PORT
             XCTAssertEqual(back.label, "Previous")
-            #else
-            XCTAssertEqual(back.label, "Back")
-            #endif
             tapNear(back, offset)
             waitForPage(app, "1 of 6")
         }
@@ -2949,11 +2929,7 @@ final class FirstRunJourneyTests: XCTestCase {
         if page == 1 {
             XCTAssertFalse(back.exists, "no Back on the first page (\(form))")
         } else {
-            #if FST_UIKIT_PORT
             XCTAssertEqual(back.label, "Previous", "page \(page) Previous (\(form))")
-            #else
-            XCTAssertEqual(back.label, "Back", "page \(page) Back (\(form))")
-            #endif
             XCTAssertTrue(back.isHittable, "page \(page) Back hittable (\(form))")
         }
     }

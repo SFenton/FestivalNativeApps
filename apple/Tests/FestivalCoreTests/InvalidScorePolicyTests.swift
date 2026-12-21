@@ -85,6 +85,7 @@ private func scores(_ scores: String) throws -> [Instrument: PlayerScore] {
     #expect(result.scores[.vocals]?.isFullCombo == true)
     #expect(result.scores[.drums] == raw[.drums])
     #expect(result.reasons == [.lead: .fallback, .bass: .noFallback, .vocals: .fallback])
+    #expect(result.scores.values.allSatisfy { !$0.hasUnknownFallbackCombo })
 
     let lower = InvalidScorePolicy.resolve(raw, song: song, leeway: 0.2)
     #expect(lower.scores[.lead]?.score == 95_000)
@@ -105,6 +106,44 @@ private func scores(_ scores: String) throws -> [Instrument: PlayerScore] {
         index: ["pulse": [.bass: try #require(raw[.bass])]], songsById: ["pulse": song], leeway: 1
     )
     #expect(index.isEmpty)
+}
+
+@Test func invalidRawFullComboIsNeverInheritedByVariantOrLegacyFallbacks() throws {
+    let song = try invalidScoreSong()
+    let raw = try scores("""
+    {"si":"pulse","ins":"01","sc":120000,"fc":true,"ml":3,
+     "vs":[{"sc":99000,"ml":0}]},
+    {"si":"pulse","ins":"02","sc":120000,"fc":false,"ml":3,
+     "vs":[{"sc":99000,"ml":0}]},
+    {"si":"pulse","ins":"04","sc":120000,"fc":true,"validScore":99000},
+    {"si":"pulse","ins":"08","sc":120000,"fc":false,"validScore":99000}
+    """)
+    let resolved = InvalidScorePolicy.resolve(raw, song: song, leeway: 1)
+    #expect(resolved.scores.count == 4)
+    #expect(resolved.scores.values.allSatisfy { $0.score == 99_000 && $0.isFullCombo == nil })
+    #expect(resolved.reasons.values.allSatisfy { $0 == .fallback })
+    #expect(InvalidScorePolicy.filtered(raw, song: song, leeway: 1).values
+        .allSatisfy { $0.score == 99_000 && $0.isFullCombo == nil })
+    #expect(InvalidScorePolicy.filtered(raw, song: song, leeway: nil) == raw)
+
+    let kept = InvalidScorePolicy.resolve(raw, song: song, leeway: 1, overThreshold: [.lead])
+    #expect(kept.scores[.lead]?.isFullCombo == true)
+    #expect(kept.reasons[.lead] == .overThreshold)
+    #expect(InvalidScorePolicy.resolve(raw, song: song, leeway: 5).reasons == [.drums: .fallback, .vocals: .fallback])
+    #expect(InvalidScorePolicy.resolve(raw, song: song, leeway: 20).scores == raw)
+
+    let explicit = try scores("""
+    {"si":"pulse","ins":"01","sc":120000,"fc":true,"ml":3,
+     "vs":[{"sc":99000,"fc":false,"ml":0}]},
+    {"si":"pulse","ins":"04","sc":120000,"fc":true,"validScore":99000,"validIsFullCombo":false},
+    {"si":"pulse","ins":"02","sc":120000,"fc":false,"validScore":99000,"validIsFullCombo":true},
+    {"si":"pulse","ins":"08","sc":120000,"fc":false,"ml":3,"vs":[{"sc":99000,"fc":true,"ml":0}]}
+    """)
+    let known = InvalidScorePolicy.resolve(explicit, song: song, leeway: 1)
+    #expect(known.scores[.lead]?.isFullCombo == false)
+    #expect(known.scores[.drums]?.isFullCombo == false)
+    #expect(known.scores[.bass]?.isFullCombo == true)
+    #expect(known.scores[.vocals]?.isFullCombo == true)
 }
 
 /// Web `filterPlayerScores` (Song Detail): a precomputed `minLeeway` never falls back

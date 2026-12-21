@@ -8,8 +8,8 @@ import AppKit
 
 // MARK: - Settings snapshot
 
-/// The saved values that shape the Songs list (`@AppStorage` in ``SongsScreen``), read as
-/// one value so the SwiftUI page and the UIKit port decide from the same inputs.
+/// The saved values that shape the Songs list, read as one value so every
+/// native renderer decides from the same inputs.
 struct SongsSettings: Equatable {
     var sortMode = SongSortMode.title
     var sortAscending = true
@@ -30,7 +30,7 @@ struct SongsSettings: Equatable {
     /// - Returns: The stored values, with each default where nothing is stored.
     static func load(from defaults: UserDefaults = .standard) -> SongsSettings {
         let preferences = PagePreferenceStore(defaults: defaults)
-        // `bool(forKey:)`, like `@AppStorage`: a launch argument such as `-key YES` is a string.
+        // `bool(forKey:)`: a launch argument such as `-key YES` is a string.
         func bool(_ key: String, _ fallback: Bool) -> Bool { defaults.object(forKey: key) == nil ? fallback : defaults.bool(forKey: key) }
         var settings = SongsSettings()
         let sort = preferences.value(PagePreferences.songsSort)
@@ -100,7 +100,7 @@ enum SongsDisclosure: Equatable {
 /// Everything the Songs list decides before drawing: which saved filters and sorts apply
 /// or are paused, the visible rows, their groups and the notices above them.
 ///
-/// Shared by ``SongsScreen`` and the UIKit port, so both read the same Shop-membership,
+/// Shared by AppKit and UIKit, so both read the same Shop-membership,
 /// score-index provenance and paused-state rules (AGENTS.md invariants).
 @MainActor
 struct SongsPipeline {
@@ -220,16 +220,28 @@ struct SongsPipeline {
     var playerScoreFilterPausedMessage: String? {
         guard payload != nil, session.selectedPlayer != nil,
               let filter = appliedPlayerScoreFilter, filter.isActive else { return nil }
-        if !filter.scoped(to: visibleInstruments).isActive {
+        let effective = invalidScoreLeeway == nil ? filter.clearingOverThreshold : filter
+        guard effective.isActive else { return nil }
+        if !effective.scoped(to: visibleInstruments).isActive {
             return "Player score filters paused while their charts are hidden in Settings. "
+                + "Your choices are saved."
+        }
+        if !scoreFilterAvailable {
+            return "Player score filters paused until player scores match these songs. "
+                + "Your choices are saved."
+        }
+        if let leeway = invalidScoreLeeway, effective.hasUnsupportedFullCombo(
+            in: catalogueSongs, rawScores: session.selectedPlayerScores, leeway: leeway,
+            visibleInstruments: visibleInstruments, selectedInstrument: instrument
+        ) {
+            return "Player score filters paused until full-combo data is available for a valid score. "
                 + "Your choices are saved."
         }
         return nil
     }
 
     var effectivePlayerScoreFilter: SongPlayerScoreFilter {
-        guard session.selectedPlayer != nil, playerScoreFilterPausedMessage == nil,
-              scoreFilterAvailable else {
+        guard session.selectedPlayer != nil, scoreFilterAvailable, playerScoreFilterPausedMessage == nil else {
             return SongPlayerScoreFilter()
         }
         let scoped = appliedPlayerScoreFilter?.scoped(to: visibleInstruments) ?? SongPlayerScoreFilter()
@@ -244,9 +256,10 @@ struct SongsPipeline {
         return (settings.leeway * 10).rounded() / 10
     }
 
-    /// Charts whose Over CHOpt Threshold filter keeps an invalid score raw.
+    /// Instruments whose Over CHOpt Threshold filter keeps an invalid score raw.
     var overThresholdCharts: Set<Instrument> {
-        invalidScoreLeeway == nil ? [] : effectivePlayerScoreFilter.overThreshold
+        guard invalidScoreLeeway != nil, appliedPlayerScoreFilter?.overThreshold.isEmpty == false else { return [] }
+        return effectivePlayerScoreFilter.overThreshold
     }
 
     /// The selected player's scores as Songs shows them: raw, or each chart's effective
@@ -265,7 +278,8 @@ struct SongsPipeline {
 
     var hiddenPlayerScoreChecks: Bool {
         guard session.selectedPlayer != nil, let filter = appliedPlayerScoreFilter else { return false }
-        return filter.scoped(to: visibleInstruments) != filter
+        let effective = invalidScoreLeeway == nil ? filter.clearingOverThreshold : filter
+        return effective.scoped(to: visibleInstruments) != effective
     }
 
     /// The Filter button's accessibility value.
@@ -324,6 +338,10 @@ struct SongsPipeline {
         }
         if settings.sortMode == .lastPlayed && orderedVisibleInstruments.isEmpty {
             return "\(name) sort paused until a Songs instrument is visible in Settings. "
+                + "Showing title order; your preference is saved."
+        }
+        if !scoreFilterAvailable {
+            return "\(name) sort paused until player scores match these songs. "
                 + "Showing title order; your preference is saved."
         }
         return nil

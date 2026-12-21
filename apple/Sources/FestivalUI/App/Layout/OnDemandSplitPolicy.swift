@@ -1,7 +1,6 @@
 import FestivalAppSupport
 import CoreGraphics
 import Foundation
-import SwiftUI
 
 // MARK: - On-demand split policy
 
@@ -32,7 +31,8 @@ import SwiftUI
 /// Suggestions, Statistics, Band Detail, Player Bands and Rivalry are not list-page
 /// roots: what they push opens full width. Compete splits its rival rows on every
 /// renderer; UIKit also keeps direct Full/Combo Rankings and All Rivals routes in its
-/// trailing pane (issue #369). On phones, Compete can also host the hidden Leaderboards
+/// trailing pane (issue #369). The native Mac keeps Compete-to-Rival Detail as its only
+/// Compete split: it never adopts UIKit's direct rankings/All Rivals variant. On phones, Compete can also host the hidden Leaderboards
 /// or Rivals route at the start of its path; that route then becomes the list page and
 /// applies its own split rules.
 ///
@@ -525,7 +525,7 @@ enum OnDemandSplitPolicy {
     /// - Returns: The context (landscape, regular in both dimensions, the Duo book-pose
     ///   hinge, the window's free span).
     static func context(
-        layout: DeviceLayout, container: CGRect, layoutDirection: LayoutDirection = .leftToRight,
+        layout: DeviceLayout, container: CGRect, layoutDirection: FestivalLayoutDirection = .leftToRight,
         containerExcludesVerticalBar: Bool = false
     ) -> Context {
         Context(

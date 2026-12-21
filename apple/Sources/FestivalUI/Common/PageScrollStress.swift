@@ -1,5 +1,4 @@
 import Foundation
-import SwiftUI
 
 // MARK: - Page scroll stress pass (Debug)
 
@@ -10,10 +9,8 @@ import SwiftUI
 /// ``plan()`` once, ``initialDelay`` seconds after it appears (live data has loaded by
 /// then): animated scrolls to the bottom and back to the top. It records the same
 /// ``MainThreadStallMonitor`` marks as the Songs pass, so
-/// `tools/apple_perf.py ipad|mac --tab <page> --stress --env FST_DEBUG_PAGE_SCROLL_STRESS=1`
-/// reports the pass's main-thread CPU (`main_cpu_s`) and stalls. Pair it with
-/// `FST_DEBUG_ROW_CARD_AB` to compare the material card with the Liquid Glass card in
-/// one binary.
+/// the Mac Debug stall log records the pass's main-thread CPU and stalls. This
+/// synthetic workload is not a presented-frame measurement or a qualification run.
 enum PageScrollStress {
     /// Environment key that starts the pass.
     static let environmentKey = "FST_DEBUG_PAGE_SCROLL_STRESS"
@@ -29,7 +26,7 @@ enum PageScrollStress {
     /// One animated scroll.
     struct Step: Equatable {
         /// Edge to scroll to.
-        let edge: VerticalEdge
+        let edge: FestivalEdge
         /// Seconds the animated scroll lasts.
         let duration: Double
         /// Seconds to wait after the scroll ends.
@@ -55,49 +52,3 @@ enum PageScrollStress {
         }
     }
 }
-
-extension View {
-    /// Replay ``PageScrollStress`` on this vertical scroll view when the launch
-    /// environment asks for it (Debug builds, iOS 18 / macOS 15+); otherwise returns
-    /// the view unchanged.
-    ///
-    /// - Returns: The scroll view, driven by the stress pass when requested.
-    @ViewBuilder
-    func debugPageScrollStress() -> some View {
-        #if DEBUG
-        if PageScrollStress.isRequested, #available(iOS 18.0, macOS 15.0, *) {
-            modifier(PageScrollStressModifier())
-        } else {
-            self
-        }
-        #else
-        self
-        #endif
-    }
-}
-
-#if DEBUG
-/// Drives the scroll view's position through ``PageScrollStress/plan()``.
-@available(iOS 18.0, macOS 15.0, *)
-private struct PageScrollStressModifier: ViewModifier {
-    @State private var position = ScrollPosition(edge: .top)
-
-    func body(content: Content) -> some View {
-        content
-            .scrollPosition($position)
-            .task {
-                try? await Task.sleep(for: .seconds(PageScrollStress.initialDelay))
-                guard !Task.isCancelled else { return }
-                MainThreadStallMonitor.count(PageScrollStress.startCounter)
-                for step in PageScrollStress.plan() {
-                    withAnimation(.easeInOut(duration: step.duration)) {
-                        position.scrollTo(edge: step.edge == .bottom ? .bottom : .top)
-                    }
-                    try? await Task.sleep(for: .seconds(step.duration + step.pause))
-                    guard !Task.isCancelled else { return }
-                }
-                MainThreadStallMonitor.count(PageScrollStress.endCounter)
-            }
-    }
-}
-#endif

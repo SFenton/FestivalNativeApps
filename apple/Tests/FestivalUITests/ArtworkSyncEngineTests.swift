@@ -2,7 +2,6 @@ import CryptoKit
 import Foundation
 import os
 import Testing
-import SwiftUI
 import FestivalCore
 @testable import FestivalUI
 
@@ -46,27 +45,18 @@ import FestivalCore
 }
 
 @MainActor
-@Test func confirmableSettingsToggleBindingGuardsOffAndAllowsOn() {
-    var isOn = true
+@Test func confirmableSettingsToggleGuardsOffAndAllowsOn() {
     var requests = 0
-    let source = Binding<Bool>(
-        get: { isOn },
-        set: { isOn = $0 }
-    )
-    let guarded = ConfirmableSettingsToggle.guardedBinding(
-        isOn: source, confirmOff: true, onRequestOff: { requests += 1 }
-    )
-
-    guarded.wrappedValue = false
-    #expect(isOn)
-    #expect(requests == 1)
-
-    guarded.wrappedValue = true
-    #expect(isOn)
-
+    var isOn = true
+    isOn = ConfirmableSettingsToggle.guardedBinding(isOn: isOn, next: false, confirmOff: true) { requests += 1 }
+    #expect(isOn && requests == 1)
+    isOn = ConfirmableSettingsToggle.guardedBinding(isOn: isOn, next: true, confirmOff: true) { requests += 1 }
+    #expect(isOn && requests == 1)
     isOn = false
-    guarded.wrappedValue = true
-    #expect(isOn)
+    isOn = ConfirmableSettingsToggle.guardedBinding(isOn: isOn, next: true, confirmOff: true) { requests += 1 }
+    #expect(isOn && requests == 1)
+    isOn = ConfirmableSettingsToggle.guardedBinding(isOn: isOn, next: false, confirmOff: false) { requests += 1 }
+    #expect(!isOn && requests == 1)
 }
 
 @MainActor
@@ -468,11 +458,11 @@ private actor SyncPassProbe {
     private(set) var maximumActive = 0
     private(set) var count = 0
 
-    func begin() async throws {
+    func begin(until released: AsyncStream<Void>) async {
         count += 1
         active += 1
         maximumActive = max(maximumActive, active)
-        try await Task.sleep(for: .milliseconds(100))
+        for await _ in released { break }
         active -= 1
     }
 
@@ -498,7 +488,7 @@ private actor SyncPassProbe {
     }
 
     @MainActor
-    private func waitForArtworkSync(
+    fileprivate func waitForArtworkSync(
         timeout: Duration = .seconds(10),
         _ predicate: @escaping @MainActor () -> Bool
     ) async {
@@ -1715,9 +1705,11 @@ private actor SyncPassProbe {
 @MainActor
 @Test func artworkSyncCoalescesOverlappingEvaluationsIntoSerialPasses() async throws {
     let probe = SyncPassProbe()
+    let (release, gate) = AsyncStream<Void>.makeStream()
+    defer { gate.finish() }
     let transport = SyncCoordinatorTransport { request in
         if request.url?.path == "/api/sync" {
-            try await probe.begin()
+            await probe.begin(until: release)
             return HTTPResult(status: 404, data: Data())
         }
         return HTTPResult(status: 404, data: Data())
@@ -1739,8 +1731,11 @@ private actor SyncPassProbe {
         if await probe.values().count == 1 { break }
         try await Task.sleep(for: .milliseconds(5))
     }
+    try #require(await probe.values().count == 1)
     coordinator.refresh()
-    try await Task.sleep(for: .milliseconds(350))
+    #expect(coordinator.rerunRequested && coordinator.passGeneration == 1)
+    gate.finish()
+    await probe.waitForArtworkSync { coordinator.passGeneration >= 2 }
 
     let values = await probe.values()
     #expect(values.count == 1)

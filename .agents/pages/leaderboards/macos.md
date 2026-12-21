@@ -1,0 +1,15 @@
+# Leaderboards — macOS
+
+> **What:** native overview rules and accessibility. **Read when:** changing Mac Leaderboards.
+
+- Reparent the mounted cards only at column breakpoints. Use [reflow motion](../../patterns/reflow-motion.md), not a fresh row entrance. HIG `motion.md` recommends brief feedback and requires optional motion.
+
+- The native AppKit overview owns all Settings-visible charts and every band size; it is a two-column dashboard only when each card can stay at least 340 pt wide. The overview starts full width; View All selects a trailing detail, while player and band rows push a full profile.
+- Arrow keys and Home/End traverse one reading-order list: each available card's rows, then its View All action, followed by the next card. Return activates only the highlighted row or action; it does not open a row merely because it is highlighted. An action is a named AX button and is not copyable; Copy keeps only a highlighted linked row's name. The focused action stays the same native button across reflow and same-input refreshes; the split's selected action remains marked independently of keyboard movement. HIG `references/hig/keyboards.md`: "Support Full Keyboard Access when possible"; `references/hig/focus-and-selection.md`: "Rely on system focus effects"; `references/hig/lists-and-tables.md`: "Provide appropriate selection feedback"; `references/hig/accessibility.md`: "Support keyboard-only navigation with Full Keyboard Access."
+- The root publishes Rank By only while Experimental Ranks is enabled. It publishes Quick Links after card reads settle and keeps instrument/band section order; a jump targets the card itself.
+- The selected account is highlighted in the top ten or appended after it when a separate safe read supplies its rank. Anonymous account rows are read-only; card failures keep independent Retry.
+- Bind each card retry to the current metric, chart set, selection and publication revisions. A replacement request invalidates both prior successes and failures. Reflow only when column count or card identities change; preserve the focused table, selected entity and visible card anchor across the breakpoint.
+- A hidden board cancels pending automatic rank reveals without clearing the selection or moving the reader's position. On return, resume interrupted card and spotlight reads only for the current inputs. Keep pointer feedback independent of selection (HIG `references/hig/pointing-devices.md`, expected macOS scrolling behavior).
+- Hide the old grid and its actions behind the named loading state as soon as the profile, metric or publication changes. Only a refresh of the same inputs may keep the prior grid interactive.
+- `AKLeaderboardsRoutes`, `AKLeaderboardsViewController` and `AKRankingTable` own the native surface. HIG `references/hig/lists-and-tables.md`: "Provide appropriate selection feedback"; `references/hig/designing-for-macos.md`: "show more content … while keeping information density comfortable."
+- Native identifiers include `fst.leaderboards`, `fst.leaderboards.card.<instrument>`, `fst.leaderboards.band-card.<bandType>` and each card's `.view-all`.

@@ -1,4 +1,5 @@
-import SwiftUI
+import CoreGraphics
+import Foundation
 
 // MARK: - Placement
 
@@ -46,7 +47,7 @@ enum BottomSearchFieldPlacement {
     ///   - layoutDirection: The row's layout direction.
     /// - Returns: Leading and trailing padding, in points.
     nonisolated static func horizontalPadding(
-        container: CGRect, hinge: CGRect?, layoutDirection: LayoutDirection = .leftToRight
+        container: CGRect, hinge: CGRect?, layoutDirection: FestivalLayoutDirection = .leftToRight
     ) -> (leading: CGFloat, trailing: CGFloat) {
         let standard = (leading: margin, trailing: margin)
         guard let hinge, container.width > 0,
@@ -71,7 +72,7 @@ enum BottomSearchFieldPlacement {
     /// - Returns: Leading and trailing padding with one action gap after the field.
     nonisolated static func actionPadding(
         container: CGRect, hinge: CGRect?, actionWidth: CGFloat,
-        layoutDirection: LayoutDirection = .leftToRight
+        layoutDirection: FestivalLayoutDirection = .leftToRight
     ) -> (leading: CGFloat, trailing: CGFloat) {
         var padding = horizontalPadding(
             container: container, hinge: hinge, layoutDirection: layoutDirection
@@ -95,7 +96,7 @@ enum BottomSearchFieldPlacement {
     ///   - layoutDirection: The row's reading direction.
     /// - Returns: The field's trailing inset and the maximum action width if both fit.
     nonisolated static func bookActionSplit(
-        container: CGRect, hinge: CGRect?, minimumActionWidth: CGFloat, layoutDirection: LayoutDirection
+        container: CGRect, hinge: CGRect?, minimumActionWidth: CGFloat, layoutDirection: FestivalLayoutDirection
     ) -> (fieldTrailing: CGFloat, actionWidth: CGFloat)? {
         guard let hinge, container.width > 2 * margin,
               hinge.minY < container.maxY, hinge.maxY > container.minY,
@@ -387,245 +388,5 @@ enum PageToolMetrics {
         guard count > 0 else { return 0 }
         return CGFloat(count) * height
             + CGFloat(count - 1) * BottomSearchFieldPlacement.actionGap
-    }
-}
-
-// MARK: - Column
-
-/// Pads a full-width row into the bottom search field's column
-/// (``BottomSearchFieldPlacement/horizontalPadding(container:hinge:layoutDirection:)``),
-/// so a control above the content (Search's scope bar, issue #349) shares the field's
-/// leading and trailing edges in every pose.
-struct BottomSearchFieldColumn: ViewModifier {
-    /// ``BottomSearchFieldPlacement/pageHinge(for:)`` (window points).
-    let hinge: CGRect?
-    @Environment(\.layoutDirection) private var layoutDirection
-    @State private var rowFrame = CGRect.zero
-
-    func body(content: Content) -> some View {
-        let padding = BottomSearchFieldPlacement.horizontalPadding(
-            container: rowFrame, hinge: hinge, layoutDirection: layoutDirection
-        )
-        content
-            .frame(maxWidth: .infinity)
-            .padding(.leading, padding.leading)
-            .padding(.trailing, padding.trailing)
-            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
-                rowFrame = frame
-            }
-    }
-}
-
-extension View {
-    /// Lays this full-width row out in the iPhone Duo bottom search field's column:
-    /// 16 pt margins, or the trailing page across a book-pose fold
-    /// (``BottomSearchFieldColumn``).
-    ///
-    /// - Parameter hinge: ``BottomSearchFieldPlacement/pageHinge(for:)``.
-    /// - Returns: The padded row.
-    func bottomSearchFieldColumn(hinge: CGRect?) -> some View {
-        modifier(BottomSearchFieldColumn(hinge: hinge))
-    }
-}
-
-// MARK: - Field
-
-/// The iPhone Duo bottom search field: the shared ``GlobalSearchField`` on Liquid
-/// Glass (owner, issue #358), in a page's bottom safe area, in the
-/// ``BottomSearchFieldColumn`` (full width, or the trailing page across a book fold).
-///
-/// Used by Songs' Filter field (issue #333) and the Search tab on the inner display
-/// (issue #349). It is as tall as the system Search button in the same pose and, beside
-/// the vertical bar with the keyboard hidden, centred on it
-/// (``BottomSearchFieldPlacement/bottomPadding(chrome:rowBottom:windowBottom:fieldHeight:keyboardTop:floatingRowTop:)``).
-/// Where page tools float (inner portrait, issue #633) it stacks 8 pt above their row
-/// (``BottomSearchFieldPlacement/floatingRowClearance(rowBottom:floatingRowTop:)``).
-/// As a bottom safe-area inset it rises with the keyboard, plus any measured
-/// ``BottomSearchFieldPlacement/keyboardLift(rowBottom:keyboardTop:fieldBottomPadding:gap:)``
-/// the system leaves it short. It can report its top for a list's
-/// ``SwiftUI/View/bottomChromeFade(chromeTop:distance:in:)``.
-struct BottomSearchField: View {
-    @Binding var text: String
-    let prompt: String
-    /// Spoken name of the field.
-    let accessibilityLabel: String
-    /// UI-test identifier of the text field.
-    let identifier: String
-    /// UI-test identifier of the clear button.
-    let clearIdentifier: String
-    /// ``BottomSearchFieldPlacement/pageHinge(for:)`` (window points).
-    let hinge: CGRect?
-    /// Focus the field (keyboard up) when it appears and whenever this turns on.
-    var focusesOnAppear = false
-    /// Return/Search was pressed.
-    var submit: () -> Void = {}
-    /// Coordinate space shared with a faded list, if any.
-    var space: String?
-    /// Receives the field's top in `space`.
-    var chromeTopChanged: (CGFloat?) -> Void = { _ in }
-    @State private var rowBottom: CGFloat = 0
-    /// The software keyboard's top in screen points (an iPhone window fills its
-    /// screen, so global points), or `nil` while it is hidden.
-    @State private var keyboardTop: CGFloat?
-    /// The field's height (the Search button's, or taller at large Dynamic Type sizes).
-    @State private var fieldHeight: CGFloat = 0
-    /// The window's bottom edge in global points, past the bottom safe area
-    /// (``WindowBottomProbe``).
-    @State private var windowBottom: CGFloat = 0
-    @Environment(\.deviceLayout) private var layout
-    /// The floating page tools, where they float (issue #633); the field stacks above them.
-    @Environment(\.pageToolsRegistry) private var pageTools
-
-    var body: some View {
-        let minHeight = BottomSearchFieldPlacement.fieldHeight(for: layout.sectionChrome)
-        let bottom = BottomSearchFieldPlacement.bottomPadding(
-            chrome: layout.sectionChrome, rowBottom: rowBottom, windowBottom: windowBottom,
-            fieldHeight: max(fieldHeight, minHeight), keyboardTop: keyboardTop,
-            floatingRowTop: pageTools?.floatingRowTop
-        )
-        GlobalSearchField(
-            text: $text, prompt: prompt, accessibilityLabel: accessibilityLabel,
-            identifier: identifier, clearIdentifier: clearIdentifier,
-            focusesOnAppear: focusesOnAppear, surface: .floating, minHeight: minHeight,
-            submit: submit
-        )
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
-            fieldHeight = height
-        }
-        .modifier(BottomChromeTopReport(space: space, changed: chromeTopChanged))
-        .bottomSearchFieldColumn(hinge: hinge)
-        .padding(.top, BottomSearchFieldPlacement.rowPadding)
-        .padding(.bottom, bottom)
-        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { bottom in
-            rowBottom = bottom
-        }
-        .background { WindowBottomProbe { windowBottom = $0 } }
-        #if os(iOS)
-        .onReceive(
-            NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)
-        ) { note in
-            let end = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect
-            keyboardTop = end.map(\.minY)
-        }
-        .onReceive(
-            NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)
-        ) { _ in
-            keyboardTop = nil
-        }
-        #endif
-    }
-}
-
-/// Reports the window's bottom edge in global points: the edge the system Search button
-/// is placed from (issue #358).
-///
-/// On iPhone Duo the SwiftUI hierarchy ends at the bottom safe area (the root measures
-/// 644 pt of a 678 pt folded window), so even a probe that ignores the safe area stops
-/// short; iOS reads the hosting `UIWindow`'s bounds instead (window points, which are
-/// SwiftUI's global points on iPhone). Elsewhere (the macOS hosted tests) a full-bleed
-/// SwiftUI probe suffices.
-private struct WindowBottomProbe: View {
-    let changed: (CGFloat) -> Void
-
-    var body: some View {
-        #if os(iOS)
-        WindowBoundsReader(changed: changed)
-            .accessibilityHidden(true)
-        #else
-        Color.clear
-            .ignoresSafeArea(.container, edges: .bottom)
-            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { bottom in
-                changed(bottom)
-            }
-            .accessibilityHidden(true)
-        #endif
-    }
-}
-
-#if os(iOS)
-/// A zero-content UIKit view that reports its window's bottom whenever it moves to a
-/// window or is laid out again (rotation, fold and unfold re-lay the row out).
-private struct WindowBoundsReader: UIViewRepresentable {
-    let changed: (CGFloat) -> Void
-
-    func makeUIView(context: Context) -> ProbeView {
-        let view = ProbeView()
-        view.isUserInteractionEnabled = false
-        view.accessibilityElementsHidden = true
-        view.changed = changed
-        return view
-    }
-
-    func updateUIView(_ view: ProbeView, context: Context) {
-        view.changed = changed
-        view.report()
-    }
-
-    /// Posts the window's bottom after layout, only when it changes.
-    final class ProbeView: UIView {
-        var changed: ((CGFloat) -> Void)?
-        private var reported: CGFloat?
-
-        override func didMoveToWindow() {
-            super.didMoveToWindow()
-            report()
-        }
-
-        override func layoutSubviews() {
-            super.layoutSubviews()
-            report()
-        }
-
-        /// Report `window.bounds.maxY` if it differs from the last report.
-        func report() {
-            guard let window, window.bounds.maxY != reported else { return }
-            let bottom = window.bounds.maxY
-            reported = bottom
-            let changed = changed
-            // Never mutate SwiftUI state during its own layout pass.
-            DispatchQueue.main.async { changed?(bottom) }
-        }
-    }
-}
-#endif
-
-/// Reports the field's top for a faded list when the page shares a coordinate space.
-private struct BottomChromeTopReport: ViewModifier {
-    let space: String?
-    let changed: (CGFloat?) -> Void
-
-    func body(content: Content) -> some View {
-        if let space {
-            content.reportsBottomChromeTop(in: space, changed)
-        } else {
-            content
-        }
-    }
-}
-
-// MARK: - Fade
-
-/// A list's fade above the iPhone Duo bottom search field: the shared
-/// ``SwiftUI/View/bottomChromeFade(chromeTop:distance:in:)`` (scroll-edge R1), used by
-/// Songs (issue #333) and Search's results (issue #349).
-///
-/// The scroll-driven fade height lives here, not on the page, so the last fade-height
-/// of scrolling re-renders only this modifier, never the page's filter/sort pipeline
-/// (issues #8, #325).
-struct BottomSearchFieldFade: ViewModifier {
-    /// The field's top, read in the page's `body` (issue #294).
-    let chromeTop: CGFloat?
-    /// Whether the page shows the bottom field.
-    let enabled: Bool
-    /// Coordinate space shared with the field.
-    let space: String
-    @State private var distance = 0.0
-
-    func body(content: Content) -> some View {
-        if enabled {
-            content.bottomChromeFade(chromeTop: chromeTop, distance: $distance, in: space)
-        } else {
-            content
-        }
     }
 }

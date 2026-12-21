@@ -1,8 +1,85 @@
 {
   "schemaVersion": 1,
-  "description": "Cross-page, cross-platform behavior patterns (.agents/patterns/README.md). Checked by tools/pattern_guard.py. canonical: files and symbols that own the behavior per platform; guards: regexes that must not match outside 'allow' (or listed 'debt') globs, ignoring comment lines.",
+  "description": "Cross-page, cross-platform behavior patterns (.agents/patterns/README.md). Checked by tools/pattern_guard.py. canonical: files and symbols that own the behavior per platform; guards: regexes that must not match outside 'allow' (or listed 'debt') globs (glob plus optional globs union), ignoring comment lines.",
   "webRoot": "FortniteFestivalWeb/src",
   "patterns": [
+    {
+      "id": "appkit-renderer",
+      "title": "Native macOS AppKit renderer",
+      "status": "current",
+      "doc": ".agents/patterns/appkit-renderer.md",
+      "summary": "FestivalDesktop uses native AppKit, not Catalyst or a hosted shell. One Mac model and typed route factory own the native feature seams; the AppKit and UIKit view trees remain separate. Apple source, apps, tests and templates never import SwiftUI or Charts or host a SwiftUI renderer.",
+      "keywords": ["macos", "appkit", "renderer", "swiftui", "catalyst", "navigation", "controller", "native", "shell"],
+      "web": [
+        {"path": "App.tsx", "symbol": "App"},
+        {"path": "components/shell/desktop/PinnedSidebar.tsx", "symbol": "PinnedSidebar"}
+      ],
+      "canonical": {
+        "apple": [
+          {"path": "apple/Sources/FestivalUI/Mac/AppKit/App/AKContext.swift", "symbol": "AKContext"},
+          {"path": "apple/Sources/FestivalUI/Mac/AppKit/App/AKContext.swift", "symbol": "AKNavigating"},
+          {"path": "apple/Sources/FestivalUI/Mac/AppKit/App/AKPageController.swift", "symbol": "AKPageController"},
+          {"path": "apple/Sources/FestivalUI/Mac/AppKit/App/AKRouteDestination.swift", "symbol": "AKRouteDestination"},
+          {"path": "apple/Sources/FestivalUI/Mac/AppKit/App/AKSectionStack.swift", "symbol": "AKSectionStack"},
+          {"path": "apple/Sources/FestivalUI/Mac/AppKit/App/AKMainWindowController.swift", "symbol": "AKMainWindowController"},
+          {"path": "apple/Sources/FestivalUI/Mac/AppKit/App/AKApplicationDelegate.swift", "symbol": "AKApplicationDelegate"},
+          {"path": "apple/Sources/FestivalUI/Mac/AppKit/App/AKMainMenu.swift", "symbol": "AKMainMenu"},
+          {"path": "apple/Sources/FestivalUI/Mac/AppKit/Common/AKLayout.swift", "symbol": "AKLayout"},
+          {"path": "apple/Sources/FestivalUI/Mac/AppKit/Common/AKListNavigable.swift", "symbol": "AKListNavigable"},
+          {"path": "apple/Sources/FestivalUI/Mac/AppKit/Common/AKListNavigable.swift", "symbol": "AKToolbarAction"}
+        ]
+      },
+      "guards": [
+        {
+          "id": "apple-no-swiftui",
+          "globs": ["apple/Sources/**/*.swift", "apple/Apps/**/*.swift", "apple/Tests/**/*.swift", "tools/**/*.swift", "tools/generate_tokens.py"],
+          "regex": "\\bimport\\s+(?:(?:struct|class|enum|protocol|typealias|func|let|var)\\s+)?(?:SwiftUI|_SwiftUI[A-Za-z0-9_]*|Charts)\\b|\\b(?:SwiftUI|Charts)\\s*\\.|\\bcanImport\\s*\\(\\s*(?:SwiftUI|Charts)\\s*\\)|\\b(?:NSHostingView|NSHostingController|NSHostingMenu|NSHostingMenuItem|UIHostingController|UIHostingConfiguration|UIHostingSceneDelegate|NSViewRepresentable|NSViewControllerRepresentable|UIViewRepresentable|UIViewControllerRepresentable|PhotosPicker|PhotosPickerItem|ImageRenderer|PreviewProvider)\\b|#Preview\\b|@(?:State|StateObject|ObservedObject|EnvironmentObject|Binding|Environment|ViewBuilder|Previewable)\\b|\\b(?:some\\s+View\\b|(?:struct|class|enum|extension)\\s+[A-Za-z_][A-Za-z0-9_]*\\s*:\\s*(?:View|ViewModifier)\\b)",
+          "allow": [],
+          "debt": [],
+          "message": "Apple source, tests and tools must never import SwiftUI/Charts or use their view, hosting, representable, photo picker, rendering or preview components (appkit-renderer R1, R2)."
+        },
+        {
+          "id": "appkit-no-legacy-renderer",
+          "glob": "apple/Sources/FestivalUI/Mac/AppKit/**/*.swift",
+          "regex": "\\bimport\\s+(?:SwiftUI|UIKit)\\b|\\b(?:NSHostingView|NSHostingController|UIHostingController|MacRootView|MacRouteDestination|MacListDetailStack|MacSettingsView|MacCommands|UK[A-Z][A-Za-z0-9_]*)\\b",
+          "allow": [],
+          "debt": [],
+          "message": "Native Mac AppKit code must not import SwiftUI/UIKit, host views or reference UIKit/retired Mac renderers (appkit-renderer R1, R2)."
+        },
+        {
+          "id": "appkit-app-no-swiftui-import",
+          "glob": "apple/Apps/macOS/**/*.swift",
+          "regex": "\\bimport\\s+SwiftUI\\b",
+          "allow": [],
+          "debt": [],
+          "message": "The shipping Mac application must not import SwiftUI (appkit-renderer R1, R2)."
+        },
+        {
+          "id": "appkit-app-no-hosting",
+          "glob": "apple/Apps/macOS/**/*.swift",
+          "regex": "\\bimport\\s+UIKit\\b|\\b(?:NSHostingView|NSHostingController|UIHostingController|MacRouteDestination|MacListDetailStack)\\b",
+          "allow": [],
+          "debt": [],
+          "message": "The Mac app must not host renderers or import UIKit (appkit-renderer R1, R2)."
+        },
+        {
+          "id": "uikit-no-appkit-renderer",
+          "glob": "apple/Sources/FestivalUI/UIKit/**/*.swift",
+          "regex": "\\bimport\\s+AppKit\\b|\\b(?:AK[A-Z][A-Za-z0-9_]*|MacRootView|MacRouteDestination|MacListDetailStack|MacSettingsView|MacCommands|NSViewController|NSHostingController|NSHostingView|NSTableView|NSCollectionView|NSSplitViewController)\\b",
+          "allow": [],
+          "debt": [],
+          "message": "UIKit must not import AppKit or reference its controllers/views; share policies, not renderers (appkit-renderer R2)."
+        }
+      ],
+      "related": {
+        "patterns": ["page-tools-and-nav-chrome", "split-panes", "empty-error-states", "list-cell-reuse"],
+        "controls": ["app-navigation"],
+        "pages": []
+      },
+      "supersedes": [],
+      "supersededBy": null,
+      "issues": []
+    },
     {
       "id": "artwork-background",
       "title": "Artwork background",
@@ -23,13 +100,16 @@
           {"path": "apple/Sources/FestivalUI/App/ArtworkSyncEngine.swift", "symbol": "SyncCoordinator"},
           {"path": "apple/Sources/FestivalUI/App/SongsSyncEngine.swift", "symbol": "SongsSyncEngine"},
           {"path": "apple/Sources/FestivalUI/Background/FestivalBackgroundCoordinator.swift", "symbol": "FestivalBackgroundCoordinator"},
+          {"path": "apple/Sources/FestivalUI/Mac/AppKit/Background/AKBackgroundHost.swift", "symbol": "AKBackgroundHost"},
+          {"path": "apple/Sources/FestivalUI/Mac/AppKit/Design/AKArtworkTileView.swift", "symbol": "AKArtworkTileView"},
+          {"path": "apple/Sources/FestivalUI/Mac/AppKit/Design/AKArtworkTileView.swift", "symbol": "AKArtworkBinding"},
           {"path": "apple/Sources/FestivalUI/UIKit/Background/UKBackgroundView.swift", "symbol": "UKBackgroundView"},
           {"path": "apple/Sources/FestivalUI/UIKit/App/UKRootViewController+Background.swift", "symbol": "refreshBackground"},
           {"path": "apple/Sources/FestivalUI/UIKit/Background/UKBackgroundProviding.swift", "symbol": "UKBackgroundProviding"},
           {"path": "apple/Sources/FestivalUI/UIKit/Background/UKArtworkTileView.swift", "symbol": "UKArtworkTileView"},
           {"path": "apple/Sources/FestivalUI/App/FestivalSession.swift", "symbol": "prefetchArtwork"},
           {"path": "apple/Sources/FestivalUI/Features/Songs/SongsArtworkLookahead.swift", "symbol": "SongsArtworkLookaheadPlan"},
-          {"path": "apple/Sources/FestivalUI/Features/Settings/ArtworkCacheSettings.swift", "symbol": "SettingsStorageRow"}
+          {"path": "apple/Sources/FestivalUI/UIKit/Features/Settings/UKArtworkCacheSettings.swift", "symbol": "UKSettingsStorageRow"}
         ],
         "android": [
           {"path": "android/app/src/main/java/com/festivalscoretracker/android/presentation/BackgroundController.kt", "symbol": "BackgroundController"},
@@ -82,9 +162,9 @@
       ],
       "canonical": {
         "apple": [
-          {"path": "apple/Sources/FestivalUI/Features/Settings/SettingsServiceInfoSection.swift", "symbol": "ServiceProgressBar"},
           {"path": "apple/Sources/FestivalUI/UIKit/Features/Settings/UKSettingsServiceInfo.swift", "symbol": "UKServiceProgressBar"},
-          {"path": "apple/Sources/FestivalUI/Features/Settings/ArtworkCacheSettings.swift", "symbol": "ArtworkCacheSettingsRows"}
+          {"path": "apple/Sources/FestivalUI/UIKit/Features/Settings/UKArtworkCacheSettings.swift", "symbol": "UKArtworkCacheSettingsRows"},
+          {"path": "apple/Sources/FestivalUI/Mac/AppKit/Features/Settings/AKSettingsViewController.swift", "symbol": "AKSettingsViewController"}
         ],
         "android": [
           {"path": "android/app/src/main/java/com/festivalscoretracker/android/ui/settings/ServiceInfoSection.kt", "symbol": "ProgressBar"}
@@ -145,11 +225,11 @@
         "apple": [
           {
             "path": "apple/Sources/FestivalUI/Common/Chrome/PageChrome.swift",
-            "symbol": "TopEdgeScrim"
+            "symbol": "PageTopScrollEdge"
           },
           {
             "path": "apple/Sources/FestivalUI/Design/ModalTopEdgeFade.swift",
-            "symbol": "ModalTopEdgeFadeModifier"
+            "symbol": "ModalTopEdgeFade"
           },
           {
             "path": "apple/Sources/FestivalUI/Design/PinnedHeaderEdgeFade.swift",
@@ -161,7 +241,7 @@
           },
           {
             "path": "apple/Sources/FestivalUI/Common/ScrollEdgeReader.swift",
-            "symbol": "onScrollEdgeReading"
+            "symbol": "ScrollEdgeTracking"
           },
           {
             "path": "apple/Sources/FestivalUI/Design/ScrollEdgeFadeModifiers.swift",
@@ -173,11 +253,15 @@
           },
           {
             "path": "apple/Sources/FestivalUI/Design/BottomChromeFade.swift",
-            "symbol": "bottomChromeFade"
+            "symbol": "BottomChromeFade"
           },
           {
-            "path": "apple/Sources/FestivalUI/Design/BottomChromeFade.swift",
-            "symbol": "boardBottomChrome"
+            "path": "apple/Sources/FestivalUI/Mac/AppKit/Common/AKBoardScrollView.swift",
+            "symbol": "AKBoardScrollView"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/UIKit/Features/Leaderboards/UKBoardChrome.swift",
+            "symbol": "UKRankingsFloatingBar"
           },
           {
             "path": "apple/Sources/FestivalUI/UIKit/Design/UKEdgeFades.swift",
@@ -430,12 +514,12 @@
             "symbol": "UKScrollView"
           },
           {
-            "path": "apple/Sources/FestivalUI/Common/HorizontalCarousel.swift",
-            "symbol": "HorizontalCarousel"
+            "path": "apple/Sources/FestivalUI/UIKit/Common/UKCarousel.swift",
+            "symbol": "UKHorizontalCarouselView"
           },
           {
-            "path": "apple/Sources/FestivalUI/Features/Settings/Feedback/FeedbackAttachmentStrip.swift",
-            "symbol": "FeedbackAttachmentStrip"
+            "path": "apple/Sources/FestivalUI/UIKit/Features/Settings/UKFeedback.swift",
+            "symbol": "UKFeedbackFormViewController"
           },
           {
             "path": "apple/Sources/FestivalUI/UIKit/Common/UKScrollOverflow.swift",
@@ -447,10 +531,10 @@
         {
           "id": "apple-hidden",
           "glob": "apple/Sources/**/*.swift",
-          "regex": "scrollIndicators\\(\\s*\\.(hidden|never)|showsIndicators:\\s*false",
+          "regex": "scrollIndicators\\(\\s*\\.(hidden|never)|showsIndicators:\\s*false|\\.hasVerticalScroller\\s*=\\s*false",
           "allow": [
             "apple/Sources/FestivalUI/Common/HorizontalCarousel.swift",
-            "apple/Sources/FestivalUI/Features/Settings/Feedback/FeedbackAttachmentStrip.swift",
+            "apple/Sources/FestivalUI/Mac/AppKit/Features/Settings/AKSettingsFeedback.swift",
             "apple/Sources/FestivalUI/Features/SongDetail/SongPathsSheet.swift"
           ],
           "debt": [],
@@ -696,28 +780,24 @@
       "canonical": {
         "apple": [
           {
-            "path": "apple/Sources/FestivalUI/Design/SectionHeader.swift",
-            "symbol": "FestivalSectionHeader"
-          },
-          {
-            "path": "apple/Sources/FestivalUI/Design/SectionHeader.swift",
-            "symbol": "SectionViewAllLink"
+            "path": "apple/Sources/FestivalCore/GlobalSearch.swift",
+            "symbol": "showsSectionTitle"
           },
           {
             "path": "apple/Sources/FestivalUI/Design/GlassSection.swift",
-            "symbol": "FestivalGlassSection"
+            "symbol": "FestivalGroupSegment"
           },
           {
-            "path": "apple/Sources/FestivalUI/Features/Songs/SongsScreen.swift",
-            "symbol": "SongsSectionBar"
+            "path": "apple/Sources/FestivalUI/Mac/AppKit/Common/AKLayout.swift",
+            "symbol": "AKLayout"
           },
           {
             "path": "apple/Sources/FestivalUI/UIKit/Features/Songs/UKSongsSupportViews.swift",
             "symbol": "UKSongsSectionBar"
           },
           {
-            "path": "apple/Sources/FestivalUI/Features/Songs/SongsScreen.swift",
-            "symbol": "SongsSectionBarOverlay"
+            "path": "apple/Sources/FestivalUI/UIKit/Features/Songs/UKSongsSupportViews.swift",
+            "symbol": "UKSongsSectionHeaderView"
           },
           {
             "path": "apple/Sources/FestivalUI/UIKit/Design/UKSections.swift",
@@ -975,11 +1055,7 @@
         "apple": [
           {
             "path": "apple/Sources/FestivalUI/Design/RowCardSurface.swift",
-            "symbol": "FestivalCardModifier"
-          },
-          {
-            "path": "apple/Sources/FestivalUI/Design/GlassSection.swift",
-            "symbol": "FestivalGlassSection"
+            "symbol": "RowCardStyle"
           },
           {
             "path": "apple/Sources/FestivalUI/Design/GlassSection.swift",
@@ -987,7 +1063,15 @@
           },
           {
             "path": "apple/Sources/FestivalUI/Design/GlassSurface.swift",
-            "symbol": "FestivalGlassModifier"
+            "symbol": "FestivalGlassSurface"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/Mac/AppKit/Common/AKLayout.swift",
+            "symbol": "AKCardView"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/Mac/AppKit/Common/AKLayout.swift",
+            "symbol": "AKRowView"
           },
           {
             "path": "apple/Sources/FestivalUI/UIKit/Design/UKSurfaces.swift",
@@ -1265,16 +1349,20 @@
             "symbol": "PageToolsRegistry"
           },
           {
-            "path": "apple/Sources/FestivalUI/App/Shell/FloatingPageTools.swift",
-            "symbol": "FloatingPageToolsBar"
+            "path": "apple/Sources/FestivalUI/UIKit/App/Chrome/UKFloatingPageTools.swift",
+            "symbol": "UKFloatingPageToolsView"
           },
           {
             "path": "apple/Sources/FestivalUI/App/Shell/RootChrome.swift",
-            "symbol": "FestivalRootTrailingItems"
+            "symbol": "RootChromeTrailingItem"
           },
           {
-            "path": "apple/Sources/FestivalUI/Features/Search/GlobalSearchView.swift",
-            "symbol": "PageTrailingItems"
+            "path": "apple/Sources/FestivalUI/UIKit/App/Search/UKGlobalSearchViewController.swift",
+            "symbol": "UKGlobalSearchViewController"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/Mac/AppKit/Features/Sheets/AKSearchSheetController.swift",
+            "symbol": "AKSearchSheetController"
           },
           {
             "path": "apple/Sources/FestivalUI/UIKit/App/Chrome/UKRootChrome.swift",
@@ -1310,10 +1398,6 @@
           },
           {
             "path": "apple/Sources/FestivalUI/Common/PageTitle.swift",
-            "symbol": "festivalNavigationTitle"
-          },
-          {
-            "path": "apple/Sources/FestivalUI/Common/PageTitle.swift",
             "symbol": "FestivalTitlePlacement"
           },
           {
@@ -1322,7 +1406,7 @@
           },
           {
             "path": "apple/Sources/FestivalUI/App/Shell/RootChrome.swift",
-            "symbol": "VerticalBarActionItem"
+            "symbol": "RootChromeRailItem"
           },
           {
             "path": "apple/Sources/FestivalUI/App/Shell/RootChrome.swift",
@@ -1393,20 +1477,20 @@
             "symbol": "GlobalSearchFieldPlacement"
           },
           {
-            "path": "apple/Sources/FestivalUI/Mac/MacCommands.swift",
-            "symbol": "MacCommands"
+            "path": "apple/Sources/FestivalUI/Mac/AppKit/App/AKMainWindowController.swift",
+            "symbol": "AKMainWindowController"
           },
           {
-            "path": "apple/Sources/FestivalUI/Mac/PageToolMenuItems.swift",
-            "symbol": "PageToolViewMenuItems"
+            "path": "apple/Sources/FestivalUI/Mac/AppKit/App/AKMainMenu.swift",
+            "symbol": "AKMainMenu"
           },
           {
-            "path": "apple/Sources/FestivalUI/Mac/PageToolMenuItems.swift",
-            "symbol": "PageToolProfileMenuItems"
+            "path": "apple/Sources/FestivalUI/Mac/AppKit/App/AKPageController.swift",
+            "symbol": "AKPageController"
           },
           {
-            "path": "apple/Sources/FestivalUI/Mac/PageToolMenuItems.swift",
-            "symbol": "PageToolMenuBarMirror"
+            "path": "apple/Sources/FestivalUI/Mac/AppKit/Common/AKListNavigable.swift",
+            "symbol": "AKToolbarAction"
           },
           {
             "path": "apple/Sources/FestivalUI/UIKit/App/Shell/UKPageMenus.swift",
@@ -1430,19 +1514,11 @@
           },
           {
             "path": "apple/Sources/FestivalUI/Common/InstrumentPageTitle.swift",
-            "symbol": "InstrumentPageTitle"
-          },
-          {
-            "path": "apple/Sources/FestivalUI/Common/InstrumentPageTitle.swift",
             "symbol": "InstrumentPageTitleToolbarItem"
           },
           {
             "path": "apple/Sources/FestivalUI/Common/Chrome/SearchDrawerTransitionFill.swift",
             "symbol": "SearchDrawerTransitionFill"
-          },
-          {
-            "path": "apple/Sources/FestivalUI/Features/Songs/SongsBottomFilterField.swift",
-            "symbol": "SongsSystemFilterField"
           }
         ],
         "android": [
@@ -1637,9 +1713,9 @@
         {
           "id": "apple-menu-bar-page-tools",
           "glob": "apple/Sources/**/*.swift",
-          "regex": "Button\\(\"(Sort|Filter|Find Rival)…\"\\)|Toggle\\(\"as (List|Grid)\"|Menu\\(\"(Rank By|Instrument|Band Size)\"\\)|\"View Rival's Profile\"",
+          "regex": "\\b(?:add\\((?:view|profile),\\s*|action\\(|choices\\(|NSMenuItem\\(title:\\s*)\"(?:(?:Sort|Filter|Find Rival)…|as (?:List|Grid)|Rank By|Instrument|Band Size)\"|\"View Rival's Profile\"",
           "allow": [
-            "apple/Sources/FestivalUI/Mac/PageToolMenuItems.swift",
+            "apple/Sources/FestivalUI/Mac/AppKit/App/AKMainMenu.swift",
             "apple/Sources/FestivalUI/UIKit/App/Shell/UKPageMenus.swift"
           ],
           "message": "Assemble page menu items in the native Mac or UIKit menu adapter from the front page's command state. Each Debug mirror must use its production adapter (page-tools-and-nav-chrome R28, #633)."
@@ -1706,12 +1782,12 @@
         {
           "id": "apple-search-drawer-fill",
           "glob": "apple/Sources/**/*.swift",
-          "regex": "\\.navigationBarDrawer\\(",
+          "regex": "\\.navigationBarDrawer\\(|\\.hidesSearchBarWhenScrolling\\s*=",
           "allow": [
-            "apple/Sources/FestivalUI/Features/Songs/SongsScreen.swift",
-            "apple/Sources/FestivalUI/Features/Profile/ProfileSelectionSheet.swift"
+            "apple/Sources/FestivalUI/UIKit/Features/Songs/UKSongsViewController+Chrome.swift",
+            "apple/Sources/FestivalUI/UIKit/App/Search/UKGlobalSearchViewController.swift"
           ],
-          "message": "A pushing page's search drawer goes through SongsSystemFilterField so SearchDrawerTransitionFill gives it the glass backing at every scroll position (#559) and draws its capsule during push and pop (page-tools-and-nav-chrome R19); the Profile sheet never pushes and keeps the system look."
+          "message": "Configure search drawer visibility in the native Songs chrome or global search owner (page-tools-and-nav-chrome R19)."
         },
         {
           "id": "apple-page-tool-tint",
@@ -1865,16 +1941,8 @@
       "canonical": {
         "apple": [
           {
-            "path": "apple/Sources/FestivalUI/Design/FestivalModal.swift",
-            "symbol": "FestivalModal"
-          },
-          {
             "path": "apple/Sources/FestivalUI/Design/SheetStyle.swift",
-            "symbol": "FestivalSheetCloseItem"
-          },
-          {
-            "path": "apple/Sources/FestivalUI/Design/FestivalModal.swift",
-            "symbol": "festivalModalPresentation"
+            "symbol": "FestivalSheetActionColor"
           },
           {
             "path": "apple/Sources/FestivalUI/UIKit/Common/UKOfficialShopBrowser.swift",
@@ -1883,10 +1951,6 @@
           {
             "path": "apple/Sources/FestivalUI/Design/FestivalModal.swift",
             "symbol": "PullDownToDismiss"
-          },
-          {
-            "path": "apple/Sources/FestivalUI/Design/FestivalModal.swift",
-            "symbol": "MacWindowSizedSheet"
           },
           {
             "path": "apple/Sources/FestivalUI/Design/SheetStyle.swift",
@@ -1901,12 +1965,8 @@
             "symbol": "FeedbackSentPresentation"
           },
           {
-            "path": "apple/Sources/FestivalUI/Features/Settings/Feedback/FeedbackFormPanes.swift",
-            "symbol": "FeedbackFormPanes"
-          },
-          {
-            "path": "apple/Sources/FestivalUI/Design/SheetStyle.swift",
-            "symbol": "festivalFormIdentifier"
+            "path": "apple/Sources/FestivalUI/UIKit/Features/Settings/UKFeedback.swift",
+            "symbol": "UKFeedbackFormViewController"
           },
           {
             "path": "apple/Sources/FestivalUI/Features/Settings/Feedback/FeedbackSendingStatus.swift",
@@ -1919,6 +1979,14 @@
           {
             "path": "apple/Sources/FestivalUI/Features/Settings/Feedback/FeedbackSendingStatus.swift",
             "symbol": "FeedbackSendingStage"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/Mac/AppKit/App/AKMainWindowController.swift",
+            "symbol": "AKMainWindowController"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/Mac/AppKit/Features/Sheets/AKSheets.swift",
+            "symbol": "AKSheets"
           },
           {
             "path": "apple/Sources/FestivalUI/UIKit/Design/UKSheet.swift",
@@ -2212,7 +2280,7 @@
       "title": "Leaderboard row",
       "status": "current",
       "doc": ".agents/patterns/leaderboard-row.md",
-      "summary": "Leaderboard sections share one fitted column plan, a 48-unit minimum row (percentile rows included) whose loading skeleton matches loaded rows at every text size, contained names (UIKit follows row-text's static tail ellipsis; SwiftUI, Android and Windows keep their existing marquees and motion-safe fallback), aligned pinned rows and one in-content pager per platform (never toolbar or rail items, on the Duo screen beside the vertical bar when unfolded, #345, #361), the selected row pinned above the pager on every page of full boards, one selected-row rule (jump off-page, open the profile on-page) for players and bands, whose own row inside a board or preview speaks its rank as \"Your rank, <ordinal>\" (bands \"Your band, …\") so the highlight is never the only cue (#457), a pinned row that follows the rows instead when at accessibility text sizes it would cover more than a third of the board (#386), with the owner-approved #370 variant that a Compete preview's separate rank row jumps to the full board at the player's position (Apple and Android Compete cards; Windows overview instrument cards, as they draw Compete), the #364 multi-row split-pane variant retained for SwiftUI/macOS but superseded for UIKit by the 2026-11-27 owner decision, and one measured section-wide score-footer stack plan that never truncates the score, keyboard or screen-reader focus that scrolls a row clear of the floating pinned row and pager (WCAG 2.4.11, #409), and the owner-approved #543 variant that native song boards and one-column Full/Band Rankings draw page rows in one card with separators (wide UIKit boards draw one card per row, R6.1), while anonymous rows reserve an invisible chevron so fixed columns align, extended on Windows by #643 to Song Detail's instrument and band previews, the Leaderboards overview boards and their First Run demos (the overview/Compete demos omit the CTA, Your Rank keeps the in-card CTA), and rank-history rows (Leaderboards, Profile, Band) that draw rank and value in fixed right-aligned tabular columns measured once over every chart day, so the bold newest row and the tapped bar's detail line up, the date moves above the columns at large text and, when even the columns don't fit side by side, each keeps its measured width right-aligned on its own line, in rows at least 48 units tall (#594). UIKit first-run rows can opt out of their songs slot and chevron reservation through the canonical row in both one-line and AX arrangements, without changing production defaults. UIKit's decorative page-tool plate never drives pager width, and the pager label keeps full `n / total` content (#882).",
+      "summary": "Leaderboard sections share one fitted column plan, a 48-unit minimum row (percentile rows included) whose loading skeleton matches loaded rows at every text size, contained names (UIKit follows row-text's static tail ellipsis; native AppKit AKRankingCell tail-truncates at standard size and wraps at accessibility sizes; Android and Windows keep their existing marquees and motion-safe fallback), aligned pinned rows and one in-content pager per platform (never toolbar or rail items, on the Duo screen beside the vertical bar when unfolded, #345, #361), the selected row pinned above the pager on every page of full boards, one selected-row rule (jump off-page, open the profile on-page) for players and bands, whose own row inside a board or preview speaks its rank as \"Your rank, <ordinal>\" (bands \"Your band, …\") so the highlight is never the only cue (#457), a pinned row that follows the rows instead when at accessibility text sizes it would cover more than a third of the board (#386), with the owner-approved #370 variant that a Compete preview's separate rank row jumps to the full board at the player's position (Apple and Android Compete cards; Windows overview instrument cards, as they draw Compete), the #364 multi-row split-pane variant historical for SwiftUI/macOS and superseded for UIKit by the 2026-11-27 owner decision, and one measured section-wide score-footer stack plan that never truncates the score, keyboard or screen-reader focus that scrolls a row clear of the floating pinned row and pager (WCAG 2.4.11, #409), and the owner-approved #543 variant that native song boards and one-column Full/Band Rankings draw page rows in one card with separators (wide UIKit boards draw one card per row, R6.1), while anonymous rows reserve an invisible chevron so fixed columns align, extended on Windows by #643 to Song Detail's instrument and band previews, the Leaderboards overview boards and their First Run demos (the overview/Compete demos omit the CTA, Your Rank keeps the in-card CTA), and rank-history rows (Leaderboards, Profile, Band) that draw rank and value in fixed right-aligned tabular columns measured once over every chart day, so the bold newest row and the tapped bar's detail line up, the date moves above the columns at large text and, when even the columns don't fit side by side, each keeps its measured width right-aligned on its own line, in rows at least 48 units tall (#594). UIKit first-run rows can opt out of their songs slot and chevron reservation through the canonical row in both one-line and AX arrangements, without changing production defaults. UIKit's decorative page-tool plate never drives pager width, and the pager label keeps full `n / total` content (#882).",
       "keywords": [
         "leaderboard",
         "ranking",
@@ -2306,10 +2374,6 @@
             "symbol": "RankingRowLayout"
           },
           {
-            "path": "apple/Sources/FestivalUI/Features/Leaderboards/RankingsSupport.swift",
-            "symbol": "RankingsPagerView"
-          },
-          {
             "path": "apple/Sources/FestivalUI/UIKit/Features/Leaderboards/UKBoardChrome.swift",
             "symbol": "UKRankingsPagerView"
           },
@@ -2318,12 +2382,12 @@
             "symbol": "UKPageToolPlate"
           },
           {
-            "path": "apple/Sources/FestivalUI/Features/SongLeaderboard/SelectedScoreFooterRow.swift",
-            "symbol": "SelectedScoreFooterRow"
+            "path": "apple/Sources/FestivalUI/UIKit/Features/Leaderboards/UKBoardChrome.swift",
+            "symbol": "UKPinnedFooterView"
           },
           {
             "path": "apple/Sources/FestivalUI/Features/SongLeaderboard/SelectedScoreFooterRow.swift",
-            "symbol": "pinnedFooterControl"
+            "symbol": "PinnedFooterBacking"
           },
           {
             "path": "apple/Sources/FestivalCore/SelectedRowNavigation.swift",
@@ -2346,8 +2410,8 @@
             "symbol": "SongLeaderboardNameFit"
           },
           {
-            "path": "apple/Sources/FestivalUI/Features/SongDetail/SongBandPreviewSection.swift",
-            "symbol": "SongBandMemberWidthProbe"
+            "path": "apple/Sources/FestivalUI/UIKit/Common/UKScoreRowParts.swift",
+            "symbol": "UKSongBandCardContentsView"
           },
           {
             "path": "apple/Sources/FestivalUI/UIKit/Common/UKScoreRowParts.swift",
@@ -2358,16 +2422,16 @@
             "symbol": "CompetePreviewSpotlight"
           },
           {
-            "path": "apple/Sources/FestivalUI/Features/Leaderboards/RankingsSupport.swift",
-            "symbol": "boardBottomChrome"
+            "path": "apple/Sources/FestivalUI/UIKit/Features/Leaderboards/UKBoardChrome.swift",
+            "symbol": "UKRankingsFloatingBar"
           },
           {
             "path": "apple/Sources/FestivalUI/Design/GlassSection.swift",
             "symbol": "FestivalGroupSegment"
           },
           {
-            "path": "apple/Sources/FestivalUI/Design/LeaderboardColumnSlot.swift",
-            "symbol": "LeaderboardColumnSlot"
+            "path": "apple/Sources/FestivalUI/UIKit/Features/Leaderboards/UKLeaderboardKit.swift",
+            "symbol": "UKColumnSlot"
           },
           {
             "path": "apple/Sources/FestivalUI/Features/SongLeaderboard/SongLeaderboardEntryRow.swift",
@@ -2388,6 +2452,10 @@
           {
             "path": "apple/Sources/FestivalUI/UIKit/Features/Leaderboards/UKBoardView.swift",
             "symbol": "rowsAreCards"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/Mac/AppKit/Features/Leaderboards/AKRankingTable.swift",
+            "symbol": "AKRankingTable"
           },
           {
             "path": "apple/Sources/FestivalUI/UIKit/Features/Leaderboards/UKLeaderboardKit.swift",
@@ -2540,10 +2608,6 @@
           {
             "path": "windows/Festival.Core/Domain/BandScoreFooterLayout.cs",
             "symbol": "BandScoreFooterSection"
-          },
-          {
-            "path": "windows/Festival.Core/Domain/RankingSpotlight.cs",
-            "symbol": "RankingSpotlight"
           },
           {
             "path": "windows/Festival.Core/Domain/GroupedRowSlice.cs",
@@ -2776,7 +2840,7 @@
           },
           {
             "path": "apple/Sources/FestivalUI/Common/FestivalReloadGate.swift",
-            "symbol": "FestivalReloadGate"
+            "symbol": "FestivalReloadReveal"
           },
           {
             "path": "apple/Sources/FestivalUI/Common/FestivalLoadingView.swift",
@@ -2787,8 +2851,8 @@
             "symbol": "FestivalFadeInScope"
           },
           {
-            "path": "apple/Sources/FestivalUI/Common/FadeInOnLoad.swift",
-            "symbol": "festivalCardSegmentFadeIn"
+            "path": "apple/Sources/FestivalUI/Mac/AppKit/Common/AKStates.swift",
+            "symbol": "AKNativeEntrance"
           },
           {
             "path": "apple/Sources/FestivalUI/Features/SongLeaderboard/SelectedRowReveal.swift",
@@ -2800,7 +2864,7 @@
           },
           {
             "path": "apple/Sources/FestivalUI/Common/PublicationRefreshBoundary.swift",
-            "symbol": "PublicationRefreshBoundary"
+            "symbol": "PublicationPageAnchor"
           },
           {
             "path": "apple/Sources/FestivalCore/PublicationRefreshTransition.swift",
@@ -2820,7 +2884,7 @@
           },
           {
             "path": "apple/Sources/FestivalUI/Common/PageTitle.swift",
-            "symbol": "festivalNavigationTitle"
+            "symbol": "FestivalTitlePlacement"
           },
           {
             "path": "apple/Sources/FestivalCore/FirstRunMotion.swift",
@@ -2828,11 +2892,15 @@
           },
           {
             "path": "apple/Sources/FestivalUI/Features/FirstRun/Demo/FirstRunDemoSupport.swift",
-            "symbol": "firstRunStagger"
+            "symbol": "FirstRunPulsePolicy"
           },
           {
             "path": "apple/Sources/FestivalUI/Features/FirstRun/Demo/FirstRunDemoRotationViews.swift",
             "symbol": "FirstRunDemoTickerPolicy"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/Mac/AppKit/Common/AKStates.swift",
+            "symbol": "AKStateView"
           },
           {
             "path": "apple/Sources/FestivalUI/UIKit/Common/UKLoadTransitions.swift",
@@ -3036,18 +3104,21 @@
         {
           "id": "apple-reload-gate",
           "glob": "apple/Sources/**/*.swift",
-          "regex": "FestivalReloadGate\\s*\\(",
+          "regex": "\\b(?:UKReloadGate|FestivalReloadGate)\\s*\\(",
           "allow": [
-            "apple/Sources/FestivalUI/Features/SongLeaderboard/SongBandLeaderboardScreen.swift",
-            "apple/Sources/FestivalUI/Features/SongLeaderboard/SoloLeaderboardScreen.swift",
-            "apple/Sources/FestivalUI/Features/Profile/PlayerBandsScreen.swift",
-            "apple/Sources/FestivalUI/Features/Suggestions/SuggestionsScreen.swift",
-            "apple/Sources/FestivalUI/Features/Leaderboards/BandRankingsScreen.swift",
-            "apple/Sources/FestivalUI/Features/Leaderboards/LeaderboardsScreen.swift",
-            "apple/Sources/FestivalUI/Features/Leaderboards/FullRankingsScreen.swift",
-            "apple/Sources/FestivalUI/Features/Songs/SongsScreen.swift",
-            "apple/Sources/FestivalUI/Features/Shop/ShopScreen.swift",
-            "apple/Sources/FestivalUI/Features/Compete/CompeteScreen.swift"
+            "apple/Sources/FestivalUI/UIKit/Features/Leaderboards/UKBoardView.swift",
+            "apple/Sources/FestivalUI/UIKit/Features/Leaderboards/UKLeaderboardsViewController.swift",
+            "apple/Sources/FestivalUI/UIKit/Features/Profile/UKPlayerBandsViewController.swift",
+            "apple/Sources/FestivalUI/UIKit/Features/Rivals/UKCompeteViewController.swift",
+            "apple/Sources/FestivalUI/UIKit/Features/Rivals/UKRivalsViewController.swift",
+            "apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift",
+            "apple/Sources/FestivalUI/UIKit/Features/Settings/UKFirstRunRivalsPreview.swift",
+            "apple/Sources/FestivalUI/UIKit/Features/Settings/UKFirstRunSongListPreview.swift",
+            "apple/Sources/FestivalUI/UIKit/Features/Settings/UKFirstRunSongsPreview.swift",
+            "apple/Sources/FestivalUI/UIKit/Features/Settings/UKFirstRunStatisticsPreview.swift",
+            "apple/Sources/FestivalUI/UIKit/Features/Settings/UKFirstRunSuggestionsPreview.swift",
+            "apple/Sources/FestivalUI/UIKit/Features/Songs/UKShopViewController.swift",
+            "apple/Sources/FestivalUI/UIKit/Features/Songs/UKSongsViewController.swift"
           ],
           "debt": [],
           "message": "Reloadable result areas must remain in the shared load-transition inventory (load-transition R1)."
@@ -3066,15 +3137,16 @@
           "regex": "FestivalFadeInScope\\s*\\(",
           "allow": [
             "apple/Sources/FestivalUI/Common/FadeInOnLoad.swift",
+            "apple/Sources/FestivalUI/Mac/AppKit/Features/Leaderboards/AKRankingTable.swift",
+            "apple/Sources/FestivalUI/Mac/AppKit/Features/SongDetail/AKSongDetailViews.swift",
             "apple/Sources/FestivalUI/Features/Leaderboards/FullRankingsScreen.swift",
             "apple/Sources/FestivalUI/Features/SongLeaderboard/SoloLeaderboardScreen.swift",
-            "apple/Sources/FestivalUI/Features/SongLeaderboard/SongBandLeaderboardScreen.swift",
             "apple/Sources/FestivalUI/UIKit/App/Search/UKGlobalSearchViewController.swift",
             "apple/Sources/FestivalUI/UIKit/Features/Rivals/UKSuggestionsViewController.swift",
             "apple/Sources/FestivalUI/UIKit/Features/Songs/UKShopViewController.swift"
           ],
           "debt": [],
-          "message": "Pages install the shared entrance window with festivalFadeInScope(resetKey:) or festivalScrollFadeInScope(_:resetKey:); a page that builds its own FestivalFadeInScope must be listed so its scroll rush and selected-row reveal stay on the shared rules (load-transition R5)."
+          "message": "Register the native scroll owner for each FestivalFadeInScope so scroll rush and selected-row reveal stay on the shared rules (load-transition R5)."
         },
         {
           "id": "windows-stagger-arm",
@@ -3258,15 +3330,11 @@
           },
           {
             "path": "apple/Sources/FestivalUI/Design/FestivalAccordion.swift",
-            "symbol": "FestivalAccordionContent"
-          },
-          {
-            "path": "apple/Sources/FestivalUI/Design/FestivalAccordion.swift",
-            "symbol": "FestivalDisclosureGroup"
-          },
-          {
-            "path": "apple/Sources/FestivalUI/Design/FestivalAccordion.swift",
             "symbol": "FestivalAccordionAccessibility"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/Mac/AppKit/Design/AKAccordionView.swift",
+            "symbol": "AKAccordionView"
           },
           {
             "path": "apple/Sources/FestivalUI/UIKit/Design/UKAccordion.swift",
@@ -3350,8 +3418,20 @@
       "canonical": {
         "apple": [
           {
-            "path": "apple/Sources/FestivalUI/App/Layout/OnDemandSplit.swift",
-            "symbol": "OnDemandSplitLayout"
+            "path": "apple/Sources/FestivalUI/App/Layout/OnDemandSplitPolicy.swift",
+            "symbol": "OnDemandSplitPolicy"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/Mac/AppKit/App/AKSectionStack.swift",
+            "symbol": "AKSectionStack"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/Mac/AppKit/Common/AKReflow.swift",
+            "symbol": "AKReflow"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/Mac/AppKit/Features/Sheets/AKSheetsTable.swift",
+            "symbol": "AKSheetsTable"
           },
           {
             "path": "apple/Sources/FestivalUI/UIKit/App/Layout/UKSectionStack.swift",
@@ -3363,7 +3443,7 @@
           },
           {
             "path": "apple/Sources/FestivalUI/App/Layout/DualSourceLayout.swift",
-            "symbol": "DualSourceLayout"
+            "symbol": "DualSourceRegion"
           },
           {
             "path": "apple/Sources/FestivalUI/UIKit/Features/Profile/UKProfileSupport.swift",
@@ -3470,32 +3550,40 @@
             "symbol": "FestivalProminentButtonColors"
           },
           {
-            "path": "apple/Sources/FestivalUI/Features/Search/GlobalSearchEmptyState.swift",
-            "symbol": "GlobalSearchEmptyStateView"
-          },
-          {
             "path": "apple/Sources/FestivalUI/Common/FestivalLoadingView.swift",
-            "symbol": "FestivalLoadingView"
+            "symbol": "FestivalArcMetrics"
           },
           {
             "path": "apple/Sources/FestivalUI/Common/FestivalEmptyState.swift",
             "symbol": "FoldAvoidingPlacement"
           },
           {
-            "path": "apple/Sources/FestivalUI/Common/FestivalEmptyState.swift",
-            "symbol": "FestivalCentredFill"
+            "path": "apple/Sources/FestivalUI/UIKit/Common/UKStates.swift",
+            "symbol": "UKLoadingView"
           },
           {
-            "path": "apple/Sources/FestivalUI/Common/ServiceStatusViews.swift",
-            "symbol": "ServiceUnavailableView"
+            "path": "apple/Sources/FestivalUI/UIKit/Common/UKStates.swift",
+            "symbol": "UKArcView"
           },
           {
-            "path": "apple/Sources/FestivalUI/Common/ServiceStatusView.swift",
-            "symbol": "ServiceStatusInline"
+            "path": "apple/Sources/FestivalUI/UIKit/Common/UKStates.swift",
+            "symbol": "UKCentredFillView"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/UIKit/Common/UKStates.swift",
+            "symbol": "UKServiceStatusInlineView"
           },
           {
             "path": "apple/Sources/FestivalCore/FestivalAPI.swift",
             "symbol": "scrapeFreezeFallback"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/Mac/AppKit/Common/AKStates.swift",
+            "symbol": "AKStateView"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/Mac/AppKit/Common/AKStates.swift",
+            "symbol": "AKStateController"
           },
           {
             "path": "apple/Sources/FestivalUI/UIKit/Common/UKStates.swift",
@@ -3508,6 +3596,18 @@
           {
             "path": "apple/Sources/FestivalUI/UIKit/Common/UKPageStateHost.swift",
             "symbol": "UKPageStateHost"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/UIKit/App/Search/UKGlobalSearchViewController.swift",
+            "symbol": "UKGlobalSearchViewController"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/Mac/AppKit/Features/Sheets/AKSearchSheetController.swift",
+            "symbol": "AKSearchSheetController"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/Mac/AppKit/Features/Sheets/AKSheetsTable.swift",
+            "symbol": "AKSheetsTable"
           }
         ],
         "android": [
@@ -3714,8 +3814,12 @@
             "symbol": "QuickLinksController"
           },
           {
-            "path": "apple/Sources/FestivalUI/Common/QuickLinks/QuickLinksToolbar.swift",
-            "symbol": "QuickLinksMenu"
+            "path": "apple/Sources/FestivalUI/Mac/AppKit/App/AKMainMenu.swift",
+            "symbol": "AKMainMenu"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/Mac/AppKit/App/AKPageController.swift",
+            "symbol": "AKPageController"
           },
           {
             "path": "apple/Sources/FestivalUI/UIKit/App/QuickLinks/UKQuickLinks.swift",
@@ -3767,13 +3871,15 @@
         {
           "id": "apple-menu",
           "glob": "apple/Sources/**/*.swift",
-          "regex": "QuickLinksMenu\\s*\\(",
+          "regex": "\\b(?:NSMenu|UIMenu|UIBarButtonItem)\\s*\\(\\s*title:\\s*\"Quick Links\"|\\bNSMenuItem\\s*\\(\\s*title:\\s*section\\.(?:accessibilityTitle|title)\\b|\\bUKPageToolMenuViewController\\s*\\(|\"fst\\.quick-links\\.item\\.",
           "allow": [
-            "apple/Sources/FestivalUI/Common/QuickLinks/QuickLinksToolbar.swift",
-            "apple/Sources/FestivalUI/Common/QuickLinks/QuickLinksModifiers.swift"
+            "apple/Sources/FestivalUI/Mac/AppKit/App/AKMainMenu.swift",
+            "apple/Sources/FestivalUI/Mac/AppKit/App/AKPageController.swift",
+            "apple/Sources/FestivalUI/UIKit/App/QuickLinks/UKQuickLinks.swift",
+            "apple/Sources/FestivalUI/UIKit/App/QuickLinks/UKPageToolMenu.swift"
           ],
           "debt": [],
-          "message": "Apple Quick Links menus are constructed only by the shared toolbar component (quick-links R1, R2)."
+          "message": "Use AKMainMenu.populateQuickLinks via AKPageController on Mac or UKQuickLinks and UKPageToolMenu on mobile (quick-links R1, R2)."
         },
         {
           "id": "android-controller",
@@ -3861,8 +3967,12 @@
       "canonical": {
         "apple": [
           {
-            "path": "apple/Sources/FestivalUI/Common/BarChartDateAxis.swift",
-            "symbol": "barChartDateAxis"
+            "path": "apple/Sources/FestivalUI/UIKit/Features/Profile/UKRankHistoryChart.swift",
+            "symbol": "UKRankHistoryPlotView"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/Mac/AppKit/Features/SongDetail/AKSongHistoryChart.swift",
+            "symbol": "AKSongHistoryChart"
           },
           {
             "path": "apple/Sources/FestivalUI/Common/HistoryChartWindow.swift",
@@ -3903,11 +4013,9 @@
           "id": "apple-x-axis",
           "glob": "apple/Sources/**/*.swift",
           "regex": "\\.chartXAxis\\s*\\{",
-          "allow": [
-            "apple/Sources/FestivalUI/Common/BarChartDateAxis.swift"
-          ],
+          "allow": [],
           "debt": [],
-          "message": "Apple chart date axes come from the shared barChartDateAxis, which centres each date on its bar (chart-date-axis R1, R4)."
+          "message": "Apple chart date axes use shared dateLabelLefts and native chart drawing, not a retired chart modifier (chart-date-axis R1, R4)."
         },
         {
           "id": "android-local-centring",
@@ -3952,7 +4060,7 @@
       "title": "Song leaderboard header",
       "status": "current",
       "doc": ".agents/patterns/song-leaderboard-header.md",
-      "summary": "A song-scoped leaderboard (instrument or band size) names the song first in an in-page header with the board on the line under the artist, keeps that header on screen through board, page and player reloads (only the rows reload), keeps the bar title empty until the header scrolls away, and sits on the song's static dimmed album art. Owner-approved variant (#342): a board opened beside Song Detail in a split's trailing pane drops the song header and is titled by its instrument icon and name (or band size). UIKit puts that split title in the navigation bar through ukSetPageTitle and keeps standalone song-bar ownership untouched; SwiftUI and macOS retain their in-content InstrumentPageTitle. Android adopts the variant with its on-demand split (#583); Windows with its on-demand split (#667).",
+      "summary": "A song-scoped leaderboard opens Song Detail from one in-page heading with art, title, artist and board. Show totals only when enabled and positive. Keep the heading through board, page and player reloads; use static dimmed artwork. UIKit pins the title after scroll-away; AppKit keeps its window title. Beside Song Detail (#342), omit the song action and title the board by its chart or band size in the UIKit navigation bar or AppKit content. Android and Windows use the same split variant (#583, #667).",
       "keywords": [
         "song header",
         "band leaderboard",
@@ -4004,28 +4112,24 @@
       "canonical": {
         "apple": [
           {
-            "path": "apple/Sources/FestivalUI/Common/SongHeaderText.swift",
-            "symbol": "SongHeaderRow"
+            "path": "apple/Sources/FestivalUI/UIKit/Common/UKSongHeaderRow.swift",
+            "symbol": "UKSongHeaderRowView"
           },
           {
-            "path": "apple/Sources/FestivalUI/Common/SongHeaderText.swift",
-            "symbol": "SongBarTitleToolbarItem"
+            "path": "apple/Sources/FestivalUI/UIKit/Common/UKSongHeaderRow.swift",
+            "symbol": "UKSongBarTitleView"
           },
           {
-            "path": "apple/Sources/FestivalUI/Common/SongHeaderText.swift",
-            "symbol": "SongBoardLine"
+            "path": "apple/Sources/FestivalUI/UIKit/Common/UKPageChrome.swift",
+            "symbol": "UKSongBoardLine"
           },
           {
             "path": "apple/Sources/FestivalUI/Features/SongLeaderboard/SongLeaderboardHeader.swift",
             "symbol": "SongLeaderboardBoardLine"
           },
           {
-            "path": "apple/Sources/FestivalUI/Common/InstrumentPageTitle.swift",
-            "symbol": "InstrumentPageTitle"
-          },
-          {
-            "path": "apple/Sources/FestivalUI/Common/InstrumentPageTitle.swift",
-            "symbol": "InstrumentPageTitleToolbarItem"
+            "path": "apple/Sources/FestivalUI/Mac/AppKit/Features/Leaderboards/AKRankingsPage.swift",
+            "symbol": "AKSongBoardHeader"
           }
         ],
         "android": [
@@ -4072,7 +4176,7 @@
           "regex": "ToolbarItem\\(\\s*placement:\\s*\\.principal",
           "allow": [],
           "debt": [],
-          "message": "Song leaderboard bar titles come from SongBarTitleToolbarItem, or InstrumentPageTitleToolbarItem/ukSetPageTitle beside Song Detail; UIKit split titles never repeat in scroll content (song-leaderboard-header R3, R5, Variants #342; song-header R4)."
+          "message": "Use UKSongBarTitleView or ukSetPageTitle beside Song Detail; AppKit keeps the native window title (song-leaderboard-header R3, R5, Variants #342; song-header R4)."
         },
         {
           "id": "android-cover-push",
@@ -4127,7 +4231,7 @@
       "title": "Row text",
       "status": "current",
       "doc": ".agents/patterns/row-text.md",
-      "summary": "UIKit list and card text is one line at standard size with the system's default tightening and a tail ellipsis, without font shrinking or a running marquee; accessibility text wraps and the full string remains spoken. A stacked title with more-compressible siblings may opt into UKRowLabel.keepsVerticalSize so a short row clips padding, not its title. Song identity headers and pinned song titles alone retain UKMarqueeLabel (owner performance decision, 2026-11-27); SwiftUI rows, Android and Windows are unchanged.",
+      "summary": "UIKit list and card text is one line at standard size with the system's default tightening and a tail ellipsis, without font shrinking or a running marquee; accessibility text wraps and the full string remains spoken. A stacked title with more-compressible siblings may opt into UKRowLabel.keepsVerticalSize so a short row clips padding, not its title. Song identity headers and pinned song titles alone retain UKMarqueeLabel (owner performance decision, 2026-11-27). On Mac, AKSongHeaderField is for in-page headers, not list rows.",
       "keywords": [
         "row text",
         "tail ellipsis",
@@ -4212,27 +4316,31 @@
         "apple": [
           {
             "path": "apple/Sources/FestivalUI/Design/MarqueeText.swift",
-            "symbol": "MarqueeText"
+            "symbol": "MarqueeTiming"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/Mac/AppKit/Common/AKSongHeaderField.swift",
+            "symbol": "AKSongHeaderField"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/Mac/AppKit/Features/Leaderboards/AKRankingsPage.swift",
+            "symbol": "AKSongBoardHeader"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/Mac/AppKit/Common/AKSongHeaderField.swift",
+            "symbol": "AKSongHeaderMarquee"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/UIKit/Common/UKSongHeaderRow.swift",
+            "symbol": "UKSongHeaderRowView"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/UIKit/Common/UKSongHeaderRow.swift",
+            "symbol": "UKSongBarTitleView"
           },
           {
             "path": "apple/Sources/FestivalUI/Common/SongHeaderText.swift",
-            "symbol": "SongHeaderText"
-          },
-          {
-            "path": "apple/Sources/FestivalUI/Common/SongHeaderText.swift",
-            "symbol": "SongHeaderRow"
-          },
-          {
-            "path": "apple/Sources/FestivalUI/Common/SongHeaderText.swift",
-            "symbol": "SongBarTitle"
-          },
-          {
-            "path": "apple/Sources/FestivalUI/Common/SongHeaderText.swift",
-            "symbol": "SongBarTitleToolbarItem"
-          },
-          {
-            "path": "apple/Sources/FestivalUI/Common/SongHeaderText.swift",
-            "symbol": "songBarTitleKeepsBarVisible"
+            "symbol": "SongHeaderScrollAway"
           },
           {
             "path": "apple/Sources/FestivalUI/UIKit/Design/UKMarquee.swift",
@@ -4266,10 +4374,6 @@
           }
         ],
         "windows": [
-          {
-            "path": "windows/Festival.App/Controls/MarqueeText.cs",
-            "symbol": "MarqueeText"
-          },
           {
             "path": "windows/Festival.App/Controls/SongHeaderText.cs",
             "symbol": "SongHeaderText"
@@ -4347,7 +4451,7 @@
       "title": "View all call to action",
       "status": "current",
       "doc": ".agents/patterns/view-all-cta.md",
-      "summary": "A card of preview rows ends with one full-width brand-purple button after the rows (on Apple inside the group card as FestivalGlassSection's action, a flat opaque purple and never Liquid Glass, agent decision #382; on Android inside the GlassCard of Song Detail's instrument, band and Score History cards, #588; on the Windows, Android and Apple profile each Duos/Trios/Quads group is one card ending in it, owner-approved variant #596) (View Full Leaderboard, View All Rivals, View All on Rival Detail categories, View All Rankings (N), View All Scores) at the platform minimum target, with no per-consumer overrides, a label-first accessible name and readable contrast-mode colours. The preview keeps its capped length: the button navigates to the full list's own page (pushed, or the trailing pane in a split; Song Detail View All Scores opens Player History with its sorts) and never expands the card in place (R8, owner #324); Leaderboards' View All Rankings opens Full Rankings beside the overview (#352). UIKit Leaderboards First Run keeps only the inert bare CTA on Your Rank, while its overview and Compete twin omit the action.",
+      "summary": "A card of preview rows ends with one full-width brand-purple button after the rows (on Apple inside the group card: UIKit UKGroupSectionView / UKPurpleActionButton and AppKit AKCardView.grouped / AKViewAllButton, a flat opaque purple and never Liquid Glass, agent decision #382; on Android inside the GlassCard of Song Detail's instrument, band and Score History cards, #588; on the Windows, Android and Apple profile each Duos/Trios/Quads group is one card ending in it, owner-approved variant #596) (View Full Leaderboard, View All Rivals, View All on Rival Detail categories, View All Rankings (N), View All Scores) at the platform minimum target, with no per-consumer overrides, a label-first accessible name and readable contrast-mode colours. The preview keeps its capped length: the button navigates to the full list's own page (pushed, or the trailing pane in a split; Song Detail View All Scores opens Player History with its sorts) and never expands the card in place (R8, owner #324); Leaderboards' View All Rankings opens Full Rankings beside the overview (#352). UIKit Leaderboards First Run keeps only the inert bare CTA on Your Rank, while its overview and Compete twin omit the action.",
       "keywords": [
         "view all",
         "view full leaderboard",
@@ -4380,19 +4484,19 @@
         "apple": [
           {
             "path": "apple/Sources/FestivalUI/Features/Leaderboards/PurpleActionButton.swift",
-            "symbol": "PurpleActionLabel"
-          },
-          {
-            "path": "apple/Sources/FestivalUI/Features/Leaderboards/PurpleActionButton.swift",
-            "symbol": "PurpleActionLink"
-          },
-          {
-            "path": "apple/Sources/FestivalUI/Features/Leaderboards/PurpleActionButton.swift",
             "symbol": "PurpleActionName"
           },
           {
+            "path": "apple/Sources/FestivalUI/Mac/AppKit/Common/AKLayout.swift",
+            "symbol": "AKViewAllButton"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/UIKit/Common/UKScoreRowParts.swift",
+            "symbol": "UKPurpleActionButton"
+          },
+          {
             "path": "apple/Sources/FestivalUI/Design/GlassSection.swift",
-            "symbol": "FestivalGlassSection"
+            "symbol": "FestivalGroupSegment"
           }
         ],
         "android": [
@@ -4596,10 +4700,6 @@
         "apple": [
           {
             "path": "apple/Sources/FestivalUI/Features/Settings/SettingsValueRow.swift",
-            "symbol": "SettingsValueRow"
-          },
-          {
-            "path": "apple/Sources/FestivalUI/Features/Settings/SettingsValueRow.swift",
             "symbol": "SettingsValueRowLayout"
           },
           {
@@ -4707,12 +4807,16 @@
             "symbol": "SettingsRowToggleStyle"
           },
           {
-            "path": "apple/Sources/FestivalUI/Features/Settings/SettingsRowToggleStyle.swift",
-            "symbol": "settingsRowToggles"
+            "path": "apple/Sources/FestivalUI/UIKit/Features/Settings/UKSettingsSupport.swift",
+            "symbol": "UKSettingsToggleRow"
           },
           {
             "path": "apple/Sources/FestivalUI/Features/Settings/SettingsRowToggleStyle.swift",
             "symbol": "ConfirmableSettingsToggle"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/Mac/AppKit/Features/Settings/AKSettingsControls.swift",
+            "symbol": "AKSettingsToggle"
           }
         ],
         "android": [
@@ -4791,12 +4895,16 @@
             "symbol": "ReappearanceLoadGate"
           },
           {
+            "path": "apple/Sources/FestivalUI/Mac/AppKit/App/AKSectionStack.swift",
+            "symbol": "AKSectionStack"
+          },
+          {
             "path": "apple/Sources/FestivalUI/App/Layout/OnDemandSplitPolicy.swift",
             "symbol": "pathAfterListBack"
           },
           {
             "path": "apple/Sources/FestivalUI/App/Layout/OnDemandSplit.swift",
-            "symbol": "SplitListBackButton"
+            "symbol": "ListDetailFocusReturn"
           },
           {
             "path": "apple/Sources/FestivalUI/UIKit/Features/Leaderboards/UKFullRankingsViewController.swift",
@@ -4871,7 +4979,7 @@
       "title": "Songs profile panel",
       "status": "current",
       "doc": ".agents/patterns/songs-profile-panel.md",
-      "summary": "On wide Mac SwiftUI Songs rows with a selected player or band whose score index is available and publication-matched, the row splits: song on the left, that profile's compact score cards (per scored instrument, or one band card) on the right. Compact cards keep one line or the row stays plain; loading, paused, failed, accessibility sizes and Shop rows keep today's row; with Filter Invalid Scores on the cards show effective scores (invalid-scores, #613). Card fields follow the saved Song Row Visual Order only while Independent Visual Order is on, else the web default order (MetadataField.songRowOrder). UIKit regular windows (iPhone Duo unfolded and iPad, portrait and landscape) keep ordinary paired two-column song cards with inline scores and animated flat/book reflow (R10/R11); Mac keeps the measured panel fit; score-filter availability is unchanged.",
+      "summary": "On wide native AppKit Songs rows (AKSongsList / AKSongsViewController) with a selected player or band whose score index is available and publication-matched, the row splits: song on the left, that profile's compact score cards (per scored instrument, or one band card) on the right. Compact cards keep one line or the row stays plain; loading, paused, failed, accessibility sizes and Shop rows keep today's row; with Filter Invalid Scores on the cards show effective scores (invalid-scores, #613). Card fields follow the saved Song Row Visual Order only while Independent Visual Order is on, else the web default order (MetadataField.songRowOrder). UIKit regular windows (iPhone Duo unfolded and iPad, portrait and landscape) keep ordinary paired two-column song cards with inline scores and animated flat/book reflow (R10/R11); Mac keeps the measured panel fit through SongProfilePanelPolicy; score-filter availability is unchanged.",
       "keywords": [
         "profile panel",
         "wide row",
@@ -4906,20 +5014,12 @@
             "symbol": "bandTiles"
           },
           {
-            "path": "apple/Sources/FestivalUI/Features/Songs/SongProfilePanel.swift",
-            "symbol": "SongProfilePanel"
-          },
-          {
-            "path": "apple/Sources/FestivalUI/Features/Songs/SongProfilePanel.swift",
-            "symbol": "songProfilePanelAccessibility"
+            "path": "apple/Sources/FestivalUI/UIKit/Features/Songs/UKSongProfilePanelView.swift",
+            "symbol": "UKSongProfilePanelView"
           },
           {
             "path": "apple/Sources/FestivalUI/Features/Settings/SettingsScreen.swift",
             "symbol": "songRowOrder"
-          },
-          {
-            "path": "apple/Sources/FestivalUI/Features/Songs/SongRowView.swift",
-            "symbol": "profilePanel"
           },
           {
             "path": "apple/Sources/FestivalUI/App/FestivalSession.swift",
@@ -4999,7 +5099,7 @@
           },
           {
             "path": "apple/Sources/FestivalUI/Features/Songs/InvalidScoreIndicator.swift",
-            "symbol": "songInvalidScoreIndicator"
+            "symbol": "InvalidScoreGlyph"
           },
           {
             "path": "apple/Sources/FestivalCore/SongPlayerScoreFilter.swift",
@@ -5010,7 +5110,7 @@
             "symbol": "filteringInvalidScores"
           },
           {
-            "path": "apple/Sources/FestivalUI/Features/Profile/PlayerProfileContent.swift",
+            "path": "apple/Sources/FestivalCore/InvalidScorePolicy.swift",
             "symbol": "effective"
           }
         ],
@@ -5160,20 +5260,12 @@
             "symbol": "DuoScrollReflowPolicy"
           },
           {
-            "path": "apple/Sources/FestivalUI/App/Layout/HingeColumns.swift",
-            "symbol": "HingeGrid"
+            "path": "apple/Sources/FestivalUI/UIKit/App/Layout/UKLayoutAccess.swift",
+            "symbol": "UKHingeColumnsView"
           },
           {
             "path": "apple/Sources/FestivalUI/App/Layout/HingeColumns.swift",
-            "symbol": "HingeRow"
-          },
-          {
-            "path": "apple/Sources/FestivalUI/App/Layout/HingeColumns.swift",
-            "symbol": "HingePanes"
-          },
-          {
-            "path": "apple/Sources/FestivalUI/App/Layout/HingeColumns.swift",
-            "symbol": "HingeEagerGrid"
+            "symbol": "HingePaneSplit"
           },
           {
             "path": "apple/Sources/FestivalUI/UIKit/Features/Profile/UKProfileSupport.swift",
@@ -5253,13 +5345,14 @@
         {
           "id": "apple-lazy-grid",
           "glob": "apple/Sources/**/*.swift",
-          "regex": "\\bLazyVGrid\\s*\\(",
+          "regex": "\\b(?:LazyVGrid|UICollectionViewFlowLayout)\\s*\\(",
           "allow": [
-            "apple/Sources/FestivalUI/App/Layout/HingeColumns.swift",
-            "apple/Sources/FestivalUI/Features/FirstRun/Demo/FirstRunShopDemos.swift"
+            "apple/Sources/FestivalUI/UIKit/Common/UKCarousel.swift",
+            "apple/Sources/FestivalUI/UIKit/Features/Settings/UKWhatsNew.swift",
+            "apple/Sources/FestivalUI/UIKit/Features/Songs/UKSongsForm.swift"
           ],
           "debt": [],
-          "message": "Page grids use HingeGrid so their gutter sits on an iPhone Duo fold in book pose (hinge-columns R1, R6); the First Run Shop demo is a fixed miniature inside a slide."
+          "message": "Page grids use the native hinge-aware layout rather than an unregistered flow layout across the iPhone Duo fold (hinge-columns R1, R6)."
         },
         {
           "id": "android-masonry-grid",
@@ -5318,19 +5411,19 @@
           },
           {
             "path": "apple/Sources/FestivalUI/App/Layout/WideColumns.swift",
-            "symbol": "WideColumnsRow"
+            "symbol": "WideColumnsRowItems"
           },
           {
-            "path": "apple/Sources/FestivalUI/App/Layout/HingeColumns.swift",
-            "symbol": "HingeRow"
+            "path": "apple/Sources/FestivalUI/UIKit/App/Layout/UKLayoutAccess.swift",
+            "symbol": "UKHingeColumnsView"
           },
           {
             "path": "apple/Sources/FestivalUI/Features/Songs/SongsScreen.swift",
             "symbol": "SongGridPolicy"
           },
           {
-            "path": "apple/Sources/FestivalUI/Features/Search/GlobalSearchView.swift",
-            "symbol": "GlobalSearchResults"
+            "path": "apple/Sources/FestivalUI/UIKit/App/Search/UKGlobalSearchViewController.swift",
+            "symbol": "UKGlobalSearchViewController"
           },
           {
             "path": "apple/Sources/FestivalUI/UIKit/Features/Profile/UKProfileSupport.swift",
@@ -5345,20 +5438,20 @@
             "symbol": "rowGroup"
           },
           {
-            "path": "apple/Sources/FestivalUI/Mac/MacRootView.swift",
-            "symbol": "searchSheetSize"
+            "path": "apple/Sources/FestivalUI/Mac/AppKit/Features/Sheets/AKSearchSheetController.swift",
+            "symbol": "AKSearchSheetController"
           },
           {
-            "path": "apple/Sources/FestivalUI/App/Layout/WideColumns.swift",
-            "symbol": "WideColumnStack"
+            "path": "apple/Sources/FestivalUI/Mac/AppKit/Features/Sheets/AKSheetsTable.swift",
+            "symbol": "AKSheetsTable"
           },
           {
             "path": "apple/Sources/FestivalUI/Features/Settings/SettingsScreen.swift",
             "symbol": "ReadableWidthContainer"
           },
           {
-            "path": "apple/Sources/FestivalUI/Mac/MacSettingsView.swift",
-            "symbol": "MacSettingsView"
+            "path": "apple/Sources/FestivalUI/Mac/AppKit/Features/Settings/AKSettingsViewController.swift",
+            "symbol": "AKSettingsViewController"
           },
           {
             "path": "apple/Sources/FestivalUI/Features/Shop/ShopScreen.swift",
@@ -5510,8 +5603,8 @@
             "symbol": "drawsDividerLine"
           },
           {
-            "path": "apple/Sources/FestivalUI/App/Layout/OnDemandSplit.swift",
-            "symbol": "OnDemandSplitLayout"
+            "path": "apple/Sources/FestivalUI/App/Layout/OnDemandSplitPolicy.swift",
+            "symbol": "OnDemandSplitPolicy"
           },
           {
             "path": "apple/Sources/FestivalUI/App/Layout/SplitPaneChrome.swift",
@@ -5528,6 +5621,10 @@
           {
             "path": "apple/Sources/FestivalAppSupport/SettingsTopic.swift",
             "symbol": "SettingsTopic"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/Mac/AppKit/App/AKSectionStack.swift",
+            "symbol": "AKSectionStack"
           },
           {
             "path": "apple/Sources/FestivalUI/UIKit/App/Layout/UKSectionStack.swift",
@@ -5677,7 +5774,7 @@
       "title": "Catalogue sort",
       "status": "current",
       "doc": ".agents/patterns/catalogue-sort.md",
-      "summary": "Pages that list catalogue songs (Songs, Item Shop) sort through the platform's Songs Sort sheet/flyout: one radio group of the page's modes, the shared Sort Direction section, Reset to Title ascending, a gold trigger with a '<Mode>, <direction>' state, per-page saved choice, one comparator (web useFilteredSongs) for grid, list and hinge layouts, and a visible pause when a mode's data is missing. Item Shop offers Title, Artist, Year and Duration on native and web (agent decision #379).",
+      "summary": "Pages that list catalogue songs (Songs, Item Shop) sort through the platform's Songs Sort sheet/popover/flyout: one radio group of the page's modes, the shared Sort Direction section, Reset to Title ascending, an active trigger with a '<Mode>, <direction>' state (UIKit neutral/prominent accent; Android/Windows gold), per-page saved choice, one comparator (web useFilteredSongs) for grid, list and hinge layouts, and a visible pause when a mode's data is missing. Item Shop offers Title, Artist, Year and Duration on native and web (agent decision #379).",
       "keywords": [
         "sort",
         "sorting",
@@ -5725,12 +5822,16 @@
             "symbol": "SongRowFieldOrder"
           },
           {
-            "path": "apple/Sources/FestivalUI/Features/Songs/SongsSortSheet.swift",
-            "symbol": "SongsSortSheet"
+            "path": "apple/Sources/FestivalUI/UIKit/Features/Songs/UKSongsForm.swift",
+            "symbol": "UKSongsSortSheetController"
           },
           {
-            "path": "apple/Sources/FestivalUI/Features/Songs/SongsSortSheet.swift",
-            "symbol": "SortDirectionControl"
+            "path": "apple/Sources/FestivalUI/Mac/AppKit/Features/Songs/AKSongsControls.swift",
+            "symbol": "AKSongsSortController"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/UIKit/Features/Songs/UKSongsForm.swift",
+            "symbol": "UKSortDirectionControl"
           },
           {
             "path": "apple/Sources/FestivalCore/ShopOfferSort.swift",
@@ -5751,6 +5852,14 @@
           {
             "path": "apple/Sources/FestivalUI/Features/Shop/ShopScreen.swift",
             "symbol": "ShopScreen"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/UIKit/Features/Songs/UKShopViewController.swift",
+            "symbol": "UKShopViewController"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/Mac/AppKit/Features/Songs/AKShopViewController.swift",
+            "symbol": "AKShopViewController"
           }
         ],
         "android": [
@@ -5908,20 +6017,20 @@
             "symbol": "NotificationExperimentalRanks"
           },
           {
-            "path": "apple/Sources/FestivalUI/Features/Leaderboards/RankingsSupport.swift",
-            "symbol": "RankByMenu"
+            "path": "apple/Sources/FestivalUI/Mac/AppKit/Features/Leaderboards/AKRankingsPage.swift",
+            "symbol": "AKRankingsPage"
           },
           {
-            "path": "apple/Sources/FestivalUI/Features/Leaderboards/RankingsSupport.swift",
-            "symbol": "BandRankByMenu"
+            "path": "apple/Sources/FestivalUI/Mac/AppKit/Features/Leaderboards/AKRankingsPage.swift",
+            "symbol": "AKRankingSupport"
           },
           {
-            "path": "apple/Sources/FestivalUI/Mac/MacPageMenus.swift",
-            "symbol": "bandOptions"
+            "path": "apple/Sources/FestivalUI/Mac/AppKit/Features/Leaderboards/AKBandRankingsViewController.swift",
+            "symbol": "AKBandRankingsViewController"
           },
           {
-            "path": "apple/Sources/FestivalUI/Features/Settings/SettingsScreen.swift",
-            "symbol": "experimentalRanksRow"
+            "path": "apple/Sources/FestivalUI/Mac/AppKit/Features/Settings/AKSettingsViewController.swift",
+            "symbol": "AKSettingsViewController"
           }
         ],
         "android": [
@@ -6063,8 +6172,8 @@
       "canonical": {
         "apple": [
           {
-            "path": "apple/Sources/FestivalUI/Features/Songs/SongInstrumentStatusChips.swift",
-            "symbol": "SongChipRows"
+            "path": "apple/Sources/FestivalUI/UIKit/Features/Songs/UKSongMetadataViews.swift",
+            "symbol": "UKSongStatusChipsView"
           }
         ],
         "android": [
@@ -6141,10 +6250,6 @@
         "apple": [
           {
             "path": "apple/Sources/FestivalUI/Features/Songs/SongRowView.swift",
-            "symbol": "ShopNewStatusMarker"
-          },
-          {
-            "path": "apple/Sources/FestivalUI/Features/Songs/SongRowView.swift",
             "symbol": "ShopLeavingIndicator"
           },
           {
@@ -6152,8 +6257,8 @@
             "symbol": "UKRowPulseBorderView"
           },
           {
-            "path": "apple/Sources/FestivalUI/Features/Shop/ShopScreen.swift",
-            "symbol": "offerBadge"
+            "path": "apple/Sources/FestivalUI/UIKit/Features/Songs/UKShopViewController.swift",
+            "symbol": "UKShopViewController"
           },
           {
             "path": "apple/Sources/FestivalCore/ShopCatalog.swift",
@@ -6263,16 +6368,20 @@
       "canonical": {
         "apple": [
           {
-            "path": "apple/Sources/FestivalUI/Features/Rivals/RivalsSupport.swift",
-            "symbol": "RivalStatusPill"
+            "path": "apple/Sources/FestivalUI/UIKit/Features/Rivals/UKRivalsKit.swift",
+            "symbol": "UKRivalStatusPill"
           },
           {
-            "path": "apple/Sources/FestivalUI/Features/Rivals/RivalsSupport.swift",
-            "symbol": "RivalRowContent"
+            "path": "apple/Sources/FestivalUI/Mac/AppKit/Features/Rivals/AKRivalsList.swift",
+            "symbol": "AKRivalsListController"
           },
           {
-            "path": "apple/Sources/FestivalUI/Features/Rivals/RivalsSupport.swift",
-            "symbol": "RivalSongRowContent"
+            "path": "apple/Sources/FestivalUI/UIKit/Features/Rivals/UKRivalsKit.swift",
+            "symbol": "UKRivalRowView"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/UIKit/Features/Rivals/UKRivalsKit.swift",
+            "symbol": "UKRivalSongRowView"
           },
           {
             "path": "apple/Sources/FestivalUI/Features/Rivals/RivalsSupport.swift",
@@ -6389,12 +6498,16 @@
       "canonical": {
         "apple": [
           {
-            "path": "apple/Sources/FestivalUI/Features/Profile/PlayerBandsScreen.swift",
-            "symbol": "PlayerBandRow"
+            "path": "apple/Sources/FestivalUI/UIKit/Features/Profile/UKBandViews.swift",
+            "symbol": "UKPlayerBandRowView"
           },
           {
-            "path": "apple/Sources/FestivalUI/Features/SongDetail/SongBandPreviewSection.swift",
-            "symbol": "SongBandPreviewRow"
+            "path": "apple/Sources/FestivalUI/UIKit/Features/SongDetail/UKSongBandPreviewView.swift",
+            "symbol": "UKSongBandRowView"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/Mac/AppKit/Features/Profile/AKProfileSupport.swift",
+            "symbol": "AKBandMemberLines"
           }
         ],
         "android": [
@@ -6479,6 +6592,10 @@
             "symbol": "GlobalSearchTargets"
           },
           {
+            "path": "apple/Sources/FestivalCore/GlobalSearch.swift",
+            "symbol": "GlobalSearch"
+          },
+          {
             "path": "apple/Sources/FestivalUI/Features/Search/GlobalSearchModel.swift",
             "symbol": "GlobalSearchModel"
           },
@@ -6491,8 +6608,32 @@
             "symbol": "GlobalSearchIdentifiers"
           },
           {
+            "path": "apple/Sources/FestivalUI/Features/Search/GlobalSearchView.swift",
+            "symbol": "GlobalSearchResultLayout"
+          },
+          {
             "path": "apple/Sources/FestivalUI/UIKit/App/Search/UKGlobalSearchViewController.swift",
             "symbol": "UKGlobalSearchViewController"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/UIKit/App/Search/UKGlobalSearchViewController.swift",
+            "symbol": "UKSearchResultButton"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/UIKit/App/Shell/UKShellSheets.swift",
+            "symbol": "UKProfileSelection"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/Mac/AppKit/Features/Sheets/AKSearchSheetController.swift",
+            "symbol": "AKSearchSheetController"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/Mac/AppKit/Features/Sheets/AKSheetsTable.swift",
+            "symbol": "AKSheetsTable"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/Mac/AppKit/Features/Sheets/AKSheets.swift",
+            "symbol": "AKSheets"
           }
         ],
         "android": [
@@ -6584,12 +6725,12 @@
             "symbol": "ScoreSeasonPill"
           },
           {
-            "path": "apple/Sources/FestivalUI/Features/Profile/PlayerPercentileTable.swift",
-            "symbol": "PercentilePill"
+            "path": "apple/Sources/FestivalUI/UIKit/Features/Profile/UKPlayerProfileComponents.swift",
+            "symbol": "UKPercentilePillView"
           },
           {
-            "path": "apple/Sources/FestivalUI/Features/Songs/SongProfileMetadataPills.swift",
-            "symbol": "SongMetadataFieldView"
+            "path": "apple/Sources/FestivalUI/UIKit/Common/UKScoreRowParts.swift",
+            "symbol": "UKSeasonPillView"
           },
           {
             "path": "apple/Sources/FestivalUI/UIKit/Features/Songs/UKSongMetadataViews.swift",
@@ -6696,6 +6837,18 @@
       "web": [],
       "canonical": {
         "apple": [
+          {
+            "path": "apple/Sources/FestivalUI/Mac/AppKit/Common/AKListNavigable.swift",
+            "symbol": "AKListNavigable"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/Mac/AppKit/Features/Leaderboards/AKRankingTable.swift",
+            "symbol": "AKRankingTable"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/Mac/AppKit/Features/Songs/AKSongsList.swift",
+            "symbol": "AKSongsList"
+          },
           {
             "path": "apple/Sources/FestivalUI/UIKit/Common/UKIdentityReuse.swift",
             "symbol": "UKIdentityReusePool"

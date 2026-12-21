@@ -27,9 +27,15 @@ A layout change reads as the same content rearranging, not as a new page. A card
 
 ## Canonical implementation
 
+Native Mac: `apple/Sources/FestivalUI/Mac/AppKit/Common/AKReflow.swift` (`AKReflow`) owns the 300 ms ease-out layer transition. `AKSectionStack` applies `OnDemandSplitPolicy` geometry once. Keep controllers, hit testing and AX at their final positions; only the outgoing pane's drawing slides offscreen. Sample presentation geometry on interruption. A system or app Reduce Motion change settles active layers, leaving load entrances alone. HIG `references/hig/motion.md` recommends brief, interruptible feedback and requires motion to be optional.
+
+Use the same transition at column breakpoints in `AKSheetsTable`, `AKRankingTable`, `AKSongsList`, `AKLeaderboardsViewController`, `AKSongSectionGrid`, `AKProfileTileGrid` and `AKSettingsViewController`. Key reusable cells by their result identity, never their old row number. Limit work to realized views; don't recapture on scroll, run a display timer, or animate constraints. A data reload is not a reflow.
+
+On interruption, keep an unrelated outgoing layer running to its original deadline. Only a returning identity takes over its own painted position and opacity; a different board must not consume the prior exit. Reduce Motion clears all outgoing drawings at once.
+
 | Sub-behavior | Apple | Android | Windows |
 |---|---|---|---|
-| Split pane open/close (R1, R2) | `apple/Sources/FestivalUI/App/Layout/OnDemandSplit.swift` `OnDemandSplitLayout` (split geometry `.animation`, nil under Reduce Motion) | `android/app/src/main/java/com/festivalscoretracker/android/ui/common/OnDemandSplit.kt` `OnDemandSplit` (leading width over 300 ms, instant under Reduce Motion) | `windows/Festival.App/Controls/OnDemandSplitHost.cs` `OnDemandSplitHost` (`ApplyLayout`, `StartMove`, `EndMove`) with `windows/Festival.App/Controls/ReflowMotion.cs` `ReflowMotion.SlidePane`, `SettlePane` |
+| Split pane open/close (R1, R2) | Shared `apple/Sources/FestivalUI/App/Layout/OnDemandSplit.swift` `SplitPaneContext`; AppKit `apple/Sources/FestivalUI/Mac/AppKit/App/AKSectionStack.swift` `AKSectionStack`; UIKit `apple/Sources/FestivalUI/UIKit/App/Layout/UKSectionStack.swift` `UKSectionStack` | `android/app/src/main/java/com/festivalscoretracker/android/ui/common/OnDemandSplit.kt` `OnDemandSplit` (leading width over 300 ms, instant under Reduce Motion) | `windows/Festival.App/Controls/OnDemandSplitHost.cs` `OnDemandSplitHost` (`ApplyLayout`, `StartMove`, `EndMove`) with `windows/Festival.App/Controls/ReflowMotion.cs` `ReflowMotion.SlidePane`, `SettlePane` |
 | Card glides and fades (R1–R3) | `apple/Sources/FestivalUI/App/Layout/DualSourceLayout.swift` (regions `.smooth(0.3)`, nil under Reduce Motion); UIKit `UKProfileColumnGrid` draws its same-window hinge reflow from the surviving cards' presentation frames | `animateContentSize` in `GraphCardList`, `FloatingToolbar` (not a card FLIP) | `windows/Festival.App/Controls/ReflowMotion.cs` `ReflowMotion` (`Move`, `Enter`, `Capture`, `Play`, `PlayAfterLayout`, `KeepFocus`); `windows/Festival.App/Controls/LeaderboardsCardGridLayout.cs` (Profile/Statistics sections); `windows/Festival.App/Pages/SuggestionsPage.xaml.cs` `UpdateColumns`; `windows/Festival.App/Pages/ShopPage.xaml.cs` `OnGridSizeChanged` |
 | Timing and policy (R4–R6) | `.smooth(duration: 0.3)` | `tween(300)` | `windows/Festival.Core/Domain/MotionPolicy.cs` `ReflowTiming` (`Duration`, `Spline`, `PaneOffset`, `AnimatesSplit`, `InView`, `Near`); `windows/Festival.App/Services/Motion.cs` `Motion.Allowed` |
 
@@ -62,13 +68,13 @@ A layout change reads as the same content rearranging, not as a new page. A card
 | Settings list/detail (split-panes R6) | adopts | — | follow-up: its page-level halves switch instantly |
 | Suggestions columns | adopts | — | adopts (#669) |
 | Profile/Statistics instrument sections | adopts | — | adopts (#669) |
-| Item Shop grid | — | — | adopts (#669) |
+| Search results, ranking rows and Songs / Item Shop grids | AppKit `AKReflow` on column changes, not scroll | — | Item Shop adopts (#669) |
 | Songs instrument chip rows | — | — | exempt: recycled virtualized rows; per-row motion would cost scroll frames (R5) |
 
 ## Known debt
 
 - Windows Settings list/detail (split-panes R6) still switches between one column and halves instantly.
-- Android and Apple card reflows other than their split geometry are not audited against R1–R2.
+- Android and Apple card reflows without dedicated motion tests still need visual verification against R1–R2.
 
 ## Guards (`tools/pattern_guard.py`)
 

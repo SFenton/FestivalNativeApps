@@ -192,6 +192,7 @@ public enum InvalidScorePolicy {
     }
 
     /// The first precomputed fallback valid at the leeway, substituted into the score.
+    /// Its FC flag is never inherited from the invalid raw score.
     ///
     /// - Parameters:
     ///   - score: Raw invalid score with a non-empty `validScores`.
@@ -206,14 +207,14 @@ public enum InvalidScorePolicy {
         return PlayerScore(
             substituting: score, score: variant.score,
             accuracy: variant.accuracy ?? score.accuracy,
-            isFullCombo: variant.isFullCombo ?? score.isFullCombo,
+            isFullCombo: variant.isFullCombo,
             stars: variant.stars ?? score.stars,
             rank: rank(in: variant.rankTiers, leeway: leeway) ?? score.rank,
             totalEntries: total ?? score.totalEntries
         )
     }
 
-    /// The legacy `validScore*` fallback substituted into the score.
+    /// The legacy `validScore*` fallback substituted into the score, with no raw FC inheritance.
     ///
     /// - Parameter score: Raw invalid score with a `validScore`.
     /// - Returns: The substituted score, or nil without one.
@@ -222,7 +223,7 @@ public enum InvalidScorePolicy {
         return PlayerScore(
             substituting: score, score: valid,
             accuracy: score.validAccuracy ?? score.accuracy,
-            isFullCombo: score.validIsFullCombo ?? score.isFullCombo,
+            isFullCombo: score.validIsFullCombo,
             stars: score.validStars ?? score.stars,
             rank: score.validRank ?? 0,
             totalEntries: score.validTotalEntries ?? score.totalEntries

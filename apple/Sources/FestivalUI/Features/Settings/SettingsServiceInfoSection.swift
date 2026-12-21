@@ -1,7 +1,7 @@
 import QuartzCore
-import SwiftUI
+import Foundation
+import Observation
 import FestivalCore
-import FestivalDesign
 #if os(iOS)
 import UIKit
 #elseif os(macOS)
@@ -74,7 +74,7 @@ final class SettingsServiceInfoModel {
 
 // MARK: - Rows
 
-/// Everything the card shows for one state, derived without SwiftUI so it can be unit-tested.
+/// Everything the card shows for one state, derived independently of rendering.
 struct ServiceInfoRows: Equatable {
     /// Leading row: "Leaderboard Service State" with description and trailing process state.
     var stateDescription: String
@@ -135,117 +135,6 @@ struct ServiceInfoRows: Equatable {
     }
 }
 
-// MARK: - Section
-
-/// Settings "Service Info" card: live leaderboard update state, phase progress and last
-/// publication, refreshed every 5 s while Settings is visible (web `useServiceInfo`).
-///
-/// Reads only the keyless operational `/api/service-info` (documented in
-/// `.agents/platforms/service-safety.md`); polls every 5 s only while `isVisible`.
-struct SettingsServiceInfoSection: View {
-    let session: FestivalSession
-    let isVisible: Bool
-    /// False on the list/detail Settings' Service Info page (issue #371).
-    let titled: Bool
-    @State private var model: SettingsServiceInfoModel
-    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
-    @AppStorage("fst.accessibility.reduceMotion") private var appReduceMotion = false
-
-    /// System or in-app Reduce Motion (Settings' additive preference, load-transition R6).
-    private var reduceMotion: Bool { systemReduceMotion || appReduceMotion }
-
-    /// Create the section.
-    ///
-    /// - Parameters:
-    ///   - session: Shared session whose client performs the keyless reads.
-    ///   - isVisible: Poll only while true (Settings tab selected).
-    ///   - titled: Show the section title (false on its own list/detail page).
-    ///   - initialPhase: Starting state; hosted tests pass a fixed snapshot with `isVisible` false.
-    init(
-        session: FestivalSession, isVisible: Bool, titled: Bool = true,
-        initialPhase: SettingsServiceInfoModel.Phase = .loading
-    ) {
-        self.session = session
-        self.isVisible = isVisible
-        self.titled = titled
-        _model = State(initialValue: SettingsServiceInfoModel(phase: initialPhase))
-    }
-
-    var body: some View {
-        let rows = ServiceInfoRows.make(model.phase)
-        SettingsSectionCard(ServiceInfoText.title, subtitle: ServiceInfoText.hint, titled: titled) {
-            stateRow(rows)
-            if let title = rows.phaseTitle {
-                phaseRow(title: title, rows: rows)
-            }
-            if let lastPublished = rows.lastPublished {
-                SettingLabel(ServiceInfoText.lastPublishedTitle, detail: lastPublished)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .accessibilityElement(children: .combine)
-                    .accessibilityIdentifier("fst.settings.service-info.last-published")
-            }
-        }
-        .task(id: isVisible) {
-            guard isVisible else { return }
-            let session = session
-            await model.poll { try await session.client().serviceInfo() }
-        }
-    }
-
-    /// Title and state description with the process state trailing: the shared
-    /// `SettingsValueRow`, so the state stacks under the label only when it doesn't fit
-    /// beside it (pattern `settings-value-row` R1) and "Leaderboard Service State" is never
-    /// squeezed into hyphenation.
-    private func stateRow(_ rows: ServiceInfoRows) -> some View {
-        SettingsValueRow(
-            ServiceInfoText.serviceStateTitle, detail: rows.stateDescription,
-            spokenValue: rows.processState.label, identifier: "fst.settings.service-info.state"
-        ) {
-            HStack(spacing: 8) {
-                Text(rows.processState.label)
-                    .font(.headline)
-                    .foregroundStyle(FestivalText.primary)
-                if rows.processState == .loading || rows.processState == .updating {
-                    FestivalLoadingView()
-                        .controlSize(.small)
-                        .accessibilityHidden(true)
-                }
-            }
-        }
-    }
-
-    /// The web's phase row: semibold title (`toggleLabel`), the bar a gap-xs below, and the
-    /// registered-band discovery lookup line under it (`toggleDesc`). Percent and units are
-    /// spoken, not printed — `SettingsServiceProgressCard` shows neither. One static-text
-    /// element like `SettingsValueRow` (R3): without the trait the Mac tree reports an unknown
-    /// role and drops the value, so VoiceOver never read the progress or attempt line (#399).
-    private func phaseRow(title: String, rows: ServiceInfoRows) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title)
-                .font(.body.weight(.semibold))
-                .foregroundStyle(FestivalText.primary)
-                .fixedSize(horizontal: false, vertical: true)
-            if let barPercent = rows.barPercent {
-                ServiceProgressBar(percent: barPercent, reduceMotion: reduceMotion)
-                if let attemptText = rows.attemptText {
-                    Text(attemptText)
-                        .font(.subheadline)
-                        .foregroundStyle(FestivalText.primary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .ignore)
-        .accessibilityAddTraits(.isStaticText)
-        .accessibilityLabel(title)
-        .accessibilityValue(
-            [rows.progressText, rows.unitsText, rows.attemptText].compactMap { $0 }.joined(separator: ". ")
-        )
-        .accessibilityIdentifier("fst.settings.service-info.phase")
-    }
-}
-
 // MARK: - Bar
 
 /// Web-style capsule progress bar (purple fill on a muted track, 0.65 rem tall). An unknown
@@ -253,14 +142,7 @@ struct SettingsServiceInfoSection: View {
 /// it holds a still, empty track under system or in-app Reduce Motion, in an inactive scene
 /// or hidden window, and in UI-test runs (`FST_DEBUG_STILL_BACKGROUND`), where a perpetual
 /// animation would keep XCUITest from idling.
-struct ServiceProgressBar: View {
-    /// 0–100, or nil for an unknown total.
-    let percent: Double?
-    /// System or in-app Reduce Motion.
-    let reduceMotion: Bool
-    @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.festivalWindowVisible) private var windowVisible
-
+enum ServiceProgressBar {
     /// Whether an unknown total sweeps the indeterminate segment.
     ///
     /// - Parameters:
@@ -272,53 +154,24 @@ struct ServiceProgressBar: View {
     static func sweeps(percent: Double?, reduceMotion: Bool, sceneActive: Bool, still: Bool) -> Bool {
         percent == nil && !reduceMotion && sceneActive && !still
     }
-
-    var body: some View {
-        GeometryReader { proxy in
-            ZStack(alignment: .leading) {
-                Capsule().fill(BrandTokens.surfaceMuted)
-                if let percent {
-                    Capsule()
-                        .fill(BrandTokens.accentPurple)
-                        .frame(width: max(8, proxy.size.width * percent / 100))
-                } else if Self.sweeps(
-                    percent: percent, reduceMotion: reduceMotion,
-                    sceneActive: AnimationActivity.sceneActive(scenePhase, windowVisible: windowVisible),
-                    still: DebugAnimationOverride.stillBackground
-                ) {
-                    ServiceProgressSweep(color: BrandTokens.accentPurple)
-                }
-            }
-            .clipShape(Capsule())
-        }
-        .frame(height: 10)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: percent)
-        .accessibilityHidden(true)
-    }
 }
 
 // MARK: - Indeterminate sweep
 
-/// The web's `settings-progress-indeterminate` segment, played by Core Animation on the
-/// render server (Apple architecture: continuous decoration never runs in SwiftUI).
-///
-/// It was a one-shot `repeatForever` state animation started in `onAppear`, which SwiftUI
-/// dropped when the lazily hosted Settings card was realized or re-hosted on iPhone; setting
-/// the same state again restarted nothing, so the segment stayed parked off the track and
-/// the bar never moved (issue #556). Like `ShopPulseView` and `MarqueeTrackView`, the host
-/// view re-adds its animation whenever it enters a window or its width changes, phased on
-/// the shared wall clock (`ShopPulseClock.elapsed`), and the segment's model position is
-/// off the track, so a dropped animation leaves an empty track, never a frozen segment.
-struct ServiceProgressSweep {
-    /// Segment fill (`BrandTokens.accentPurple`, web `--settings-progress-fill`).
-    let color: Color
-
+/// The web's `settings-progress-indeterminate` segment, played by Core Animation. The host
+/// re-adds its animation whenever it enters a window or its width changes, phased on the
+/// shared wall clock. The segment's model position is off the track, so a dropped animation
+/// leaves an empty track, never a frozen segment (issue #556).
+enum ServiceProgressSweep {
     /// Segment width as a fraction of the track (web `width: 38%`).
     static let segmentFraction: CGFloat = 0.38
+
     /// One sweep (web `animation: settings-progress-indeterminate 1.25s`).
     static let period: Double = 1.25
+
     /// Web keyframes' `translateX` at 0 %, 50 % and 100 %, in segment widths.
     static let keyframes: [CGFloat] = [-1.1, 1.65, 3.0]
+
     /// Keyframe times (web `0%`, `50%`, `100%`).
     static let keyTimes: [Double] = [0, 0.5, 1]
 
@@ -356,24 +209,6 @@ struct ServiceProgressSweep {
         keyframes[0] * trackWidth * segmentFraction
     }
 }
-
-#if os(iOS)
-extension ServiceProgressSweep: UIViewRepresentable {
-    func makeUIView(context: Context) -> ServiceProgressSweepView { ServiceProgressSweepView() }
-
-    func updateUIView(_ view: ServiceProgressSweepView, context: Context) {
-        view.apply(color: color.resolve(in: context.environment).cgColor)
-    }
-}
-#elseif os(macOS)
-extension ServiceProgressSweep: NSViewRepresentable {
-    func makeNSView(context: Context) -> ServiceProgressSweepView { ServiceProgressSweepView() }
-
-    func updateNSView(_ view: ServiceProgressSweepView, context: Context) {
-        view.apply(color: color.resolve(in: context.environment).cgColor)
-    }
-}
-#endif
 
 /// Capsule-clipped host of the sweeping segment layer; never a hit-test or accessibility
 /// target.

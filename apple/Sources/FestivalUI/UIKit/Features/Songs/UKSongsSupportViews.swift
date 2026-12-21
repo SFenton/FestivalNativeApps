@@ -205,6 +205,7 @@ final class UKSongsFilterActions: UIView {
             for: .touchUpInside
         )
         for button in [sort, filter, quickLinks] {
+            button.isAccessibilityElement = true
             var configuration = UIButton.Configuration.plain()
             button.configuration = configuration
             let glyph = glyph(for: button)
@@ -595,6 +596,8 @@ final class UKSongsTopFilterRow: UIView {
         translatesAutoresizingMaskIntoConstraints = false
         accessibilityIdentifier = "fst.songs.filter-top-row"
         isAccessibilityElement = false
+        searchBar.searchTextField.isAccessibilityElement = true
+        accessibilityElements = [searchBar, actions]
         stack.axis = .horizontal
         stack.alignment = .center
         stack.distribution = .fill

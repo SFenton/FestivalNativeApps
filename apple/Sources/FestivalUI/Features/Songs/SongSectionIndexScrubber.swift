@@ -1,10 +1,6 @@
-import SwiftUI
+import CoreGraphics
 import FestivalCore
 import FestivalDesign
-
-#if os(iOS)
-import UIKit
-#endif
 
 // MARK: - Section index scrubber
 
@@ -22,7 +18,7 @@ import UIKit
 /// the screen (HIG Designing for iPhone Duo: "The outer display is wider and shorter
 /// than other iPhone displays"; "use margins/safe-area insets and avoid fixed widths
 /// or display-specific dependencies").
-struct SongSectionIndexScrubber: View {
+enum SongSectionIndexScrubber {
     /// Padding above the first label and below the last, inside the capsule.
     static let labelInset: CGFloat = 6
     /// Space between two labels.
@@ -38,7 +34,7 @@ struct SongSectionIndexScrubber: View {
     /// 200%", while the strip stays narrow enough (48 pt) to leave the rows their width
     /// and keeps enough letters to stay useful (an uncapped AX5 strip would be 80 pt
     /// wide and condense to a handful).
-    static let maxTypeSize = DynamicTypeSize.accessibility2
+    static let maxTypeSize = FestivalDynamicTypeSize.accessibility2
     /// What stands in for the labels a condensed strip skips.
     static let bullet = "•"
 
@@ -71,162 +67,6 @@ struct SongSectionIndexScrubber: View {
 
         /// The middle section this row stands for.
         var section: Int { (sections.lowerBound + sections.upperBound) / 2 }
-    }
-
-    let sections: [SongSection]
-    let onSelect: (Int) -> Void
-    @Environment(\.deviceLayout) private var deviceLayout
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @State private var activeIndex: Int = 0
-    @State private var isActive = false
-    /// The section under the current touch; nil between touches, so every new touch
-    /// jumps, even to the section the previous touch chose (issue #9: tapping the last
-    /// chosen letter again after scrolling by hand did nothing).
-    @State private var touchIndex: Int?
-    /// The strip's own rendered height, read back only to map a touch's Y position
-    /// to a section — never fed back into the strip's own frame. Using the List's
-    /// proposed height there (previously `GeometryReader { geometry in … .frame(height:
-    /// geometry.size.height) }`) stretched the capsule to the full list height and
-    /// re-measured it whenever that height changed, e.g. when a large title collapses
-    /// and hands the List more room: the strip grew and its centered content visibly
-    /// crept upward, spilling past the first/last label and over the rows underneath.
-    @State private var measuredHeight: CGFloat = 0
-    /// The height offered to the strip (nil until measured); bounds its row count.
-    @State private var availableHeight: CGFloat?
-    /// One label's rendered line height, measured from the first row.
-    @State private var labelHeight = Self.defaultLabelHeight
-    #if os(iOS)
-    private let feedback = UISelectionFeedbackGenerator()
-    #endif
-
-    /// The strip sits inside the content's safe area, which on iPhone Duo already
-    /// ends at the system vertical bar; only a hardware cutout beyond it needs extra
-    /// room (`cutoutInsets`). `overlayInsets` here counted the bar twice and left a
-    /// bar-wide gap between the strip and the rail.
-    private var trailingMargin: CGFloat {
-        max(2, deviceLayout.cutoutInsets.trailing)
-    }
-
-    /// The rows that fit the offered height.
-    private var entries: [Entry] {
-        Self.entries(
-            labels: sections.map(\.label),
-            capacity: Self.capacity(
-                availableHeight: Self.heightLimit(
-                    labelCount: sections.count, labelHeight: labelHeight,
-                    scale: Self.scale(for: dynamicTypeSize)
-                ).map { min($0, availableHeight ?? $0) } ?? availableHeight,
-                labelHeight: labelHeight
-            )
-        )
-    }
-
-    var body: some View {
-        let entries = self.entries
-        strip(entries)
-            // Never taller than offered: a rigid strip pushed the page past the window
-            // (issue #336). The rows above fit what this frame measures.
-            .frame(minHeight: 0, maxHeight: .infinity)
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
-                if height != availableHeight { availableHeight = height }
-            }
-    }
-
-    /// The capsule with its rows, gesture and accessibility.
-    ///
-    /// - Parameter entries: The rows to draw (``entries(labels:capacity:)``).
-    /// - Returns: The strip at its intrinsic height.
-    private func strip(_ entries: [Entry]) -> some View {
-        VStack(spacing: Self.labelSpacing) {
-            ForEach(Array(entries.enumerated()), id: \.offset) { row, entry in
-                Text(entry.label)
-                    .font(.caption2.weight(.semibold))
-                    .frame(maxWidth: .infinity)
-                    .foregroundStyle(
-                        isActive && entry.sections.contains(activeIndex)
-                            ? BrandTokens.gold : FestivalText.primary
-                    )
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
-                        if row == 0, height > 0, height != labelHeight { labelHeight = height }
-                    }
-            }
-        }
-        // Caption 2 grows with Dynamic Type up to `maxTypeSize` (issue #388: fixed 10 pt
-        // labels were audited "Dynamic Type font sizes are unsupported"); a strip too
-        // tall for the larger labels condenses (`entries`).
-        .dynamicTypeSize(...Self.maxTypeSize)
-        .padding(.vertical, Self.labelInset)
-        // Intrinsic size — as tall as its own letters, never the full list height.
-        // The caller centers it in a region with a fixed top, so a collapsing large
-        // title does not move it.
-        .frame(width: Self.width(for: dynamicTypeSize))
-        .festivalCardCapsule()
-        .contentShape(Rectangle())
-        .background(
-            GeometryReader { geometry in
-                Color.clear
-                    .onAppear { measuredHeight = geometry.size.height }
-                    .onChange(of: geometry.size.height) { _, newValue in
-                        measuredHeight = newValue
-                    }
-            }
-        )
-        .gesture(
-            DragGesture(minimumDistance: 0)
-                .onChanged { value in
-                    update(for: value.location.y, height: measuredHeight, entries: entries)
-                }
-                .onEnded { _ in
-                    isActive = false
-                    touchIndex = nil
-                }
-        )
-        .padding(.vertical, Self.outerPadding)
-        .padding(.trailing, trailingMargin)
-        .modifier(adjustableAccessibility)
-        .accessibilityLabel("Jump to section")
-        .accessibilityValue(sections[safeIndex: activeIndex]?.label ?? "")
-        .accessibilityIdentifier("fst.songs.section-index")
-    }
-
-    /// The strip as one adjustable element: increment and decrement step one section.
-    ///
-    /// iOS exposes `accessibilityAdjustableAction` as the adjustable trait. On macOS that
-    /// modifier alone leaves a role-less `AXUnknown` element, which VoiceOver cannot
-    /// present as a control (issue #451), so the Mac describes the strip as a slider over
-    /// the section indices; its value is still the section's label.
-    private var adjustableAccessibility: some ViewModifier {
-        #if os(macOS)
-        SectionIndexSliderAccessibility(
-            count: sections.count,
-            index: Binding(get: { activeIndex }, set: { move(by: $0 - activeIndex) })
-        )
-        #else
-        SectionIndexAdjustableAccessibility(move: move(by:))
-        #endif
-    }
-
-    /// Resolve and announce the section under a drag location.
-    ///
-    /// - Parameters:
-    ///   - y: Vertical touch position relative to the scrubber's own frame.
-    ///   - height: Current measured height of the scrubber's own content (not the
-    ///     enclosing list), so the mapping stays accurate at its intrinsic size.
-    ///   - entries: The rows drawn (``section(at:height:inset:entries:)``).
-    private func update(for y: CGFloat, height: CGFloat, entries: [Entry]) {
-        guard let index = Self.section(
-            at: y, height: height, inset: Self.labelInset, entries: entries
-        ), sections.indices.contains(index) else { return }
-        isActive = true
-        guard index != touchIndex else { return }
-        touchIndex = index
-        if index != activeIndex {
-            activeIndex = index
-            #if os(iOS)
-            feedback.selectionChanged()
-            #endif
-        }
-        onSelect(sections[index].id)
     }
 
     /// The section label under a touch.
@@ -279,7 +119,7 @@ struct SongSectionIndexScrubber: View {
     ///
     /// - Parameter size: The environment's Dynamic Type size.
     /// - Returns: The scale factor, from 1 to 24 / 11.
-    nonisolated static func scale(for size: DynamicTypeSize) -> CGFloat {
+    nonisolated static func scale(for size: FestivalDynamicTypeSize) -> CGFloat {
         let points: CGFloat
         switch min(size, maxTypeSize) {
         case .xSmall, .small, .medium, .large: points = 11
@@ -296,7 +136,7 @@ struct SongSectionIndexScrubber: View {
     ///
     /// - Parameter size: The environment's Dynamic Type size.
     /// - Returns: ``baseWidth`` scaled like the labels, rounded to whole points.
-    nonisolated static func width(for size: DynamicTypeSize) -> CGFloat {
+    nonisolated static func width(for size: FestivalDynamicTypeSize) -> CGFloat {
         (baseWidth * scale(for: size)).rounded()
     }
 
@@ -362,58 +202,5 @@ struct SongSectionIndexScrubber: View {
             rows.append(all[section])
         }
         return rows
-    }
-
-    /// Move the VoiceOver adjustable cursor by one section and jump to it.
-    ///
-    /// - Parameter delta: +1 for increment, -1 for decrement.
-    private func move(by delta: Int) {
-        guard !sections.isEmpty else { return }
-        let index = min(sections.count - 1, max(0, activeIndex + delta))
-        activeIndex = index
-        onSelect(sections[index].id)
-    }
-}
-
-// MARK: - Accessibility
-
-#if os(macOS)
-/// The Mac's section index: a slider over the section indices (AXSlider), which VoiceOver
-/// and Voice Control adjust one section at a time.
-private struct SectionIndexSliderAccessibility: ViewModifier {
-    let count: Int
-    @Binding var index: Int
-
-    func body(content: Content) -> some View {
-        content.accessibilityRepresentation {
-            Slider(
-                value: Binding(get: { Double(index) }, set: { index = Int($0.rounded()) }),
-                in: 0...Double(max(count - 1, 1)), step: 1
-            )
-        }
-    }
-}
-#else
-/// The section index as one adjustable element (the iOS adjustable trait).
-private struct SectionIndexAdjustableAccessibility: ViewModifier {
-    let move: (Int) -> Void
-
-    func body(content: Content) -> some View {
-        content
-            .accessibilityElement()
-            .accessibilityAdjustableAction { direction in
-                switch direction {
-                case .increment: move(1)
-                case .decrement: move(-1)
-                @unknown default: break
-                }
-            }
-    }
-}
-#endif
-
-private extension Array {
-    subscript(safeIndex index: Int) -> Element? {
-        indices.contains(index) ? self[index] : nil
     }
 }

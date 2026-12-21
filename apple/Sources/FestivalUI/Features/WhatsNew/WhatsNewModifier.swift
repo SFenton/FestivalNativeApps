@@ -1,5 +1,4 @@
 import Foundation
-import SwiftUI
 import FestivalCore
 
 // MARK: - Debug mode
@@ -137,47 +136,5 @@ final class WhatsNewLauncher {
     func finish(in center: FirstRunCenter, version: String = WhatsNewGate.appVersion()) {
         store.markSeen(version: version, hash: changelogHash)
         center.release(WhatsNewGate.slotKey)
-    }
-}
-
-// MARK: - Launch presentation
-
-/// Presents "What's New" once per changelog after the launch page's first-run carousel, and
-/// persists dismissal. Applied once at the app root (`FestivalRootView`).
-struct WhatsNewLaunchModifier: ViewModifier {
-    let session: FestivalSession
-    var launcher: WhatsNewLauncher = .shared
-
-    @State private var presented = false
-
-    func body(content: Content) -> some View {
-        content
-            .task { await presentWhenSettled() }
-            .onChange(of: session.firstRunCenter.activeKey) { _, key in
-                guard key == nil else { return }
-                Task { await presentWhenSettled() }
-            }
-            .whatsNewPresentation(isPresented: $presented, onDismiss: { launcher.finish(in: session.firstRunCenter) }) {
-                WhatsNewSheet(version: WhatsNewGate.appVersion()) { presented = false }
-            }
-    }
-
-    /// Wait for the launch carousel to claim the slot, then present if nothing else holds it.
-    @MainActor private func presentWhenSettled() async {
-        guard launcher.resolveIfNeeded(), !presented else { return }
-        try? await Task.sleep(for: WhatsNewGate.settleDelay)
-        guard !presented, launcher.claim(in: session.firstRunCenter) else { return }
-        presented = true
-    }
-}
-
-extension View {
-    /// Present the "What's New" changelog once per changelog version at launch.
-    ///
-    /// - Parameter session: Shared session (its first-run coordinator arbitrates the one
-    ///   onboarding sheet at a time).
-    /// - Returns: The content with the launch presentation attached.
-    func whatsNew(session: FestivalSession) -> some View {
-        modifier(WhatsNewLaunchModifier(session: session))
     }
 }

@@ -25,9 +25,7 @@ final class UKSettingsJourneyTests: XCTestCase {
             "FST_UI_TEST_CLEAR_PROFILE": "1",
             "FST_DEBUG_TAB": "settings",
         ]
-        #if FST_UIKIT_PORT
         if let topic { environment["FST_DEBUG_ROUTE"] = "settingsTopic:\(topic)" }
-        #endif
         environment.merge(env) { $1 }
         let app = FestivalApp.makeApp(environment)
         app.launchArguments += arguments
@@ -181,7 +179,6 @@ final class UKSettingsJourneyTests: XCTestCase {
 
     // MARK: - Settings page
 
-    #if FST_UIKIT_PORT
     /// Opening a split topic changes its accessibility state, not its rendered row.
     @MainActor
     func testSplitSettingsSelectionHasNoVisibleMarker() throws {
@@ -326,7 +323,6 @@ final class UKSettingsJourneyTests: XCTestCase {
         }
     }
 
-    #if FST_UIKIT_PORT
     /// Rotating a split Settings page keeps every link description fully painted.
     @MainActor
     func testIPadSettingsLinkDescriptionsWrapAfterRotation() throws {
@@ -404,7 +400,6 @@ final class UKSettingsJourneyTests: XCTestCase {
         }
         SongsUITestSupport.record(app, name: "settings-ipad-link-description-rotated")
     }
-    #endif
 
     /// Largest text overflows a phone's App Settings and remains reachable by scrolling.
     @MainActor
@@ -463,7 +458,6 @@ final class UKSettingsJourneyTests: XCTestCase {
         XCTAssertEqual(toggle.value as? String, changed)
         SongsUITestSupport.setSwitch(toggle, to: original)
     }
-    #endif
 
     /// The first switch remains a named, operable target below the native header.
     @MainActor
@@ -521,7 +515,6 @@ final class UKSettingsJourneyTests: XCTestCase {
             "-fst.settings.pathDefaultView", "image",
         ])
         defer { app.terminate() }
-        #if FST_UIKIT_PORT
         let order = app.switches["fst.settings.enable-visual-order"]
         XCTAssertTrue(order.waitForExistence(timeout: FestivalApp.budget(10)))
         let original = try XCTUnwrap(order.value as? String)
@@ -529,15 +522,6 @@ final class UKSettingsJourneyTests: XCTestCase {
         let score = element(app, "fst.settings.song-row-order.score")
         XCTAssertTrue(score.waitForExistence(timeout: FestivalApp.budget(5)))
         let position = score.value as? String
-        #else
-        let choiceID = "fst.settings.path-default-view"
-        let choice = element(app, choiceID)
-        let image = app.buttons["\(choiceID).image"]
-        XCTAssertTrue(FeedbackJourney.scrollTo(choice, in: app))
-        choice.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.03)).tap()
-        XCTAssertTrue(image.waitForExistence(timeout: FestivalApp.budget(5)))
-        XCTAssertTrue(image.isSelected)
-        #endif
         let report = FeedbackJourney.row("bug", in: app)
         XCTAssertFalse(report.exists)
         let read = try await fixture()
@@ -548,21 +532,12 @@ final class UKSettingsJourneyTests: XCTestCase {
         let on = try await fixture("?features=on&reset=1")
         XCTAssertEqual(on.features, "on")
         SongsUITestSupport.rootControl("Settings", app: app).tap()
-        #if FST_UIKIT_PORT
         ShellUITestSupport.openSettingsTopic("appSettings", showing: order, in: app)
-        #endif
         XCTAssertTrue(report.waitForExistence(timeout: FestivalApp.budget(10)))
         XCTAssertTrue(FeedbackJourney.row("feature", in: app).exists)
-        #if FST_UIKIT_PORT
         XCTAssertEqual(order.value as? String, "1")
         XCTAssertEqual(score.value as? String, position)
         SongsUITestSupport.setSwitch(order, to: original)
-        #else
-        XCTAssertEqual(choice.value as? String, "Image, Expanded")
-        XCTAssertTrue(image.exists && image.isSelected)
-        XCTAssertTrue(FeedbackJourney.scrollTo(image, in: app))
-        SongsUITestSupport.record(app, name: "settings-chopt-choice-after-feedback-available")
-        #endif
     }
 
     /// Settings separators align with the switch labels, including the row revealed by a switch.
@@ -1487,7 +1462,6 @@ final class UKSettingsJourneyTests: XCTestCase {
         try XCTSkipUnless(window.width >= 720 && window.width > window.height,
                           "Requires a landscape iPad or unfolded landscape Duo")
         try assertSplitLicensesKeepsAccountControlsInSettings(in: app, window: window)
-        #if FST_UIKIT_PORT
         let row = app.buttons["fst.settings.topic.appSettings"]
         let icons = app.switches["fst.settings.show-instrument-icons"]
         ShellUITestSupport.openSettingsTopic("appSettings", showing: icons, in: app)
@@ -1498,7 +1472,6 @@ final class UKSettingsJourneyTests: XCTestCase {
         ShellUITestSupport.leaveSettingsTopic(in: app)
         XCTAssertTrue(element(app, "fst.settings.placeholder").exists)
         XCTAssertTrue(row.isHittable && !row.isSelected)
-        #endif
     }
 
     /// Reuse the Licenses routing assertions for a wide Settings split.
@@ -1535,11 +1508,7 @@ final class UKSettingsJourneyTests: XCTestCase {
         XCTAssertEqual(rootBack.count, 1, "Licenses has one accessible root Back")
         let reading = RecognizedText.recognize(note, label: note.label, frame: note.frame)
         XCTAssertTrue(RecognizedText.showsWhole(note.label, in: reading.text), "The entire note must fit in the detail pane")
-        #if FST_UIKIT_PORT
         let leadingRow = app.buttons["fst.settings.topic.appSettings"]
-        #else
-        let leadingRow = app.switches["fst.settings.show-instrument-icons"]
-        #endif
         XCTAssertTrue(leadingRow.waitForExistence(timeout: 10))
         XCTAssertTrue(leadingRow.isHittable)
         XCTAssertLessThanOrEqual(leadingRow.frame.maxX, pane.frame.minX,
@@ -1599,7 +1568,6 @@ final class UKSettingsJourneyTests: XCTestCase {
         }
     }
 
-    #if FST_UIKIT_PORT
     /// The status stays on one line when its value stacks on a narrow, large-text page.
     @MainActor
     func testUpdatingServiceStatePaintsOneLineAtAX5() throws {
@@ -1683,9 +1651,8 @@ final class UKSettingsJourneyTests: XCTestCase {
             return window
         })
     }
-    #endif
 
-    #if FST_UIKIT_PORT && compiler(>=6.4.4) && targetEnvironment(simulator)
+    #if compiler(>=6.4.4) && targetEnvironment(simulator)
     /// The same Settings selection becomes a compact push and returns to the split.
     @MainActor
     func testPhysicalDuoSettingsTopicSurvivesChangingPaneShape() throws {
@@ -1911,7 +1878,6 @@ final class UKSettingsJourneyTests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [gone], timeout: 10), .completed)
     }
 
-    #if FST_UIKIT_PORT
     /// Scrolling to the end of Settings exposes named links with readable descriptions and
     /// full row targets.
     @MainActor
@@ -1953,7 +1919,6 @@ final class UKSettingsJourneyTests: XCTestCase {
         let large = try read(largeText: true)
         XCTAssertGreaterThanOrEqual(large / regular, RecognizedText.minimumGrowth)
     }
-    #endif
 
     // MARK: - First Run replay
 
@@ -1966,7 +1931,6 @@ final class UKSettingsJourneyTests: XCTestCase {
         XCTAssertTrue(show.waitForExistence(timeout: 20))
         SongsUITestSupport.reveal(show, in: app, scrollingUp: false)
         XCTAssertEqual(show.label, "Show Item Shop guide")
-        #if FST_UIKIT_PORT
         let frame = show.frame
         XCTAssertGreaterThanOrEqual(frame.height, 44)
         XCTAssertEqual(frame.width, 75, accuracy: 1)
@@ -1979,23 +1943,16 @@ final class UKSettingsJourneyTests: XCTestCase {
             XCTAssertTrue(expected.contains(blue), "Guide fill at vertical offset \(offset): \(blue)")
         }
         show.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.07)).tap()
-        #else
-        show.tap()
-        #endif
         let next = app.buttons["fst.first-run.next"]
         XCTAssertTrue(next.waitForExistence(timeout: 15))
         let dots = element(app, "fst.first-run.dots")
         XCTAssertTrue(dots.exists)
         XCTAssertTrue((dots.value as? String ?? "").hasPrefix("1 of "), "Dots read the first page")
         XCTAssertFalse(app.buttons["fst.first-run.skip"].exists)
-        #if FST_UIKIT_PORT
         let previous = app.buttons["fst.first-run.back"]
         XCTAssertTrue(previous.exists)
         XCTAssertFalse(previous.isEnabled, "Previous is disabled on page zero")
         XCTAssertEqual(previous.label, "Previous")
-        #else
-        XCTAssertFalse(app.buttons["fst.first-run.back"].exists)
-        #endif
         next.tap()
         XCTAssertTrue(app.buttons["fst.first-run.back"].waitForExistence(timeout: 10))
         SongsUITestSupport.record(app, name: "first-run-replay-second-page")
@@ -2004,7 +1961,6 @@ final class UKSettingsJourneyTests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [gone], timeout: 10), .completed)
     }
 
-    #if FST_UIKIT_PORT
     /// The compact Show fill grows with its label at AX5 without clipping its text.
     @MainActor
     func testFirstRunShowButtonGrowsAtLargestText() throws {
@@ -2022,7 +1978,6 @@ final class UKSettingsJourneyTests: XCTestCase {
         let drawn = RecognizedText.recognize(show, label: "Show", frame: show.frame)
         XCTAssertTrue(RecognizedText.showsWhole("Show", in: drawn.text))
     }
-    #endif
 
     // MARK: - AX5
 

@@ -43,6 +43,8 @@ Grounds, by strength: `winui-design` (**must** for custom navigation): "Build cu
 
 ## Canonical implementation
 
+Native Mac: `apple/Sources/FestivalUI/Mac/AppKit/App/AKSectionStack.swift` retains controllers and scroll positions; the shared `OnDemandSplitPolicy.pathAfterListBack` remains the route policy. The historical `MacListDetailStack` toolbar entry below is not the native AppKit owner.
+
 | Sub-behavior | Apple | Android | Windows |
 |---|---|---|---|
 | Keyed reload gate (R1) | `apple/Sources/FestivalCore/ReappearanceLoadGate.swift` `ReappearanceLoadGate` | `android/app/src/main/java/com/festivalscoretracker/android/presentation/compete/CompeteViewModel.kt` `CompeteViewModel` | Each page model's key gate (`LeaderboardsViewModel`, `RivalsHubViewModel`, `SuggestionsViewModel.LoadAsync`) |

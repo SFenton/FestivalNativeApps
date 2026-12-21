@@ -1,34 +1,16 @@
-import SwiftUI
 import FestivalCore
+import CoreGraphics
+import Foundation
+#if canImport(UIKit)
+import UIKit
+#elseif canImport(AppKit)
+import AppKit
+#endif
 
 // MARK: - Instrument icon
 
 /// Bundled instrument artwork matching the web app's `/instruments/*.png` assets.
-public struct InstrumentIcon: View {
-    private let instrument: Instrument
-    private let keyboard: Bool
-    private let size: CGFloat
-
-    /// Create an instrument icon.
-    ///
-    /// - Parameters:
-    ///   - instrument: Chart whose icon to show.
-    ///   - keyboard: Use the keys variant for Lead/Pro Lead when the song `sig` is `Keyboard`.
-    ///   - size: Point width and height of the square icon.
-    public init(_ instrument: Instrument, keyboard: Bool = false, size: CGFloat = 20) {
-        self.instrument = instrument
-        self.keyboard = keyboard
-        self.size = size
-    }
-
-    public var body: some View {
-        Image(Self.assetName(for: instrument, keyboard: keyboard), bundle: .module)
-            .resizable()
-            .interpolation(.high)
-            .aspectRatio(contentMode: .fit)
-            .frame(width: size, height: size)
-            .accessibilityLabel(instrument.label)
-    }
+public enum InstrumentIcon {
 
     /// Resolve the bundled resource name for an instrument.
     ///
@@ -56,8 +38,6 @@ public struct InstrumentIcon: View {
     /// Side of an instrument icon inside a native menu or pop-up button, in points.
     static let menuIconSide: CGFloat = 24
 
-    @MainActor private static var menuImages: [String: Image] = [:]
-
     /// A menu icon side snapped to whole points (at least 1), so a Dynamic Type–scaled
     /// side keeps the redrawn-image cache to one entry per text size.
     ///
@@ -65,37 +45,6 @@ public struct InstrumentIcon: View {
     /// - Returns: The side the image is drawn at.
     static func menuSide(_ side: CGFloat) -> CGFloat {
         max(1, side.rounded())
-    }
-
-    /// The instrument artwork pre-sized for a native menu item or pop-up button.
-    ///
-    /// Menus render a label's image at its intrinsic size, ignoring `resizable()` and
-    /// `frame`, and the bundled artwork is 144 pt; this redraws it once per side
-    /// (original colours) and reuses it.
-    ///
-    /// - Parameters:
-    ///   - instrument: Chart whose icon to show.
-    ///   - keyboard: Use the keys variant for Lead/Pro Lead when the song `sig` is `Keyboard`.
-    ///   - side: Point width and height, snapped by ``menuSide(_:)``; defaults to ``menuIconSide``.
-    /// - Returns: An original-colour square image `side` points wide.
-    @MainActor
-    static func menuImage(for instrument: Instrument, keyboard: Bool, side: CGFloat = menuIconSide) -> Image {
-        let name = assetName(for: instrument, keyboard: keyboard)
-        let side = menuSide(side)
-        let key = "\(name)@\(side)"
-        if let cached = menuImages[key] { return cached }
-        let image: Image
-        #if canImport(UIKit)
-        image = menuPlatformImage(for: instrument, keyboard: keyboard, side: side).map(Image.init(uiImage:))
-            ?? Image(name, bundle: .module)
-        #elseif canImport(AppKit)
-        image = menuPlatformImage(for: instrument, keyboard: keyboard, side: side).map(Image.init(nsImage:))
-            ?? Image(name, bundle: .module)
-        #else
-        image = Image(name, bundle: .module)
-        #endif
-        menuImages[key] = image
-        return image
     }
 
     #if canImport(UIKit)

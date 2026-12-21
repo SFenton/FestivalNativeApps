@@ -40,9 +40,9 @@ enum UKAccessibility {
     /// The ``FestivalGlassSurface`` for the current settings (`FestivalGlassSettings.surface`).
     ///
     /// - Parameter traits: The view's trait collection.
-    static func glassSurface(_ traits: UITraitCollection) -> FestivalGlassSurface {
+    static func glassSurface(_ traits: UITraitCollection, reduceTransparency: Bool = systemReduceTransparency) -> FestivalGlassSurface {
         FestivalGlassSurface.resolve(
-            reduceTransparency: systemReduceTransparency,
+            reduceTransparency: reduceTransparency,
             increasedContrast: systemIncreasedContrast(traits),
             lessTransparency: lessTransparency, moreContrast: moreContrast,
             glassAvailable: FestivalGlassSurface.glassAvailable

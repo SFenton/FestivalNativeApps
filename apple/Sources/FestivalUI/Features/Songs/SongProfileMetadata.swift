@@ -15,7 +15,7 @@ enum SongMetadataKind: String, CaseIterable, Sendable {
     case maxScore
 }
 
-/// Web `maxScoreColor`, kept render-independent for the SwiftUI and UIKit pill views.
+/// Web `maxScoreColor`, kept render-independent for the native pill views.
 struct SongMaxScoreTint: Equatable, Sendable {
     let red: Int
     let green: Int
@@ -58,7 +58,7 @@ enum SongPercentileTier: Sendable, Equatable {
     case ordinary
 }
 
-/// Only validated, independently switchable Songs card content reaches SwiftUI.
+/// Only validated, independently switchable Songs card content reaches the renderer.
 enum SongMetadataField: Sendable, Equatable, Identifiable {
     case score(Int)
     case scoreOverMax(score: Int, max: Int?)

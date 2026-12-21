@@ -1,7 +1,6 @@
 import CoreGraphics
 import FestivalAppSupport
 import FestivalCore
-import SwiftUI
 import Testing
 @testable import FestivalUI
 
@@ -12,43 +11,43 @@ import Testing
 private enum Layouts {
     static let iPhonePortrait = DeviceLayout.resolve(LayoutSignals(
         size: CGSize(width: 402, height: 874), widthClass: .compact,
-        safeAreaInsets: EdgeInsets(top: 62, leading: 0, bottom: 34, trailing: 0)
+        safeAreaInsets: FestivalEdgeInsets(top: 62, leading: 0, bottom: 34, trailing: 0)
     ))
     /// A large iPhone in landscape reports regular width but has no hinge or vertical bar.
     static let largeIPhoneLandscape = DeviceLayout.resolve(LayoutSignals(
         size: CGSize(width: 956, height: 440), widthClass: .regular, heightClass: .compact,
-        safeAreaInsets: EdgeInsets(top: 0, leading: 62, bottom: 21, trailing: 62)
+        safeAreaInsets: FestivalEdgeInsets(top: 0, leading: 62, bottom: 21, trailing: 62)
     ))
     static let duoFoldedPortrait = DeviceLayout.resolve(LayoutSignals(
         size: CGSize(width: 466, height: 678), widthClass: .compact,
-        safeAreaInsets: EdgeInsets(top: 0, leading: 0, bottom: 34, trailing: 84),
+        safeAreaInsets: FestivalEdgeInsets(top: 0, leading: 0, bottom: 34, trailing: 84),
         verticalBarEdge: .trailing, hinge: .closed,
         occlusions: [CGRect(x: 404, y: 8, width: 44, height: 36)]
     ))
     /// Upside down: bar and camera on the leading edge, camera bottom-left.
     static let duoFoldedUpsideDown = DeviceLayout.resolve(LayoutSignals(
         size: CGSize(width: 466, height: 678), widthClass: .compact,
-        safeAreaInsets: EdgeInsets(top: 34, leading: 84, bottom: 0, trailing: 0),
+        safeAreaInsets: FestivalEdgeInsets(top: 34, leading: 84, bottom: 0, trailing: 0),
         verticalBarEdge: .leading, hinge: .closed,
         occlusions: [CGRect(x: 18, y: 634, width: 44, height: 36)]
     ))
     /// Landscape with the camera top-left: bar leading.
     static let duoFoldedLandscapeLeading = DeviceLayout.resolve(LayoutSignals(
         size: CGSize(width: 678, height: 466), widthClass: .compact,
-        safeAreaInsets: EdgeInsets(top: 0, leading: 84, bottom: 21, trailing: 0),
+        safeAreaInsets: FestivalEdgeInsets(top: 0, leading: 84, bottom: 21, trailing: 0),
         verticalBarEdge: .leading, hinge: .closed,
         occlusions: [CGRect(x: 8, y: 18, width: 36, height: 44)]
     ))
     /// Landscape with the camera bottom-right: bar trailing.
     static let duoFoldedLandscapeTrailing = DeviceLayout.resolve(LayoutSignals(
         size: CGSize(width: 678, height: 466), widthClass: .compact,
-        safeAreaInsets: EdgeInsets(top: 0, leading: 0, bottom: 21, trailing: 84),
+        safeAreaInsets: FestivalEdgeInsets(top: 0, leading: 0, bottom: 21, trailing: 84),
         verticalBarEdge: .trailing, hinge: .closed,
         occlusions: [CGRect(x: 634, y: 404, width: 36, height: 44)]
     ))
     static let duoUnfolded = DeviceLayout.resolve(LayoutSignals(
         size: CGSize(width: 951, height: 669), widthClass: .regular,
-        safeAreaInsets: EdgeInsets(top: 0, leading: 0, bottom: 20, trailing: 84),
+        safeAreaInsets: FestivalEdgeInsets(top: 0, leading: 0, bottom: 20, trailing: 84),
         verticalBarEdge: .trailing, hinge: .fullyOpen
     ))
     static let duoPartiallyFolded = DeviceLayout.resolve(LayoutSignals(
@@ -72,7 +71,7 @@ private enum Layouts {
 }
 
 /// The drawer `GeometryReader`'s size: the window inside its safe area.
-private func sizeInside(_ window: CGSize, _ safeArea: EdgeInsets) -> CGSize {
+private func sizeInside(_ window: CGSize, _ safeArea: FestivalEdgeInsets) -> CGSize {
     CGSize(
         width: window.width - safeArea.leading - safeArea.trailing,
         height: window.height - safeArea.top - safeArea.bottom
@@ -274,14 +273,14 @@ func iPadFlyoutReachesEverySection(profile: FestivalProfileKind) {
 
 /// Ordinary iPhones keep the original drawer geometry exactly (pixel-identical).
 @Test func iPhoneDrawerPlacementUnchanged() {
-    let safeArea = EdgeInsets(top: 62, leading: 0, bottom: 34, trailing: 0)
+    let safeArea = FestivalEdgeInsets(top: 62, leading: 0, bottom: 34, trailing: 0)
     let size = CGSize(width: 402, height: 874 - 62 - 34)
     let placement = DrawerPlacement.resolve(size: size, safeArea: safeArea, layout: Layouts.iPhonePortrait)
     #expect(placement.width == min(340, 402 * 0.84))
-    #expect(placement.panelPadding == EdgeInsets(top: 8, leading: 8, bottom: 8, trailing: 8))
+    #expect(placement.panelPadding == FestivalEdgeInsets(top: 8, leading: 8, bottom: 8, trailing: 8))
     #expect(placement.contentTop == CGFloat(62 - 8 + 4))
     #expect(placement.contentBottom == CGFloat(34))
-    #expect(placement.cutoutPadding == EdgeInsets(top: 8, leading: 8, bottom: 8, trailing: 0))
+    #expect(placement.cutoutPadding == FestivalEdgeInsets(top: 8, leading: 8, bottom: 8, trailing: 0))
 }
 
 /// In every folded rotation the panel stays clear of the vertical bar and the camera,
@@ -351,7 +350,7 @@ func duoUnfoldedDrawerReachesTheBottom(layout: DeviceLayout) {
 @Test func drawerCornerFloorsFollowTheReservedLeadingEdge() {
     let standard = DrawerPlacement.resolve(
         size: CGSize(width: 402, height: 778),
-        safeArea: EdgeInsets(top: 62, leading: 0, bottom: 34, trailing: 0),
+        safeArea: FestivalEdgeInsets(top: 62, leading: 0, bottom: 34, trailing: 0),
         layout: Layouts.iPhonePortrait
     )
     #expect(standard.cornerFloors == .uniform(DrawerCorners.minimumRadius))
@@ -398,7 +397,7 @@ func drawerCutoutSitsOnThePanel(layout: DeviceLayout) {
         ? CGSize(width: 402, height: 874)
         : layout.orientation == .portrait ? CGSize(width: 466, height: 678) : CGSize(width: 678, height: 466)
     let safeArea = layout.pose == .standard
-        ? EdgeInsets(top: 62, leading: 0, bottom: 34, trailing: 0) : layout.overlayInsets
+        ? FestivalEdgeInsets(top: 62, leading: 0, bottom: 34, trailing: 0) : layout.overlayInsets
     let inner = CGSize(
         width: window.width - safeArea.leading - safeArea.trailing,
         height: window.height - safeArea.top - safeArea.bottom
@@ -429,18 +428,18 @@ func drawerCutoutSitsOnThePanel(layout: DeviceLayout) {
 /// around it; the add-profile and rail symbols keep the system glass (issue #311).
 @Test func profileItemHidesGlassOnlyForMonogram() {
     typealias Presentation = RootProfileButton.Presentation
-    #expect(Presentation.monogram("Fixture").sharedBackground == .hidden)
-    #expect(Presentation.choose.sharedBackground == .automatic)
-    #expect(Presentation.symbol(title: "Profile: Fixture").sharedBackground == .automatic)
+    #expect(!Presentation.monogram("Fixture").sharedBackground)
+    #expect(Presentation.choose.sharedBackground)
+    #expect(Presentation.symbol(title: "Profile: Fixture").sharedBackground)
 }
 
 /// In the iPhone account pill the monogram keeps the shared glass it shares with the bell
 /// (issue #632), so the pill draws one glass capsule around both.
 @Test func profileItemKeepsGlassInAccountPill() {
     typealias Presentation = RootProfileButton.Presentation
-    #expect(Presentation.monogram("Fixture").sharedBackground(inAccountPill: true) == .automatic)
-    #expect(Presentation.monogram("Fixture").sharedBackground(inAccountPill: false) == .hidden)
-    #expect(Presentation.choose.sharedBackground(inAccountPill: true) == .automatic)
+    #expect(Presentation.monogram("Fixture").sharedBackground(inAccountPill: true))
+    #expect(!Presentation.monogram("Fixture").sharedBackground(inAccountPill: false))
+    #expect(Presentation.choose.sharedBackground(inAccountPill: true))
 }
 
 /// With Liquid Glass the avatar fills a bar item's 44 pt glass circle with no rim and

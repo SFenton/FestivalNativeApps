@@ -1,5 +1,5 @@
 import CoreGraphics
-import SwiftUI
+import Foundation
 
 // MARK: - Signals (inputs)
 
@@ -35,10 +35,10 @@ struct LayoutSignals: Sendable, Equatable {
     /// in landscape. Defaults to `regular` for fixtures that only describe width.
     var heightClass: WidthClass = .regular
     /// Window safe-area insets. On iPhone Duo these already include the system vertical bar.
-    var safeAreaInsets: EdgeInsets = EdgeInsets()
+    var safeAreaInsets: FestivalEdgeInsets = FestivalEdgeInsets()
     /// `EnvironmentValues.toolbarVerticalEdge` (iOS 27.1+): the edge where the system places
     /// the vertical bar, or nil where no vertical bar is ever used (other devices, Duo inner portrait).
-    var verticalBarEdge: HorizontalEdge?
+    var verticalBarEdge: FestivalHorizontalEdge?
     /// Hinge status from `onHingeChange` (iOS 27.1+); nil on devices without a hinge.
     var hinge: HingeState?
     /// Active `ReservedRegion.Kind.occlusion` frames (outer camera / Dynamic Island, active inner camera).
@@ -92,7 +92,7 @@ struct DeviceLayout: Sendable, Equatable {
         /// Horizontal system tab bar (iPhone; Duo inner portrait).
         case tabBar
         /// System vertical bar on the given edge (Duo folded, Duo inner landscape).
-        case verticalBar(HorizontalEdge)
+        case verticalBar(FestivalHorizontalEdge)
         /// The wide shell: the iPad overlay flyout (regular width) or the macOS sidebar.
         case sidebar
 
@@ -123,13 +123,13 @@ struct DeviceLayout: Sendable, Equatable {
     let contentArrangement: ContentArrangement
     /// Insets that keep custom floating overlays clear of system bars *and* hardware
     /// occlusions (the outer camera sits outside the top safe area on iPhone Duo).
-    let overlayInsets: EdgeInsets
+    let overlayInsets: FestivalEdgeInsets
     /// The active fold region, if the inner display is partially folded.
     let foldFrame: CGRect?
     /// The hinge region even while flat (an inactive division), if the system reports one.
     var hingeFrame: CGRect?
     /// Window safe-area insets (on iPhone Duo they already include the vertical bar).
-    var safeAreaInsets = EdgeInsets()
+    var safeAreaInsets = FestivalEdgeInsets()
     /// Window size in points (zero before the first geometry pass).
     var size: CGSize = .zero
     /// Vertical size class (see ``LayoutSignals/heightClass``).
@@ -147,8 +147,8 @@ struct DeviceLayout: Sendable, Equatable {
     /// hardware occlusions (the outer camera). Use it for controls laid out *inside*
     /// the safe area (a scrubber in a page's content), where ``overlayInsets`` would
     /// count the vertical bar twice and leave dead space beside it.
-    var cutoutInsets: EdgeInsets {
-        EdgeInsets(
+    var cutoutInsets: FestivalEdgeInsets {
+        FestivalEdgeInsets(
             top: max(0, overlayInsets.top - safeAreaInsets.top),
             leading: max(0, overlayInsets.leading - safeAreaInsets.leading),
             bottom: max(0, overlayInsets.bottom - safeAreaInsets.bottom),
@@ -223,7 +223,7 @@ struct DeviceLayout: Sendable, Equatable {
     ///   the right (the Duo's vertical bar keeps its physical side, HIG Designing for
     ///   iPhone Duo).
     /// - Returns: The span, or nil before the first geometry pass.
-    func freeSpan(layoutDirection: LayoutDirection = .leftToRight) -> ClosedRange<CGFloat>? {
+    func freeSpan(layoutDirection: FestivalLayoutDirection = .leftToRight) -> ClosedRange<CGFloat>? {
         let left = layoutDirection == .leftToRight ? safeAreaInsets.leading : safeAreaInsets.trailing
         let right = layoutDirection == .leftToRight ? safeAreaInsets.trailing : safeAreaInsets.leading
         let upper = size.width - max(0, right)
@@ -246,7 +246,7 @@ struct DeviceLayout: Sendable, Equatable {
     ///     already inside the safe area. Nil uses the window's ``freeSpan(layoutDirection:)``.
     /// - Returns: The dividing line, or nil.
     func screenDivide(
-        layoutDirection: LayoutDirection = .leftToRight, flatContentFrame: CGRect? = nil
+        layoutDirection: FestivalLayoutDirection = .leftToRight, flatContentFrame: CGRect? = nil
     ) -> CGRect? {
         if let splitHinge { return splitHinge }
         guard pose == .unfolded, orientation == .landscape, sectionChrome.isVerticalBar,
@@ -263,7 +263,7 @@ struct DeviceLayout: Sendable, Equatable {
     static let standardPhone = DeviceLayout(
         pose: .standard, orientation: .portrait, widthClass: .compact,
         sectionChrome: .tabBar, contentArrangement: .stack,
-        overlayInsets: EdgeInsets(), foldFrame: nil
+        overlayInsets: FestivalEdgeInsets(), foldFrame: nil
     )
 
     // MARK: Resolution
@@ -359,12 +359,12 @@ struct DeviceLayout: Sendable, Equatable {
     ///   - occlusions: Active occlusion frames in window coordinates.
     ///   - bounds: Window bounds.
     /// - Returns: Cutout-safe insets.
-    static func overlayInsets(safeArea: EdgeInsets, occlusions: [CGRect], bounds: CGRect) -> EdgeInsets {
+    static func overlayInsets(safeArea: FestivalEdgeInsets, occlusions: [CGRect], bounds: CGRect) -> FestivalEdgeInsets {
         var insets = safeArea
         for rect in occlusions {
             let visible = rect.intersection(bounds)
             guard !visible.isNull, !visible.isEmpty else { continue }
-            let distances: [(Edge, CGFloat)] = [
+            let distances: [(FestivalEdge, CGFloat)] = [
                 (.top, visible.midY - bounds.minY),
                 (.bottom, bounds.maxY - visible.midY),
                 (.leading, visible.midX - bounds.minX),

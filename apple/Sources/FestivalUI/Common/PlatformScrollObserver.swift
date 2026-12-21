@@ -1,5 +1,6 @@
 import FestivalCore
-import SwiftUI
+import CoreGraphics
+import Foundation
 #if os(iOS)
 import UIKit
 #elseif os(macOS)

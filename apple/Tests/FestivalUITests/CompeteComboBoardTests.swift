@@ -1,7 +1,6 @@
 #if os(macOS)
 import AppKit
 import Foundation
-import SwiftUI
 import Testing
 @testable import FestivalCore
 @testable import FestivalUI
@@ -55,134 +54,10 @@ struct CompeteComboBoardTests {
         return (session, storage, { storage.removePersistentDomain(forName: suite) })
     }
 
-    /// Host Compete with Lead and Bass visible against the loopback fixture and wait until
-    /// both leaderboard buttons and the combo rivals button exist.
-    static func hostCompete() async throws -> (host: NSView, image: CGImage, close: () -> Void) {
-        let (session, storage, removeStorage) = try await fixtureSession()
-        let host = nativeHostedView(
-            NavigationStack { CompeteScreen(session: session) }
-                .environment(\.horizontalSizeClass, .compact)
-                .defaultAppStorage(storage)
-                .frame(width: size.width, height: size.height)
-                .preferredColorScheme(.dark),
-            size: size
-        )
-        let window = nativeHostedWindow(host, size: size)
-        let image = try await nativeHostedSettle(host, timeout: .seconds(60)) {
-            [comboViewAll, leadViewAll, comboRivalsViewAll].allSatisfy {
-                nativeHostedAccessibilityFrame($0, in: host) != nil
-            }
-        }
-        return (host, image, {
-            window.orderOut(nil)
-            removeStorage()
-        })
-    }
-
-    static func node(_ id: String, in nodes: [MacAXNode]) throws -> MacAXNode {
-        try #require(
-            nodes.first { $0.identifier == id && $0.isElement },
-            "\(id) in\n\(nodes.map(\.description).joined(separator: "\n"))"
-        )
-    }
-
-    /// The combo card is titled "Lead + Bass" and its View Full Leaderboard is one button
-    /// named for its card, the same 44 pt full-width target as the Lead card's.
-    @Test func comboCardHasItsOwnViewFullLeaderboard() async throws {
-        let (host, image, close) = try await Self.hostCompete()
-        defer { close() }
-        _ = try nativeHostedPNG(image, filename: "compete-combo-card.png", environment: "FST_COMPETE_RENDER_OUT")
-        let nodes = macAccessibilityTree(host)
-        macAccessibilityDump(nodes, name: "compete-combo-card")
-
-        let heading = try #require(nodes.first { $0.isElement && $0.spokenName == "Lead + Bass" }, "combo heading")
-        #expect(heading.role == "AXHeading", "the combo's label is a heading: \(heading)")
-        let rivalsHeading = try #require(nodes.first { $0.isElement && $0.spokenName == "Lead + Bass Rivals" })
-        #expect(rivalsHeading.role == "AXHeading", "\(rivalsHeading)")
-
-        let button = try Self.node(Self.comboViewAll, in: nodes)
-        #expect(button.role == "AXButton", "\(button)")
-        #expect(button.spokenName == "View Full Leaderboard, Lead + Bass", "\(button)")
-        let rivals = try Self.node(Self.comboRivalsViewAll, in: nodes)
-        #expect(rivals.spokenName == "View All Rivals, Lead + Bass Rivals", "\(rivals)")
-
-        let combo = try #require(nativeHostedAccessibilityFrame(Self.comboViewAll, in: host))
-        let lead = try #require(nativeHostedAccessibilityFrame(Self.leadViewAll, in: host))
-        #expect(combo.height >= 44 - 0.5, "at least 44 pt tall: \(combo)")
-        #expect(abs(combo.width - lead.width) <= 0.5 && abs(combo.minX - lead.minX) <= 0.5,
-                "the same full-width target as Lead's: \(combo) vs \(lead)")
-        #expect(abs(combo.height - lead.height) <= 0.5, "same height as Lead's: \(combo) vs \(lead)")
-        #expect(macAccessibilityFindings(nodes) == [])
-    }
-
-    /// Reading order follows the web: the combo card (heading, rows, button) before the
-    /// Lead and Bass cards, and the combo rivals card before Lead's.
-    @Test func comboCardsReadBeforeTheirInstruments() async throws {
-        let (host, _, close) = try await Self.hostCompete()
-        defer { close() }
-        let order = macAccessibilityTree(host, navigationOrder: true).filter(\.isElement)
-        func index(_ match: (MacAXNode) -> Bool, _ what: String) throws -> Int {
-            let found = order.firstIndex(where: match)
-            return try #require(found, "\(what) in:\n\(order.map(\.description).joined(separator: "\n"))")
-        }
-        let sequence = [
-            try index({ $0.spokenName == "Lead + Bass" }, "combo heading"),
-            try index({ $0.identifier == "fst.rankings.row.fixture-player-1" }, "combo row"),
-            try index({ $0.identifier == Self.comboViewAll }, "combo View Full Leaderboard"),
-            try index({ $0.spokenName == "Lead" && $0.role == "AXHeading" }, "Lead heading"),
-            try index({ $0.identifier == Self.leadViewAll }, "Lead View Full Leaderboard"),
-            try index({ $0.spokenName == "Bass" && $0.role == "AXHeading" }, "Bass heading"),
-            try index({ $0.spokenName == "Lead + Bass Rivals" }, "combo rivals heading"),
-            try index({ $0.identifier == Self.comboRivalsViewAll }, "combo View All Rivals"),
-            try index({ $0.spokenName == "Lead Rivals" }, "Lead rivals heading"),
-        ]
-        #expect(sequence == sequence.sorted() && Set(sequence).count == sequence.count, "\(sequence)")
-    }
-
-    /// View Full Leaderboard's destination: the combo's full board (web `FullRankingsPage`
-    /// `?combo=`) titled by one heading "Lead + Bass Rankings" over the combo's rows, with
-    /// no instrument switcher (a combo has no instrument to switch to).
-    @Test func comboFullRankingsShowsTheComboBoard() async throws {
-        let (session, storage, removeStorage) = try await Self.fixtureSession()
-        defer { removeStorage() }
-        let size = CGSize(width: 402, height: 900)
-        let host = nativeHostedView(
-            NavigationStack { FullRankingsScreen(session: session, combo: Self.combo, rankBy: "totalscore") }
-                .defaultAppStorage(storage)
-                .frame(width: size.width, height: size.height)
-                .preferredColorScheme(.dark),
-            size: size
-        )
-        let window = nativeHostedWindow(host, size: size)
-        defer { window.orderOut(nil) }
-        let image = try await nativeHostedSettle(host, timeout: .seconds(60)) {
-            nativeHostedAccessibilityFrame("fst.rankings.row.fixture-player-1", in: host) != nil
-        }
-        _ = try nativeHostedPNG(image, filename: "full-combo-rankings.png", environment: "FST_COMPETE_RENDER_OUT")
-        let nodes = macAccessibilityTree(host, navigationOrder: true).filter(\.isElement)
-        let title = try Self.node("fst.full-rankings.title", in: nodes)
-        #expect(title.role == "AXHeading" && title.spokenName.hasPrefix("Lead + Bass Rankings"), "\(title)")
-        #expect(!nodes.contains { $0.identifier == "fst.full-rankings.instrument-menu" }, "no instrument switcher")
-        let titleIndex = try #require(nodes.firstIndex { $0.identifier == "fst.full-rankings.title" })
-        let rowIndex = try #require(nodes.firstIndex { $0.identifier == "fst.rankings.row.fixture-player-1" })
-        #expect(titleIndex < rowIndex, "the heading reads before the rows")
-        #expect(macAccessibilityFindings(nodes) == [])
-    }
-
     /// The combo card's buttons open the combo's boards: View Full Leaderboard the combo's
     /// full rankings, the player's own row their page on it, View All Rivals the combo
     /// rivals (web `Routes.fullComboRankings`, `Routes.allRivals(comboId)`).
     @Test func comboRoutesOpenTheCombosBoards() throws {
-        let session = FestivalSession(factory: { throw FestivalAPIError.invalidResource })
-        let card = CompeteInstrumentLeaderboardSection(
-            session: session, scope: .combo(Self.combo), state: .loading, retry: {}
-        )
-        #expect(card.fullBoardRoute == .fullComboRankings(combo: Self.combo, rankBy: "totalscore"))
-        let single = CompeteInstrumentLeaderboardSection(
-            session: session, instrument: .drums, state: .loading, retry: {}
-        )
-        #expect(single.fullBoardRoute == .fullRankings(instrument: .drums, rankBy: "totalscore"))
-
         let body: [String: Any] = [
             "accountId": "fixture-riv", "displayName": "Fixture Viewer", "songsPlayed": 40,
             "totalChartedSongs": 50, "coverage": 0.8, "rawSkillRating": 0.02, "adjustedSkillRating": 0.02,

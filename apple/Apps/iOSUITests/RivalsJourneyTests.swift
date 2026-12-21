@@ -123,7 +123,6 @@ final class RivalsJourneyTests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Compete"].waitForExistence(timeout: 10), "Back to Compete")
     }
 
-    #if FST_UIKIT_PORT
     /// In a split-eligible window, All Rivals is Compete's trailing root and a row there
     /// adds Rival Detail to that actual trailing stack. Back therefore reveals All Rivals
     /// rather than resetting the trail to Compete.
@@ -165,7 +164,6 @@ final class RivalsJourneyTests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["fst.split.trailing"].exists)
         XCTAssertTrue(app.navigationBars["Compete"].exists, "Compete remains the leading page")
     }
-    #endif
 
     /// The system Back: in the iPhone Duo vertical bar when it has one, else the
     /// navigation bar's first button.

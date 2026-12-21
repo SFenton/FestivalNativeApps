@@ -3,6 +3,12 @@ import Foundation
 import Testing
 @testable import FestivalCore
 
+/// Give each fixture its own lease directory rather than locking the shared temporary directory.
+private func cacheDisk(in sandbox: URL, writesEnabled: Bool = true) -> ArtworkDiskStore {
+    ArtworkDiskStore(rootDirectory: sandbox.appendingPathComponent("Sync/Artwork/v2", isDirectory: true),
+                     writesEnabled: writesEnabled)
+}
+
 /// Simulate a transport that finishes an old image after its publication changes.
 private actor DelayedArtworkTransport: HTTPTransport {
     private var sends = 0
@@ -214,7 +220,7 @@ private actor HeldArtworkTransport: HTTPTransport {
     let root = FileManager.default.temporaryDirectory
         .appendingPathComponent("fst-cache-dedupe-\(UUID().uuidString)")
     defer { try? FileManager.default.removeItem(at: root) }
-    let disk = ArtworkDiskStore(rootDirectory: root)
+    let disk = cacheDisk(in: root)
     let transport = HeldArtworkTransport(data: data)
     let cache = ArtworkCache(transport: transport, diskStore: disk)
     let url = URL(string: "https://cdn2.unrealengine.com/dedupe.png")!
@@ -235,7 +241,7 @@ private actor HeldArtworkTransport: HTTPTransport {
     let root = FileManager.default.temporaryDirectory
         .appendingPathComponent("fst-cache-bulk-cancel-\(UUID().uuidString)")
     defer { try? FileManager.default.removeItem(at: root) }
-    let disk = ArtworkDiskStore(rootDirectory: root)
+    let disk = cacheDisk(in: root)
     let transport = HeldArtworkTransport(data: data)
     let cache = ArtworkCache(transport: transport, diskStore: disk)
     let url = URL(string: "https://cdn2.unrealengine.com/cancelled.png")!
@@ -425,7 +431,7 @@ private actor HeldArtworkTransport: HTTPTransport {
     let root = FileManager.default.temporaryDirectory
         .appendingPathComponent("fst-cache-memory-race-\(UUID().uuidString)")
     defer { try? FileManager.default.removeItem(at: root) }
-    let disk = ArtworkDiskStore(rootDirectory: root)
+    let disk = cacheDisk(in: root)
     let transport = CountingImageTransport(data: data)
     let cache = ArtworkCache(transport: transport, diskStore: disk)
     let url = URL(string: "https://cdn2.unrealengine.com/memory-race.png")!
@@ -449,7 +455,7 @@ private actor HeldArtworkTransport: HTTPTransport {
     let root = FileManager.default.temporaryDirectory
         .appendingPathComponent("fst-cache-sync-off-local-\(UUID().uuidString)")
     defer { try? FileManager.default.removeItem(at: root) }
-    let disk = ArtworkDiskStore(rootDirectory: root)
+    let disk = cacheDisk(in: root)
     let transport = CountingImageTransport(data: Data("network".utf8))
     let cache = ArtworkCache(transport: transport, diskStore: disk)
     let url = URL(string: "https://cdn2.unrealengine.com/local-first.png")!
@@ -474,7 +480,7 @@ private actor HeldArtworkTransport: HTTPTransport {
     let root = FileManager.default.temporaryDirectory
         .appendingPathComponent("fst-memory-promotion-\(UUID().uuidString)")
     defer { try? FileManager.default.removeItem(at: root) }
-    let disk = ArtworkDiskStore(rootDirectory: root, writesEnabled: false)
+    let disk = cacheDisk(in: root, writesEnabled: false)
     let cache = ArtworkCache(
         transport: CountingImageTransport(data: data),
         diskStore: disk, writesEnabled: false
@@ -503,7 +509,7 @@ private actor HeldArtworkTransport: HTTPTransport {
     let root = FileManager.default.temporaryDirectory
         .appendingPathComponent("fst-memory-mismatch-\(UUID().uuidString)")
     defer { try? FileManager.default.removeItem(at: root) }
-    let disk = ArtworkDiskStore(rootDirectory: root, writesEnabled: false)
+    let disk = cacheDisk(in: root, writesEnabled: false)
     let transport = CountingImageTransport(data: data)
     let cache = ArtworkCache(
         transport: transport, diskStore: disk, writesEnabled: false
@@ -540,9 +546,7 @@ private actor HeldArtworkTransport: HTTPTransport {
     let validRoot = FileManager.default.temporaryDirectory
         .appendingPathComponent("fst-url-promotion-\(UUID().uuidString)")
     defer { try? FileManager.default.removeItem(at: validRoot) }
-    let validDisk = ArtworkDiskStore(
-        rootDirectory: validRoot, writesEnabled: false
-    )
+    let validDisk = cacheDisk(in: validRoot, writesEnabled: false)
     let validCache = ArtworkCache(
         transport: CountingImageTransport(data: data),
         diskStore: validDisk, writesEnabled: false
@@ -560,9 +564,7 @@ private actor HeldArtworkTransport: HTTPTransport {
     let invalidRoot = FileManager.default.temporaryDirectory
         .appendingPathComponent("fst-url-magic-\(UUID().uuidString)")
     defer { try? FileManager.default.removeItem(at: invalidRoot) }
-    let invalidDisk = ArtworkDiskStore(
-        rootDirectory: invalidRoot, writesEnabled: false
-    )
+    let invalidDisk = cacheDisk(in: invalidRoot, writesEnabled: false)
     let invalidCache = ArtworkCache(
         transport: FixedArtworkTransport(.init(
             status: 200, data: Data("not-an-image".utf8),
@@ -587,7 +589,7 @@ private actor HeldArtworkTransport: HTTPTransport {
     let root = FileManager.default.temporaryDirectory
         .appendingPathComponent("fst-promotion-arming-\(UUID().uuidString)")
     defer { try? FileManager.default.removeItem(at: root) }
-    let disk = ArtworkDiskStore(rootDirectory: root, writesEnabled: false)
+    let disk = cacheDisk(in: root, writesEnabled: false)
     let cache = ArtworkCache(
         transport: CountingImageTransport(data: data),
         diskStore: disk, writesEnabled: false
@@ -629,9 +631,7 @@ private actor HeldArtworkTransport: HTTPTransport {
     let offRoot = FileManager.default.temporaryDirectory
         .appendingPathComponent("fst-in-flight-off-on-\(UUID().uuidString)")
     defer { try? FileManager.default.removeItem(at: offRoot) }
-    let offDisk = ArtworkDiskStore(
-        rootDirectory: offRoot, writesEnabled: false
-    )
+    let offDisk = cacheDisk(in: offRoot, writesEnabled: false)
     let offTransport = HeldArtworkTransport(data: data)
     let offCache = ArtworkCache(
         transport: offTransport, diskStore: offDisk,
@@ -648,7 +648,7 @@ private actor HeldArtworkTransport: HTTPTransport {
     let onRoot = FileManager.default.temporaryDirectory
         .appendingPathComponent("fst-in-flight-on-off-\(UUID().uuidString)")
     defer { try? FileManager.default.removeItem(at: onRoot) }
-    let onDisk = ArtworkDiskStore(rootDirectory: onRoot)
+    let onDisk = cacheDisk(in: onRoot)
     let onTransport = HeldArtworkTransport(data: data)
     let onCache = ArtworkCache(
         transport: onTransport, diskStore: onDisk,
@@ -709,7 +709,7 @@ private actor PromotionTestGate {
     defer { try? FileManager.default.removeItem(at: root) }
     let data = try artworkFixture()
     let transport = CountingImageTransport(data: data)
-    let disk = ArtworkDiskStore(rootDirectory: root, writesEnabled: false)
+    let disk = cacheDisk(in: root, writesEnabled: false)
     let cache = ArtworkCache(
         transport: transport, diskStore: disk,
         networkGate: .open(), writesEnabled: false
@@ -748,7 +748,7 @@ private actor PromotionTestGate {
     defer { try? FileManager.default.removeItem(at: root) }
     let data = try artworkFixture()
     let transport = CountingImageTransport(data: data)
-    let disk = ArtworkDiskStore(rootDirectory: root, writesEnabled: false)
+    let disk = cacheDisk(in: root, writesEnabled: false)
     let cache = ArtworkCache(
         transport: transport, diskStore: disk,
         networkGate: .open(), writesEnabled: false

@@ -1,7 +1,6 @@
 #if DEBUG && os(iOS)
 import CoreGraphics
 @testable import FestivalCore
-import SwiftUI
 import Testing
 import UIKit
 @testable import FestivalUI
@@ -126,7 +125,7 @@ struct UIKitLayoutReuseTests {
         let chromeSession = FestivalSession(factory: { throw FestivalAPIError.invalidResource })
         var chromeLayout = DeviceLayout.resolve(LayoutSignals(
             size: CGSize(width: 951, height: 669), widthClass: .regular,
-            safeAreaInsets: EdgeInsets(top: 0, leading: 0, bottom: 21, trailing: 71),
+            safeAreaInsets: FestivalEdgeInsets(top: 0, leading: 0, bottom: 21, trailing: 71),
             verticalBarEdge: .trailing, hinge: .fullyOpen
         ))
         let chromeFloatsPageTools = false
@@ -190,6 +189,7 @@ struct UIKitLayoutReuseTests {
             size: CGSize(width: 669, height: 951), widthClass: .regular,
             heightClass: .regular, hinge: .fullyOpen
         ))
+        grid.frame.size.width = WideColumns.minimumTwoColumnWidth - 1
         grid.prepare(width: grid.bounds.width)
         owner.view.layoutIfNeeded()
         grid.layoutIfNeeded()
@@ -745,14 +745,16 @@ struct UIKitLayoutReuseTests {
         defer { harness.unmount(window) }
         harness.openRootDetail()
         try await Task.sleep(for: .milliseconds(450))
-        #expect(harness.pageAdditionalInsets(at: 0, pane: .leading).right == -71)
+        let systemRight = window.safeAreaInsets.right
+        #expect(harness.pageAdditionalInsets(at: 0, pane: .leading).right == -(71 + systemRight))
+        #expect(harness.pageSafeAreaInsets(at: 0, pane: .leading).right == 0)
 
         harness.foldUnfolded()
         harness.pop()
         try await Task.sleep(for: .milliseconds(450))
 
         #expect(harness.pageAdditionalInsets(at: 0, pane: .leading).right == 0)
-        #expect(abs(harness.pageSafeAreaInsets(at: 0, pane: .leading).right - 84) < 0.5)
+        #expect(abs(harness.pageSafeAreaInsets(at: 0, pane: .leading).right - (84 + window.safeAreaInsets.right)) < 0.5)
     }
 
     @Test("Every page in a split pane shares its divider correction")

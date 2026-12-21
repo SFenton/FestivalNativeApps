@@ -105,18 +105,26 @@ actor RivalsMockService {
 
     private static func launch() async throws -> URL {
         _ = fst_registerRivalsMockCleanup
+        let (process, url) = try await isolated(arguments: [])
+        fst_rivalsMockProcess = process
+        return url
+    }
+
+    /// Start a private service for a test that changes the fixture's data or fault state.
+    /// - Parameter arguments: Fixture data or scenario flags.
+    /// - Returns: A process the test must terminate and its numeric loopback origin.
+    static func isolated(arguments: [String]) async throws -> (Process, URL) {
         let repoRoot = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent()
         let process = Process()
         process.currentDirectoryURL = repoRoot
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-        process.arguments = ["python3", "tools/mock_service.py", "--port", "0"]
+        process.arguments = ["python3", "tools/mock_service.py", "--port", "0"] + arguments
         let stdout = Pipe()
         process.standardOutput = stdout
         process.standardError = Pipe()
         try process.run()
-        fst_rivalsMockProcess = process
 
         let handle = stdout.fileHandleForReading
         // The ready-line read blocks, so it runs on a Dispatch thread rather than the Swift
@@ -124,7 +132,7 @@ actor RivalsMockService {
         // machines, which previously starved the read until the timeout fired.
         let gate = ResumeOnce()
         do {
-            return try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<URL, Error>) in
+            let url = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<URL, Error>) in
                 DispatchQueue.global().async {
                     let data = handle.availableData
                     guard let text = String(data: data, encoding: .utf8),
@@ -138,6 +146,7 @@ actor RivalsMockService {
                     gate.resume(continuation, with: .failure(RivalsMockServiceError.timedOut))
                 }
             }
+            return (process, url)
         } catch {
             process.terminate()
             throw error

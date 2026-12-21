@@ -1,6 +1,8 @@
 # What's New changelog — iPhone notes
 
-> **What:** the SwiftUI What's New sheet, its launch gate and Settings replay as built, decisions and open gaps. **Read when:** changing the changelog content, gate or sheet on iPhone. Spec: [spec.md](spec.md).
+> **What:** the UIKit What's New sheet, its launch gate and Settings replay. **Read when:** changing the changelog content, gate or sheet on iPhone. Spec: [spec.md](spec.md).
+
+UIKit exposes the version and section labels as headings, then each note as one text element in collection order. Exclude the decorative bullet. HIG `accessibility.md` (must): retain meaningful labels and traversal order at larger text sizes.
 
 The UIKit sheet uses the same Duo dismissal policy: a vertical rail keeps Close and
 removes the bottom Dismiss bar. The hidden footer releases its button's bottom
@@ -45,10 +47,10 @@ implementation remains native UIKit rather than web chrome.
 |---|---|---|
 | Notes | `FestivalCore/ReleaseNotes.swift` | Hardcoded (owner, 2026-12-07): iOS/iPadOS/Duo get one unheaded entry of category sections (Songs … Performance, General), macOS its first-release line. Edit with each App Store release |
 | Data + hash + seen store | `FestivalCore/Changelog.swift` | `Changelog.entries` = `ReleaseNotes.entries`; `hash(_:)` reproduces `calculateChangelogHash`; `emptyHash` never shows; `displayEntries` drops Manual; `ChangelogSeenStore` (`fst.changelog.seen.v1`, ≤1 KB, empty/oversized hash → unseen) |
-| Sheet | `Features/WhatsNew/WhatsNewSheet.swift` (macOS, hosted tests), `UIKit/Features/Settings/UKWhatsNew.swift` (iOS) | Each entry: an optional Title 3 semibold heading over Headline category headings (none for an unheaded section). UIKit accepts injected `entries` (default `Changelog.displayEntries()`), flattens them into stable semantic items and renders with `UKPinnedFadeCollectionView` + `UICollectionViewFlowLayout` + `UKWhatsNewLayoutCache` + bounded `UKIdentityReusePool` + diffable source. No pending state. `NavigationStack` inline title `What's New · <CFBundleShortVersionString>`, opaque `cardBackground` (page, nav bar, `presentationBackground`), bullets as primary text, **Dismiss** in an opaque `safeAreaInset(.bottom)` bar with a hairline (the list ends above it), toolbar ✕ |
-| Launch gate | `Features/WhatsNew/WhatsNewModifier.swift` | `.whatsNew(session:)` over `WhatsNewLauncher.shared` (tests inject their own); resolves once per process; waits `settleDelay` (700 ms) so the launch page's `.firstRun` claims first, then claims `FirstRunCenter` slot `whats-new`; re-checks whenever `activeKey` returns to nil; `onDismiss` stores `{version, hash}` and releases the slot |
-| Root hook | `App/FestivalRootView.swift` | One additive `.whatsNew(session: session)` line after the global-search sheet |
-| Replay | `Features/Settings/SettingsScreen.swift` | Version card row `fst.settings.whats-new` ("Show") |
+| Sheet | `UIKit/Features/Settings/UKWhatsNew.swift` | `UKWhatsNewViewController` flattens `Changelog.displayEntries()` into stable items. `UKSheetNavigationController` owns the title and Close. Keep Dismiss below the list except beside a vertical rail. |
+| Launch gate | `UIKit/Features/Settings/UKWhatsNew.swift` | `UKWhatsNewLaunch` waits for the first-run slot before presenting and records dismissal through `WhatsNewLauncher`. |
+| Root hook | `UIKit/Features/Settings/UKSettingsRoutes.swift` | Installs the sheet factory and per-shell launch owner. |
+| Replay | `UIKit/Features/Settings/UKSettingsViewController.swift` | Version card row `fst.settings.whats-new` ("Show") |
 
 ## Debug (`FST_DEBUG_WHATS_NEW`)
 

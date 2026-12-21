@@ -72,13 +72,7 @@ final class SettingsAccessibilityJourneyTests: XCTestCase {
         continueAfterFailure = false
         let app = launchSettings(largeText: false)
         try assertSettingsJoin(app, size: "default")
-        #if FST_UIKIT_PORT
         _ = try collectTopics(app, size: "default")
-        #else
-        assertTitleTapToggles(app, id: "fst.settings.reduce-motion", size: "default")
-        try auditRegion(app, size: "default")
-        _ = try collectRegion(app, size: "default", entries: Self.region)
-        #endif
         SongsUITestSupport.record(app, name: "settings-a11y-region-default")
     }
 
@@ -91,23 +85,13 @@ final class SettingsAccessibilityJourneyTests: XCTestCase {
         let regular = launchSettings(largeText: false)
         try assertSettingsJoin(regular, size: "default")
         let smallHeading = headingReading(regular, size: "default")
-        #if FST_UIKIT_PORT
         let small = try collectTopics(regular, size: "default")
-        #else
-        let small = try collectRegion(regular, size: "default", entries: Self.region)
-        #endif
         regular.terminate()
 
         let app = launchSettings(largeText: true)
         try assertSettingsJoin(app, size: "AX5")
         let largeHeading = headingReading(app, size: "AX5")
-        #if FST_UIKIT_PORT
         let large = try collectTopics(app, size: "AX5")
-        #else
-        assertTitleTapToggles(app, id: "fst.settings.reduce-motion", size: "AX5")
-        try auditRegion(app, size: "AX5")
-        let large = try collectRegion(app, size: "AX5", entries: Self.region)
-        #endif
         SongsUITestSupport.record(app, name: "settings-a11y-region-ax5")
 
         let smallLine = try XCTUnwrap(smallHeading.lineHeight, "No default reading of the Accessibility heading")
@@ -179,17 +163,10 @@ final class SettingsAccessibilityJourneyTests: XCTestCase {
             ]
         }
         app.launch()
-        #if FST_UIKIT_PORT
         XCTAssertTrue(
             app.buttons["fst.settings.topic.appSettings"].waitForExistence(timeout: FestivalApp.budget(20)),
             "Settings did not load"
         )
-        #else
-        XCTAssertTrue(
-            app.staticTexts["App Settings"].waitForExistence(timeout: FestivalApp.budget(20)),
-            "Settings did not load"
-        )
-        #endif
         XCTAssertFalse(app.buttons["fst.quick-links.open"].exists, "Settings must not offer Quick Links")
         return app
     }
@@ -208,7 +185,6 @@ final class SettingsAccessibilityJourneyTests: XCTestCase {
             app.buttons["fst.quick-links.open"].exists,
             "Settings unexpectedly offers Quick Links at \(size)", file: file, line: line
         )
-        #if FST_UIKIT_PORT
         let accessibility = app.buttons["fst.settings.topic.accessibility"]
         SongsUITestSupport.reveal(accessibility, in: app, scrollingUp: true)
         XCTAssertTrue(accessibility.isHittable, "Accessibility row unreachable at \(size)", file: file, line: line)
@@ -240,37 +216,17 @@ final class SettingsAccessibilityJourneyTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(itemShop.frame.height, Self.minimumTarget, file: file, line: line)
         XCTAssertFalse(app.switches["fst.settings.reduce-motion"].exists, "Topic list keeps controls in sub-pages",
                        file: file, line: line)
-        #else
-        let heading = app.staticTexts.matching(NSPredicate(format: "label == %@", "Accessibility")).firstMatch
-        SongsUITestSupport.reveal(heading, in: app, scrollingUp: true)
-        #endif
     }
 
     /// Vision's reading of the on-screen Accessibility heading.
     @MainActor
     private func headingReading(_ app: XCUIApplication, size: String) -> RecognizedText.Reading {
-        #if FST_UIKIT_PORT
         let heading = app.buttons["fst.settings.topic.accessibility"]
         XCTAssertTrue(heading.isHittable && heading.label == "Accessibility")
         XCTAssertGreaterThanOrEqual(heading.frame.height, Self.minimumTarget)
         return RecognizedText.recognizeLine("Accessibility", in: heading)
-        #else
-        let heading = app.staticTexts.matching(NSPredicate(format: "label == %@", "Accessibility"))
-            .allElementsBoundByIndex.first { $0.isHittable }
-        guard let heading else {
-            XCTFail("The Accessibility heading is not on screen at \(size)")
-            return RecognizedText.Reading(text: nil, lineHeight: nil)
-        }
-        let reading = RecognizedText.recognize(heading, label: "Accessibility", frame: heading.frame)
-        XCTAssertTrue(
-            RecognizedText.showsWhole("Accessibility", in: reading.text),
-            "The Accessibility heading is not drawn whole at \(size): '\(reading.text ?? "nothing")'"
-        )
-        return reading
-        #endif
     }
 
-    #if FST_UIKIT_PORT
     /// Check each topic's actual reading order, state and switches after opening it.
     @MainActor
     private func collectTopics(_ app: XCUIApplication, size: String) throws -> [String: Node] {
@@ -288,7 +244,6 @@ final class SettingsAccessibilityJourneyTests: XCTestCase {
         ShellUITestSupport.leaveSettingsTopic(in: app)
         return accessibility.merging(shop) { current, _ in current }
     }
-    #endif
 
     // MARK: - Touch target
 
@@ -488,9 +443,5 @@ final class SettingsAccessibilityJourneyTests: XCTestCase {
         }
         XCTContext.runActivity(named: "Contrast measured ≥ 4.5:1 at \(size): \(flagged.map(\.name))") { _ in }
         // Hand the region back to the reading-order walk with its heading on screen.
-        #if !FST_UIKIT_PORT
-        let heading = app.staticTexts.matching(NSPredicate(format: "label == %@", "Accessibility")).firstMatch
-        SongsUITestSupport.reveal(heading, in: app, scrollingUp: false)
-        #endif
     }
 }

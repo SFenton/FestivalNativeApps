@@ -34,10 +34,19 @@ final class NotificationsCenter {
     private var loadedPlayerName: String?
     /// Settings › Experimental Ranks; while off, experimental rank events are not
     /// surfaced (``NotificationExperimentalRanks``, pattern `experimental-ranks`).
-    private(set) var experimentalRanks = UserDefaults.standard.bool(forKey: ExperimentalRanks.storageKey)
+    /// Owners supply the setting before the first refresh and when it changes.
+    /// Retries reuse that value without reading preferences during construction.
+    private(set) var experimentalRanks = ExperimentalRanks.defaultValue
 
     /// Unread rows, newest first, for the badge count and "New" section.
     var unreadCount: Int { unreadIds.count }
+
+    /// - Parameter player: The current selection, which can change before a refresh starts.
+    /// - Returns: Only the matching account's badge count.
+    func unreadCount(for player: SelectedPlayerIdentity?) -> Int {
+        guard let player, player.accountId == accountId else { return 0 }
+        return unreadCount
+    }
 
     /// Creates a feed center backed by the supplied seen-state store.
     ///
@@ -186,6 +195,23 @@ extension FestivalSession {
         NotificationsRegistry.entries[key] = .init(session: self, center: created)
         return created
     }
+
+    #if DEBUG
+    /// Installs a notifications center for hosted tests only; the app never calls this.
+    /// Call before first use; a live entry keeps its existing center.
+    ///
+    /// - Parameter center: The center to install when this session has no live entry.
+    /// - Returns: `true` when installed; `false` when an existing center was kept.
+    func installNotificationsCenter(_ center: NotificationsCenter) -> Bool {
+        let key = ObjectIdentifier(self)
+        if let entry = NotificationsRegistry.entries[key], entry.session === self {
+            return false
+        }
+        NotificationsRegistry.entries = NotificationsRegistry.entries.filter { $0.value.session != nil }
+        NotificationsRegistry.entries[key] = .init(session: self, center: center)
+        return true
+    }
+    #endif
 
     /// Resolve a catalog `Song` for a notification's `songId`, for navigation.
     ///

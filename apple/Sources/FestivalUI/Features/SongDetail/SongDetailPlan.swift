@@ -3,7 +3,7 @@ import FestivalCore
 
 // MARK: - Song Detail plan
 
-/// The page's pure decisions, shared by the SwiftUI ``SongDetailScreen`` and the UIKit port:
+/// The page's pure decisions, shared by the native Song Detail renderers:
 /// which charts are listed, which have paths, the Quick Links order and the card captions.
 enum SongDetailPlan {
     /// Every chart the song supports, in `Instrument` order.
@@ -14,7 +14,7 @@ enum SongDetailPlan {
         Instrument.allCases.filter(song.supports)
     }
 
-    /// Charts that get a leaderboard preview card: charted and enabled in Settings.
+    /// Instruments that get a leaderboard preview card: charted and enabled in Settings.
     ///
     /// - Parameters:
     ///   - song: The catalogue record.

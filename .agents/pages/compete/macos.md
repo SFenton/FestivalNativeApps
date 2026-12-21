@@ -1,0 +1,13 @@
+# Compete — macOS notes
+
+> Native AppKit Compete loading, previews and split behavior; read when changing the Mac Compete hub.
+
+- Follow [Rival rows](../../patterns/rival-rows.md) on disappearance. An interrupted request group must not retain in-flight keys in the model used by a returning page.
+- `AKCompeteController` reuses `CompeteHubModel`: one page gate waits for the supported ranking scopes and rivals. The page-wide error is only for all leaderboard failures; each independent rivals failure keeps its own Retry.
+- Returning to a settled Compete failure retries only failed scopes, keeping loaded boards and rivals; a fully successful return preserves the mounted rows and reading position. The comparison pages render detail independently of catalogue lookup: a held or failed lookup cannot block categories, View All or the song list; only matched catalogue songs are actionable.
+- Rivals hub Quick Links include only populated groups, in page order; pending and failed sections remain visible for their own status and Retry but do not enter the chooser. The entry appears only when at least two populated groups exist.
+- The Leaderboards section precedes Rivals. Each supported combo comes before its constituent charts; previews and the selected player's own rank use the shared `CompetePreviewSpotlight` policy. Rival rows select detail in the eligible trailing pane; View All Rivals and full leaderboard buttons push full pages.
+- A native ranking preview fits songs once for its whole section, including its separate selected-player row. The measured table width excludes 14 pt on each side; counts disappear together when the widest name and numeric columns would crowd, stay spoken in the row, and return together when space permits. Resizing rebinds realized rows without rereading or reloading the table; a scroll never reruns that decision.
+- A change of selected account, publication or visible charts invalidates in place. The no-player state offers Choose Profile; no instruments has an explicit Settings explanation, never fabricated rankings.
+- With no visible charts, the native page keeps separate Settings guidance for Leaderboards and Rivals, without starting either read. Rivals rows retain their own scope and follow an already-visible detail selection; full-board and View All actions stay ordinary pushes.
+- HIG `references/hig/lists-and-tables.md`: "Make it easy to choose an item and act on it" (**should**); `references/hig/layout.md`: "rows/containers may grow to avoid clipping/overlap and allow multiple lines" (**should**); `references/hig/toolbars.md`: every page toolbar item has an equivalent menu command (**must**); [split panes](../../patterns/split-panes.md) owns the on-demand boundary.

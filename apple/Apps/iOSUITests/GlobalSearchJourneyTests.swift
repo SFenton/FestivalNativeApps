@@ -626,7 +626,6 @@ final class GlobalSearchJourneyTests: XCTestCase {
         XCTAssertFalse(app.buttons["Retry"].exists, "All empty state offered Retry")
     }
 
-    #if FST_UIKIT_PORT
     /// The keyboard's native Search key dismisses editing even when the results cannot scroll.
     @MainActor
     func testSearchKeyDismissesForEmptyAndSingleSongResults() {
@@ -710,7 +709,6 @@ final class GlobalSearchJourneyTests: XCTestCase {
             closeSearch(in: app)
         }
     }
-    #endif
 }
 
 private extension String {

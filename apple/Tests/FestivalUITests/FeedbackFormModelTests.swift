@@ -1,6 +1,8 @@
 import CoreGraphics
+import Darwin
 import Foundation
 import ImageIO
+import os
 import Testing
 import UniformTypeIdentifiers
 @testable import FestivalCore
@@ -59,6 +61,57 @@ private struct HangingTransport: HTTPTransport {
         try await Task.sleep(for: .seconds(60))
         throw URLError(.timedOut)
     }
+}
+
+/// Holds the upload and never resumes on cancel (noncooperative) until `release()`.
+private actor HeldUploadTransport: HTTPUploadTransport {
+    private var held: CheckedContinuation<HTTPResult, Error>?
+    private var heldProgress: (@Sendable (Double) -> Void)?
+    private var released = false
+    private(set) var started = false
+    private(set) var cancelled = false
+    private(set) var uploads = 0
+    private(set) var unexpected = 0
+    private(set) var bodyURL: URL?
+    var isHeld: Bool { held != nil }
+
+    func upload(_ request: URLRequest, fromFile fileURL: URL,
+                progress: @escaping @Sendable (Double) -> Void) async throws -> HTTPResult {
+        let parts = request.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }
+        guard request.httpMethod == "POST", parts?.scheme == "http", parts?.host == "127.0.0.1",
+              parts?.port == 1, parts?.path == "/api/feedback" else {
+            unexpected += 1
+            throw URLError(.unsupportedURL)
+        }
+        uploads += 1
+        bodyURL = fileURL
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                guard !released else { continuation.resume(throwing: CancellationError()); return }
+                held = continuation
+                heldProgress = progress
+                started = true
+                progress(0.5)
+            }
+        } onCancel: { Task { await self.noteCancelled() } }
+    }
+
+    func send(_ request: URLRequest) async throws -> HTTPResult {
+        unexpected += 1
+        throw URLError(.unsupportedURL)
+    }
+
+    func fireHeld(_ fraction: Double) { heldProgress?(fraction) }
+
+    func release() {
+        released = true
+        let continuation = held
+        held = nil
+        heldProgress = nil
+        continuation?.resume(throwing: CancellationError())
+    }
+
+    private func noteCancelled() { cancelled = true }
 }
 
 @MainActor
@@ -129,6 +182,110 @@ private func waitUntil(_ condition: () -> Bool) async {
     while !condition(), ContinuousClock.now < deadline {
         try? await Task.sleep(for: .milliseconds(10))
     }
+}
+
+/// A session that reaches only `transport` and a never-written suite.
+@MainActor
+private func isolatedSession(_ transport: HeldUploadTransport,
+                             factoryCalls: OSAllocatedUnfairLock<Int>) throws -> FestivalSession {
+    let suite = try #require(UserDefaults(suiteName: "fst-feedback-life-\(UUID().uuidString)"))
+    let client = try FestivalAPI(baseURL: try #require(URL(string: "http://127.0.0.1:1")), transport: transport)
+    return FestivalSession(
+        factory: { factoryCalls.withLock { $0 += 1 }; return client },
+        artwork: ArtworkCache(transport: transport, bulkTransport: transport,
+                              networkGate: .open(preferences: suite, notificationCenter: NotificationCenter())),
+        artworkSettingsStorage: suite
+    )
+}
+
+private struct OwnedFeedbackBody {
+    let path: String
+    let device: dev_t
+    let inode: ino_t
+}
+
+private func isRegularSingleLink(_ info: stat) -> Bool {
+    (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG) && info.st_nlink == 1
+}
+
+/// Verifies the fake's body and its marker before treating the file as owned.
+private func verifiedFeedbackBody(_ url: URL?, marker: String) -> OwnedFeedbackBody? {
+    guard let url, url.isFileURL, !url.hasDirectoryPath,
+          url.host == nil || url.host == "",
+          !url.pathComponents.contains("..") else { return nil }
+    let parent = url.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL
+    let temporary = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().standardizedFileURL
+    let name = url.lastPathComponent
+    let prefix = "fst-feedback-"
+    let suffix = ".multipart"
+    guard parent.path == temporary.path, name.hasPrefix(prefix), name.hasSuffix(suffix) else { return nil }
+    let start = name.index(name.startIndex, offsetBy: prefix.count)
+    let end = name.index(name.endIndex, offsetBy: -suffix.count)
+    guard start <= end else { return nil }
+    let stem = String(name[start..<end])
+    guard let uuid = UUID(uuidString: stem), uuid.uuidString == stem else { return nil }
+
+    let path = temporary.appendingPathComponent(name).path
+    var before = stat()
+    guard path.withCString({ Darwin.lstat($0, &before) }) == 0,
+          isRegularSingleLink(before) else { return nil }
+    let fd = path.withCString { Darwin.open($0, O_RDONLY | O_NOFOLLOW | O_NONBLOCK) }
+    guard fd >= 0 else { return nil }
+    defer { _ = Darwin.close(fd) }
+    var opened = stat()
+    guard Darwin.fstat(fd, &opened) == 0, isRegularSingleLink(opened),
+          opened.st_dev == before.st_dev, opened.st_ino == before.st_ino,
+          opened.st_size > 0, opened.st_size <= 65_536 else { return nil }
+    var bytes = [UInt8](repeating: 0, count: Int(opened.st_size))
+    var offset = 0
+    var interruptions = 0
+    while offset < bytes.count {
+        let count = bytes.withUnsafeMutableBytes { buffer in
+            Darwin.read(fd, buffer.baseAddress!.advanced(by: offset), buffer.count - offset)
+        }
+        if count < 0 && errno == EINTR && interruptions < 16 {
+            interruptions += 1
+            continue
+        }
+        guard count > 0 else { return nil }
+        offset += count
+    }
+    guard Data(bytes).range(of: Data(marker.utf8)) != nil else { return nil }
+    return OwnedFeedbackBody(path: path, device: opened.st_dev, inode: opened.st_ino)
+}
+
+/// Checks absence without interpreting other lookup failures as absence.
+private func feedbackBodyAbsent(_ body: OwnedFeedbackBody?) -> Bool {
+    guard let body else { return false }
+    var info = stat()
+    let result = body.path.withCString { Darwin.lstat($0, &info) }
+    return result == -1 && errno == ENOENT
+}
+
+private enum FeedbackBodyCleanup {
+    case ok, statError, changedIdentity, unlinkError
+}
+
+/// Removes only the confirmed file if production did not already remove it.
+private func cleanOwnedFeedbackBody(_ body: OwnedFeedbackBody?) -> FeedbackBodyCleanup {
+    guard let body else { return .ok }
+    var info = stat()
+    let result = body.path.withCString { Darwin.lstat($0, &info) }
+    if result == -1 { return errno == ENOENT ? .ok : .statError }
+    guard result == 0, isRegularSingleLink(info),
+          info.st_dev == body.device, info.st_ino == body.inode else { return .changedIdentity }
+    return body.path.withCString { Darwin.unlink($0) } == 0 ? .ok : .unlinkError
+}
+
+/// Polls `condition` until it holds, `limit` passes or the task is cancelled.
+@MainActor
+private func within(_ limit: Duration = .seconds(5), _ condition: @MainActor () async -> Bool) async -> Bool {
+    let deadline = ContinuousClock.now.advanced(by: limit)
+    while !Task.isCancelled, ContinuousClock.now < deadline {
+        if await condition() { return true }
+        try? await Task.sleep(for: .milliseconds(10))
+    }
+    return await condition()
 }
 
 // MARK: - Tests
@@ -498,12 +655,74 @@ struct FeedbackFormModelTests {
     func purge() async throws {
         let source = try sourceImage("shot.png")
         defer { try? FileManager.default.removeItem(at: source.deletingLastPathComponent()) }
-        let model = FeedbackFormModel(kind: .bug)
-        await model.importFiles(.success([source]))
-        let copy = try #require(model.attachments.first?.fileURL)
-        FeedbackFormModel.purgeStagedMedia()
-        #expect(!FileManager.default.fileExists(atPath: copy.path))
-        #expect(!FileManager.default.fileExists(atPath: FeedbackPickedMedia.stagingFolder.path))
+        let other = FeedbackFormModel(kind: .bug)
+        defer { other.discardMedia() }
+        await other.importFiles(.success([source]))
+        let retained = try #require(other.attachments.first?.fileURL)
+        try await FeedbackPickedMedia.$stagingScope.withValue(UUID()) {
+            let model = FeedbackFormModel(kind: .bug)
+            await model.importFiles(.success([source, source]))
+            try #require(model.attachments.count == 2)
+            FeedbackFormModel.purgeStagedMedia()
+            for copy in model.attachments { #expect(!FileManager.default.fileExists(atPath: copy.fileURL.path)) }
+            #expect(!FileManager.default.fileExists(atPath: FeedbackPickedMedia.stagingFolder.path))
+        }
+        #expect(FileManager.default.fileExists(atPath: retained.path))
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: ["stop", "dismiss"])
+    func heldUploadReleasesForm(exit: String) async throws {
+        let fake = HeldUploadTransport()
+        let factoryCalls = OSAllocatedUnfairLock(initialState: 0)
+        var session: FestivalSession? = try isolatedSession(fake, factoryCalls: factoryCalls)
+        weak var weakSession = session
+        var model: FeedbackFormModel? = validBug()
+        let marker = "held-upload-\(exit)-\(UUID().uuidString)"
+        model?.descriptionText = marker
+        weak var weakModel = model
+        var ownedBody: OwnedFeedbackBody?
+        defer {
+            let cleanup = cleanOwnedFeedbackBody(ownedBody)
+            #expect(cleanup == .ok)
+        }
+        #expect(factoryCalls.withLock { $0 } == 0)
+        // From submit to release(): no `try`, `#require` or early return.
+        if let session { model?.submit(session: session, platform: .macos) }
+        session = nil
+        #expect(await within { await fake.started })
+        let progressObserved = await within { model?.phase == .submitting(0.5) }
+        #expect(progressObserved)
+        if exit == "stop" {
+            model?.cancelSubmit()
+            let returnedToEditing = model?.phase == .editing
+            let acceptsMedia = model?.acceptsMedia == true
+            #expect(returnedToEditing)
+            #expect(acceptsMedia)
+        } else {
+            model?.discardMedia()
+        }
+        #expect(await within { await fake.cancelled })
+        #expect(await fake.isHeld)
+        ownedBody = verifiedFeedbackBody(await fake.bodyURL, marker: marker)
+        let bodyVerified = ownedBody != nil
+        #expect(bodyVerified)
+        model = nil
+        let modelReleasedWhileHeld = await within { weakModel == nil }
+        #expect(modelReleasedWhileHeld)
+        #expect(await fake.isHeld)
+        await fake.fireHeld(0.9)
+        let modelStillReleased = weakModel == nil
+        #expect(modelStillReleased)
+        await fake.release()
+        let sessionReleased = await within { weakSession == nil }
+        #expect(sessionReleased)
+        let modelReleasedAfterUpload = await within { weakModel == nil }
+        #expect(modelReleasedAfterUpload)
+        let bodyAbsent = await within { feedbackBodyAbsent(ownedBody) }
+        #expect(bodyAbsent)
+        #expect(await fake.uploads == 1)
+        #expect(await fake.unexpected == 0)
+        #expect(factoryCalls.withLock { $0 } == 1)
     }
 }
 

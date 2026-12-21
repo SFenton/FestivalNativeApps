@@ -1,5 +1,4 @@
 import Foundation
-import SwiftUI
 import Testing
 @testable import FestivalCore
 @testable import FestivalUI
@@ -300,30 +299,7 @@ private func selectedFixtureSong() throws -> (song: Song, season: Int) {
     #expect(!date.contains("unavailable"))
 }
 
-/// A real SwiftUI host must lay out each selected and unavailable score state.
-@MainActor
-@Test func profileSummaryStatesRenderWithoutInventingAnonymousScores() throws {
-    let profiles = try selectedFixtureProfiles()
-    let first = try #require(profiles["fixture-player-1"])
-    let score = try #require(first.scores.first)
-    let searched = try JSONDecoder().decode(PlayerSearchResult.self, from: Data("""
-    {"accountId":"fixture-player-1","displayName":"Fixture Player 1"}
-    """.utf8))
-    let player = try SelectedPlayerIdentity(searchResult: searched)
-    for state: SelectedPlayerLoadState in [
-        .loading, .available, .syncing, .failed("Synthetic 403")
-    ] {
-        let summary = SongProfileSummary(
-            player: player, chart: .lead, chartAvailable: true,
-            score: state == .available ? score : nil, state: state,
-            visibility: SongMetadataVisibility(),
-            songId: "fixture-pulse"
-        )
-        let rendered = ImageRenderer(content: summary.frame(width: 390, height: 110))
-        rendered.scale = 1
-        #expect(rendered.cgImage?.width == 390)
-    }
-}
+/// A real legacy renderer host must lay out each selected and unavailable score state.
 
 /// Invalid field identities must never read like a real tier or made-up percentage.
 @Test func invalidMetadataFieldsStayExplicitInSpeechAndFallbacks() {

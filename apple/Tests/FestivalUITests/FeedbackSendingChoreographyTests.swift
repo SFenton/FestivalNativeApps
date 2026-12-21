@@ -103,7 +103,8 @@ import Testing
                 == [.init(delay: 0, fade: nil, presentation: .status(.filing), announces: true)])
         #expect(Choreography.plan(from: .status(.filing), to: .form, reduceMotion: true)
                 == [.init(delay: 0, fade: nil, presentation: .editing, announces: false)])
-        #expect(Choreography.animation(nil) == nil)
+        #expect(Choreography.plan(from: .editing, to: .status(uploading), reduceMotion: true)
+                .allSatisfy { $0.fade == nil && $0.delay == 0 })
     }
 
     /// A new target mid-sequence replans from where the fades are: filing arriving while the

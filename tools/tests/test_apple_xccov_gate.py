@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from tools.apple_xccov_gate import (
-    TARGET_SOURCES, collect_result, device_identity, line_hits, main,
+    TARGET_SOURCES, collect_result, device_identity, entirely_macos_guarded, line_hits, main,
     union_lines, validate_result_devices,
 )
 
@@ -31,7 +31,7 @@ class XcodeCoverageTests(unittest.TestCase):
             union_lines([{"A.swift": {1: True}}, {"A.swift": {2: True}}])
 
     def test_archive_must_agree_with_xcode_report(self):
-        """SwiftUI specialization totals may exceed unique lines, never trail them."""
+        """Compiler specialization totals may exceed unique lines, never trail them."""
         source = Path("/fixture/UI.swift")
         archive = {str(source): [
             {"line": 1, "isExecutable": True, "executionCount": 2},
@@ -181,11 +181,12 @@ class XcodeCoverageTests(unittest.TestCase):
             result = root / "result.xcresult"
             result.mkdir()
             ui = root / "apple/Sources/FestivalUI/UIKit/NewView.swift"
-            mac = root / "apple/Sources/FestivalUI/Mac/MacRootView.swift"
+            mac = root / "apple/Sources/FestivalUI/Mac/MacAppModel.swift"
             app = root / "apple/Apps/iOS/App.swift"
             for path in (ui, mac, app):
                 path.parent.mkdir(parents=True)
                 path.touch()
+            mac.write_text("#if os(macOS)\nlet a = 1\n#endif\n", encoding="utf-8")
             target = {"name": "FestivalUI", "files": []}
             report = {"targets": [target, {"name": "FestivalMobile.app", "files": [
                 {"path": str(app), "coveredLines": 0, "executableLines": 0}
@@ -204,6 +205,74 @@ class XcodeCoverageTests(unittest.TestCase):
                         app.relative_to(root).as_posix(): {},
                     }, 1, ("iPhone", "phone")),
                 )
+
+    def test_only_entirely_guarded_appkit_files_may_be_absent_on_ios(self):
+        """New native Mac files are optional only when there is no iOS branch."""
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            native = root / "apple/Sources/FestivalUI/Mac/AppKit/Features/Songs/AKSongs.swift"
+            shared = root / "apple/Sources/FestivalUI/Mac/Legacy.swift"
+            active = root / "apple/Sources/FestivalUI/UIKit/Active.swift"
+            for path in (native, shared, active):
+                path.parent.mkdir(parents=True, exist_ok=True)
+            native.write_text('#if os(macOS)\nimport AppKit\n#if DEBUG\nlet a = 1\n#else\nlet a = 2\n#endif\n#endif\n', encoding="utf-8")
+            self.assertTrue(entirely_macos_guarded(native))
+            for text in (
+                'import AppKit\n#if os(macOS)\nlet a = 1\n#endif',
+                '#if os(macOS)\nlet a = 1\n#endif\nlet b = 2',
+                '#if os(macOS)\nlet a = 1\n#else\nlet a = 2\n#endif',
+                '#if os(macOS)\n#if DEBUG\nlet a = 1\n#endif',
+                '#if os(iOS) || os(macOS)\nlet a = 1\n#endif',
+                '#if os(macOS)\nlet a = 1\n#endif\n/* open',
+            ):
+                native.write_text(text, encoding="utf-8")
+                self.assertFalse(entirely_macos_guarded(native), text)
+            native.write_text('/* outer /* nested */ */\n#if os(macOS)\nlet a = #"""\n#endif\n"""#\n#endif\n// end', encoding="utf-8")
+            self.assertTrue(entirely_macos_guarded(native))
+            for path in (shared, active):
+                path.write_text('#if os(macOS)\nlet a = 1\n#endif', encoding="utf-8")
+                self.assertFalse(entirely_macos_guarded(path))
+            probe = root / "apple/Sources/FestivalUI/Mac/AppKit/Perf/AKMacPerf.swift"
+            probe.parent.mkdir(parents=True)
+            probe.write_text("#if os(macOS) && FST_PERF_MAC_DRIVER\nlet a = 1\n#endif\n")
+            self.assertTrue(entirely_macos_guarded(probe))
+            probe.write_text("#if os(macOS) && FST_PERF_MAC_DRIVER\n#else\nlet a = 2\n#endif\n")
+            self.assertFalse(entirely_macos_guarded(probe))
+            probe.unlink()
+            for name in ("MacAppModel.swift", "MacDebugHooks.swift"):
+                path = root / "apple/Sources/FestivalUI/Mac" / name
+                path.write_text('#if os(macOS)\nlet a = 1\n#endif', encoding="utf-8")
+                self.assertTrue(entirely_macos_guarded(path), name)
+                path.write_text('#if os(macOS)\nlet a = 1\n#endif\nlet iOS = 2', encoding="utf-8")
+                self.assertFalse(entirely_macos_guarded(path), name)
+            native.unlink()
+            native.write_text('#if os(macOS)\nimport AppKit\n#endif', encoding="utf-8")
+            result = root / "result.xcresult"
+            result.mkdir()
+            app = root / "apple/Apps/iOS/App.swift"
+            app.parent.mkdir(parents=True)
+            app.touch()
+            summary = {"result": "Passed", "passedTests": 1, "startTime": 1,
+                       "devicesAndConfigurations": [{"device": {
+                           "platform": "iOS Simulator", "modelName": "iPhone 18", "deviceId": "phone"}}]}
+            targets = {"targets": [
+                {"name": "FestivalUI", "files": []},
+                {"name": "FestivalMobile.app", "files": [
+                    {"path": str(app), "coveredLines": 0, "executableLines": 0}]},
+            ]}
+            with patch("tools.apple_xccov_gate.xcode_json", side_effect=[summary, targets]):
+                with self.assertRaisesRegex(ValueError, "source mismatch.*UIKit/Active.swift"):
+                    collect_result(result, root)
+            native.write_text('#if os(macOS)\nimport AppKit\n#endif\nlet ios = 1', encoding="utf-8")
+            targets["targets"][0]["files"] = [
+                {"path": str(active), "coveredLines": 0, "executableLines": 0},
+                {"path": str(shared), "coveredLines": 0, "executableLines": 0},
+            ]
+            with patch("tools.apple_xccov_gate.xcode_json", side_effect=[
+                summary, targets, {str(active): []}, {str(shared): []},
+            ]):
+                with self.assertRaisesRegex(ValueError, "source mismatch.*AKSongs.swift"):
+                    collect_result(result, root)
 
 
 if __name__ == "__main__":

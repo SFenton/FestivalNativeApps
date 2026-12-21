@@ -15,6 +15,6 @@ xcrun llvm-cov export \
     --instr-profile="$PROFILE" --format=text \
     > "$PRODUCTS/codecov/FestivalApple-merged.json"
 
-python3 "$ROOT/tools/coverage_gate.py" --language swift \
+python3 "$ROOT/tools/coverage_gate.py" --language swift --swiftpm-macos \
     --report "$PRODUCTS/codecov/FestivalApple-merged.json"
 (cd "$ROOT" && python3 -m tools.contrast_gate)

@@ -4,7 +4,7 @@ import FestivalCore
 // MARK: - Settings copy
 
 /// Strings and small state mappings the Settings page computes inline, shared by the
-/// SwiftUI ``SettingsScreen`` and the UIKit port so both read and say the same thing.
+/// native Settings renderers so both read and say the same thing.
 enum SettingsCopy {
     /// The Accessibility card's description.
     ///

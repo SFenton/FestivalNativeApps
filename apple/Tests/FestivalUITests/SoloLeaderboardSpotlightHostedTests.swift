@@ -1,13 +1,10 @@
 #if os(macOS)
 import AppKit
 import Foundation
-import SwiftUI
 import Testing
 @testable import FestivalCore
 @testable import FestivalUI
 import FestivalDesign
-
-// MARK: - Fixture transport
 
 /// Keyless fixture transport for `SoloLeaderboardScreen` spotlight hosted renders:
 /// publication plus a minimal `/api/player/{accountId}` compact profile envelope,
@@ -77,15 +74,11 @@ func spotlightFixtureLeaderboard(spotlightRank: Int?) throws -> LeaderboardPaylo
     )
 }
 
-/// Select the fixture spotlight player through the real `viewPlayer`/`selectPlayer`
-/// path, so `FestivalSession.selectedPlayerScores` is populated exactly as it would
-/// be after the operator picks a profile — never hand-assembled.
-///
-/// - Returns: A session with the fixture player selected and its score index loaded.
 @MainActor
 func spotlightSelectedSession() async throws -> FestivalSession {
     let transport = HostedSoloSpotlightTransport()
-    let client = try FestivalAPI(transport: transport)
+    let origin = try #require(URL(string: "http://127.0.0.1:48123"))
+    let client = try FestivalAPI(baseURL: origin, transport: transport)
     let session = FestivalSession(factory: { client })
     let result = try JSONDecoder().decode(PlayerSearchResult.self, from: Data("""
     {"accountId":"fixture-spotlight-player","displayName":"Spotlight Player"}
@@ -93,102 +86,5 @@ func spotlightSelectedSession() async throws -> FestivalSession {
     try session.selectPlayer(result, from: await session.viewPlayer(result))
     #expect(session.playerLoadState == .available)
     return session
-}
-
-// MARK: - Hosted renders
-
-/// The selected player's row is highlighted in place and the footer shows their
-/// score without a jump control when they are already visible on the page.
-@MainActor
-@Test func soloLeaderboardHighlightsVisibleSelectedRowWithoutJumpControl() async throws {
-    let session = try await spotlightSelectedSession()
-    let song = try spotlightFixtureSong()
-    let payload = try spotlightFixtureLeaderboard(spotlightRank: 3)
-    let size = CGSize(width: 402, height: 900)
-    let host = nativeHostedView(
-        NavigationStack {
-            SoloLeaderboardScreen(
-                song: song, instrument: .lead, session: session,
-                initialPage: 1, path: .constant([]), initialState: .loaded(payload)
-            )
-        }
-        .frame(width: size.width, height: size.height)
-        .preferredColorScheme(.dark),
-        size: size
-    )
-    let window = nativeHostedWindow(host, size: size)
-    defer { window.orderOut(nil) }
-    let image = try await nativeHostedSettle(host, untilText: ["Fixture Pulse", "Your rank"], timeout: .seconds(60))
-    _ = try nativeHostedPNG(
-        image, filename: "song-leaderboard-spotlight-visible.png",
-        environment: "FST_LEADERBOARDS_RENDER_OUT"
-    )
-    assertRendersContent(
-        host, image: image, containing: ["Fixture Pulse", "Your rank"], notContaining: ["Jump to"]
-    )
-}
-
-/// A selected player not visible on the current page gets a footer with a jump
-/// control that moves to the page containing their rank.
-@MainActor
-@Test func soloLeaderboardShowsJumpControlWhenSelectedRowIsOffPage() async throws {
-    let session = try await spotlightSelectedSession()
-    let song = try spotlightFixtureSong()
-    let payload = try spotlightFixtureLeaderboard(spotlightRank: nil)
-    let size = CGSize(width: 402, height: 900)
-    let host = nativeHostedView(
-        NavigationStack {
-            SoloLeaderboardScreen(
-                song: song, instrument: .lead, session: session,
-                initialPage: 1, path: .constant([]), initialState: .loaded(payload)
-            )
-        }
-        .frame(width: size.width, height: size.height)
-        .preferredColorScheme(.dark),
-        size: size
-    )
-    let window = nativeHostedWindow(host, size: size)
-    defer { window.orderOut(nil) }
-    let image = try await nativeHostedSettle(host, untilText: ["Fixture Pulse", "Jump to"], timeout: .seconds(60))
-    _ = try nativeHostedPNG(
-        image, filename: "song-leaderboard-spotlight-jump.png",
-        environment: "FST_LEADERBOARDS_RENDER_OUT"
-    )
-    assertRendersContent(host, image: image, containing: ["Fixture Pulse", "Jump to"])
-    // Rank 57 at page size 25 is page 3, matching `LeaderboardPaging.page(forRank:pageSize:)`.
-    #expect(LeaderboardPaging.page(forRank: 57, pageSize: 25) == 3)
-}
-
-/// No selected player (or one with no score on this song) shows neither row
-/// highlight nor footer.
-@MainActor
-@Test func soloLeaderboardShowsNoSpotlightWithoutASelectedScore() async throws {
-    let session = FestivalSession(factory: { throw FestivalAPIError.invalidResource })
-    let song = try spotlightFixtureSong()
-    let payload = try spotlightFixtureLeaderboard(spotlightRank: nil)
-    let size = CGSize(width: 402, height: 900)
-    let host = nativeHostedView(
-        NavigationStack {
-            SoloLeaderboardScreen(
-                song: song, instrument: .lead, session: session,
-                initialPage: 1, path: .constant([]), initialState: .loaded(payload)
-            )
-        }
-        .frame(width: size.width, height: size.height)
-        .preferredColorScheme(.dark),
-        size: size
-    )
-    let window = nativeHostedWindow(host, size: size)
-    defer { window.orderOut(nil) }
-    let image = try await nativeHostedSettle(host, untilText: ["Fixture Pulse", "#1, Row 1"], timeout: .seconds(60))
-    _ = try nativeHostedPNG(
-        image, filename: "song-leaderboard-spotlight-none.png",
-        environment: "FST_LEADERBOARDS_RENDER_OUT"
-    )
-    assertRendersContent(
-        host, image: image,
-        containing: ["Fixture Pulse", "#1, Row 1"],
-        notContaining: ["Your rank", "Jump to"]
-    )
 }
 #endif

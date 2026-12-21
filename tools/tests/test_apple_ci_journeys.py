@@ -30,6 +30,20 @@ WORKFLOW = ROOT / ".github" / "workflows" / "apple-ci.yml"
 UITESTS = ROOT / "apple" / "Apps" / "iOSUITests"
 IPAD_UITESTS = ROOT / "apple" / "Apps" / "iPadOSUITests"
 PROJECT = ROOT / "apple" / "project.yml"
+HOSTED_STEP_NAME = "Hosted Mac tests (explicit loopback fixture)"
+EXPECTED_TRIGGER_PATHS = [
+    "apple/**",
+    "contracts/**",
+    "tools/*.py",
+    "tools/*.sh",
+    "tools/*.swift",
+    "tools/release/**",
+    "tools/visual/**",
+    ".github/workflows/apple-ci.yml",
+    ".github/workflows/macos-release.yml",
+    ".github/workflows/store-release.yml",
+    ".github/workflows/version-bump.yml",
+]
 FILTER_JOURNEYS = (
     "SongsFilterAccessibilityJourneyTests/testNoProfileGeneralFiltersPassAccessibilityAudit",
     "SongsFilterAccessibilityJourneyTests/testDynamicTypeAuditWithShopHidden",
@@ -47,6 +61,119 @@ BLOCKS = {
     "SCROLL_EDGE_JOURNEYS": UITESTS,
     "SCROLL_EDGE_IPAD_JOURNEYS": UITESTS,
 }
+
+
+def trigger_paths(text: str, event: str) -> list[str]:
+    """Read ordered paths from one top-level workflow event without interpreting globs.
+
+    Args:
+        text: The workflow source.
+        event: The event under ``on:``.
+
+    Returns:
+        The event's path entries, in declaration order.
+    """
+    lines = text.splitlines()
+    if "on:" not in lines:
+        return []
+    in_event = in_paths = False
+    paths = []
+    for line in lines[lines.index("on:") + 1:]:
+        if line.startswith("  ") and not line.startswith("   ") and line.strip():
+            if in_event:
+                break
+            in_event = line == f"  {event}:"
+        elif in_event and line == "    paths:":
+            in_paths = True
+        elif in_paths:
+            if line.startswith("      - "):
+                paths.append(line[len("      - "):].strip("'\""))
+            elif line.strip() and not line.startswith("      "):
+                break
+    return paths
+
+
+def hosted_step(text: str) -> str:
+    """Extract the hosted Mac step by its exact name through the next step or GUI job.
+
+    Args:
+        text: The workflow source.
+
+    Returns:
+        The named step, or an empty string when its exact name does not occur once.
+    """
+    marker = f"      - name: {HOSTED_STEP_NAME}"
+    lines = text.splitlines(keepends=True)
+    starts = [index for index, line in enumerate(lines) if line.rstrip("\n") == marker]
+    if len(starts) != 1:
+        return ""
+    start = starts[0]
+    for index in range(start + 1, len(lines)):
+        if lines[index].startswith("      - ") or lines[index] == "  macos-gui:\n":
+            return "".join(lines[start:index])
+    return "".join(lines[start:])
+
+
+def hosted_fixture_problems(step: str) -> list[str]:
+    """Check the ordered, fail-safe hosted fixture contract without running it.
+
+    Args:
+        step: The hosted step text.
+
+    Returns:
+        Problems with required non-comment lines, their order or forbidden tokens.
+    """
+    lines = [line.strip() for line in step.splitlines() if line.strip() and not line.strip().startswith("#")]
+    expected = [
+        f"- name: {HOSTED_STEP_NAME}",
+        "set -euo pipefail",
+        'log="$RUNNER_TEMP/mock-macos.log"',
+        ': > "$log"',
+        'python3 ../tools/mock_service.py --port 0 > "$log" 2>&1 &',
+        "status=$?",
+        'kill "$fixture" 2>/dev/null || true',
+        'wait "$fixture" 2>/dev/null || true',
+        'if [ "$status" -ne 0 ]; then cat "$log" >&2 || true; fi',
+        'exit "$status"',
+        "trap cleanup EXIT",
+        r"""port=$(awk '/^Local test fixture service on 127\.0\.0\.1:[1-9][0-9]?[0-9]?[0-9]?[0-9]?$/ { sub(/^.*:/, ""); print; exit }' "$log")""",
+        'kill -0 "$fixture"',
+        'test -n "$port"',
+        'test "$port" -le 65535',
+        'kill -0 "$fixture"',
+        'curl --fail --silent --show-error --max-time 10 --noproxy 127.0.0.1 "http://127.0.0.1:$port/api/songs" > /dev/null',
+        'export FST_API_BASE_URL="http://127.0.0.1:$port"',
+        "python3 ../tools/swift_test_selection.py --suite AKJourneyShellTests",
+        "python3 ../tools/swift_test_selection.py --suite AKJourneyPagesTests",
+    ]
+    problems = []
+    for line in expected:
+        if line == 'kill -0 "$fixture"':
+            if lines.count(line) != 2:
+                problems.append(f"expected exactly two lines: {line}")
+        elif lines.count(line) != 1:
+            problems.append(f"expected exactly one line: {line}")
+    if "cleanup() {" in lines and "status=$?" in lines:
+        if lines.index("status=$?") != lines.index("cleanup() {") + 1:
+            problems.append("cleanup must capture status as its first line")
+    else:
+        problems.append("cleanup must capture status as its first line")
+    position = -1
+    for line in expected:
+        found = [index for index, candidate in enumerate(lines) if candidate == line]
+        after = next((index for index in found if index > position), None)
+        if after is None:
+            problems.append(f"missing or out of order: {line}")
+        else:
+            position = after
+    for token in ("18765", "localhost", "env:", "| head"):
+        if any(token in line for line in lines):
+            problems.append(f"forbidden token: {token}")
+    if any(re.search(r"--port\s+[1-9]", line) for line in lines):
+        problems.append("forbidden fixed --port")
+    if sum(line.count("FST_API_BASE_URL") for line in lines) > 1:
+        problems.append("second FST_API_BASE_URL")
+    return problems
 
 
 def ci_journey_blocks(text: str, key: str = "JOURNEYS") -> list[list[str]]:
@@ -164,6 +291,74 @@ class AppleCIJourneysTests(unittest.TestCase):
         )
         self.assertEqual(matrix_legs(sample), {"one": ["A/a"], "two": ["B/b", "C/c"]})
 
+    def test_trigger_paths_add_only_the_release_workflows(self) -> None:
+        for event in ("pull_request", "push"):
+            with self.subTest(event=event):
+                self.assertEqual(trigger_paths(self.workflow, event), EXPECTED_TRIGGER_PATHS)
+                self.assertIn(f"  {event}:\n    branches: [master]\n    paths:\n", self.workflow)
+        self.assertIn("\n  workflow_dispatch:\n", self.workflow)
+        trigger = self.workflow.split("\non:\n", 1)[1].split("\npermissions:\n", 1)[0]
+        self.assertNotIn("pull_request_target", trigger)
+        self.assertNotIn("workflow_run", trigger)
+        self.assertIn("\npermissions:\n  contents: read\n", self.workflow)
+        without_macos = self.workflow.replace("      - '.github/workflows/macos-release.yml'\n", "")
+        self.assertNotEqual(trigger_paths(without_macos, "pull_request"), EXPECTED_TRIGGER_PATHS)
+        self.assertNotEqual(trigger_paths(without_macos, "push"), EXPECTED_TRIGGER_PATHS)
+        self.assertEqual(trigger_paths(self.workflow, "missing"), [])
+
+    def test_hosted_mac_fixture_is_ephemeral_loopback_and_fail_safe(self) -> None:
+        self.assertEqual(self.workflow.count(f"      - name: {HOSTED_STEP_NAME}\n"), 1)
+        step = hosted_step(self.workflow)
+        self.assertEqual(hosted_fixture_problems(step), [])
+        self.assertNotIn("  macos-gui:", step)
+        awk = r"""port=$(awk '/^Local test fixture service on 127\.0\.0\.1:[1-9][0-9]?[0-9]?[0-9]?[0-9]?$/ { sub(/^.*:/, ""); print; exit }' "$log")"""
+        export = 'export FST_API_BASE_URL="http://127.0.0.1:$port"'
+        curl = 'curl --fail --silent --show-error --max-time 10 --noproxy 127.0.0.1 "http://127.0.0.1:$port/api/songs" > /dev/null'
+        mutations = {
+            "fixed port": step.replace("--port 0", "--port 18765"),
+            "export removed": step.replace(export, ""),
+            "localhost": step.replace(export, export.replace("127.0.0.1", "localhost")),
+            "export before curl": step.replace(curl + "\n          " + export, export + "\n          " + curl),
+            "curl without noproxy": step.replace("--noproxy 127.0.0.1 ", ""),
+            "curl without max-time": step.replace("--max-time 10 ", ""),
+            "awk without start anchor": step.replace(awk, awk.replace("/^Local", "/Local")),
+            "awk without end anchor": step.replace(awk, awk.replace("]?$", "]?")),
+            "loop kill removed": step.replace('            kill -0 "$fixture"\n            sleep 1', "            sleep 1"),
+            "post-loop kill removed": step.replace('          kill -0 "$fixture"\n          curl', "          curl"),
+            "wait removed": step.replace('wait "$fixture" 2>/dev/null || true', ""),
+            "trap without cleanup": step.replace("trap cleanup EXIT", "trap EXIT"),
+            "strict mode removed": step.replace("set -euo pipefail", ""),
+            "log precreation removed": step.replace(': > "$log"', ""),
+            "step renamed": step.replace(HOSTED_STEP_NAME, "renamed"),
+            "second base URL": step.replace(export, export + "\n          echo FST_API_BASE_URL"),
+        }
+        for name, mutated in mutations.items():
+            with self.subTest(mutation=name):
+                self.assertNotEqual(mutated, step, name)
+                self.assertTrue(hosted_fixture_problems(mutated), name)
+
+    def test_native_evidence_uses_strict_named_suites(self) -> None:
+        for suite in ("AKJourneyShellTests", "AKJourneyPagesTests"):
+            self.assertIn(f"python3 ../tools/swift_test_selection.py --suite {suite}", self.workflow)
+            source = ROOT / "apple" / "Tests" / "FestivalUITests" / f"{suite}.swift"
+            self.assertRegex(source.read_text(encoding="utf-8"), r"@Test\b")
+        self.assertIn("python3 ../tools/swift_test_selection.py --suite AKNativeEvidenceTests -- "
+                      "--skip-build --filter AKNativeEvidenceTests", self.workflow)
+        self.assertNotIn("FST_UIKIT_PORT", PROJECT.read_text(encoding="utf-8"))
+
+    def test_native_uikit_replacements_are_in_the_mobile_unit_target(self) -> None:
+        """SwiftPM on Mac never compiles the iOS half of mixed renderer suites."""
+        project = PROJECT.read_text(encoding="utf-8")
+        target = project.split("\n  FestivalMobileUnitTests:", 1)[1].split("\n    dependencies:", 1)[0]
+        sources = re.findall(r"- path: Tests/FestivalUITests/(\S+\.swift)", target)
+        for name in (
+            "AKRetirementTests", "NativeRetirementTests", "HingeColumnsTests",
+            "UKAdaptationRegressionTests", "UKFeedbackBookRegressionTests", "UKFirstRunAccessibilityTests",
+            "UKPathsPaintRegressionTests", "UKSongsMountedRegressionTests", "UKRailEquivalenceTests",
+        ):
+            with self.subTest(source=name):
+                self.assertEqual(sources.count(f"{name}.swift"), 1)
+
     def test_every_selector_names_an_existing_test_method(self) -> None:
         self.assertEqual(len(self.blocks), 2, "one JOURNEYS block per simulator step (iPhone, iPad)")
         for key, folder in BLOCKS.items():
@@ -227,12 +422,12 @@ class AppleCIJourneysTests(unittest.TestCase):
     def test_required_check_needs_every_job(self) -> None:
         required = self.workflow.split("\n  apple-ci:\n", 1)[1]
         self.assertIn("name: apple-ci\n", required)
-        self.assertIn("needs: [build, ipad-journeys, songs-filter-journeys, scroll-edge-journeys]", required)
+        self.assertIn("needs: [build, macos, macos-gui, ipad-journeys, songs-filter-journeys, scroll-edge-journeys]", required)
         self.assertIn("if: always()", required)
         job_names = re.findall(r"^    name: (.+)$", self.workflow, flags=re.MULTILINE)
         self.assertEqual(job_names.count("apple-ci"), 1, "only the gate job is named apple-ci")
         jobs = re.findall(r"^  ([a-z][\w-]*):$", self.workflow.split("\njobs:\n", 1)[1], flags=re.MULTILINE)
-        self.assertEqual(sorted(jobs), sorted(["build", "ipad-journeys", "songs-filter-journeys", "scroll-edge-journeys",
+        self.assertEqual(sorted(jobs), sorted(["build", "macos", "macos-gui", "ipad-journeys", "songs-filter-journeys", "scroll-edge-journeys",
                                                "apple-ci"]),
                          "a new job must join the gate's needs")
 
@@ -256,7 +451,8 @@ class AppleCIJourneysTests(unittest.TestCase):
                 (journeys, other, other), (other, journeys, other), (other, other, journeys)
             ):
                 env = {"EVENT": event, "BUILD": build, "IPAD": ipad, "JOURNEYS": filter_legs,
-                       "SCROLL_EDGE": scroll_edge, "PATH": "/usr/bin:/bin"}
+                       "SCROLL_EDGE": scroll_edge, "MACOS": "success", "MACOS_GUI": "skipped",
+                       "MACOS_GUI_ENABLED": "", "REF": "refs/heads/master", "PATH": "/usr/bin:/bin"}
                 result = subprocess.run(["bash", "-e", "-c", script], env=env, capture_output=True, check=False)
                 self.assertEqual(result.returncode == 0, passes, (event, build, ipad, filter_legs, scroll_edge))
 
@@ -266,11 +462,63 @@ class AppleCIJourneysTests(unittest.TestCase):
         block = gate.split("        run: |\n", 1)[1]
         return "\n".join(line[10:] for line in block.splitlines() if line.startswith("          "))
 
-    def test_mac_keyboard_tests_run_alone_and_required(self) -> None:
-        step = self.workflow.split("Mac keyboard navigation tests, alone", 1)[1].split("- name:", 1)[0]
+    def test_native_animation_and_keyboard_tests_run_alone_and_required(self) -> None:
+        step = self.workflow.split("Native animation and keyboard evidence, alone", 1)[1].split("- name:", 1)[0]
         self.assertIn('FST_REQUIRE_KEYBOARD_NAVIGATION: "1"', step)
         self.assertIn("defaults write -g AppleKeyboardUIMode -int 2", step)
-        self.assertIn("--filter SongsFilterKeyboardTests", step)
+        self.assertIn("python3 ../tools/swift_test_selection.py --suite AKNativeEvidenceTests "
+                      "-- --skip-build --filter AKNativeEvidenceTests", step)
+        self.assertNotIn("SongsFilterKeyboardTests", self.workflow)
+        self.assertNotIn("selectedRowRevealFadesTheRowItReaches", self.workflow)
+        self.assertNotIn("FST_BANDS_RENDER_OUT", self.workflow)
+
+    def test_mac_gui_job_only_runs_trusted_dispatches(self) -> None:
+        mac = self.workflow.split("\n  macos:\n", 1)[1].split("\n  macos-gui:\n", 1)[0]
+        self.assertIn("runs-on: xcode-27", mac)
+        self.assertIn("build-for-testing", mac)
+        self.assertIn("python3 ../tools/swift_test_selection.py --suite AKJourneyShellTests", mac)
+        self.assertIn("python3 ../tools/swift_test_selection.py --suite AKJourneyPagesTests", mac)
+        self.assertNotIn("--filter 'AK|Mac'", mac)
+        self.assertNotIn("18765", mac)
+        gui = self.workflow.split("\n  macos-gui:\n", 1)[1].split("\n  ipad-journeys:\n", 1)[0]
+        self.assertIn("runs-on: [self-hosted, macos, fst-macos-gui]", gui)
+        self.assertIn("github.event_name == 'workflow_dispatch'", gui)
+        self.assertIn("github.ref == 'refs/heads/master'", gui)
+        self.assertIn("startsWith(github.ref, 'refs/heads/releases/')", gui)
+        self.assertIn("vars.FST_MACOS_GUI_TESTS_ENABLED == 'true'", gui)
+        self.assertIn("mock_service.py --port 18765", gui)
+        self.assertIn("--fixture http://127.0.0.1:18765", gui)
+        build = self.workflow.split("\n  build:\n", 1)[1].split("\n  macos:\n", 1)[0]
+        self.assertIn("unittest discover -s tools/release/tests -t .", build)
+        harness = (ROOT / "apple/Tests/FestivalUITests/AKJourneyHarness.swift").read_text(encoding="utf-8")
+        self.assertIn('#require(origin.scheme == "http" && origin.host == "127.0.0.1" && (origin.port ?? 0) > 0)',
+                      harness)
+        result = re.search(r'--result "\$RUNNER_TEMP/([^"]+\.xcresult)"', gui)
+        self.assertIsNotNone(result)
+        self.assertIn("path: ${{ runner.temp }}/" + result.group(1), gui)
+        self.assertIn("if-no-files-found: error", gui)
+        self.assertLess(gui.index("Verify the trusted dispatch ref"), gui.index("actions/checkout"))
+        self.assertIn("refs/heads/releases/[0-9][0-9][0-9][0-9].[0-9][0-9]", gui)
+        script = self.gate_script()
+        for event, ref, enabled, gui_result, passes in (
+            ("pull_request", "refs/pull/12/merge", "true", "skipped", True),
+            ("pull_request", "refs/pull/12/merge", "true", "success", False),
+            ("push", "refs/heads/master", "true", "skipped", True),
+            ("workflow_dispatch", "refs/heads/master", "true", "success", True),
+            ("workflow_dispatch", "refs/heads/releases/2612.18", "true", "success", True),
+            ("workflow_dispatch", "refs/heads/releases/2612.18", "true", "skipped", False),
+            ("workflow_dispatch", "refs/heads/feature/untrusted", "true", "skipped", True),
+            ("workflow_dispatch", "refs/heads/releases/untrusted", "true", "skipped", True),
+            ("workflow_dispatch", "refs/heads/master", "false", "skipped", True),
+            ("workflow_dispatch", "refs/heads/master", "false", "failure", False),
+        ):
+            with self.subTest(event=event, ref=ref, enabled=enabled, result=gui_result):
+                env = {"EVENT": event, "BUILD": "success", "MACOS": "success", "MACOS_GUI": gui_result,
+                       "MACOS_GUI_ENABLED": enabled, "REF": ref, "IPAD": "success" if event == "workflow_dispatch" else "skipped",
+                       "JOURNEYS": "success" if event == "workflow_dispatch" else "skipped",
+                       "SCROLL_EDGE": "success" if event == "workflow_dispatch" else "skipped", "PATH": "/usr/bin:/bin"}
+                result = subprocess.run(["bash", "-e", "-c", script], env=env, capture_output=True, check=False)
+                self.assertEqual(result.returncode == 0, passes, result.stderr)
 
     def test_account_button_reading_order_journeys_run_in_ci(self) -> None:
         for method in (

@@ -11,6 +11,10 @@
 | [port-page](port-page/SKILL.md) | Bringing a web route to a native platform |
 | [add-control](add-control/SKILL.md) | Adding or porting a control with states and test IDs |
 | [add-endpoint](add-endpoint/SKILL.md) | Adding a keyless service read to the Apple client |
+| [appkit-architecture](appkit-architecture/SKILL.md) | Native Mac renderer, shell and feature seams, lifecycle, performance and fixture-backed verification; pinned HIG and source rights |
+| [appkit-design](appkit-design/SKILL.md) | Native Mac windows, sidebar, toolbar, menus, split, controls and AppKit accessibility |
+| [uikit-architecture](uikit-architecture/SKILL.md) | Native iPhone/iPadOS/Duo shell, route adapters, mobile lifecycle, reuse and fixture-backed verification |
+| [uikit-design](uikit-design/SKILL.md) | Native mobile layout, system chrome, focus, accessibility and Duo adaptations |
 | [screenshot-compare](screenshot-compare/SKILL.md) | Visual smoke check of a native screen against the web app |
 | [tandem-delegation](tandem-delegation/SKILL.md) | Operator-requested four-phase design, cross-review, implementation and validation |
 | [deploy-app](deploy-app/SKILL.md) | Resolve, preview and execute a policy-checked local app install |

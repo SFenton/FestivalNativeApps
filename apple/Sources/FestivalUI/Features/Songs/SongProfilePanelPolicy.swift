@@ -1,5 +1,4 @@
 import CoreGraphics
-import SwiftUI
 import FestivalCore
 
 // MARK: - Wide-row profile panel
@@ -182,7 +181,7 @@ enum SongProfilePanelPolicy {
     /// Whether a row may split at all.
     ///
     /// - Parameters:
-    ///   - allowed: The shell opted in (``SwiftUI/EnvironmentValues/songRowsAllowProfilePanel``).
+    ///   - allowed: The shell opted in to wide-row profile panels.
     ///   - hasSelectedProfile: A player or band is selected.
     ///   - scoresCurrent: That profile's score index is available and matches the
     ///     displayed Songs publication (never a paused, loading or failed index).
@@ -237,7 +236,7 @@ enum SongProfilePanelPolicy {
     ///   - song: Current catalogue song (chart support and Intensity).
     ///   - scores: This song's verified selected-player index.
     ///   - instrumentFilter: Songs' explicit chart filter, or nil for all visible charts.
-    ///   - visibleInstruments: Charts enabled in Settings.
+    ///   - visibleInstruments: Instruments enabled in Settings.
     ///   - currentSeason: Current season for the season pill.
     ///   - visibility: Saved score-field switches.
     ///   - order: Settings' saved Song row field order.
@@ -308,11 +307,4 @@ enum SongProfilePanelPolicy {
     static func gridColumns(layout: DeviceLayout, hasSelectedProfile: Bool) -> Int {
         hasSelectedProfile ? 1 : SongGridPolicy.columns(layout: layout)
     }
-}
-
-extension EnvironmentValues {
-    /// Whether Songs rows may split into song | selected profile's score cards when
-    /// wide enough (``SongProfilePanelPolicy``); set by Songs on iPad, the iPhone
-    /// Duo inner display and the Mac.
-    @Entry var songRowsAllowProfilePanel = false
 }

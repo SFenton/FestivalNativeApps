@@ -6,7 +6,7 @@ import UIKit
 // MARK: - Route → controller
 
 /// Maps every ``AppRoute`` and root ``FestivalSection`` to its UIKit screen: the UIKit
-/// counterpart of ``MacRouteDestination``.
+/// counterpart of the native Mac `AKRouteDestination`.
 ///
 /// Orchestrator-owned. Each feature lane fills its own `UK<Lane>Routes` factory
 /// (`UIKit/Features/<Lane>/`), so lanes never edit this switch; a factory returns

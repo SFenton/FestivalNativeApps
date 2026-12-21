@@ -39,8 +39,18 @@ PRODUCT = ROOT / "contracts" / "product.json"
 PLATFORMS = ("apple", "android", "windows")
 STATUSES = frozenset({"current", "proposed", "superseded"})
 ID = re.compile(r"^[a-z][a-z0-9-]*$")
+# Active pattern docs use full repo paths or Apple module-relative source/test paths.
+APPLE_DOC_PATH = re.compile(
+    r"(?<![A-Za-z0-9_./-])(?:apple/(?:Sources|Tests|Apps)/|"
+    r"(?:FestivalUI|FestivalCore|FestivalAppSupport|FestivalDesign)/|"
+    r"(?:FestivalUITests|FestivalCoreTests)/|"
+    r"(?:Features|UIKit|Mac|Common|Design|App|Background)/)"
+    r"[A-Za-z0-9_./+-]+\.(?:swift|py|sh|json|yml|yaml)"
+)
+DOC_SYMBOL = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*")
+ACTIVE_DOC_HEADINGS = frozenset({"rules", "canonical implementation"})
 #: Lines that are only comments are never guard violations (docs may name banned APIs).
-COMMENT = re.compile(r"^\s*(//|/\*|\*|#|<!--)")
+COMMENT = re.compile(r"^\s*(//|/\*|\*|#(?![A-Za-z])|<!--)")
 #: Where the web source of truth may live on an agent host (first existing wins).
 WEB_CANDIDATES = (
     "~/fst-agents/repos/FortniteFestivalLeaderboardScraper/FortniteFestivalWeb/src",
@@ -144,6 +154,56 @@ def source_files(root: Path, glob: str) -> list[str]:
 # region Check
 
 
+def _apple_doc_path(path: str) -> str:
+    """Resolve an Apple path written relative to its source or test module."""
+    if path.startswith("apple/"):
+        return path
+    if path.startswith(("FestivalUITests/", "FestivalCoreTests/")):
+        return "apple/Tests/" + path
+    if path.startswith(("Features/", "UIKit/", "Mac/", "Common/", "Design/", "App/", "Background/")):
+        return "apple/Sources/FestivalUI/" + path
+    return "apple/Sources/" + path
+
+
+def check_documented_apple_paths(pattern: dict[str, Any], root: Path, doc: str,
+                                 report: Report) -> None:
+    """Check Apple paths and adjacent symbols in a pattern's active rules and canonical section.
+
+    Historical decisions, known debt and test narratives are deliberately not scanned.
+    Source paths may be full repo paths or module-relative; tests may be module-relative too.
+    """
+    active = False
+    for number, line in enumerate(doc.splitlines(), 1):
+        if line.startswith("## "):
+            active = line[3:].strip().lower() in ACTIVE_DOC_HEADINGS
+        elif line.startswith("### ") and re.search(r"decision|historical|known debt", line, re.I):
+            active = False
+        if not active:
+            continue
+        for match in re.finditer(r"`([^`]+)`", line):
+            value = match.group(1)
+            if not APPLE_DOC_PATH.fullmatch(value):
+                continue
+            rel = _apple_doc_path(value)
+            path = root / rel
+            where = f"{pattern.get('doc', '?')}:{number}: pattern {pattern.get('id', '?')}"
+            if not path.is_file():
+                report.errors.append(f"{where}: documented Apple path `{rel}` does not exist")
+                continue
+            adjacent = re.match(r"[ \t]+`([^`]+)`", line[match.end():])
+            if not adjacent:
+                continue
+            symbol = adjacent.group(1)
+            # A dotted reference is an owner/member pair; signatures are prose, not filenames.
+            token = DOC_SYMBOL.match(symbol)
+            if not token or token.end() != len(symbol) and symbol[token.end()] != "(":
+                continue
+            for part in token.group().split("."):
+                if not re.search(rf"\b{re.escape(part)}\b", path.read_text(encoding="utf-8", errors="replace")):
+                    report.errors.append(f"{where}: documented Apple symbol `{part}` not found in `{rel}`")
+                    break
+
+
 def _validate_entry(pattern: dict[str, Any], root: Path, web: Path | None, ids: set[str],
                     product: dict[str, set[str]], report: Report) -> None:
     pid = pattern.get("id", "?")
@@ -161,6 +221,8 @@ def _validate_entry(pattern: dict[str, Any], root: Path, web: Path | None, ids: 
         report.errors.append(f"{where}: doc `{pattern.get('doc')}` does not exist")
     elif not re.search(r"^(?:-|\d+\.) \*\*R1\.", doc_text, re.M):
         report.errors.append(f"{where}: doc needs a numbered Rules block starting with `- **R1.`")
+    if doc_text:
+        check_documented_apple_paths(pattern, root, doc_text, report)
     canonical = pattern.get("canonical") or {}
     for platform in canonical:
         if platform not in PLATFORMS:
@@ -220,7 +282,9 @@ def run_guards(pattern: dict[str, Any], root: Path, report: Report,
             continue
         allow, debt = guard.get("allow") or [], guard.get("debt") or []
         seen_debt: set[str] = set()
-        files = source_files(root, guard.get("glob", ""))
+        globs = [guard["glob"]] if guard.get("glob") else []
+        globs += guard.get("globs") or []
+        files = sorted({file for glob in globs for file in source_files(root, glob)})
         if only is not None:
             files = [f for f in files if f in only]
         for rel in files:
@@ -450,13 +514,9 @@ def check_sync_settings_v4_guards(root: Path, report: Report) -> None:
             report.errors.append(
                 f"{confirmation_rel}: Clear confirmation label must be Clear, not OK"
             )
-        if not re.search(
-            r"(?:ClearSyncedDataConfirmation|ClearAllSyncedDataConfirmation|clearSource)"
-            r"\.confirmLabel,\s*role:\s*\.destructive",
-            text,
-        ):
+        if not re.search(r"static let confirmLabel\s*=\s*\"Clear\"", text):
             report.errors.append(
-                f"{confirmation_rel}: Clear confirmation must use a destructive action"
+                f"{confirmation_rel}: Clear confirmation label must be Clear"
             )
 
     uikit_rel = (
@@ -474,9 +534,31 @@ def check_sync_settings_v4_guards(root: Path, report: Report) -> None:
                 f"{uikit_rel}: Clear confirmation must use a destructive action"
             )
 
+    mac_rel = "apple/Sources/FestivalUI/Mac/AppKit/Features/Settings/AKSettingsViewController.swift"
+    mac = root / mac_rel
+    if mac.is_file():
+        text = mac.read_text(encoding="utf-8", errors="replace")
+        if not re.search(r"AKSettingsControls\.confirm\([^;]*?\bconfirm:\s*"
+                         r'(?:"Clear"|(?:ClearSyncedDataConfirmation|ClearAllSyncedDataConfirmation)'
+                         r"\.confirmLabel)", text, re.S):
+            report.errors.append(f"{mac_rel}: Clear confirmation must use the Clear label")
+        if not re.search(r"AKSettingsControls\.confirm\([^;]*?\bconfirm:\s*"
+                         r'(?:"Clear"|(?:ClearSyncedDataConfirmation|ClearAllSyncedDataConfirmation)'
+                         r"\.confirmLabel)[^;]*?\bfrom:\s*view\.window", text, re.S):
+            report.errors.append(f"{mac_rel}: Clear confirmation must use the native window alert")
+        if re.search(r"confirm:\s*\"(?:OK|Delete)\"", text):
+            report.errors.append(f"{mac_rel}: Clear confirmation label must be Clear")
+
+    mac_controls_rel = "apple/Sources/FestivalUI/Mac/AppKit/Features/Settings/AKSettingsControls.swift"
+    mac_controls = root / mac_controls_rel
+    if mac_controls.is_file():
+        text = mac_controls.read_text(encoding="utf-8", errors="replace")
+        if not re.search(r"destructive:\s*Bool\s*=\s*true", text) or not re.search(
+            r"hasDestructiveAction\s*=\s*destructive", text
+        ):
+            report.errors.append(f"{mac_controls_rel}: native confirmation must default to destructive")
+
     expected_trash_colour = {
-        "apple/Sources/FestivalUI/Features/Settings/ArtworkCacheSettings.swift":
-            "FestivalSheetActionColor.destructive",
         "apple/Sources/FestivalUI/UIKit/Features/Settings/UKArtworkCacheSettings.swift":
             "UKModalStyle.destructive",
     }
@@ -580,7 +662,8 @@ def owners(data: dict[str, Any], path: str) -> list[tuple[str, str]]:
         canon = [r["path"] for pl in PLATFORMS for r in (p.get("canonical") or {}).get(pl) or []]
         if path in canon:
             found.append((p["id"], "canonical"))
-        elif any(glob_regex(g.get("glob", "")).match(path) for g in p.get("guards") or []):
+        elif any(matches(path, ([g["glob"]] if g.get("glob") else []) + (g.get("globs") or []))
+                 for g in p.get("guards") or []):
             found.append((p["id"], "guarded"))
     return found
 

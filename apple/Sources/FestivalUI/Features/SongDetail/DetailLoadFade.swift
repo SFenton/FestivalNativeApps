@@ -1,35 +1,5 @@
-import SwiftUI
+import Foundation
 
-// MARK: - Load-in fade helpers for Song Detail, Shop and song leaderboards
-
-extension View {
-    /// Disable the shared load-in fade under `FST_DEBUG_STILL_BACKGROUND`, so UI-test
-    /// accessibility audits never sample a half-faded frame (a mid-fade Shop row failed
-    /// the contrast audit). Apply once at a screen root.
-    ///
-    /// `FST_DEBUG_KEEP_FADES=1` keeps the fade for recordings.
-    ///
-    /// - Returns: The view with `festivalFadeInEnabled` off while animations are frozen.
-    func detailFadeTestSafe() -> some View {
-        environment(
-            \.festivalFadeInEnabled,
-            !DebugAnimationOverride.stillBackground || DebugAnimationOverride.keepFades
-        )
-    }
-
-    /// Staggered web `fadeInUp` for a row of a recycling list (`List` / `LazyVStack`).
-    ///
-    /// Rows recreated after the first reveal (scrolled away and back) must not fade
-    /// again, so once `settled` they pass no index and appear instantly.
-    ///
-    /// - Parameters:
-    ///   - index: Zero-based render position.
-    ///   - settled: True once the first screenful's stagger has finished.
-    /// - Returns: The row with a one-time staggered reveal.
-    func detailStaggeredFadeIn(index: Int, settled: Bool) -> some View {
-        festivalFadeIn(isLoaded: true, index: FadeStagger.index(index, settled: settled))
-    }
-}
 
 /// When a screen's first staggered reveal is over.
 enum FadeStagger {

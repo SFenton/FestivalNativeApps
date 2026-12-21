@@ -53,7 +53,7 @@ final class SettingsVisualOrderAccessibilityJourneyTests: XCTestCase {
         try assertSongRowVisualOrder()
     }
 
-    #if FST_UIKIT_PORT && compiler(>=6.4.4) && targetEnvironment(simulator)
+    #if compiler(>=6.4.4) && targetEnvironment(simulator)
     /// Measures the same rows inside the trailing topic pane on the actual inner display.
     @MainActor
     func testPhysicalDuoWideSongRowVisualOrderIsReadableAtAX5() throws {

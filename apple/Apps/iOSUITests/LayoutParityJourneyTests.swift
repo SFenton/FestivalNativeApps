@@ -106,9 +106,6 @@ final class LayoutParityJourneyTests: XCTestCase {
 
     @MainActor
     private func runGroup(_ configs: [(String, String?, String?)]) throws {
-        #if !FST_UIKIT_PORT
-        throw XCTSkip("The layout parity probe is owned by FestivalMobile")
-        #endif
         let device = XCUIDevice.shared
         let originalOrientation = device.orientation
         defer { device.orientation = originalOrientation }

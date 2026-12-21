@@ -1,4 +1,4 @@
-import SwiftUI
+import CoreGraphics
 #if os(iOS)
 import UIKit
 #endif
@@ -29,25 +29,7 @@ import UIKit
 /// portal can draw it, and the fill is removed when the transition finishes or is
 /// cancelled, so the settled field keeps its glass. The modifier uses public UIKit API
 /// only, and it does nothing on macOS.
-struct SearchDrawerTransitionFill: ViewModifier {
-    /// The field's resting backing (``FestivalGlassSettings/searchFieldBacking``).
-    let backing: SearchFieldBacking
-    /// Whether the page's content is scrolled under the navigation bar now (the state in
-    /// which the system field draws glass).
-    let isContentUnderBar: @MainActor () -> Bool
-
-    func body(content: Content) -> some View {
-        #if os(iOS)
-        content.background(
-            SearchDrawerTransitionBridge(backing: backing, isContentUnderBar: isContentUnderBar)
-                .frame(width: 0, height: 0)
-                .accessibilityHidden(true)
-        )
-        #else
-        content
-        #endif
-    }
-
+enum SearchDrawerTransitionFill {
     /// Distance past the top a scroll view must move before content counts as under the bar.
     nonisolated static let underBarTolerance: CGFloat = 0.5
 
@@ -81,25 +63,6 @@ extension SearchDrawerTransitionFill {
 }
 
 // MARK: - UIKit bridge
-
-/// A zero-size child view controller of the page that hears the page's appearance
-/// transitions, which start when a push or pop starts, interactive pops included.
-private struct SearchDrawerTransitionBridge: UIViewControllerRepresentable {
-    let backing: SearchFieldBacking
-    let isContentUnderBar: @MainActor () -> Bool
-
-    func makeUIViewController(context: Context) -> SearchDrawerTransitionFill.Controller {
-        let controller = SearchDrawerTransitionFill.Controller()
-        controller.backing = backing
-        controller.isContentUnderBar = isContentUnderBar
-        return controller
-    }
-
-    func updateUIViewController(_ controller: SearchDrawerTransitionFill.Controller, context: Context) {
-        controller.isContentUnderBar = isContentUnderBar
-        controller.updateBacking(backing)
-    }
-}
 
 extension SearchDrawerTransitionFill {
     /// Backs the page's drawer field and follows push and pop in either Apple renderer.

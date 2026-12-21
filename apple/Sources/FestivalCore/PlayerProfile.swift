@@ -94,6 +94,8 @@ public struct PlayerValidScoreVariant: Decodable, Equatable, Sendable {
 
 /// One validated compact-wire score; optional flags are never inferred from accuracy.
 public struct PlayerScore: Decodable, Equatable, Sendable {
+    /// A valid substitute with an omitted FC flag cannot satisfy either FC predicate.
+    let hasUnknownFallbackCombo: Bool
     public let songId: String
     public let instrument: Instrument
     public let score: Int
@@ -136,6 +138,7 @@ public struct PlayerScore: Decodable, Equatable, Sendable {
     /// - Throws: Invalid hex combo, wrong field type or missing score identifier.
     public init(from decoder: any Decoder) throws {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
+        hasUnknownFallbackCombo = false
         songId = try fields.decode(String.self, forKey: .songId)
         instrument = try PlayerInstrumentCode.instrument(
             for: fields.decode(String.self, forKey: .instrument)
@@ -179,7 +182,7 @@ public struct PlayerScore: Decodable, Equatable, Sendable {
     ///   - base: The raw published score.
     ///   - score: The fallback score.
     ///   - accuracy: The fallback accuracy (already scaled), or the raw one.
-    ///   - isFullCombo: The fallback full-combo flag, or the raw one.
+    ///   - isFullCombo: The fallback's own flag, or nil when unknown.
     ///   - stars: The fallback stars, or the raw ones.
     ///   - rank: The filtered rank.
     ///   - totalEntries: The filtered population.
@@ -187,6 +190,7 @@ public struct PlayerScore: Decodable, Equatable, Sendable {
         substituting base: PlayerScore, score: Int, accuracy: Double?, isFullCombo: Bool?,
         stars: Int?, rank: Int?, totalEntries: Int?
     ) {
+        hasUnknownFallbackCombo = isFullCombo == nil
         songId = base.songId
         instrument = base.instrument
         self.score = score

@@ -1,5 +1,5 @@
-import SwiftUI
-import FestivalDesign
+import CoreGraphics
+import Foundation
 
 // MARK: - Visible loading region
 
@@ -46,7 +46,7 @@ enum LoadingRegionPolicy {
 /// element with the busy-indicator role and this name (#431). Wrapping it with
 /// `accessibilityElement(children: .ignore)` left a role-less named element (`AXUnknown`
 /// on the Mac) with no busy indicator reachable beneath it.
-struct FestivalLoadingView: View {
+enum FestivalLoadingView {
     /// Whether the indicator occupies a bounded result region or stays intrinsic.
     enum Placement: Sendable {
         /// Keep the arc's intrinsic size for a row, card or footer.
@@ -55,47 +55,6 @@ struct FestivalLoadingView: View {
         case fill
     }
 
-    /// Spoken-only context for VoiceOver; never rendered as visible text.
-    var accessibilityLabel: String = "Loading"
-    /// The parent supplies the region below page controls and above lower chrome.
-    var placement: Placement = .inline
-    /// Visible status text beside a small arc (a form's "Adding media…" row); it is
-    /// also the spoken name. Nil for every other spinner, which shows no text.
-    var status: String?
-
-    @Environment(\.deviceLayout) private var layout
-
-    @ViewBuilder
-    var body: some View {
-        switch placement {
-        case .inline:
-            indicator
-        case .fill:
-            GeometryReader { proxy in
-                let viewport = proxy.frame(in: .global)
-                let region = LoadingRegionPolicy.region(
-                    viewport: viewport, fold: layout.splitHinge
-                )
-                indicator
-                    .controlSize(.large)
-                    .position(x: region.midX, y: region.midY)
-            }
-        }
-    }
-
-    /// One busy indicator; its placement wrapper adds no accessibility element.
-    @ViewBuilder
-    private var indicator: some View {
-        if let status {
-            ProgressView { Text(status) }
-                .progressViewStyle(FestivalArcProgressStyle())
-                .controlSize(.small)
-        } else {
-            ProgressView()
-                .progressViewStyle(FestivalArcProgressStyle())
-                .accessibilityLabel(accessibilityLabel)
-        }
-    }
 }
 
 // MARK: - Arc metrics
@@ -122,28 +81,7 @@ enum FestivalArcMetrics {
     /// The arc's sweep, a quarter turn like the web's coloured top border.
     static let sweep: Double = 0.25
 
-    /// The web size for a SwiftUI control size.
-    ///
-    /// - Parameter controlSize: The environment's control size.
-    /// - Returns: Small for mini/small, medium for regular and large for large/extra large.
-    static func size(for controlSize: ControlSize) -> Size {
-        switch controlSize {
-        case .mini, .small: small
-        case .large, .extraLarge: large
-        default: medium
-        }
-    }
-
-    /// Web `Spinner.trackColor` (10% white); 25% under Increase Contrast so the ring
-    /// stays visible while the white arc keeps its contrast against it.
-    ///
-    /// - Parameter contrast: The environment's color-scheme contrast.
-    /// - Returns: The track's white opacity.
-    static func trackOpacity(_ contrast: ColorSchemeContrast) -> Double {
-        trackOpacity(increasedContrast: contrast == .increased)
-    }
-
-    /// The track opacity from a plain flag (the UIKit port has no `ColorSchemeContrast`).
+    /// The track opacity from a plain accessibility flag.
     ///
     /// - Parameter increasedContrast: System Increase Contrast is on.
     /// - Returns: The track ring's white opacity.
@@ -171,107 +109,5 @@ enum FestivalArcMetrics {
     /// - Returns: False only when the still override is on.
     static func turns(still: Bool) -> Bool {
         !still
-    }
-}
-
-// MARK: - Inline subtitle spinner
-
-/// A decorative arc spinner sized for a navigation subtitle status row.
-///
-/// The containing text supplies the accessibility label; this view is intentionally
-/// hidden from the accessibility tree. Its arc keeps turning under Reduce Motion.
-struct FestivalInlineArcSpinner: View {
-    @Environment(\.colorSchemeContrast) private var contrast
-
-    var body: some View {
-        FestivalFixedArc(
-            size: FestivalArcMetrics.inlineSubtitle,
-            trackOpacity: FestivalArcMetrics.trackOpacity(contrast)
-        )
-        .accessibilityHidden(true)
-    }
-}
-
-/// Draws an arc at an explicit size instead of the environment control size.
-private struct FestivalFixedArc: View {
-    let size: FestivalArcMetrics.Size
-    let trackOpacity: Double
-
-    var body: some View {
-        TimelineView(.animation(
-            minimumInterval: nil,
-            paused: !FestivalArcMetrics.turns(still: DebugAnimationOverride.stillBackground)
-        )) { context in
-            let inset = size.lineWidth / 2
-            ZStack {
-                Circle()
-                    .inset(by: inset)
-                    .stroke(Color.white.opacity(trackOpacity), lineWidth: size.lineWidth)
-                Circle()
-                    .inset(by: inset)
-                    .trim(from: 0, to: FestivalArcMetrics.sweep)
-                    .stroke(Color.white, lineWidth: size.lineWidth)
-                    .rotationEffect(.degrees(-135 + FestivalArcMetrics.angle(
-                        at: context.date.timeIntervalSinceReferenceDate
-                    )))
-            }
-        }
-        .frame(width: size.diameter, height: size.diameter)
-    }
-}
-
-// MARK: - FestivalArcProgressStyle
-
-/// Draws an indeterminate `ProgressView` as the cross-platform arc spinner: a white
-/// quarter arc turning once every 0.8 s on a faint full-circle track. Only
-/// ``FestivalLoadingView`` applies it; the progress view keeps its busy-indicator role
-/// and label. A configuration label (status text) sits beside the arc.
-struct FestivalArcProgressStyle: ProgressViewStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        Group {
-            if let label = configuration.label {
-                HStack(spacing: 12) {
-                    FestivalArc()
-                    label.foregroundStyle(FestivalText.primary)
-                }
-            } else {
-                FestivalArc()
-            }
-        }
-        // A custom style's drawing exposes no busy indicator, so assistive technology
-        // meets the system circular indicator for the same configuration instead (#431).
-        .accessibilityRepresentation {
-            ProgressView(configuration).progressViewStyle(.circular)
-        }
-    }
-}
-
-/// The arc and its track at the environment's control size.
-private struct FestivalArc: View {
-    @Environment(\.controlSize) private var controlSize
-    @Environment(\.colorSchemeContrast) private var contrast
-
-    var body: some View {
-        let size = FestivalArcMetrics.size(for: controlSize)
-        TimelineView(.animation(
-            minimumInterval: nil,
-            paused: !FestivalArcMetrics.turns(still: DebugAnimationOverride.stillBackground)
-        )) { context in
-            let inset = size.lineWidth / 2
-            ZStack {
-                Circle()
-                    .inset(by: inset)
-                    .stroke(Color.white.opacity(FestivalArcMetrics.trackOpacity(contrast)), lineWidth: size.lineWidth)
-                Circle()
-                    .inset(by: inset)
-                    .trim(from: 0, to: FestivalArcMetrics.sweep)
-                    .stroke(Color.white, lineWidth: size.lineWidth)
-                    // Centre the quarter arc on 12 o'clock at phase 0, like a top border.
-                    .rotationEffect(.degrees(-135 + FestivalArcMetrics.angle(
-                        at: context.date.timeIntervalSinceReferenceDate
-                    )))
-            }
-        }
-        .frame(width: size.diameter, height: size.diameter)
     }
 }

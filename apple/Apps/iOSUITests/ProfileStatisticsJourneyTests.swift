@@ -88,7 +88,6 @@ final class ProfileStatisticsJourneyTests: XCTestCase {
         wait(for: [restored], timeout: FestivalApp.budget(10))
         SongsUITestSupport.record(app, name: "profile-restored")
 
-        #if FST_UIKIT_PORT
         if UIDevice.current.userInterfaceIdiom == .phone {
             ShellUITestSupport.tapToolbarItem("fst.shell.drawer.open", overflowLabels: ["Menu", "Open Navigation"], in: app)
             let close = app.buttons["fst.shell.drawer.close"]
@@ -98,7 +97,6 @@ final class ProfileStatisticsJourneyTests: XCTestCase {
             XCTAssertTrue(profile.waitForExistence(timeout: 5))
             XCTAssertTrue(profile.isHittable, "Statistics must remain reachable from Profile")
         }
-        #endif
         SongsUITestSupport.openStatistics(in: app)
         XCTAssertTrue(
             SongsUITestSupport.playerPage(in: app).waitForExistence(timeout: 15),

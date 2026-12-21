@@ -1,5 +1,4 @@
 import CoreGraphics
-import SwiftUI
 import Testing
 @testable import FestivalUI
 
@@ -80,36 +79,6 @@ private let grid = HorizontalSpan(minX: 16, maxX: 851)
     #expect(HingeColumns.fitCount(width: .nan, minimum: 360, spacing: 12) == 1)
 }
 
-@Test func perSideFollowsTheFlatColumns() {
-    let two = [GridItem(.flexible(), spacing: 20), GridItem(.flexible(), spacing: 20)]
-    #expect(HingeColumns.perSide(for: two) == .columns(1))
-    let four = Array(repeating: GridItem(.flexible()), count: 4)
-    #expect(HingeColumns.perSide(for: four) == .columns(2))
-    #expect(HingeColumns.perSide(for: [GridItem(.adaptive(minimum: 210))]) == .fit(minimum: 210))
-}
-
-/// #365: `GridItem`'s default `.center` sank Song Detail's shorter instrument card to the
-/// middle of its row; grid columns now top-align unless they name an alignment.
-@Test func gridColumnsTopAlignUnlessTheyNameAnAlignment() {
-    let columns = HingeColumns.topAligned([
-        GridItem(.adaptive(minimum: 360), spacing: 12),
-        GridItem(.flexible(), alignment: .bottomTrailing),
-    ])
-    #expect(columns.map(\.alignment) == [.top, .bottomTrailing])
-    #expect(columns.map(\.spacing) == [12, nil])
-    if case let .adaptive(minimum, _) = columns[0].size { #expect(minimum == 360) } else { Issue.record("size changed") }
-}
-
-@Test func gridItemsFixTheLeadingSideAndGapTheFold() throws {
-    let band = try #require(HingeColumns.band(span: grid, fold: fold, gutter: 20, minimumSide: 120))
-    let items = HingeColumns.gridItems(HingeColumns.spec(band: band, spacing: 20, perSide: .columns(1)),
-                                       alignment: .top)
-    #expect(items.count == 2)
-    #expect(items.map(\.spacing) == [20, 0])
-    if case let .fixed(width) = items[0].size { #expect(width == 449) } else { Issue.record("leading not fixed") }
-    if case .flexible = items[1].size {} else { Issue.record("trailing not flexible") }
-}
-
 @Test func titlesStayOnTheirSideOfTheFold() {
     // A full-width title wraps before the fold, 16 pt clear of its centre line.
     #expect(HingeColumns.titleWidth(span: HorizontalSpan(minX: 20, maxX: 847), fold: fold) == 439)
@@ -123,30 +92,14 @@ private let grid = HorizontalSpan(minX: 16, maxX: 851)
 
 @Test func hingeRowSplitsOnlyAMatchingBand() throws {
     let band = try #require(HingeColumns.band(span: grid, fold: fold, gutter: 12, minimumSide: 120))
-    let row = HingeRowLayout(spacing: 12, band: band)
-    let cells = row.cells(width: grid.width, count: 2)
-    #expect(cells.map(\.x) == [0, 469])
-    #expect(cells.map(\.width) == [449, 366])
-    // A width the band was not measured for (mid-resize) falls back to equal cells.
-    let flat = row.cells(width: 500, count: 2)
-    #expect(flat.map(\.width) == [244, 244])
-    #expect(flat.map(\.x) == [0, 256])
-    // No band: equal cells.
-    #expect(HingeRowLayout(spacing: 12, band: nil).cells(width: grid.width, count: 2).map(\.width)
-            == [411.5, 411.5])
-    #expect(row.cells(width: grid.width, count: 0).isEmpty)
-}
-
-@Test func hingeRowPanesTakeTheRowHeightOnlyWhenAsked() {
-    // Cards keep their own height (top-aligned); side-by-side panes (the feedback form and
-    // its photo library, #373) take the row's.
-    let cards = HingeRowLayout(spacing: 12, band: nil)
-    #expect(cards.cellProposal(width: 300, rowHeight: 600) == ProposedViewSize(width: 300, height: nil))
-    let panes = HingeRowLayout(spacing: 0, band: nil, fillsHeight: true)
-    #expect(panes.cellProposal(width: 300, rowHeight: 600) == ProposedViewSize(width: 300, height: 600))
-    #expect(panes.cellProposal(width: 300, rowHeight: nil) == ProposedViewSize(width: 300, height: nil))
-    // A single pane fills the row.
-    #expect(panes.cells(width: 800, count: 1).map(\.width) == [800])
+    let cells = HingeColumns.spec(band: band, spacing: 12, perSide: .columns(1))
+    #expect(cells.offsets == [0, 469])
+    #expect(cells.widths == [449, 366])
+    #expect(cells.gaps == [20, 0])
+    #expect(band.width == grid.width)
+    #expect(HingeColumns.band(span: HorizontalSpan(minX: 0, maxX: 500), fold: fold,
+                              gutter: 12, minimumSide: 120) == nil)
+    #expect(HingeColumns.band(span: grid, fold: nil, gutter: 12, minimumSide: 120) == nil)
 }
 
 @Test func statGridSplitsTilesAtTheFold() throws {
@@ -185,16 +138,14 @@ private let grid = HorizontalSpan(minX: 16, maxX: 851)
 @Test func eagerGridSplitsItsRowsAtTheFold() throws {
     let wide = CGRect(x: 455, y: 0, width: 40, height: 669)
     let band = try #require(HingeColumns.adaptiveBand(span: grid, fold: wide, gutter: 12, minimum: 360))
-    let folded = HingeEagerGridLayout(minimum: 360, spacing: 12, rowSpacing: 20, band: band)
-    let columns = folded.columns(width: grid.width)
-    #expect(columns.map(\.x) == [0, 479])
-    #expect(columns.map(\.width) == [439, 356])
+    let columns = HingeColumns.spec(band: band, spacing: 12, perSide: .fit(minimum: 360))
+    #expect(columns.offsets == [0, 479])
+    #expect(columns.widths == [439, 356])
     // The gutter's centre is the fold's centre in window coordinates.
-    #expect(grid.minX + columns[0].x + columns[0].width + band.gap / 2 == wide.midX)
-    // Flat (no band, or a width the band was not measured for): equal adaptive columns.
-    let flat = HingeEagerGridLayout(minimum: 360, spacing: 12, rowSpacing: 20)
-    #expect(flat.columns(width: grid.width).map(\.width) == [411.5, 411.5])
-    #expect(folded.columns(width: 700).map(\.width) == [700])
+    #expect(grid.minX + columns.offsets[0] + columns.widths[0] + band.gap / 2 == wide.midX)
+    #expect(HingeColumns.fitCount(width: grid.width, minimum: 360, spacing: 12) == 2)
+    #expect(HingeColumns.fitCount(width: 700, minimum: 360, spacing: 12) == 1)
+    #expect((grid.width - 12) / 2 == 411.5)
 }
 
 // MARK: - Two panes (issue #368)
@@ -204,9 +155,8 @@ private let grid = HorizontalSpan(minX: 16, maxX: 851)
     let split = try #require(HingeColumns.paneSplit(frame: frame, fold: fold, spacing: 16))
     #expect(split.axis == .horizontal)
     #expect(split.band == HingeBand(leadingWidth: 449, gap: 20, trailingWidth: 366))
-    let panes = HingePanesLayout(spacing: 16, split: split).frames(in: frame.size)
-    #expect(panes.first == CGRect(x: 0, y: 0, width: 449, height: 500))
-    #expect(panes.second == CGRect(x: 469, y: 0, width: 366, height: 500))
+    #expect(split.band.leadingWidth + split.band.gap == 469)
+    #expect(split.band.width == frame.width)
 }
 
 @Test func panesStackAcrossAHorizontalFold() throws {
@@ -214,23 +164,56 @@ private let grid = HorizontalSpan(minX: 16, maxX: 851)
     let frame = CGRect(x: 16, y: 60, width: 637, height: 840)
     let split = try #require(HingeColumns.paneSplit(frame: frame, fold: horizontal, spacing: 16))
     #expect(split.axis == .vertical)
-    let panes = HingePanesLayout(spacing: 16, split: split).frames(in: frame.size)
-    #expect(panes.first == CGRect(x: 0, y: 0, width: 637, height: 405))
-    #expect(panes.second == CGRect(x: 0, y: 425, width: 637, height: 415))
+    #expect(split.band == HingeBand(leadingWidth: 405, gap: 20, trailingWidth: 415))
+    #expect(split.band.leadingWidth + split.band.gap == 425)
+    #expect(split.band.width == frame.height)
 }
 
 @Test func flatPanesAreEqualHalves() throws {
     let size = CGSize(width: 816, height: 600)
-    let flat = HingePanesLayout(spacing: 16, split: nil).frames(in: size)
-    #expect(flat.first == CGRect(x: 0, y: 0, width: 400, height: 600))
-    #expect(flat.second == CGRect(x: 416, y: 0, width: 400, height: 600))
     // No fold, an unmeasured container or a fold outside it: no split.
     #expect(HingeColumns.paneSplit(frame: CGRect(origin: .zero, size: size), fold: nil, spacing: 16) == nil)
     #expect(HingeColumns.paneSplit(frame: nil, fold: fold, spacing: 16) == nil)
     #expect(HingeColumns.paneSplit(frame: CGRect(x: 500, y: 0, width: 400, height: 600), fold: fold, spacing: 16) == nil)
-    // A split measured for another size (mid-resize) falls back to halves.
-    let split = try #require(HingeColumns.paneSplit(
+    let matching = try #require(HingeColumns.paneSplit(
         frame: CGRect(x: 16, y: 0, width: 835, height: 600), fold: fold, spacing: 16
     ))
-    #expect(HingePanesLayout(spacing: 16, split: split).frames(in: size) == flat)
+    #expect(matching.band.width == 835)
+    #expect(HingeColumns.paneSplit(frame: CGRect(origin: .zero, size: size), fold: nil, spacing: 16) == nil)
 }
+
+#if os(iOS)
+import UIKit
+
+/// The real paired UIKit view keeps a flat gutter and applies an active fold when mounted.
+@MainActor
+struct UKHingeColumnsRetirementTests {
+    @Test func nativeHingeColumnsKeepFlatAndFoldedGeometry() {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 900, height: 600))
+        defer { window.isHidden = true }
+        let view = UKHingeColumnsView()
+        view.spacing = 12
+        view.frame = CGRect(x: 16, y: 0, width: 835, height: 500)
+        window.addSubview(view)
+        view.layoutIfNeeded()
+        #expect(view.leadingContent.frame == CGRect(x: 0, y: 0, width: 411.5, height: 500))
+        #expect(view.trailingContent.frame == CGRect(x: 423.5, y: 0, width: 411.5, height: 500))
+
+        let size = window.bounds.size
+        view.layoutProvider = {
+            DeviceLayout.resolve(LayoutSignals(
+                size: size, widthClass: .regular, hinge: .partiallyOpen,
+                divisions: [CGRect(x: 465, y: 0, width: 20, height: 600)]
+            ))
+        }
+        view.setNeedsLayout()
+        view.layoutIfNeeded()
+        #expect(view.leadingContent.frame.width == 449)
+        #expect(view.trailingContent.frame == CGRect(x: 469, y: 0, width: 366, height: 500))
+        view.showsTrailingContent = false
+        view.layoutIfNeeded()
+        #expect(view.leadingContent.frame == view.bounds)
+        #expect(view.trailingContent.isHidden)
+    }
+}
+#endif

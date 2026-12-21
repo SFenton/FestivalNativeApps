@@ -1,6 +1,5 @@
 import Foundation
 import FestivalCore
-import SwiftUI
 
 // MARK: - Live connection owner
 
@@ -17,6 +16,7 @@ final class PublicationLiveConnection {
     private let legacySocket: any PublicationLiveSocket
     private let sleep: @Sendable (Duration) async throws -> Void
     private let randomUnit: @Sendable () -> Double
+    private let allowsLoopbackHints: Bool
     private var legacyOnly = false
     private var demand: Set<UUID> = []
     private var task: Task<Void, Never>?
@@ -25,11 +25,15 @@ final class PublicationLiveConnection {
     /// Create an idle connection owner.
     ///
     /// - Parameters:
-    ///   - socket: Opens the public `/api/ws` socket.
+    ///   - socket: Opens the public `/api/sync/ws` socket.
+    ///   - legacySocket: Opens `/api/ws` when hints are unavailable.
+    ///   - allowsLoopbackHints: Explicit opt-in for fixtures that support sync hints.
     ///   - sleep: Waits between reconnect attempts (injectable for tests).
+    ///   - randomUnit: Jitter source for reconnect delays.
     init(
         socket: any SyncHintSocket = URLSessionSyncHintSocket(),
         legacySocket: any PublicationLiveSocket = URLSessionPublicationLiveSocket(),
+        allowsLoopbackHints: Bool = ProcessInfo.processInfo.environment["FST_LIVE_SYNC_HINTS"] == "1",
         sleep: @escaping @Sendable (Duration) async throws -> Void = {
             try await Task.sleep(for: $0)
         },
@@ -39,6 +43,7 @@ final class PublicationLiveConnection {
     ) {
         self.socket = socket
         self.legacySocket = legacySocket
+        self.allowsLoopbackHints = allowsLoopbackHints
         self.sleep = sleep
         self.randomUnit = randomUnit
     }
@@ -140,8 +145,7 @@ final class PublicationLiveConnection {
             )
             return
         }
-        let mayTryHints = !client.usesLoopbackOrigin
-            || ProcessInfo.processInfo.environment["FST_LIVE_SYNC_HINTS"] == "1"
+        let mayTryHints = !client.usesLoopbackOrigin || allowsLoopbackHints
         if !mayTryHints {
             await Self.runLegacyFallback(
                 session: session, socket: legacySocket, client: client,
@@ -290,43 +294,5 @@ private struct UnsupportedSyncHintSocket: SyncHintSocket {
             continuation.yield(.unsupported)
             continuation.finish()
         }
-    }
-}
-
-// MARK: - Window demand
-
-/// Holds a window's live-update demand while its scene is not in the background.
-private struct PublicationLiveUpdatesModifier: ViewModifier {
-    let session: FestivalSession
-    @Environment(\.scenePhase) private var scenePhase
-    @State private var token = UUID()
-
-    func body(content: Content) -> some View {
-        content
-            .onAppear { update(scenePhase) }
-            .onChange(of: scenePhase) { _, phase in update(phase) }
-            .onDisappear { session.releaseLiveUpdates(token) }
-    }
-
-    /// Hold demand unless the scene is in the background.
-    ///
-    /// - Parameter phase: The window's scene phase.
-    private func update(_ phase: ScenePhase) {
-        if phase == .background {
-            session.releaseLiveUpdates(token)
-        } else {
-            session.acquireLiveUpdates(token)
-        }
-    }
-}
-
-extension View {
-    /// Keep the session's live publication socket open while this window is in the
-    /// foreground (issue #304). Apply once per window root.
-    ///
-    /// - Parameter session: Shared app session.
-    /// - Returns: The view, holding live-update demand.
-    func publicationLiveUpdates(session: FestivalSession) -> some View {
-        modifier(PublicationLiveUpdatesModifier(session: session))
     }
 }

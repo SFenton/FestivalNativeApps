@@ -56,7 +56,6 @@ final class SongBandRevealAccessibilityJourneyTests: XCTestCase {
         try audit(app, types: Self.motionAudit, chromeTop: revealed.chromeTop, name: "reduce-motion")
     }
 
-    #if FST_UIKIT_PORT
     /// The largest standard text size keeps the rank, score and accuracy legible
     /// in the preview and the full board. The selected row stays one named button.
     @MainActor
@@ -88,7 +87,6 @@ final class SongBandRevealAccessibilityJourneyTests: XCTestCase {
         XCTAssertNotNil(painted.range(of: #"(?<!\d)80[ ,]?500(?!\d)"#, options: .regularExpression), painted)
         XCTAssertNotNil(painted.range(of: #"(?<!\d)96[. ]5\s*%"#, options: .regularExpression), painted)
     }
-    #endif
 
     /// AX5: the revealed row keeps its label, stays hittable and inside the screen, and
     /// grows past 1.35× its default height to fit its larger, stacked text rather than
@@ -301,14 +299,10 @@ final class SongBandRevealAccessibilityJourneyTests: XCTestCase {
                     footer.frame.minY, row.frame.maxY, "The band's own row covers the board at this size"
                 )
             }
-            #if FST_UIKIT_PORT
             // The scroll inset ends at the chrome's top, before the pager's padding.
             let chrome = any("\(Self.boardPrefix)bottom-chrome", in: app)
             XCTAssertFalse(chrome.frame.isEmpty, "No bottom chrome container")
             chromeTop = chrome.frame.minY
-            #else
-            chromeTop = pager.minY
-            #endif
         }
         let barBottom = app.navigationBars.allElementsBoundByIndex.map(\.frame.maxY).max() ?? 0
         let window = app.windows.firstMatch.frame
@@ -328,7 +322,6 @@ final class SongBandRevealAccessibilityJourneyTests: XCTestCase {
                 barBottom - row.frame.minY, row.frame.maxY - chromeTop, accuracy: 2,
                 "The tall revealed row is not centred: \(row.frame), bar \(barBottom), chrome \(chromeTop)"
             )
-            #if FST_UIKIT_PORT
             // A band row is one accessibility button; measure its painted text, not AX children.
             let lines = RecognizedText.lines(
                 in: app.screenshot(), region: row.frame.offsetBy(dx: -window.minX, dy: -window.minY)
@@ -338,10 +331,6 @@ final class SongBandRevealAccessibilityJourneyTests: XCTestCase {
             XCTAssertTrue(RecognizedText.showsWhole("Fixture Player 1", in: painted), painted)
             XCTAssertTrue(RecognizedText.showsWhole("Band 29 Member B", in: painted), painted)
             let texts = lines.map { $0.frame.offsetBy(dx: window.minX, dy: window.minY) }
-            #else
-            let texts = app.staticTexts.allElementsBoundByIndex.map(\.frame)
-                .filter { !$0.isEmpty && row.frame.contains($0) }
-            #endif
             XCTAssertFalse(texts.isEmpty, "The revealed row draws no text")
             for text in texts {
                 XCTAssertGreaterThanOrEqual(text.minY, barBottom - 1, "Revealed row text under the bar: \(text)")

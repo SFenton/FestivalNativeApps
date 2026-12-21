@@ -1,4 +1,4 @@
-import SwiftUI
+import CoreGraphics
 
 /// A page's content column, expressed as leading and trailing distances from its
 /// safe-area frame.
@@ -18,7 +18,7 @@ struct ContentColumnInsets: Equatable, Sendable {
     ///   - safeFrame: The page's safe-area frame in window points.
     ///   - layoutDirection: The page's reading direction.
     /// - Returns: A frame whose standard margins resolve to this column.
-    func container(_ safeFrame: CGRect, layoutDirection: LayoutDirection) -> CGRect {
+    func container(_ safeFrame: CGRect, layoutDirection: FestivalLayoutDirection) -> CGRect {
         let leadingExcess = max(0, leading - BottomSearchFieldPlacement.margin)
         let trailingExcess = max(0, trailing - BottomSearchFieldPlacement.margin)
         let left = layoutDirection == .leftToRight ? leadingExcess : trailingExcess

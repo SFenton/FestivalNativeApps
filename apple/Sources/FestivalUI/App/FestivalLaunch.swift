@@ -35,7 +35,7 @@ struct FestivalLaunch {
     static func resolve(windowRoute: FestivalWindowRoute? = nil) -> FestivalLaunch {
         _ = ArtworkNetworkStatus.shared
         var initialSection = FestivalSection.songs
-        var selectionStorage: UserDefaults? = .standard
+        var anonymous = false
         var initialRoute: AppRoute?
         var debugSelectedPlayer: SelectedPlayerIdentity?
         var debugSelectedBand: SelectedBandIdentity?
@@ -58,13 +58,13 @@ struct FestivalLaunch {
             UserDefaults.standard.removeObject(forKey: SelectedPlayerIdentity.storageKey)
             NotificationSeenStore.reset()
         }
-        // In memory only: never written to `selectionStorage`. Parallel lanes share
+        // In memory only: never written to profile storage. Parallel lanes share
         // one simulator, and writing this to real `UserDefaults.standard` (the
         // previous behavior) let one lane's debug launch clobber another lane's
         // actually-persisted selection.
         debugSelectedPlayer = debug.debugSelectedPlayer()
         debugSelectedBand = debug.debugSelectedBand()
-        if debug.anonymous { selectionStorage = nil }
+        anonymous = debug.anonymous
         #endif
         let session: FestivalSession
         if let shared = processSession {
@@ -73,42 +73,9 @@ struct FestivalLaunch {
             Task.detached(priority: .utility) {
                 AppStorageHygiene.sweepAtLaunch()
             }
-            let factory: @Sendable () throws -> FestivalAPI = {
-                try FestivalClientFactory.makeClient(environment: ProcessInfo.processInfo.environment)
-            }
-            let environment = ProcessInfo.processInfo.environment
-            let baseURL = (try? FestivalClientFactory.baseURL(environment: environment))
-                ?? URL(string: "https://festivalscoretracker.com")!
-            let syncWritesEnabled = ArtworkSettingsKey.bool(
-                .syncEnabled, default: true
-            )
-            let diskStore = ArtworkDiskStore(
-                rootDirectory: ArtworkDiskStore.defaultRoot(
-                    for: baseURL, environment: environment
-                ),
-                writesEnabled: syncWritesEnabled
-            )
-            let stateStore = SyncStateStore(
-                rootDirectory: diskStore.syncRootDirectory,
-                writesEnabled: syncWritesEnabled
-            )
-            let songsStore = SongsSyncStore(
-                rootDirectory: diskStore.syncRootDirectory
-                    .appendingPathComponent("Songs", isDirectory: true)
-                    .appendingPathComponent("v1", isDirectory: true)
-            )
-            session = FestivalSession(
-                factory: factory,
-                artwork: ArtworkCache(
-                    diskStore: diskStore,
-                    networkGate: .shared,
-                    writesEnabled: syncWritesEnabled
-                ),
-                syncStateStore: stateStore,
-                songsStore: songsStore,
-                selectionStorage: selectionStorage,
-                debugSelectedPlayer: debugSelectedPlayer, debugSelectedBand: debugSelectedBand,
-                liveConnection: PublicationLiveConnection.isEnabled() ? PublicationLiveConnection() : nil
+            session = makeSession(
+                environment: ProcessInfo.processInfo.environment, anonymous: anonymous,
+                debugSelectedPlayer: debugSelectedPlayer, debugSelectedBand: debugSelectedBand
             )
             processSession = session
         }
@@ -175,6 +142,67 @@ struct FestivalLaunch {
     /// The one session every window of this process shares (iPad multiple windows):
     /// a second window must see the same selected profile, publication and caches.
     private static var processSession: FestivalSession?
+
+    // MARK: - Shared AppKit and UIKit storage
+
+    /// Composes the process stores before either renderer starts synchronization.
+    /// - Parameters:
+    ///   - environment: Launch settings used by both the client and its cache namespace.
+    ///   - anonymous: Whether to ignore and leave the persisted selection untouched.
+    ///   - defaults: Isolated fixture domain, or the app's standard domain after validation.
+    ///   - debugSelectedPlayer: In-memory player override.
+    ///   - debugSelectedBand: In-memory band override.
+    /// - Returns: The app session, without starting any reads.
+    static func makeSession(
+        environment: [String: String], anonymous: Bool, defaults: UserDefaults? = nil,
+        debugSelectedPlayer: SelectedPlayerIdentity?, debugSelectedBand: SelectedBandIdentity?
+    ) -> FestivalSession {
+        let client: FestivalAPI
+        let diskRoot: URL
+        let artworkTransport: (any HTTPTransport)?
+        let connection: PublicationLiveConnection?
+        do {
+            client = try FestivalClientFactory.makeClient(environment: environment)
+            #if os(macOS) && FST_PERF_MAC_DRIVER
+            artworkTransport = try FestivalProbeIsolation.transport(environment: environment)
+            let home = try FestivalProbeIsolation.root(environment: environment, home: NSHomeDirectory())
+            diskRoot = home.appendingPathComponent("Sync/Artwork/v2", isDirectory: true)
+            connection = nil
+            #else
+            diskRoot = ArtworkDiskStore.defaultRoot(for: client.serviceOrigin, environment: environment)
+            artworkTransport = nil
+            connection = PublicationLiveConnection.isEnabled(environment: environment) ? PublicationLiveConnection() : nil
+            #endif
+        } catch {
+            #if os(macOS) && FST_PERF_MAC_DRIVER
+            FileHandle.standardError.write(Data("FST Mac probe: explicit numeric loopback and isolated home/root required.\n".utf8))
+            exit(64)
+            #else
+            // Never attach an invalid fixture launch to the production cache.
+            let storage = defaults ?? .standard
+            return FestivalSession(
+                factory: { throw error }, selectionStorage: anonymous ? nil : storage, artworkSettingsStorage: storage,
+                debugSelectedPlayer: debugSelectedPlayer, debugSelectedBand: debugSelectedBand
+            )
+            #endif
+        }
+        let storage = defaults ?? .standard
+        let writes = ArtworkSettingsKey.bool(.syncEnabled, default: true, in: storage)
+        let disk = ArtworkDiskStore(rootDirectory: diskRoot, writesEnabled: writes)
+        let root = disk.syncRootDirectory
+        return FestivalSession(
+            factory: { client },
+            artwork: ArtworkCache(
+                transport: artworkTransport, bulkTransport: artworkTransport,
+                diskStore: disk, networkGate: .shared, writesEnabled: writes
+            ),
+            syncStateStore: SyncStateStore(rootDirectory: root, writesEnabled: writes),
+            songsStore: SongsSyncStore(rootDirectory: root.appendingPathComponent("Songs/v1", isDirectory: true)),
+            selectionStorage: anonymous ? nil : storage, artworkSettingsStorage: storage,
+            debugSelectedPlayer: debugSelectedPlayer, debugSelectedBand: debugSelectedBand,
+            liveConnection: connection
+        )
+    }
 
     #if DEBUG
     /// Whether this process already applied `FST_UI_TEST_CLEAR_PROFILE`.

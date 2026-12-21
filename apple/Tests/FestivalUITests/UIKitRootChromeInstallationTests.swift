@@ -2,7 +2,6 @@
 import CoreGraphics
 import FestivalCore
 import FestivalDesign
-import SwiftUI
 import Testing
 import UIKit
 @testable import FestivalAppSupport
@@ -238,7 +237,7 @@ struct RootAccountChromeTests {
         ))
         let folded = DeviceLayout.resolve(LayoutSignals(
             size: CGSize(width: 466, height: 678), widthClass: .compact,
-            safeAreaInsets: EdgeInsets(top: 0, leading: 0, bottom: 34, trailing: 84),
+            safeAreaInsets: FestivalEdgeInsets(top: 0, leading: 0, bottom: 34, trailing: 84),
             verticalBarEdge: .trailing, hinge: .closed
         ))
         let innerPortrait = DeviceLayout.resolve(LayoutSignals(
@@ -283,7 +282,7 @@ struct RootAccountChromeTests {
 struct UIKitRootChromeInstallationTests {
     private static let folded = DeviceLayout.resolve(LayoutSignals(
         size: CGSize(width: 466, height: 678), widthClass: .compact,
-        safeAreaInsets: EdgeInsets(top: 0, leading: 0, bottom: 34, trailing: 84),
+        safeAreaInsets: FestivalEdgeInsets(top: 0, leading: 0, bottom: 34, trailing: 84),
         verticalBarEdge: .trailing, hinge: .closed
     ))
 
@@ -472,7 +471,7 @@ struct UIKitRootChromeInstallationTests {
         // Rotating to Duo unfolded landscape (vertical rail) returns the row to the bottom.
         root.layout = DeviceLayout.resolve(LayoutSignals(
             size: CGSize(width: 951, height: 669), widthClass: .regular,
-            safeAreaInsets: EdgeInsets(top: 0, leading: 0, bottom: 34, trailing: 84),
+            safeAreaInsets: FestivalEdgeInsets(top: 0, leading: 0, bottom: 34, trailing: 84),
             verticalBarEdge: .trailing, hinge: .fullyOpen
         ))
         root.updateFloatingTools()
@@ -531,7 +530,7 @@ struct UIKitRootChromeInstallationTests {
         songs.searchText = "Pulse"
         let landscape = DeviceLayout.resolve(LayoutSignals(
             size: CGSize(width: 951, height: 669), widthClass: .regular,
-            safeAreaInsets: EdgeInsets(top: 0, leading: 0, bottom: 34, trailing: 84),
+            safeAreaInsets: FestivalEdgeInsets(top: 0, leading: 0, bottom: 34, trailing: 84),
             verticalBarEdge: .trailing, hinge: .fullyOpen
         ))
         shell.layout = landscape
@@ -626,7 +625,7 @@ struct UIKitRootChromeInstallationTests {
 
     private static let unfoldedLandscape = DeviceLayout.resolve(LayoutSignals(
         size: CGSize(width: 951, height: 669), widthClass: .regular,
-        safeAreaInsets: EdgeInsets(top: 0, leading: 0, bottom: 34, trailing: 84),
+        safeAreaInsets: FestivalEdgeInsets(top: 0, leading: 0, bottom: 34, trailing: 84),
         verticalBarEdge: .trailing, hinge: .fullyOpen
     ))
 

@@ -11,6 +11,7 @@
 | A design choice the owner hasn't made | [skills/design-decision/SKILL.md](skills/design-decision/SKILL.md): decide, document, owner may override |
 | Port or change a page | [pages/README.md](pages/README.md) → `pages/<id>/spec.md` + your platform file; procedure: [skills/port-page/SKILL.md](skills/port-page/SKILL.md) |
 | Port or change a control | [controls/README.md](controls/README.md) → `controls/<id>/spec.md` + your platform file; procedure: [skills/add-control/SKILL.md](skills/add-control/SKILL.md) |
+| Build or review native Apple architecture/design | [AppKit architecture](skills/appkit-architecture/SKILL.md) + [design](skills/appkit-design/SKILL.md) for `FestivalDesktop`; [UIKit architecture](skills/uikit-architecture/SKILL.md) + [design](skills/uikit-design/SKILL.md) for iPhone, iPadOS and Duo. The [installed Apple HIG](skills/appkit-architecture/SKILL.md#sources-and-rights) is the design authority for both. |
 | Call a service endpoint | [platforms/service-safety.md](platforms/service-safety.md) (blocked endpoints, headers, keys) |
 | Visual check vs the web app | [skills/screenshot-compare/SKILL.md](skills/screenshot-compare/SKILL.md) |
 | Decide what tests to write now | [testing/strategy.md](testing/strategy.md) (phases) |

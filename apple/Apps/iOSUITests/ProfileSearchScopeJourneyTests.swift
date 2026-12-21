@@ -180,7 +180,6 @@ final class ProfileSearchScopeJourneyTests: XCTestCase {
         XCTAssertFalse(app.segmentedControls["fst.profile.scope"].exists, "The Profiles sheet stayed open")
     }
 
-    #if FST_UIKIT_PORT
     /// A UIKit single-column result is one accessible button and opens from either gutter.
     @MainActor
     func testBandResultOpensFromEitherRowGutter() throws {
@@ -234,5 +233,4 @@ final class ProfileSearchScopeJourneyTests: XCTestCase {
             XCTAssertFalse(scope.exists, "The Profiles sheet stayed open")
         }
     }
-    #endif
 }

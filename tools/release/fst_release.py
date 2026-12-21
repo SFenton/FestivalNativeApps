@@ -19,8 +19,8 @@ runs it on a GitHub-hosted runner through ``actions_job.py`` (secrets stay in th
 ``store-release`` environment). ``FST_RELEASE_SHA_FROM_ARTIFACTS=1`` maps build
 numbers to commits from ``fst-ios-build_<build>`` artifacts there.
 
-``macos`` is accepted as a second platform group (``MAC_OS``) for the disabled
-macOS pipeline. Credentials come from ``ASC_KEY_ID`` / ``ASC_ISSUER_ID`` /
+``macos`` is the opt-in second platform group (``MAC_OS``); its optional pinned
+app ID is ``ASC_MACOS_APP_ID``, never the iOS pin. Credentials come from ``ASC_KEY_ID`` / ``ASC_ISSUER_ID`` /
 ``ASC_KEY_PATH`` (default ``~/.appstoreconnect/private_keys/AuthKey_<id>.p8``) or
 the JSON file ``~/.config/fst-release/asc.json``
 (``{"key_id", "issuer_id", "key_path", "app_id"?}``). Missing credentials make every
@@ -146,11 +146,12 @@ def config_path(env: Dict[str, str]) -> Path:
     return Path(env.get("HOME", str(Path.home()))) / ".config" / "fst-release" / "asc.json"
 
 
-def load_credentials(env: Optional[Dict[str, str]] = None) -> Optional[Credentials]:
+def load_credentials(env: Optional[Dict[str, str]] = None, platform: str = "ios") -> Optional[Credentials]:
     """Resolve credentials from the environment, then the JSON config file.
 
     Args:
         env: Environment mapping (defaults to ``os.environ``).
+        platform: ``macos`` uses only its own pinned app ID; ``ios`` retains its generic pin.
 
     Returns:
         Credentials whose key file exists, or ``None`` when anything is missing.
@@ -176,7 +177,10 @@ def load_credentials(env: Optional[Dict[str, str]] = None) -> Optional[Credentia
         key_path = home / ".appstoreconnect" / "private_keys" / ("AuthKey_%s.p8" % key_id)
     if not key_path.is_file():
         return None
-    app_id = env.get("ASC_APP_ID") or file_cfg.get("app_id") or None
+    if platform == "macos":
+        app_id = env.get("ASC_MACOS_APP_ID") or file_cfg.get("macos_app_id") or None
+    else:
+        app_id = env.get("ASC_APP_ID") or file_cfg.get("app_id") or None
     return Credentials(str(key_id), str(issuer), key_path, str(app_id) if app_id else None)
 
 
@@ -468,8 +472,7 @@ def artifact_marker(name: str, repo: str, runner: Optional[Callable[[List[str]],
                     fetch: Optional[Callable[[List[str]], bytes]] = None) -> Optional[Dict[str, Any]]:
     """Download the newest ``name`` artifact and return its ``build.json`` (``None`` when unavailable).
 
-    ``ios-release-build`` uploads a ``fst-ios-build_<build>`` marker per upload with the build's version,
-    SHA, version tag, What's New baseline and notes.
+    The platform build uploads ``fst-<platform>-build_<build>`` with its version, tag SHA and notes.
     """
     artifact = _newest_artifact(name, repo, runner or _gh_text)
     if artifact is None or not artifact.get("id"):
@@ -491,12 +494,15 @@ def artifact_head_sha(name: str, repo: str, runner: Optional[Callable[[List[str]
     """Return the commit a build marker artifact was archived from (``None`` when unknown).
 
     Used inside GitHub Actions, where the build ledger of the machine that archived the build is not
-    available. The marker's own ``sha`` (the checked-out version tag) wins; markers that cannot be
-    downloaded fall back to the producing run's head SHA.
+    available. The marker's own ``sha`` (the checked-out version tag) wins; iOS markers that cannot be
+    downloaded fall back to the producing run's head SHA. Mac never uses a dispatch SHA as its tag SHA.
     """
     marker = artifact_marker(name, repo, runner, fetch)
-    if marker and marker.get("sha"):
+    if marker and marker.get("sha") and (not name.startswith("fst-macos-build_") or
+                                         re.fullmatch(r"[0-9a-f]{40}", str(marker["sha"]))):
         return str(marker["sha"])
+    if name.startswith("fst-macos-build_"):
+        return None  # A dispatch on master is not the checked-out version tag.
     artifact = _newest_artifact(name, repo, runner or _gh_text)
     sha = (artifact or {}).get("workflow_run", {}).get("head_sha") if artifact else None
     return str(sha) if sha else None
@@ -535,18 +541,25 @@ def bump_patch(text: str) -> str:
 # region ASC queries
 
 
-def resolve_app(client: AscClient, bundle_id: str) -> str:
+def resolve_app(client: AscClient, bundle_id: str, platform: str = "ios") -> str:
     """Return the ASC app id for ``bundle_id`` (or the pinned ``app_id``).
 
     Raises:
         Blocked: ``app_not_found`` when no app record matches.
     """
     if client.creds.app_id:
+        if platform == "macos":
+            payload = client.get("/v1/apps/%s" % client.creds.app_id)
+            data = payload.get("data") or {}
+            if (data.get("attributes") or {}).get("bundleId") != bundle_id:
+                raise Blocked("macos_app_bundle_mismatch")
         return client.creds.app_id
     payload = client.get("/v1/apps", {"filter[bundleId]": bundle_id, "limit": "1"})
     apps = payload.get("data") or []
     if not apps:
         raise Blocked("app_not_found")
+    if platform == "macos" and (apps[0].get("attributes") or {}).get("bundleId") != bundle_id:
+        raise Blocked("macos_app_bundle_mismatch")
     return str(apps[0]["id"])
 
 
@@ -605,7 +618,7 @@ def build_for_version(client: AscClient, group: str, bundle_id: str, marketing: 
         unexpired build of that version was uploaded.
     """
     asc_platform = PLATFORMS[group][0]
-    app_id = resolve_app(client, bundle_id)
+    app_id = resolve_app(client, bundle_id, group)
     payload = client.get("/v1/builds", {
         "filter[app]": app_id, "filter[preReleaseVersion.platform]": asc_platform,
         "filter[preReleaseVersion.version]": marketing, "sort": "-uploadedDate", "limit": "10",
@@ -674,6 +687,40 @@ def blocked_status(reason: str) -> Dict[str, Any]:
             "released_sha": None, "blocked": reason}
 
 
+def macos_policy(command: str, env: Dict[str, str]) -> Optional[str]:
+    """Return the independent Mac gate blocking a store command, if any."""
+    if command not in ("status", "submit", "release"):
+        return None
+    if env.get("FST_RELEASE_MACOS_ENABLED") != "true":
+        return "macos_release_disabled"
+    if command == "submit" and env.get("FST_MACOS_REVIEW_ENABLED") != "true":
+        return "macos_review_disabled"
+    if command == "release" and env.get("FST_MACOS_RELEASE_ENABLED") != "true":
+        return "macos_release_approval_required"
+    return None
+
+
+def macos_version_valid(version: Any) -> bool:
+    """Return whether a Mac submit version is an exact ASCII ``YYMM.DD.NN`` string."""
+    return isinstance(version, str) and re.fullmatch(r"[0-9]{4}\.[0-9]{2}\.[0-9]{2}", version) is not None
+
+
+def macos_build_valid(build: Any) -> bool:
+    """Return whether a Mac submit build is a nonempty ASCII numeric string."""
+    return isinstance(build, str) and build.isascii() and build.isdigit()
+
+
+def _macos_submit_binding(build_number: str, expected_version: Optional[str]) -> str:
+    """Validate Mac submission inputs before credentials or an ASC read."""
+    if expected_version is None or expected_version == "":
+        raise Blocked("macos_version_required")
+    if not macos_version_valid(expected_version):
+        raise Blocked("macos_version_invalid")
+    if not macos_build_valid(build_number):
+        raise Blocked("macos_build_number_invalid")
+    return expected_version
+
+
 def collect_status(client: AscClient, group: str, bundle_id: str, ledger: Dict[str, Any],
                    sha_lookup: Optional[Callable[[str], Optional[str]]] = None) -> Dict[str, Any]:
     """Build the design §8 status document.
@@ -692,7 +739,7 @@ def collect_status(client: AscClient, group: str, bundle_id: str, ledger: Dict[s
         Blocked: The app record does not exist.
     """
     asc_platform = PLATFORMS[group][0]
-    app_id = resolve_app(client, bundle_id)
+    app_id = resolve_app(client, bundle_id, group)
     versions = list_versions(client, app_id, asc_platform)
     busy = next((v for v in versions if version_state(v) in IN_REVIEW_STATES), None)
     current = busy or (versions[0] if versions else None)
@@ -821,9 +868,82 @@ def _write_whats_new(client: AscClient, version_id: str, notes: str, has_release
 RELEASE_TYPES = ("MANUAL", "AFTER_APPROVAL")
 
 
+def _macos_submit_build(client: AscClient, app_id: str, number: str,
+                        expected_version: str) -> Dict[str, Any]:
+    """Return the single, verified Mac ASC build for a number and marker version.
+
+    The marker and attached-build check are keyed by number, so a collision anywhere
+    in this number's result is ambiguous even when only one version matches.
+    """
+    payload = client.get("/v1/builds", {
+        "filter[app]": app_id, "filter[preReleaseVersion.platform]": "MAC_OS",
+        "filter[version]": number, "sort": "-uploadedDate", "limit": "2",
+        "include": "preReleaseVersion"})
+    if not isinstance(payload, dict):
+        raise Blocked("macos_build_identity_invalid")
+    links = payload.get("links")
+    meta = payload.get("meta")
+    if (links is not None and not isinstance(links, dict)) or (meta is not None and not isinstance(meta, dict)):
+        raise Blocked("macos_build_identity_invalid")
+    if links and links.get("next") not in (None, ""):
+        raise Blocked("build_number_ambiguous")
+    if meta is not None and meta.get("paging") is not None:
+        paging = meta["paging"]
+        if not isinstance(paging, dict):
+            raise Blocked("macos_build_identity_invalid")
+        if "total" in paging and paging["total"] is not None:
+            total = paging["total"]
+            if type(total) is not int:
+                raise Blocked("macos_build_identity_invalid")
+            if total != 1:
+                raise Blocked("build_number_ambiguous")
+    data = payload.get("data")
+    if not isinstance(data, list):
+        raise Blocked("macos_build_identity_invalid")
+    if len(data) > 1:
+        raise Blocked("build_number_ambiguous")
+    if not data:
+        raise Blocked("macos_build_not_found")
+    resource = data[0]
+    if not isinstance(resource, dict) or resource.get("type") != "builds":
+        raise Blocked("macos_build_identity_invalid")
+    build_id = resource.get("id")
+    attrs = resource.get("attributes")
+    if not isinstance(build_id, str) or not build_id.strip() or not isinstance(attrs, dict):
+        raise Blocked("macos_build_identity_invalid")
+    if attrs.get("version") != number:
+        raise Blocked("macos_build_number_mismatch")
+    relationships = resource.get("relationships")
+    relationship = relationships.get("preReleaseVersion") if isinstance(relationships, dict) else None
+    if not isinstance(relationship, dict) or not isinstance(relationship.get("data"), dict):
+        raise Blocked("macos_build_identity_invalid")
+    linked = relationship["data"]
+    version_id = linked.get("id")
+    if (linked.get("type") != "preReleaseVersions" or not isinstance(version_id, str) or not version_id.strip()):
+        raise Blocked("macos_build_identity_invalid")
+    included = payload.get("included")
+    if not isinstance(included, list) or not all(isinstance(item, dict) for item in included):
+        raise Blocked("macos_build_identity_invalid")
+    matching = [item for item in included
+                if item.get("type") == "preReleaseVersions" and item.get("id") == version_id]
+    if len(matching) > 1:
+        raise Blocked("build_number_ambiguous")
+    if len(matching) != 1 or not isinstance(matching[0].get("attributes"), dict):
+        raise Blocked("macos_build_identity_invalid")
+    version_attrs = matching[0]["attributes"]
+    if version_attrs.get("platform") != "MAC_OS" or not isinstance(version_attrs.get("version"), str) \
+            or not version_attrs["version"].strip():
+        raise Blocked("macos_build_identity_invalid")
+    if version_attrs["version"] != expected_version:
+        raise Blocked("build_version_mismatch")
+    if attrs.get("processingState") != "VALID" or attrs.get("expired") is not False:
+        raise Blocked("macos_build_not_submittable")
+    return build_record(resource, matching)
+
+
 def submit(client: AscClient, group: str, bundle_id: str, build_number: str,
            notes: str, release_type: str = "MANUAL", baseline: Any = UNCHECKED, replace: bool = False,
-           sleep: Callable[[float], None] = time.sleep) -> Dict[str, Any]:
+           sleep: Callable[[float], None] = time.sleep, expected_version: Optional[str] = None) -> Dict[str, Any]:
     """Attach a VALID build to its version and submit it for App Store review.
 
     Sequence: find the build, check its What's New baseline and notes, handle anything already in review
@@ -840,36 +960,46 @@ def submit(client: AscClient, group: str, bundle_id: str, build_number: str,
         replace: The release train's weekly submission: a version still in review or approved but not released
             is removed from review (:func:`cancel_review`) and this build is submitted instead. The same build
             already in review is refused as ``already_submitted``.
+        expected_version: Mandatory for Mac: the exact validated marker version; the single ASC build must
+            match it. Other platforms keep their existing build lookup.
 
     Returns:
         A result document; ``refused`` is set (and nothing written) when in review or stale. ``replaced``
         names the version removed from review.
 
     Raises:
-        Blocked: App record missing.
+        Blocked: App record missing, or a Mac release type or build identity is unsafe.
         AscError: The API rejected a request.
         ValueError: The build is missing, not VALID, or expired, or the
             release type is unknown.
     """
+    if group == "macos":
+        expected_version = _macos_submit_binding(build_number, expected_version)
+        if release_type != "MANUAL":
+            raise Blocked("macos_manual_release_required")
     if release_type not in RELEASE_TYPES:
         raise ValueError("unknown release type %r" % release_type)
     asc_platform = PLATFORMS[group][0]
-    app_id = resolve_app(client, bundle_id)
+    app_id = resolve_app(client, bundle_id, group)
     versions = list_versions(client, app_id, asc_platform)
     busy = next((v for v in versions if version_state(v) in IN_REVIEW_STATES), None)
     if (busy is not None or in_review_submissions(client, app_id, asc_platform)) and not replace:
         return {"submitted": False, "refused": "in_review"}
 
-    builds = list_builds(client, app_id, asc_platform, limit=5, number=build_number)
-    build = next((b for b in builds if str(b["build"]) == str(build_number)), None)
-    if build is None:
-        raise ValueError("build %s not found" % build_number)
-    if build["processing_state"] != "VALID" or build["expired"]:
-        raise ValueError("build %s is not submittable (state %s, expired %s)" % (
-            build_number, build["processing_state"], build["expired"]))
-    marketing = build["version"]
-    if not marketing:
-        raise ValueError("build %s has no marketing version" % build_number)
+    if group == "macos":
+        build = _macos_submit_build(client, app_id, build_number, expected_version)
+        marketing = build["version"]
+    else:
+        builds = list_builds(client, app_id, asc_platform, limit=5, number=build_number)
+        build = next((b for b in builds if str(b["build"]) == str(build_number)), None)
+        if build is None:
+            raise ValueError("build %s not found" % build_number)
+        if build["processing_state"] != "VALID" or build["expired"]:
+            raise ValueError("build %s is not submittable (state %s, expired %s)" % (
+                build_number, build["processing_state"], build["expired"]))
+        marketing = build["version"]
+        if not marketing:
+            raise ValueError("build %s has no marketing version" % build_number)
     if baseline is not UNCHECKED:
         current = released_baseline(versions, marketing)
         if current != baseline:
@@ -946,7 +1076,7 @@ def release_approved(client: AscClient, group: str, bundle_id: str,
         newest version's ``state``) or ``version_mismatch`` (``approved`` names the approved version).
     """
     asc_platform = PLATFORMS[group][0]
-    app_id = resolve_app(client, bundle_id)
+    app_id = resolve_app(client, bundle_id, group)
     versions = list_versions(client, app_id, asc_platform)
     approved = next((v for v in versions if version_state(v) == "PENDING_DEVELOPER_RELEASE"), None)
     if approved is None:
@@ -1028,7 +1158,7 @@ def beta_notes(client: AscClient, group: str, bundle_id: str, build_number: str,
     if not text:
         raise ValueError("empty TestFlight notes")
     asc_platform = PLATFORMS[group][0]
-    app_id = resolve_app(client, bundle_id)
+    app_id = resolve_app(client, bundle_id, group)
     deadline = clock() + max(0.0, wait)
     while True:
         builds = list_builds(client, app_id, asc_platform, limit=5, number=build_number)
@@ -1146,6 +1276,8 @@ def build_parser() -> argparse.ArgumentParser:
                        help="released version the build's What's New used ('none' = no release yet)")
         p.add_argument("--replace", action="store_true",
                        help="remove a version still in review (or approved, unreleased) and submit this build")
+        if group == "macos":
+            p.add_argument("--version", help="exact marker version YYMM.DD.NN (required for Mac submit)")
         p = sub.add_parser("build-for-version")
         p.add_argument("--version", required=True)
         p.add_argument("--bundle-id")
@@ -1202,13 +1334,29 @@ def main(argv: Optional[List[str]] = None, env: Optional[Dict[str, str]] = None,
     group = args.group
     asc_platform, default_bundle, _ = PLATFORMS[group]
     bundle_id = getattr(args, "bundle_id", None) or env.get("FST_RELEASE_BUNDLE_ID") or default_bundle
+    if group == "macos":
+        bundle_id = getattr(args, "bundle_id", None) or env.get("FST_MACOS_BUNDLE_ID") or default_bundle
+        if bundle_id != default_bundle or env.get("FST_RELEASE_BUNDLE_ID") not in (None, "", default_bundle):
+            emit({"blocked": "macos_app_bundle_mismatch"})
+            return EXIT_BLOCKED
 
     if args.command == "record-build":
         record_build(ledger_path(env), asc_platform, args.build, args.version, args.sha)
         emit({"recorded": True, "build": args.build, "version": args.version, "sha": args.sha})
         return EXIT_OK
 
-    creds = load_credentials(env)
+    if group == "macos":
+        blocked = macos_policy(args.command, env)
+        if blocked:
+            emit(blocked_status(blocked) if args.command == "status" else {"blocked": blocked})
+            return EXIT_BLOCKED
+        if args.command == "submit":
+            try:
+                _macos_submit_binding(args.build, args.version)
+            except Blocked as err:
+                emit({"blocked": err.reason})
+                return EXIT_BLOCKED
+    creds = load_credentials(env, group)
     if creds is None:
         emit(blocked_status("missing_asc_credentials") if args.command == "status"
              else {"blocked": "missing_asc_credentials"})
@@ -1228,7 +1376,7 @@ def main(argv: Optional[List[str]] = None, env: Optional[Dict[str, str]] = None,
             emit(collect_status(client, group, bundle_id, read_ledger(ledger_path(env)), sha_lookup=lookup))
             return EXIT_OK
         if args.command == "next-version":
-            app_id = resolve_app(client, bundle_id)
+            app_id = resolve_app(client, bundle_id, group)
             version, reason = compute_next_version(
                 list_versions(client, app_id, asc_platform), project_version(group))
             if args.json:
@@ -1246,7 +1394,7 @@ def main(argv: Optional[List[str]] = None, env: Optional[Dict[str, str]] = None,
             emit(result)
             return EXIT_OK
         if args.command == "released-versions":
-            app_id = resolve_app(client, bundle_id)
+            app_id = resolve_app(client, bundle_id, group)
             emit({"released": released_versions(list_versions(client, app_id, asc_platform))})
             return EXIT_OK
         if args.command == "beta-notes":
@@ -1264,8 +1412,12 @@ def main(argv: Optional[List[str]] = None, env: Optional[Dict[str, str]] = None,
             baseline: Any = UNCHECKED
             if args.whats_new_baseline is not None:
                 baseline = None if args.whats_new_baseline in ("", "none") else args.whats_new_baseline
+            release_type = env.get("FST_APPSTORE_RELEASE_TYPE") or "MANUAL"
+            if group == "macos":
+                release_type = "MANUAL"  # Publication is a separate, explicitly approved Mac action.
             result = submit(client, group, bundle_id, args.build, notes,
-                            env.get("FST_APPSTORE_RELEASE_TYPE") or "MANUAL", baseline, replace=args.replace)
+                            release_type, baseline, replace=args.replace,
+                            **({"expected_version": args.version} if group == "macos" else {}))
             if dry_run:
                 result["planned"] = client.planned
             emit(result)

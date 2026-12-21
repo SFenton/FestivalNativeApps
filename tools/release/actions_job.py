@@ -18,6 +18,9 @@ there). Policy enforced here, independent of the orchestrator:
   ``blocked: app_store_review_disabled`` unless
   ``FST_APPSTORE_REVIEW_ENABLED=true`` (repository variable). Approved versions
   wait for a manual release unless ``FST_APPSTORE_RELEASE_TYPE=AFTER_APPROVAL``.
+- Mac has independent ``FST_RELEASE_MACOS_ENABLED``, ``FST_MACOS_REVIEW_ENABLED``
+  and ``FST_MACOS_RELEASE_ENABLED`` gates. Mac submit requires its own marker and
+  always leaves publication manual; stale What's New rebuilds only the Mac workflow.
 - Windows ``submit`` uses Manual publish mode (certification only, never a
   release) unless ``--publish-at`` schedules publication (the release train's
   Monday release; the Store API has no "Publish now").
@@ -55,6 +58,7 @@ from typing import Any, Dict, List, Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fst_release  # noqa: E402
+import versioning  # noqa: E402
 
 BUILD_RE = re.compile(r"^[0-9][0-9.]{0,31}$")
 VERSION_RE = re.compile(r"^\d{4}\.\d{2}\.\d{2}$")
@@ -74,7 +78,7 @@ def decode_notes(value: str) -> str:
     return text[:NOTES_LIMIT]
 
 
-REBUILD_WORKFLOW = {"ios": "ios-release-build.yml"}
+REBUILD_WORKFLOW = {"ios": "ios-release-build.yml", "macos": "macos-release.yml"}
 UNSET = object()
 
 
@@ -84,14 +88,21 @@ def tool_argv(platform: str, command: str, build: Optional[str], dry_run: bool,
     """Build the ``fst_release.py`` arguments for one job (``baseline`` None = no release yet)."""
     if command == "status":
         return [platform, "status", "--json"]
-    if version and not VERSION_RE.match(version):
+    if platform == "macos" and command == "submit":
+        if not isinstance(version, str) or not fst_release.macos_version_valid(version):
+            raise ValueError("macos submit needs a YYMM.DD.NN --version")
+    elif version and not VERSION_RE.match(version):
         raise ValueError("--version must be YYMM.DD.NN")
     if command == "release":
         argv = [platform, "release"] + (["--version", version] if version else [])
         return argv + (["--dry-run"] if dry_run else [])
     if not build or not BUILD_RE.match(build):
         raise ValueError("submit needs a numeric --build")
+    if platform == "macos" and not fst_release.macos_build_valid(build):
+        raise ValueError("macos submit needs an integer build number")
     argv = [platform, "submit", "--build", build, "--notes-stdin"]
+    if platform == "macos":
+        argv += ["--version", version]
     if baseline is not UNSET:
         argv += ["--whats-new-baseline", baseline or "none"]
     if replace:
@@ -124,6 +135,27 @@ def default_marker(platform: str, build: str, env: Dict[str, str]) -> Optional[D
     return fst_release.artifact_marker("fst-%s-build_%s" % (platform, build), repo)
 
 
+def macos_marker_problem(marker: Dict[str, Any], build: str, version: Optional[str]) -> Optional[str]:
+    """Reject cross-platform, malformed or mismatched Mac build metadata before any store write."""
+    tag = marker.get("version_tag")
+    sha = marker.get("sha")
+    if (marker.get("platform") != "macos" or str(marker.get("build")) != str(build)
+            or marker.get("built") is not True or marker.get("dry_run") is not False
+            or "whats_new_baseline" not in marker):
+        return "macos_marker_build_mismatch"
+    if not isinstance(tag, str) or not re.fullmatch(r"macos/v[0-9]{4}\.[0-9]{2}\.[0-9]{2}", tag):
+        return "macos_marker_tag_mismatch"
+    try:
+        marker_version = versioning.parse_tag(tag)[1]
+    except ValueError:
+        return "macos_marker_tag_mismatch"
+    if marker.get("version") != marker_version or (version and version != marker_version):
+        return "macos_marker_version_mismatch"
+    if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{40}", sha):
+        return "macos_marker_sha_mismatch"
+    return None
+
+
 def gh(args: List[str]) -> str:
     """Run ``gh`` and return stdout (raises ``RuntimeError``)."""
     proc = subprocess.run(["gh"] + args, capture_output=True, text=True, timeout=120)
@@ -138,6 +170,8 @@ def dispatch_rebuild(platform: str, marker: Dict[str, Any], runner: Any = None) 
     tag = marker.get("version_tag")
     if not workflow or not tag:
         return {"dispatched": False, "reason": "no_version_tag"}
+    if platform == "macos" and macos_marker_problem(marker, str(marker.get("build") or "0"), None):
+        return {"dispatched": False, "reason": "invalid_macos_marker"}
     run = runner or gh
     try:
         for state in ("queued", "in_progress"):
@@ -161,15 +195,31 @@ def run_job(platform: str, command: str, build: Optional[str], notes: str, dry_r
                               "sha": env.get("GITHUB_SHA"), "dry_run": dry_run}
     if version:
         result["version"] = version
+    if platform == "macos":
+        blocked = fst_release.macos_policy(command, env)
+        if blocked:
+            result.update(exit_code=fst_release.EXIT_BLOCKED, output={"blocked": blocked})
+            return result
     if command == "submit" and platform == "ios" and env.get("FST_APPSTORE_REVIEW_ENABLED") != "true":
         result.update(exit_code=fst_release.EXIT_BLOCKED, output={"blocked": "app_store_review_disabled"})
         return result
+    if command == "submit" and platform == "macos" and version is not None \
+            and not fst_release.macos_version_valid(version):
+        result.update(exit_code=fst_release.EXIT_BLOCKED, output={"blocked": "macos_version_invalid"})
+        return result
     if command == "submit" and version and not build:
-        if not VERSION_RE.match(version):
+        if platform != "macos" and not VERSION_RE.match(version):
             raise ValueError("--version must be YYMM.DD.NN")
         code, found = call_tool(main, [platform, "build-for-version", "--version", version], env)
-        if code != fst_release.EXIT_OK or not isinstance(found, dict) or not found.get("build"):
-            result.update(exit_code=fst_release.EXIT_REFUSED if code == fst_release.EXIT_REFUSED else code,
+        valid = isinstance(found, dict) and bool(found.get("build"))
+        if platform == "macos" and valid:
+            valid = (found.get("found") is True and found.get("version") == version
+                     and fst_release.macos_build_valid(found.get("build")))
+        if code != fst_release.EXIT_OK or not valid:
+            exit_code = (fst_release.EXIT_REFUSED
+                         if code == fst_release.EXIT_REFUSED or (platform == "macos" and code == fst_release.EXIT_OK)
+                         else code)
+            result.update(exit_code=exit_code,
                           output={"refused": "build_not_found", "version": version, "lookup": found})
             return result
         build = str(found["build"])
@@ -178,6 +228,14 @@ def run_job(platform: str, command: str, build: Optional[str], notes: str, dry_r
     marker: Optional[Dict[str, Any]] = None
     if command == "submit" and platform in REBUILD_WORKFLOW and build and BUILD_RE.match(build):
         marker = (marker_lookup or default_marker)(platform, build, env)
+        if platform == "macos":
+            if not marker:
+                result.update(exit_code=fst_release.EXIT_BLOCKED, output={"blocked": "missing_macos_build_marker"})
+                return result
+            problem = macos_marker_problem(marker, build, version)
+            if problem:
+                result.update(exit_code=fst_release.EXIT_BLOCKED, output={"blocked": problem})
+                return result
         if marker:
             result["marker"] = {k: marker.get(k) for k in ("version", "version_tag", "sha", "whats_new_baseline")}
             if "whats_new_baseline" in marker:
@@ -186,6 +244,8 @@ def run_job(platform: str, command: str, build: Optional[str], notes: str, dry_r
                 # The build's generated notes are authoritative, even when empty (nothing user-facing:
                 # the store client refuses with no_user_facing_changes instead of shipping generic text).
                 notes = str(marker.get("store_notes") or "")
+            if platform == "macos":
+                version = marker["version"]
     argv = tool_argv(platform, command, build, dry_run, baseline, replace, publish_at, version)
     code, output = call_tool(main, argv, env, notes)
     result.update(exit_code=code, output=output)
@@ -204,7 +264,7 @@ def summary(result: Dict[str, Any]) -> str:
 def main(argv: Optional[List[str]] = None, env: Optional[Dict[str, str]] = None) -> int:
     """Run one store job and write ``--out``."""
     parser = argparse.ArgumentParser(prog="actions_job.py", description=__doc__.split("\n")[0])
-    parser.add_argument("--platform", choices=["ios", "windows"], required=True)
+    parser.add_argument("--platform", choices=["ios", "macos", "windows"], required=True)
     parser.add_argument("--command", choices=["status", "submit", "release"], required=True)
     parser.add_argument("--build")
     parser.add_argument("--version", help="release version YYMM.DD.NN (submit: its build; release: must match)")

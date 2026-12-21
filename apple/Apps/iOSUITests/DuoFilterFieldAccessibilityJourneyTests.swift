@@ -300,7 +300,7 @@ final class DuoFilterFieldAccessibilityJourneyTests: XCTestCase {
         }
     }
 
-    #if FST_UIKIT_PORT && compiler(>=6.4.4) && targetEnvironment(simulator)
+    #if compiler(>=6.4.4) && targetEnvironment(simulator)
     /// Keep typing into the same focused filter as its native row contracts and expands.
     @MainActor
     func testRealInnerFoldKeepsEditingFilterSongs() throws {
@@ -483,6 +483,14 @@ final class DuoFilterFieldAccessibilityJourneyTests: XCTestCase {
             XCTAssertLessThan(frame.midY, window.midY, "\(label): field \(frame) should sit in the top half of \(window)")
         } else {
             XCTAssertGreaterThan(frame.midY, window.midY, "\(label): field \(frame) should sit in the bottom half of \(window)")
+            let stops = try FestivalApp.snapshotNodes(in: app) { node in
+                node.identifier == Self.field || (node.elementType == .button
+                    && node.identifier.hasPrefix("fst.songs.row.") && node.frame.intersects(window)
+                    && node.frame.maxY <= frame.minY)
+            }
+            XCTAssertTrue(stops.contains { $0.identifier.hasPrefix("fst.songs.row.") }, "\(label): no exposed song rows")
+            XCTAssertEqual(stops.filter { $0.identifier == Self.field }.count, 1)
+            XCTAssertEqual(stops.last?.identifier, Self.field, "\(label): bottom field must follow the visible song rows")
         }
 
         assertStandaloneActions(app, field: element, label: label)

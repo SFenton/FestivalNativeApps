@@ -13,8 +13,7 @@ overrides plus captures of **only the app's own window**:
   environment (``FST_DEBUG_TAB``/``FST_DEBUG_ROUTE``/``FST_DEBUG_PROFILE``) and an
   optional content size (``FST_DEBUG_WINDOW_SIZE``). One instance per host: a
   previous instance recorded in ``~/.fst-mac-app.pid`` is quit first.
-- ``resize``  changes the running window's content size (Debug distributed
-  notification; no Accessibility permission needed).
+- ``resize``  changes the running window's content size through a Debug notification.
 - ``shot``    ``screencapture -l <CGWindowID>`` of the app's main window, found
   with ``tools/mac_window.swift`` (``CGWindowListCopyWindowInfo`` filtered to the
   app's PID). It **never** captures the full screen: without a window ID it fails.
@@ -48,9 +47,11 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import devcap  # noqa: E402  (machine-wide build capacity shared with other repos)
+import ios_sim  # noqa: E402  (shared Xcode result-bundle reader)
 
 # region Configuration
 
@@ -69,6 +70,11 @@ PROFILES = {"sfentonx": "195e93ef108143b2975ee46662d4d0e1:SFentonX"}
 SIMPLE_COMMANDS = {"menus", "settings", "back", "refresh", "search", "profile", "notifications", "whatsnew", "sort", "filter", "dismiss", "minimize", "restore"}
 #: Debug shell commands that take ``verb:argument``.
 ARGUMENT_COMMANDS = {"select", "route", "settings", "song", "key"}
+FIXTURE_RESETS = (
+    "FST_UI_TEST_RESET_FIRST_RUN", "FST_UI_TEST_RESET_PAGE_PREFERENCES",
+    "FST_UI_TEST_RESET_VISUALS", "FST_UI_TEST_RESET_SONG_CARDS",
+    "FST_UI_TEST_RESET_PATH_WARNING",
+)
 
 #: Smallest content size a capture accepts as the main window (filters menus/tooltips).
 MIN_WINDOW_SIDE = 200
@@ -152,6 +158,22 @@ def resolve_profile(raw: str | None) -> str | None:
     return raw
 
 
+def fixture_origin(raw: str) -> str:
+    """Require an explicit numeric loopback origin; never silently use production."""
+    try:
+        url = urlsplit(raw)
+        port = url.port
+        host = url.hostname
+    except ValueError as error:
+        raise ValueError(f"invalid fixture origin: {raw!r}") from error
+    if (url.scheme != "http" or host not in {"127.0.0.1", "::1"}
+            or not port or port < 1 or port > 65535 or url.username is not None
+            or url.password is not None or url.path not in {"", "/"}
+            or "?" in raw or "#" in raw):
+        raise ValueError("fixture must be http://127.0.0.1:<port> or http://[::1]:<port>")
+    return raw.rstrip("/")
+
+
 def launch_environment(
     base: dict[str, str],
     *,
@@ -161,6 +183,8 @@ def launch_environment(
     anonymous: bool = False,
     size: tuple[int, int] | None = None,
     extra: list[str] | None = None,
+    fixture: str | None = None,
+    preserve_preferences: bool = False,
 ) -> dict[str, str]:
     """Build the app's launch environment.
 
@@ -172,6 +196,8 @@ def launch_environment(
         anonymous: Ignore any stored profile for this launch.
         size: Window content size.
         extra: ``KEY=VALUE`` pairs added last.
+        fixture: Explicit numeric loopback origin; turns on isolated fixture resets.
+        preserve_preferences: Keep saved page preferences for a fixture relaunch.
 
     Returns:
         A new environment dictionary; ``base`` is not modified.
@@ -182,7 +208,7 @@ def launch_environment(
     env = dict(base)
     # Never inherit another launch's deep link from the caller's shell.
     for key in ("FST_DEBUG_TAB", "FST_DEBUG_ROUTE", "FST_DEBUG_PROFILE", "FST_DEBUG_ANONYMOUS",
-                "FST_DEBUG_WINDOW_SIZE"):
+                "FST_DEBUG_WINDOW_SIZE", "FST_API_BASE_URL", *FIXTURE_RESETS):
         env.pop(key, None)
     if tab:
         env["FST_DEBUG_TAB"] = tab
@@ -194,10 +220,23 @@ def launch_environment(
         env["FST_DEBUG_ANONYMOUS"] = "1"
     if size:
         env["FST_DEBUG_WINDOW_SIZE"] = f"{size[0]}x{size[1]}"
+    if fixture:
+        env["FST_API_BASE_URL"] = fixture_origin(fixture)
+        env["FST_DEBUG_FIRST_RUN"] = "off"
+        env["FST_DEBUG_WHATS_NEW"] = "off"
+        for key in FIXTURE_RESETS:
+            if key != "FST_UI_TEST_RESET_PAGE_PREFERENCES" or not preserve_preferences:
+                env[key] = "1"
     for pair in extra or []:
         key, sep, value = pair.partition("=")
         if not sep or not key:
             raise ValueError(f"--env expects KEY=VALUE, got {pair!r}")
+        if fixture and key == "FST_API_BASE_URL" and value.rstrip("/") != env["FST_API_BASE_URL"]:
+            raise ValueError("--env cannot replace the explicit fixture origin")
+        if fixture and key in FIXTURE_RESETS and key in env and value != "1":
+            raise ValueError(f"--env cannot disable fixture reset {key}")
+        if fixture and key in {"FST_DEBUG_FIRST_RUN", "FST_DEBUG_WHATS_NEW"} and value != "off":
+            raise ValueError(f"--env cannot enable modal launch state {key} for a fixture")
         env[key] = value
     return env
 
@@ -319,13 +358,18 @@ def running_pid() -> int | None:
         The PID or None.
     """
     try:
-        pid = int(PID_PATH.read_text().split()[0])
+        raw_pid, owner = PID_PATH.read_text().strip().split(maxsplit=1)
+        pid = int(raw_pid)
     except (OSError, ValueError, IndexError):
         return None
+    if pid <= 1:
+        raise ValueError("invalid desktop PID")
     try:
         os.kill(pid, 0)
     except OSError:
         return None
+    if Path(owner) != REPO_ROOT:
+        raise ValueError("another worktree owns the running desktop app")
     return pid
 
 
@@ -359,6 +403,13 @@ def wait_for_window(pid: int, timeout: float) -> dict | None:
 
 
 def cmd_build(args: argparse.Namespace) -> int:
+    return build_action(args.configuration, "build")
+
+
+def build_action(configuration: str, action: str) -> int:
+    """Build or compile UI tests under the same machine-wide build lock."""
+    if action not in {"build", "build-for-testing"}:
+        raise ValueError(f"unsupported build action: {action}")
     _run(["xcodegen", "generate", "-q"], cwd=APPLE_DIR)
     BUILD_LOCK_PATH.touch(exist_ok=True)
     with open(BUILD_LOCK_PATH, "w") as lock:
@@ -369,12 +420,48 @@ def cmd_build(args: argparse.Namespace) -> int:
                              wait_seconds=float("inf")):
                 result = _run([
                     "xcodebuild", "-project", "FestivalNativeApple.xcodeproj", "-scheme", "FestivalDesktop",
-                    "-configuration", args.configuration, "-destination", "platform=macOS",
-                    "-derivedDataPath", str(derived_data()), "build", "-quiet",
+                    "-configuration", configuration, "-destination", "platform=macOS",
+                    "-derivedDataPath", str(derived_data()), action, "-quiet",
                 ], cwd=APPLE_DIR, check=False)
         finally:
             fcntl.flock(lock, fcntl.LOCK_UN)
     return result.returncode
+
+
+def cmd_build_for_testing(args: argparse.Namespace) -> int:
+    return build_action("Debug", "build-for-testing")
+
+
+def cmd_test(args: argparse.Namespace) -> int:
+    """Run an already-compiled Mac journey only on an authorized external runner."""
+    if not args.automation_authorized:
+        print("macOS GUI journeys require operator-authorized Automation Mode; this tool never enables it.", file=sys.stderr)
+        return 2
+    fixture = fixture_origin(args.fixture)
+    result = args.result.resolve() if args.result else (
+        derived_data().parent / "mac-tool" / f"journeys-{time.strftime('%Y%m%d-%H%M%S')}.xcresult"
+    )
+    result.parent.mkdir(parents=True, exist_ok=True)
+    command = [
+        "xcodebuild", "-project", "FestivalNativeApple.xcodeproj", "-scheme", "FestivalDesktop",
+        "-configuration", "Debug", "-destination", "platform=macOS",
+        "-derivedDataPath", str(derived_data()), "test-without-building",
+        "-resultBundlePath", str(result),
+    ]
+    for selector in args.only:
+        command += ["-only-testing", selector if selector.startswith("FestivalDesktopUITests/") else f"FestivalDesktopUITests/{selector}"]
+    env = _env()
+    env["TEST_RUNNER_FST_MAC_FIXTURE_URL"] = fixture
+    status = _run(command, cwd=APPLE_DIR, check=False, env=env).returncode
+    if status:
+        return status
+    summary = ios_sim._result_summary(result)
+    problem = ios_sim.skip_problem(summary)
+    if problem or not summary or summary.get("result") != "Passed" or summary.get("failedTests"):
+        print(f"Mac GUI journeys failed: {problem or 'unsuccessful test summary'}; kept {result}", file=sys.stderr)
+        return 2
+    print(f"Mac GUI journeys: {summary['passedTests']} passed; kept {result}")
+    return 0
 
 
 def cmd_quit(args: argparse.Namespace) -> int:
@@ -406,6 +493,7 @@ def cmd_launch(args: argparse.Namespace) -> int:
     env = launch_environment(
         _env(), tab=args.tab, route=args.route, profile=resolve_profile(args.profile),
         anonymous=args.anonymous, size=parse_size(args.size) if args.size else None, extra=args.env,
+        fixture=args.fixture, preserve_preferences=args.preserve_preferences,
     )
     log_path = derived_data().parent / "mac-tool" / "app.log"
     log_path.parent.mkdir(parents=True, exist_ok=True)
@@ -494,6 +582,16 @@ def main(argv: list[str] | None = None) -> int:
     build.add_argument("--configuration", default="Debug")
     build.set_defaults(func=cmd_build)
 
+    compile_tests = sub.add_parser("build-for-testing", help="Compile FestivalDesktop and its XCUITests without running GUI tests")
+    compile_tests.set_defaults(func=cmd_build_for_testing)
+
+    test = sub.add_parser("test", help="Run compiled GUI journeys on an authorized runner; never enables Automation Mode")
+    test.add_argument("--fixture", required=True, help="Explicit numeric loopback fixture URL")
+    test.add_argument("--automation-authorized", action="store_true")
+    test.add_argument("--only", action="append", default=[])
+    test.add_argument("--result", type=Path)
+    test.set_defaults(func=cmd_test)
+
     launch = sub.add_parser("launch", help="Quit any previous instance and launch the built app")
     launch.add_argument("--tab", help="FST_DEBUG_TAB section (songs, leaderboards, settings, …)")
     launch.add_argument("--route", help="FST_DEBUG_ROUTE deep link (shop, player:<id>, …)")
@@ -502,6 +600,8 @@ def main(argv: list[str] | None = None) -> int:
     launch.add_argument("--size", help="Window content size WIDTHxHEIGHT in points")
     launch.add_argument("--env", action="append", help="Extra KEY=VALUE launch environment")
     launch.add_argument("--configuration", default="Debug")
+    launch.add_argument("--fixture", help="Explicit numeric loopback origin; enables fixture resets")
+    launch.add_argument("--preserve-preferences", action="store_true", help="Keep page preferences on a fixture relaunch")
     launch.add_argument("--timeout", type=float, default=20.0)
     launch.set_defaults(func=cmd_launch)
 

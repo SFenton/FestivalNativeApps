@@ -3,7 +3,6 @@ import FestivalDesign
 import Foundation
 import OSLog
 import QuartzCore
-import SwiftUI
 #if os(iOS)
 import UIKit
 #elseif os(macOS)
@@ -234,66 +233,6 @@ typealias PlatformLayerHostView = UIView
 #elseif os(macOS)
 /// Platform view hosting Core Animation layers (carousel slots, Shop pulses, marquees).
 typealias PlatformLayerHostView = NSView
-#endif
-
-/// One carousel slot rendered by Core Animation instead of SwiftUI.
-///
-/// A SwiftUI `GeometryEffect` driven from the app's display link costs a SwiftUI
-/// graph update in the app for every frame of the never-ending zoom/pan and, with
-/// ProMotion, up to 120 Hz of full-screen recomposition and Liquid Glass re-sampling
-/// (issue #28 on iPhone; on the Mac it was about half of the Songs page's idle CPU,
-/// see `.agents/platforms/apple/architecture.md`, Performance).
-/// Here the motion and crossfade are discrete `CAKeyframeAnimation`s sampled at
-/// `CarouselSlotPlan.preferredFramesPerSecond`, which the render server plays
-/// without waking the app, with a matching frame-rate range.
-struct CarouselSlotLayer {
-    let image: CGImage
-    let layer: ArtworkBackdropState.Layer
-    let isActive: Bool
-    let lightness: Double
-    let animate: Bool
-}
-
-#if os(iOS)
-extension CarouselSlotLayer: UIViewRepresentable {
-    /// Create the hosting view.
-    ///
-    /// - Parameter context: Representable context.
-    /// - Returns: An empty slot view, configured in `updateUIView`.
-    func makeUIView(context: Context) -> CarouselSlotView {
-        CarouselSlotView()
-    }
-
-    /// Apply new inputs; re-plans animations only when timing changed.
-    ///
-    /// - Parameters:
-    ///   - view: Slot view.
-    ///   - context: Representable context.
-    func updateUIView(_ view: CarouselSlotView, context: Context) {
-        view.apply(image: image, layer: layer, isActive: isActive,
-                   lightness: lightness, animate: animate)
-    }
-}
-#elseif os(macOS)
-extension CarouselSlotLayer: NSViewRepresentable {
-    /// Create the hosting view.
-    ///
-    /// - Parameter context: Representable context.
-    /// - Returns: An empty slot view, configured in `updateNSView`.
-    func makeNSView(context: Context) -> CarouselSlotView {
-        CarouselSlotView()
-    }
-
-    /// Apply new inputs; re-plans animations only when timing changed.
-    ///
-    /// - Parameters:
-    ///   - view: Slot view.
-    ///   - context: Representable context.
-    func updateNSView(_ view: CarouselSlotView, context: Context) {
-        view.apply(image: image, layer: layer, isActive: isActive,
-                   lightness: lightness, animate: animate)
-    }
-}
 #endif
 
 /// Platform host of one slot: the pre-dimmed cover (aspect-fill, transformed).

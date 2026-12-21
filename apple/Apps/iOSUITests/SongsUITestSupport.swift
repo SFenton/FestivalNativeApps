@@ -350,16 +350,9 @@ enum SongsUITestSupport {
     @MainActor
     static func openShopFilter(in app: XCUIApplication) {
         openSongsFilter(in: app)
-        #if FST_UIKIT_PORT
         openFilterSubpage(
             "fst.songs.filter.shop", title: "Item Shop", in: app
         )
-        #else
-        let group = app.descendants(matching: .any)
-            .matching(identifier: "fst.songs.filter.shop").firstMatch
-        _ = revealFilterOption(group, in: app)
-        if group.value as? String != "Expanded" { group.tap() }
-        #endif
         let unavailable = app.switches["fst.songs.filter.shop-unavailable"]
         _ = revealFilterOption(unavailable, in: app)
     }
@@ -410,9 +403,7 @@ enum SongsUITestSupport {
     /// - Parameter app: Foreground Filter Songs sheet.
     @MainActor
     static func closeFilterSheet(in app: XCUIApplication) {
-        #if FST_UIKIT_PORT
         returnToFilterRoot(in: app)
-        #endif
         let close = app.buttons["fst.songs.filter.done"]
         XCTAssertTrue(close.waitForExistence(timeout: 10))
         close.tap()
@@ -461,14 +452,12 @@ enum SongsUITestSupport {
     static func revealFilterOption(
         _ element: XCUIElement, identifier: String? = nil, in app: XCUIApplication
     ) -> XCUIElement {
-        #if FST_UIKIT_PORT
         let subpage = filterSubpage(for: identifier ?? element.identifier)
         if let subpage, !app.navigationBars[subpage.title].exists {
             openFilterSubpage(subpage.row, title: subpage.title, in: app)
         } else if app.navigationBars["Filter Songs"].exists == false, subpage == nil {
             returnToFilterRoot(in: app)
         }
-        #endif
         let form = app.descendants(matching: .any).matching(
             identifier: "fst.songs.filter.form"
         ).firstMatch
@@ -802,14 +791,7 @@ enum SongsUITestSupport {
         }
         let songs = rootControl("Songs", app: app)
         if songs.waitForExistence(timeout: 5), songs.isHittable { songs.tap() }
-        #if FST_UIKIT_PORT
         ShellUITestSupport.tapToolbarItem("fst.shell.profile", overflowLabels: ["Profile"], in: app)
-        #else
-        ShellUITestSupport.tapToolbarItem("fst.shell.drawer.open", overflowLabels: ["Menu", "Open Navigation"], in: app)
-        let statistics = app.buttons["fst.shell.drawer.statistics"]
-        XCTAssertTrue(statistics.waitForExistence(timeout: 10), "Statistics drawer row missing")
-        statistics.tap()
-        #endif
     }
 
     /// Whether an accessibility-audit issue is the system search field's placeholder

@@ -3,8 +3,8 @@ import FestivalCore
 
 // MARK: - Path load
 
-/// What one Paths pane shows, and how it is read: shared by the SwiftUI ``SongPathsSheet``
-/// and the UIKit port's Paths page so both reload, fail and speak identically.
+/// What one Paths pane shows, and how it is read: shared by the native Paths
+/// renderers so they reload, fail and speak identically.
 enum SongPathsLoadState {
     /// The CHOpt path image.
     case image(SongPathImagePayload)

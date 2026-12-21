@@ -11,6 +11,8 @@ Source: `FortniteFestivalWeb/src/pages/shop/ShopPage.tsx:41-190`, `src/pages/sho
 
 ## Navigation
 
+- The comparison revision includes `ShopSortModal` with a draft, reset, apply and discard confirmation. Follow the [shared Sort contract](../../controls/songs-sort/spec.md) for the native immediate-apply variant. Changing Shop order must not change Songs order.
+
 - The web reaches Shop from its wider nav / hamburger — **not** a fourth no-profile mobile tab.
 - The web card opens the official Shop URL. A matched catalogue song may additionally get an in-app Song Detail action (native); never invent a Detail route for unmatched data, and never open a real purchase link in automation.
 - If the catalogue fetch fails, show "Song details unavailable" while valid offers stay usable.

@@ -1,6 +1,5 @@
 import CoreGraphics
 import Foundation
-import SwiftUI
 import Testing
 import FestivalAppSupport
 @testable import FestivalCore
@@ -15,7 +14,7 @@ private enum SplitLayouts {
     ))
     static let largeIPhoneLandscape = DeviceLayout.resolve(LayoutSignals(
         size: CGSize(width: 956, height: 440), widthClass: .regular, heightClass: .compact,
-        safeAreaInsets: EdgeInsets(top: 0, leading: 62, bottom: 21, trailing: 62)
+        safeAreaInsets: FestivalEdgeInsets(top: 0, leading: 62, bottom: 21, trailing: 62)
     ))
     static let iPadLandscape = DeviceLayout.resolve(LayoutSignals(
         size: CGSize(width: 1210, height: 834), widthClass: .regular, usesSidebarShell: true
@@ -29,12 +28,12 @@ private enum SplitLayouts {
     ))
     static let duoFolded = DeviceLayout.resolve(LayoutSignals(
         size: CGSize(width: 466, height: 678), widthClass: .compact,
-        safeAreaInsets: EdgeInsets(top: 0, leading: 0, bottom: 34, trailing: 84),
+        safeAreaInsets: FestivalEdgeInsets(top: 0, leading: 0, bottom: 34, trailing: 84),
         verticalBarEdge: .trailing, hinge: .closed
     ))
     static let duoInnerLandscape = DeviceLayout.resolve(LayoutSignals(
         size: CGSize(width: 951, height: 669), widthClass: .regular,
-        safeAreaInsets: EdgeInsets(top: 0, leading: 0, bottom: 20, trailing: 84),
+        safeAreaInsets: FestivalEdgeInsets(top: 0, leading: 0, bottom: 20, trailing: 84),
         verticalBarEdge: .trailing, hinge: .fullyOpen
     ))
     static let duoInnerPortrait = DeviceLayout.resolve(LayoutSignals(
@@ -471,27 +470,9 @@ private func windowGeometry(_ layout: DeviceLayout) -> OnDemandSplitPolicy.Geome
         container: CGRect(x: 0, y: 0, width: 801, height: 40), isLandscape: true, isRegular: true,
         hinge: CGRect(x: 395, y: 0, width: 11, height: 40)
     )))
-    for geometry in [midpoint, hinge] {
-        let split = OnDemandSplitLayout(geometry: geometry) {
-            Color.black
-        } trailing: {
-            Color.black
-        }
-        .frame(width: 801, height: 40)
-        .background(Color.black)
-        let renderer = ImageRenderer(content: split)
-        renderer.scale = 1
-        let image = try #require(renderer.cgImage)
-        let context = try #require(CGContext(
-            data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0,
-            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ))
-        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
-        let pixels = try #require(context.data).bindMemory(to: UInt8.self, capacity: image.width * image.height * 4)
-        let row = image.height / 2
-        let brightest = (0..<image.width).map { pixels[(row * image.width + $0) * 4] }.max() ?? 0
-        #expect(brightest < 8, "no divider line across the band (hinge: \(geometry.isHinge)): \(brightest)")
-    }
+    #expect(midpoint.dividerWidth == 1 && hinge.dividerWidth == 11)
+    #expect(!OnDemandSplitPolicy.drawsDividerLine(midpoint, increasedContrast: false))
+    #expect(!OnDemandSplitPolicy.drawsDividerLine(hinge, increasedContrast: false))
 }
 
 /// Folding, rotating or resizing across the split threshold changes the stacks' shape a
@@ -568,7 +549,7 @@ private func windowGeometry(_ layout: DeviceLayout) -> OnDemandSplitPolicy.Geome
     let measured = CGRect(x: 0, y: 583, width: 867, height: 44)
     let layout = DeviceLayout.resolve(LayoutSignals(
         size: CGSize(width: 867, height: 635), widthClass: .regular,
-        safeAreaInsets: EdgeInsets(top: 0, leading: 0, bottom: 34, trailing: 84),
+        safeAreaInsets: FestivalEdgeInsets(top: 0, leading: 0, bottom: 34, trailing: 84),
         verticalBarEdge: .trailing, hinge: .fullyOpen
     ))
     #expect(layout.screenDivide(flatContentFrame: measured) == CGRect(x: 433.5, y: 583, width: 0, height: 44))
@@ -600,11 +581,11 @@ private func windowGeometry(_ layout: DeviceLayout) -> OnDemandSplitPolicy.Geome
     #expect(closed == 1)
 }
 
-/// Songs uses two cards per row only in landscape regular windows.
+/// A regular window with room for both cards uses them in either orientation.
 @Test func songsGridColumns() {
     #expect(SongGridPolicy.columns(layout: SplitLayouts.iPadLandscape) == 2)
     #expect(SongGridPolicy.columns(layout: SplitLayouts.duoInnerLandscape) == 2)
-    #expect(SongGridPolicy.columns(layout: SplitLayouts.iPadPortrait) == 1)
+    #expect(SongGridPolicy.columns(layout: SplitLayouts.iPadPortrait) == 2)
     #expect(SongGridPolicy.columns(layout: SplitLayouts.iPhonePortrait) == 1)
     #expect(SongGridPolicy.columns(layout: SplitLayouts.largeIPhoneLandscape) == 1)
     #expect(SongGridPolicy.columns(layout: SplitLayouts.duoFolded) == 1)

@@ -2,7 +2,14 @@ import FestivalAppSupport
 import CoreGraphics
 import Foundation
 import Observation
-import SwiftUI
+
+// MARK: - Window metrics
+
+/// The default fits the sidebar and a split, the minimum a single readable column.
+public enum MacWindowMetrics {
+    public static let defaultSize = CGSize(width: 1280, height: 820)
+    public static let minimum = CGSize(width: 760, height: 540)
+}
 
 // MARK: - Mac sidebar destinations
 
@@ -205,6 +212,8 @@ final class MacNavigationModel {
 
     /// Selected sidebar destination.
     private(set) var selected: MacDestination
+    /// A Shop visibility change returned the reader to the catalogue.
+    var showsShopReturnNotice = false
     /// One independent path per destination (the web keeps each section's history).
     var paths: [MacDestination: [AppRoute]] = [:]
     /// Destinations whose trailing pane is open (reported by `MacListDetailStack`).
@@ -317,6 +326,7 @@ final class MacNavigationModel {
     ///
     /// - Parameter visible: Newly visible destinations.
     func update(visible newVisible: [MacDestination]) {
+        let returningFromShop = selected == .shop || (selected == .songs && currentPath.first == .shop)
         visible = newVisible
         if !newVisible.contains(.shop) {
             for (destination, path) in paths {
@@ -328,12 +338,17 @@ final class MacNavigationModel {
             if selected == .statistics { paths[.statistics] = [] }
             selected = resolved
         }
+        if newVisible.contains(.shop) {
+            showsShopReturnNotice = false
+        } else if returningFromShop && selected == .songs && currentPath.isEmpty {
+            showsShopReturnNotice = true
+        }
     }
 }
 
 // MARK: - Sheet size
 
-/// Mac sheet sizing shared by `macSheetFrame`.
+/// Minimum content height for resizable desktop sheets.
 enum MacSheetMetrics {
     /// The default shortest sheet content height, in points (issue #462). A sheet opens at
     /// its ideal height, but when the screen is shorter than that (a small display, or a
@@ -342,32 +357,4 @@ enum MacSheetMetrics {
     /// pushed the sheet's title and its Close button outside it; this floor lets the
     /// sheet's content shrink instead (a few 44 pt rows still fit).
     static let shortestHeight: CGFloat = 400
-}
-
-extension View {
-    /// A reasonable default size for a sheet on the Mac (HIG Sheets › macOS: "Present a
-    /// sheet in a reasonable default size") with grouped forms (the Mac's default
-    /// columns form style drops the sections' cards); a no-op elsewhere.
-    ///
-    /// - Parameters:
-    ///   - width: Ideal width in points (and the minimum unless `minWidth` is given).
-    ///   - height: Ideal height in points. The sheet opens at this height when the screen
-    ///     fits it and shrinks down to `minHeight` on a shorter screen.
-    ///   - minWidth: Narrowest the sheet resizes to, or nil for `width`.
-    ///   - minHeight: Shortest the sheet shrinks to, or nil for `height` capped at
-    ///     `MacSheetMetrics.shortestHeight`.
-    /// - Returns: The sheet content.
-    func macSheetFrame(
-        width: CGFloat = 560, height: CGFloat = 640, minWidth: CGFloat? = nil, minHeight: CGFloat? = nil
-    ) -> some View {
-        #if os(macOS)
-        frame(
-            minWidth: minWidth ?? width, idealWidth: width,
-            minHeight: minHeight ?? min(height, MacSheetMetrics.shortestHeight), idealHeight: height
-        )
-            .formStyle(.grouped)
-        #else
-        self
-        #endif
-    }
 }

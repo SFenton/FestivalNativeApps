@@ -1,5 +1,4 @@
 import CoreGraphics
-import SwiftUI
 import Testing
 @testable import FestivalUI
 
@@ -36,13 +35,13 @@ struct PageTitlePlacementTests {
     func followsTheFloatingToolsHost() {
         let phone = FloatingPageToolsHost.floatsPageTools(in: DeviceLayout.resolve(LayoutSignals(
             size: CGSize(width: 402, height: 874), widthClass: .compact,
-            safeAreaInsets: EdgeInsets(top: 62, leading: 0, bottom: 34, trailing: 0)
+            safeAreaInsets: FestivalEdgeInsets(top: 62, leading: 0, bottom: 34, trailing: 0)
         )))
         #expect(phone)
         #expect(FestivalTitlePlacement.resolve(floatsPageTools: phone) == .leading)
         let folded = DeviceLayout.resolve(LayoutSignals(
             size: CGSize(width: 466, height: 678), widthClass: .compact,
-            safeAreaInsets: EdgeInsets(top: 0, leading: 0, bottom: 34, trailing: 84),
+            safeAreaInsets: FestivalEdgeInsets(top: 0, leading: 0, bottom: 34, trailing: 84),
             verticalBarEdge: .trailing, hinge: .closed
         ))
         #expect(FestivalTitlePlacement.resolve(

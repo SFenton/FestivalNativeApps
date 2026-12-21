@@ -62,7 +62,63 @@ private actor WarmArtworkTransport: HTTPTransport {
     func requestCount() -> Int { requests }
 }
 
-/// The Songs decisions shared by the SwiftUI page and the UIKit port (``SongsPipeline``,
+private actor SongsPipelineFilterTransport: HTTPTransport {
+    enum Player: Sendable { case available, unsupported, explicit, noFallback, syncing, denied }
+    private var player = Player.available
+
+    func setPlayer(_ value: Player) { player = value }
+
+    func send(_ request: URLRequest) async throws -> HTTPResult {
+        let headers = ["X-FST-Publication-Id": "7"]
+        switch request.url?.path {
+        case "/api/publication":
+            return HTTPResult(status: 200, data: Data("""
+            {"contractVersion":1,"publicationId":7,"publishedScrapeId":42,
+             "readyForPinning":true,"pinningEnabled":true,"unreadySurfaces":[]}
+            """.utf8))
+        case "/api/songs":
+            return HTTPResult(status: 200, data: Data("""
+            {"count":2,"songs":[
+              {"songId":"pulse","title":"Pulse","artist":"Fixture","difficulty":{"guitar":2,"drums":2},
+               "maxScores":{"Solo_Guitar":100000,"Solo_Drums":100000}},
+              {"songId":"orbit","title":"Orbit","artist":"Fixture","difficulty":{"guitar":3,"drums":3},
+               "maxScores":{"Solo_Guitar":100000,"Solo_Drums":100000}}]}
+            """.utf8), headers: headers)
+        case "/api/shop":
+            return HTTPResult(status: 200, data: Data("""
+            {"count":1,"songs":[{"songId":"pulse","title":"Pulse","artist":"Fixture",
+              "shopUrl":"https://www.fortnite.com/item-shop/jam-tracks/pulse","isNew":true,"leavingTomorrow":false}]}
+            """.utf8), headers: headers)
+        case "/api/player/fixture-player":
+            switch player {
+            case .denied: return HTTPResult(status: 403, data: Data())
+            case .syncing:
+                return HTTPResult(status: 202, data: Data("""
+                {"accountId":"fixture-player","displayName":"Fixture Player","status":"syncing",
+                 "notYetPublished":true,"totalScores":0,"scores":[]}
+                """.utf8), headers: headers)
+            case .available:
+                return HTTPResult(status: 200, data: Data("""
+                {"accountId":"fixture-player","displayName":"Fixture Player","totalScores":1,"scores":[
+                  {"si":"pulse","ins":"01","sc":99900,"fc":true,"rk":1,"te":26}]}
+                """.utf8), headers: headers)
+            case .unsupported, .explicit, .noFallback:
+                let variant = switch player {
+                case .explicit: #"{"sc":99500,"fc":false,"ml":0.5}"#
+                case .noFallback: #"{"sc":99500,"ml":3}"#
+                default: #"{"sc":99500,"ml":0.5}"#
+                }
+                return HTTPResult(status: 200, data: Data("""
+                {"accountId":"fixture-player","displayName":"Fixture Player","totalScores":1,"scores":[
+                  {"si":"pulse","ins":"01","sc":120000,"fc":true,"ml":3,"vs":[\(variant)]}]}
+                """.utf8), headers: headers)
+            }
+        default: throw FestivalAPIError.invalidResource
+        }
+    }
+}
+
+/// The Songs decisions shared by the native surfaces (``SongsPipeline``,
 /// ``SongProfileSummaryText``): saved-settings defaults and the profile summary's words.
 @MainActor
 @Suite
@@ -331,6 +387,143 @@ struct SongsPipelineTests {
         )
         #expect(pipeline.sortPausedMessage == nil)
         #expect(pipeline.effectiveSortMode == .intensity)
+    }
+
+    @Test func scoreChecksPauseOnLoading202403AndMismatchWithoutPausingPublicShop() async throws {
+        let transport = SongsPipelineFilterTransport()
+        let origin = try #require(URL(string: "http://127.0.0.1:8181"))
+        let api = try FestivalAPI(baseURL: origin, transport: transport)
+        let player = try SelectedPlayerIdentity(searchResult: PlayerSearchResult(accountId: "fixture-player", displayName: "Fixture Player"))
+        let session = FestivalSession(factory: { api }, selectionStorage: nil, debugSelectedPlayer: player)
+        let payload = try await session.catalog()
+        _ = try await session.shop()
+        var settings = SongsSettings()
+        settings.generalFilterData = try SongGeneralFilter(shop: .availableOnly).encoded()
+        settings.playerScoreFilterData = try SongPlayerScoreFilter(hasFCs: [.lead]).encoded()
+        func pipeline(_ payload: CatalogPayload = payload) -> SongsPipeline {
+            SongsPipeline(session: session, payload: payload, settings: settings, instrument: nil, visibleInstruments: [.lead])
+        }
+        func expectPaused() throws {
+            let current = pipeline()
+            #expect(!current.scoreFilterAvailable)
+            #expect(!current.effectivePlayerScoreFilter.isActive)
+            #expect(current.playerScoreFilterPausedMessage?.contains("Player score filters paused until player scores match these songs") == true)
+            #expect(current.disclosures(refreshFailure: nil, shopRefreshFailure: nil).contains { disclosure in
+                if case let .freshness(message, _, identifier) = disclosure {
+                    return identifier == "fst.songs.score-filter-paused" && message.contains("Player score filters paused")
+                }
+                return false
+            })
+            #expect(current.shopFilterPausedMessage == nil)
+            #expect(try current.visibleSongs(in: payload, search: "").get().map(\.songId) == ["pulse"])
+        }
+        try expectPaused()
+        await transport.setPlayer(.syncing)
+        await session.refreshSelectedPlayer()
+        #expect(session.playerLoadState == .syncing)
+        try expectPaused()
+        await transport.setPlayer(.denied)
+        await session.refreshSelectedPlayer()
+        if case .failed = session.playerLoadState {} else { Issue.record("403 did not fail the selected player") }
+        try expectPaused()
+        await transport.setPlayer(.available)
+        await session.refreshSelectedPlayer()
+        #expect(session.hasCurrentPlayerScores(forCatalogue: payload.observedPublicationId))
+        #expect(pipeline().playerScoreFilterPausedMessage == nil)
+        #expect(try pipeline().visibleSongs(in: payload, search: "").get().map(\.songId) == ["pulse"])
+        let mismatch = CatalogPayload(catalog: payload.catalog, publicationId: 8, observedPublicationId: 8, isStale: false)
+        #expect(pipeline(mismatch).playerScoreFilterPausedMessage?.contains("Player score filters paused") == true)
+        #expect(!pipeline(mismatch).effectivePlayerScoreFilter.isActive)
+        #expect(try pipeline(mismatch).visibleSongs(in: mismatch, search: "").get().count == 2)
+        let hidden = SongsPipeline(session: session, payload: payload, settings: settings, instrument: nil, visibleInstruments: [.bass])
+        #expect(hidden.playerScoreFilterPausedMessage?.contains("charts are hidden in Settings") == true)
+        #expect(hidden.shopFilterPausedMessage == nil)
+        var inert = settings
+        inert.playerScoreFilterData = try SongPlayerScoreFilter(overThreshold: [.lead]).encoded()
+        inert.filterInvalidScores = false
+        let inactive = SongsPipeline(session: session, payload: payload, settings: inert, instrument: nil, visibleInstruments: [.bass])
+        #expect(inactive.playerScoreFilterPausedMessage == nil)
+        #expect(!inactive.hiddenPlayerScoreChecks)
+    }
+
+    @Test func unsupportedFallbackFullComboPausesOnlyApplicableFCPredicatesAndPreservesShop() async throws {
+        let transport = SongsPipelineFilterTransport()
+        let origin = try #require(URL(string: "http://127.0.0.1:8181"))
+        let api = try FestivalAPI(baseURL: origin, transport: transport)
+        let player = try SelectedPlayerIdentity(searchResult: PlayerSearchResult(accountId: "fixture-player", displayName: "Fixture Player"))
+        let session = FestivalSession(factory: { api }, selectionStorage: nil, debugSelectedPlayer: player)
+        let payload = try await session.catalog()
+        _ = try await session.shop()
+        await transport.setPlayer(.unsupported)
+        await session.refreshSelectedPlayer()
+        #expect(session.hasCurrentPlayerScores(forCatalogue: payload.observedPublicationId))
+
+        var savedSettings = SongsSettings()
+        savedSettings.filterInvalidScores = true
+        savedSettings.generalFilterData = try SongGeneralFilter(shop: .availableOnly).encoded()
+        func pipeline(
+            _ filter: SongPlayerScoreFilter, instrument: Instrument? = nil,
+            visible: Set<Instrument> = [.lead, .drums], settings: SongsSettings? = nil
+        ) throws -> SongsPipeline {
+            var settings = settings ?? savedSettings
+            settings.playerScoreFilterData = try filter.encoded()
+            return SongsPipeline(
+                session: session, payload: payload, settings: settings,
+                instrument: instrument, visibleInstruments: visible
+            )
+        }
+
+        for filter in [SongPlayerScoreFilter(hasFCs: [.lead]), SongPlayerScoreFilter(missingFCs: [.lead])] {
+            let current = try pipeline(filter)
+            #expect(current.scoreFilterAvailable)
+            #expect(current.playerScoreFilterPausedMessage?.contains("full-combo data is available for a valid score") == true)
+            #expect(!current.effectivePlayerScoreFilter.isActive)
+            #expect(current.playerScoreIndex(songs: payload.catalog.songs)["pulse"]?[.lead]?.isFullCombo == nil)
+            #expect(current.disclosures(refreshFailure: nil, shopRefreshFailure: nil).contains {
+                if case let .freshness(message, _, identifier) = $0 {
+                    return identifier == "fst.songs.score-filter-paused" && message.contains("full-combo")
+                }
+                return false
+            })
+            #expect(current.shopFilterPausedMessage == nil)
+            #expect(try current.visibleSongs(in: payload, search: "").get().map(\.songId) == ["pulse"])
+            #expect(try pipeline(filter, instrument: .drums).playerScoreFilterPausedMessage == nil)
+            #expect(try pipeline(filter, visible: [.drums]).playerScoreFilterPausedMessage?.contains("charts are hidden") == true)
+            var off = savedSettings
+            off.filterInvalidScores = false
+            let raw = try pipeline(filter, settings: off)
+            #expect(raw.playerScoreFilterPausedMessage == nil)
+            #expect(raw.effectivePlayerScoreFilter == filter)
+            #expect(raw.playerScoreIndex(songs: payload.catalog.songs)["pulse"]?[.lead]?.isFullCombo == true)
+        }
+
+        let scoreOnly = try pipeline(SongPlayerScoreFilter(hasScores: [.lead]))
+        #expect(scoreOnly.playerScoreFilterPausedMessage == nil)
+        #expect(scoreOnly.effectivePlayerScoreFilter.isActive)
+        #expect(try scoreOnly.visibleSongs(in: payload, search: "").get().map(\.songId) == ["pulse"])
+        let unrelatedFC = try pipeline(SongPlayerScoreFilter(hasFCs: [.drums]))
+        #expect(unrelatedFC.playerScoreFilterPausedMessage == nil)
+        #expect(try unrelatedFC.visibleSongs(in: payload, search: "").get().isEmpty)
+        let over = try pipeline(SongPlayerScoreFilter(hasFCs: [.lead], overThreshold: [.lead]))
+        #expect(over.playerScoreFilterPausedMessage == nil)
+        #expect(try over.visibleSongs(in: payload, search: "").get().map(\.songId) == ["pulse"])
+
+        await transport.setPlayer(.explicit)
+        await session.refreshSelectedPlayer()
+        let explicit = try pipeline(SongPlayerScoreFilter(hasFCs: [.lead]))
+        #expect(explicit.playerScoreFilterPausedMessage == nil)
+        #expect(explicit.playerScoreIndex(songs: payload.catalog.songs)["pulse"]?[.lead]?.isFullCombo == false)
+        #expect(try explicit.visibleSongs(in: payload, search: "").get().isEmpty)
+        let missing = try pipeline(SongPlayerScoreFilter(missingFCs: [.lead]))
+        #expect(missing.playerScoreFilterPausedMessage == nil)
+        #expect(try missing.visibleSongs(in: payload, search: "").get().map(\.songId) == ["pulse"])
+
+        await transport.setPlayer(.noFallback)
+        await session.refreshSelectedPlayer()
+        let dropped = try pipeline(SongPlayerScoreFilter(missingFCs: [.lead]))
+        #expect(dropped.playerScoreFilterPausedMessage == nil)
+        #expect(dropped.playerScoreIndex(songs: payload.catalog.songs)["pulse"] == nil)
+        #expect(try dropped.visibleSongs(in: payload, search: "").get().map(\.songId) == ["pulse"])
     }
 
     @Test func indexSectionsBecomeScrubberGroups() throws {

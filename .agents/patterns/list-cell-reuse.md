@@ -1,6 +1,6 @@
-# UIKit list-cell reuse
+# Native list-cell reuse
 
-> **What:** how recycled list cells preserve identity without allowing rebinding cost to become scroll-time work. **Read when:** adding a UICollectionView, changing a cell's reuse identifier, cache, binding, self-sizing height or `reconfigureItems` behavior.
+> **What:** how recycled list cells preserve identity without allowing rebinding cost to become scroll-time work. **Read when:** adding a native Apple list, changing a reuse identifier, cache, binding or self-sizing behavior.
 
 Status: **current**, 2026-12-04. Provenance: I35; P4 Notifications device comparison; Apple WWDC 18 session 225 and WWDC 21 session 10252.
 
@@ -25,15 +25,24 @@ Keep native collection-view recycling, but avoid rebuilding an expensive heterog
 - **R13. Retained collection sections keep stable ownership.** A finite section host whose item owns a retained native view gets its own stable slot from `UKIdentityReusePool`. A host detaches a remembered view only while that view's `superview` is still the host's own `contentView`; reusing or preparing the old host must never remove a view another cell has claimed. Before fitting the cell, prepare the retained subtree with the layout's proposed width so sizing and later layout read the same inputs.
 - **R14. Collection navigation follows layout geometry, not window membership.** Pinned or virtualized section destinations use their collection item/supplementary layout attributes, including the unpinned position for a sticky title. A retained view outside the visible window is still a valid target; Quick Links must not reject it with `view.window == nil` and wait for a later realization.
 
+- **R15. Native Mac row tracking follows the visible rect.** `AKRowView` installs one AppKit `.inVisibleRect` tracking area for the cell lifetime. Reuse clears hover, press and current-row paint, not the tracking area. Reapplying an unchanged state does not invalidate display.
+
 ## Canonical implementation
 
 | Platform | Canonical owner | Consumers |
 |---|---|---|
 | iOS / iPadOS / iPhone Duo UIKit | `UKIdentityReuse.swift`: `UKIdentityReusePool`, `UKBindingKeyed`, `UKRenderedTraitInputs`, `UKIdentityLRU`; `UKRivalsViewController`: `UKRivalsSectionCell` and its collection Quick Links geometry | Notifications, Songs, Shop list/grid, Suggestions, `UKBoardView` head/tail hosts, Rivals hub section hosts |
+| macOS AppKit | `apple/Sources/FestivalUI/Mac/AppKit/Common/AKListNavigable.swift` `AKListNavigable`; `apple/Sources/FestivalUI/Mac/AppKit/Features/Leaderboards/AKRankingTable.swift` `AKRankingTable`; `apple/Sources/FestivalUI/Mac/AppKit/Features/Songs/AKSongsList.swift` `AKSongsList` | Native AppKit table/collection seam; stable-ID board and Songs rows. UIKit's finite identifiers and caches are not copied to AppKit. |
 | Android | Native RecyclerView stable-item and `itemViewType` policy, not the UIKit identity-identifier mechanism | No UIKit rule is copied into Compose or RecyclerView |
 | Windows | Native `ItemsRepeater` / list virtualization and structural data-template policy | No UIKit rule is copied into WinUI |
 
 ## Surface policy
+
+Native Mac: Songs and Shop list rows draw labels into the shared `AKCardView` backing store. Artwork keeps its independent layer. Restore separate label layers for Shop grid cells so text and the scrim stay above the artwork when a reused card changes layout.
+
+`AKRankingTable` reuses one native cell shape across teams. Rebind `AKBandMemberLines` in place when the roster size, per-member score presence and icon counts match. Update names, scores, emphasis, instruments and identifiers together; rebuild the roster only for an incompatible shape. Remeasure stacking after a width or binding change, not every layout pass.
+
+For Songs, construct only the metadata controls the measured card can show. Switch between inline chips/pills and the [profile panel](songs-profile-panel.md) at layout time. On rebind or a width transition, discard the previous score controls and their accessibility children without changing the selected song.
 
 | Surface | Reuse policy |
 |---|---|

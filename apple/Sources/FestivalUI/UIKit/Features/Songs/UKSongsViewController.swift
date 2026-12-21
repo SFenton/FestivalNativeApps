@@ -403,6 +403,7 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
         indexScrollChrome.listNudger.scrollView = collectionView
         collectionView.contentInsetAdjustmentBehavior = .automatic
         collectionView.accessibilityIdentifier = "fst.songs.list"
+        collectionView.accessibilitySectionHeaderKind = UKSongsSectionHeaderView.kind
         collectionView.keyboardDismissMode = .onDrag
         collectionView.refreshControl = nil
         collectionView.ukScrollsOnlyWhenOverflowing()

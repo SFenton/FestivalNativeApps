@@ -30,13 +30,13 @@ struct SearchFieldBackingTests {
         let settings: [(Bool, Bool, Bool)] = [(true, false, false), (false, true, false), (false, false, true)]
         for (reduce, less, more) in settings {
             let surface = FestivalGlassSurface.resolve(
-                reduceTransparency: reduce, systemContrast: .standard,
+                reduceTransparency: reduce, increasedContrast: false,
                 lessTransparency: less, moreContrast: more, glassAvailable: true
             )
             #expect(SearchFieldBacking.resolve(surface, glassAvailable: true) == .opaque)
         }
         let contrast = FestivalGlassSurface.resolve(
-            reduceTransparency: false, systemContrast: .increased,
+            reduceTransparency: false, increasedContrast: true,
             lessTransparency: false, moreContrast: false, glassAvailable: true
         )
         #expect(SearchFieldBacking.resolve(contrast, glassAvailable: true) == .opaque)

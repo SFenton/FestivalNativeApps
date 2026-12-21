@@ -1,6 +1,5 @@
 import CoreGraphics
 import Foundation
-import SwiftUI
 import Testing
 @testable import FestivalUI
 #if os(iOS)
@@ -60,7 +59,7 @@ import UIKit
 
 /// A centred stroke's outer edge sits half a line outside the frame, as SwiftUI's
 /// `RoundedRectangle.stroke(lineWidth:)`; a disc is the centred circle of the short side.
-@Test func shopPulseShapeGeometryMatchesSwiftUIShapes() {
+@Test func shopPulseShapeGeometryMatchesCentredStroke() {
     let stroke = ShopPulseShape.roundedStroke(cornerRadius: 12, lineWidth: 2)
         .geometry(in: CGSize(width: 300, height: 80))
     #expect(stroke.frame == CGRect(x: -1, y: -1, width: 302, height: 82))
@@ -80,25 +79,7 @@ import UIKit
     #expect(MarqueeTrackLayer.offsets(distance: 120) == [0, 0, -120, -120])
 }
 
-/// The track bitmap is drawn at the display scale and sized in points.
-@MainActor
-@Test func marqueeTrackRendersAtDisplayScale() throws {
-    var environment = EnvironmentValuesProbe.base
-    environment.displayScale = 2
-    let track = MarqueeTrackLayer(
-        track: AnyView(Text("Long title").fixedSize()), renderKey: AnyHashable(1),
-        gap: 28, cycleDuration: 8, syncGroup: nil
-    )
-    let rendered = try #require(track.render(in: environment))
-    #expect(rendered.image.width == Int((rendered.size.width * 2).rounded()))
-    #expect(rendered.size.width > 20)
-    #expect(rendered.size.height > 5)
-}
 
-/// Default environment for render tests.
-enum EnvironmentValuesProbe {
-    static var base: EnvironmentValues { EnvironmentValues() }
-}
 
 #if os(iOS)
 // MARK: - iOS pre-dimmed backdrop

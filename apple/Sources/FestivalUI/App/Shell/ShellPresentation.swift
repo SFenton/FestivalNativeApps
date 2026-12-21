@@ -1,5 +1,4 @@
 import FestivalAppSupport
-import SwiftUI
 
 // MARK: - Shell presentation policy
 

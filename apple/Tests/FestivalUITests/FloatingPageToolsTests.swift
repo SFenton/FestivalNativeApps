@@ -1,5 +1,5 @@
 import CoreGraphics
-import SwiftUI
+import Foundation
 import Testing
 @testable import FestivalUI
 
@@ -246,7 +246,7 @@ struct FloatingPageToolsMotionTests {
 struct PageToolsRegistryTests {
     private func entry(_ registry: PageToolsRegistry, _ scope: UUID, _ order: Int) -> UUID {
         let id = UUID()
-        registry.upsert(id: id, scope: scope, order: order, content: AnyView(EmptyView()))
+        registry.upsert(id: id, scope: scope, order: order)
         return id
     }
 
@@ -392,7 +392,7 @@ struct PageToolsRegistryTests {
         registry.pageAppeared(page)
         let sort = entry(registry, page, PageToolOrder.primary)
         let filter = entry(registry, page, PageToolOrder.primary)
-        registry.upsert(id: sort, scope: page, order: PageToolOrder.primary, content: AnyView(Text("Sort")))
+        registry.upsert(id: sort, scope: page, order: PageToolOrder.primary)
         #expect(registry.frontItems.map(\.id) == [sort, filter])
         registry.remove(id: sort)
         #expect(registry.frontItems.map(\.id) == [filter])
@@ -450,8 +450,8 @@ struct PageToolsRegistryTests {
     func inlineMenuChoiceRunsAfterDismissal() {
         let registry = PageToolsRegistry()
         var picked: [String] = []
-        let sort = PageToolMenuChoice(id: "sort", label: AnyView(Text("Sort…"))) { picked.append("sort") }
-        let filter = PageToolMenuChoice(id: "filter", label: AnyView(Text("Filter…"))) { picked.append("filter") }
+        let sort = PageToolMenuChoice(id: "sort") { picked.append("sort") }
+        let filter = PageToolMenuChoice(id: "filter") { picked.append("filter") }
         registry.presentInlineMenu(title: "Sort and Filter", choices: [sort, filter])
         #expect(registry.inlineMenu?.title == "Sort and Filter")
         #expect(registry.inlineMenu?.choices.map(\.id) == ["sort", "filter"])
@@ -468,7 +468,7 @@ struct PageToolsRegistryTests {
     func inlineMenuCloseRunsNothing() {
         let registry = PageToolsRegistry()
         var ran = false
-        let choice = PageToolMenuChoice(id: "a", label: AnyView(Text("A"))) { ran = true }
+        let choice = PageToolMenuChoice(id: "a") { ran = true }
         registry.presentInlineMenu(title: "Rank By", choices: [choice])
         registry.inlineMenu = nil
         registry.inlineMenuDismissed()
@@ -485,7 +485,7 @@ struct FloatingPageToolsHostTests {
     func iPhoneHosts() {
         let phone = DeviceLayout.resolve(LayoutSignals(
             size: CGSize(width: 402, height: 874), widthClass: .compact,
-            safeAreaInsets: EdgeInsets(top: 62, leading: 0, bottom: 34, trailing: 0)
+            safeAreaInsets: FestivalEdgeInsets(top: 62, leading: 0, bottom: 34, trailing: 0)
         ))
         #expect(FloatingPageToolsHost.floatsPageTools(in: phone))
     }
@@ -494,7 +494,7 @@ struct FloatingPageToolsHostTests {
     func iPhoneLandscapeFloats() {
         let landscape = DeviceLayout.resolve(LayoutSignals(
             size: CGSize(width: 956, height: 440), widthClass: .regular, heightClass: .compact,
-            safeAreaInsets: EdgeInsets(top: 0, leading: 62, bottom: 21, trailing: 62)
+            safeAreaInsets: FestivalEdgeInsets(top: 0, leading: 62, bottom: 21, trailing: 62)
         ))
         #expect(landscape.sectionChrome == .tabBar)
         #expect(FloatingPageToolsHost.floatsPageTools(in: landscape))
@@ -532,17 +532,17 @@ struct FloatingPageToolsHostTests {
     func verticalBarsDoNot() {
         let folded = DeviceLayout.resolve(LayoutSignals(
             size: CGSize(width: 466, height: 678), widthClass: .compact,
-            safeAreaInsets: EdgeInsets(top: 0, leading: 0, bottom: 34, trailing: 84),
+            safeAreaInsets: FestivalEdgeInsets(top: 0, leading: 0, bottom: 34, trailing: 84),
             verticalBarEdge: .trailing, hinge: .closed
         ))
         let foldedLandscape = DeviceLayout.resolve(LayoutSignals(
             size: CGSize(width: 678, height: 466), widthClass: .compact, heightClass: .compact,
-            safeAreaInsets: EdgeInsets(top: 0, leading: 0, bottom: 21, trailing: 84),
+            safeAreaInsets: FestivalEdgeInsets(top: 0, leading: 0, bottom: 21, trailing: 84),
             verticalBarEdge: .trailing, hinge: .closed
         ))
         let innerLandscape = DeviceLayout.resolve(LayoutSignals(
             size: CGSize(width: 951, height: 669), widthClass: .regular,
-            safeAreaInsets: EdgeInsets(top: 0, leading: 0, bottom: 20, trailing: 84),
+            safeAreaInsets: FestivalEdgeInsets(top: 0, leading: 0, bottom: 20, trailing: 84),
             verticalBarEdge: .trailing, hinge: .fullyOpen
         ))
         let book = DeviceLayout.resolve(LayoutSignals(

@@ -9,10 +9,7 @@ import XCTest
 /// icons and selector, row text, song header, accordion, disclosure group, empty and service states,
 /// carousel and sheet chrome.
 ///
-/// The SwiftUI app has no gallery: it ignores the variable, the gallery's scroll view
-/// never appears and every test skips, so this file is safe in the SwiftUI app's UI-test
-/// target. Run it against the port with
-/// `python3 tools/ios_sim.py uitest --app uikit --only UKDesignGalleryJourneyTests`.
+/// Run with `python3 tools/ios_sim.py uitest --only UKDesignGalleryJourneyTests`.
 ///
 /// HIG Accessibility: "Strive for the platform's recommended minimum control size" (iOS
 /// 44x44 pt); HIG Typography: "Keep text truncation to a minimum as font size increases".
@@ -35,9 +32,7 @@ final class UKDesignGalleryJourneyTests: XCTestCase {
         if let size { app.launchArguments += ["-UIPreferredContentSizeCategoryName", size] }
         app.launch()
         let scroll = app.scrollViews["fst.uikit.gallery.design.scroll"]
-        if !scroll.waitForExistence(timeout: FestivalApp.budget(8)) {
-            throw XCTSkip("No UIKit design gallery in this build (SwiftUI app)")
-        }
+        XCTAssertTrue(scroll.waitForExistence(timeout: FestivalApp.budget(8)), "Missing UIKit design gallery")
         return app
     }
 

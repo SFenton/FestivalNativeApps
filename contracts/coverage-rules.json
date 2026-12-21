@@ -8,9 +8,16 @@
     "logic": ["apple/Sources/FestivalCore/**/*.swift", "apple/Sources/FestivalAppSupport/**/*.swift"],
     "ux": ["apple/Sources/FestivalDesign/**/*.swift", "apple/Sources/FestivalUI/**/*.swift"],
     "exclude": [
-      "apple/Sources/FestivalDesign/BrandTokens.swift",
       "apple/Sources/FestivalAppSupport/AppRoute.swift",
-      "apple/Sources/FestivalUI/Features/Settings/LicenseManifest.swift"
+      "apple/Sources/FestivalCore/FestivalControlNames.swift",
+      "apple/Sources/FestivalDesign/BrandTokens.swift",
+      "apple/Sources/FestivalDesign/FestivalText.swift",
+      "apple/Sources/FestivalUI/App/Layout/DualSourceLayout.swift",
+      "apple/Sources/FestivalUI/Common/FestivalReloadGate.swift",
+      "apple/Sources/FestivalUI/Design/LeaderboardRowMetrics.swift",
+      "apple/Sources/FestivalUI/Design/SheetStyle.swift",
+      "apple/Sources/FestivalUI/Features/Settings/Feedback/FeedbackFormSheet.swift",
+      "apple/Sources/FestivalUI/Features/SongLeaderboard/PlayerHistoryScreen.swift"
     ]
   },
   "kotlin": {

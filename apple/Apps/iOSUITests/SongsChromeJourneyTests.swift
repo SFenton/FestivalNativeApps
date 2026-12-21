@@ -843,9 +843,9 @@ final class SongsChromeJourneyTests: XCTestCase {
     /// descendants; no state exposes any other element inside the row; the row stays
     /// hittable; the one bar heading stays above it in reading (top-to-bottom) order; no
     /// row shows behind the bar, even once wholly in the cut (`scroll-edge` R7, #459;
-    /// that it is then no VoiceOver stop is proved by the hosted
-    /// `SongsSectionBarAccessibilityTests/composedSongsWhollyUnderTheBarAreNoStop`, as
-    /// XCUITest lists hidden views); and the masked state passes the system audit (the
+    /// that it is then no VoiceOver stop is proved by the mounted UIKit
+    /// `UKSongsMountedRegressionTests/mountedRowsUnderTheSectionBarFollowAccessibilityTraversal`,
+    /// as XCUITest lists hidden views); and the masked state passes the system audit (the
     /// scroll-away audit's documented open findings excepted).
     ///
     /// Needs the large fixture like ``testScrollAwaySectionBarAccessibility``.
@@ -867,8 +867,8 @@ final class SongsChromeJourneyTests: XCTestCase {
     /// fade into a hard edge (`scroll-edge` R7). The bar stays one heading above the rows,
     /// its title renders at least 4.5:1, a row under it keeps its name, button and
     /// ≥ 44 pt frame, no row content shows behind the bar (also once wholly in the cut,
-    /// which the hosted `composedSongsWhollyUnderTheBarAreNoStop` AX5 hard-edge case
-    /// proves is no VoiceOver stop), and the audit accepts no contrast issue in a ramp
+    /// which the mounted UIKit `mountedRowsUnderTheSectionBarFollowAccessibilityTraversal`
+    /// AX5 hard-edge case proves is no VoiceOver stop), and the audit accepts no contrast issue in a ramp
     /// (there is none).
     ///
     /// Needs the large fixture like ``testScrollAwaySectionBarAccessibility``.
@@ -966,18 +966,13 @@ final class SongsChromeJourneyTests: XCTestCase {
         }
         let identifier = try XCTUnwrap(candidate, "\(label): no song row clear of the fade")
         let row = app.buttons[identifier]
-        #if FST_UIKIT_PORT
         let peerPolicy = PinnedRowProbe.PeerPolicy.songsRow
-        #else
-        let peerPolicy = PinnedRowProbe.PeerPolicy.none
-        #endif
         let clear = try PinnedRowProbe(
             row: row, in: app, visibleBottom: chromeTop, peerPolicy: peerPolicy
         )
         XCTAssertFalse(clear.label.isEmpty, "\(label): \(identifier) unnamed")
         XCTAssertGreaterThanOrEqual(clear.frame.height, 44, "\(label): \(identifier) is \(clear.frame.height) pt")
         XCTAssertTrue(clear.strays.isEmpty, "\(label): clear row exposes \(clear.strays)")
-        #if FST_UIKIT_PORT
         let rowPrefix = "fst.songs.row."
         let songID = String(identifier.dropFirst(rowPrefix.count))
         XCTAssertFalse(songID.isEmpty, "\(label): \(identifier) has no song id")
@@ -985,7 +980,6 @@ final class SongsChromeJourneyTests: XCTestCase {
             clear.peers.contains { $0.identifier == "fst.songs.instrument-status.\(songID)" },
             "\(label): selected-player row lost its instrument-status peer: \(clear.peers)"
         )
-        #endif
 
         // XCUITest frames only the title's glyphs; the bar's band reaches its padding
         // above and below them (`SongsScrollChrome.barTitleTopPadding` 8 pt and
@@ -1016,7 +1010,7 @@ final class SongsChromeJourneyTests: XCTestCase {
             XCTAssertEqual(masked.containers, clear.containers, "\(label) \(state): mask added containers to the row")
             XCTAssertTrue(row.isHittable, "\(label) \(state): masked row not hittable")
             // XCUITest lists the List's rows before its overlays, not in VoiceOver order
-            // (songs/ios.md #390; the hosted `SongsSectionBarAccessibilityTests` prove
+            // (songs/ios.md #390; the hosted `UKSongsMountedRegressionTests` check
             // the tree order), so check the top-to-bottom layout VoiceOver reads by.
             XCTAssertEqual(app.staticTexts.matching(identifier: "fst.songs.section-bar").count, 1)
             XCTAssertLessThan(barFrame.minY, masked.frame.minY, "\(label) \(state): row starts above the section bar")
@@ -1081,7 +1075,7 @@ final class SongsChromeJourneyTests: XCTestCase {
             expectSameBackdrop(0, 2)
         }
         // XCUITest also lists views hidden by the mask (`testing/apple/accessibility.md`),
-        // so the hosted `composedSongsWhollyUnderTheBarAreNoStop` proves the cut row is
+        // so the hosted `mountedRowsUnderTheSectionBarFollowAccessibilityTraversal` checks the cut row is
         // no stop; here the row partly under the bar stays one named, ≥ 44 pt button read
         // after the bar.
         let next = try PinnedRowProbe(
@@ -1548,16 +1542,12 @@ final class SongsChromeJourneyTests: XCTestCase {
         else {
             throw XCTSkip("Catalogue lacks the A–Z sections; use mock_service.py --large-catalogue.")
         }
-        #if FST_UIKIT_PORT
         let indexSelection = app.descendants(matching: .any)
             .matching(identifier: "fst.songs.section-index.adjustable").firstMatch
         XCTAssertTrue(
             indexSelection.waitForExistence(timeout: FestivalApp.budget(3)),
             "UIKit's rail did not expose its adjustable stop"
         )
-        #else
-        let indexSelection = rail
-        #endif
         let letters = Array("#ABCDEFGHIJKLMNOPQRSTUVWXYZ").map(String.init)
         let sectionBar = app.staticTexts["fst.songs.section-bar"]
         func title(_ letter: String) -> XCUIElement {
@@ -1565,27 +1555,12 @@ final class SongsChromeJourneyTests: XCTestCase {
         }
         func top() -> CGFloat { app.navigationBars.firstMatch.frame.maxY }
         func list() -> XCUIElement { app.descendants(matching: .any)["fst.songs.list"] }
-        #if FST_UIKIT_PORT
         let textInset: CGFloat = 0
         let sectionBarShown = true
-        #else
-        // The legacy overlay exposes the text 8 pt inside the landed title row.
-        let textInset: CGFloat
-        let sectionBarShown: Bool
-        if #available(iOS 26.0, *) {
-            (textInset, sectionBarShown) = (8, true)
-        } else {
-            (textInset, sectionBarShown) = (0, false)
-        }
-        #endif
         func line() -> CGFloat { top() + textInset }
         let foldedDuo: Bool
-        #if FST_UIKIT_PORT
         foldedDuo = (ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] ?? "").contains("Duo")
             && app.windows.firstMatch.frame.width < 600
-        #else
-        foldedDuo = false
-        #endif
         if restoreHinge != nil {
             XCTAssertTrue(foldedDuo, "The physical cover did not light")
             XCTAssertEqual(app.windows.firstMatch.frame.width, 466, accuracy: 1)
@@ -1609,11 +1584,7 @@ final class SongsChromeJourneyTests: XCTestCase {
             XCTAssertEqual(XCTWaiter.wait(for: [settled], timeout: 5), .completed, what())
         }
         func assertLanded(on letter: String) throws -> XCUIElementSnapshot {
-            #if FST_UIKIT_PORT
             let target = sectionBar
-            #else
-            let target = title(letter)
-            #endif
             waitUntil("\(letter) title did not land on the pin line \(line())") {
                 target.exists && target.label == letter && (
                     abs(target.frame.minY - line()) <= 3
@@ -1626,18 +1597,7 @@ final class SongsChromeJourneyTests: XCTestCase {
             XCTAssertLessThanOrEqual(
                 first.frame.minY - titleBottom, 8, "\(letter) first row not right below its title: \(first.frame)"
             )
-            #if FST_UIKIT_PORT
             XCTAssertFalse(title(letter).exists, "UIKit exposes one pinned heading, not a second in-list title")
-            #else
-            if sectionBarShown {
-                waitUntil("Section bar did not name \(letter)") { sectionBar.exists && sectionBar.label == letter }
-                // The bar's title sits exactly on the landed title: it has nowhere to slide.
-                XCTAssertEqual(
-                    sectionBar.frame.minY, target.frame.minY, accuracy: 1,
-                    "\(letter) bar title \(sectionBar.frame) off its row \(target.frame)"
-                )
-            }
-            #endif
             XCTAssertEqual(indexSelection.value as? String, letter, "Rail selection")
             return first
         }
@@ -1698,7 +1658,6 @@ final class SongsChromeJourneyTests: XCTestCase {
             XCTAssertTrue(afterDrag.label.hasPrefix("P"), "Small scroll crossed out of P: \(afterDrag.label)")
             XCTAssertEqual(indexSelection.value as? String, "P", "Small scroll changed the rail selection")
 
-            #if FST_UIKIT_PORT
             // P remains pinned across a full row, but selecting P again must return to its
             // nominal first row. A pinned supplementary frame makes this a no-op.
             var moved = try XCTUnwrap(firstRow(below: sectionBar.frame.maxY)).identifier
@@ -1727,7 +1686,6 @@ final class SongsChromeJourneyTests: XCTestCase {
                     sectionBar.exists && sectionBar.label == "O"
                 }
             }
-            #endif
         }
         tap("V")
         _ = try assertLanded(on: "V")
@@ -1736,12 +1694,8 @@ final class SongsChromeJourneyTests: XCTestCase {
         // Scroll away from A by hand, then pick A again.
         app.swipeUp()
         waitUntil("Manual scroll did not leave A") {
-            #if FST_UIKIT_PORT
             !sectionBar.exists || sectionBar.label != "A"
                 || (try? firstRow(below: sectionBar.frame.maxY))?.identifier != firstA.identifier
-            #else
-            !title("A").exists || abs(title("A").frame.minY - line()) > 3
-            #endif
         }
         tap("A")
         XCTAssertEqual(try assertLanded(on: "A").identifier, firstA.identifier)
@@ -1750,9 +1704,7 @@ final class SongsChromeJourneyTests: XCTestCase {
         // Z's few songs cannot lift its title to the top: the bar names Y, still at the top.
         tap("Z")
         func endHeading() -> XCUIElement {
-            #if FST_UIKIT_PORT
             if sectionBar.exists, sectionBar.label == "Z" { return sectionBar }
-            #endif
             return title("Z")
         }
         // Issue #288: the bar draws a title over its own row until it pins, so the row is
@@ -1762,15 +1714,7 @@ final class SongsChromeJourneyTests: XCTestCase {
             return z.exists && z.frame.minY >= (foldedDuo ? collapsedLine() : top()) - 1
                 && z.frame.maxY <= app.windows.firstMatch.frame.maxY
         }
-        #if FST_UIKIT_PORT
         XCTAssertEqual(indexSelection.value as? String, "Z", "The clamped end jump did not remain selected")
-        #endif
-        #if !FST_UIKIT_PORT
-        if sectionBarShown {
-            let expected = abs(endHeading().frame.minY - line()) <= 3 ? "Z" : "Y"
-            waitUntil("Section bar did not name \(expected)") { sectionBar.exists && sectionBar.label == expected }
-        }
-        #endif
     }
 
     /// Issue #288 accessibility (#452), at the largest text size: while the next section's
@@ -2001,11 +1945,7 @@ final class SongsChromeJourneyTests: XCTestCase {
         }
         // The pinned header reports its title text, 8 pt (`UKSongsSectionHeaderView.topPadding`)
         // below the pin line.
-        #if FST_UIKIT_PORT
         let headingInset: CGFloat = 8
-        #else
-        let headingInset: CGFloat = 0
-        #endif
         func atNavigationEdge(_ target: XCUIElement) -> Bool {
             let bar = app.navigationBars.firstMatch
             return !bar.exists || abs(target.frame.minY - headingInset - bar.frame.maxY) <= 1
@@ -2013,19 +1953,11 @@ final class SongsChromeJourneyTests: XCTestCase {
         }
         func jump(to letter: String) throws -> XCUIElementSnapshot {
             rail.staticTexts.matching(NSPredicate(format: "label == %@", letter)).firstMatch.tap()
-            #if FST_UIKIT_PORT
             let target = sectionBar
             waitUntil("Did not pin \(letter) on the drawn navigation edge") {
                 target.exists && target.label == letter && atNavigationEdge(target)
             }
             XCTAssertFalse(title(letter).exists, "The pinned supplementary is the only \(letter) heading")
-            #else
-            let target = title(letter)
-            waitUntil("Did not land on \(letter): bar \(sectionBar.label) \(sectionBar.frame), title \(target.frame)") {
-                sectionBar.exists && sectionBar.label == letter && target.exists
-                    && abs(target.frame.minY - sectionBar.frame.minY) <= 1
-            }
-            #endif
             // Grown with the text, below the top chrome (the #286 symptom), and read once.
             XCTAssertGreaterThanOrEqual(sectionBar.frame.height, 40, "\(letter) bar not grown: \(sectionBar.frame)")
             XCTAssertEqual(app.staticTexts.matching(identifier: "fst.songs.section-bar").count, 1)
@@ -2059,7 +1991,6 @@ final class SongsChromeJourneyTests: XCTestCase {
 
         let mid = try XCTUnwrap(shown("MNOPQRST"), "The index shows none of M–T")
         let landedFirst = try jump(to: mid)
-        #if FST_UIKIT_PORT
         var moved = landedFirst.identifier
         let start = list.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.7))
         for _ in 0..<4 where moved == landedFirst.identifier {
@@ -2077,7 +2008,6 @@ final class SongsChromeJourneyTests: XCTestCase {
             sectionBar.exists && sectionBar.label == mid
                 && (try? firstRow(below: sectionBar.frame.maxY))?.identifier == landedFirst.identifier
         }
-        #endif
         _ = try jump(to: try XCTUnwrap(shown("BCDEFGH"), "The index shows none of B–H"))
         _ = try jump(to: try XCTUnwrap(shown("UVW"), "The index shows none of U–W"))
         SongsUITestSupport.record(app, name: "songs-section-jump-ax5\(duoWindow.map { "-duo-\($0)" } ?? "")")
@@ -2184,8 +2114,8 @@ final class SongsChromeJourneyTests: XCTestCase {
     /// element: its spoken label, grown to AX5 and as large as the in-list title it
     /// stands for (not truncated or clipped), below the navigation bar, beside the A–Z
     /// rail and above the tab bar, and first in the list region's layout order.
-    /// VoiceOver order itself is the macOS hosted tree's (`SongsSectionBarAccessibilityTests`)
-    /// and the operator walkthrough's: XCUITest lists descendants depth first.
+    /// `UKSongsMountedRegressionTests` checks native traversal. VoiceOver itself
+    /// requires an operator walkthrough: XCUITest lists descendants depth first.
     ///
     /// Needs a catalogue with sections, like the tests above (`mock_service.py
     /// --large-catalogue`); skips otherwise.
@@ -2451,16 +2381,11 @@ final class SongsChromeJourneyTests: XCTestCase {
         Thread.sleep(forTimeInterval: 1.5)
         XCTAssertTrue(first.waitForExistence(timeout: 5))
         XCTAssertFalse(bar.exists, "A section title is pinned at the top")
-        #if !FST_UIKIT_PORT
-        // The title text's distance below its row's top, which rests on the pin line.
-        let textInset = first.frame.minY - pinLine()
-        #endif
         let firstLabel = first.label
         var pinnedSamples = 0
         func check(_ step: String) {
             Thread.sleep(forTimeInterval: 1)
             let line = pinLine()
-            #if FST_UIKIT_PORT
             let pinned = bar.exists
             let heading = pinned ? bar : first
             XCTAssertTrue(heading.exists, "\(step): no first section heading")
@@ -2475,33 +2400,6 @@ final class SongsChromeJourneyTests: XCTestCase {
                 // below the pin line.
                 XCTAssertEqual(heading.frame.minY - 8, line, accuracy: 1.5, "\(step): title missed the pin line")
             }
-            #else
-            let row = first.frame.minY
-            let expected = max(row, line + textInset)
-            let barTop: CGFloat? = bar.exists ? bar.frame.minY : nil
-            let visible = barTop ?? row
-            print("FST631 \(step): line \(line) row \(row) bar \(barTop.map { "\($0)" } ?? "-")")
-            if row < line + textInset - 1.5 { pinnedSamples += 1 }
-            XCTAssertEqual(
-                visible, expected, accuracy: 1.5,
-                "\(step): \"#\" drawn at \(visible), a sticky header sits at \(expected) "
-                    + "(pin line \(line), in-list title \(row), bar \(String(describing: barTop)))"
-            )
-            // Accessibility (section-headers R6): the in-list title stays a named heading
-            // at every step; once the bar takes over it is the one bar, a heading with the
-            // same spoken name, and it is not drawn under the navigation bar.
-            XCTAssertNotEqual(try? isHeading(first), false, "\(step): the in-list title lost its heading")
-            XCTAssertEqual(first.label, firstLabel, "\(step): the in-list title changed its name")
-            if barTop != nil {
-                XCTAssertEqual(
-                    app.staticTexts.matching(identifier: "fst.songs.section-bar").count, 1,
-                    "\(step): more than one section bar"
-                )
-                XCTAssertNotEqual(try? isHeading(bar), false, "\(step): the section bar is not a heading")
-                XCTAssertEqual(bar.label, firstLabel, "\(step): the bar names another section")
-                XCTAssertGreaterThanOrEqual(bar.frame.minY, line, "\(step): the bar is under the navigation bar")
-            }
-            #endif
         }
 
         // Down from the top: ending inside the collapse, at its end and just past it.

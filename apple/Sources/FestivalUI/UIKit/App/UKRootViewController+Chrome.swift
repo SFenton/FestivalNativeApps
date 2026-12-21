@@ -1,7 +1,6 @@
 #if os(iOS)
 import FestivalCore
 import FestivalDesign
-import SwiftUI
 import UIKit
 
 #if DEBUG
@@ -344,7 +343,7 @@ extension UKRootViewController {
         floatingBottom?.isActive = edge == .bottom
         let column = frontPage?.ukResolvedContentColumn ?? .standard
         let hostSafeFrame = host.safeAreaLayoutGuide.layoutFrame
-        let direction: LayoutDirection =
+        let direction: FestivalLayoutDirection =
             host.effectiveUserInterfaceLayoutDirection == .rightToLeft
             ? .rightToLeft : .leftToRight
         var padding = (leading: column.leading, trailing: column.trailing)

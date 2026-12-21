@@ -1,4 +1,3 @@
-import SwiftUI
 import FestivalCore
 #if canImport(UIKit)
 import UIKit
@@ -23,7 +22,12 @@ import UIKit
 final class PublicationFocusProbe {
     #if canImport(UIKit)
     /// The probe view behind the page.
-    fileprivate weak var view: UIView?
+    private weak var view: UIView?
+
+    /// Bind the native page's view for a focus reading.
+    func attach(to view: UIView) {
+        self.view = view
+    }
     #endif
 
     /// Whether VoiceOver focus is inside the page right now.
@@ -105,43 +109,3 @@ final class PublicationFocusProbe {
     }
     #endif
 }
-
-// MARK: - Probe view
-
-/// The probe's view behind a page: draws nothing, takes no touches, hidden from VoiceOver.
-struct PublicationFocusProbeView: View {
-    let probe: PublicationFocusProbe
-
-    var body: some View {
-        #if canImport(UIKit)
-        PublicationFocusProbeRepresentable(probe: probe)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
-        #else
-        Color.clear
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
-        #endif
-    }
-}
-
-#if canImport(UIKit)
-/// Hands the probe its `UIView`.
-private struct PublicationFocusProbeRepresentable: UIViewRepresentable {
-    let probe: PublicationFocusProbe
-
-    func makeUIView(context: Context) -> UIView {
-        let view = UIView()
-        view.isUserInteractionEnabled = false
-        view.isAccessibilityElement = false
-        view.accessibilityElementsHidden = true
-        view.backgroundColor = .clear
-        probe.view = view
-        return view
-    }
-
-    func updateUIView(_ view: UIView, context: Context) {
-        probe.view = view
-    }
-}
-#endif

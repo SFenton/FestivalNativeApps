@@ -1,6 +1,5 @@
 import CoreGraphics
 import FestivalCore
-import SwiftUI
 import Testing
 @testable import FestivalUI
 
@@ -15,12 +14,12 @@ struct SongPathsPolicyTests {
     ))
     private let folded = DeviceLayout.resolve(LayoutSignals(
         size: CGSize(width: 466, height: 678), widthClass: .compact,
-        safeAreaInsets: EdgeInsets(top: 0, leading: 0, bottom: 34, trailing: 84),
+        safeAreaInsets: FestivalEdgeInsets(top: 0, leading: 0, bottom: 34, trailing: 84),
         verticalBarEdge: .trailing, hinge: .closed
     ))
     private let unfolded = DeviceLayout.resolve(LayoutSignals(
         size: CGSize(width: 951, height: 669), widthClass: .regular,
-        safeAreaInsets: EdgeInsets(top: 0, leading: 0, bottom: 20, trailing: 84),
+        safeAreaInsets: FestivalEdgeInsets(top: 0, leading: 0, bottom: 20, trailing: 84),
         verticalBarEdge: .trailing, hinge: .fullyOpen
     ))
     private let unfoldedPortrait = DeviceLayout.resolve(LayoutSignals(
@@ -127,12 +126,5 @@ struct SongPathsPolicyTests {
     }
 
     #if os(macOS)
-    @Test func macFullWindowSheetMatchesTheParentContentArea() {
-        #expect(MacWindowSizedSheet<EmptyView>.size(window: CGSize(width: 1280, height: 748))
-            == CGSize(width: 1280, height: 748))
-        #expect(MacWindowSizedSheet<EmptyView>.size(window: CGSize(width: 400, height: 300))
-            == MacWindowSizedSheet<EmptyView>.minimumSize)
-        #expect(MacWindowSizedSheet<EmptyView>.size(window: nil) == MacWindowSizedSheet<EmptyView>.minimumSize)
-    }
     #endif
 }

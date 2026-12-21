@@ -2,6 +2,7 @@ import CoreGraphics
 import Foundation
 import Testing
 import FestivalAppSupport
+import FestivalCore
 @testable import FestivalUI
 
 // MARK: - Sidebar policy
@@ -179,6 +180,57 @@ private let player = AppRoute.player(accountId: "p1", displayName: "P")
 // MARK: - Debug hooks
 
 #if os(macOS)
+/// Invalid inputs must not reach window resizing or silently become another keystroke.
+@Test func macMalformedWindowAndKeyCommandsAreRejected() {
+    for size in ["1280xx820", "infx600", "800xinf", "800x600x"] {
+        #expect(MacDebugHooks.parseSize(size) == nil)
+    }
+    for command in ["key::", "key::down", "key:::cmd", "key:unknown"] {
+        #expect(MacDebugCommand(command) == nil)
+    }
+    #expect(MacDebugCommand("key:down:opt+cmd") == .key("down", modifiers: "opt+cmd"))
+}
+
+#if DEBUG
+/// Cold starts and commands must preserve the full rival scope, including its colons.
+@Test func macScopedRivalJourneysRejectMissingIdentityAndMode() {
+    let scope = RivalScope.song(instruments: ["Solo_Guitar", "Solo_Bass"])
+    func route(_ value: String) -> AppRoute? {
+        DebugLaunchRoute(environment: ["FST_DEBUG_ROUTE": value]).route
+    }
+    #expect(route("allRivals:\(scope.debugToken)") == .allRivals(scope: scope))
+    #expect(route("rivalDetail:fixture:\(scope.debugToken)")
+        == .rivalDetail(rivalId: "fixture", name: nil, scope: scope))
+    #expect(route("rivalry:fixture:score:\(scope.debugToken)")
+        == .rivalry(rivalId: "fixture", mode: "score", name: nil, scope: scope))
+    for raw in ["rivalDetail:::", "rivalDetail::song:Solo_Guitar", "rivalry::score:leaderboard",
+                "rivalry:fixture::song:Solo_Guitar", "rivalry:fixture"] {
+        #expect(route(raw) == nil)
+    }
+}
+
+/// The desktop command and the initial launch use the same typed detail destinations.
+@Test func macFixtureRouteCommandsPreserveBoardAndAccountContext() throws {
+    let combo = try #require(RankingCombo(instruments: [.lead, .bass]))
+    let cases: [(String, AppRoute)] = [
+        ("player:fixture", .player(accountId: "fixture", displayName: nil)),
+        ("playerBands:fixture", .playerBands(accountId: "fixture", displayName: nil)),
+        ("band:fixture-band", .band(bandId: "fixture-band", name: nil)),
+        ("bandRankings:Band_Trios", .bandRankings(bandType: "Band_Trios")),
+        ("fullRankings:Solo_Bass", .fullRankings(instrument: .bass, rankBy: "totalscore")),
+        ("fullComboRankings:Solo_Guitar+Solo_Bass", .fullComboRankings(combo: combo, rankBy: "totalscore")),
+        ("settingsTopic:syncSettings", .settingsTopic(.syncSettings)),
+    ]
+    for (token, expected) in cases {
+        guard case let .route(raw) = MacDebugCommand("route:\(token)") else {
+            Issue.record("Missing route command: \(token)")
+            continue
+        }
+        #expect(DebugLaunchRoute(environment: ["FST_DEBUG_ROUTE": raw]).route == expected)
+    }
+}
+#endif
+
 /// `FST_DEBUG_WINDOW_SIZE` parsing and the top-anchored resize frame.
 @Test func macDebugHooksSizeParsing() {
     #expect(MacDebugHooks.parseSize("1280x800") == CGSize(width: 1280, height: 800))

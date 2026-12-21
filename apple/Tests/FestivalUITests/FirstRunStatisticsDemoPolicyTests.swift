@@ -1,7 +1,8 @@
-#if os(iOS)
 import Foundation
 import Testing
+#if os(iOS)
 import UIKit
+#endif
 @testable import FestivalCore
 @testable import FestivalUI
 
@@ -57,6 +58,7 @@ struct FirstRunStatisticsDemoPolicyTests {
         #expect(valuesByInstrument.count == Instrument.allCases.count)
     }
 
+    #if os(iOS)
     @Test("maxRows exposes the same production tile instances")
     func gridPrefixReusesTiles() {
         let grid = UKStatGridView(
@@ -637,8 +639,10 @@ struct FirstRunStatisticsDemoPolicyTests {
     private func descendants(of view: UIView) -> [UIView] {
         [view] + view.subviews.flatMap(descendants)
     }
+    #endif
 }
 
+#if os(iOS)
 /// A thread-safe count of session reads made by a guide demo.
 private final class ReadCounter: @unchecked Sendable {
     private let lock = NSLock()

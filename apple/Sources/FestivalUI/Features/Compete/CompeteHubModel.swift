@@ -1,4 +1,5 @@
-import SwiftUI
+import Foundation
+import Observation
 import FestivalCore
 
 // MARK: - Page load key

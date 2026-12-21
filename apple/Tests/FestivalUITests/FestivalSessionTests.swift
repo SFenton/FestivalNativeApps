@@ -880,30 +880,82 @@ func sessionTracksHeaderlessPublicationWithoutInventingProvenance(advances: Bool
     #expect(await transport.snapshot().requests == 0)
 }
 
-/// A publication rollover cancels prefetch work and clears the matching decoded key.
+/// A publication rollover cancels removed speculation without cancelling another transport consumer.
 @MainActor
 @Test func sessionArtworkPrefetchCancelsOnlyRemovedArtworkOnCatalogReconciliation() async throws {
     let png = try #require(Bundle.module.url(forResource: "pulse", withExtension: "png"))
-    let transport = DelayedArtworkTransport(
-        data: try Data(contentsOf: png), delay: .seconds(2)
-    )
+    let data = try Data(contentsOf: png)
+    let transport = JoinedArtworkTransport(data: data)
     let client = try FestivalAPI(
         baseURL: URL(string: "http://127.0.0.1:8765")!,
         transport: PublicationTransitionTransport()
     )
     let session = FestivalSession(
-        factory: { client }, artwork: ArtworkCache(transport: transport)
+        factory: { client }, artwork: ArtworkCache(transport: transport, wallTimeoutOverride: 300)
     )
     _ = try await session.catalog()
     let raw = "/__fixture__/art/publication.png"
-    _ = session.prefetchArtwork(
+    let kept = "/__fixture__/art/pulse.png"
+    // Both regular fixture generations contain only pulse. Supply a real removal.
+    session.reconcileArtworkPaths([raw, kept])
+    let handle = try #require(session.prefetchArtwork(
         raw: raw, maxPixels: 132, policy: allowedArtworkPolicy(), owner: UUID()
-    )
-    await waitForArtwork { await transport.snapshot().active == 1 }
+    ))
+    let prefetch = try #require(session.artworkPrefetchTask(for: handle))
+    await transport.waitForFirstRequest()
+    defer { Task { await transport.releaseFirst(blocked: false) } }
+    #expect(!prefetch.isCancelled)
+    let url = try #require(try client.artworkURL(raw))
+    let retained = Task { try await session.artwork.load(url, raw: raw, scope: .onDemand) }
+    await Task.yield()
+    _ = try await session.preparedArtwork(raw: kept, maxPixels: 132)
     _ = try await session.refreshPublication()
     _ = try await session.catalog()
-    await waitForArtwork { await transport.snapshot().cancellations == 1 }
+    #expect(prefetch.isCancelled, "Removing the active cover cancels its prefetch worker")
+    #expect(await transport.firstIsPending(), "A second transport consumer still owns the held request")
+    #expect(!(await transport.firstWasCancelled()))
+    await transport.releaseFirst(blocked: false)
+    #expect(try await retained.value.data == data)
+    await prefetch.value
+    #expect(session.artworkPrefetchTask(for: handle) == nil)
+    #expect(!(await transport.firstWasCancelled()))
+    #expect(await transport.requestCount() == 2)
+    #expect(session.artworkPaths == [kept])
     #expect(session.cachedArtwork(raw: raw, maxPixels: 132) == nil)
+    #expect(session.cachedArtwork(raw: kept, maxPixels: 132) != nil)
+}
+
+/// A removed queued handle frees its slot before the retained transfer finishes.
+@MainActor
+@Test func catalogReconciliationReleasesOnlyTheRemovedPrefetchSlot() async throws {
+    let png = try #require(Bundle.module.url(forResource: "pulse", withExtension: "png"))
+    let transport = JoinedArtworkTransport(data: try Data(contentsOf: png))
+    let client = try FestivalAPI(baseURL: #require(URL(string: "http://127.0.0.1:8765")),
+                                 transport: PublicationTransitionTransport())
+    let session = FestivalSession(factory: { client }, artwork: ArtworkCache(transport: transport, wallTimeoutOverride: 300),
+                                  artworkPrefetchConcurrency: 1, artworkPrefetchQueueLimit: 1)
+    let retained = "/__fixture__/art/pulse.png"
+    let removed = "/__fixture__/art/removed.png"
+    let added = "/__fixture__/art/added.png"
+    let owner = UUID()
+    func enqueue(_ path: String) -> ArtworkPrefetchHandle? {
+        session.prefetchArtwork(raw: path, maxPixels: 132, policy: allowedArtworkPolicy(), owner: owner)
+    }
+    session.reconcileArtworkPaths([retained, removed])
+    try #require(enqueue(retained) != nil)
+    await transport.waitForFirstRequest()
+    defer { Task { await transport.releaseFirst(blocked: false) } }
+    try #require(enqueue(removed) != nil)
+    #expect(enqueue(added) == nil)
+    session.reconcileArtworkPaths([retained, added])
+    try #require(enqueue(added) != nil)
+    #expect(await transport.requestCount() == 1)
+    await transport.releaseFirst(blocked: false)
+    await waitForArtwork { session.cachedArtwork(raw: added, maxPixels: 132) != nil }
+    #expect(session.cachedArtwork(raw: added, maxPixels: 132) != nil)
+    #expect(session.cachedArtwork(raw: retained, maxPixels: 132) != nil)
+    #expect(session.cachedArtwork(raw: removed, maxPixels: 132) == nil)
+    #expect(await transport.requestCount() == 2)
 }
 
 /// The fixture-only publication check must refill art before reporting publication eight.
@@ -957,6 +1009,7 @@ private actor JoinedArtworkTransport: HTTPTransport {
     private var requests = 0
     private var first: CheckedContinuation<HTTPResult, Error>?
     private var waiting: CheckedContinuation<Void, Never>?
+    private var firstCancelled = false
 
     init(data: Data) {
         self.data = data
@@ -973,6 +1026,7 @@ private actor JoinedArtworkTransport: HTTPTransport {
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 if Task.isCancelled {
+                    firstCancelled = true
                     continuation.resume(throwing: CancellationError())
                     return
                 }
@@ -986,6 +1040,8 @@ private actor JoinedArtworkTransport: HTTPTransport {
     }
 
     private func cancelFirst() {
+        guard first != nil else { return }
+        firstCancelled = true
         first?.resume(throwing: CancellationError())
         first = nil
     }
@@ -1008,6 +1064,8 @@ private actor JoinedArtworkTransport: HTTPTransport {
     }
 
     func requestCount() -> Int { requests }
+    func firstIsPending() -> Bool { first != nil }
+    func firstWasCancelled() -> Bool { firstCancelled }
 }
 
 @MainActor

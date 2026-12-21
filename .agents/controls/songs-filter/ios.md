@@ -1,6 +1,8 @@
 # Songs Filter — iPhone notes
 
-> **What:** the SwiftUI Filter sheet as built, layout lessons and open work. **Read when:** changing Songs filtering on iPhone (Lane S). Spec: [spec.md](spec.md).
+> **What:** the native UIKit Filter sheet, layout lessons and open work. **Read when:** changing Songs filtering on iPhone (Lane S). Spec: [spec.md](spec.md).
+
+- `UKBottomSearchField` exposes its native editor and the visible Clear button as consecutive stops after the results. An empty field has no Clear stop. HIG `accessibility.md` (must): keep labels, actions and reading order available independently of decorative symbols.
 
 - **Slab iPhone (owner option A, 2026-12-08; R31/R39/R42):** Filter is the independent 44+ pt circle after Sort, trailing the native pre-#884 `Filter Songs` capsule in one pinned top row above the first song card. `UKSongsTopFilterRow` keeps the system field's height, corner radius, insets, material, Clear, Cancel, keyboard, scroll/collapse behavior and untouched native magnifier `leftView`; the actions are siblings outside its frame, not descendants or overlays. Icon-only actions beside a search field are circles sized to the field height. Their vector Sort/Filter symbols use R33's shared Body/medium configuration; Filter alone receives the 1.6× optical vector transform for its short horizontal silhouette. Labelled actions remain capsules (#888; page-tools R33/R39/R42). The row spans the original field column, and there is no bottom search row. VoiceOver reads Field → Sort → Filter; the Filter label/value and selected state update with the sheet. HIG `search-fields.md` supports a pinned top inline field for a list-local filter; `sf-symbols.md` sizes symbols optically with surrounding text; `accessibility.md` requires 44 × 44 pt targets and `layout.md` requires safe, adaptive alignment.
 

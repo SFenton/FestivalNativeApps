@@ -1,6 +1,5 @@
 import Foundation
 import Testing
-import SwiftUI
 import FestivalAppSupport
 @testable import FestivalCore
 @testable import FestivalUI
@@ -25,6 +24,41 @@ private struct PublicationFixture: HTTPTransport {
     }
 }
 
+#if DEBUG
+/// A focused fixture reset must not discard the user's other choices or selection.
+@Test func nativeFixtureResetsOnlyTheRequestedDomains() throws {
+    let suite = "fst.tests.launch-resets.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let pages = PagePreferenceStore(defaults: defaults)
+    pages.set(PagePreferences.songsInstrument, .lead)
+    let profile = Data("fixture".utf8)
+    defaults.set(profile, forKey: SelectedPlayerIdentity.storageKey)
+    defaults.set(false, forKey: ArtworkSettingsKey.syncEnabled.rawValue)
+    defaults.set(Data("{}".utf8), forKey: FirstRunSeenStore.storageKey)
+    defaults.set(true, forKey: "fst.accessibility.reduceMotion")
+    defaults.set(true, forKey: "fst.settings.pathUnavailableWarningDismissed")
+    defaults.set(false, forKey: "fst.settings.showLead")
+    FestivalLaunchResets.applyIfRequested(environment: [
+        "FST_UI_TEST_RESET_SONG_CARDS": "1", "FST_UI_TEST_RESET_VISUALS": "1",
+    ], defaults: defaults)
+    #expect(defaults.object(forKey: "fst.accessibility.reduceMotion") == nil)
+    #expect(defaults.object(forKey: "fst.settings.showLead") == nil)
+    #expect(defaults.bool(forKey: "fst.settings.pathUnavailableWarningDismissed"))
+    #expect(defaults.data(forKey: FirstRunSeenStore.storageKey) != nil)
+    #expect(pages.value(PagePreferences.songsInstrument) == .lead)
+    FestivalLaunchResets.applyIfRequested(environment: [
+        "FST_UI_TEST_RESET_PATH_WARNING": "1", "FST_UI_TEST_RESET_FIRST_RUN": "1",
+        "FST_UI_TEST_RESET_PAGE_PREFERENCES": "1",
+    ], defaults: defaults)
+    #expect(defaults.object(forKey: "fst.settings.pathUnavailableWarningDismissed") == nil)
+    #expect(defaults.data(forKey: FirstRunSeenStore.storageKey) == nil)
+    #expect(pages.value(PagePreferences.songsInstrument) == nil)
+    #expect(defaults.data(forKey: SelectedPlayerIdentity.storageKey) == profile)
+    #expect(defaults.object(forKey: ArtworkSettingsKey.syncEnabled.rawValue) as? Bool == false)
+}
+#endif
+
 /// The last chart cannot disappear, while a hidden chart may always return.
 @Test func settingsInstrumentMinimum() {
     #expect(!SettingsScreen.canToggleInstrument(activeCount: 1, currentlyShown: true))
@@ -34,32 +68,17 @@ private struct PublicationFixture: HTTPTransport {
 
 /// Reset only native app preferences, leaving profile and tab state intact.
 @MainActor
-@Test func settingsResetDoesNotEraseProfileOrTabHistory() {
-    let defaults = UserDefaults.standard
-    let keys = [
-        "fst.settings.showLead", "fst.settings.hideShop",
-        "fst.accessibility.reduceMotion", "fst:selectedProfile", "fst:tabRoutes",
-    ]
-    let originals = keys.map { ($0, defaults.object(forKey: $0)) }
-    defer {
-        for (key, original) in originals {
-            if let original {
-                defaults.set(original, forKey: key)
-            } else {
-                defaults.removeObject(forKey: key)
-            }
-        }
-    }
+@Test func settingsResetDoesNotEraseProfileOrTabHistory() throws {
+    let suite = "fst.tests.settings-reset.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
     defaults.set(false, forKey: "fst.settings.showLead")
     defaults.set(true, forKey: "fst.settings.hideShop")
     defaults.set(true, forKey: "fst.accessibility.reduceMotion")
     defaults.set("kept-profile", forKey: "fst:selectedProfile")
     defaults.set("kept-tabs", forKey: "fst:tabRoutes")
 
-    let view = SettingsScreen(session: FestivalSession(
-        factory: { throw FestivalAPIError.invalidResource }
-    ))
-    view.resetAppSettings()
+    SettingsRegistry.resetAll(in: defaults)
 
     #expect(defaults.bool(forKey: "fst.settings.showLead"))
     #expect(!defaults.bool(forKey: "fst.settings.hideShop"))
@@ -67,7 +86,6 @@ private struct PublicationFixture: HTTPTransport {
     #expect(defaults.string(forKey: "fst:selectedProfile") == "kept-profile")
     #expect(defaults.string(forKey: "fst:tabRoutes") == "kept-tabs")
 }
-
 #if DEBUG
 /// Debug fixtures can only use loopback; invalid or production scenarios fail loudly.
 @Test func launchConfigurationRejectsInvalidFixtureOrigins() throws {
@@ -102,20 +120,3 @@ private struct PublicationFixture: HTTPTransport {
     #expect(fixtureHost == "127.0.0.1")
     #endif
 }
-
-#if os(macOS)
-/// Render the entire macOS navigation shell at each reachable root selection.
-@MainActor
-@Test(arguments: MacSidebarPolicy.destinations(hasPlayer: false, hideShop: false))
-func rootSidebarDestinationsRender(_ destination: MacDestination) throws {
-    let session = FestivalSession(factory: {
-        try FestivalAPI(transport: PublicationFixture(ready: true, status: 200))
-    })
-    let content = MacRootView(model: MacAppModel(session: session, storage: nil, initial: destination))
-    let renderer = ImageRenderer(content: content.frame(width: 800, height: 600))
-    renderer.scale = 1
-    let image = try #require(renderer.cgImage)
-    #expect(image.width == 800)
-    #expect(image.height == 600)
-}
-#endif

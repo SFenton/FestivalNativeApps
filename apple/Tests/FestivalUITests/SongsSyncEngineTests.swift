@@ -105,6 +105,9 @@ private actor SongsFallbackTransport: HTTPTransport {
         )
     })
 
+    // This tests coalescing, not the production timeout. Parallel AppKit captures
+    // can occupy the main actor for longer than the launch wait budget.
+    session.songsSyncEngine.initialAttemptTimeoutOverride = .seconds(120)
     session.songsSyncEngine.sync(.launch)
     async let catalogue = session.currentCatalog()
     let payload = try await catalogue

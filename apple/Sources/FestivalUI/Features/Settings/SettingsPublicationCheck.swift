@@ -1,6 +1,5 @@
-import SwiftUI
+import Foundation
 import FestivalCore
-import FestivalDesign
 
 // MARK: - Summary
 
@@ -84,31 +83,5 @@ enum SettingsFixtureTools {
         #else
         false
         #endif
-    }
-}
-
-/// The fixture-only "Check Publication" card (label and status identifier unchanged so the
-/// existing Songs journeys keep working).
-struct SettingsFixtureToolsSection: View {
-    let session: FestivalSession
-    @State private var status: String?
-
-    var body: some View {
-        FestivalGlassSection("Fixture Tools", subtitle: "Debug fixture runs only.") {
-            VStack(alignment: .leading, spacing: 4) {
-                Button("Check Publication") {
-                    Task { status = await SettingsPublicationCheck.run(session: session) ?? status }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                // The accent tint rendered 3.6:1 as text on the card (iPad audit).
-                .tint(AccentText.blue)
-                if let status {
-                    Text(status)
-                        .font(.subheadline)
-                        .foregroundStyle(FestivalText.primary)
-                        .accessibilityIdentifier("fst.settings.publication-status")
-                }
-            }
-        }
     }
 }

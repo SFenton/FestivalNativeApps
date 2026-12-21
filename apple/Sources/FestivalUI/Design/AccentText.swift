@@ -1,4 +1,3 @@
-import SwiftUI
 import FestivalDesign
 
 /// Readable accent text on the app's dark surfaces.
@@ -9,7 +8,7 @@ import FestivalDesign
 /// contrast table). This lighter blue of the same hue reads about 7:1 on those cards.
 enum AccentText {
     /// Lighter accent blue for values and ratings drawn as text on dark surfaces.
-    static let blue = Color(.sRGB, red: blueRGB.red, green: blueRGB.green, blue: blueRGB.blue, opacity: 1)
+    static let blue = BrandColor(red: blueRGB.red, green: blueRGB.green, blue: blueRGB.blue)
 
     /// ``blue`` as components, shared with the UIKit port's `UKAccentText`.
     static let blueRGB = (red: 0.38, green: 0.64, blue: 1.0)
@@ -20,26 +19,15 @@ extension AccentText {
     /// `accentBlue` fill measured 3.86:1 behind white 17 pt text ("Start New Mix", iPad
     /// audit 2026-10-05), below WCAG AA 4.5:1 (HIG Accessibility contrast table). This
     /// same-hue blue gives about 5.2:1.
-    static let prominentFill = Color(
-        .sRGB, red: prominentFillRGB.red, green: prominentFillRGB.green, blue: prominentFillRGB.blue, opacity: 1
+    static let prominentFill = BrandColor(
+        red: prominentFillRGB.red, green: prominentFillRGB.green, blue: prominentFillRGB.blue
     )
 
     /// ``prominentFill`` as components, shared with the UIKit port.
     static let prominentFillRGB = (red: 31.0 / 255, green: 108.0 / 255, blue: 203.0 / 255)
 }
 
-extension View {
-    /// A bordered prominent button on the readable accent fill (``AccentText/prominentFill``).
-    /// Under Increase Contrast (system or the app's More Contrast) it takes the app's
-    /// increased-contrast tint, primary white, with a dark label (``FestivalProminentButtonColors``).
-    ///
-    /// - Returns: The styled button.
-    func festivalProminentButton() -> some View {
-        modifier(FestivalProminentButton())
-    }
-}
-
-/// Fill and label of ``SwiftUI/View/festivalProminentButton()``.
+/// Fill and label of a prominent native button.
 ///
 /// `.borderedProminent` keeps a white label whatever its tint, so the white increased-contrast
 /// tint alone painted a blank white capsule (issue #477: "Choose Profile" unreadable under
@@ -47,9 +35,9 @@ extension View {
 /// increased-contrast option for each" custom colour.
 struct FestivalProminentButtonColors: Equatable {
     /// The button's tint (its fill).
-    let fill: Color
+    let fill: BrandColor
     /// The label's colour on that fill.
-    let label: Color
+    let label: BrandColor
 
     /// The colours for the current contrast setting.
     ///
@@ -65,18 +53,5 @@ struct FestivalProminentButtonColors: Equatable {
             fill = AccentText.prominentFill
             label = BrandTokens.textPrimary
         }
-    }
-}
-
-/// Implementation of ``SwiftUI/View/festivalProminentButton()``.
-private struct FestivalProminentButton: ViewModifier {
-    @Environment(\.colorSchemeContrast) private var contrast
-    @AppStorage("fst.accessibility.moreContrast") private var moreContrast = false
-
-    func body(content: Content) -> some View {
-        let colors = FestivalProminentButtonColors(increasedContrast: contrast == .increased || moreContrast)
-        content.buttonStyle(.borderedProminent)
-            .tint(colors.fill)
-            .foregroundStyle(colors.label)
     }
 }

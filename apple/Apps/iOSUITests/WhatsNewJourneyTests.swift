@@ -40,6 +40,15 @@ final class WhatsNewJourneyTests: XCTestCase {
         XCTAssertFalse(app.buttons["fst.whats-new.dismiss"].exists)
         let note = app.staticTexts[Self.releaseNote]
         XCTAssertTrue(note.waitForExistence(timeout: FestivalApp.budget(10)))
+        let list = app.collectionViews["fst.whats-new.list"]
+        let stops = try FestivalApp.snapshotNodes(in: list) { $0.elementType == .staticText && !$0.label.isEmpty }
+        XCTAssertTrue(stops.contains { $0.label == Self.releaseNote })
+        XCTAssertFalse(stops.contains { $0.label == "•" || $0.label == "Dismiss" })
+        XCTAssertGreaterThan(stops.count, 1)
+        for (first, next) in zip(stops, stops.dropFirst()) {
+            XCTAssertLessThanOrEqual(first.frame.maxY, next.frame.minY + 0.5,
+                                     "Folded notes read out of order: \(first.label), \(next.label)")
+        }
         XCTAssertGreaterThan(note.frame.height, 37, "The release note wraps before the vertical rail")
         XCTAssertLessThanOrEqual(note.frame.maxX, close.frame.minX - 20)
         assertPaintedReleaseNote(note, in: app)

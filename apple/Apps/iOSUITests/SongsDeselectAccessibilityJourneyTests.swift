@@ -158,16 +158,10 @@ final class SongsDeselectAccessibilityJourneyTests: XCTestCase {
         }
         SongsUITestSupport.setSwitch(SongsUITestSupport.revealFilterOption(unavailable, in: app), to: "0")
         if instrument {
-            #if FST_UIKIT_PORT
             SongsUITestSupport.selectFilterInstrument("Solo_Guitar", in: app)
             let lead = app.buttons.matching(
                 NSPredicate(format: "label == %@", "Lead")
             ).firstMatch
-            #else
-            let form = app.descendants(matching: .any).matching(identifier: "fst.songs.filter.form").firstMatch
-            let lead = form.buttons["Lead"]
-            SongsUITestSupport.revealFilterOption(lead, in: app).tap()
-            #endif
             let chosen = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isSelected == true"), object: lead)
             XCTAssertEqual(XCTWaiter.wait(for: [chosen], timeout: FestivalApp.budget(5)), .completed, "Lead not chosen")
         }

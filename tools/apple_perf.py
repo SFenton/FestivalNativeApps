@@ -992,7 +992,7 @@ def cmd_ipad(args: argparse.Namespace) -> int:
         # Xcode 27.1: `xctrace record --attach` finds no simulator app, by host pid
         # ("Cannot find process for provided pid") or by name with `--device`.
         print("--trace is Mac-only: xctrace cannot attach to simulator apps on this host; "
-              "profile the shared SwiftUI code with `apple_perf.py mac --trace`.", file=sys.stderr)
+              "profile the AppKit process with `apple_perf.py mac --trace`.", file=sys.stderr)
         return 2
 
     configuration = "Release" if args.probe else args.configuration

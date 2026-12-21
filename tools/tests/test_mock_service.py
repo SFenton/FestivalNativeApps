@@ -10,10 +10,12 @@ import unittest
 import zlib
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
 from http.client import IncompleteRead, RemoteDisconnected
+from pathlib import Path
 from unittest.mock import patch
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
+from tools.mac_perf import probe_environment
 from tools.mock_service import (
     DEMO_SONGS, DENSE_SUGGESTIONS_ACCOUNT, FEEDBACK_SLOW_READS, FEEDBACK_SLOW_UPLOAD_S,
     FixtureHandler, FixtureServer, ROOT, RIVALS_FREEZE_RETRY_AFTER,
@@ -38,6 +40,18 @@ class MockServiceTests(unittest.TestCase):
         self.server.shutdown()
         self.server.server_close()
         self.thread.join(timeout=2)
+
+    def test_mac_player_bands_probe_opens_a_full_page_with_a_pager(self):
+        """The measured roster must scroll and show paging controls, not the empty-account state."""
+        env = probe_environment({}, self.base, Path("/tmp/fst-mac-perf-example"), "player-bands")
+        route, account = env["FST_DEBUG_ROUTE"].split(":")
+        self.assertEqual(route, "playerBands")
+        self.assertEqual(account, env["FST_DEBUG_PROFILE"].split(":")[0])
+        self.assertNotIn("FST_DEBUG_ANONYMOUS", env)
+        with urlopen(f"{self.base}/api/player/{account}/bands?group=all&page=1&pageSize=25") as response:
+            result = json.load(response)
+        self.assertEqual(len(result["entries"]), 25)
+        self.assertGreater(result["totalCount"], 25)
 
     def test_publication_and_catalogue_etag(self):
         """Catalogue ETags and generation pins reproduce offline-client semantics."""

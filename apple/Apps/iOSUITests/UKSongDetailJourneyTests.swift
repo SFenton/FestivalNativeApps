@@ -105,7 +105,7 @@ final class UKSongDetailJourneyTests: XCTestCase {
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5)).tap()
     }
 
-    #if FST_UIKIT_PORT && compiler(>=6.4.4) && targetEnvironment(simulator)
+    #if compiler(>=6.4.4) && targetEnvironment(simulator)
     @MainActor
     private func debugRectValue(_ value: String?) throws -> CGRect {
         let pairs = try XCTUnwrap(value).split(separator: ";").compactMap { pair -> (String, String)? in

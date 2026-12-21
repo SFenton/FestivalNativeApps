@@ -30,4 +30,21 @@ extension FestivalSession {
         FirstRunRegistry.entries[key] = FirstRunRegistry.Entry(session: self, center: created)
         return created
     }
+
+    #if DEBUG
+    /// Installs a first-run center for hosted tests only; the app never calls this.
+    /// Call before first use; a live entry keeps its existing center.
+    ///
+    /// - Parameter center: The center to install when this session has no live entry.
+    /// - Returns: `true` when installed; `false` when an existing center was kept.
+    func installFirstRunCenter(_ center: FirstRunCenter) -> Bool {
+        let key = ObjectIdentifier(self)
+        if let entry = FirstRunRegistry.entries[key], entry.session === self {
+            return false
+        }
+        FirstRunRegistry.entries = FirstRunRegistry.entries.filter { $0.value.session != nil }
+        FirstRunRegistry.entries[key] = FirstRunRegistry.Entry(session: self, center: center)
+        return true
+    }
+    #endif
 }

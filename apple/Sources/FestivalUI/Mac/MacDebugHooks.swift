@@ -147,29 +147,44 @@ public enum MacDebugHooks {
     /// Notification posted by `tools/mac_window.swift resize`.
     static let resizeName = Notification.Name("com.sfenton.festivalscoretracker.mac.debug.resize")
 
+    #if DEBUG
+    @MainActor private final class Receiver: NSObject {
+        @objc func receive(_ note: Notification) {
+            switch note.name {
+            case quitName:
+                DispatchQueue.main.async { NSApplication.shared.terminate(nil) }
+            case commandName:
+                guard let raw = note.userInfo?["command"] as? String else { return }
+                // Leave distributed delivery before an action changes defaults or
+                // enters an AppKit tracking loop (menus, popovers and sheets).
+                DispatchQueue.main.async {
+                    guard let command = MacDebugCommand(raw) else { return }
+                    NotificationCenter.default.post(name: localCommandName, object: command)
+                }
+            case resizeName:
+                guard let width = (note.userInfo?["width"] as? NSNumber)?.doubleValue,
+                      let height = (note.userInfo?["height"] as? NSNumber)?.doubleValue,
+                      width.isFinite, height.isFinite, width > 0, height > 0 else { return }
+                DispatchQueue.main.async { resizeMainWindow(to: CGSize(width: width, height: height)) }
+            default: break
+            }
+        }
+    }
+
+    @MainActor private static let receiver = Receiver()
+    #endif
+
     /// Install the observers and apply any launch window size. Call once at launch.
     @MainActor public static func install() {
         #if DEBUG
         let center = DistributedNotificationCenter.default()
-        center.addObserver(forName: quitName, object: nil, queue: .main) { _ in
-            MainActor.assumeIsolated { NSApplication.shared.terminate(nil) }
-        }
-        center.addObserver(forName: commandName, object: nil, queue: .main) { note in
-            guard let raw = note.userInfo?["command"] as? String,
-                  let command = MacDebugCommand(raw) else { return }
-            MainActor.assumeIsolated {
-                NotificationCenter.default.post(name: localCommandName, object: command)
-            }
-        }
-        center.addObserver(forName: resizeName, object: nil, queue: .main) { note in
-            let width = (note.userInfo?["width"] as? NSNumber)?.doubleValue
-            let height = (note.userInfo?["height"] as? NSNumber)?.doubleValue
-            guard let width, let height else { return }
-            MainActor.assumeIsolated { resizeMainWindow(to: CGSize(width: width, height: height)) }
+        for name in [quitName, commandName, resizeName] {
+            center.addObserver(receiver, selector: #selector(Receiver.receive(_:)), name: name,
+                               object: nil, suspensionBehavior: .deliverImmediately)
         }
         if let size = ProcessInfo.processInfo.environment["FST_DEBUG_WINDOW_SIZE"]
             .flatMap(parseSize) {
-            // `App.init` runs before AppKit has created the application object.
+            // The main window is created after the launch delegate runs.
             DispatchQueue.main.async {
                 MainActor.assumeIsolated { applyWhenWindowAppears(size, attemptsLeft: 100) }
             }
@@ -182,9 +197,9 @@ public enum MacDebugHooks {
     /// - Parameter raw: Text such as `1280x800`.
     /// - Returns: The size, or nil when malformed or not positive.
     static func parseSize(_ raw: String) -> CGSize? {
-        let parts = raw.lowercased().split(separator: "x")
+        let parts = raw.lowercased().split(separator: "x", omittingEmptySubsequences: false)
         guard parts.count == 2, let width = Double(parts[0]), let height = Double(parts[1]),
-              width > 0, height > 0 else { return nil }
+              width.isFinite, height.isFinite, width > 0, height > 0 else { return nil }
         return CGSize(width: width, height: height)
     }
 
@@ -283,7 +298,7 @@ enum MacDebugCommand: Equatable {
         case ("minimize", 1): self = .minimize
         case ("restore", 1): self = .restore
         case ("key", 2):
-            let fields = parts[1].split(separator: ":", maxSplits: 1).map(String.init)
+            let fields = parts[1].split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
             guard MacDebugHooks.keyEvent(named: fields[0]) != nil else { return nil }
             self = .key(fields[0], modifiers: fields.count > 1 ? fields[1] : "")
         case ("song", 2):

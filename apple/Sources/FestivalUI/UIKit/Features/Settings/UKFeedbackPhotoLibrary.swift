@@ -46,11 +46,13 @@ final class UKFeedbackPhotoLibrary: UIViewController, PHPickerViewControllerDele
         view.accessibilityIdentifier = "fst.settings.feedback.library"
         view.accessibilityContainerType = .semanticGroup
         let title = UKLabel("Photo Library", style: .headline).asHeader()
+        title.isAccessibilityElement = true
         var configuration = UIButton.Configuration.plain()
         configuration.title = "Hide"
         configuration.baseForegroundColor = BrandUIColors.accentBlue
         configuration.contentInsets = .zero
         let hide = UIButton(configuration: configuration)
+        hide.isAccessibilityElement = true
         hide.contentHorizontalAlignment = .trailing
         hide.accessibilityLabel = "Hide Photo Library"
         hide.accessibilityIdentifier = "fst.settings.feedback.library.hide"

@@ -1,8 +1,32 @@
 import Testing
 @testable import FestivalUI
+#if DEBUG && os(macOS)
+import AppKit
+#endif
 
 /// The Debug card-page scroll stress pass (issue #291 measurements).
 struct PageScrollStressTests {
+    #if DEBUG && os(macOS)
+    @MainActor
+    @Test func nativeCardStressMovesTheMountedClipToEachEdge() async throws {
+        let page = NSViewController()
+        let scroll = NSScrollView()
+        page.view = scroll
+        let window = akJourneyWindow(page, size: CGSize(width: 520, height: 360))
+        defer { window.close() }
+        let document = AKScrollDocument(frame: NSRect(x: 0, y: 0, width: 500, height: 1200))
+        scroll.documentView = document
+        scroll.layoutSubtreeIfNeeded()
+        for step in PageScrollStress.plan().prefix(2) {
+            AKPageController.scrollForStress(scroll, step: step)
+            try await akJourneyAwait {
+                let viewport = scroll.documentVisibleRect
+                return step.edge == .bottom ? abs(viewport.maxY - document.bounds.maxY) < 1 : abs(viewport.minY) < 1
+            }
+        }
+    }
+    #endif
+
     @Test func planAlternatesBottomAndTopAndEndsAtTheTop() {
         let plan = PageScrollStress.plan()
         #expect(plan.count == PageScrollStress.rounds * 2)

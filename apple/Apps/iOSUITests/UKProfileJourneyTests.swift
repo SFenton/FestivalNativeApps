@@ -132,7 +132,7 @@ final class UKProfileJourneyTests: XCTestCase {
         XCTAssertEqual(chart.label, "Lead rank history chart")
     }
 
-    #if FST_UIKIT_PORT && compiler(>=6.4.4) && targetEnvironment(simulator)
+    #if compiler(>=6.4.4) && targetEnvironment(simulator)
     /// History stays in the same profile across rotation, but the columns must
     /// fit the chart content and must not pair in the inner portrait window.
     @MainActor

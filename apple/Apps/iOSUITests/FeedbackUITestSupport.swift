@@ -16,9 +16,7 @@ enum FeedbackJourney {
             "FST_UI_TEST_CLEAR_PROFILE": "1",
             "FST_DEBUG_TAB": "settings",
         ]
-        #if FST_UIKIT_PORT
         environment["FST_DEBUG_ROUTE"] = "settingsTopic:appSettings"
-        #endif
         return FestivalApp.makeApp(environment.merging(extra) { _, new in new })
     }
 

@@ -7,6 +7,97 @@ import UIKit
 #endif
 
 @MainActor
+@Suite("First Run center store install", .serialized)
+struct FirstRunCenterStoreInstallTests {
+    private struct Fixture {
+        let selection: UserDefaults
+        let selectionName: String
+        let seen: UserDefaults
+        let seenName: String
+        let session: FestivalSession
+
+        func remove() {
+            selection.removePersistentDomain(forName: selectionName)
+            seen.removePersistentDomain(forName: seenName)
+            #expect(selection.persistentDomain(forName: selectionName)?.isEmpty != false)
+            #expect(seen.persistentDomain(forName: seenName)?.isEmpty != false)
+        }
+    }
+
+    private func fixture() throws -> Fixture {
+        let selectionName = "fst.tests.st.\(UUID().uuidString)"
+        let seenName = "fst.tests.st.\(UUID().uuidString)"
+        let selection = try #require(UserDefaults(suiteName: selectionName))
+        let seen = try #require(UserDefaults(suiteName: seenName))
+        let session = FestivalSession(factory: { throw FestivalAPIError.invalidResource },
+                                      selectionStorage: selection, artworkSettingsStorage: selection)
+        return Fixture(selection: selection, selectionName: selectionName, seen: seen, seenName: seenName, session: session)
+    }
+
+    @Test func stInstallFirstRunCenterKeepsFirstInstalledIdentity() throws {
+        let f = try fixture()
+        defer { f.remove() }
+        let center = FirstRunCenter(store: FirstRunSeenStore(defaults: f.seen), debugMode: .normal)
+        let replacement = FirstRunCenter(store: FirstRunSeenStore(defaults: f.seen), debugMode: .normal)
+        #expect(f.session.installFirstRunCenter(center))
+        #expect(f.session.firstRunCenter === center)
+        #expect(!f.session.installFirstRunCenter(replacement))
+        #expect(f.session.firstRunCenter === center)
+
+        let g = try fixture()
+        defer { g.remove() }
+        let existing = g.session.firstRunCenter
+        let candidate = FirstRunCenter(store: FirstRunSeenStore(defaults: g.seen), debugMode: .normal)
+        #expect(!g.session.installFirstRunCenter(candidate))
+        #expect(g.session.firstRunCenter === existing)
+    }
+
+    @Test func stInstalledFirstRunCentersAreIndependentPerSession() throws {
+        let a = try fixture()
+        defer { a.remove() }
+        let b = try fixture()
+        defer { b.remove() }
+        let first = FirstRunCenter(store: FirstRunSeenStore(defaults: a.seen), debugMode: .normal)
+        let second = FirstRunCenter(store: FirstRunSeenStore(defaults: b.seen), debugMode: .normal)
+        #expect(a.session.installFirstRunCenter(first))
+        #expect(b.session.installFirstRunCenter(second))
+        #expect(a.session.firstRunCenter === first)
+        #expect(b.session.firstRunCenter === second)
+        #expect(first !== second)
+    }
+
+    @Test func stInstalledFirstRunCenterPersistsSeenOnlyInItsSuite() throws {
+        let f = try fixture()
+        defer { f.remove() }
+        let center = FirstRunCenter(store: FirstRunSeenStore(defaults: f.seen), debugMode: .normal)
+        try #require(f.session.installFirstRunCenter(center))
+        let slides = FirstRunCatalog.slides(for: .songs)
+        try #require(!slides.isEmpty)
+        center.close(page: .songs, offered: slides, viewed: slides)
+        let readback = try #require(UserDefaults(suiteName: f.seenName))
+        let seen = FirstRunSeenStore(defaults: readback).load()
+        #expect(Set(slides.map(\.id)).isSubset(of: Set(seen.keys)))
+    }
+
+    @Test func stNeverInstalledFirstRunSuiteStaysEmpty() throws {
+        let f = try fixture()
+        defer { f.remove() }
+        let otherName = "fst.tests.st.\(UUID().uuidString)"
+        let other = try #require(UserDefaults(suiteName: otherName))
+        defer {
+            other.removePersistentDomain(forName: otherName)
+            #expect(other.persistentDomain(forName: otherName)?.isEmpty != false)
+        }
+        let center = FirstRunCenter(store: FirstRunSeenStore(defaults: f.seen), debugMode: .normal)
+        let candidate = FirstRunCenter(store: FirstRunSeenStore(defaults: other), debugMode: .normal)
+        try #require(f.session.installFirstRunCenter(center))
+        #expect(f.session.firstRunCenter !== candidate)
+        #expect(FirstRunSeenStore(defaults: other).load().isEmpty)
+        #expect(other.persistentDomain(forName: otherName)?.isEmpty != false)
+    }
+}
+
+@MainActor
 @Suite("First Run center session state", .serialized)
 struct FirstRunCenterSessionTests {
     private func store() throws -> (String, FirstRunSeenStore) {

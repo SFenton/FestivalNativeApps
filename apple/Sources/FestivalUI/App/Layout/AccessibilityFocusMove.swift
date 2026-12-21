@@ -1,5 +1,6 @@
 import FestivalAppSupport
-import SwiftUI
+import CoreGraphics
+import Foundation
 import Observation
 #if os(iOS)
 import UIKit
@@ -10,7 +11,7 @@ import UIKit
 /// Where assistive-technology focus should go after a shell transition
 /// (`.agents/testing/apple/voiceover.md`): the trailing pane's title when an on-demand
 /// split opens, the flyout's title when it opens, the flyout button when it closes.
-/// The selected row's return on close is SwiftUI focus (``SwiftUI/View/listDetailSelectable(_:)``).
+/// The selected row's return on close is handled by the native split controller.
 ///
 /// HIG VoiceOver: "Inform VoiceOver of visible content or layout changes
 /// (`AccessibilityNotification`)". Each move answers the person's own action (opening
@@ -105,46 +106,9 @@ final class AccessibilityFocusTrace {
     }
 }
 
-// MARK: - Anchor
-
-extension View {
-    /// Move assistive-technology focus when `request` changes (iOS; a no-op on macOS).
-    ///
-    /// The anchor fills the modified view, so a `.topHeading` request searches exactly
-    /// its frame. The move waits out the presentation (0.5 s) and runs only while an
-    /// assistive technology is on, or when traced in Debug.
-    ///
-    /// - Parameter request: The latest request, or nil.
-    /// - Returns: The view with its focus anchor.
-    func accessibilityFocusMove(_ request: AccessibilityFocusRequest?) -> some View {
-        #if os(iOS)
-        background { AccessibilityFocusAnchor(request: request).accessibilityHidden(true) }
-        #else
-        self
-        #endif
-    }
-}
-
 #if os(iOS)
-/// UIKit side of ``SwiftUI/View/accessibilityFocusMove(_:)``: walks the window's
-/// accessibility elements (SwiftUI's nodes and UIKit's bar titles alike) and posts
-/// `screenChanged`/`layoutChanged` with the chosen element.
-struct AccessibilityFocusAnchor: UIViewRepresentable {
-    let request: AccessibilityFocusRequest?
-
-    func makeUIView(context: Context) -> AnchorView {
-        let view = AnchorView()
-        view.isUserInteractionEnabled = false
-        view.isAccessibilityElement = false
-        return view
-    }
-
-    func updateUIView(_ view: AnchorView, context: Context) {
-        guard let request, request != view.handled else { return }
-        view.handled = request
-        view.schedule(request, attempt: 0)
-    }
-
+/// UIKit focus anchor shared by the native drawer and split stack.
+enum AccessibilityFocusAnchor {
     @MainActor
     final class AnchorView: UIView {
         var handled: AccessibilityFocusRequest?
@@ -211,7 +175,7 @@ struct AccessibilityFocusAnchor: UIViewRepresentable {
             return true
         }
 
-        /// An element's accessibility identifier. SwiftUI's nodes answer the selector
+        /// An element's accessibility identifier. Native nodes answer the selector
         /// without declaring `UIAccessibilityIdentification`, so a Swift cast misses them.
         static func identifier(of element: NSObject) -> String {
             if let identified = element as? UIAccessibilityIdentification {
@@ -223,7 +187,7 @@ struct AccessibilityFocusAnchor: UIViewRepresentable {
         }
 
         /// Every accessibility element under `root`, depth first: views that are
-        /// elements, and the elements containers vend (SwiftUI hosting views, bars).
+        /// elements, and the elements containers vend (native bars).
         static func elements(in root: UIView) -> [NSObject] {
             var out: [NSObject] = []
             var seen = Set<ObjectIdentifier>()
@@ -245,8 +209,7 @@ struct AccessibilityFocusAnchor: UIViewRepresentable {
                         }
                     }
                 }
-                // Also the subviews: a SwiftUI hosting view vends its own nodes but not the
-                // UIKit views it hosts (navigation bars, toolbar buttons).
+                // Also the UIKit subviews: navigation bars and toolbar buttons.
                 if let view = object as? UIView, !object.isAccessibilityElement {
                     for child in view.subviews { visit(child, depth: depth + 1) }
                 }

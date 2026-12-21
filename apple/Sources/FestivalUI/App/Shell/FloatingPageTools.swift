@@ -1,4 +1,6 @@
-import SwiftUI
+import CoreGraphics
+import Foundation
+import Observation
 import FestivalCore
 import FestivalDesign
 
@@ -43,8 +45,6 @@ final class PageToolsRegistry {
         var scope: UUID?
         /// Position in the row (``PageToolOrder``); equal orders keep registration order.
         var order: Int
-        /// The tool, rendered in the root's environment.
-        var content: AnyView
     }
 
     private(set) var entries: [Entry] = []
@@ -77,20 +77,23 @@ final class PageToolsRegistry {
     ///   - id: Stable identity of the registering view instance.
     ///   - scope: The registering page's scope.
     ///   - order: Position in the row.
-    ///   - content: The tool.
-    func upsert(id: UUID, scope: UUID?, order: Int, content: AnyView) {
+    func upsert(id: UUID, scope: UUID?, order: Int) {
         if let index = entries.firstIndex(where: { $0.id == id }) {
             entries[index].scope = scope
             entries[index].order = order
-            entries[index].content = content
         } else {
-            entries.append(Entry(id: id, scope: scope, order: order, content: content))
+            entries.append(Entry(id: id, scope: scope, order: order))
         }
+    }
+
+    /// Accepts a renderer's registration payload without storing a view in shared state.
+    func upsert<Content>(id: UUID, scope: UUID?, order: Int, content: Content) {
+        upsert(id: id, scope: scope, order: order)
     }
 
     /// Remove a tool (its page disappeared or no longer offers it).
     ///
-    /// - Parameter id: Identity passed to ``upsert(id:scope:order:content:)``.
+    /// - Parameter id: Identity passed to ``upsert(id:scope:order:)``.
     func remove(id: UUID) {
         entries.removeAll { $0.id == id }
     }
@@ -251,12 +254,24 @@ final class PageToolsRegistry {
 struct PageToolMenuChoice: Identifiable {
     /// Accessibility identifier, matching the `Menu` item's.
     let id: String
-    /// The row's icon and title.
-    let label: AnyView
     /// Checked (the current Rank By, Band Size or Quick Links section).
     var isSelected = false
     /// What picking it does.
     let action: () -> Void
+
+    /// Creates a renderer-independent menu choice.
+    init(id: String, isSelected: Bool = false, action: @escaping () -> Void) {
+        self.id = id
+        self.isSelected = isSelected
+        self.action = action
+    }
+
+    /// A renderer may supply its own label without storing it in shared choice state.
+    init<Label>(id: String, label: Label, isSelected: Bool = false, action: @escaping () -> Void) {
+        self.id = id
+        self.isSelected = isSelected
+        self.action = action
+    }
 }
 
 /// A page-tool menu presented as a sheet from a floating page tool (issues #92, #632).
@@ -266,88 +281,6 @@ struct PageToolInlineMenu: Identifiable {
     let title: String
     /// The choices, in menu order.
     let choices: [PageToolMenuChoice]
-}
-
-/// A page tool's `Menu`, which a floating page tool shows as a compact sheet (issues
-/// #92, #632).
-///
-/// The iPhone tab-bar accessory this replaced could not open a `Menu` inline and only
-/// answered near its glyph, so its menus became buttons listing `choices` in a compact
-/// sheet the root presents (#92). The floating tools keep that sheet (#632 changed their
-/// placement, not what a tap opens): ``FloatingPageToolsBar`` marks them with
-/// ``EnvironmentValues/pageToolsFloating``. Elsewhere (navigation bars, Mac) it is the
-/// ordinary `Menu`. Modifiers applied to it (identifier, accessibility label and value,
-/// tint) apply to either form.
-struct PageToolMenu<MenuContent: View, MenuLabel: View>: View {
-    let title: String
-    let choices: () -> [PageToolMenuChoice]
-    let content: () -> MenuContent
-    let label: () -> MenuLabel
-
-    /// Create the menu.
-    ///
-    /// - Parameters:
-    ///   - title: The fallback sheet's title.
-    ///   - choices: The same choices as `content`, for the fallback sheet.
-    ///   - content: The `Menu`'s items.
-    ///   - label: The `Menu`'s label.
-    init(
-        _ title: String, choices: @escaping () -> [PageToolMenuChoice],
-        @ViewBuilder content: @escaping () -> MenuContent,
-        @ViewBuilder label: @escaping () -> MenuLabel
-    ) {
-        self.title = title
-        self.choices = choices
-        self.content = content
-        self.label = label
-    }
-
-    @Environment(\.pageToolsFloating) private var floating
-    @Environment(\.pageToolsRegistry) private var registry
-
-    var body: some View {
-        // Only ``FloatingPageToolsBar`` sets `floating`; navigation bars keep the menu.
-        if floating, let registry {
-            Button {
-                registry.presentInlineMenu(title: title, choices: choices())
-            } label: {
-                label()
-            }
-        } else {
-            Menu(content: content, label: label)
-        }
-    }
-}
-
-/// The sheet listing an inline page-tool menu's choices (issue #92).
-struct PageToolInlineMenuSheet: View {
-    let menu: PageToolInlineMenu
-    let registry: PageToolsRegistry
-
-    var body: some View {
-        FestivalModal(menu.title, closeIdentifier: "fst.page-tools.menu.close") {
-            List(menu.choices) { choice in
-                Button {
-                    registry.choose(choice)
-                } label: {
-                    HStack {
-                        choice.label
-                        Spacer(minLength: 8)
-                        if choice.isSelected {
-                            Image(systemName: "checkmark")
-                                .foregroundStyle(BrandTokens.accentBlue)
-                                .accessibilityHidden(true)
-                        }
-                    }
-                    .contentShape(Rectangle())
-                }
-                .foregroundStyle(BrandTokens.textPrimary)
-                .accessibilityAddTraits(choice.isSelected ? .isSelected : [])
-                .accessibilityIdentifier(choice.id)
-            }
-        }
-        .festivalSheet(.compact)
-    }
 }
 
 // MARK: - Fit
@@ -592,350 +525,10 @@ enum FloatingPageToolsMotion: Equatable {
     }
 }
 
-// MARK: - Environment
-
-extension EnvironmentValues {
-    /// Set only where page tools float above a horizontal tab bar (iPhone, compact iPad
-    /// windows, the iPhone Duo inner display in portrait; issues #632, #633). Nil (the
-    /// iPhone Duo vertical bar, the regular-width iPad sidebar shell, Mac) means pages
-    /// keep their tools as navigation-bar, rail or window-toolbar items.
-    @Entry var pageToolsRegistry: PageToolsRegistry? = nil
-
-    /// The enclosing page's scope; tool registrations are tagged with it.
-    @Entry var pageToolsScope: UUID? = nil
-
-    /// True inside ``FloatingPageToolsBar``: a ``PageToolMenu`` there is a button that
-    /// lists its choices in a compact sheet (issues #92, #632).
-    @Entry var pageToolsFloating = false
-}
-
-// MARK: - Host (root)
-
-struct FloatingPageToolsHost: ViewModifier {
-    let covered: Bool
-
-    /// Whether the window floats page tools: wherever the horizontal tab bar is
-    /// (agent decision, issue #633; pattern `page-tools-and-nav-chrome` R28).
-    ///
-    /// That is iPhone in either orientation (a large iPhone in landscape is regular
-    /// width), compact iPad windows and the iPhone Duo inner display in portrait or
-    /// partially folded portrait, a single full-width push stack (on-demand splits are
-    /// landscape only). The Duo vertical bar (folded, inner landscape and book) keeps
-    /// rail items with system overflow, the regular-width iPad sidebar shell keeps
-    /// trailing navigation-bar items and the Mac keeps its window toolbar.
-    ///
-    /// - Parameter layout: The window's published layout.
-    /// - Returns: True for a horizontal tab bar.
+/// The page-tool host's pure layout decision, shared by native shells.
+enum FloatingPageToolsHost {
+    /// Whether a horizontal tab bar should float page tools.
     nonisolated static func floatsPageTools(in layout: DeviceLayout) -> Bool {
         layout.sectionChrome == .tabBar
-    }
-    @State private var registry = PageToolsRegistry()
-    @Environment(\.deviceLayout) private var layout
-
-    func body(content: Content) -> some View {
-        #if os(iOS)
-        // One branch for both chromes, so a chrome change never rebuilds the tabs.
-        let floats = Self.floatsPageTools(in: layout)
-        let isCovered = covered || registry.inlineMenu != nil
-        content
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
-                registry.reportWindow(width: width)
-            }
-            .onChange(of: isCovered, initial: true) { _, covered in
-                registry.setCovered(covered)
-            }
-            .onChange(of: floats) { _, floats in
-                if !floats { registry.resetPages() }
-            }
-            .sheet(item: Bindable(registry).inlineMenu, onDismiss: registry.inlineMenuDismissed) { menu in
-                PageToolInlineMenuSheet(menu: menu, registry: registry)
-            }
-            .environment(\.pageToolsRegistry, floats ? registry : nil)
-        #else
-        content
-        #endif
-    }
-}
-
-// MARK: - Per-tab inset
-
-extension View {
-    /// Float the front page's tools above the tab bar for this tab's navigation stack
-    /// (issue #632). `FestivalTabStack` applies it; a no-op without a
-    /// ``PageToolsRegistry`` (pages there keep their navigation-bar items).
-    ///
-    /// - Parameter isSelected: This tab is the selected one.
-    /// - Returns: The stack with the floating row in its bottom safe area.
-    func floatingPageTools(isSelected: Bool) -> some View {
-        modifier(FloatingPageToolsInset(isSelected: isSelected))
-    }
-}
-
-/// Implementation of ``SwiftUICore/View/floatingPageTools(isSelected:)``.
-///
-/// The row sits in the stack's bottom safe-area inset, outside the pushed pages, so a
-/// push or pop swaps the tools with a fade instead of sliding them, and the tab bar
-/// minimizing on scroll does not move it. Pages' scroll views inside the stack ignore
-/// that inset (iOS 26.5, 27), so each page with tools reserves the row itself
-/// (``PageToolsScopeModifier``, ``FloatingPageToolsFit/pageBottomReserve(pageBottom:floatingRowTop:)``):
-/// the last row scrolls clear of the buttons.
-struct FloatingPageToolsInset: ViewModifier {
-    let isSelected: Bool
-    @Environment(\.pageToolsRegistry) private var registry
-
-    func body(content: Content) -> some View {
-        // One branch whether or not tools float: an iPhone Duo inner window rotating
-        // between the vertical bar and the tab bar toggles the registry (#633), and a
-        // branch change would rebuild the stack, dropping its pages' state (an open
-        // Paths sheet). Without a registry the inset is empty and adds no height.
-        content.safeAreaInset(edge: .bottom, spacing: 0) {
-            if let registry {
-                FloatingPageToolsBar(registry: registry, isSelected: isSelected)
-            }
-        }
-    }
-}
-
-// MARK: - Floating bar
-
-/// The front page's tools as individual floating Liquid Glass buttons, trailing-aligned
-/// above the tab bar (issue #632; web `MobileFloatingActionButton`).
-///
-/// Each tool is a 44 × 44 pt glass circle (``FloatingPageToolsFit``,
-/// ``FloatingPageToolLabelStyle``) on the shared glass surface, so Reduce Transparency
-/// and Increase Contrast (system or in-app) give an opaque circle with a border
-/// (`surface-materials` R4). Tools appear with their page's loaded content (pages
-/// register them behind their load gate) and fade as ``FloatingPageToolsMotion``
-/// describes. The row hides while a root sheet covers it. Text stops growing at
-/// ``maxTypeSize``; long-pressing a tool shows the Large Content Viewer instead.
-/// VoiceOver reads the tools leading to trailing, after the page content.
-///
-/// It builds on every platform so the hosted accessibility tests in `apple-ci` (macOS)
-/// render the real bar (`NavButtonAccessibilityTests`, issue #395).
-struct FloatingPageToolsBar: View {
-    let registry: PageToolsRegistry
-    /// The bar's tab is the selected one; other tabs' bars draw nothing.
-    var isSelected = true
-    /// This row's identity for ``PageToolsRegistry/reportFloatingRow(top:from:)``.
-    @State private var rowID = UUID()
-    /// This row's last measured top, in global points.
-    @State private var rowTop: CGFloat?
-    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
-    @AppStorage("fst.accessibility.reduceMotion") private var reduceMotion = false
-
-    /// The largest Dynamic Type size the fixed-size circles lay out.
-    static let maxTypeSize = DynamicTypeSize.xxxLarge
-
-    var body: some View {
-        let tools = isSelected ? registry.frontItems : []
-        let front = registry.frontScope
-        let motion = FloatingPageToolsMotion.resolve(
-            reduceMotion: reduceMotion || systemReduceMotion,
-            revealed: front.map(registry.hasRevealed) ?? true
-        )
-        let covered = registry.isCovered
-        HStack(spacing: FloatingPageToolsFit.spacing) {
-            Spacer(minLength: 0)
-            ForEach(Array(tools.enumerated()), id: \.element.id) { index, item in
-                item.content
-                    .frame(width: FloatingPageToolsFit.slot, height: FloatingPageToolsFit.slot)
-                    .festivalGlassCapsule(.control, interactive: true)
-                    .accessibilityShowsLargeContentViewer()
-                    .transition(Self.transition(motion, index: index, count: tools.count))
-            }
-        }
-        .labelStyle(FloatingPageToolLabelStyle())
-        .environment(\.pageToolsFloating, true)
-        .padding(.horizontal, FloatingPageToolsFit.margin)
-        .frame(height: FloatingPageToolsFit.reservedHeight)
-        .frame(maxWidth: .infinity)
-        .font(.body)
-        .tint(BrandTokens.textPrimary)
-        .dynamicTypeSize(...Self.maxTypeSize)
-        .opacity(covered ? 0 : 1)
-        .animation(
-            motion == .none ? nil : .easeOut(duration: FloatingPageToolsMotion.quickFade),
-            value: covered
-        )
-        .allowsHitTesting(!covered)
-        // An empty row is no element at all, so VoiceOver never lands on a nameless group.
-        .accessibilityHidden(while: covered || tools.isEmpty)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Page Tools")
-        .accessibilityIdentifier("fst.page-tools")
-        .onChange(of: tools.map(\.id)) { _, ids in
-            // Later visits to this page cross-fade instead of replaying the stagger.
-            if let front, !ids.isEmpty { registry.markRevealed(front) }
-        }
-        // The page's own bottom chrome stacks above the selected row (issue #633).
-        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY.rounded() } action: { top in
-            rowTop = top
-            if isSelected { registry.reportFloatingRow(top: top, from: rowID) }
-        }
-        .onChange(of: isSelected) { _, selected in
-            registry.reportFloatingRow(top: selected ? rowTop : nil, from: rowID)
-        }
-        .onDisappear { registry.reportFloatingRow(top: nil, from: rowID) }
-    }
-
-    /// A tool's insertion and removal transition.
-    ///
-    /// - Parameters:
-    ///   - motion: The row's motion.
-    ///   - index: The tool's position, leading to trailing.
-    ///   - count: Tools in the row.
-    /// - Returns: The transition.
-    static func transition(_ motion: FloatingPageToolsMotion, index: Int, count: Int) -> AnyTransition {
-        let quick = Animation.easeOut(duration: FloatingPageToolsMotion.quickFade)
-        switch motion {
-        case .none:
-            return .identity
-        case .quick:
-            return AnyTransition.opacity.animation(quick)
-        case .staggered:
-            let delay = FloatingPageToolsMotion.staggerDelay(index: index, count: count)
-            return .asymmetric(
-                insertion: AnyTransition.opacity
-                    .combined(with: .offset(y: FloatingPageToolsMotion.rise))
-                    .animation(.easeOut(duration: FloatingPageToolsMotion.fadeDuration).delay(delay)),
-                removal: AnyTransition.opacity.animation(quick)
-            )
-        }
-    }
-}
-
-/// Icon-only label filling a floating tool's 44 × 44 pt circle (issues #92, #300, #632).
-///
-/// The frame and hit shape live inside the label so every button's hit region is the
-/// full circle (menus there are buttons too, ``PageToolMenu``). HIG Buttons: "Minimum
-/// hit region: 44x44 pt".
-struct FloatingPageToolLabelStyle: LabelStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        // The system icon-only style keeps the title as the VoiceOver label.
-        Label(configuration)
-            .labelStyle(.iconOnly)
-            .frame(width: FloatingPageToolsFit.slot, height: FloatingPageToolsFit.slot)
-            .contentShape(Circle())
-    }
-}
-
-// MARK: - Page scope
-
-extension View {
-    /// Mark this view as one page for the floating page tools: tools registered inside it
-    /// show only while it is the front page. `FestivalTabStack` applies it to every tab
-    /// root and pushed page.
-    ///
-    /// - Parameter inSelectedTab: The page's tab is the selected one; a page in another
-    ///   tab never becomes the front page (``PageToolsRegistry/pageVisibilityChanged(_:onScreen:inSelectedTab:)``).
-    /// - Returns: The page, scoped.
-    func pageToolsScope(inSelectedTab: Bool) -> some View {
-        modifier(PageToolsScopeModifier(inSelectedTab: inSelectedTab))
-    }
-}
-
-/// Implementation of ``SwiftUICore/View/pageToolsScope(inSelectedTab:)``.
-struct PageToolsScopeModifier: ViewModifier {
-    let inSelectedTab: Bool
-    @Environment(\.pageToolsRegistry) private var registry
-    @State private var scope = UUID()
-    @State private var onScreen = false
-    /// The page's bottom edge in global points, measured outside the reserve.
-    @State private var pageBottom: CGFloat = 0
-
-    func body(content: Content) -> some View {
-        content
-            .environment(\.pageToolsScope, scope)
-            #if os(iOS)
-            // A page with floating tools ends its content at their row (pattern
-            // page-tools-and-nav-chrome R28), so its last row scrolls clear of them.
-            .safeAreaPadding(.bottom, FloatingPageToolsFit.pageBottomReserve(
-                pageBottom: pageBottom,
-                floatingRowTop: registry.flatMap { $0.hasTools(in: scope) ? $0.floatingRowTop : nil }
-            ))
-            .onGeometryChange(for: CGFloat.self) { proxy in
-                proxy.frame(in: .global).maxY.rounded()
-            } action: { pageBottom = $0 }
-            #endif
-            .onAppear {
-                onScreen = true
-                sync()
-            }
-            .onDisappear {
-                onScreen = false
-                sync()
-            }
-            .onChange(of: inSelectedTab) { _, _ in sync() }
-            // Tools start floating without the page reappearing (#633).
-            .onChange(of: registry == nil) { _, _ in sync() }
-    }
-
-    /// Report the page's visibility to the registry.
-    private func sync() {
-        registry?.pageVisibilityChanged(scope, onScreen: onScreen, inSelectedTab: inSelectedTab)
-    }
-}
-
-// MARK: - Registration (pages)
-
-extension View {
-    /// Offer `tool` to the floating page tools while this page is visible (issues #92,
-    /// #632).
-    ///
-    /// Does nothing where ``EnvironmentValues/pageToolsRegistry`` is nil, so callers keep
-    /// their toolbar item for that case (`if pageTools == nil`). The tool is captured when
-    /// registered and renders in the root's environment: pass a `token` covering every
-    /// value it displays so a change re-registers it, and push routes through
-    /// `\.pushRoute` rather than `NavigationLink` (the row is outside the stack).
-    ///
-    /// - Parameters:
-    ///   - token: Changes whenever the tool's captured values change.
-    ///   - order: Position in the row (``PageToolOrder``).
-    ///   - isEnabled: False withdraws the tool without leaving the page.
-    ///   - tool: The tool, normally a `Button` or `Menu` with an icon `Label`.
-    /// - Returns: The view, registering its tool while visible.
-    func festivalPageTool<Token: Hashable, Tool: View>(
-        token: Token, order: Int, isEnabled: Bool = true,
-        @ViewBuilder tool: @escaping () -> Tool
-    ) -> some View {
-        modifier(PageToolRegistration(token: token, order: order, isEnabled: isEnabled, tool: tool))
-    }
-}
-
-/// Implementation of `festivalPageTool(token:order:isEnabled:tool:)`.
-struct PageToolRegistration<Token: Hashable, Tool: View>: ViewModifier {
-    let token: Token
-    let order: Int
-    let isEnabled: Bool
-    let tool: () -> Tool
-    @Environment(\.pageToolsRegistry) private var registry
-    @Environment(\.pageToolsScope) private var scope
-    @State private var id = UUID()
-    @State private var visible = false
-
-    func body(content: Content) -> some View {
-        content
-            .onAppear {
-                visible = true
-                sync()
-            }
-            .onDisappear {
-                visible = false
-                registry?.remove(id: id)
-            }
-            .onChange(of: token) { _, _ in sync() }
-            .onChange(of: isEnabled) { _, _ in sync() }
-            .onChange(of: order) { _, _ in sync() }
-            .onChange(of: registry == nil) { _, _ in sync() }
-    }
-
-    /// Register while visible and enabled; otherwise withdraw.
-    private func sync() {
-        guard let registry else { return }
-        if visible && isEnabled {
-            registry.upsert(id: id, scope: scope, order: order, content: AnyView(tool()))
-        } else {
-            registry.remove(id: id)
-        }
     }
 }

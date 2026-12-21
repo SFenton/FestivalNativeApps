@@ -696,6 +696,7 @@ final class UKSongDetailViewController:
             columns: .fixed(previewColumns),
             spacing: SongDetailCardColumns.spacing, rowSpacing: SongDetailCardColumns.rowSpacing
         )
+        grid.keepsSingleColumnOffFold = true
         grid.layoutProvider = { [weak self] in self?.ukLayout ?? .standardPhone }
         let width = contentStack.layoutMarginsGuide.layoutFrame.width
         if width > 0 { grid.prepare(width: width) }

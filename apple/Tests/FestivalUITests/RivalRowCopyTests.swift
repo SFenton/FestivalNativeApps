@@ -2,7 +2,7 @@ import Testing
 import FestivalCore
 @testable import FestivalUI
 
-/// The words on a hub rival row, shared by the SwiftUI row and the UIKit port.
+/// The words on a hub rival row, shared by the native surfaces.
 @Suite("Rival row copy")
 struct RivalRowCopyTests {
     @Test("The ahead pill shows behindCount and the behind pill aheadCount (web RivalRow pairing)")

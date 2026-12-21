@@ -19,7 +19,7 @@ Follow [consistency-sweep](../consistency-sweep/SKILL.md) rung by rung, starting
 1. **Registered pattern?** `python3 tools/pattern_guard.py index` / `which <file>`, then the owning [pattern](../../patterns/README.md) docs.
 2. **Undocumented native pattern?** Search all three platforms and git history for the same behavior. A shared component, or the same behavior solved in several places, gets consolidated and registered.
 3. **Web pattern?** The web page's component, hook, styles and `packages/theme` tokens define the behavior ([web-parity-check](../web-parity-check/SKILL.md)).
-4. **Platform guidance.** `apple-hig` / `material-3` / `winui-design`, keeping each rule's strength (must, should, consider). Resolve conflicts with the sweep's precedence table: platform *musts* and owner decisions win, web behavior beats native copies, native chrome beats web chrome, and web-vs-*should* conflicts are documented design decisions (you decide; the owner may override).
+4. **Platform guidance.** `apple-hig` / `material-3` / `winui-design`, keeping each rule's strength (must, should, consider). Apple implementation routes separately to [AppKit](../appkit-architecture/SKILL.md) for the Mac and [UIKit](../uikit-architecture/SKILL.md) for iPhone, iPadOS and Duo. Resolve conflicts with the sweep's precedence table: platform *musts* and owner decisions win, web behavior beats native copies, native chrome beats web chrome, and web-vs-*should* conflicts are documented design decisions (you decide; the owner may override).
 5. **Implement**, documenting any design decision ([design-decision](../design-decision/SKILL.md)).
 
 Classify the change:

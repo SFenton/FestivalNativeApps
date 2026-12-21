@@ -50,7 +50,6 @@ final class ShopJourneyTests: XCTestCase {
         try checkHidingOpenShopNotice(textSize: .large)
     }
 
-    #if FST_UIKIT_PORT
     /// The Shop drawer entry owns one route on Songs when invoked from another tab,
     /// and the debug Shop tab uses the same one-step Back path.
     @MainActor
@@ -270,7 +269,6 @@ final class ShopJourneyTests: XCTestCase {
         }
     }
     #endif
-    #endif
 
     /// The book Settings title toggles only the Shop drawer entry and preserves the highlight choice.
     @MainActor
@@ -350,7 +348,6 @@ final class ShopJourneyTests: XCTestCase {
         }
     }
 
-    #if FST_UIKIT_PORT
     /// The route change remains explicit and dismissible at the largest Dynamic Type size.
     @MainActor
     func testHidingOpenShopShowsReadableNoticeAtAX5() throws {
@@ -362,7 +359,6 @@ final class ShopJourneyTests: XCTestCase {
     func testHidingOpenShopKeepsAX5NoticeClearOfBookFold() throws {
         try checkHidingOpenShopNotice(textSize: .accessibilityExtraExtraExtraLarge, book: true)
     }
-    #endif
 
     /// Drives the native setting and verifies the returned Songs notice.
     ///
@@ -394,22 +390,7 @@ final class ShopJourneyTests: XCTestCase {
             app.buttons["fst.shell.drawer.\(section)"].tap()
         }
         func revealHideShop(_ hidden: XCUIElement) {
-            #if FST_UIKIT_PORT
             ShellUITestSupport.openSettingsTopic("itemShop", showing: hidden, in: app)
-            #else
-            if textSize.isAccessibilityCategory {
-                ShellUITestSupport.tapToolbarItem(
-                    "fst.quick-links.open", overflowLabels: ["Quick Links"], in: app
-                )
-                FestivalApp.quickLinkRow("item-shop", label: "Item Shop", in: app).tap()
-                if book {
-                    app.buttons["fst.settings.topic.itemShop"].tap()
-                    XCTAssertTrue(hidden.waitForExistence(timeout: FestivalApp.budget(5)))
-                    XCTAssertTrue(hidden.isHittable)
-                    return
-                }
-            }
-            #endif
             SongsUITestSupport.reveal(hidden, in: app, scrollingUp: true)
         }
 
@@ -459,7 +440,6 @@ final class ShopJourneyTests: XCTestCase {
         XCTAssertTrue(song.waitForExistence(timeout: FestivalApp.budget(10)))
         XCTAssertLessThan(notice.frame.midY, song.frame.midY)
         XCTAssertFalse(offer.exists)
-        #if FST_UIKIT_PORT
         let dismissID = "fst.songs.navigation-notice.dismiss"
         let dismiss = app.buttons[dismissID]
         XCTAssertEqual(dismiss.label, "Dismiss")
@@ -520,10 +500,6 @@ final class ShopJourneyTests: XCTestCase {
         } else {
             XCTAssertTrue(empty.exists)
         }
-        #else
-        app.buttons["Dismiss"].tap()
-        XCTAssertTrue(song.exists)
-        #endif
         XCTAssertTrue(notice.waitForNonExistence(timeout: FestivalApp.budget(5)))
     }
 

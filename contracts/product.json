@@ -3,64 +3,217 @@
   "source": {
     "repository": "SFenton/FortniteFestivalLeaderboardScraper",
     "revision": "47090ef1ab7c2e189b04a1e29cfcf469a4098464",
-    "observation": "Working tree was dirty; these route observations are not a reproducible source snapshot."
+    "comparisonRevision": "c9e5fba7cb5ec7ab5a1dd86e5b890e2bfb517476",
+    "observation": "revision is the historical dirty observation in source-snapshot.json. Web and service source lines below refer to comparisonRevision. The privacy text is a local contract."
   },
   "platforms": ["ios", "macos", "android", "windows"],
   "pages": [
-    {"id": "home-redirect", "path": "/", "guard": "none", "status": "pending", "source": "FortniteFestivalWeb/src/App.tsx:55"},
-    {"id": "songs", "path": "/songs", "guard": "none", "status": "pending", "source": "FortniteFestivalWeb/src/App.tsx:56", "spec": ".agents/pages/songs/spec.md"},
-    {"id": "song-detail", "path": "/songs/:songId", "guard": "none", "status": "pending", "source": "FortniteFestivalWeb/src/App.tsx:57", "spec": ".agents/pages/song-detail/spec.md"},
-    {"id": "song-band-leaderboard", "path": "/songs/:songId/bands/:bandType", "guard": "none", "status": "pending", "source": "FortniteFestivalWeb/src/App.tsx:58", "spec": ".agents/pages/song-band-leaderboard/spec.md"},
-    {"id": "song-leaderboard", "path": "/songs/:songId/:instrument", "guard": "none", "status": "pending", "source": "FortniteFestivalWeb/src/App.tsx:59", "spec": ".agents/pages/song-leaderboard/spec.md"},
-    {"id": "player-history", "path": "/songs/:songId/:instrument/history", "guard": "none", "status": "pending", "source": "FortniteFestivalWeb/src/App.tsx:60", "spec": ".agents/pages/player-history/spec.md"},
-    {"id": "player-profile", "path": "/player/:accountId", "guard": "none", "status": "pending", "source": "FortniteFestivalWeb/src/App.tsx:61"},
-    {"id": "rivals", "path": "/rivals", "guard": "player", "status": "pending", "source": "FortniteFestivalWeb/src/App.tsx:63"},
-    {"id": "all-rivals", "path": "/rivals/all", "guard": "player", "status": "pending", "source": "FortniteFestivalWeb/src/App.tsx:72"},
-    {"id": "rival-detail", "path": "/rivals/:rivalId", "guard": "player", "status": "pending", "source": "FortniteFestivalWeb/src/App.tsx:81"},
-    {"id": "rivalry", "path": "/rivals/:rivalId/rivalry", "guard": "player", "status": "pending", "source": "FortniteFestivalWeb/src/App.tsx:90"},
-    {"id": "statistics", "path": "/statistics", "guard": "selection", "status": "pending", "source": "FortniteFestivalWeb/src/App.tsx:99"},
-    {"id": "suggestions", "path": "/suggestions", "guard": "selection", "status": "pending", "source": "FortniteFestivalWeb/src/App.tsx:110"},
-    {"id": "shop", "path": "/shop", "guard": "none", "status": "pending", "source": "FortniteFestivalWeb/src/App.tsx:119"},
-    {"id": "leaderboards", "path": "/leaderboards", "guard": "none", "status": "pending", "source": "FortniteFestivalWeb/src/App.tsx:121"},
-    {"id": "full-rankings", "path": "/leaderboards/all", "guard": "none", "status": "pending", "source": "FortniteFestivalWeb/src/App.tsx:122"},
-    {"id": "band-rankings", "path": "/leaderboards/bands/:bandType", "guard": "none", "status": "pending", "source": "FortniteFestivalWeb/src/App.tsx:123"},
-    {"id": "player-bands", "path": "/bands/player/:accountId", "guard": "none", "status": "pending", "source": "FortniteFestivalWeb/src/App.tsx:124"},
-    {"id": "bands", "path": "/bands", "guard": "none", "status": "pending", "source": "FortniteFestivalWeb/src/App.tsx:125"},
-    {"id": "band-detail", "path": "/bands/:bandId", "guard": "none", "status": "pending", "source": "FortniteFestivalWeb/src/App.tsx:126"},
-    {"id": "compete", "path": "/compete", "guard": "player", "status": "pending", "source": "FortniteFestivalWeb/src/App.tsx:128"},
-    {"id": "settings", "path": "/settings", "guard": "none", "status": "pending", "source": "FortniteFestivalWeb/src/App.tsx:137", "spec": ".agents/pages/settings/spec.md"},
-    {"id": "licenses", "path": "/settings/licenses", "guard": "none", "status": "pending", "source": "FortniteFestivalWeb/src/App.tsx:138"}
+    {
+      "id": "home-redirect", "path": "/", "guard": "none", "status": "pending", "source": "FortniteFestivalWeb/src/App.tsx:55", "spec": ".agents/pages/home-redirect/spec.md",
+      "evidence": {
+        "ios": {"scope": "duo-unfolded-landscape", "tests": ["apple/Apps/iOSUITests/DriverTests.swift"], "visual": ["tools/apple_parity.py"], "accessibility": ["apple/Apps/iOSUITests/DriverTests.swift", "tools/apple_parity.py"]},
+        "macos": {"scope": "appkit-hosted", "tests": ["apple/Tests/FestivalUITests/AKDuoPageParityTests.swift"], "visual": ["tools/apple_parity.py"], "accessibility": ["apple/Tests/FestivalUITests/AKDuoPageParityTests.swift", "tools/apple_parity.py"]}
+      }
+    },
+    {
+      "id": "songs", "path": "/songs", "guard": "none", "status": "pending", "source": "FortniteFestivalWeb/src/App.tsx:56", "spec": ".agents/pages/songs/spec.md",
+      "evidence": {
+        "ios": {"scope": "duo-unfolded-landscape", "tests": ["apple/Apps/iOSUITests/DriverTests.swift"], "visual": ["tools/apple_parity.py"], "accessibility": ["apple/Apps/iOSUITests/DriverTests.swift", "tools/apple_parity.py"]},
+        "macos": {"scope": "appkit-hosted", "tests": ["apple/Tests/FestivalUITests/AKDuoPageParityTests.swift"], "visual": ["tools/apple_parity.py"], "accessibility": ["apple/Tests/FestivalUITests/AKDuoPageParityTests.swift", "tools/apple_parity.py"]}
+      }
+    },
+    {
+      "id": "song-detail", "path": "/songs/:songId", "guard": "none", "status": "pending", "source": "FortniteFestivalWeb/src/App.tsx:57", "spec": ".agents/pages/song-detail/spec.md",
+      "evidence": {
+        "ios": {"scope": "duo-unfolded-landscape", "tests": ["apple/Apps/iOSUITests/DriverTests.swift"], "visual": ["tools/apple_parity.py"], "accessibility": ["apple/Apps/iOSUITests/DriverTests.swift", "tools/apple_parity.py"]},
+        "macos": {"scope": "appkit-hosted", "tests": ["apple/Tests/FestivalUITests/AKDuoPageParityTests.swift"], "visual": ["tools/apple_parity.py"], "accessibility": ["apple/Tests/FestivalUITests/AKDuoPageParityTests.swift", "tools/apple_parity.py"]}
+      }
+    },
+    {
+      "id": "song-band-leaderboard", "path": "/songs/:songId/bands/:bandType", "guard": "none", "status": "pending", "source": "FortniteFestivalWeb/src/App.tsx:58", "spec": ".agents/pages/song-band-leaderboard/spec.md",
+      "evidence": {
+        "ios": {"scope": "duo-unfolded-landscape", "tests": ["apple/Apps/iOSUITests/DriverTests.swift"], "visual": ["tools/apple_parity.py"], "accessibility": ["apple/Apps/iOSUITests/DriverTests.swift", "tools/apple_parity.py"]},
+        "macos": {"scope": "appkit-hosted", "tests": ["apple/Tests/FestivalUITests/AKDuoPageParityTests.swift"], "visual": ["tools/apple_parity.py"], "accessibility": ["apple/Tests/FestivalUITests/AKDuoPageParityTests.swift", "tools/apple_parity.py"]}
+      }
+    },
+    {
+      "id": "song-leaderboard", "path": "/songs/:songId/:instrument", "guard": "none", "status": "pending", "source": "FortniteFestivalWeb/src/App.tsx:59", "spec": ".agents/pages/song-leaderboard/spec.md",
+      "evidence": {
+        "ios": {"scope": "duo-unfolded-landscape", "tests": ["apple/Apps/iOSUITests/DriverTests.swift"], "visual": ["tools/apple_parity.py"], "accessibility": ["apple/Apps/iOSUITests/DriverTests.swift", "tools/apple_parity.py"]},
+        "macos": {"scope": "appkit-hosted", "tests": ["apple/Tests/FestivalUITests/AKDuoPageParityTests.swift"], "visual": ["tools/apple_parity.py"], "accessibility": ["apple/Tests/FestivalUITests/AKDuoPageParityTests.swift", "tools/apple_parity.py"]}
+      }
+    },
+    {
+      "id": "player-history", "path": "/songs/:songId/:instrument/history", "guard": "none", "status": "pending", "source": "FortniteFestivalWeb/src/App.tsx:60", "spec": ".agents/pages/player-history/spec.md",
+      "evidence": {
+        "ios": {"scope": "duo-unfolded-landscape", "tests": ["apple/Apps/iOSUITests/DriverTests.swift"], "visual": ["tools/apple_parity.py"], "accessibility": ["apple/Apps/iOSUITests/DriverTests.swift", "tools/apple_parity.py"]},
+        "macos": {"scope": "appkit-hosted", "tests": ["apple/Tests/FestivalUITests/AKDuoPageParityTests.swift"], "visual": ["tools/apple_parity.py"], "accessibility": ["apple/Tests/FestivalUITests/AKDuoPageParityTests.swift", "tools/apple_parity.py"]}
+      }
+    },
+    {
+      "id": "player-profile", "path": "/player/:accountId", "guard": "none", "status": "pending", "source": "FortniteFestivalWeb/src/App.tsx:61", "spec": ".agents/pages/player-profile/spec.md",
+      "evidence": {
+        "ios": {"scope": "duo-unfolded-landscape", "tests": ["apple/Apps/iOSUITests/DriverTests.swift"], "visual": ["tools/apple_parity.py"], "accessibility": ["apple/Apps/iOSUITests/DriverTests.swift", "tools/apple_parity.py"]},
+        "macos": {"scope": "appkit-hosted", "tests": ["apple/Tests/FestivalUITests/AKDuoPageParityTests.swift"], "visual": ["tools/apple_parity.py"], "accessibility": ["apple/Tests/FestivalUITests/AKDuoPageParityTests.swift", "tools/apple_parity.py"]}
+      }
+    },
+    {
+      "id": "rivals", "path": "/rivals", "guard": "player", "status": "pending", "source": "FortniteFestivalWeb/src/App.tsx:63", "spec": ".agents/pages/rivals/spec.md",
+      "evidence": {
+        "ios": {"scope": "duo-unfolded-landscape", "tests": ["apple/Apps/iOSUITests/DriverTests.swift"], "visual": ["tools/apple_parity.py"], "accessibility": ["apple/Apps/iOSUITests/DriverTests.swift", "tools/apple_parity.py"]},
+        "macos": {"scope": "appkit-hosted", "tests": ["apple/Tests/FestivalUITests/AKDuoPageParityTests.swift"], "visual": ["tools/apple_parity.py"], "accessibility": ["apple/Tests/FestivalUITests/AKDuoPageParityTests.swift", "tools/apple_parity.py"]}
+      }
+    },
+    {
+      "id": "all-rivals", "path": "/rivals/all", "guard": "player", "status": "pending", "source": "FortniteFestivalWeb/src/App.tsx:71", "spec": ".agents/pages/all-rivals/spec.md",
+      "evidence": {
+        "ios": {"scope": "duo-unfolded-landscape", "tests": ["apple/Apps/iOSUITests/DriverTests.swift"], "visual": ["tools/apple_parity.py"], "accessibility": ["apple/Apps/iOSUITests/DriverTests.swift", "tools/apple_parity.py"]},
+        "macos": {"scope": "appkit-hosted", "tests": ["apple/Tests/FestivalUITests/AKDuoPageParityTests.swift"], "visual": ["tools/apple_parity.py"], "accessibility": ["apple/Tests/FestivalUITests/AKDuoPageParityTests.swift", "tools/apple_parity.py"]}
+      }
+    },
+    {
+      "id": "rival-detail", "path": "/rivals/:rivalId", "guard": "player", "status": "pending", "source": "FortniteFestivalWeb/src/App.tsx:79", "spec": ".agents/pages/rival-detail/spec.md",
+      "evidence": {
+        "ios": {"scope": "duo-unfolded-landscape", "tests": ["apple/Apps/iOSUITests/DriverTests.swift"], "visual": ["tools/apple_parity.py"], "accessibility": ["apple/Apps/iOSUITests/DriverTests.swift", "tools/apple_parity.py"]},
+        "macos": {"scope": "appkit-hosted", "tests": ["apple/Tests/FestivalUITests/AKDuoPageParityTests.swift"], "visual": ["tools/apple_parity.py"], "accessibility": ["apple/Tests/FestivalUITests/AKDuoPageParityTests.swift", "tools/apple_parity.py"]}
+      }
+    },
+    {
+      "id": "rivalry", "path": "/rivals/:rivalId/rivalry", "guard": "player", "status": "pending", "source": "FortniteFestivalWeb/src/App.tsx:87", "spec": ".agents/pages/rivalry/spec.md",
+      "evidence": {
+        "ios": {"scope": "duo-unfolded-landscape", "tests": ["apple/Apps/iOSUITests/DriverTests.swift"], "visual": ["tools/apple_parity.py"], "accessibility": ["apple/Apps/iOSUITests/DriverTests.swift", "tools/apple_parity.py"]},
+        "macos": {"scope": "appkit-hosted", "tests": ["apple/Tests/FestivalUITests/AKDuoPageParityTests.swift"], "visual": ["tools/apple_parity.py"], "accessibility": ["apple/Tests/FestivalUITests/AKDuoPageParityTests.swift", "tools/apple_parity.py"]}
+      }
+    },
+    {
+      "id": "statistics", "path": "/statistics", "guard": "selection", "status": "pending", "source": "FortniteFestivalWeb/src/App.tsx:95", "spec": ".agents/pages/statistics/spec.md",
+      "evidence": {
+        "ios": {"scope": "duo-unfolded-landscape", "tests": ["apple/Apps/iOSUITests/DriverTests.swift"], "visual": ["tools/apple_parity.py"], "accessibility": ["apple/Apps/iOSUITests/DriverTests.swift", "tools/apple_parity.py"]},
+        "macos": {"scope": "appkit-hosted", "tests": ["apple/Tests/FestivalUITests/AKDuoPageParityTests.swift"], "visual": ["tools/apple_parity.py"], "accessibility": ["apple/Tests/FestivalUITests/AKDuoPageParityTests.swift", "tools/apple_parity.py"]}
+      }
+    },
+    {
+      "id": "suggestions", "path": "/suggestions", "guard": "selection", "status": "pending", "source": "FortniteFestivalWeb/src/App.tsx:107", "spec": ".agents/pages/suggestions/spec.md",
+      "evidence": {
+        "ios": {"scope": "duo-unfolded-landscape", "tests": ["apple/Apps/iOSUITests/DriverTests.swift"], "visual": ["tools/apple_parity.py"], "accessibility": ["apple/Apps/iOSUITests/DriverTests.swift", "tools/apple_parity.py"]},
+        "macos": {"scope": "appkit-hosted", "tests": ["apple/Tests/FestivalUITests/AKDuoPageParityTests.swift"], "visual": ["tools/apple_parity.py"], "accessibility": ["apple/Tests/FestivalUITests/AKDuoPageParityTests.swift", "tools/apple_parity.py"]}
+      }
+    },
+    {
+      "id": "shop", "path": "/shop", "guard": "none", "status": "pending", "source": "FortniteFestivalWeb/src/App.tsx:116", "spec": ".agents/pages/shop/spec.md",
+      "evidence": {
+        "ios": {"scope": "duo-unfolded-landscape", "tests": ["apple/Apps/iOSUITests/DriverTests.swift"], "visual": ["tools/apple_parity.py"], "accessibility": ["apple/Apps/iOSUITests/DriverTests.swift", "tools/apple_parity.py"]},
+        "macos": {"scope": "appkit-hosted", "tests": ["apple/Tests/FestivalUITests/AKDuoPageParityTests.swift"], "visual": ["tools/apple_parity.py"], "accessibility": ["apple/Tests/FestivalUITests/AKDuoPageParityTests.swift", "tools/apple_parity.py"]}
+      }
+    },
+    {
+      "id": "leaderboards", "path": "/leaderboards", "guard": "none", "status": "pending", "source": "FortniteFestivalWeb/src/App.tsx:118", "spec": ".agents/pages/leaderboards/spec.md",
+      "evidence": {
+        "ios": {"scope": "duo-unfolded-landscape", "tests": ["apple/Apps/iOSUITests/DriverTests.swift"], "visual": ["tools/apple_parity.py"], "accessibility": ["apple/Apps/iOSUITests/DriverTests.swift", "tools/apple_parity.py"]},
+        "macos": {"scope": "appkit-hosted", "tests": ["apple/Tests/FestivalUITests/AKDuoPageParityTests.swift"], "visual": ["tools/apple_parity.py"], "accessibility": ["apple/Tests/FestivalUITests/AKDuoPageParityTests.swift", "tools/apple_parity.py"]}
+      }
+    },
+    {
+      "id": "full-rankings", "path": "/leaderboards/all", "guard": "none", "status": "pending", "source": "FortniteFestivalWeb/src/App.tsx:119", "spec": ".agents/pages/full-rankings/spec.md",
+      "evidence": {
+        "ios": {"scope": "duo-unfolded-landscape", "tests": ["apple/Apps/iOSUITests/DriverTests.swift"], "visual": ["tools/apple_parity.py"], "accessibility": ["apple/Apps/iOSUITests/DriverTests.swift", "tools/apple_parity.py"]},
+        "macos": {"scope": "appkit-hosted", "tests": ["apple/Tests/FestivalUITests/AKDuoPageParityTests.swift"], "visual": ["tools/apple_parity.py"], "accessibility": ["apple/Tests/FestivalUITests/AKDuoPageParityTests.swift", "tools/apple_parity.py"]}
+      }
+    },
+    {
+      "id": "band-rankings", "path": "/leaderboards/bands/:bandType", "guard": "none", "status": "pending", "source": "FortniteFestivalWeb/src/App.tsx:120", "spec": ".agents/pages/band-rankings/spec.md",
+      "evidence": {
+        "ios": {"scope": "duo-unfolded-landscape", "tests": ["apple/Apps/iOSUITests/DriverTests.swift"], "visual": ["tools/apple_parity.py"], "accessibility": ["apple/Apps/iOSUITests/DriverTests.swift", "tools/apple_parity.py"]},
+        "macos": {"scope": "appkit-hosted", "tests": ["apple/Tests/FestivalUITests/AKDuoPageParityTests.swift"], "visual": ["tools/apple_parity.py"], "accessibility": ["apple/Tests/FestivalUITests/AKDuoPageParityTests.swift", "tools/apple_parity.py"]}
+      }
+    },
+    {
+      "id": "player-bands", "path": "/bands/player/:accountId", "guard": "none", "status": "pending", "source": "FortniteFestivalWeb/src/App.tsx:121", "spec": ".agents/pages/player-bands/spec.md",
+      "evidence": {
+        "ios": {"scope": "duo-unfolded-landscape", "tests": ["apple/Apps/iOSUITests/DriverTests.swift"], "visual": ["tools/apple_parity.py"], "accessibility": ["apple/Apps/iOSUITests/DriverTests.swift", "tools/apple_parity.py"]},
+        "macos": {"scope": "appkit-hosted", "tests": ["apple/Tests/FestivalUITests/AKDuoPageParityTests.swift"], "visual": ["tools/apple_parity.py"], "accessibility": ["apple/Tests/FestivalUITests/AKDuoPageParityTests.swift", "tools/apple_parity.py"]}
+      }
+    },
+    {
+      "id": "bands", "path": "/bands", "guard": "none", "status": "pending", "source": "FortniteFestivalWeb/src/App.tsx:122", "spec": ".agents/pages/bands/spec.md",
+      "evidence": {
+        "ios": {"scope": "duo-unfolded-landscape", "tests": ["apple/Apps/iOSUITests/DriverTests.swift"], "visual": ["tools/apple_parity.py"], "accessibility": ["apple/Apps/iOSUITests/DriverTests.swift", "tools/apple_parity.py"]},
+        "macos": {"scope": "appkit-hosted", "tests": ["apple/Tests/FestivalUITests/AKDuoPageParityTests.swift"], "visual": ["tools/apple_parity.py"], "accessibility": ["apple/Tests/FestivalUITests/AKDuoPageParityTests.swift", "tools/apple_parity.py"]}
+      }
+    },
+    {
+      "id": "band-detail", "path": "/bands/:bandId", "guard": "none", "status": "pending", "source": "FortniteFestivalWeb/src/App.tsx:123", "spec": ".agents/pages/band-detail/spec.md",
+      "evidence": {
+        "ios": {"scope": "duo-unfolded-landscape", "tests": ["apple/Apps/iOSUITests/DriverTests.swift"], "visual": ["tools/apple_parity.py"], "accessibility": ["apple/Apps/iOSUITests/DriverTests.swift", "tools/apple_parity.py"]},
+        "macos": {"scope": "appkit-hosted", "tests": ["apple/Tests/FestivalUITests/AKDuoPageParityTests.swift"], "visual": ["tools/apple_parity.py"], "accessibility": ["apple/Tests/FestivalUITests/AKDuoPageParityTests.swift", "tools/apple_parity.py"]}
+      }
+    },
+    {
+      "id": "compete", "path": "/compete", "guard": "player", "status": "pending", "source": "FortniteFestivalWeb/src/App.tsx:125", "spec": ".agents/pages/compete/spec.md",
+      "evidence": {
+        "ios": {"scope": "duo-unfolded-landscape", "tests": ["apple/Apps/iOSUITests/DriverTests.swift"], "visual": ["tools/apple_parity.py"], "accessibility": ["apple/Apps/iOSUITests/DriverTests.swift", "tools/apple_parity.py"]},
+        "macos": {"scope": "appkit-hosted", "tests": ["apple/Tests/FestivalUITests/AKDuoPageParityTests.swift"], "visual": ["tools/apple_parity.py"], "accessibility": ["apple/Tests/FestivalUITests/AKDuoPageParityTests.swift", "tools/apple_parity.py"]}
+      }
+    },
+    {
+      "id": "settings", "path": "/settings", "guard": "none", "status": "pending", "source": "FortniteFestivalWeb/src/App.tsx:132", "spec": ".agents/pages/settings/spec.md",
+      "evidence": {
+        "ios": {"scope": "duo-unfolded-landscape", "tests": ["apple/Apps/iOSUITests/DriverTests.swift"], "visual": ["tools/apple_parity.py"], "accessibility": ["apple/Apps/iOSUITests/DriverTests.swift", "tools/apple_parity.py"]},
+        "macos": {"scope": "appkit-hosted", "tests": ["apple/Tests/FestivalUITests/AKDuoPageParityTests.swift"], "visual": ["tools/apple_parity.py"], "accessibility": ["apple/Tests/FestivalUITests/AKDuoPageParityTests.swift", "tools/apple_parity.py"]}
+      }
+    },
+    {
+      "id": "licenses", "path": "/settings/licenses", "guard": "none", "status": "pending", "source": "FortniteFestivalWeb/src/App.tsx:134", "spec": ".agents/pages/licenses/spec.md",
+      "evidence": {
+        "ios": {"scope": "duo-unfolded-landscape", "tests": ["apple/Apps/iOSUITests/DriverTests.swift"], "visual": ["tools/apple_parity.py"], "accessibility": ["apple/Apps/iOSUITests/DriverTests.swift", "tools/apple_parity.py"]},
+        "macos": {"scope": "appkit-hosted", "tests": ["apple/Tests/FestivalUITests/AKDuoPageParityTests.swift"], "visual": ["tools/apple_parity.py"], "accessibility": ["apple/Tests/FestivalUITests/AKDuoPageParityTests.swift", "tools/apple_parity.py"]}
+      }
+    }
   ],
   "controls": [
     {
       "id": "difficulty-meter",
       "status": "pending",
-      "source": "FortniteFestivalWeb/src/components/songs/metadata/DifficultyBars.tsx:15",
+      "source": "FortniteFestivalWeb/src/components/songs/metadata/DifficultyBars.tsx:14",
+      "spec": ".agents/controls/difficulty-meter/spec.md",
       "states": ["one", "two", "three", "four", "five", "six", "seven", "invalid"],
-      "testId": "fst.songs.difficulty-meter"
+      "testId": "fst.songs.difficulty-meter",
+      "evidence": {
+        "ios": {"scope": "duo-unfolded-landscape", "tests": ["apple/Apps/iOSUITests/DriverTests.swift"], "visual": ["tools/apple_parity.py"], "accessibility": ["apple/Apps/iOSUITests/DriverTests.swift", "tools/apple_parity.py"], "states": ["two", "three", "four", "five"]},
+        "macos": {"scope": "appkit-hosted", "tests": ["apple/Tests/FestivalUITests/AKDuoPageParityTests.swift"], "visual": ["tools/apple_parity.py"], "accessibility": ["apple/Tests/FestivalUITests/AKDuoPageParityTests.swift", "tools/apple_parity.py"], "states": ["two", "three", "four", "five"]}
+      }
     },
     {
       "id": "artwork-background",
       "status": "pending",
-      "source": "FortniteFestivalWeb/src/components/shell/AnimatedBackground.tsx:69",
+      "source": "FortniteFestivalWeb/src/components/shell/AnimatedBackground.tsx:59",
+      "spec": ".agents/controls/artwork-background/spec.md",
       "states": ["no-art", "animated", "reduced-motion", "save-data", "not-visible", "cold-boot-song", "foreground-resume", "local-disk", "sync-off-readable", "sync-off-no-writes", "clear-confirm-cancel", "clear-confirm-on", "clear-confirm-off"],
       "testId": "fst.shell.artwork-background"
     },
     {
       "id": "songs-sort",
       "status": "pending",
-      "source": "FortniteFestivalWeb/src/pages/songs/modals/SortModal.tsx:44",
+      "source": "FortniteFestivalWeb/src/pages/songs/modals/SortModal.tsx:52",
       "states": ["default", "changed-mode", "changed-direction", "reset-draft", "discard-confirm", "applied", "relaunch-persisted", "instrument-filtered", "profile", "band", "shop-loaded", "shop-sectioned", "shop-one-bucket", "shop-empty", "shop-unavailable", "shop-hidden", "large-text"],
       "testId": "fst.songs.sort",
-      "spec": ".agents/controls/songs-sort/spec.md"
+      "spec": ".agents/controls/songs-sort/spec.md",
+      "evidence": {
+        "ios": {"scope": "duo-unfolded-landscape", "tests": ["apple/Apps/iOSUITests/DriverTests.swift"], "visual": ["tools/apple_parity.py"], "accessibility": ["apple/Apps/iOSUITests/DriverTests.swift", "tools/apple_parity.py"], "states": ["default", "profile", "shop-loaded"]},
+        "macos": {"scope": "appkit-hosted", "tests": ["apple/Tests/FestivalUITests/AKDuoControlParityTests.swift"], "visual": ["tools/apple_parity.py"], "accessibility": ["apple/Tests/FestivalUITests/AKDuoControlParityTests.swift", "tools/apple_parity.py"], "states": ["default", "profile", "shop-loaded", "changed-direction", "applied"]}
+      }
     },
     {
       "id": "songs-filter",
       "status": "pending",
-      "source": "FortniteFestivalWeb/src/pages/songs/modals/FilterModal.tsx:169",
+      "source": "FortniteFestivalWeb/src/pages/songs/modals/FilterModal.tsx:67",
       "states": ["anonymous-hidden", "player-loaded", "player-unavailable", "player-loading-shop-active", "band-pending", "shop-draft", "leaving-draft", "discard-confirm", "reset-draft", "applied", "relaunch-persisted", "shop-hidden-paused", "shop-unavailable-paused", "shop-validated-empty", "publication-mismatch-paused", "shop-sort-badges-suppressed", "deselected-paused", "reselected-restored-native", "normal-audit", "largest-text", "focus-return", "score", "full-combo", "instrument", "season", "percentile", "stars", "intensity", "band-member"],
       "testId": "fst.songs.filter",
-      "spec": ".agents/controls/songs-filter/spec.md"
+      "spec": ".agents/controls/songs-filter/spec.md",
+      "evidence": {
+        "ios": {"scope": "duo-unfolded-landscape", "tests": ["apple/Apps/iOSUITests/DriverTests.swift"], "visual": ["tools/apple_parity.py"], "accessibility": ["apple/Apps/iOSUITests/DriverTests.swift", "tools/apple_parity.py"], "states": ["player-loaded"]},
+        "macos": {"scope": "appkit-hosted", "tests": ["apple/Tests/FestivalUITests/AKDuoControlParityTests.swift"], "visual": ["tools/apple_parity.py"], "accessibility": ["apple/Tests/FestivalUITests/AKDuoControlParityTests.swift", "tools/apple_parity.py"], "states": ["player-loaded"]}
+      }
     },
     {
       "id": "score-accuracy",
@@ -68,20 +221,28 @@
       "source": "FortniteFestivalWeb/src/components/songs/metadata/AccuracyDisplay.tsx:13",
       "states": ["absent", "graded-low", "graded-mid", "graded-high", "full-combo", "full-combo-no-accuracy", "invalid", "aligned-columns", "missing-accuracy-aligned", "badge-contrast", "normal-audit", "preview", "full-chart", "large-text", "sidebar-transition", "offscreen-targets"],
       "testId": "fst.score.accuracy.*",
-      "spec": ".agents/controls/score-accuracy/spec.md"
+      "spec": ".agents/controls/score-accuracy/spec.md",
+      "evidence": {
+        "ios": {"scope": "duo-unfolded-landscape", "tests": ["apple/Apps/iOSUITests/DriverTests.swift"], "visual": ["tools/apple_parity.py"], "accessibility": ["apple/Apps/iOSUITests/DriverTests.swift", "tools/apple_parity.py"], "states": ["graded-high", "full-combo"]},
+        "macos": {"scope": "appkit-hosted", "tests": ["apple/Tests/FestivalUITests/AKDuoPageParityTests.swift"], "visual": ["tools/apple_parity.py"], "accessibility": ["apple/Tests/FestivalUITests/AKDuoPageParityTests.swift", "tools/apple_parity.py"], "states": ["graded-high", "full-combo"]}
+      }
     },
     {
       "id": "star-rating",
       "status": "pending",
-      "source": "FortniteFestivalWeb/src/components/songs/metadata/MiniStars.tsx:8",
+      "source": "FortniteFestivalWeb/src/components/songs/metadata/MiniStars.tsx:9",
       "states": ["white-1", "white-5", "gold-6", "minimum-one", "gold-average"],
       "testId": "fst.star-rating.*",
-      "spec": ".agents/controls/star-rating/spec.md"
+      "spec": ".agents/controls/star-rating/spec.md",
+      "evidence": {
+        "ios": {"scope": "duo-unfolded-landscape", "tests": ["apple/Apps/iOSUITests/DriverTests.swift"], "visual": ["tools/apple_parity.py"], "accessibility": ["apple/Apps/iOSUITests/DriverTests.swift", "tools/apple_parity.py"], "states": ["white-5"]},
+        "macos": {"scope": "appkit-hosted", "tests": ["apple/Tests/FestivalUITests/AKDuoPageParityTests.swift"], "visual": ["tools/apple_parity.py"], "accessibility": ["apple/Tests/FestivalUITests/AKDuoPageParityTests.swift", "tools/apple_parity.py"], "states": ["white-5"]}
+      }
     },
     {
       "id": "instrument-selector",
       "status": "pending",
-      "source": "FortniteFestivalWeb/src/components/common/InstrumentSelector.tsx:1",
+      "source": "FortniteFestivalWeb/src/components/common/InstrumentSelector.tsx:78",
       "states": ["none", "selected", "required", "hidden", "disabled", "muted", "compact", "deferred", "detail-expanded", "reduced-motion"],
       "testId": "fst.instrument-selector.*",
       "spec": ".agents/controls/instrument-selector/spec.md"
@@ -89,26 +250,37 @@
     {
       "id": "chopt-paths",
       "status": "pending",
-      "source": "FortniteFestivalWeb/src/pages/songinfo/components/path/PathsModal.tsx:110",
+      "source": "FortniteFestivalWeb/src/pages/songinfo/components/path/PathsModal.tsx:106",
       "states": ["image-loading", "image-loaded", "text-loading", "text-loaded", "missing", "offline", "instrument-switch", "difficulty-switch", "warning", "zoomed", "column-reorder", "large-text", "duo-inner-song-title"],
       "testId": "fst.song-detail.paths",
-      "spec": ".agents/controls/chopt-paths/spec.md"
+      "spec": ".agents/controls/chopt-paths/spec.md",
+      "evidence": {
+        "ios": {"scope": "duo-unfolded-landscape", "tests": ["apple/Apps/iOSUITests/DriverTests.swift"], "visual": ["tools/apple_parity.py"], "accessibility": ["apple/Apps/iOSUITests/DriverTests.swift", "tools/apple_parity.py"], "states": ["image-loaded"]}
+      }
     },
     {
       "id": "shop-offers",
       "status": "pending",
-      "source": "FortniteFestivalWeb/src/pages/shop/ShopPage.tsx:41",
+      "source": "FortniteFestivalWeb/src/pages/shop/ShopPage.tsx:45",
       "states": ["hidden", "loading", "empty", "failed", "populated", "new", "leaving", "grid", "list", "offline", "unverified", "official-link", "song-detail", "highlight-disabled", "filtered", "filter-no-match"],
       "testId": "fst.songs.shop",
-      "spec": ".agents/controls/shop-offers/spec.md"
+      "spec": ".agents/controls/shop-offers/spec.md",
+      "evidence": {
+        "ios": {"scope": "duo-unfolded-landscape", "tests": ["apple/Apps/iOSUITests/DriverTests.swift"], "visual": ["tools/apple_parity.py"], "accessibility": ["apple/Apps/iOSUITests/DriverTests.swift", "tools/apple_parity.py"], "states": ["populated", "new", "leaving", "list"]},
+        "macos": {"scope": "appkit-hosted", "tests": ["apple/Tests/FestivalUITests/AKDuoPageParityTests.swift"], "visual": ["tools/apple_parity.py"], "accessibility": ["apple/Tests/FestivalUITests/AKDuoPageParityTests.swift", "tools/apple_parity.py"], "states": ["populated", "new", "leaving", "list"]}
+      }
     },
     {
       "id": "app-navigation",
       "status": "pending",
-      "source": "FortniteFestivalWeb/src/components/shell/mobile/BottomNav.tsx:45",
+      "source": "FortniteFestivalWeb/src/components/shell/mobile/BottomNav.tsx:27",
       "states": ["songs", "leaderboards", "settings", "player", "band", "reselect"],
       "testId": "fst.nav.*",
-      "spec": ".agents/controls/app-navigation/spec.md"
+      "spec": ".agents/controls/app-navigation/spec.md",
+      "evidence": {
+        "ios": {"scope": "duo-unfolded-landscape", "tests": ["apple/Apps/iOSUITests/DriverTests.swift"], "visual": ["tools/apple_parity.py"], "accessibility": ["apple/Apps/iOSUITests/DriverTests.swift", "tools/apple_parity.py"], "states": ["songs", "player"]},
+        "macos": {"scope": "appkit-hosted", "tests": ["apple/Tests/FestivalUITests/AKDuoControlParityTests.swift"], "visual": ["tools/apple_parity.py"], "accessibility": ["apple/Tests/FestivalUITests/AKDuoControlParityTests.swift", "tools/apple_parity.py"], "states": ["songs", "player", "leaderboards"]}
+      }
     },
     {
       "id": "profile-selection",
@@ -116,7 +288,11 @@
       "source": "FortniteFestivalWeb/src/components/search/SearchModal.tsx:495",
       "states": ["anonymous", "debouncing", "loading", "results", "empty-envelope", "http-error", "viewed", "syncing", "selected-syncing-retry", "unpinned-profile", "selected-player", "switch-confirm", "deselect-confirm", "band-blocked", "profile-reload", "publication-changed", "large-text"],
       "testId": "fst.profile.*",
-      "spec": ".agents/controls/profile-selection/spec.md"
+      "spec": ".agents/controls/profile-selection/spec.md",
+      "evidence": {
+        "ios": {"scope": "duo-unfolded-landscape", "tests": ["apple/Apps/iOSUITests/DriverTests.swift"], "visual": ["tools/apple_parity.py"], "accessibility": ["apple/Apps/iOSUITests/DriverTests.swift", "tools/apple_parity.py"], "states": ["anonymous", "results"]},
+        "macos": {"scope": "appkit-hosted", "tests": ["apple/Tests/FestivalUITests/AKDuoControlParityTests.swift"], "visual": ["tools/apple_parity.py"], "accessibility": ["apple/Tests/FestivalUITests/AKDuoControlParityTests.swift", "tools/apple_parity.py"], "states": ["anonymous", "results"]}
+      }
     },
     {
       "id": "songs-instrument-status-chips",
@@ -124,15 +300,23 @@
       "source": "FortniteFestivalWeb/src/components/display/InstrumentIcons.tsx:117",
       "states": ["anonymous", "loading", "syncing", "failed", "available-empty", "full-combo", "scored", "no-score", "not-charted", "inconsistent-zero-fc", "instrument-hidden", "chart-filtered", "icons-off", "invalid-filter-paused", "compact", "wide", "largest-text", "high-contrast", "screen-reader", "keyboard-variant", "band-blocked"],
       "testId": "fst.songs.instrument-status.*",
-      "spec": ".agents/controls/songs-instrument-status-chips/spec.md"
+      "spec": ".agents/controls/songs-instrument-status-chips/spec.md",
+      "evidence": {
+        "ios": {"scope": "duo-unfolded-landscape", "tests": ["apple/Apps/iOSUITests/DriverTests.swift"], "visual": ["tools/apple_parity.py"], "accessibility": ["apple/Apps/iOSUITests/DriverTests.swift", "tools/apple_parity.py"], "states": ["scored", "no-score", "not-charted", "compact"]},
+        "macos": {"scope": "appkit-hosted", "tests": ["apple/Tests/FestivalUITests/AKDuoControlParityTests.swift"], "visual": ["tools/apple_parity.py"], "accessibility": ["apple/Tests/FestivalUITests/AKDuoControlParityTests.swift", "tools/apple_parity.py"], "states": ["scored", "no-score", "not-charted"]}
+      }
     },
     {
       "id": "song-score-metadata",
       "status": "pending",
-      "source": "FortniteFestivalWeb/src/pages/songs/components/SongRow.tsx:43",
+      "source": "FortniteFestivalWeb/src/pages/songs/components/SongRow.tsx:144",
       "states": ["anonymous", "loading", "syncing", "failed", "no-score", "score-primary", "score-hidden-accuracy-primary", "fc", "fc-only", "graded-accuracy", "missing-accuracy", "top-one", "top-five", "ordinary-percentile", "five-gold-stars", "ax-star-count", "current-season", "old-season", "catalogue-intensity", "game-difficulty", "last-played-native-deviation", "non-lead-chart-named", "ax5-wrapped-date-trailing", "filtered-chart", "invalid-filter-paused", "shop-badge", "narrow", "regular", "accessibility-text", "sidebar-transition", "contrast", "band-blocked"],
       "testId": "fst.songs.metadata.*",
-      "spec": ".agents/controls/song-score-metadata/spec.md"
+      "spec": ".agents/controls/song-score-metadata/spec.md",
+      "evidence": {
+        "ios": {"scope": "duo-unfolded-landscape", "tests": ["apple/Apps/iOSUITests/DriverTests.swift"], "visual": ["tools/apple_parity.py"], "accessibility": ["apple/Apps/iOSUITests/DriverTests.swift", "tools/apple_parity.py"], "states": ["score-primary", "graded-accuracy", "current-season", "catalogue-intensity", "game-difficulty"]},
+        "macos": {"scope": "appkit-hosted", "tests": ["apple/Tests/FestivalUITests/AKDuoControlParityTests.swift"], "visual": ["tools/apple_parity.py"], "accessibility": ["apple/Tests/FestivalUITests/AKDuoControlParityTests.swift", "tools/apple_parity.py"], "states": ["score-primary", "graded-accuracy", "current-season", "catalogue-intensity", "game-difficulty"]}
+      }
     },
     {
       "id": "notifications",
@@ -140,39 +324,58 @@
       "source": "FortniteFestivalWeb/src/components/notifications/MobileNotificationsModal.tsx:86",
       "states": ["empty-generated", "empty-not-generated", "loaded", "unread-section", "older-section", "tap-navigate-song", "tap-navigate-rankings", "no-profile"],
       "testId": "fst.notifications.*",
-      "spec": ".agents/controls/notifications/spec.md"
+      "spec": ".agents/controls/notifications/spec.md",
+      "evidence": {
+        "ios": {"scope": "duo-unfolded-landscape", "tests": ["apple/Apps/iOSUITests/DriverTests.swift"], "visual": ["tools/apple_parity.py"], "accessibility": ["apple/Apps/iOSUITests/DriverTests.swift", "tools/apple_parity.py"], "states": ["loaded"]},
+        "macos": {"scope": "appkit-hosted", "tests": ["apple/Tests/FestivalUITests/AKDuoControlParityTests.swift"], "visual": ["tools/apple_parity.py"], "accessibility": ["apple/Tests/FestivalUITests/AKDuoControlParityTests.swift", "tools/apple_parity.py"], "states": ["loaded"]}
+      }
     },
     {
       "id": "quick-links",
       "status": "pending",
-      "source": "FortniteFestivalWeb/src/components/page/PageQuickLinks.tsx:1",
+      "source": "FortniteFestivalWeb/src/components/page/PageQuickLinks.tsx:91",
       "states": ["hidden-single-section", "menu-closed", "menu-open", "active-section", "jumped"],
       "testId": "fst.quick-links.*",
-      "spec": ".agents/controls/quick-links/spec.md"
+      "spec": ".agents/controls/quick-links/spec.md",
+      "evidence": {
+        "ios": {"scope": "duo-unfolded-landscape", "tests": ["apple/Apps/iOSUITests/DriverTests.swift"], "visual": ["tools/apple_parity.py"], "accessibility": ["apple/Apps/iOSUITests/DriverTests.swift", "tools/apple_parity.py"], "states": ["jumped"]},
+        "macos": {"scope": "appkit-hosted", "tests": ["apple/Tests/FestivalUITests/AKDuoControlParityTests.swift"], "visual": ["tools/apple_parity.py"], "accessibility": ["apple/Tests/FestivalUITests/AKDuoControlParityTests.swift", "tools/apple_parity.py"], "states": ["jumped"]}
+      }
     },
     {
       "id": "songs-section-index",
       "status": "pending",
-      "source": "FortniteFestivalWeb/src/pages/songs/SongsPage.tsx:1",
+      "source": "FortniteFestivalWeb/src/pages/songs/SongsPage.tsx:1078",
       "states": ["hidden", "title", "artist", "year", "scrubbing"],
       "testId": "fst.songs.section-index.*",
-      "spec": ".agents/controls/songs-section-index/spec.md"
+      "spec": ".agents/controls/songs-section-index/spec.md",
+      "evidence": {
+        "ios": {"scope": "duo-unfolded-landscape", "tests": ["apple/Apps/iOSUITests/DriverTests.swift"], "visual": ["tools/apple_parity.py"], "accessibility": ["apple/Apps/iOSUITests/DriverTests.swift", "tools/apple_parity.py"], "states": ["title"]},
+        "macos": {"scope": "appkit-hosted", "tests": ["apple/Tests/FestivalUITests/AKDuoControlParityTests.swift"], "visual": ["tools/apple_parity.py"], "accessibility": ["apple/Tests/FestivalUITests/AKDuoControlParityTests.swift", "tools/apple_parity.py"], "states": ["title"]}
+      }
     },
     {
       "id": "first-run",
       "status": "pending",
-      "source": "FortniteFestivalWeb/src/components/firstRun/FirstRunCarousel.tsx:1",
+      "source": "FortniteFestivalWeb/src/components/firstRun/FirstRunCarousel.tsx:26",
       "states": ["hidden-all-seen", "new-slides-only", "gated", "waiting-not-ready", "replay-all", "dismissed"],
       "testId": "fst.first-run.*",
-      "spec": ".agents/controls/first-run/spec.md"
+      "spec": ".agents/controls/first-run/spec.md",
+      "evidence": {
+        "macos": {"scope": "appkit-hosted", "tests": ["apple/Tests/FestivalUITests/AKDuoControlParityTests.swift"], "visual": ["tools/apple_parity.py"], "accessibility": ["apple/Tests/FestivalUITests/AKDuoControlParityTests.swift", "tools/apple_parity.py"], "states": ["replay-all"]}
+      }
     },
     {
       "id": "service-status",
       "status": "pending",
-      "source": "FortniteFestivalWeb/src/api/client.ts:119",
+      "source": "FortniteFestivalWeb/src/api/client.ts:142",
       "states": ["scrape-freeze-countdown", "scrape-freeze-retrying", "unavailable", "offline", "syncing", "not-found", "other", "inline"],
       "testId": "fst.service-status.*",
-      "spec": ".agents/controls/service-status/spec.md"
+      "spec": ".agents/controls/service-status/spec.md",
+      "evidence": {
+        "ios": {"scope": "duo-unfolded-landscape", "tests": ["apple/Apps/iOSUITests/DriverTests.swift"], "visual": ["tools/apple_parity.py"], "accessibility": ["apple/Apps/iOSUITests/DriverTests.swift", "tools/apple_parity.py"], "states": ["unavailable"]},
+        "macos": {"scope": "appkit-hosted", "tests": ["apple/Tests/FestivalUITests/AKDuoControlParityTests.swift"], "visual": ["tools/apple_parity.py"], "accessibility": ["apple/Tests/FestivalUITests/AKDuoControlParityTests.swift", "tools/apple_parity.py"], "states": ["unavailable"]}
+      }
     },
     {
       "id": "global-search",
@@ -180,7 +383,11 @@
       "source": "FortniteFestivalWeb/src/components/search/SearchModal.tsx:84",
       "states": ["closed", "open-hint", "loading", "results-all", "results-scoped", "empty", "error", "navigated"],
       "testId": "fst.global-search.*",
-      "spec": ".agents/controls/global-search/spec.md"
+      "spec": ".agents/controls/global-search/spec.md",
+      "evidence": {
+        "ios": {"scope": "duo-unfolded-landscape", "tests": ["apple/Apps/iOSUITests/DriverTests.swift"], "visual": ["tools/apple_parity.py"], "accessibility": ["apple/Apps/iOSUITests/DriverTests.swift", "tools/apple_parity.py"], "states": ["results-all"]},
+        "macos": {"scope": "appkit-hosted", "tests": ["apple/Tests/FestivalUITests/AKDuoControlParityTests.swift"], "visual": ["tools/apple_parity.py"], "accessibility": ["apple/Tests/FestivalUITests/AKDuoControlParityTests.swift", "tools/apple_parity.py"], "states": ["results-all"]}
+      }
     },
     {
       "id": "whats-new",
@@ -188,15 +395,23 @@
       "source": "FortniteFestivalWeb/src/components/modals/ChangelogModal.tsx:20",
       "states": ["hidden-seen", "waiting-for-first-run", "presented", "dismissed", "replay"],
       "testId": "fst.whats-new.*",
-      "spec": ".agents/controls/whats-new/spec.md"
+      "spec": ".agents/controls/whats-new/spec.md",
+      "evidence": {
+        "ios": {"scope": "duo-unfolded-landscape", "tests": ["apple/Apps/iOSUITests/DriverTests.swift"], "visual": ["tools/apple_parity.py"], "accessibility": ["apple/Apps/iOSUITests/DriverTests.swift", "tools/apple_parity.py"], "states": ["presented"]},
+        "macos": {"scope": "appkit-hosted", "tests": ["apple/Tests/FestivalUITests/AKDuoControlParityTests.swift"], "visual": ["tools/apple_parity.py"], "accessibility": ["apple/Tests/FestivalUITests/AKDuoControlParityTests.swift", "tools/apple_parity.py"], "states": ["presented"]}
+      }
     },
     {
       "id": "feedback-form",
       "status": "pending",
-      "source": "FSTService/Api/FeedbackEndpoints.cs:1",
+      "source": "FSTService/Api/FeedbackEndpoints.cs:27",
       "states": ["unavailable", "editing-empty", "editing-dirty", "invalid", "attachments", "discard-confirm", "sending", "filing", "sent", "error"],
       "testId": "fst.settings.feedback.*",
-      "spec": ".agents/controls/feedback-form/spec.md"
+      "spec": ".agents/controls/feedback-form/spec.md",
+      "evidence": {
+        "ios": {"scope": "duo-unfolded-landscape", "tests": ["apple/Apps/iOSUITests/DriverTests.swift"], "visual": ["tools/apple_parity.py"], "accessibility": ["apple/Apps/iOSUITests/DriverTests.swift", "tools/apple_parity.py"], "states": ["editing-empty"]},
+        "macos": {"scope": "appkit-hosted", "tests": ["apple/Tests/FestivalUITests/AKDuoControlParityTests.swift"], "visual": ["tools/apple_parity.py"], "accessibility": ["apple/Tests/FestivalUITests/AKDuoControlParityTests.swift", "tools/apple_parity.py"], "states": ["editing-empty"]}
+      }
     },
     {
       "id": "privacy-policy",
@@ -204,7 +419,11 @@
       "source": "contracts/privacy-policy.json:1",
       "states": ["settings-row", "presented", "scrolled", "dismissed", "large-text"],
       "testId": "fst.privacy-policy.*",
-      "spec": ".agents/controls/privacy-policy/spec.md"
+      "spec": ".agents/controls/privacy-policy/spec.md",
+      "evidence": {
+        "ios": {"scope": "duo-unfolded-landscape", "tests": ["apple/Apps/iOSUITests/DriverTests.swift"], "visual": ["tools/apple_parity.py"], "accessibility": ["apple/Apps/iOSUITests/DriverTests.swift", "tools/apple_parity.py"], "states": ["presented"]},
+        "macos": {"scope": "appkit-hosted", "tests": ["apple/Tests/FestivalUITests/AKDuoControlParityTests.swift"], "visual": ["tools/apple_parity.py"], "accessibility": ["apple/Tests/FestivalUITests/AKDuoControlParityTests.swift", "tools/apple_parity.py"], "states": ["presented"]}
+      }
     }
   ],
   "testIds": {

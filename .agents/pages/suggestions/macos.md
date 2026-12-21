@@ -1,0 +1,17 @@
+# Suggestions — macOS notes
+
+> Native AppKit Suggestions, persisted filtering and continuation; read when changing Mac Suggestions.
+
+- A new mix is displayed when its generation reaches the native list. Its last page can already be visible on the next run-loop turn. Check the rendered generation, not a transient hidden footer, before traversing the new mix.
+- A syncing or failed player read invalidates the generator as well as the rows. Retry rebuilds from the recovered scores even if both the selected account and the publication are unchanged.
+- Follow [Rival rows](../../patterns/rival-rows.md) on disappearance: cancel the initial read, active continuation and speculative lookahead. Discard an incomplete generator; keep already displayed categories and buffered order on an unchanged return.
+
+- Use the last visible row against the first of the final three category indices. End and fast scrolling may skip that heading completely; never depend on its cell being realized or project the full mix during scrolling.
+
+- `AKSuggestionsController` owns a single `SuggestionsViewModel` per selected account and observed publication. Filter edits re-derive already-generated categories; Refresh and Start New Mix retain the source and replace the rendered history, without rereading the unchanged account/publication's rival source. Continuation is requested from the viewport near the end, never from row binding.
+- The native Filter sheet uses the shared typed `SuggestionFilterSettings`: global and per-instrument switches apply immediately; Reset clears all overrides but keeps the selected instrument and its expanded controls. Only Settings-visible charts are offered. The disabled player state and 202/syncing state remain distinct from an empty mix. The saved filter is read on first use and written through the page's `settings` suite (`context.model.preferences`; `.standard` only in the production model) per page-preferences R2-R4, never through `PagePreferenceStore()` directly.
+- Each generated category is a native heading followed by stable-ID song rows. A row opens Song Detail; metadata follows `SuggestionRowLayout` (including named-rival and chart handling), and art uses the bounded shared artwork cache.
+- Rival metadata keeps the signed visible difference but speaks it as ranks ahead/behind; a single-rival category's name is spoken once on the row, while a mixed category keeps each row's own rival. Native row text and metadata can wrap without exposing separate accessibility stops.
+- Un-FC accuracy retains its decimal precision (capped below 100% so it cannot imply a full combo); season metadata says `Season N` or `Current season N` according to the loaded source, and a chart with no season never borrows another chart's season. Instrument-status metadata includes each visible chart's `scored`, `full combo`, `no score` or `not charted` status; the row is the one accessibility stop.
+- HIG `references/hig/collections.md`: preserve reading position when content is added; `references/hig/accessibility.md`: headings and controls retain their names and roles; `references/hig/lists-and-tables.md`: selection and activation remain distinct. [Rival rows](../../patterns/rival-rows.md) and [page tools](../../patterns/page-tools-and-nav-chrome.md) own their shared rules.
+- HIG `references/hig/accessibility.md` (should): convey state and function with shapes or icons in addition to color; Suggestions repeats the chart status and current season in the row's spoken metadata.

@@ -764,7 +764,6 @@ final class SuggestionsJourneyTests: XCTestCase {
         record(app, name: "suggestions-fast-continuation-return")
     }
 
-    #if FST_UIKIT_PORT
     /// A recycled song beyond the first compact batch remains a named, full-height button opening the song it displays.
     @MainActor
     func testCompactContinuationSongOpensItsCurrentDetail() throws {
@@ -804,7 +803,6 @@ final class SuggestionsJourneyTests: XCTestCase {
         let title = try XCTUnwrap(row.label.components(separatedBy: ", ").first)
         XCTAssertTrue(hero.label.hasPrefix("\(title), "), "Tapped \(row.label) but opened \(hero.label)")
     }
-    #endif
 
     /// Exercise mixed-speed scrolling and Start New Mix in one already launched app.
     @MainActor

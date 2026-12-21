@@ -397,8 +397,11 @@ def check_skills(report: Report) -> None:
                         if ":" in line)
             if meta.get("name", "").strip() != folder.name:
                 report.error(skill, f"frontmatter `name` must be `{folder.name}`")
-            if not meta.get("description", "").strip():
+            description = meta.get("description", "").strip()
+            if not description:
                 report.error(skill, "frontmatter needs a `description` (when to use the skill)")
+            elif not description.startswith(("'", '"')) and re.search(r":(?:\s|$)", description):
+                report.error(skill, "quote the YAML `description` when a colon precedes a space or line end")
         for stray in sorted(base.glob("*.md")):
             if stray.name != "README.md":
                 report.error(stray, "skills live in `<name>/SKILL.md` folders so agents load them")

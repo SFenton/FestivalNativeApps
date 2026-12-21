@@ -4,6 +4,8 @@
 
 Operator verdict (2026-10-04): the always-on split layouts on iPad, Duo and Mac look bad — the split is not aligned with the Duo's fold or the screen's midpoint, and screens like Songs should never be split. Replace them with an **on-demand split** used only on pages where it helps, aligned to the **exact vertical midpoint** (Duo: the fold). Every implementation decision still goes through the `apple-hig` skill (split views, sidebars, layout, iPhone Duo).
 
+**Native Mac (R2, 2026-12-18):** `AKSectionStack` owns AppKit pane containment and `OnDemandSplitPolicy` owns the shared desktop policy and tests. Desktop Compete-to-Rival Detail aligns with UIKit: a rival opens beside Compete when wide and pushes when narrow; this R2 binding does not change UIKit. The SwiftUI `MacListDetailStack` below is historical reference, not the native shipping owner. See [AppKit renderer](../../patterns/appkit-renderer.md).
+
 ## On-demand split (the only split pattern)
 
 - **Starts full width.** The page uses the whole content width with no empty detail pane.
@@ -27,7 +29,7 @@ Operator verdict (2026-10-04): the always-on split layouts on iPad, Duo and Mac 
 | Split on demand (landscape/wide) | Leading half → trailing half |
 |---|---|
 | Rivals hub, All Rivals | rivals list → Rival Detail (Rivalry pushes inside the trailing pane) |
-| Compete | Rival Detail; in UIKit, View Full Leaderboard and View All Rivals also open beside the hub and their drill-downs push in that pane ([split-panes](../../patterns/split-panes.md) R8). SwiftUI keeps the #369 routing. Profiles still cover the split (#352) |
+| Compete | Rival Detail; UIKit and native Mac AppKit open it beside the hub when wide, and push when narrow (R2; Core owns the shared policy/tests). UIKit also opens View Full Leaderboard and View All Rivals beside the hub and their drill-downs push in that pane ([split-panes](../../patterns/split-panes.md) R8). The historical SwiftUI Mac route table below is not shipping behavior. Profiles still cover the split (#352) |
 | Leaderboards overview | "View all rankings" → Full Rankings / Band Rankings as its sub-page (#352); a player or band row opens the full profile page (below) |
 | Song Detail | song page → full instrument **Song Leaderboard**, Duos/Trios/Quads **Song Band Leaderboard** (#367) or **score history** (operator 2026-10-04); the trailing board drops the song header and is titled by its instrument or band size (owner, #342; [song-leaderboard-header](../../patterns/song-leaderboard-header.md) Variants) |
 | Settings (iPad/Duo) | Settings list → topic or Licenses. The trailing pane stays open with a centred placeholder while nothing is selected ([split-panes](../../patterns/split-panes.md) R6, owner #371). The Mac keeps its Settings window panes |
@@ -68,7 +70,7 @@ For the UIKit renderer, see [split-panes](../../patterns/split-panes.md) R8 and 
 | Split page (as built) | Detail routes |
 |---|---|
 | Rivals root, `.rivals`, `.allRivals` | `.rivalDetail` |
-| Compete root, `.compete` | `.rivalDetail` only (#369): View All Rivals pushes All Rivals, itself a split page; rankings and profiles push |
+| Compete root, `.compete` (historical SwiftUI table) | `.rivalDetail` only (#369): View All Rivals pushes All Rivals, itself a split page; rankings and profiles push. AppKit follows the R2 desktop alignment above. |
 | Leaderboards root, `.leaderboards` | `.fullRankings`, `.bandRankings` (View all rankings); `.player`, `.band` cover it as full pages (#352) |
 | `.songDetail` | `.songLeaderboard` ("View full leaderboard", the footer row), `.songBandLeaderboard` (a band size's "View full leaderboard" and the selected band's appended row, #367; band rows still open the band as a full page, #352), `.playerHistory` (View All Scores in the history card, more than five scores; the sortable `PlayerHistoryScreen` in the trailing pane, #324) |
 | Settings root | `.licenses`, `.settingsTopic` (issue #371). The page always splits: with nothing open, the trailing pane shows `ListPage.placeholder` |

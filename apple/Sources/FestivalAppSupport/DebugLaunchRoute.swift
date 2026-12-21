@@ -115,7 +115,11 @@ package struct DebugLaunchRoute {
             route = arg.flatMap(RivalScope.init(debugToken:)).map { .allRivals(scope: $0) }
         case "rivalDetail":
             if let arg {
-                let pieces = arg.split(separator: ":", maxSplits: 1).map(String.init)
+                let pieces = arg.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+                guard !pieces[0].isEmpty else {
+                    route = nil
+                    return
+                }
                 let scope = pieces.count > 1 ? RivalScope(debugToken: pieces[1]) : nil
                 route = .rivalDetail(rivalId: pieces[0], name: nil, scope: scope)
             } else {
@@ -123,8 +127,8 @@ package struct DebugLaunchRoute {
             }
         case "rivalry":
             if let arg {
-                let pieces = arg.split(separator: ":", maxSplits: 2).map(String.init)
-                if pieces.count >= 2 {
+                let pieces = arg.split(separator: ":", maxSplits: 2, omittingEmptySubsequences: false).map(String.init)
+                if pieces.count >= 2, !pieces[0].isEmpty, !pieces[1].isEmpty {
                     let scope = pieces.count > 2 ? RivalScope(debugToken: pieces[2]) : nil
                     route = .rivalry(rivalId: pieces[0], mode: pieces[1], name: nil, scope: scope)
                 } else {

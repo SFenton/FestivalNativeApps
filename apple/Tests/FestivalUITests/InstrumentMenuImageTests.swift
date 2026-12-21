@@ -1,5 +1,4 @@
 import CoreGraphics
-import SwiftUI
 import Testing
 #if canImport(UIKit)
 import UIKit
@@ -86,16 +85,23 @@ struct InstrumentMenuImageTests {
         let side = { QuickLinkLabel.instrumentIconSide(for: $0, in: presentation) }
         #expect(side(.large) == base)
         #if os(macOS)
-        for size in DynamicTypeSize.allCases { #expect(side(size) == base) }
+        for size in FestivalDynamicTypeSize.allCases { #expect(side(size) == base) }
         #else
         #expect(side(.xSmall) < base)
         #expect(side(.xLarge) > base)
-        #expect(abs(side(.xxxLarge) - base * 23 / 17) < 0.5)
+        let metrics = UIFontMetrics(forTextStyle: .body)
+        let expected = metrics.scaledValue(
+            for: base, compatibleWith: UITraitCollection(preferredContentSizeCategory: .extraExtraExtraLarge)
+        )
+        #expect(side(.xxxLarge) == expected)
         #expect(side(.accessibility1) == side(.xxxLarge))
         #expect(side(.accessibility3) == side(.xxxLarge))
         #expect(side(.accessibility4) > side(.accessibility3))
-        #expect(abs(side(.accessibility5) - side(.accessibility3) * 53 / 40) < 0.5)
-        let ordered = DynamicTypeSize.allCases.map(side)
+        let ax3 = UITraitCollection(preferredContentSizeCategory: .accessibilityExtraLarge)
+        let ax5 = UITraitCollection(preferredContentSizeCategory: .accessibilityExtraExtraExtraLarge)
+        let growth = metrics.scaledValue(for: 17, compatibleWith: ax5) / metrics.scaledValue(for: 17, compatibleWith: ax3)
+        #expect(abs(side(.accessibility5) - side(.accessibility3) * growth) < 0.5)
+        let ordered = FestivalDynamicTypeSize.allCases.map(side)
         #expect(ordered == ordered.sorted())
         #endif
     }

@@ -1,141 +1,79 @@
 #if os(macOS)
 import AppKit
 import Foundation
-import SwiftUI
 import Testing
 @testable import FestivalCore
 @testable import FestivalUI
 import FestivalDesign
 
-/// Reading position of the gold (New) and red (Leaving Tomorrow) accents in a rendered
-/// Shop: mean row for the list, mean column for a single-row grid.
-///
-/// - Parameters:
-///   - image: The hosted Shop render.
-///   - columns: Whether to measure across (grid) rather than down (list).
-/// - Returns: Average sampled position of each accent, or nil where it is missing.
+// MARK: - Native Shop sort and persistence
+
 @MainActor
-private func accentPositions(_ image: CGImage, columns: Bool) -> (gold: CGFloat?, red: CGFloat?) {
-    let bitmap = NSBitmapImageRep(cgImage: image)
-    var gold: [CGFloat] = []
-    var red: [CGFloat] = []
-    for y in stride(from: 0, to: image.height, by: 4) {
-        for x in stride(from: 0, to: image.width, by: 4) {
-            guard let color = bitmap.colorAt(x: x, y: y) else { continue }
-            let (r, g, b) = (color.redComponent, color.greenComponent, color.blueComponent)
-            let position = CGFloat(columns ? x : y)
-            if shopNewGold(r, g, b) { gold.append(position) }
-            if shopLeavingRed(r, g, b) { red.append(position) }
+@Test(arguments: [false, true])
+func shopSortOrdersListAndGrid(grid: Bool) async throws {
+    let suite = "fst.shop-sort.\(UUID())"
+    let storage = try #require(UserDefaults(suiteName: suite))
+    defer { storage.removePersistentDomain(forName: suite) }
+    let preferences = PagePreferenceStore(defaults: storage)
+    preferences.set(PagePreferences.shopViewMode, grid ? "grid" : "list")
+    let navigator = AKStateNavigator()
+    let session = try await akJourneySession()
+    let context = AKContext(model: MacAppModel(session: session, storage: nil), navigator: navigator, section: .shop)
+    navigator.context = context
+    for restored in [false, true] {
+        let shop = AKShopViewController(context: context, preferences: preferences)
+        let window = akJourneyWindow(shop, size: CGSize(width: grid ? 820 : 402, height: 620))
+        defer { window.close() }
+        try await akJourneyAwait { shop.primaryList?.selectionCount == 2 }
+        let collection = try #require(shop.activeScrollView?.documentView as? NSCollectionView)
+        func checkOrder(ascending: Bool) throws {
+            shop.view.layoutSubtreeIfNeeded()
+            let first = try #require(collection.item(at: IndexPath(item: 0, section: 0))?.view)
+            let second = try #require(collection.item(at: IndexPath(item: 1, section: 0))?.view)
+            let orbit = ascending ? first : second
+            let pulse = ascending ? second : first
+            #expect(orbit.accessibilityLabel()?.contains("Leaving Tomorrow") == true)
+            #expect(pulse.accessibilityLabel()?.contains("New") == true)
+            #expect(grid ? first.frame.maxX <= second.frame.minX : first.frame.maxY <= second.frame.minY)
+            for (view, gold) in [(orbit, false), (pulse, true)] {
+                let border = try #require(view.layer?.borderColor)
+                let color = try #require(NSColor(cgColor: border)?.usingColorSpace(.sRGB))
+                let matches = gold ? shopNewGold : shopLeavingRed
+                #expect(matches(color.redComponent, color.greenComponent, color.blueComponent))
+            }
+        }
+        try checkOrder(ascending: !restored)
+        let sort = try #require(shop.pageMenus.page?.sort)
+        sort()
+        let popover = try #require(navigator.popover as? AKSongsSortController)
+        let tools = akJourneyWindow(popover, size: CGSize(width: 340, height: 470))
+        defer { tools.close() }
+        func button(_ suffix: String) throws -> NSButton {
+            try #require(qzNativeControl("fst.shop.sort.\(suffix)", in: popover.view) as? NSButton)
+        }
+        if restored {
+            #expect(try button("direction.descending").isAccessibilitySelected())
+            try button("reset").performClick(nil)
+            #expect(preferences.value(PagePreferences.shopSort).isDefault)
+            try checkOrder(ascending: true)
+        } else {
+            let modes = akJourneyAX(popover.view).filter { $0.id.hasPrefix("fst.shop.sort.mode.") }
+            #expect(modes.map(\.id) == ["title", "artist", "year", "duration"].map { "fst.shop.sort.mode.\($0)" })
+            let before = try nativeHostedImage(popover.view)
+            for mode in [SongSortMode.artist, .year, .duration] {
+                try button("mode.\(mode.rawValue)").performClick(nil)
+                #expect(preferences.value(PagePreferences.shopSort).mode == mode)
+            }
+            try button("direction.descending").performClick(nil)
+            let after = try nativeHostedImage(popover.view)
+            #expect(nativeHostedControlPixels(after).bright > 20)
+            #expect(nativeHostedSignature(before) != nativeHostedSignature(after))
+            try button("mode.title").performClick(nil)
+            #expect(preferences.value(PagePreferences.shopSort) == ShopSortChoice(mode: .title, ascending: false))
+            #expect(storage.object(forKey: PagePreferences.songsSortModeKey) == nil)
+            try checkOrder(ascending: false)
         }
     }
-    func mean(_ rows: [CGFloat]) -> CGFloat? {
-        rows.count < 10 ? nil : rows.reduce(0, +) / CGFloat(rows.count)
-    }
-    return (mean(gold), mean(red))
-}
-
-/// Host the phone list or the wide grid Shop with a saved sort over the synthetic feed: Fixture Orbit
-/// (Leaving Tomorrow, red border) sorts before Fixture Pulse (New, gold border) by title.
-///
-/// - Parameters:
-///   - choice: The saved Shop sort.
-///   - grid: Whether the saved view mode is the grid.
-///   - name: Evidence file stem.
-/// - Returns: Mean accent positions of the settled render.
-@MainActor
-private func renderSortedShop(
-    _ choice: ShopSortChoice, grid: Bool, name: String
-) async throws -> (gold: CGFloat?, red: CGFloat?) {
-    let bytes = try shopFixtureBytes()
-    let suiteName = "fst-shop-sort-\(UUID().uuidString)"
-    let storage = try #require(UserDefaults(suiteName: suiteName))
-    defer { storage.removePersistentDomain(forName: suiteName) }
-    storage.set(true, forKey: "fst.accessibility.lessTransparency")
-    storage.set(true, forKey: "fst.accessibility.reduceMotion")
-    storage.set(choice.mode.rawValue, forKey: ShopSortChoice.modeKey)
-    storage.set(choice.ascending, forKey: ShopSortChoice.ascendingKey)
-    storage.set(grid ? "grid" : "list", forKey: "fst.shop.viewMode")
-    let size = grid ? CGSize(width: 820, height: 1180) : CGSize(width: 390, height: 844)
-    let transport = HostedShopTransport(
-        scenario: .populated, offers: bytes.offers, catalogue: bytes.catalogue
-    )
-    let client = try FestivalAPI(transport: transport)
-    let session = FestivalSession(factory: { client })
-    let host = nativeHostedView(
-        NavigationStack {
-            ShopScreen(session: session, isVisible: true)
-        }
-        .defaultAppStorage(storage)
-        .preferredColorScheme(.dark)
-        .tint(BrandTokens.accentBlue)
-        .environment(\.horizontalSizeClass, grid ? .regular : .compact),
-        size: size
-    )
-    let window = nativeHostedWindow(host, size: size)
-    defer { withExtendedLifetime(window) {} }
-    for _ in 0..<30 {
-        if session.currentShop != nil { break }
-        try await Task.sleep(for: .milliseconds(50))
-    }
-    var last: (gold: CGFloat?, red: CGFloat?) = (nil, nil)
-    for _ in 0..<30 {
-        try await Task.sleep(for: .milliseconds(100))
-        let image = try nativeHostedImage(host)
-        last = accentPositions(image, columns: grid)
-        _ = try nativeHostedPNG(
-            image, filename: "shop-sort-\(name).png", environment: "FST_SHOP_RENDER_OUT"
-        )
-        if last.gold != nil && last.red != nil { break }
-    }
-    return last
-}
-
-/// The saved sort orders the list and the grid alike (issue #379).
-@MainActor
-@Test func shopSortOrdersListAndGrid() async throws {
-    for grid in [false, true] {
-        let mode = grid ? "grid" : "list"
-        let ascending = try await renderSortedShop(ShopSortChoice(), grid: grid, name: "\(mode)-title-up")
-        let descending = try await renderSortedShop(
-            ShopSortChoice(mode: .title, ascending: false), grid: grid, name: "\(mode)-title-down"
-        )
-        let upGold = try #require(ascending.gold)
-        let upRed = try #require(ascending.red)
-        let downGold = try #require(descending.gold)
-        let downRed = try #require(descending.red)
-        // Orbit (red) before Pulse (gold) ascending; reversed descending.
-        #expect(upRed < upGold, "\(mode) ascending")
-        #expect(downGold < downRed, "\(mode) descending")
-    }
-}
-
-/// The Shop's Sort sheet lists only the four catalogue modes under its own identifiers.
-@MainActor
-@Test func shopSortSheetPaintsCatalogueModes() async throws {
-    let size = CGSize(width: 390, height: 844)
-    var images: [String: Data] = [:]
-    for (name, choice) in [
-        ("default", ShopSortChoice()),
-        ("duration-descending", ShopSortChoice(mode: .duration, ascending: false)),
-    ] {
-        let host = nativeHostedView(
-            SongsSortSheet(
-                mode: choice.mode, ascending: choice.ascending,
-                modes: ShopSortChoice.modes, identifier: "fst.shop.sort",
-                onApply: { _, _ in }
-            )
-            .preferredColorScheme(.dark)
-            .tint(BrandTokens.accentBlue)
-            .background(BrandTokens.appBackground),
-            size: size
-        )
-        let image = try nativeHostedImage(host)
-        #expect(nativeHostedControlPixels(image).bright > 20)
-        images[name] = try nativeHostedPNG(
-            image, filename: "shop-sort-sheet-\(name).png", environment: "FST_SHOP_RENDER_OUT"
-        )
-    }
-    #expect(images["default"] != images["duration-descending"])
 }
 
 /// The Sort button names the paused Duration fallback.

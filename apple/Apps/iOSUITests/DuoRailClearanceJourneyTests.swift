@@ -1,4 +1,4 @@
-#if FST_UIKIT_PORT && compiler(>=6.4.4) && targetEnvironment(simulator)
+#if compiler(>=6.4.4) && targetEnvironment(simulator)
 import XCTest
 
 /// Verifies that fold-then-Back and fresh folded launches keep Settings, Leaderboards

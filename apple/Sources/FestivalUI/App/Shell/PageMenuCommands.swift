@@ -73,13 +73,47 @@ struct ProfilePageMenuCommands: Equatable {
 
 // MARK: - Rankings
 
-/// The enabled metrics and selection for a page's Rank By menu.
-struct RankByMenuCommands: Equatable {
-    struct Option: Equatable, Identifiable {
+/// Menu choices shared by the UIKit and AppKit adapters. An absent action keeps
+/// the options discoverable but disabled when a different page is in front.
+struct PageToolChoiceItems {
+    struct Choice: Equatable, Identifiable {
         let id: String
         let label: String
     }
 
+    let choices: [Choice]
+    let selected: String?
+    let select: (@MainActor (String) -> Void)?
+
+    /// Returns the page's metrics, or the Settings-visible account metrics.
+    static func rankBy(_ state: PageToolMenuState) -> Self {
+        let menu = state.rankBy
+        return Self(choices: menu?.options ?? RankByMenuCommands.accountOptions(experimentalRanks: state.experimentalRanks),
+                    selected: menu?.selected, select: menu?.select)
+    }
+
+    /// Returns the page's selectable charts, or all charts when disabled.
+    static func instrument(_ state: PageToolMenuState) -> Self {
+        Self(choices: state.instrument?.options ?? InstrumentMenuCommands.allOptions,
+             selected: state.instrument?.selected, select: state.instrument?.select)
+    }
+
+    /// Maps the native command's stable identifier back to a typed band size.
+    static func bandSize(_ state: PageToolMenuState) -> Self {
+        var select: (@MainActor (String) -> Void)?
+        if let menu = state.bandSize {
+            select = { id in
+                if let size = BandType(rawValue: id) { menu.select(size) }
+            }
+        }
+        return Self(choices: BandType.allCases.map { Choice(id: $0.rawValue, label: $0.label) },
+                    selected: state.bandSize?.selected.rawValue, select: select)
+    }
+}
+
+/// The enabled metrics and selection for a page's Rank By menu.
+struct RankByMenuCommands: Equatable {
+    typealias Option = PageToolChoiceItems.Choice
     let options: [Option]
     let selected: String
     let select: @MainActor (String) -> Void
@@ -103,10 +137,7 @@ struct RankByMenuCommands: Equatable {
 
 /// The enabled charts and selection for a page's Instrument menu.
 struct InstrumentMenuCommands: Equatable {
-    struct Option: Equatable, Identifiable {
-        let id: String
-        let label: String
-    }
+    typealias Option = PageToolChoiceItems.Choice
 
     let options: [Option]
     let selected: String

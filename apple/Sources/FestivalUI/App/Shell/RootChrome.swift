@@ -1,4 +1,5 @@
-import SwiftUI
+import CoreGraphics
+import Foundation
 import FestivalAppSupport
 import FestivalCore
 import FestivalDesign
@@ -77,30 +78,6 @@ struct OpenAppSettingsAction: Equatable {
     @MainActor func callAsFunction() { handler() }
 
     static func == (lhs: Self, rhs: Self) -> Bool { true }
-}
-
-extension EnvironmentValues {
-    /// Opens Settings; nil outside the root shell (hosted tests), where callers hide
-    /// their Settings action.
-    @Entry var openAppSettings: OpenAppSettingsAction? = nil
-    /// Opens the profile selection sheet owned by the root shell.
-    @Entry var openProfile = OpenProfileAction(handler: {})
-    /// The profile button (avatar) press: the selected player's Statistics page, or the
-    /// profile selection sheet without a selection (``ProfileButtonAction``, issue #290).
-    @Entry var profileButtonAction = ProfileButtonHandler(statisticsVisible: false, handler: {})
-    /// Opens the hamburger drawer; nil where the platform shows a permanent sidebar.
-    @Entry var openDrawer: OpenDrawerAction? = nil
-    /// Opens the root shell's notifications sheet; nil outside the iOS root shell.
-    @Entry var openNotifications: OpenNotificationsAction? = nil
-    /// Pushes on the current section's stack; nil outside the root shell (hosted tests).
-    @Entry var pushRoute: PushRouteAction? = nil
-    /// The shared session, so pushed pages' shared chrome (the persistent avatar) can
-    /// read the selected profile; nil outside the root shell.
-    @Entry var festivalSession: FestivalSession? = nil
-    /// True inside the macOS shell, which owns one set of global toolbar items (Search,
-    /// bell, profile) for the whole window; pages then omit their own copies, since two
-    /// columns would otherwise both contribute them to the unified toolbar.
-    @Entry var shellOwnsGlobalToolbar = false
 }
 
 // MARK: - Rail overflow ranking
@@ -272,349 +249,6 @@ enum RootAccountChrome: Equatable {
     }
 }
 
-#if os(iOS)
-@available(iOS 27.0, *)
-extension ToolbarContent {
-    /// Applies ``RootChromeRailItem``'s ranking as the real `visibilityPriority`.
-    ///
-    /// - Parameter item: Which rail item this toolbar item represents.
-    /// - Returns: The toolbar content with the matching system priority.
-    @ToolbarContentBuilder
-    func railVisibilityPriority(_ item: RootChromeRailItem) -> some ToolbarContent {
-        if item.staysVisibleAheadOfOthers {
-            visibilityPriority(.high)
-        } else {
-            visibilityPriority(.automatic)
-        }
-    }
-}
-#endif
-
-#if os(iOS)
-@available(iOS 26.0, *)
-extension ToolbarContent {
-    /// Hides the profile item's shared Liquid Glass while it shows the monogram, so the
-    /// avatar circle is the whole button with no glass ring around it (issue #311),
-    /// except in the iPhone account pill, where the monogram shares the bell's glass
-    /// (issue #632).
-    ///
-    /// - Parameters:
-    ///   - presentation: The profile button's current presentation.
-    ///   - inAccountPill: The bell and profile share one glass pill.
-    /// - Returns: The toolbar content with the matching shared-background visibility.
-    func profileItemBackground(
-        _ presentation: RootProfileButton.Presentation, inAccountPill: Bool = false
-    ) -> some ToolbarContent {
-        sharedBackgroundVisibility(presentation.sharedBackground(inAccountPill: inAccountPill))
-    }
-}
-#endif
-
-// MARK: - Shared tab-root chrome
-
-extension View {
-    /// Standard chrome for every tab root: drawer button (leading) and profile
-    /// button (trailing, top-right like the web header).
-    ///
-    /// Page-specific toolbar items (search, sort, filter) are added by the page
-    /// itself with its own `.toolbar { … }`; this modifier owns only the shared
-    /// items. The profile sheet and drawer are owned by `FestivalRootView` and reached
-    /// through `\.openProfile` / `\.openDrawer`. Apply only on tab **roots**, never on
-    /// pushed pages (they get the system back button instead). Owned by Lane A (Shell).
-    ///
-    /// - Parameters:
-    ///   - session: Shared app session (drives the profile avatar).
-    ///   - showsNotifications: Show the notifications bell beside the profile button.
-    ///   - providesTrailingItems: Whether the page ends its own toolbar with
-    ///     `FestivalRootTrailingItems`. Pass it whenever the caller knows: the fallback
-    ///     (nil) reads `FestivalRootTrailingProvidedKey`, which arrives one update late,
-    ///     so the first pass briefly adds a second bell/avatar and re-lays out the toolbar
-    ///     (costly in the iPhone Duo rail, where every item change animates).
-    /// - Returns: The page with shared chrome attached.
-    func festivalRootChrome(
-        session: FestivalSession, showsNotifications: Bool = true, providesTrailingItems: Bool? = nil
-    ) -> some View {
-        modifier(FestivalRootChrome(
-            session: session, showsNotifications: showsNotifications,
-            declaredProvidesTrailing: providesTrailingItems
-        ))
-    }
-}
-
-/// Implementation of `festivalRootChrome(session:)`.
-///
-/// Toolbar items from an outer modifier are laid out *before* the page's own items,
-/// so a page with trailing actions would push the profile avatar away from the
-/// top-right corner. Such pages instead end their own `.toolbar` with
-/// `FestivalRootTrailingItems(session:)` and mark themselves with
-/// `.festivalProvidesRootTrailingItems()`; the chrome then only adds the drawer button.
-struct FestivalRootChrome: ViewModifier {
-    let session: FestivalSession
-    let showsNotifications: Bool
-    /// Synchronous declaration from the caller; nil falls back to the preference.
-    var declaredProvidesTrailing: Bool?
-    @Environment(\.openDrawer) private var openDrawer
-    @State private var reportedProvidesTrailing = false
-
-    /// Whether the page supplies the bell/avatar itself. A declared value never changes
-    /// between updates, so the toolbar's structure stays stable across push and pop.
-    private var pageProvidesTrailing: Bool { declaredProvidesTrailing ?? reportedProvidesTrailing }
-
-    func body(content: Content) -> some View {
-        content
-            .onPreferenceChange(FestivalRootTrailingProvidedKey.self) { provided in
-                guard declaredProvidesTrailing == nil else { return }
-                reportedProvidesTrailing = provided
-            }
-            .toolbar {
-                #if os(iOS)
-                if let openDrawer {
-                    if #available(iOS 27.0, *) {
-                        ToolbarItem(placement: .topBarLeading) {
-                            DrawerButton { openDrawer() }
-                        }
-                        .railVisibilityPriority(.drawer)
-                    } else {
-                        ToolbarItem(placement: .topBarLeading) {
-                            DrawerButton { openDrawer() }
-                        }
-                    }
-                }
-                #endif
-                if !pageProvidesTrailing {
-                    FestivalRootTrailingItems(session: session, showsNotifications: showsNotifications)
-                }
-            }
-    }
-}
-
-// MARK: - Shared trailing items
-
-/// The account group at the top-right: the notifications bell (a profile is selected),
-/// then the profile button, always the trailing-most item (issue #92).
-///
-/// Pages with their own trailing actions list this **last** inside their `.toolbar`
-/// and apply `.festivalProvidesRootTrailingItems()`, so the avatar stays rightmost.
-/// Global search is the Search tab, not a bar button.
-///
-/// Where page tools float above the iPhone tab bar (``PageToolsRegistry``, issue #632)
-/// the bell and profile form one shared Liquid Glass pill, Profile trailing-most: the
-/// monogram keeps the pill's glass and shrinks to sit inside it
-/// (``RootProfileButton/MonogramMetrics/resolve(liquidGlassBar:inAccountPill:)``), and
-/// the bell opens the root's Notifications sheet (`\.openNotifications`) so the
-/// floating tools hide while it is open.
-///
-/// In horizontal bars a `ToolbarSpacer(.fixed)` separates this account group from the
-/// page tools before it (Sort, Filter, Quick Links), so the bar shows two Liquid Glass
-/// groups (``RootChromeTrailingGroups``); the Duo vertical bar relies on system spacing.
-///
-/// In the iPhone Duo vertical bar both items stay symbol items (see ``RootProfileButton``)
-/// and carry `visibilityPriority(.high)` (iOS 27+), so page actions overflow into the
-/// system `…` menu before them: the bell carries the unread badge and the profile item
-/// is the only visible identity on every root.
-struct FestivalRootTrailingItems: ToolbarContent {
-    let session: FestivalSession
-    var showsNotifications: Bool = true
-    @Environment(\.profileButtonAction) private var profileButtonAction
-    /// Notification rows open their destination on the current tab (issue #75).
-    @Environment(\.pushRoute) private var pushRoute
-    @Environment(\.deviceLayout) private var layout
-    /// Set where page tools float above the iPhone tab bar: the bell and profile then
-    /// share one glass pill (issue #632).
-    @Environment(\.pageToolsRegistry) private var pageTools
-    @Environment(\.openNotifications) private var openNotifications
-    #if !os(iOS)
-    @Environment(\.openGlobalSearch) private var openGlobalSearch
-    @Environment(\.shellOwnsGlobalToolbar) private var shellOwnsGlobalToolbar
-    #endif
-
-    var body: some ToolbarContent {
-        #if os(iOS)
-        barItems
-        #else
-        if !shellOwnsGlobalToolbar {
-            if let openGlobalSearch {
-                ToolbarItem(placement: .primaryAction) {
-                    GlobalSearchButton { openGlobalSearch() }
-                }
-            }
-            ToolbarItem(placement: .primaryAction) {
-                RootProfileButton(session: session) { profileButtonAction() }
-            }
-        }
-        #endif
-    }
-
-    #if os(iOS)
-    /// How the profile button currently draws (monogram, add-profile or rail symbol).
-    private var profilePresentation: RootProfileButton.Presentation {
-        .resolve(displayName: session.selectedPlayer?.displayName, chrome: layout.sectionChrome)
-    }
-
-    /// Bell and profile share one glass pill (issues #632, #633): page tools float above
-    /// the horizontal tab bar.
-    private var inAccountPill: Bool { pageTools != nil }
-
-    /// The bell, opening the root's sheet in the account pill.
-    private var bell: NotificationsButton {
-        NotificationsButton(
-            session: session, pushRoute: pushRoute,
-            open: inAccountPill ? openNotifications.map { action in { action() } } : nil
-        )
-    }
-
-    /// The bell and profile as navigation-bar items.
-    @ToolbarContentBuilder private var barItems: some ToolbarContent {
-        if #available(iOS 26.0, *) {
-            if RootChromeTrailingGroups.separatesAccount(chrome: layout.sectionChrome) {
-                ToolbarSpacer(.fixed, placement: .topBarTrailing)
-            }
-        }
-        // Bell only with a selected profile (operator, 2026-09-28): notifications are per player.
-        if showsNotifications && session.selectedPlayer != nil {
-            if #available(iOS 27.0, *) {
-                ToolbarItem(placement: .topBarTrailing) { bell }
-                    .railVisibilityPriority(.bell)
-            } else {
-                ToolbarItem(placement: .topBarTrailing) { bell }
-            }
-        }
-        if #available(iOS 27.0, *) {
-            ToolbarItem(placement: .topBarTrailing) {
-                RootProfileButton(session: session, inAccountPill: inAccountPill) { profileButtonAction() }
-            }
-            .railVisibilityPriority(.profile)
-            .profileItemBackground(profilePresentation, inAccountPill: inAccountPill)
-        } else if #available(iOS 26.0, *) {
-            ToolbarItem(placement: .topBarTrailing) {
-                RootProfileButton(session: session, inAccountPill: inAccountPill) { profileButtonAction() }
-            }
-            .profileItemBackground(profilePresentation, inAccountPill: inAccountPill)
-        } else {
-            ToolbarItem(placement: .topBarTrailing) {
-                RootProfileButton(session: session, inAccountPill: inAccountPill) { profileButtonAction() }
-            }
-        }
-    }
-    #endif
-}
-
-// MARK: - Page action placement
-
-extension ToolbarItemPlacement {
-    /// Placement for a page's own trailing actions (Filter, Paths, Item Shop, Quick Links…)
-    /// on tab roots and pushed pages alike.
-    ///
-    /// iOS pins `.primaryAction` to the far trailing edge, after every `.topBarTrailing`
-    /// item, whatever modifier added it. Page actions therefore use `.topBarTrailing`,
-    /// before the shared bell and profile, and the pushed-page account group (bell,
-    /// profile) uses `.primaryAction` (``PageTrailingItems``). Its outer modifier would
-    /// otherwise lay it out *before* the page's own items, folding it into their glass
-    /// group away from the corner (issue #85). Other platforms use `.primaryAction`.
-    static var festivalPageAction: ToolbarItemPlacement {
-        #if os(iOS)
-        .topBarTrailing
-        #else
-        .primaryAction
-        #endif
-    }
-}
-
-/// Set by pages that place `FestivalRootTrailingItems` in their own toolbar.
-struct FestivalRootTrailingProvidedKey: PreferenceKey {
-    static let defaultValue = false
-
-    /// Any page in the subtree providing the items suppresses the chrome's copy.
-    static func reduce(value: inout Bool, nextValue: () -> Bool) {
-        value = value || nextValue()
-    }
-}
-
-extension View {
-    /// Declare that this tab root already ends its toolbar with `FestivalRootTrailingItems`.
-    ///
-    /// - Returns: The view, tagged so `festivalRootChrome` skips its own trailing items.
-    func festivalProvidesRootTrailingItems() -> some View {
-        preference(key: FestivalRootTrailingProvidedKey.self, value: true)
-    }
-}
-
-// MARK: - Vertical-bar page actions
-
-/// A page action mirrored into the system vertical bar (the iPhone Duo "rail").
-///
-/// In horizontal bars this adds nothing: the page keeps its in-content button. In a
-/// vertical bar the action also becomes a titled symbol item, so it sits in the rail
-/// beside Back instead of only deep in the content (operator, 2026-09-28: Duo "Select
-/// Profile" belongs in the rail). The in-page design stays with the page's lane; this
-/// only owns rail placement and, for a primary action, the same prominent fill as the
-/// page's header button (issue #351).
-struct VerticalBarActionItem: ToolbarContent {
-    /// Title (overflow menu and VoiceOver).
-    let title: String
-    /// SF Symbol shown in the rail.
-    let systemImage: String
-    /// Accessibility identifier for UI tests.
-    let identifier: String
-    /// Fill for a page's primary action, drawn as a prominent (`.borderedProminent`)
-    /// item like the page's header button in horizontal bars (issue #351); nil keeps a
-    /// plain symbol item. HIG Toolbars: "Use `.prominent` for a key action such as
-    /// Done/Submit".
-    var prominentFill: Color?
-    /// Performs the page's action.
-    let action: () -> Void
-    @Environment(\.deviceLayout) private var layout
-
-    /// Leading group on iOS (after Back); primary action elsewhere.
-    private static var placement: ToolbarItemPlacement {
-        #if os(iOS)
-        .topBarLeading
-        #else
-        .primaryAction
-        #endif
-    }
-
-    /// The item's rail ranking: a prominent primary action stays visible.
-    var railItem: RootChromeRailItem {
-        prominentFill == nil ? .pageAction : .primaryPageAction
-    }
-
-    var body: some ToolbarContent {
-        if layout.sectionChrome.isVerticalBar {
-            #if os(iOS)
-            if #available(iOS 27.0, *) {
-                item.railVisibilityPriority(railItem)
-            } else {
-                item
-            }
-            #else
-            item
-            #endif
-        }
-    }
-
-    /// Its own group right after Back: sharing the trailing group with Quick Links made
-    /// the rail re-lay out the destination's items after a pop.
-    private var item: some ToolbarContent {
-        ToolbarItem(placement: Self.placement) {
-            button
-        }
-    }
-
-    @ViewBuilder private var button: some View {
-        let base = Button(action: action) {
-            Label(title, systemImage: systemImage)
-        }
-        .accessibilityIdentifier(identifier)
-        if let prominentFill {
-            base.buttonStyle(.borderedProminent)
-                .tint(prominentFill)
-        } else {
-            base.tint(BrandTokens.textPrimary)
-        }
-    }
-}
-
 // MARK: - Bar item spoken state
 
 /// What VoiceOver reads for a page tool that names its current choice (Sort order,
@@ -668,56 +302,6 @@ enum BarItemSpokenState {
     }
 }
 
-/// Applies ``BarItemSpokenState`` where the tool is drawn.
-private struct BarItemAccessibility: ViewModifier {
-    let label: String
-    let value: String
-    @Environment(\.pageToolsFloating) private var floating
-
-    func body(content: Content) -> some View {
-        let spoken = BarItemSpokenState.resolve(
-            label: label, value: value, placement: BarItemSpokenState.placement(floating: floating)
-        )
-        content
-            .accessibilityLabel(spoken.label)
-            .accessibilityValue(spoken.value)
-            // Voice Control keeps the short name ("Tap Filter Songs") in every bar.
-            .accessibilityInputLabels([Text(label)])
-    }
-}
-
-extension View {
-    /// Names a toolbar page tool and its current state, so VoiceOver reads both in every
-    /// bar, the iOS system navigation bars included (``BarItemSpokenState``).
-    ///
-    /// Use instead of `.accessibilityLabel` + `.accessibilityValue` on any page tool
-    /// that can sit in a system toolbar.
-    ///
-    /// - Parameters:
-    ///   - label: The tool's name ("Filter Songs").
-    ///   - value: Its current state ("No filters"); empty when it has none.
-    /// - Returns: The view with its label and value.
-    func festivalBarItemAccessibility(label: String, value: String) -> some View {
-        modifier(BarItemAccessibility(label: label, value: value))
-    }
-}
-
-// MARK: - Toolbar buttons
-
-/// Hamburger button that opens the leading drawer (web `HamburgerButton`).
-struct DrawerButton: View {
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            Label("Menu", systemImage: "line.3.horizontal")
-        }
-        .tint(BrandTokens.textPrimary)
-        .accessibilityLabel("Open Navigation")
-        .accessibilityIdentifier("fst.shell.drawer.open")
-    }
-}
-
 /// Bell badge copy for the unread-notification count (web `HeaderActions.tsx:68`).
 enum NotificationBadge {
     /// Largest count shown verbatim; higher counts read "9+" like the web bell.
@@ -753,88 +337,6 @@ enum NotificationBadge {
     }
 }
 
-/// Notifications bell (web `HeaderActions` bell): unread-count badge, opens the native sheet.
-///
-/// iOS 26+ uses the system toolbar-item badge, so the bar lays it out without clipping
-/// (HIG Notifications: "Avoid custom images or components that mimic a badge"). Older
-/// iOS has no toolbar badge API, so it falls back to a small numeric capsule.
-///
-/// Owned by the Notifications feature lane; see `Features/Notifications/NotificationsSheet.swift`.
-struct NotificationsButton: View {
-    let session: FestivalSession
-    /// The root shell's push on the current tab; a tapped row's page opens there after
-    /// the sheet closes. Nil outside the shell.
-    var pushRoute: PushRouteAction?
-    /// Opens a sheet owned by the presenter instead of this button's own (the macOS
-    /// shell, whose View menu also opens it); nil presents locally.
-    var open: (() -> Void)?
-    @State private var presented = false
-    @AppStorage(ExperimentalRanks.storageKey) private var experimentalRanks = ExperimentalRanks.defaultValue
-    private var center: NotificationsCenter { session.notificationsCenter }
-
-    var body: some View {
-        let badge = NotificationBadge.text(unreadCount: center.unreadCount)
-        Button {
-            if let open { open() } else { presented = true }
-        } label: {
-            Label("Notifications", systemImage: "bell")
-        }
-        .tint(BrandTokens.textPrimary)
-        .modifier(NotificationBadgeModifier(text: badge))
-        .accessibilityLabel(NotificationBadge.accessibilityLabel(unreadCount: center.unreadCount))
-        // The system badge also publishes its count as the accessibility value, which stays
-        // stale after the badge clears; the label alone announces "N unread".
-        .accessibilityValue(Text(""))
-        .accessibilityIdentifier("fst.shell.notifications")
-        .task(id: session.selectionRevision) { await center.refresh(session: session) }
-        // Settings › Experimental Ranks re-projects the feed and the badge count.
-        .onChange(of: experimentalRanks, initial: true) { _, enabled in center.setExperimentalRanks(enabled) }
-        .sheet(isPresented: $presented) {
-            // Closure passed directly, like the profile sheet (environment trap).
-            NotificationsSheet(session: session) { route in pushRoute?(route) }
-                .festivalSheet(.large)
-        }
-    }
-}
-
-/// Puts the bell's unread count on the system toolbar-item badge (iOS 26+).
-///
-/// Before iOS 26 SwiftUI ignores `badge` outside lists and tab bars, so a small numeric
-/// capsule stands in. Both are hidden from VoiceOver: the bell's label carries the count.
-private struct NotificationBadgeModifier: ViewModifier {
-    /// Badge text, or nil for no badge.
-    let text: String?
-
-    func body(content: Content) -> some View {
-        if #available(iOS 26.0, macOS 26.0, *) {
-            content.badge(text.map { Text($0) })
-        } else {
-            content.overlay(alignment: .topTrailing) {
-                if let text { NotificationBadgeCapsule(text: text) }
-            }
-        }
-    }
-}
-
-/// The small numeric capsule drawn over the bell where no system badge shows (before
-/// iOS 26). Hidden from VoiceOver: the bell's label
-/// carries the count.
-private struct NotificationBadgeCapsule: View {
-    let text: String
-
-    var body: some View {
-        Text(text)
-            .font(.caption2.weight(.bold).monospacedDigit())
-            .foregroundStyle(.white)
-            .padding(.horizontal, 4)
-            .frame(minWidth: 16, minHeight: 16)
-            .background(Capsule().fill(.red))
-            .fixedSize()
-            .offset(x: 8, y: -6)
-            .accessibilityHidden(true)
-    }
-}
-
 /// Top-right profile action: the selected player's initial, or an add-profile glyph.
 ///
 /// In a system vertical bar (iPhone Duo) the selected player shows as the symbol
@@ -844,14 +346,7 @@ private struct NotificationBadgeCapsule: View {
 ///
 /// Callers pass `\.profileButtonAction` (``ProfileButtonAction``): with a selected
 /// player the button opens their Statistics page, not profile search (issue #290).
-struct RootProfileButton: View {
-    let session: FestivalSession
-    /// Shares one glass pill with the bell (iPhone, issue #632): a smaller monogram.
-    var inAccountPill = false
-    let action: () -> Void
-    @Environment(\.deviceLayout) private var layout
-    @Environment(\.displayScale) private var displayScale
-
+enum RootProfileButton {
     /// VoiceOver hint describing where the button goes.
     ///
     /// - Parameter hasPlayer: Whether a player is selected.
@@ -891,16 +386,16 @@ struct RootProfileButton: View {
         /// would otherwise show as a ring around it (issue #311; web `HeaderActions`
         /// profile button: `background: 'none'`, `border: 'none'`). The add-profile and
         /// vertical-bar symbols keep the system glass like every other bar glyph.
-        var sharedBackground: Visibility { sharedBackground(inAccountPill: false) }
+        var sharedBackground: Bool { sharedBackground(inAccountPill: false) }
 
         /// The shared background, also in the iPhone account pill (issue #632), where the
         /// smaller monogram sits inside the glass it shares with the bell.
         ///
         /// - Parameter inAccountPill: The bell and profile share one glass pill.
-        /// - Returns: ``sharedBackground``, or always `.automatic` in the pill.
-        func sharedBackground(inAccountPill: Bool) -> Visibility {
-            if !inAccountPill, case .monogram = self { return .hidden }
-            return .automatic
+        /// - Returns: False when the monogram hides the shared background.
+        func sharedBackground(inAccountPill: Bool) -> Bool {
+            if !inAccountPill, case .monogram = self { return false }
+            return true
         }
     }
 
@@ -976,110 +471,21 @@ struct RootProfileButton: View {
         }
     }
 
-    var body: some View {
-        Button(action: action) {
-            switch Presentation.resolve(
-                displayName: session.selectedPlayer?.displayName, chrome: layout.sectionChrome
-            ) {
-            case .choose:
-                Label("Choose Profile", systemImage: "person.crop.circle")
-            case let .monogram(name):
-                MonogramLabel(name: name, scale: displayScale, metrics: .current(inAccountPill: inAccountPill))
-            case let .symbol(title):
-                Label(title, systemImage: "person.crop.circle.fill")
-            }
-        }
-        .tint(BrandTokens.textPrimary)
-        .accessibilityLabel(session.selectedPlayer.map {
-            "Profile: \($0.displayName)"
-        } ?? "Choose Profile")
-        .accessibilityHint(Self.accessibilityHint(hasPlayer: session.selectedPlayer != nil))
-        // Bar buttons keep their size at large text (HIG); the Large Content Viewer
-        // shows the name instead of the fixed-size monogram.
-        .accessibilityShowsLargeContentViewer {
-            Label(
-                session.selectedPlayer?.displayName ?? "Choose Profile",
-                systemImage: "person.crop.circle"
-            )
-        }
-        .accessibilityIdentifier("fst.shell.profile")
-    }
 }
 
 // MARK: - Avatar
 
 /// Circular monogram for a selected profile (players have no public avatar image).
-struct ProfileAvatar: View {
-    let name: String
-    let size: CGFloat
-    /// Draw the 1 pt `glassBorder` rim; the Liquid Glass bar avatar has none (issue #311).
-    var outlined: Bool = true
-
+enum ProfileAvatar {
     /// First letter or digit of the display name, upper-cased.
     nonisolated static func initial(for name: String) -> String {
         guard let first = name.first(where: { $0.isLetter || $0.isNumber }) else { return "?" }
         return String(first).uppercased()
     }
 
-    var body: some View {
-        Text(Self.initial(for: name))
-            .font(.system(size: size * 0.46, weight: .semibold, design: .rounded))
-            .foregroundStyle(BrandTokens.textPrimary)
-            .frame(width: size, height: size)
-            .background(
-                LinearGradient(
-                    colors: [BrandTokens.accentBlue, BrandTokens.accentPurple],
-                    startPoint: .topLeading, endPoint: .bottomTrailing
-                ),
-                in: Circle()
-            )
-            .overlay(Circle().stroke(outlined ? BrandTokens.glassBorder : .clear, lineWidth: 1))
-            .accessibilityHidden(true)
-    }
 }
 
 // MARK: - Monogram bar item
-
-/// The selected player's monogram as a bar-button label (issue #15).
-///
-/// A custom view inside a toolbar item is hosted as-is: the system did not enlarge its
-/// hit region, so the avatar only answered inside its 36 pt capsule while Search and the
-/// bell beside it took taps 20 pt off-centre. Drawn as an image, the item is a standard
-/// image bar button with the system hit region (HIG Toolbars: "Prefer standard buttons";
-/// HIG Buttons: "the hit region is at least 44x44 pt"). Falls back to the view when the
-/// image cannot be rendered and on platforms without UIKit.
-struct MonogramLabel: View {
-    let name: String
-    let scale: CGFloat
-    /// Diameter, rim and overhang (``RootProfileButton/MonogramMetrics``).
-    let metrics: RootProfileButton.MonogramMetrics
-
-    var body: some View {
-        #if canImport(UIKit)
-        if let image = MonogramImageCache.shared.image(
-            name: name, size: metrics.diameter, scale: scale, outlined: metrics.outlined,
-            overhang: metrics.overhang
-        ) {
-            // Titled like the vertical-bar symbol item, for the overflow menu.
-            Label {
-                Text("Profile: \(name)")
-            } icon: {
-                Image(uiImage: image).renderingMode(.original)
-            }
-        } else {
-            ProfileAvatar(name: name, size: metrics.diameter, outlined: metrics.outlined)
-        }
-        #else
-        // Titled, so the Mac toolbar item has a label (overflow menu, Icon and Text
-        // mode, Voice Control) instead of an empty one.
-        Label {
-            Text("Profile: \(name)")
-        } icon: {
-            ProfileAvatar(name: name, size: metrics.diameter, outlined: metrics.outlined)
-        }
-        #endif
-    }
-}
 
 /// Everything that changes a rendered monogram's pixels.
 ///
@@ -1110,44 +516,3 @@ struct MonogramImageKey: Hashable {
         self.overhang = max(overhang, 0)
     }
 }
-
-#if canImport(UIKit)
-/// Rendered monogram images, so a profile switch or toolbar rebuild never re-renders one.
-@MainActor
-final class MonogramImageCache {
-    /// The process-wide cache used by ``MonogramLabel``.
-    static let shared = MonogramImageCache()
-
-    private var images: [MonogramImageKey: UIImage] = [:]
-
-    /// The monogram image for `name`, rendering it on first use.
-    ///
-    /// - Parameters:
-    ///   - name: Player display name.
-    ///   - size: Avatar diameter in points.
-    ///   - scale: Display scale; the image is rendered at this scale.
-    ///   - outlined: Whether the avatar draws its 1 pt rim.
-    ///   - overhang: Points the circle draws past its alignment rect on each side
-    ///     (``RootProfileButton/MonogramMetrics/overhang``).
-    /// - Returns: An original-colour image `size` points square, or nil if rendering fails.
-    func image(
-        name: String, size: CGFloat, scale: CGFloat, outlined: Bool = true, overhang: CGFloat = 0
-    ) -> UIImage? {
-        let key = MonogramImageKey(
-            name: name, size: size, scale: scale, outlined: outlined, overhang: overhang
-        )
-        if let cached = images[key] { return cached }
-        let renderer = ImageRenderer(content: ProfileAvatar(name: name, size: size, outlined: outlined))
-        renderer.scale = key.scale
-        guard var image = renderer.uiImage?.withRenderingMode(.alwaysOriginal) else { return nil }
-        if key.overhang > 0 {
-            // The bar lays out the alignment rect; the circle draws into its padding.
-            image = image.withAlignmentRectInsets(
-                UIEdgeInsets(top: 0, left: key.overhang, bottom: 0, right: key.overhang)
-            )
-        }
-        images[key] = image
-        return image
-    }
-}
-#endif

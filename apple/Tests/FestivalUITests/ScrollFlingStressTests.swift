@@ -1,6 +1,5 @@
 import CoreGraphics
 import Foundation
-import SwiftUI
 import Testing
 @testable import FestivalUI
 
@@ -102,12 +101,12 @@ struct ScrollObserverScopeTests {
     }
 
     @Test func nearViewportLatchesWithinReach() {
-        typealias Region = NearViewport<EmptyView, EmptyView>
-        let reach = Region.reach
-        #expect(Region.isNear(CGRect(x: 0, y: 0, width: 10, height: 10)))
-        #expect(Region.isNear(CGRect(x: 0, y: reach - 1, width: 10, height: 10)))
-        #expect(!Region.isNear(CGRect(x: 0, y: reach, width: 10, height: 10)))
-        #expect(!Region.isNear(CGRect(x: 0, y: -reach - 20, width: 10, height: 10)))
-        #expect(Region.isNear(CGRect(x: 0, y: -reach - 20, width: 10, height: 40)))
+        let reach = NearViewport.reach
+        #expect(NearViewport.isNear(CGRect(x: 0, y: 0, width: 10, height: 10)))
+        #expect(NearViewport.isNear(CGRect(x: 0, y: reach - 1, width: 10, height: 10)))
+        #expect(!NearViewport.isNear(CGRect(x: 0, y: reach, width: 10, height: 10)))
+        #expect(!NearViewport.isNear(CGRect(x: 0, y: -reach - 20, width: 10, height: 10)))
+        #expect(NearViewport.isNear(CGRect(x: 0, y: -reach - 20, width: 10, height: 40)))
+        #expect(!NearViewport.isNear(CGRect(x: 0, y: -reach - 10, width: 10, height: 10)))
     }
 }

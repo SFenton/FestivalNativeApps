@@ -52,11 +52,13 @@ Owner (#545): "Some Rivals subpages have QL that have entries for each song. Tho
 
 ## Canonical implementation
 
+Native Mac: `AKPageController.quickLinks` publishes the shared `QuickLinksController` from `apple/Sources/FestivalUI/Mac/AppKit/App/AKPageController.swift`; the shell's native menu is separate from the historical SwiftUI chooser. The focused top column wins; fewer than two sections keep the entry inert.
+
 | Sub-behavior | Apple | Android | Windows |
 |---|---|---|---|
 | Ordered model and tracker | `apple/Sources/FestivalCore/QuickLinks.swift` `QuickLinks` | `android/app/src/main/java/com/festivalscoretracker/android/core/quicklinks/QuickLinks.kt` `QuickLinks` | `windows/Festival.Core/Domain/QuickLinks.cs` `QuickLinks` |
 | Page controller and jump | `apple/Sources/FestivalUI/Common/QuickLinks/QuickLinksController.swift` `QuickLinksController` | `android/app/src/main/java/com/festivalscoretracker/android/ui/quicklinks/QuickLinksUi.kt` `QuickLinksController` | `windows/Festival.App/Controls/QuickLinksHost.cs` `QuickLinksHost` |
-| Native chooser | `apple/Sources/FestivalUI/Common/QuickLinks/QuickLinksToolbar.swift` `QuickLinksMenu` | `android/app/src/main/java/com/festivalscoretracker/android/ui/quicklinks/QuickLinksUi.kt` `QuickLinksAction` | `windows/Festival.App/Controls/QuickLinksMenuButton.cs` `QuickLinksMenuButton` |
+| Native chooser | AppKit `apple/Sources/FestivalUI/Mac/AppKit/App/AKMainMenu.swift` `AKMainMenu.populateQuickLinks`, shared by Go and `AKPageController.showQuickLinks`; UIKit `UKQuickLinks` below | `android/app/src/main/java/com/festivalscoretracker/android/ui/quicklinks/QuickLinksUi.kt` `QuickLinksAction` | `windows/Festival.App/Controls/QuickLinksMenuButton.cs` `QuickLinksMenuButton` |
 | Native chooser (UIKit mobile) | `apple/Sources/FestivalUI/UIKit/App/QuickLinks/UKQuickLinks.swift` `UKQuickLinks` (page binding; the bar item keeps the `UIMenu` for iPad, Duo and bars) and `UIKit/App/QuickLinks/UKPageToolMenu.swift` `UKPageToolMenuViewController` (the compact choice sheet the floating tool opens, R5; HIG sheets, lists and accessibility) | n/a | n/a |
 | Journey row lookup (R6: iOS 27 menus drop row identifiers, #662) | `apple/Apps/iOSUITests/FestivalApp.swift` `FestivalApp.quickLinkRow(_:label:in:)`: the row identifier or, when it is gone, the section's spoken title; `quickLinkRows(_:in:)` / `quickLinkSectionID(identifier:label:in:)` list a chooser's rows in order the same way. Only sheet-only journeys (`QuickLinksOrderJourneyTests`, `QuickLinksAccessibilityJourneyTests`, the iPhone floating-tool near-miss check) keep identifier-only queries. At AX5, use `FestivalApp.revealQuickLinkRow(_:label:in:)` to reveal rows below the fold (#689); it scrolls only the choice sheet, identified by `fst.page-tools.menu.close`. Leave native menus alone: a drag beside one closes it and `tap()` scrolls a menu row itself. | n/a (rows keep test tags) | n/a (rows keep automation IDs) |
 

@@ -20,8 +20,8 @@ enum SongRowProfileContent {
 }
 
 /// The decisions behind one Songs row (``SongRowView``): which score data applies, which
-/// profile content shows and what the indicator says. Shared by the SwiftUI row and the
-/// UIKit port, so both read the same score-index provenance rules.
+/// profile content shows and what the indicator says. Shared by native rows so they
+/// read the same score-index provenance rules.
 @MainActor
 struct SongRowPresentation {
     let song: Song

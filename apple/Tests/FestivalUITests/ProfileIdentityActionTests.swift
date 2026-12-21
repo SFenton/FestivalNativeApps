@@ -1,5 +1,5 @@
-import SwiftUI
 import Testing
+import FestivalDesign
 import FestivalCore
 import FestivalDesign
 @testable import FestivalUI

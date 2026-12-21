@@ -1,5 +1,7 @@
+import CoreGraphics
 import FestivalCore
-import SwiftUI
+import Foundation
+import Observation
 
 // MARK: - Pinned header edge fade
 
@@ -64,10 +66,16 @@ enum PinnedHeaderEdgeFade {
     }
 
     /// The mask gradient's stops: clear at the title's edge, opaque at the fade's end.
-    static let gradientStops: [Gradient.Stop] = [
-        Gradient.Stop(color: .black.opacity(opacity(at: 0)), location: 0),
-        Gradient.Stop(color: .black.opacity(opacity(at: 1)), location: 1),
+    static let gradientStops: [GradientStop] = [
+        GradientStop(opacity: opacity(at: 0), location: 0),
+        GradientStop(opacity: opacity(at: 1), location: 1),
     ]
+
+    /// An opacity and position along the shared row mask.
+    struct GradientStop: Equatable {
+        let opacity: Double
+        let location: CGFloat
+    }
 
     /// Largest believable system padding around a header's content.
     static let maximumHeaderInset: CGFloat = 24
@@ -266,7 +274,7 @@ final class PinnedHeaderEdgeFadeState {
     let legacyScrollTracking: Bool
     /// The scroll view's top content inset, where headers pin.
     fileprivate(set) var pinLine: CGFloat = 0
-    /// The List's top edge in global coordinates. SwiftUI lays the List out inside the
+    /// The List's top edge in global coordinates. The layout places the List inside the
     /// safe area, so this is where headers pin; its scroll view reaches up under the
     /// modal header by the top content inset.
     fileprivate(set) var listTop: CGFloat = 0
@@ -444,372 +452,7 @@ final class PinnedHeaderEdgeFadeState {
     }
 }
 
-// MARK: - Modifiers
-
-extension View {
-    /// Keep this `List`'s pinned section headers still and fade its rows out before they
-    /// reach them, inside a ``FestivalModal`` (issue #301). Pair it with
-    /// ``pinnedHeaderEdgeFadeHeader(_:first:)`` on each header and
-    /// ``pinnedHeaderEdgeFadeRow(_:first:background:)`` on each row.
-    ///
-    /// Turns the modal's own top fade into a hard edge (the rows fade themselves, and the
-    /// modal's ramp would otherwise dim the pinned header).
-    ///
-    /// - Parameters:
-    ///   - state: Readings shared with the headers and rows.
-    ///   - showsHeaders: Whether any section header is visible.
-    /// - Returns: The List with its pin line and scroll depth tracked.
-    func pinnedHeaderEdgeFadeList(_ state: PinnedHeaderEdgeFadeState, showsHeaders: Bool) -> some View {
-        modifier(PinnedHeaderListModifier(state: state, showsHeaders: showsHeaders))
-    }
-
-    /// Measure this pinned section header for ``pinnedHeaderEdgeFadeList(_:showsHeaders:)``;
-    /// the first header is also drawn at its pinned position from the start.
-    ///
-    /// - Parameters:
-    ///   - state: Readings shared with the List and its rows.
-    ///   - first: Whether this is the List's first header.
-    /// - Returns: The header, reporting its content's height (and, when first, its top).
-    func pinnedHeaderEdgeFadeHeader(_ state: PinnedHeaderEdgeFadeState, first: Bool) -> some View {
-        modifier(PinnedSectionHeaderModifier(state: state, first: first))
-    }
-
-    /// Fade this row, its row background and its separator out before they reach the
-    /// List's pinned section header.
-    ///
-    /// The system separator is drawn outside any SwiftUI mask, so it would pass under the
-    /// pinned header (issue #322). The row hides it and draws the same line, from its
-    /// `.listRowSeparatorLeading` to its `.listRowSeparatorTrailing` guide at the bottom
-    /// of its cell, in its masked row background.
-    ///
-    /// - Parameters:
-    ///   - state: Readings shared with the List and its headers.
-    ///   - first: Whether this is the first row of the List's first section. Its row
-    ///     background, which fills the row's whole cell, measures where the cell starts:
-    ///     right under the first header's band.
-    ///   - background: The row background (`listRowBackground`).
-    /// - Returns: The row, masked near the header.
-    func pinnedHeaderEdgeFadeRow(
-        _ state: PinnedHeaderEdgeFadeState, first: Bool = false, background: some View = Color.clear
-    ) -> some View {
-        modifier(PinnedHeaderRowModifier(state: state, first: first, background: background))
-    }
-}
-
-/// One row of a pinned-header sheet list: masks the row content and its background (with
-/// the row's own separator) under the pinned header.
-private struct PinnedHeaderRowModifier<Background: View>: ViewModifier {
-    let state: PinnedHeaderEdgeFadeState
-    let first: Bool
-    let background: Background
-    /// Global x of the content's `.listRowSeparatorLeading` guide.
-    @State private var leadingGuide: CGFloat?
-    /// Global x of the content's `.listRowSeparatorTrailing` guide.
-    @State private var trailingGuide: CGFloat?
-    /// Global frame of the row background (the whole cell).
-    @State private var backgroundFrame: CGRect?
-    @Environment(\.layoutDirection) private var layoutDirection
-
-    func body(content: Content) -> some View {
-        let span = leadingGuide.flatMap { leading in
-            trailingGuide.flatMap { trailing in
-                backgroundFrame.flatMap {
-                    PinnedHeaderEdgeFade.separatorSpan(
-                        leading: leading, trailing: trailing, background: $0,
-                        toRowEdge: PinnedHeaderEdgeFade.separatorRunsToRowEdge,
-                        rightToLeft: layoutDirection == .rightToLeft
-                    )
-                }
-            }
-        }
-        content
-            .overlay(alignment: Alignment(horizontal: .listRowSeparatorLeading, vertical: .top)) {
-                SeparatorGuideMarker { leadingGuide = $0 }
-            }
-            .overlay(alignment: Alignment(horizontal: .listRowSeparatorTrailing, vertical: .top)) {
-                SeparatorGuideMarker { trailingGuide = $0 }
-            }
-            .modifier(PinnedHeaderRowMask(state: state))
-            .listRowSeparator(.hidden)
-            .listRowBackground(
-                background
-                    .overlay(alignment: .bottomLeading) { PinnedHeaderRowSeparator(span: span) }
-                    .modifier(PinnedHeaderRowMask(state: state, locatesScrollView: false))
-                    .background {
-                        Color.clear
-                            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
-                                backgroundFrame = $0
-                            }
-                            .accessibilityHidden(true)
-                    }
-                    .background {
-                        if first {
-                            Color.clear
-                                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: {
-                                    state.setFirstRowTop($0)
-                                }
-                                .accessibilityHidden(true)
-                        }
-                    }
-            )
-    }
-}
-
-/// A zero-width marker that reports its global x: placed on one of a row's separator
-/// guides, it reads where the List would start or end the row's separator. The x does
-/// not change while scrolling, so it settles once per row layout.
-private struct SeparatorGuideMarker: View {
-    let onChange: (CGFloat) -> Void
-
-    var body: some View {
-        Color.clear
-            .frame(width: 0, height: 0)
-            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minX } action: { onChange($0) }
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
-    }
-}
-
-/// The row separator drawn inside a pinned-header row's masked background.
-private struct PinnedHeaderRowSeparator: View {
-    /// Left and right ends in the background's coordinates; nil draws nothing.
-    let span: ClosedRange<CGFloat>?
-
-    var body: some View {
-        PinnedHeaderRowSeparatorShape(span: span)
-            .fill(Self.color)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
-    }
-
-    /// The system separator color (the List's own separator color).
-    static var color: Color {
-        #if canImport(UIKit)
-        Color(uiColor: .separator)
-        #else
-        Color(nsColor: .separatorColor)
-        #endif
-    }
-}
-
-/// A ``PinnedHeaderEdgeFade/separatorThickness`` line along the bottom of its frame,
-/// across `span`. Shapes are not mirrored in right-to-left layouts, so the span's
-/// left-to-right ends stay true in both directions.
-private struct PinnedHeaderRowSeparatorShape: Shape {
-    let span: ClosedRange<CGFloat>?
-
-    func path(in rect: CGRect) -> Path {
-        guard let span else { return Path() }
-        let thickness = PinnedHeaderEdgeFade.separatorThickness
-        return Path(CGRect(
-            x: rect.minX + span.lowerBound, y: rect.maxY - thickness,
-            width: span.upperBound - span.lowerBound, height: thickness
-        ))
-    }
-}
-
-/// Tracks the List's position, pin line and fade depth, and hands the modal a hard top
-/// edge.
-private struct PinnedHeaderListModifier: ViewModifier {
-    let state: PinnedHeaderEdgeFadeState
-    let showsHeaders: Bool
-    @ScrollEdgeHardEdge private var hardEdge
-
-    private var fade: CGFloat { PinnedHeaderEdgeFade.height(hardEdge: hardEdge) }
-
-    func body(content: Content) -> some View {
-        content
-            .modifier(PinnedHeaderScrollReader(state: state))
-            .onChange(of: fade, initial: true) { _, fade in
-                state.setFade(fade)
-            }
-            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: {
-                state.setListTop($0)
-            }
-            .preference(key: ModalTopEdgeFadeRampKey.self, value: 0)
-            .onChange(of: showsHeaders, initial: true) { _, shows in
-                state.setShowsHeaders(shows)
-            }
-    }
-}
-
-/// Reads the pin line and scroll offset from the scroll geometry on iOS 18 / macOS 15
-/// and later. Otherwise (``PinnedHeaderEdgeFadeState/legacyScrollTracking``) the rows'
-/// locators hand the List's platform scroll view to the state, which follows it; until
-/// then the top safe-area inset stands in for the pin line.
-private struct PinnedHeaderScrollReader: ViewModifier {
-    let state: PinnedHeaderEdgeFadeState
-
-    func body(content: Content) -> some View {
-        if #available(iOS 18.0, macOS 15.0, *), !state.legacyScrollTracking {
-            content.onScrollGeometryChange(for: ScrollReading.self) { geometry in
-                ScrollReading(
-                    inset: geometry.contentInsets.top,
-                    offset: geometry.contentOffset.y + geometry.contentInsets.top
-                )
-            } action: { _, reading in
-                state.setScroll(inset: reading.inset, offset: reading.offset)
-            }
-        } else {
-            content.background {
-                Color.clear
-                    .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: {
-                        state.setFallbackPinLine($0)
-                    }
-                    .accessibilityHidden(true)
-            }
-        }
-    }
-}
-
-/// One scroll-geometry sample.
-private struct ScrollReading: Equatable {
-    let inset: CGFloat
-    let offset: CGFloat
-}
-
-/// One header measurement: its content's laid-out global top (first header only) and
-/// height.
-private struct HeaderReading: Equatable {
-    let top: CGFloat?
-    let height: CGFloat
-}
-
-/// Measures a header and, for the first one, draws it lifted over the gap above it.
-///
-/// The lift is a visual effect, so it moves neither the header's layout nor the
-/// measurement taken outside it.
-private struct PinnedSectionHeaderModifier: ViewModifier {
-    let state: PinnedHeaderEdgeFadeState
-    let first: Bool
-
-    func body(content: Content) -> some View {
-        let first = first
-        let pinTop = state.listTop
-        let layout = state.headerLayout
-        content
-            .visualEffect { effect, proxy in
-                effect.offset(y: first ? -PinnedHeaderEdgeFade.lift(
-                    contentTop: proxy.frame(in: .global).minY, pinLine: pinTop, layout: layout
-                ) : 0)
-            }
-            .onGeometryChange(for: HeaderReading.self) { proxy in
-                let frame = proxy.frame(in: .global)
-                return HeaderReading(top: first ? frame.minY : nil, height: frame.height)
-            } action: { reading in
-                state.setHeaderHeight(reading.height)
-                if let top = reading.top { state.setFirstHeaderTop(top) }
-            }
-            .modifier(MacHeaderSeparator())
-    }
-}
-
-/// Keeps the full-width line an AppKit List draws under each section header (#322).
-///
-/// The table draws that line only while some row in it shows a separator; pinned-header
-/// rows hide theirs (they draw their own inside the fade), so the header asks for it.
-/// UIKit headers never draw one, so iOS and iPadOS are unchanged.
-private struct MacHeaderSeparator: ViewModifier {
-    func body(content: Content) -> some View {
-        #if os(macOS)
-        content.listRowSeparator(.visible)
-        #else
-        content
-        #endif
-    }
-}
-
-/// Masks one row (its content, or its background with the row's separator) above the
-/// pinned header's bottom edge, with the fade below it.
-///
-/// The row reports its global top only while it is near the edge
-/// (``PinnedHeaderEdgeFadeState/rowLimit``, read from a lock box because SwiftUI may keep
-/// an earlier geometry closure), and the cut is computed here from the observed edge and
-/// depth. A row clear of the edge reads neither, so the scroll-driven depth re-renders
-/// only the rows near the header (issue #553). The mask keeps the same structure in every
-/// state (a gradient band under a shape that covers everything below it, or the whole
-/// row when the row is clear of the edge), so a row crossing the edge never rebuilds.
-/// A row wholly in the cut leaves the accessibility tree
-/// (``PinnedHeaderEdgeFade/hiddenInCut(rowTop:rowHeight:edge:visibleTop:)``).
-private struct PinnedHeaderRowMask: ViewModifier {
-    let state: PinnedHeaderEdgeFadeState
-    /// Whether this view hands the List's platform scroll view to the state on the legacy
-    /// path (the row content does; its background need not).
-    var locatesScrollView = true
-    @State private var row: PinnedHeaderEdgeFade.RowSpan?
-
-    func body(content: Content) -> some View {
-        let limit = state.rowLimit
-        let mask = row.map { row in
-            let depth = state.depth
-            let top = row.top - state.origin
-            return (
-                cut: PinnedHeaderEdgeFade.cut(rowTop: top, edge: state.edge, depth: depth), depth: depth,
-                hidden: PinnedHeaderEdgeFade.hiddenInCut(rowTop: top, rowHeight: row.height, edge: state.edge, visibleTop: 0)
-            )
-        }
-        let depth = mask?.depth ?? PinnedHeaderEdgeFade.height
-        let cut = mask?.cut
-        content
-            .onGeometryChange(for: PinnedHeaderEdgeFade.RowSpan?.self) { proxy in
-                let frame = proxy.frame(in: .global)
-                return frame.minY < limit.value ? .init(top: frame.minY, height: frame.height) : nil
-            } action: { span in
-                row = span
-            }
-            .mask { PinnedHeaderFadeMask(cut: cut, depth: depth) }
-            // Wholly in the cut: no VoiceOver stop (scroll-edge R7, issue #459).
-            .accessibilityHidden(while: mask?.hidden ?? false)
-            .background {
-                if locatesScrollView && state.legacyScrollTracking {
-                    ListScrollViewLocator { state.attachLegacyScrollView($0) }
-                        .accessibilityHidden(true)
-                }
-            }
-    }
-}
-
 // MARK: - Floating section bar (Songs)
-
-extension View {
-    /// Fade this `List` row out under a section title drawn over the List (Songs' floating
-    /// section bar, iOS 26 and later; issues #10, #298), with the shared ramp. Apply it to
-    /// every row's content, inside the row's `listRow…` traits.
-    ///
-    /// Each row masks itself, never the whole List: an alpha mask around a `List` makes
-    /// SwiftUI drive the scroll view's insets from its own safe area, which lags UIKit's
-    /// during the large-title and tab-bar transitions. Near the top the large title then
-    /// snapped closed as the tab bar expanded, jumped back and forth under the finger and
-    /// came to rest part-way (issue #383, iOS 26 and 27). A cell's own mask leaves the
-    /// List's scroll view alone, like the Notifications rows
-    /// (``pinnedHeaderEdgeFadeRow(_:first:background:)``).
-    ///
-    /// Inactive (at rest, or with no sections) nothing is masked, so the first rows stay
-    /// fully drawn.
-    ///
-    /// - Parameters:
-    ///   - edge: The title's bottom edge in global coordinates.
-    ///   - active: Rows have scrolled under the title.
-    ///   - depthLimit: Reads the deepest the fade may reach, so it never dims an incoming
-    ///     title or a landed section's first row (R8); nil for the full ramp. Only rows
-    ///     near the edge call it.
-    ///   - rowLimit: Box shared by the List's rows: a row reports its global top only
-    ///     above this line (``PinnedHeaderEdgeFade/rowLimit(edge:active:)``), read from a
-    ///     lock box because SwiftUI may keep an earlier geometry closure.
-    ///   - hidesWhenCut: Leave the accessibility tree while wholly in the cut on screen
-    ///     (``PinnedHeaderEdgeFade/hiddenInCut(rowTop:rowHeight:edge:visibleTop:)``,
-    ///     scroll-edge R7). False for an in-list section title, which keeps its heading
-    ///     under the bar (`section-headers`).
-    /// - Returns: The masked row.
-    func pinnedHeaderEdgeFadeRowMask(
-        edge: CGFloat, active: Bool, depthLimit: PinnedHeaderEdgeFade.RowMaskDepth, rowLimit: TopInset,
-        hidesWhenCut: Bool = true
-    ) -> some View {
-        modifier(PinnedTitleRowMask(
-            edge: edge, active: active, depthLimit: depthLimit, rowLimit: rowLimit, hidesWhenCut: hidesWhenCut
-        ))
-    }
-}
 
 extension PinnedHeaderEdgeFade {
     /// Reads a floating title's fade depth limit for one row mask
@@ -853,123 +496,19 @@ extension PinnedHeaderEdgeFade {
     }
 }
 
-/// Masks one List row above a floating title's bottom edge, with the fade below it.
-///
-/// The row reports its global top only while it is above the shared
-/// ``PinnedHeaderEdgeFade/rowLimit(edge:active:)`` line, so rows clear of the title never
-/// re-render while scrolling. Only such a row reads the fade's depth limit, which moves
-/// every frame while a section title passes the bar: read by every row, it re-rendered
-/// and redrew every visible row's mask each of those frames (issue #553). The mask keeps
-/// the same structure in every state, so a row crossing the edge or a settings change
-/// never rebuilds it.
-private struct PinnedTitleRowMask: ViewModifier {
-    let edge: CGFloat
-    let active: Bool
-    /// The depth limit (``PinnedHeaderEdgeFade/RowMaskDepth``), read only near the edge.
-    let depthLimit: PinnedHeaderEdgeFade.RowMaskDepth
-    let rowLimit: TopInset
-    /// Leave the accessibility tree while wholly in the cut (rows, not titles).
-    let hidesWhenCut: Bool
-    @State private var row: PinnedHeaderEdgeFade.RowSpan?
-    @ScrollEdgeHardEdge private var hardEdge
-
-    func body(content: Content) -> some View {
-        let fade = PinnedHeaderEdgeFade.height(hardEdge: hardEdge)
-        let near = active ? row : nil
-        let depth = PinnedHeaderEdgeFade.rowMaskDepth(near: near != nil, fade: fade, limit: depthLimit.read)
-        let cut = near.flatMap {
-            PinnedHeaderEdgeFade.cut(rowTop: $0.top, edge: edge, depth: depth)
-        }
-        // Global coordinates: the window's top is the visible top.
-        let hidden = hidesWhenCut && near.map {
-            PinnedHeaderEdgeFade.hiddenInCut(rowTop: $0.top, rowHeight: $0.height, edge: edge, visibleTop: 0)
-        } == true
-        let limit = rowLimit
-        let _ = limit.value = PinnedHeaderEdgeFade.rowLimit(edge: edge, active: active)
-        content
-            .onGeometryChange(for: PinnedHeaderEdgeFade.RowSpan?.self) { proxy in
-                let frame = proxy.frame(in: .global)
-                return frame.minY < limit.value ? .init(top: frame.minY, height: frame.height) : nil
-            } action: { span in
-                row = span
-            }
-            .mask { PinnedHeaderFadeMask(cut: cut, depth: depth) }
-            // Wholly in the cut: no VoiceOver stop (scroll-edge R7, issue #459).
-            .accessibilityHidden(while: hidden)
-    }
-}
-
-// MARK: - Mask
-
-/// The one row mask under a pinned section title: clear above `cut`, a linear ramp
-/// ``PinnedHeaderEdgeFade/gradientStops`` `depth` points deep below it, opaque after.
-/// With no `cut` everything is drawn. The gradient band sits under the opaque shape when
-/// inactive, so it changes nothing there.
-///
-/// The band is never laid out empty (``bandHeight(depth:)``): a band that collapsed to
-/// 0 pt whenever the fade had no depth (at the top, or a title landed on the bar) and
-/// grew back made SwiftUI rebuild the masked List's layer, and the List briefly counted
-/// its top inset twice (issue #383: 170 → 344 pt on iOS 27). Near the top that collapsed
-/// the expanding large title again, so the header jumped back and forth under the
-/// finger.
-struct PinnedHeaderFadeMask: View {
-    /// Where the pinned title's bottom edge crosses this view, in local points; nil when
-    /// no part of the view reaches it.
-    let cut: CGFloat?
-    /// Current depth of the ramp below the edge (0: a hard edge).
-    let depth: CGFloat
-
-    /// The thinnest the gradient band is laid out, in points.
+/// The minimum layout band for the pinned-header mask, independent of a renderer.
+enum PinnedHeaderFadeMask {
+    /// The thinnest band laid out, so it never leaves the render tree.
     static let minimumBandHeight: CGFloat = 1
 
-    /// The gradient band's laid-out height for a ramp `depth` points deep.
-    ///
-    /// At least ``minimumBandHeight``, so the band never leaves the render tree. Any part
-    /// below `depth` lies under the opaque shape (which starts at `cut + depth`), so a
-    /// 0 pt depth still draws a hard edge.
-    ///
-    /// - Parameter depth: The ramp's depth; negative or non-finite counts as 0.
-    /// - Returns: The band height.
+    /// The band height for a ramp; a non-finite depth is treated as zero.
     static func bandHeight(depth: CGFloat) -> CGFloat {
         max(minimumBandHeight, depth.isFinite ? depth : 0)
     }
-
-    var body: some View {
-        ZStack(alignment: .top) {
-            LinearGradient(stops: PinnedHeaderEdgeFade.gradientStops, startPoint: .top, endPoint: .bottom)
-                .frame(height: Self.bandHeight(depth: depth))
-                .frame(maxWidth: .infinity)
-                .padding(.horizontal, -BelowCutShape.far)
-                .offset(y: cut ?? 0)
-            BelowCutShape(cut: cut.map { $0 + max(0, depth) })
-        }
-        .accessibilityHidden(true)
-    }
 }
 
-/// Everything from `cut` (local points) down, or everything when `cut` is nil. The path
-/// reaches past the frame's sides and bottom so content drawn outside its frame (a
-/// pressed highlight, a marquee) is not clipped.
-private struct BelowCutShape: Shape {
-    static let far: CGFloat = 10_000
-
-    let cut: CGFloat?
-
-    func path(in rect: CGRect) -> Path {
-        let far = Self.far
-        let top = cut.map { rect.minY + $0 } ?? (rect.minY - far)
-        return Path(CGRect(
-            x: rect.minX - far, y: top, width: rect.width + 2 * far, height: max(0, rect.maxY + far - top)
-        ))
-    }
-}
-
-// MARK: - Modal ramp override
-
-/// Lets a modal's content replace the modal's top-fade ramp height (issue #301): a List
-/// whose rows fade under its own pinned headers asks for 0, a hard edge under the modal
-/// header, so the ramp never dims those headers.
-struct ModalTopEdgeFadeRampKey: PreferenceKey {
+/// The least ramp requested by nested modal content; zero requests a hard edge.
+enum ModalTopEdgeFadeRampKey {
     static let defaultValue: CGFloat? = nil
 
     static func reduce(value: inout CGFloat?, nextValue: () -> CGFloat?) {

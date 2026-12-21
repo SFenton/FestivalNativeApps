@@ -1,5 +1,5 @@
 import Foundation
-import SwiftUI
+import Observation
 import FestivalCore
 
 // MARK: - Model
@@ -12,8 +12,8 @@ import FestivalCore
 /// the web's 250 ms debounce, then call the allowlisted account and band searches in
 /// parallel whatever the scope (web `useUnifiedSearch`; the scope only filters what
 /// shows), each section settling on its own. Each new query cancels the previous run
-/// (the view drives ``search(session:)`` from `.task(id: query)`), so older responses
-/// never replace newer ones.
+/// (the view drives ``search(session:)`` from `.task(id: query)`); generation guards
+/// also reject late responses from work that ignores cancellation.
 @MainActor @Observable
 final class GlobalSearchModel {
     /// Load state of one result section.
@@ -27,7 +27,11 @@ final class GlobalSearchModel {
     /// What this surface searches; fixed for its lifetime.
     let targets: GlobalSearchTargets
     /// Text in the search field.
-    var query = ""
+    var query = "" {
+        didSet {
+            if query != oldValue { invalidate() }
+        }
+    }
     /// Active scope; "All" by default (HIG: start broad).
     var scope: GlobalSearchScope = .all
 
@@ -39,12 +43,16 @@ final class GlobalSearchModel {
     private(set) var bandState = SectionState.idle
     /// Bumped to rerun the same query (keyboard Search after a failure, or a
     /// service-status automatic retry).
-    private(set) var retryRevision = 0
+    private(set) var retryRevision = 0 {
+        didSet { invalidate() }
+    }
     private var catalogue: [Song]?
     /// Publication the catalogue was read under; a new publication reloads it.
     private var catalogueRevision: Int?
     private var catalogueSyncRevision = -1
     private var allowsNetworkSearch = true
+    private var searchGeneration = 0
+    private var catalogueRefreshGeneration = 0
 
     /// Create the state for one surface.
     ///
@@ -70,6 +78,7 @@ final class GlobalSearchModel {
         query = ""
         scope = .all
         allowsNetworkSearch = true
+        invalidate()
         clearResults()
     }
 
@@ -112,13 +121,22 @@ final class GlobalSearchModel {
     /// Search the surface's targets (songs, players and bands, or players and bands) for
     /// the current query.
     ///
-    /// - Parameter session: Shared app session (catalogue and API client).
-    func search(session: FestivalSession) async {
+    /// - Parameters:
+    ///   - session: Shared app session (catalogue and API client).
+    ///   - loadCatalogue: An optional catalogue reader; otherwise use the session's
+    ///     committed or live catalogue.
+    func search(session: FestivalSession, loadCatalogue: (@MainActor () async throws -> [Song])? = nil) async {
+        guard !Task.isCancelled else { return }
+        searchGeneration &+= 1
+        let generation = searchGeneration
         guard let query = GlobalSearch.effectiveQuery(query) else {
             clearResults()
             return
         }
-        if targets.searchesSongs { await searchSongs(query, session: session) }
+        if targets.searchesSongs {
+            await searchSongs(query, session: session, generation: generation, loadCatalogue: loadCatalogue)
+            guard isCurrent(generation) else { return }
+        }
         if !allowsNetworkSearch {
             players = []
             bands = []
@@ -133,6 +151,7 @@ final class GlobalSearchModel {
         } catch {
             return
         }
+        guard isCurrent(generation) else { return }
         let client: FestivalAPI
         do {
             client = try session.client()
@@ -153,7 +172,7 @@ final class GlobalSearchModel {
                 })
             }
             for await result in group {
-                guard !Task.isCancelled else { return }
+                guard isCurrent(generation) else { return }
                 switch result {
                 case let .players(outcome):
                     apply(outcome, rows: &players, state: &playerState)
@@ -192,28 +211,38 @@ final class GlobalSearchModel {
     }
 
     /// Filter the local catalogue, loading it once per surface and publication.
-    private func searchSongs(_ query: String, session: FestivalSession) async {
+    private func searchSongs(
+        _ query: String, session: FestivalSession, generation: Int,
+        loadCatalogue: (@MainActor () async throws -> [Song])?
+    ) async {
+        guard isCurrent(generation) else { return }
         if catalogue == nil || catalogueRevision != session.publicationRevision
             || catalogueSyncRevision != session.catalogRevision {
             songState = .loading
             do {
-                if let current = session.committedCatalogPayload,
+                let loaded: [Song]
+                if let loadCatalogue {
+                    loaded = try await loadCatalogue()
+                } else if let current = session.committedCatalogPayload,
                    !current.isStale,
                    current.observedPublicationId == session.publicationId {
-                    catalogue = current.catalog.songs
+                    loaded = current.catalog.songs
                 } else {
-                    catalogue = try await session.catalog().catalog.songs
+                    loaded = try await session.catalog().catalog.songs
                 }
+                guard isCurrent(generation) else { return }
+                catalogue = loaded
                 // Read after the load: `catalog()` may itself observe a new publication.
                 catalogueRevision = session.publicationRevision
                 catalogueSyncRevision = session.catalogRevision
             } catch {
-                guard !Task.isCancelled else { return }
+                guard isCurrent(generation) else { return }
                 songs = []
                 songState = .failed(ServiceIssue(error))
                 return
             }
         }
+        guard isCurrent(generation) else { return }
         songs = GlobalSearch.songs(in: catalogue ?? [], matching: query)
         songState = .ready
     }
@@ -224,8 +253,10 @@ final class GlobalSearchModel {
         guard targets.searchesSongs, GlobalSearch.effectiveQuery(query) != nil else {
             return
         }
+        catalogueRefreshGeneration &+= 1
+        let generation = catalogueRefreshGeneration
         try? await Task.sleep(for: .milliseconds(250))
-        guard !Task.isCancelled,
+        guard !Task.isCancelled, generation == catalogueRefreshGeneration,
               let payload = session.committedCatalogPayload,
               !payload.isStale,
               payload.observedPublicationId == session.publicationId else { return }
@@ -254,6 +285,17 @@ final class GlobalSearchModel {
             players: Self.outcome(playerState, count: players.count),
             bands: Self.outcome(bandState, count: bands.count)
         )
+    }
+
+    /// Invalidates outstanding work as soon as the field or retry changes, even before a new task starts.
+    private func invalidate() {
+        searchGeneration &+= 1
+        catalogueRefreshGeneration &+= 1
+    }
+
+    /// A later field edit or search also wins when an earlier read ignores cancellation.
+    private func isCurrent(_ generation: Int) -> Bool {
+        !Task.isCancelled && generation == searchGeneration
     }
 
     /// Map a section state to its outcome for the shared rules.

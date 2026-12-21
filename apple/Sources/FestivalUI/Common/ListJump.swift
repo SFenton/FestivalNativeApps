@@ -1,4 +1,6 @@
-import SwiftUI
+import CoreGraphics
+import Foundation
+import Observation
 
 // MARK: - Far list jumps
 
@@ -56,14 +58,12 @@ enum ListJump {
     @MainActor
     static func teleport(setOpacity: @escaping @MainActor (Double) -> Void,
                          scroll: @escaping @MainActor () -> Void) async {
-        var instant = Transaction()
-        instant.disablesAnimations = true
-        withAnimation(.easeOut(duration: fadeOut)) { setOpacity(0) }
+        setOpacity(0)
         try? await Task.sleep(for: .seconds(fadeOut))
-        withTransaction(instant) { scroll() }
+        scroll()
         try? await Task.sleep(for: correction)
-        withTransaction(instant) { scroll() }
-        withAnimation(.easeIn(duration: fadeIn)) { setOpacity(1) }
+        scroll()
+        setOpacity(1)
     }
 }
 
@@ -96,18 +96,5 @@ final class ListJumpFade {
     /// - Parameter scroll: The `scrollTo` call.
     func teleport(_ scroll: @escaping @MainActor () -> Void) async {
         await ListJump.teleport(setOpacity: { [weak self] in self?.opacity = $0 }, scroll: scroll)
-    }
-}
-
-/// Applies a ``ListJumpFade``'s opacity and records the list's visible height.
-struct ListJumpFadeEffect: ViewModifier {
-    let fade: ListJumpFade
-
-    func body(content: Content) -> some View {
-        content
-            .opacity(fade.opacity)
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
-                fade.viewportHeight = height
-            }
     }
 }

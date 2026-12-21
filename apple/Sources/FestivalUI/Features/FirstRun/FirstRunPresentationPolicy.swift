@@ -5,7 +5,7 @@ import FestivalCore
 // MARK: - Presentation policy
 
 /// When a page's first-run carousel shows: the gate facts and the slide choice the
-/// SwiftUI ``FirstRunPageModifier`` and the UIKit port both use.
+/// native first-run presenters both use.
 enum FirstRunPresentationPolicy {
     /// Current gate facts.
     ///

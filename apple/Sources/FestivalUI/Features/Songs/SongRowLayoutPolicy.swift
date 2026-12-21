@@ -1,5 +1,4 @@
 import CoreGraphics
-import SwiftUI
 
 // MARK: - Row layout
 
@@ -8,7 +7,7 @@ import SwiftUI
 /// tall) instead of under it (the web's mobile row), decided from the row's actual
 /// width like the web's container-width `resolveCompactRowMode`.
 ///
-/// Opt-in per shell through ``SwiftUI/EnvironmentValues/songRowsAllowSingleLine``:
+/// Opt-in per shell:
 /// the Mac turns it on (HIG Designing for macOS: "Use large displays to show more
 /// content … while keeping information density comfortable"); iPhone and iPad keep
 /// their layout until their lanes adopt it.
@@ -55,10 +54,4 @@ enum SongRowLayoutPolicy {
             + shopSlotWidth + shopSlotGap
         return width >= needed
     }
-}
-
-extension EnvironmentValues {
-    /// Whether Songs rows may put instrument chips beside the title when they fit
-    /// (``SongRowLayoutPolicy``); set by the Mac shell.
-    @Entry var songRowsAllowSingleLine = false
 }

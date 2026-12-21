@@ -820,11 +820,14 @@ extension UKSongsViewController {
     /// A group's unpinned header frame in content coordinates for section navigation.
     /// Pinning changes the supplementary's viewport-relative frame, never its first row's position.
     func navigationHeaderFrame(forGroup index: Int) -> CGRect? {
-        guard let section = sectionIndex(forGroup: index) else { return nil }
+        // The diffable snapshot can be ahead of the collection during a layout transition.
+        guard let section = sectionIndex(forGroup: index), section < collectionView.numberOfSections,
+              collectionView.numberOfItems(inSection: section) > 0 else { return nil }
         let headerPath = IndexPath(item: 0, section: section)
-        guard let header = collectionView.layoutAttributesForSupplementaryElement(
+        guard let firstRow = collectionView.layoutAttributesForItem(at: headerPath),
+              let header = collectionView.collectionViewLayout.layoutAttributesForSupplementaryView(
             ofKind: UKSongsSectionHeaderView.kind, at: headerPath
-        ), let firstRow = collectionView.layoutAttributesForItem(at: headerPath) else { return nil }
+        ) else { return nil }
         let liveHeader = collectionView.supplementaryView(
             forElementKind: UKSongsSectionHeaderView.kind, at: headerPath
         )

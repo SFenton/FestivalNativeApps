@@ -1,5 +1,4 @@
 import CoreGraphics
-import SwiftUI
 import Testing
 @testable import FestivalCore
 @testable import FestivalUI
@@ -14,7 +13,7 @@ private enum DualLayouts {
 
     static let halfFoldPortrait = DeviceLayout.resolve(LayoutSignals(
         size: CGSize(width: 669, height: 951), widthClass: .regular,
-        safeAreaInsets: EdgeInsets(top: 44, leading: 0, bottom: 20, trailing: 0),
+        safeAreaInsets: FestivalEdgeInsets(top: 44, leading: 0, bottom: 20, trailing: 0),
         hinge: .partiallyOpen, divisions: [innerPortraitFold]
     ), dualSource: true)
     static let unfoldedPortrait = DeviceLayout.resolve(LayoutSignals(
@@ -30,12 +29,12 @@ private enum DualLayouts {
     ))
     static let folded = DeviceLayout.resolve(LayoutSignals(
         size: CGSize(width: 466, height: 678), widthClass: .compact,
-        safeAreaInsets: EdgeInsets(top: 0, leading: 0, bottom: 34, trailing: 84),
+        safeAreaInsets: FestivalEdgeInsets(top: 0, leading: 0, bottom: 34, trailing: 84),
         verticalBarEdge: .trailing, hinge: .closed
     ))
     static let iPhone = DeviceLayout.resolve(LayoutSignals(
         size: CGSize(width: 402, height: 874), widthClass: .compact,
-        safeAreaInsets: EdgeInsets(top: 62, leading: 0, bottom: 34, trailing: 0)
+        safeAreaInsets: FestivalEdgeInsets(top: 62, leading: 0, bottom: 34, trailing: 0)
     ))
     static let iPad = DeviceLayout.resolve(LayoutSignals(
         size: CGSize(width: 834, height: 1194), widthClass: .regular, usesSidebarShell: true
@@ -132,7 +131,7 @@ func dualSourceNeedsRoom(height: CGFloat) {
 @Test func debugHalfPortraitOnOuterDisplay() throws {
     let observed = LayoutSignals(
         size: CGSize(width: 466, height: 678), widthClass: .compact,
-        safeAreaInsets: EdgeInsets(top: 0, leading: 0, bottom: 34, trailing: 84),
+        safeAreaInsets: FestivalEdgeInsets(top: 0, leading: 0, bottom: 34, trailing: 84),
         verticalBarEdge: .trailing, hinge: .closed
     )
     let layout = DeviceLayout.resolve(DebugDuoPose.halfPortrait.apply(to: observed), dualSource: true)

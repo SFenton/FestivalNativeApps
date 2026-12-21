@@ -1,9 +1,7 @@
 import CoreGraphics
-import Combine
 import Foundation
 import Observation
 import OSLog
-import SwiftUI
 import FestivalCore
 import FestivalDesign
 
@@ -463,6 +461,7 @@ final class ArtworkCarouselEngine {
 
     @ObservationIgnored
     private weak var session: FestivalSession?
+    private let motionDate: () -> Date
     @ObservationIgnored
     private var failedArtwork: Set<String> = []
     @ObservationIgnored
@@ -488,8 +487,10 @@ final class ArtworkCarouselEngine {
     /// - Parameters:
     ///   - session: Artwork cache owner (held weakly).
     ///   - preview: Synthetic decoded image for offline hosted snapshots.
-    init(session: FestivalSession, preview: CGImage? = nil) {
+    ///   - motionDate: Layer timestamp source, paired with the dwell clock in deterministic tests.
+    init(session: FestivalSession, preview: CGImage? = nil, motionDate: @escaping () -> Date = { .now }) {
         self.session = session
+        self.motionDate = motionDate
         state = ArtworkBackdropState(preview: preview)
     }
 
@@ -498,8 +499,8 @@ final class ArtworkCarouselEngine {
     /// - Parameters:
     ///   - session: Artwork cache owner held weakly by the engine.
     ///   - state: Existing visible and standby layers.
-    init(session: FestivalSession, state: ArtworkBackdropState) {
-        self.session = session
+    convenience init(session: FestivalSession, state: ArtworkBackdropState) {
+        self.init(session: session)
         self.state = state
     }
 
@@ -551,9 +552,9 @@ final class ArtworkCarouselEngine {
             if paths.isEmpty || policy.reduceTransparency {
                 state.clear()
             } else if !policy.activeScene {
-                state.pauseForDeactivation()
+                state.pauseForDeactivation(now: motionDate())
             } else {
-                state.pauseMotion()
+                state.pauseMotion(now: motionDate())
             }
             return
         }
@@ -587,18 +588,18 @@ final class ArtworkCarouselEngine {
             guard !Task.isCancelled else { return }
             session.markVisibleArtworkSettled()
         }
-        state.resumeFades()
+        state.resumeFades(now: motionDate())
         guard policy.mayAnimate else {
-            state.pauseMotion()
+            state.pauseMotion(now: motionDate())
             return
         }
         guard let motion = ArtworkMotionPreset.all.randomElement() else {
             Self.log.error("Artwork motion presets unavailable")
-            state.pauseMotion()
+            state.pauseMotion(now: motionDate())
             return
         }
         state.settleInterruptedFade()
-        let resumed = state.resumeMotion(or: motion)
+        let resumed = state.resumeMotion(or: motion, now: motionDate())
         var lastTransition = ArtworkTransitionSchedule.resumeAnchor(
             now: clock.now, resumedFraction: resumed
         )
@@ -626,7 +627,7 @@ final class ArtworkCarouselEngine {
                             .subtracting([paths[cursor]])
                         guard !remaining.isEmpty,
                               failedArtwork.count < Self.maxFailuresPerPool else {
-                            state.pauseMotion()
+                            state.pauseMotion(now: motionDate())
                             return
                         }
                         let retryAt = ArtworkTransitionSchedule.deadline(
@@ -638,7 +639,7 @@ final class ArtworkCarouselEngine {
                     }
                     guard let nextMotion = ArtworkMotionPreset.all.randomElement() else {
                         Self.log.error("Artwork motion presets unavailable")
-                        state.pauseMotion()
+                        state.pauseMotion(now: motionDate())
                         return
                     }
                     state.stage(next.image, raw: paths[next.index], motion: nextMotion)
@@ -653,7 +654,7 @@ final class ArtworkCarouselEngine {
                 )
                 try await clock.sleep(until: deadline, tolerance: nil)
                 try Task.checkCancellation()
-                state.crossfade()
+                state.crossfade(now: motionDate())
                 lastTransition = deadline
                 try await clock.sleep(
                     until: deadline.advanced(by: ArtworkTransitionSchedule.fade), tolerance: nil
@@ -668,7 +669,7 @@ final class ArtworkCarouselEngine {
             return
         } catch {
             Self.log.error("Artwork transition unavailable: \(error.localizedDescription)")
-            state.pauseMotion()
+            state.pauseMotion(now: motionDate())
         }
     }
 
@@ -788,7 +789,7 @@ final class ArtworkCarouselEngine {
                 await prepare?(result.image)
                 try Task.checkCancellation()
                 state.show(
-                    result.image, raw: raw,
+                    result.image, raw: raw, now: motionDate(),
                     fade: !DebugAnimationOverride.stillBackground,
                     fadeStyle: fadeStyle
                 )
@@ -833,156 +834,5 @@ extension ArtworkCarouselEngine {
     /// Finish a crossfade before the system captures the background snapshot.
     func settleForBackground() {
         state.settleForBackground()
-    }
-}
-
-// MARK: - Standalone background
-
-/// Self-driven decorative art (own engine), used by hosted tests and previews.
-///
-/// App pages use `.festivalBackground(_:session:visible:)` instead, which
-/// mirrors the one shared engine owned by the shell.
-struct ArtworkBackground: View {
-    let mode: ArtworkBackgroundMode
-    let session: FestivalSession
-    let visible: Bool
-    private let previewOnly: Bool
-    private let saveDataOverride: Bool?
-    private let clock: any Clock<Duration>
-    @State private var engine: ArtworkCarouselEngine
-    @State private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
-    @AppStorage("fst.accessibility.reduceMotion") private var reduceMotion = false
-    @AppStorage("fst.accessibility.disableAnimatedArtwork") private var disableAnimation = false
-    @AppStorage("fst.accessibility.lessTransparency") private var lessTransparency = false
-    @AppStorage("fst.accessibility.moreContrast") private var moreContrast = false
-    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
-    @Environment(\.accessibilityReduceTransparency) private var systemReduceTransparency
-    @Environment(\.colorSchemeContrast) private var systemContrast
-    @Environment(\.displayScale) private var displayScale
-    @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.festivalWindowVisible) private var windowVisible
-
-    /// Install one background with an optional original-image visual fixture.
-    ///
-    /// - Parameters:
-    ///   - mode: Shuffled catalogue rotation or static song artwork.
-    ///   - session: One process-scoped artwork and publication cache.
-    ///   - visible: True only for the currently selected root page.
-    ///   - previewImage: Synthetic decoded image for offline hosted snapshots.
-    ///   - saveDataOverride: Test-only constrained-path input.
-    ///   - clock: Test-only pacing clock; a manual clock lets retry-pacing tests
-    ///     advance dwells explicitly instead of racing real wall-clock sleeps on a
-    ///     busy shared main actor.
-    init(
-        mode: ArtworkBackgroundMode, session: FestivalSession,
-        visible: Bool = true, previewImage: CGImage? = nil,
-        saveDataOverride: Bool? = nil, clock: any Clock<Duration> = ContinuousClock()
-    ) {
-        self.mode = mode
-        self.session = session
-        self.visible = visible
-        self.previewOnly = previewImage != nil
-        self.saveDataOverride = saveDataOverride
-        self.clock = clock
-        _engine = State(initialValue: ArtworkCarouselEngine(
-            session: session, preview: previewImage
-        ))
-    }
-
-    /// Read the live OS and additive app preferences without a persistent timer.
-    private func policy(artCount: Int) -> ArtworkPlaybackPolicy {
-        ArtworkPlaybackPolicy(
-            activeScene: AnimationActivity.sceneActive(scenePhase, windowVisible: windowVisible),
-            visiblePage: visible,
-            reduceMotion: reduceMotion || systemReduceMotion,
-            disableAnimation: disableAnimation,
-            reduceTransparency: lessTransparency || systemReduceTransparency,
-            saveData: saveDataOverride ?? ArtworkNetworkStatus.shared.isConstrained,
-            lowPower: lowPower, artCount: artCount,
-            sceneForeground: scenePhase != .background && windowVisible,
-            pathCanFetch: saveDataOverride != nil
-                || ArtworkNetworkStatus.canFetch(
-                    known: ArtworkNetworkStatus.shared.pathKnown,
-                    satisfied: ArtworkNetworkStatus.shared.pathSatisfied
-                ),
-            stillBackground: DebugAnimationOverride.stillBackground
-        )
-    }
-
-    /// Resolve images only from the catalogue or the active song.
-    private var paths: [String] {
-        switch mode {
-        case .carousel:
-            session.artworkPaths
-        case let .song(raw):
-            raw.flatMap { $0.isEmpty ? nil : [$0] } ?? []
-        }
-    }
-
-    var body: some View {
-        GeometryReader { geometry in
-            let candidates = paths
-            let presentation = policy(artCount: candidates.count)
-            let maxPixels = ArtworkBackdropCanvas.maxPixels(
-                for: geometry.size, displayScale: displayScale
-            )
-            ArtworkBackdropCanvas(
-                carousel: engine.state, overlay: nil, exiting: nil,
-                animate: presentation.mayDisplay,
-                showsArt: BackdropPresentation.showsArt(
-                    appLessTransparency: lessTransparency,
-                    systemReduceTransparency: systemReduceTransparency,
-                    constrained: presentation.saveData,
-                    hasLocalArt: !previewOnly && engine.state.hasImage
-                ),
-                dimming: moreContrast || systemContrast == .increased ? 0.82 : 0.7
-            )
-            .task(id: TaskKey(
-                mode: mode, paths: candidates, policy: presentation,
-                maxPixels: maxPixels
-            )) {
-                if !previewOnly {
-                    await engine.play(
-                        candidates, maxPixels: maxPixels, policy: presentation,
-                        clock: clock
-                    )
-                }
-            }
-        }
-        .ignoresSafeArea()
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-        .onReceive(
-            NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)
-                .receive(on: DispatchQueue.main)
-        ) { _ in
-            lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
-        }
-    }
-
-    private struct TaskKey: Hashable {
-        let mode: ArtworkBackgroundMode
-        let paths: [String]
-        let policy: ArtworkPlaybackPolicy
-        let maxPixels: Int
-    }
-
-    /// Skip bad covers without fetching more than three candidates per dwell.
-    ///
-    /// - Parameters:
-    ///   - cursor: Index of the currently visible art.
-    ///   - paths: Shuffled, bounded public artwork paths.
-    ///   - maxPixels: Size bound for off-main decode.
-    ///   - excluding: Previously failed covers in this publication pool.
-    /// - Returns: One prepared standby image and explicitly logged failed paths.
-    /// - Throws: Cancellation or invalid cursor; errors for individual covers are logged.
-    func preloadNext(
-        after cursor: Int, paths: [String], maxPixels: Int,
-        excluding: Set<String>
-    ) async throws -> ArtworkCarouselEngine.Standby {
-        try await ArtworkCarouselEngine.preloadNext(
-            session: session, after: cursor, paths: paths,
-            maxPixels: maxPixels, excluding: excluding
-        )
     }
 }

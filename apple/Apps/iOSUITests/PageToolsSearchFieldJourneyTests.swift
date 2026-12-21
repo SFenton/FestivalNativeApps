@@ -113,9 +113,6 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
     /// (or a phone viewport) into wide geometry, so that smoke run is not wide evidence.
     @MainActor
     func testSongsToolsUseLabelsInUnfoldedDuoLandscape() throws {
-        #if !FST_UIKIT_PORT
-        throw XCTSkip("This regression lane owns the UIKit renderer")
-        #endif
         try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .phone, "The Duo window is simulated on an iPhone")
         continueAfterFailure = false
         let app = try launchSongs(typeSize: nil, duoWindow: "unfolded-landscape")
@@ -259,7 +256,6 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
         XCTAssertTrue(decade.isSelected, "The reopened Quick Links menu lost the active section")
     }
 
-    #if FST_UIKIT_PORT
     /// R30 on the actual folded Duo cover in landscape: the constrained native tab
     /// control exposes a hidden destination on hold, while account and contextual
     /// actions remain separate groups in the system vertical bar.
@@ -566,7 +562,6 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
         )
     }
     #endif
-    #endif
 
     // MARK: - Leaderboards (Quick Links alone)
 
@@ -789,7 +784,7 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
         return entries
     }
 
-    #if compiler(>=6.4.4) && targetEnvironment(simulator) && FST_UIKIT_PORT
+    #if compiler(>=6.4.4) && targetEnvironment(simulator)
     /// Saves the active physical screen and a compact semantic tree for an R30 state.
     ///
     /// - Parameters:

@@ -1,7 +1,6 @@
 #if DEBUG && os(iOS)
 import CoreGraphics
 @testable import FestivalCore
-import SwiftUI
 import Testing
 import UIKit
 @testable import FestivalUI
@@ -31,7 +30,7 @@ struct ProfilePageBodyHostedTests {
     private func flat(size: CGSize = CGSize(width: 951, height: 669)) -> DeviceLayout {
         DeviceLayout.resolve(LayoutSignals(
             size: size, widthClass: .regular, heightClass: .regular,
-            safeAreaInsets: EdgeInsets(top: 0, leading: 0, bottom: 21, trailing: 71),
+            safeAreaInsets: FestivalEdgeInsets(top: 0, leading: 0, bottom: 21, trailing: 71),
             verticalBarEdge: .trailing, hinge: .fullyOpen
         ))
     }
@@ -47,7 +46,7 @@ struct ProfilePageBodyHostedTests {
     private func folded() -> DeviceLayout {
         DeviceLayout.resolve(LayoutSignals(
             size: CGSize(width: 466, height: 678), widthClass: .compact,
-            heightClass: .regular, safeAreaInsets: EdgeInsets(
+            heightClass: .regular, safeAreaInsets: FestivalEdgeInsets(
                 top: 0, leading: 0, bottom: 0, trailing: 71
             ), verticalBarEdge: .trailing
         ))

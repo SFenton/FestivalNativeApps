@@ -221,20 +221,17 @@ final class UKPlayerPercentileTableCardView: UIView {
     /// - Parameter width: Card width in points.
     /// - Returns: Header, one separator, each row and measured card chrome.
     func fittingHeights(width: CGFloat) -> PercentileTableHeights {
-        let size = CGSize(width: max(1, width), height: UIView.layoutFittingCompressedSize.height)
         func height(of view: UIView) -> CGFloat {
-            let scale = max(1, view.traitCollection.displayScale)
-            return ceil(view.systemLayoutSizeFitting(
-                size, withHorizontalFittingPriority: .required,
-                verticalFittingPriority: .fittingSizeLevel
-            ).height * scale) / scale
+            UKSelfSizing.fittingHeight(of: view, width: max(1, width), scale: max(1, view.traitCollection.displayScale))
         }
-        return PercentileTableHeights(
-            header: headerView.map(height) ?? 0,
-            separator: separators.first.map(height) ?? 1,
-            rows: rowViews.map(height),
-            chrome: 0
-        )
+        return UKSelfSizing.withUnhiddenArrangedSubviews(in: stack) {
+            PercentileTableHeights(
+                header: headerView.map(height) ?? 0,
+                separator: separators.first.map(height) ?? 1,
+                rows: rowViews.map(height),
+                chrome: 0
+            )
+        }
     }
 
     private func rebuild() {

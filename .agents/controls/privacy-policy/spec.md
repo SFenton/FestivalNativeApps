@@ -2,7 +2,7 @@
 
 > **What:** platform-neutral behavior of Settings → **Privacy Policy**: the canonical policy text, its entry row, modal presentation, direct web URL and test matrix (issue #98). **Read when:** changing the policy wording or its entry/presentation on any platform. Platform notes: [ios.md](ios.md), [ipados.md](ipados.md), [duo.md](duo.md), [macos.md](macos.md), [android.md](android.md), [windows.md](windows.md).
 
-Source of truth: [`contracts/privacy-policy.json`](../../../contracts/privacy-policy.json). The pinned web revision has no privacy policy; this contract is native-first and the web reads the same text.
+Source of truth: [`contracts/privacy-policy.json`](../../../contracts/privacy-policy.json). Unlike the historical snapshot, the comparison revision has a Settings privacy route (`FortniteFestivalWeb/src/App.tsx:132-134`) and a `PrivacyPolicyModal`. Its entry and return behavior belong to this control, not a separate native root.
 
 ## Canonical text
 

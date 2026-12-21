@@ -5,7 +5,6 @@ import AppKit
 import UIKit
 #endif
 import Foundation
-import SwiftUI
 import Testing
 @testable import FestivalCore
 @testable import FestivalUI
@@ -83,150 +82,33 @@ private func songComparison(
     #expect(RivalPillWidthBenchmark.firstRunHeadToHead.rivalSample == "#88 \(FirstRunRivalDemoCopy.headToHeadRival)")
 }
 
-#if os(macOS)
-// MARK: - Hosted layout
-
-/// Any unexpected request fails, so hosted rows never use the network.
-@MainActor
-private func offlineRowSession() -> FestivalSession {
-    FestivalSession(factory: { throw FestivalAPIError.invalidResource })
-}
-
-/// A solid magenta image, a colour no other part of the row draws.
-private func magentaArtwork() -> CGImage {
-    let context = CGContext(
-        data: nil, width: 32, height: 32, bitsPerComponent: 8, bytesPerRow: 0,
-        space: CGColorSpace(name: CGColorSpace.sRGB)!,
-        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-    )!
-    context.setFillColor(red: 1, green: 0, blue: 1, alpha: 1)
-    context.fill(CGRect(x: 0, y: 0, width: 32, height: 32))
-    return context.makeImage()!
-}
-
-/// Host one row at a fixed height; the row's centre alignment centres its content.
-@MainActor
-private func hostedRow(
-    _ song: RivalSongComparison, rivalName: String = "Ava", height: CGFloat = 140,
-    typeSize: DynamicTypeSize = .large
-) -> NSHostingView<NativeHostedRoot<some View>> {
-    nativeHostedView(
-        RivalSongRowContent(
-            song: song, albumArt: nil, session: offlineRowSession(),
-            playerName: "SFentonX", rivalName: rivalName, previewArtwork: magentaArtwork()
-        )
-        .padding(.horizontal, 16)
-        .frame(width: 390, height: height)
-        .background(BrandTokens.surfaceFrosted)
-        .dynamicTypeSize(typeSize)
-        .preferredColorScheme(.dark),
-        size: CGSize(width: 390, height: height)
-    )
-}
-
-/// Vertical extent of the magenta artwork, in host points (top-left origin).
-@MainActor
-private func artworkRows(in image: CGImage, hostHeight: CGFloat) -> ClosedRange<CGFloat>? {
-    let bitmap = NSBitmapImageRep(cgImage: image)
-    let scale = CGFloat(image.height) / hostHeight
-    var top: Int?
-    var bottom: Int?
-    for y in 0..<image.height {
-        for x in stride(from: 0, to: min(image.width, Int(120 * scale)), by: 2) {
-            guard let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
-            if color.redComponent > 0.8 && color.greenComponent < 0.3 && color.blueComponent > 0.8 {
-                top = top ?? y
-                bottom = y
-                break
-            }
-        }
-    }
-    guard let top, let bottom else { return nil }
-    return (CGFloat(top) / scale)...(CGFloat(bottom + 1) / scale)
-}
-
-/// Art alone is vertically centred; with an instrument icon it sits above it (owner, #558).
-@MainActor
-@Test func rivalSongRowCentresArtAloneAndStacksItAboveTheIcon() throws {
-    let height: CGFloat = 140
-    let alone = try #require(artworkRows(
-        in: try nativeHostedImage(hostedRow(songComparison(instrument: "Unknown", delta: 1))),
-        hostHeight: height
-    ))
-    let withIcon = try #require(artworkRows(
-        in: try nativeHostedImage(hostedRow(songComparison(delta: 1))),
-        hostHeight: height
-    ))
-    let size = RivalSongRowContent.artSize
-    #expect(abs((alone.upperBound - alone.lowerBound) - size) <= 2)
-    #expect(abs((alone.lowerBound + alone.upperBound) / 2 - height / 2) <= 2)
-    // The art + 6 pt + 22 pt icon column is centred, so the art's centre sits 14 pt above.
-    #expect(abs((withIcon.lowerBound + withIcon.upperBound) / 2 - (height / 2 - 14)) <= 2)
-}
-
-/// The leader's pill is green and the trailer's red; a tie draws neither status colour.
-@MainActor
-@Test func rivalSongRowTintsStandingPills() throws {
-    let ahead = nativeHostedStatusPixels(try nativeHostedImage(hostedRow(songComparison(delta: 1))))
-    let behind = nativeHostedStatusPixels(try nativeHostedImage(hostedRow(songComparison(delta: -1))))
-    let tied = nativeHostedStatusPixels(try nativeHostedImage(hostedRow(songComparison(delta: 0))))
-    #expect(ahead.green > 0 && ahead.red > 0)
-    #expect(behind.green > 0 && behind.red > 0)
-    #expect(tied.green == 0 && tied.red == 0)
-}
-
-// MARK: - Hosted accessibility
-
-/// The realized element carrying the row's combined label, and its frame.
-@MainActor
-private func rowElement(in host: NSView) -> (label: String, frame: CGRect)? {
-    // Hosted macOS SwiftUI surfaces a combined text element's label as its value.
-    func spoken(_ object: NSObject) -> String {
-        ["accessibilityLabel", "accessibilityTitle", "accessibilityValue"]
-            .map { nativeHostedAccessibilityString(object, $0) }
-            .first { !$0.isEmpty } ?? ""
-    }
-    guard let element = nativeHostedAccessibilityElement(in: host, where: {
-        spoken($0).contains("you rank 12")
-    }) else { return nil }
-    return (
-        spoken(element),
-        nativeHostedAccessibilityFrame(of: element, in: host) ?? .zero
-    )
-}
-
-/// One element reads the song, both ranks and the leader; the art is hidden and the row
-/// keeps a 44 pt target. When both equal-width chips fit on one line, the row stays compact;
-/// when a longer rival name cannot fit on one line, the pills stack into two single-line rows.
-@MainActor
-@Test func rivalSongRowIsOneLabelledElementAndStacksToTwoRowsWhenNeeded() async throws {
-    // No instrument icon, so the text column (not the 72 pt art + icon column) sets the height.
-    let song = songComparison(instrument: "Unknown", delta: -2)
-    let shortName = "Ava"
-    let oneRowHost = hostedRow(song, rivalName: shortName, height: 400)
-    let oneRowWindow = nativeHostedWindow(oneRowHost, size: CGSize(width: 390, height: 400))
-    defer { oneRowWindow.contentView = nil }
-    try await nativeHostedSettle(oneRowHost, untilText: ["you rank 12"])
-    let oneRow = try #require(rowElement(in: oneRowHost))
-    #expect(oneRow.label == RivalSongRowContent.accessibilityLabel(for: song, rivalName: shortName))
-    #expect(oneRow.frame.height >= 44)
-    #expect(!nativeHostedAccessibility(oneRowHost).texts.contains { $0 == "#12 SFentonX" })
-
-    let longName = "VeryLongRivalDisplayName"
-    let twoRowHost = hostedRow(song, rivalName: longName, height: 400)
-    let twoRowWindow = nativeHostedWindow(twoRowHost, size: CGSize(width: 390, height: 400))
-    defer { twoRowWindow.contentView = nil }
-    try await nativeHostedSettle(twoRowHost, untilText: ["you rank 12"])
-    let twoRow = try #require(rowElement(in: twoRowHost))
-    #expect(twoRow.label == RivalSongRowContent.accessibilityLabel(for: song, rivalName: longName))
-    #expect(twoRow.frame.height > oneRow.frame.height + 8)
-}
-#endif
-
 #if os(iOS)
 @MainActor
 @Suite("UIKit rival song row")
 struct UIKitRivalSongRowTests {
+    @Test("Known art is raised above the icon; an unknown chart leaves the art centred")
+    func artworkIsCentredAloneAndRaisedAboveTheInstrument() throws {
+        let alone = makeRow(song: songComparison(instrument: "Unknown", delta: 1), width: 390)
+        let known = makeRow(song: songComparison(delta: 1), width: 390)
+        let leadingAlone = try #require(alone.subviews.first?.subviews.first as? UIStackView)
+        let leadingKnown = try #require(known.subviews.first?.subviews.first as? UIStackView)
+        let artAlone = try #require(leadingAlone.arrangedSubviews.first as? UKArtworkTileView)
+        let artKnown = try #require(leadingKnown.arrangedSubviews.first as? UKArtworkTileView)
+        let icon = try #require(leadingKnown.arrangedSubviews.last as? UKInstrumentIconView)
+        #expect(leadingAlone.arrangedSubviews.count == 1)
+        #expect(leadingKnown.arrangedSubviews.count == 2)
+        #expect(icon.instrument == .lead)
+        #expect(icon.isAccessibilityElement == false)
+        #expect(artAlone.isAccessibilityElement == false)
+        #expect(artKnown.isAccessibilityElement == false)
+        #expect(abs(artAlone.convert(artAlone.bounds, to: alone).midY - alone.bounds.midY) <= 1)
+        #expect(abs(artKnown.convert(artKnown.bounds, to: known).midY - (known.bounds.midY - 14)) <= 1)
+        #expect(abs(icon.convert(icon.bounds, to: known).minY - artKnown.convert(artKnown.bounds, to: known).maxY - 6) <= 1)
+        #expect(known.isAccessibilityElement)
+        #expect(known.accessibilityLabel == "Pulse, Lead, you rank 12, KeyDrifter ranks 13, you lead")
+        #expect(known.accessibilityTraits.contains(.button))
+    }
+
     @Test("Short names fit in one row with equal needed pill widths")
     func oneRowEqualNeededWidths() throws {
         let row = makeRow(playerName: "Me", rivalName: "KeyDrifter", delta: 1, width: 330)

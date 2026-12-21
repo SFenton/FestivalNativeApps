@@ -50,10 +50,9 @@ struct AccessibilityFocusMoveTests {
 /// Song Detail's eager card rows (every text size, #500) keep the adaptive grid's columns.
 struct SongDetailCardColumnsTests {
     private func columns(_ width: CGFloat) -> Int {
-        HingeEagerGridLayout(
-            minimum: SongDetailCardColumns.minimumWidth, spacing: SongDetailCardColumns.spacing,
-            rowSpacing: SongDetailCardColumns.rowSpacing
-        ).columns(width: width).count
+        HingeColumns.fitCount(
+            width: width, minimum: SongDetailCardColumns.minimumWidth, spacing: SongDetailCardColumns.spacing
+        )
     }
 
     @Test func columnsMatchTheAdaptiveGrid() {

@@ -352,6 +352,33 @@ public struct SongPlayerScoreFilter: Codable, Equatable, Sendable {
         )
     }
 
+    /// Whether a saved FC check needs a flag omitted from a valid substitute.
+    ///
+    /// - Parameters:
+    ///   - songs: The matching catalogue.
+    ///   - rawScores: Published scores before invalid-score substitution.
+    ///   - leeway: The active invalid-score threshold.
+    ///   - visibleInstruments: Currently enabled Settings instruments.
+    ///   - selectedInstrument: Optional active Songs chart filter.
+    /// - Returns: True when neither Has FC nor Missing FC can be evaluated safely.
+    public func hasUnsupportedFullCombo(
+        in songs: [Song], rawScores: [String: [Instrument: PlayerScore]], leeway: Double,
+        visibleInstruments: Set<Instrument>, selectedInstrument: Instrument?
+    ) -> Bool {
+        var charts = missingFCs.union(hasFCs).intersection(visibleInstruments).subtracting(overThreshold)
+        if let selectedInstrument { charts.formIntersection([selectedInstrument]) }
+        guard !charts.isEmpty else { return false }
+        return songs.contains { song in
+            guard let scores = rawScores[song.songId] else { return false }
+            return charts.contains { chart in
+                guard let score = scores[chart], song.supports(chart),
+                      InvalidScorePolicy.isInvalid(score, song: song, leeway: leeway) else { return false }
+                return InvalidScorePolicy.resolve([chart: score], song: song, leeway: leeway)
+                    .scores[chart]?.hasUnknownFallbackCombo == true
+            }
+        }
+    }
+
     /// Apply OR across charted instruments and AND within each chart's independent checks,
     /// then (with one Songs instrument) the stars and percentile buckets.
     ///
@@ -364,7 +391,8 @@ public struct SongPlayerScoreFilter: Codable, Equatable, Sendable {
     ///     nil leaves Over CHOpt Threshold checks inert (web `filterInvalidScoresEnabled`).
     /// - Returns: Rows matching at least one active chart and every bucket check,
     ///   preserving source order.
-    /// - Throws: `FestivalAPIError.invalidPlayerProfile` when active checks lack scores.
+    /// - Throws: `FestivalAPIError.invalidPlayerProfile` when active checks lack scores
+    ///   or an applicable FC predicate cannot evaluate a fallback.
     public func filtered(
         _ songs: [Song],
         scoresBySong: [String: [Instrument: PlayerScore]]?,
@@ -388,6 +416,15 @@ public struct SongPlayerScoreFilter: Codable, Equatable, Sendable {
             ? selectedInstrument.flatMap { visibleInstruments.contains($0) ? $0 : nil } : nil
         guard !charts.isEmpty || bucketChart != nil else { return songs }
         guard let scoresBySong else { throw FestivalAPIError.invalidPlayerProfile }
+        if charts.contains(where: { chart in
+            (scoped.missingFCs.contains(chart) || scoped.hasFCs.contains(chart))
+                && !scoped.overThreshold.contains(chart)
+                && songs.contains {
+                    scoresBySong[$0.songId]?[chart]?.hasUnknownFallbackCombo == true && $0.supports(chart)
+                }
+        }) {
+            throw FestivalAPIError.invalidPlayerProfile
+        }
         let chartMatched = charts.isEmpty ? songs : scoped.chartFiltered(
             songs, charts: charts, scoresBySong: scoresBySong, leeway: overThresholdLeeway ?? 0
         )

@@ -1,18 +1,11 @@
 #if os(macOS)
+import Accessibility
 import AppKit
 import Foundation
-import SwiftUI
 import Testing
 @testable import FestivalCore
 @testable import FestivalUI
 import FestivalDesign
-
-// MARK: - Player profile graphs
-
-// Hosted coverage for `PlayerProfileCharts.swift`: the rank-history card reads
-// only the pure history GET and paints a chart once snapshots arrive, and hides
-// for an unranked account; the percentile card paints its bands (gold for the
-// top 5%) and hides when nothing is placed; the rank axis never rounds past #1.
 
 /// Serves `/api/publication` and one rank-history body; rejects every other route.
 private actor RankHistoryTransport: HTTPTransport {
@@ -56,126 +49,6 @@ private let threeDayHistory = """
   "totalScoreRank":4,"maxScorePercentRank":4,"totalScore":89500000,"rankedAccountCount":502}]}
 """
 
-/// Host `content` at phone width until `settle` holds, then report its fitted height.
-///
-/// Glass cards do not paint through `cacheDisplay` offscreen (the existing Compete
-/// render captures are blank too), so card visibility is asserted from layout, and
-/// chart pixels from `ImageRenderer` on the bare (non-glass) chart views below.
-///
-/// - Parameters:
-///   - content: View under test.
-///   - settle: Condition that ends the wait early.
-/// - Returns: The host's fitting height once settled.
-@MainActor
-private func fittedHeight<Content: View>(
-    _ content: Content, until settle: () async -> Bool = { true }
-) async throws -> CGFloat {
-    let host = NSHostingView(rootView: content.frame(width: 390).preferredColorScheme(.dark))
-    host.frame = CGRect(x: 0, y: 0, width: 390, height: 900)
-    for _ in 0..<40 {
-        host.layoutSubtreeIfNeeded()
-        if await settle() { break }
-        try await Task.sleep(for: .milliseconds(25))
-    }
-    try await Task.sleep(for: .milliseconds(100))
-    host.layoutSubtreeIfNeeded()
-    return host.fittingSize.height
-}
-
-/// Render a bare chart with `ImageRenderer` over the app background.
-///
-/// - Parameter chart: A non-glass chart view.
-/// - Returns: Rendered pixels at 2× scale.
-@MainActor
-private func chartPixels<Content: View>(_ chart: Content) throws -> CGImage {
-    let renderer = ImageRenderer(content: chart
-        .frame(width: 358)
-        .padding(16)
-        .background(BrandTokens.appBackground)
-        .environment(\.colorScheme, .dark))
-    renderer.scale = 2
-    return try #require(renderer.cgImage)
-}
-
-@MainActor
-@Test func rankHistoryCardReadsOnlyThePureHistoryRouteAndAppearsWithData() async throws {
-    let transport = RankHistoryTransport(historyJSON: threeDayHistory)
-    let client = try FestivalAPI(transport: transport)
-    let session = FestivalSession(factory: { client })
-    let height = try await fittedHeight(
-        PlayerRankHistoryCard(session: session, accountId: "fixture-player-1", instrument: .lead),
-        until: { await transport.recordedPaths().contains { $0.hasSuffix("/history") } }
-    )
-    let paths = await transport.recordedPaths()
-    #expect(paths.contains("/api/rankings/Solo_Guitar/fixture-player-1/history"))
-    #expect(!paths.contains { $0.contains("/stats") })
-    #expect(height > 250, "The rank-history card did not appear once snapshots loaded")
-}
-
-@MainActor
-@Test func rankHistoryCardStaysHiddenForAnUnrankedAccount() async throws {
-    let transport = RankHistoryTransport(historyJSON: """
-    {"instrument":"Solo_Guitar","accountId":"fixture-player-1","history":[]}
-    """)
-    let client = try FestivalAPI(transport: transport)
-    let session = FestivalSession(factory: { client })
-    let height = try await fittedHeight(
-        PlayerRankHistoryCard(session: session, accountId: "fixture-player-1", instrument: .lead),
-        until: { await transport.recordedPaths().contains { $0.hasSuffix("/history") } }
-    )
-    #expect(height < 1, "An unranked account must show no card")
-}
-
-@MainActor
-@Test func rankHistoryChartsPaintTheRankLineAndScoreBars() throws {
-    let history = try JSONDecoder().decode(PlayerRankHistory.self, from: Data(threeDayHistory.utf8))
-    let image = try chartPixels(RankHistoryCharts(
-        points: history.rankedChronological, instrument: .lead,
-        motion: ChartMotion(system: true, app: false)
-    ))
-    let pixels = nativeHostedControlPixels(image)
-    #expect(pixels.selected > 40, "The accent-blue rank line and score bars did not paint")
-    #expect(pixels.bright > 20, "The latest-rank summary did not paint")
-    _ = try nativeHostedPNG(image, filename: "profile-rank-history.png", environment: "FST_PROFILE_RENDER_OUT")
-}
-
-@MainActor
-@Test func percentileChartPaintsGoldTopBandsAndTheCardHidesWhenEmpty() async throws {
-    let buckets = [
-        PlayerPercentileBucket(topPercent: 1, count: 3),
-        PlayerPercentileBucket(topPercent: 10, count: 5),
-        PlayerPercentileBucket(topPercent: 50, count: 2),
-    ]
-    let image = try chartPixels(PercentileBandsChart(
-        buckets: buckets, instrument: .lead, motion: ChartMotion(system: false, app: true)
-    ))
-    #expect(nativeHostedStatusPixels(image).gold > 10, "Top 1% band should be gold")
-    #expect(nativeHostedControlPixels(image).selected > 20, "Wider bands should be accent blue")
-    _ = try nativeHostedPNG(image, filename: "profile-percentiles.png", environment: "FST_PROFILE_RENDER_OUT")
-
-}
-
-@MainActor
-@Test func percentileTableShowsOneRowPerBandAndHidesWhenEmpty() async throws {
-    let buckets = [
-        PlayerPercentileBucket(topPercent: 1, count: 3),
-        PlayerPercentileBucket(topPercent: 10, count: 5),
-        PlayerPercentileBucket(topPercent: 50, count: 2),
-    ]
-    let linked = PlayerPercentileTableCard(
-        buckets: buckets, instrument: .lead, linkFilter: { $0 }, onSelect: { _ in }
-    )
-    // Header plus three 44 pt rows.
-    #expect(try await fittedHeight(linked) > 150)
-    #expect(try await fittedHeight(PlayerPercentileTableCard(
-        buckets: [], instrument: .lead, linkFilter: { $0 }, onSelect: { _ in }
-    )) < 1)
-    #expect(PlayerPercentileTableCard.label(buckets[0]) == "Top 1%")
-    // Every row links to Songs filtered to its band (web `instPercentileBucketUpdater`).
-    #expect(PlayerStatLinks.percentileBucket(.lead, percentile: 10)
-        == .songs(.percentileBucket(.lead, percentile: 10)))
-}
-
 // MARK: - Accessibility and motion
 
 @Test func chartDescriptorsNarrateEverySnapshotAndBand() throws {
@@ -196,7 +69,7 @@ private func chartPixels<Content: View>(_ chart: Content) throws -> CGImage {
 }
 
 @Test func chartMotionHonoursSystemAndAppReduceMotion() {
-    #expect(ChartMotion(system: false, app: false).animation != nil)
+    #expect(ChartMotion(system: false, app: false).animation == ChartMotion.duration)
     #expect(ChartMotion(system: true, app: false).animation == nil)
     #expect(ChartMotion(system: false, app: true).animation == nil)
 }
@@ -231,7 +104,9 @@ private func chartPixels<Content: View>(_ chart: Content) throws -> CGImage {
     #expect(RankHistoryCharts.accessibilityValue(page: [unranked, point])
         == "9/26/26: Rank 12, total score 1,000; 9/27/26: Rank 4 of 506, total score 89,400,000")
 }
-#elseif os(iOS)
+#endif
+
+#if os(iOS)
 import Foundation
 import Testing
 import UIKit
@@ -271,6 +146,15 @@ struct PlayerProfileChartsTests {
         window.layoutIfNeeded()
         let oneVisible = table.fittingHeights(width: 456)
 
+        func visibleBands(_ view: UIView) -> [UIView] {
+            guard !view.isHidden else { return [] }
+            if view.accessibilityIdentifier?.hasPrefix("fst.player.percentile-row.") == true { return [view] }
+            return view.subviews.flatMap(visibleBands)
+        }
+        let visible = visibleBands(table)
+        #expect(visible.count == 1)
+        #expect(visible.first?.isAccessibilityElement == true && visible.first?.accessibilityValue == "3 songs")
+        #expect(visible.first?.accessibilityTraits.contains(.button) == true)
         #expect(oneVisible.header == allRows.header)
         #expect(oneVisible.separator == allRows.separator)
         #expect(

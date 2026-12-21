@@ -33,9 +33,9 @@ Status: **current**, 2026-11-27. Provenance: owner performance decision (no issu
    pinned song title keep `UKMarqueeLabel` / `UKMarqueeSyncGroup`
    ([song-header](song-header.md) R2–R4). `UKMarqueeLabel(` is forbidden
    everywhere else in `FestivalUI/UIKit`.
-5. **R5. SwiftUI and other platforms are out of scope.** This decision changes
-   UIKit only. Existing SwiftUI row components keep `MarqueeText`; Android and
-   Windows keep their own pattern rules.
+5. **R5. Other platforms are out of scope.** This decision changes UIKit only.
+   AppKit uses static list rows and reserves marquee motion for [song headers](song-header.md).
+   Android and Windows keep their own pattern rules.
 
 ## Owner decision: UIKit rows stop marquing (2026-11-27)
 
@@ -68,7 +68,7 @@ reintroducing marquee compositor work. Owner may override.
 | Platform | Component |
 |---|---|
 | UIKit | `apple/Sources/FestivalUI/UIKit/Design/UKFont.swift` `UKRowLabel` |
-| SwiftUI/macOS | unchanged `MarqueeText` consumers; [song-header](song-header.md) keeps its own rule |
+| AppKit | Native list rows stay static. Only [song headers](song-header.md) use `AKSongHeaderField`. |
 | Android / Windows | no change |
 
 UIKit consumers: Songs and Shop rows, all ranking/score rows, Global Search,

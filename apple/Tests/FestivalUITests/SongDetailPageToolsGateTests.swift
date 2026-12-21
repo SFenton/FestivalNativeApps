@@ -1,7 +1,6 @@
 #if os(macOS)
 import AppKit
 import Observation
-import SwiftUI
 import Testing
 @testable import FestivalCore
 @testable import FestivalUI
@@ -117,30 +116,6 @@ private final class PageToolCountRecorder {
 
 /// Host Song Details for `fixture-pulse` in a `NavigationStack` above the real
 /// floating page-tools row, as on iPhone (its tools register in `registry`).
-@MainActor
-private func hostSongDetailWithFloatingTools(
-    session: FestivalSession, storage: UserDefaults, registry: PageToolsRegistry
-) async throws -> (NSHostingView<NativeHostedRoot<AnyView>>, NSWindow) {
-    let song = try #require(try await session.catalog().catalog.songs.first { $0.songId == "fixture-pulse" })
-    let size = CGSize(width: 402, height: 900)
-    let host = nativeHostedView(AnyView(
-        VStack(spacing: 0) {
-            NavigationStack {
-                SongDetailScreen(song: song, session: session, visibleInstruments: [.lead, .bass])
-                    .pageToolsScope(inSelectedTab: true)
-            }
-            FloatingPageToolsBar(registry: registry)
-                .frame(height: FloatingPageToolsFit.reservedHeight)
-                .buttonStyle(.borderless)
-        }
-        .environment(\.pageToolsRegistry, registry)
-        .environment(\.festivalSession, session)
-        .defaultAppStorage(storage)
-        .frame(width: size.width, height: size.height)
-        .preferredColorScheme(.dark)
-    ), size: size)
-    return (host, nativeHostedWindow(host, size: size))
-}
 
 /// Song Details' tools in floating row order.
 private let songDetailToolIDs = ["fst.song-detail.shop", "fst.song-detail.paths", "fst.quick-links.open"]
@@ -165,213 +140,15 @@ private let songDetailToolIDs = ["fst.song-detail.shop", "fst.song-detail.paths"
     }
     /// Score History's loading row fills the visible List space below its real header;
     /// it never falls back to GeometryReader's intrinsic ten-point row height.
-    @Test(arguments: [DynamicTypeSize.large, .accessibility5])
-    func scoreHistoryLoadingRowCentresBelowItsHeader(_ textSize: DynamicTypeSize) async throws {
-        let transport = HeldGateTransport()
-        let (_, storage, suite) = try await makeSession(transport)
-        defer { storage.removePersistentDomain(forName: suite) }
-        storage.set(
-            Data(#"{"accountId":"fixture-player-1","displayName":"Fixture Player 1"}"#.utf8),
-            forKey: SelectedPlayerIdentity.storageKey
-        )
-        let baseURL = try await RivalsMockService.shared.baseURL()
-        let client = try FestivalAPI(baseURL: baseURL, transport: transport)
-        let session = FestivalSession(factory: { client }, selectionStorage: storage)
-        let song = try #require(try await session.catalog().catalog.songs.first { $0.songId == "fixture-pulse" })
-        let size = CGSize(width: 402, height: 874)
-        let host = nativeHostedView(
-            PlayerHistoryScreen(session: session, song: song, instrument: .lead)
-                .environment(\.dynamicTypeSize, textSize)
-                .defaultAppStorage(storage),
-            size: size
-        )
-        let window = nativeHostedWindow(host, size: size)
-        defer { window.orderOut(nil) }
-        do {
-            try await nativeHostedSettle(host) {
-                nativeHostedAccessibilityElement("fst.history.loading", in: host) != nil
-            }
-            let scroll = try #require(listScrollView(in: host))
-            let table = try #require(scroll.documentView as? NSTableView)
-            try await nativeHostedSettle(host) { table.numberOfRows >= 2 }
-            let row = try #require(table.rowView(atRow: 1, makeIfNecessary: true))
-            let local = host.convert(row.bounds, from: row)
-            let region = host.isFlipped ? local : CGRect(
-                x: local.minX, y: host.bounds.height - local.maxY,
-                width: local.width, height: local.height
-            )
-            let spinner = try #require(nativeHostedAccessibilityFrame("fst.history.loading", in: host))
-            #expect(region.height > size.height / 2, "The state occupies the remaining viewport: \(region)")
-            #expect(abs(spinner.midX - region.midX) < 1)
-            #expect(abs(spinner.midY - region.midY) < 1, "\(spinner) in \(region)")
-            let busy = ReloadGateAccessibilityTests.busyIndicators(ReloadGateAccessibilityTests.reachable(row))
-            #expect(busy.count == 1 && busy.first?.label == "Loading Score History", "\(busy)")
-            await transport.releaseAll()
-        } catch {
-            await transport.releaseAll()
-            throw error
-        }
-    }
 
     /// The reported Song Details first load uses the same visible-region placement as
     /// reload gates, including a separate detail pane and both active fold directions.
-    @Test(arguments: FillingLoadingAccessibilityTests.cases, [DynamicTypeSize.large, .accessibility5])
-    func songDetailFirstLoadCentresItsNamedSpinnerOutsideTheFold(
-        _ state: FillingLoadingAccessibilityTests.RegionCase, _ textSize: DynamicTypeSize
-    ) async throws {
-        let transport = HeldGateTransport()
-        let (session, storage, suite) = try await makeSession(transport)
-        defer { storage.removePersistentDomain(forName: suite) }
-        let song = try #require(try await session.catalog().catalog.songs.first { $0.songId == "fixture-pulse" })
-        let host = nativeHostedView(
-            SongDetailScreen(song: song, session: session, visibleInstruments: [.lead])
-                .frame(width: state.content.width, height: state.content.height)
-                .position(x: state.content.midX, y: state.content.midY)
-                .frame(width: state.size.width, height: state.size.height)
-                .environment(\.deviceLayout, state.layout)
-                .environment(\.dynamicTypeSize, textSize)
-                .environment(\.festivalSession, session)
-                .defaultAppStorage(storage),
-            size: state.size
-        )
-        let window = nativeHostedWindow(host, size: state.size)
-        defer { window.orderOut(nil) }
-        do {
-            try await nativeHostedSettle(host) {
-                nativeHostedAccessibilityElement("fst.song-detail.loading", in: host) != nil
-            }
-            let spinner = try #require(nativeHostedAccessibilityElement("fst.song-detail.loading", in: host))
-            #expect(nativeHostedAccessibilityString(spinner, "accessibilityRole") == "AXBusyIndicator")
-            #expect(nativeHostedAccessibilityString(spinner, "accessibilityLabel") == "Loading Fixture Pulse")
-            #expect(ReloadGateAccessibilityTests.busyIndicators(ReloadGateAccessibilityTests.reachable(host)).count == 1)
-            let frame = try #require(nativeHostedAccessibilityFrame(of: spinner, in: host))
-            #expect(abs(frame.midX - state.expected.midX) < 1, "\(state.name): \(frame)")
-            #expect(abs(frame.midY - state.expected.midY) < 1, "\(state.name): \(frame)")
-            #expect(state.expected.contains(frame))
-            if state.hinge == .partiallyOpen, let fold = state.fold {
-                #expect(!frame.intersects(fold))
-            }
-            await transport.releaseAll()
-        } catch {
-            await transport.releaseAll()
-            throw error
-        }
-    }
 
     /// Opens Song Details with the Shop unknown (as from a deep link), holding the Shop
     /// response past the card reads: no tool shows early, then all three in one update.
-    @Test func songDetailToolsWaitForTheLoadGateAndStayThroughReloads() async throws {
-        let transport = HeldGateTransport()
-        let (session, storage, suite) = try await makeSession(transport)
-        defer { storage.removePersistentDomain(forName: suite) }
-        #expect(session.currentShop == nil, "the Shop is not known yet")
-
-        let registry = PageToolsRegistry()
-        let recorder = PageToolCountRecorder(registry)
-        let (host, window) = try await hostSongDetailWithFloatingTools(
-            session: session, storage: storage, registry: registry
-        )
-        defer {
-            window.orderOut(nil)
-            Task { await transport.releaseAll() }
-        }
-
-        // Loading: the spinner and no tool, in the floating row or the accessibility tree.
-        try await waitFor(host) {
-            let cards = await transport.heldCount(.leaderboard)
-            let shop = await transport.heldCount(.shop)
-            return cards > 0 && shop > 0
-        }
-        #expect(await transport.heldCount(.leaderboard) > 0, "the gate's leaderboard reads are held")
-        #expect(await transport.heldCount(.shop) == 1, "the gate reads the Shop once")
-        try await nativeHostedSettle(host, until: {
-            nativeHostedAccessibilityElement("fst.song-detail.loading", in: host) != nil
-        })
-        expectNoTools(registry, host)
-
-        // The cards have loaded but the Shop has not answered: still the spinner and no
-        // tool, so Paths and Quick Links never show before the Item Shop action.
-        await transport.release(.leaderboard)
-        try await waitFor(host) {
-            let held = await transport.heldCount(.leaderboard)
-            return await transport.finishedCount(.leaderboard) >= held
-        }
-        try await idle(host, for: .milliseconds(500))
-        #expect(nativeHostedAccessibilityElement("fst.song-detail.loading", in: host) != nil)
-        expectNoTools(registry, host)
-
-        // Loaded: all three at once, in order, named, full slots.
-        await transport.release(.shop)
-        try await nativeHostedSettle(host, until: {
-            songDetailToolIDs.allSatisfy { nativeHostedAccessibilityElement($0, in: host) != nil }
-        })
-        #expect(nativeHostedAccessibilityElement("fst.song-detail.loading", in: host) == nil)
-        #expect(registry.frontItems.count == 3)
-        #expect(recorder.counts == [0, 3], "the tools appear together: \(recorder.counts)")
-        let nodes = macAccessibilityTree(host)
-        let tools = nodes.filter { songDetailToolIDs.contains($0.identifier) && $0.isElement }
-        #expect(tools.map(\.identifier) == songDetailToolIDs, "floating row reading order: \(tools)")
-        #expect(tools.first?.spokenName.hasPrefix("Item Shop") == true, "\(tools)")
-        #expect(tools.dropFirst().map(\.spokenName) == ["Paths", "Quick Links"])
-        for id in songDetailToolIDs {
-            let frame = try #require(nativeHostedAccessibilityFrame(id, in: host))
-            #expect(frame.width >= FloatingPageToolsFit.slot - 0.5, "\(id) \(frame)")
-            #expect(frame.height >= FloatingPageToolsFit.slot - 0.5, "\(id) \(frame)")
-        }
-
-        // A quiet reload (invalid-score filtering reloads every card): the tools stay.
-        await transport.hold(.leaderboard)
-        let before = await transport.heldCount(.leaderboard)
-        storage.set(true, forKey: "fst.settings.filterInvalidScores")
-        try await waitFor(host) { await transport.heldCount(.leaderboard) > before }
-        #expect(await transport.heldCount(.leaderboard) > before, "the cards reload")
-        host.layoutSubtreeIfNeeded()
-        #expect(registry.frontItems.count == 3, "the tools stay while the cards reload")
-        #expect(songDetailToolIDs.allSatisfy { nativeHostedAccessibilityElement($0, in: host) != nil })
-        await transport.releaseAll()
-        #expect(recorder.counts == [0, 3], "no tool left or came back: \(recorder.counts)")
-    }
 
     /// A failed Shop read completes the gate with no offer: the page reveals with its
     /// Shop status notice, and Paths and Quick Links register together.
-    @Test func failedShopReadRevealsTheOtherToolsTogether() async throws {
-        let transport = HeldGateTransport(failsShop: true)
-        let (session, storage, suite) = try await makeSession(transport)
-        defer { storage.removePersistentDomain(forName: suite) }
-
-        let registry = PageToolsRegistry()
-        let recorder = PageToolCountRecorder(registry)
-        let (host, window) = try await hostSongDetailWithFloatingTools(
-            session: session, storage: storage, registry: registry
-        )
-        defer {
-            window.orderOut(nil)
-            Task { await transport.releaseAll() }
-        }
-
-        try await waitFor(host) {
-            let cards = await transport.heldCount(.leaderboard)
-            let shop = await transport.heldCount(.shop)
-            return cards > 0 && shop > 0
-        }
-        await transport.release(.leaderboard)
-        try await waitFor(host) {
-            let held = await transport.heldCount(.leaderboard)
-            return await transport.finishedCount(.leaderboard) >= held
-        }
-        try await idle(host, for: .milliseconds(500))
-        expectNoTools(registry, host)
-
-        await transport.release(.shop)
-        let remaining = Array(songDetailToolIDs.dropFirst())
-        try await nativeHostedSettle(host, until: {
-            remaining.allSatisfy { nativeHostedAccessibilityElement($0, in: host) != nil }
-        })
-        #expect(nativeHostedAccessibilityElement("fst.song-detail.shop", in: host) == nil)
-        #expect(nativeHostedAccessibilityElement("fst.song-detail.shop-error", in: host) != nil)
-        #expect(registry.frontItems.count == 2)
-        #expect(recorder.counts == [0, 2], "the tools appear together: \(recorder.counts)")
-    }
 
     /// The rule behind the gate: nothing before the content shows; then Shop only with
     /// an offer, Paths only with a path chart, and Quick Links always.

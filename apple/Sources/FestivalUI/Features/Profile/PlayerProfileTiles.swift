@@ -1,4 +1,4 @@
-import SwiftUI
+import Foundation
 import FestivalCore
 import FestivalDesign
 
@@ -84,8 +84,8 @@ final class PlayerProfileSessionObserver {
 // MARK: - PlayerProfileTiles
 
 /// The player profile's stat tiles, link rules and load sequence as pure values, shared by
-/// the SwiftUI page (``PlayerProfileContent``) and the UIKit port so both draw the same
-/// tiles, follow the same links and read the same endpoints in the same order.
+/// the native pages so they draw the same tiles, follow the same links and read the same
+/// endpoints in the same order.
 ///
 /// Nothing here reads the environment: the page passes in the rules it owns (which links may
 /// be drawn, who is selected) and gets tiles, decisions or finished reads back.

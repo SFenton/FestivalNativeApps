@@ -1,4 +1,5 @@
-import SwiftUI
+import CoreGraphics
+import Foundation
 
 // MARK: - WideColumns
 
@@ -69,7 +70,7 @@ enum WideColumns {
     ///   - layout: The page's device layout.
     ///   - size: The page's measured size (zero before measurement).
     ///   - subPage: Whether the page is a split's sub-page
-    ///     (``SwiftUI/EnvironmentValues/splitPaneSubPage``).
+    ///     (the trailing pane's open item or a page pushed inside it).
     /// - Returns: 1 or 2.
     static func count(layout: DeviceLayout, size: CGSize, subPage: Bool) -> Int {
         guard !subPage else { return 1 }
@@ -104,7 +105,7 @@ enum WideColumns {
     ///     ``count(size:)``.
     ///   - typeSize: The page's Dynamic Type size.
     /// - Returns: 1 at an accessibility size, otherwise `columns`.
-    static func readable(_ columns: Int, typeSize: DynamicTypeSize) -> Int {
+    static func readable(_ columns: Int, typeSize: FestivalDynamicTypeSize) -> Int {
         typeSize.isAccessibilitySize ? 1 : columns
     }
 
@@ -212,185 +213,5 @@ struct WideColumnsRowItems<Item: Identifiable>: Identifiable {
     /// Each item with its position in the whole list (fade stagger, keyboard order).
     var indexed: [(index: Int, item: Item)] {
         items.enumerated().map { (index: start + $0.offset, item: $0.element) }
-    }
-}
-
-/// One row of a full-page list in wide landscape (pattern `wide-columns`, issue #353):
-/// its cells side by side through ``HingeRow`` with the page hinge, padded with clear
-/// cells to `columns`; in one column the single cell as is. Cells should fill their
-/// width (`.frame(maxWidth: .infinity)`).
-struct WideColumnsRow<Content: View>: View {
-    private let columns: Int
-    private let count: Int
-    private let matchesHeights: Bool
-    private let content: Content
-
-    /// Create a row.
-    ///
-    /// - Parameters:
-    ///   - columns: Columns across the page.
-    ///   - count: Cells `content` draws (a short last row pads the rest).
-    ///   - matchesHeights: Offer every cell the pair's height, for rows that are
-    ///     segments of one group card per column (``FestivalGroupSegment``, #543).
-    ///   - content: The cells.
-    init(columns: Int, count: Int, matchesHeights: Bool = false, @ViewBuilder content: () -> Content) {
-        self.columns = columns
-        self.count = count
-        self.matchesHeights = matchesHeights
-        self.content = content()
-    }
-
-    var body: some View {
-        if columns > 1 {
-            HingeRow(spacing: WideColumns.spacing, matchesHeights: matchesHeights) {
-                content
-                ForEach(count..<max(count, columns), id: \.self) { _ in
-                    Color.clear.frame(maxWidth: .infinity, maxHeight: 0)
-                }
-            }
-        } else {
-            content
-        }
-    }
-}
-
-extension View {
-    /// Keep `columns` at the page's wide-landscape column count
-    /// (``WideColumns/count(layout:size:subPage:)``) from the page's own measured size,
-    /// device layout and split role. Apply to the full-width page container.
-    ///
-    /// - Parameter columns: The page's column count.
-    /// - Returns: The measured page.
-    func wideColumnsCount(_ columns: Binding<Int>) -> some View {
-        modifier(WideColumnsCountModifier(columns: columns))
-    }
-}
-
-/// Implementation of ``SwiftUI/View/wideColumnsCount(_:)``.
-private struct WideColumnsCountModifier: ViewModifier {
-    @Binding var columns: Int
-    @Environment(\.deviceLayout) private var layout
-    @Environment(\.splitPaneSubPage) private var subPage
-    @State private var size: CGSize = .zero
-
-    func body(content: Content) -> some View {
-        content
-            .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
-            .onChange(of: WideColumns.count(layout: layout, size: size, subPage: subPage), initial: true) { _, count in
-                if columns != count { columns = count }
-            }
-    }
-}
-
-// MARK: - Balanced column stack
-
-/// A page of unequal section cards (Settings) in one stacked column, or in two
-/// column-major columns balanced by height in wide landscape (pattern `wide-columns`
-/// R7, agent decision #355). Reading order stays top to bottom, then the next column,
-/// so VoiceOver, Quick Links and the load-in stagger keep the one-column sequence. The
-/// columns meet at the iPhone Duo book-pose hinge like ``HingeRow`` (R3; flat, at the
-/// free space's midpoint, owner #361). One view for both
-/// counts, so rotating reflows the same sections in place (R4).
-struct WideColumnStack<Content: View>: View {
-    private let columns: Int
-    private let spacing: CGFloat
-    private let content: Content
-    @Environment(\.deviceLayout) private var layout
-    @State private var span: HorizontalSpan?
-
-    /// Create a stack.
-    ///
-    /// - Parameters:
-    ///   - columns: 1 or 2, from ``WideColumns/count(layout:width:)``.
-    ///   - spacing: Vertical gap between sections.
-    ///   - content: The sections, in reading order.
-    init(columns: Int, spacing: CGFloat, @ViewBuilder content: () -> Content) {
-        self.columns = columns
-        self.spacing = spacing
-        self.content = content()
-    }
-
-    var body: some View {
-        let band = columns > 1 ? HingeColumns.band(
-            span: span, fold: layout.splitHinge, gutter: WideColumns.spacing,
-            minimumSide: HingeColumns.minimumSide
-        ) : nil
-        WideColumnStackLayout(columns: columns, spacing: spacing, gutter: WideColumns.spacing, band: band) {
-            if #available(iOS 18.0, macOS 15.0, *) {
-                // VoiceOver otherwise orders by geometry and would interleave the two
-                // columns row by row; each section reads whole, in page order.
-                Group(subviews: content) { sections in
-                    ForEach(Array(sections.enumerated()), id: \.element.id) { index, section in
-                        section
-                            .accessibilityElement(children: .contain)
-                            .accessibilitySortPriority(Double(sections.count - index))
-                    }
-                }
-            } else {
-                content
-            }
-        }
-        .accessibilityElement(children: .contain)
-        .measuresHorizontalSpan($span, fold: layout.splitHinge)
-    }
-}
-
-/// Places sections stacked (like a leading `VStack`), or in two columns split by
-/// ``WideColumns/balancedSplit(leading:trailing:spacing:)``; each keeps its own height.
-struct WideColumnStackLayout: Layout {
-    /// 1 or 2.
-    var columns: Int
-    /// Vertical gap between sections.
-    var spacing: CGFloat
-    /// Gap between the two columns.
-    var gutter: CGFloat
-    /// The hinge's band across the stack, or nil.
-    var band: HingeBand?
-
-    /// Each section's frame for a width.
-    ///
-    /// - Parameters:
-    ///   - width: The stack's width.
-    ///   - subviews: The sections.
-    /// - Returns: One frame per section, in the stack's coordinates: its column's width
-    ///   (the section sizes itself within it, leading-aligned) and its own height.
-    func frames(width: CGFloat, subviews: Subviews) -> [CGRect] {
-        guard columns > 1, subviews.count > 1 else {
-            return stack(subviews.indices, x: 0, width: width, subviews: subviews)
-        }
-        let cells = HingeRowLayout(spacing: gutter, band: band).cells(width: width, count: 2)
-        let leading = subviews.map { $0.sizeThatFits(ProposedViewSize(width: cells[0].width, height: nil)).height }
-        let trailing = subviews.map { $0.sizeThatFits(ProposedViewSize(width: cells[1].width, height: nil)).height }
-        let split = WideColumns.balancedSplit(leading: leading, trailing: trailing, spacing: spacing)
-        return stack(0..<split, x: cells[0].x, width: cells[0].width, subviews: subviews)
-            + stack(split..<subviews.count, x: cells[1].x, width: cells[1].width, subviews: subviews)
-    }
-
-    /// Stack a run of sections top-down at one column's position, skipping the gap
-    /// around empty (zero-height) sections.
-    private func stack(_ range: Range<Int>, x: CGFloat, width: CGFloat, subviews: Subviews) -> [CGRect] {
-        var y: CGFloat = 0
-        return range.map { index in
-            let size = subviews[index].sizeThatFits(ProposedViewSize(width: width, height: nil))
-            if size.height > 0, y > 0 { y += spacing }
-            let frame = CGRect(x: x, y: y, width: width, height: size.height)
-            y += size.height
-            return frame
-        }
-    }
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let width = proposal.width ?? subviews.map { $0.sizeThatFits(.unspecified).width }.max() ?? 0
-        let height = frames(width: width, subviews: subviews).map(\.maxY).max() ?? 0
-        return CGSize(width: width, height: height)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        for (subview, frame) in zip(subviews, frames(width: bounds.width, subviews: subviews)) {
-            subview.place(
-                at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY), anchor: .topLeading,
-                proposal: ProposedViewSize(width: frame.width, height: nil)
-            )
-        }
     }
 }

@@ -1,39 +1,230 @@
 name: macos-release
-# DISABLED SCAFFOLD. Runs only on manual dispatch and only when the repository variable
-# FST_RELEASE_MACOS_ENABLED is 'true'. See .agents/workflow/release-machine.md.
 on:
   workflow_dispatch:
     inputs:
       version_tag:
-        description: "macos/vYYMM.DD.NN tag created by version-bump.yml (empty = newest)"
-        required: false
-        default: ""
+        description: "macos/vYYMM.DD.NN annotated by version-bump (empty = newest)"
+        type: string
+        default: ''
+      rebuild_reason:
+        description: "Why a version is rebuilt"
+        type: string
+        default: ''
+      dry_run:
+        description: "Print commands without credentials or upload"
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
   group: macos-release
   cancel-in-progress: false
+env:
+  DEVELOPER_DIR: /Applications/Xcode.app/Contents/Developer
 jobs:
-  macos-release:
-    if: vars.FST_RELEASE_MACOS_ENABLED == 'true' && github.ref == 'refs/heads/master'
-    runs-on: xcode-27
-    timeout-minutes: 90
+  validate:
+    if: github.ref == 'refs/heads/master' && vars.FST_RELEASE_MACOS_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      sha: ${{ steps.tag.outputs.sha }}
     steps:
       - uses: actions/checkout@v4
         with:
-          clean: true
+          ref: master
           fetch-depth: 0
           fetch-tags: true
-      # TODO(orchestrator): mirror ios_appstore_build.sh for the FestivalDesktop scheme.
-      #   1. Add tools/release/macos_appstore_build.sh (archive `generic/platform=macOS`, a Mac App Store
-      #      ExportOptions plist, FST_GIT_SHA stamping, `fst_release.py macos record-build`). Like
-      #      ios_appstore_build.sh it checks out `inputs.version_tag`, reads `fst_release.py macos
-      #      released-versions` and emits macOS-only TestFlight/store notes (the in-app What's New
-      #      is hardcoded in apple/Sources/FestivalCore/ReleaseNotes.swift).
-      #   2. Enable CODE_SIGNING_ALLOWED for FestivalDesktop on the command line only.
-      #   3. The orchestrator then uses `fst_release.py macos status|submit`, which already
-      #      targets ASC platform MAC_OS (bundle id com.sfenton.festivalscoretracker.mac).
-      - name: Not implemented
+      - name: Verify annotated tag and trusted ancestry without secrets
+        id: tag
+        env:
+          VERSION_TAG: ${{ inputs.version_tag }}
         run: |
-          echo "macos-release is a scaffold; implement the TODO steps above first." >&2
-          exit 1
+          set -euo pipefail
+          git fetch --no-tags origin '+refs/heads/master:refs/remotes/origin/master' '+refs/heads/releases/*:refs/remotes/origin/releases/*'
+          tag="$VERSION_TAG"
+          if [ -z "$tag" ]; then
+            tag=$(python3 tools/release/versioning.py latest-tag --platform macos | python3 -c 'import json,sys; print(json.load(sys.stdin)["tag"] or "")')
+          fi
+          python3 tools/release/macos_tag.py --tag "$tag" > "$RUNNER_TEMP/macos-tag.json"
+          python3 - "$RUNNER_TEMP/macos-tag.json" >> "$GITHUB_OUTPUT" <<'PY'
+          import json, sys
+          doc = json.load(open(sys.argv[1]))
+          print("tag=" + doc["tag"])
+          print("sha=" + doc["sha"])
+          PY
+  dry-run:
+    if: needs.validate.result == 'success' && inputs.dry_run
+    needs: validate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.validate.outputs.sha }}
+          fetch-depth: 0
+          fetch-tags: true
+      - name: Trust refs for dry-run validation
+        run: git fetch --no-tags origin '+refs/heads/master:refs/remotes/origin/master' '+refs/heads/releases/*:refs/remotes/origin/releases/*'
+      - name: Print archive and upload plan without credentials
+        env:
+          FST_RELEASE_MACOS_ENABLED: 'true'
+          FST_VERSION_TAG: ${{ needs.validate.outputs.tag }}
+          FST_VERSION_SHA: ${{ needs.validate.outputs.sha }}
+          FST_REBUILD_REASON: ${{ inputs.rebuild_reason }}
+        run: |
+          set -euo pipefail
+          bash tools/release/macos_appstore_build.sh --dry-run | tee "$RUNNER_TEMP/build.json"
+  build:
+    if: needs.validate.result == 'success' && !inputs.dry_run
+    needs: validate
+    runs-on: xcode-27
+    environment: store-release
+    timeout-minutes: 90
+    outputs:
+      build: ${{ steps.marker.outputs.build }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.validate.outputs.sha }}
+          fetch-depth: 0
+          fetch-tags: true
+          clean: true
+      - name: Trust refs and check immutable checkout
+        env:
+          VERSION_SHA: ${{ needs.validate.outputs.sha }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin '+refs/heads/master:refs/remotes/origin/master' '+refs/heads/releases/*:refs/remotes/origin/releases/*'
+          test "$(git rev-parse HEAD)" = "$VERSION_SHA"
+      - name: Toolchain
+        run: |
+          test -L /Applications/Xcode.app
+          sudo ln -sfn /Applications/Xcode_27.1.app /Applications/Xcode.app
+          xcodebuild -version
+          brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
+      - name: Ephemeral Mac signing material
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+          MACOS_DIST_P12_BASE64: ${{ secrets.MACOS_DIST_P12_BASE64 }}
+          MACOS_DIST_P12_PASSWORD: ${{ secrets.MACOS_DIST_P12_PASSWORD }}
+        run: |
+          set -euo pipefail
+          sec="$RUNNER_TEMP/fst-macos-signing"
+          mkdir -p "$sec" && chmod 700 "$sec"
+          if [ -n "$ASC_KEY_ID" ] && [ -n "$ASC_ISSUER_ID" ] && [ -n "$ASC_PRIVATE_KEY" ]; then
+            printf '%s\n' "$ASC_PRIVATE_KEY" > "$sec/AuthKey.p8"
+            chmod 600 "$sec/AuthKey.p8"
+            echo "ASC_KEY_PATH=$sec/AuthKey.p8" >> "$GITHUB_ENV"
+          fi
+          if [ -n "$MACOS_DIST_P12_BASE64" ] || [ -n "$MACOS_DIST_P12_PASSWORD" ]; then
+            if [ -z "$MACOS_DIST_P12_BASE64" ] || [ -z "$MACOS_DIST_P12_PASSWORD" ]; then
+              echo "Mac distribution P12 and password must be supplied together" >&2; exit 4
+            fi
+            kc="$RUNNER_TEMP/fst-macos-signing.keychain-db"
+            kcpw="$(openssl rand -hex 24)"
+            echo "::add-mask::$kcpw"
+            printf '%s' "$kcpw" > "$sec/keychain-password" && chmod 600 "$sec/keychain-password"
+            security create-keychain -p "$kcpw" "$kc"
+            security set-keychain-settings -lut 21600 "$kc"
+            security unlock-keychain -p "$kcpw" "$kc"
+            printf '%s' "$MACOS_DIST_P12_BASE64" | base64 --decode > "$sec/dist.p12"
+            security import "$sec/dist.p12" -k "$kc" -f pkcs12 -P "$MACOS_DIST_P12_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security
+            rm -f "$sec/dist.p12"
+            security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$kcpw" "$kc" >/dev/null
+            { echo "FST_SIGNING_KEYCHAIN=$kc"; echo "FST_SIGNING_KEYCHAIN_PASSWORD_FILE=$sec/keychain-password"; } >> "$GITHUB_ENV"
+          fi
+      - name: Archive, audit and upload
+        env:
+          FST_RELEASE_MACOS_ENABLED: ${{ vars.FST_RELEASE_MACOS_ENABLED }}
+          FST_MACOS_ALLOW_CLOUD_SIGNING: ${{ vars.FST_MACOS_ALLOW_CLOUD_SIGNING }}
+          ASC_MACOS_APP_ID: ${{ vars.ASC_MACOS_APP_ID }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          MACOS_DIST_P12_BASE64: ${{ secrets.MACOS_DIST_P12_BASE64 }}
+          MACOS_DIST_P12_PASSWORD: ${{ secrets.MACOS_DIST_P12_PASSWORD }}
+          FST_VERSION_TAG: ${{ needs.validate.outputs.tag }}
+          FST_VERSION_SHA: ${{ needs.validate.outputs.sha }}
+          FST_REBUILD_REASON: ${{ inputs.rebuild_reason }}
+          FST_RELEASE_LEDGER: ${{ runner.temp }}/ledger/builds.json
+        run: |
+          set -euo pipefail
+          bash tools/release/macos_appstore_build.sh | tee "$RUNNER_TEMP/build.json"
+      - name: Mac build marker
+        id: marker
+        run: |
+          set -euo pipefail
+          python3 - "$RUNNER_TEMP/build.json" "$RUNNER_TEMP/marker" >> "$GITHUB_OUTPUT" <<'PY'
+          import json, pathlib, sys
+          doc = json.loads(pathlib.Path(sys.argv[1]).read_text())
+          if not doc.get("built") or doc.get("dry_run") or doc.get("platform") != "macos":
+              raise SystemExit("not a real Mac build")
+          target = pathlib.Path(sys.argv[2]); target.mkdir()
+          (target / "build.json").write_text(json.dumps(doc) + "\n")
+          print("build=" + str(doc["build"]))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fst-macos-build_${{ steps.marker.outputs.build }}
+          path: ${{ runner.temp }}/marker/build.json
+          retention-days: 90
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-dsyms
+          path: build/release-macos/FestivalDesktop.xcarchive/dSYMs
+          if-no-files-found: error
+          retention-days: 30
+      - name: Remove signing material
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/fst-macos-signing.keychain-db" ]; then
+            security delete-keychain "$RUNNER_TEMP/fst-macos-signing.keychain-db" || true
+          fi
+          rm -rf "$RUNNER_TEMP/fst-macos-signing"
+  notes:
+    if: needs.build.result == 'success' && needs.build.outputs.build != ''
+    needs: [validate, build]
+    runs-on: ubuntu-latest
+    environment: store-release
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.validate.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: fst-macos-build_${{ needs.build.outputs.build }}
+          path: ${{ runner.temp }}/marker
+      - name: Verify marker tag SHA and platform
+        env:
+          VERSION_TAG: ${{ needs.validate.outputs.tag }}
+          VERSION_SHA: ${{ needs.validate.outputs.sha }}
+          BUILD_NUMBER: ${{ needs.build.outputs.build }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$VERSION_SHA"
+          python3 - "$RUNNER_TEMP/marker/build.json" "$VERSION_TAG" "$VERSION_SHA" "$BUILD_NUMBER" <<'PY'
+          import json, pathlib, sys
+          doc = json.loads(pathlib.Path(sys.argv[1]).read_text())
+          if (doc.get("platform"), doc.get("version_tag"), doc.get("sha"), str(doc.get("build"))) != ("macos", sys.argv[2], sys.argv[3], sys.argv[4]):
+              raise SystemExit("Mac marker does not match immutable tag/build")
+          PY
+      - name: Mac TestFlight notes
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+          ASC_MACOS_APP_ID: ${{ vars.ASC_MACOS_APP_ID }}
+          BUILD_NUMBER: ${{ needs.build.outputs.build }}
+        run: |
+          set -euo pipefail
+          test -n "$ASC_KEY_ID" && test -n "$ASC_ISSUER_ID" && test -n "$ASC_PRIVATE_KEY"
+          key="$RUNNER_TEMP/AuthKey.p8"
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$ASC_PRIVATE_KEY" > "$key"; chmod 600 "$key"
+          export ASC_KEY_PATH="$key"
+          python3 - "$RUNNER_TEMP/marker/build.json" > "$RUNNER_TEMP/notes.txt" <<'PY'
+          import json, pathlib, sys
+          print(json.loads(pathlib.Path(sys.argv[1]).read_text())["testflight_notes"])
+          PY
+          python3 tools/release/fst_release.py macos beta-notes --build "$BUILD_NUMBER" --notes-file "$RUNNER_TEMP/notes.txt" --wait 1800

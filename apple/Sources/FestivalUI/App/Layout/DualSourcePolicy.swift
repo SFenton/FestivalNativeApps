@@ -1,5 +1,4 @@
 import CoreGraphics
-import SwiftUI
 
 // MARK: - Dual-source policy
 

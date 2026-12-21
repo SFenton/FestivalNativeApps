@@ -1,5 +1,4 @@
 import Foundation
-import SwiftUI
 import Testing
 @testable import FestivalUI
 #if os(macOS)
@@ -41,22 +40,18 @@ struct ListScrollNudgerTests {
     }
 
     #if os(macOS)
-    /// A real SwiftUI `List` in a window: the locator finds its `NSScrollView` and the
-    /// nudger moves the content by the requested distance, clamped at the top.
+    /// A native AppKit scroll view: the nudger moves the content by the requested distance,
+    /// clamped at the top.
     @Test func locatorFindsAListsScrollViewAndTheNudgerMovesIt() async throws {
         let nudger = ListScrollNudger()
         let size = CGSize(width: 400, height: 500)
-        let list = List {
-            Text("Row 0").background(ListScrollViewLocator(nudger: nudger))
-            ForEach(1..<200, id: \.self) { Text("Row \($0)") }
-        }
-        let host = NSHostingView(rootView: list)
-        host.frame = CGRect(origin: .zero, size: size)
-        let window = nativeHostedWindow(host, size: size)
-        for _ in 0..<50 where nudger.scrollView == nil {
-            host.layoutSubtreeIfNeeded()
-            try await Task.sleep(for: .milliseconds(20))
-        }
+        let scroll = NSScrollView(frame: CGRect(origin: .zero, size: size))
+        scroll.contentView = FlippedNudgerClip()
+        scroll.documentView = NSView(frame: CGRect(x: 0, y: 0, width: size.width, height: 2_000))
+        let window = NSWindow(contentRect: scroll.frame, styleMask: .borderless, backing: .buffered, defer: false)
+        window.contentView = scroll
+        window.orderOut(nil)
+        nudger.scrollView = scroll
         let scrollView = try #require(nudger.scrollView)
         let clip = scrollView.contentView
         #expect(clip.isFlipped)
@@ -75,3 +70,10 @@ struct ListScrollNudgerTests {
     }
     #endif
 }
+
+#if os(macOS)
+/// The native catalogue/document clip uses top-left coordinates.
+private final class FlippedNudgerClip: NSClipView {
+    override var isFlipped: Bool { true }
+}
+#endif

@@ -13,6 +13,8 @@ import FestivalCore
 public final class MacAppModel {
     /// Shared session (selected player, caches, first-run coordinator).
     let session: FestivalSession
+    /// Live Settings domain, independent of sidebar restoration and profile storage.
+    let preferences: UserDefaults
     /// Primary window navigation.
     let navigation: MacNavigationModel
     /// Pull-to-refresh actions of the pages on screen (shared ⌘R mechanism).
@@ -35,19 +37,22 @@ public final class MacAppModel {
 
     /// Create the app model from the launch environment (Debug deep links honoured).
     public convenience init() {
+        let environment = ProcessInfo.processInfo.environment
+        #if !FST_PERF_MAC_DRIVER
         _ = ArtworkNetworkStatus.shared
         FestivalLaunchResets.applyIfRequested()
         FestivalLaunchResets.primePagePreferences()
         Task.detached(priority: .utility) {
             AppStorageHygiene.sweepAtLaunch()
         }
-        var selectionStorage: UserDefaults? = .standard
+        #endif
+        var anonymous = false
         var debugPlayer: SelectedPlayerIdentity?
         var debugBand: SelectedBandIdentity?
         var initial: MacDestination?
         var initialRoute: AppRoute?
         #if DEBUG
-        let debug = DebugLaunchRoute(environment: ProcessInfo.processInfo.environment)
+        let debug = DebugLaunchRoute(environment: environment)
         initial = debug.section.flatMap(MacSidebarPolicy.destination(for:))
         if let route = debug.route {
             if let destination = MacSidebarPolicy.destination(for: route) {
@@ -58,44 +63,16 @@ public final class MacAppModel {
         }
         debugPlayer = debug.debugSelectedPlayer()
         debugBand = debug.debugSelectedBand()
-        if debug.anonymous { selectionStorage = nil }
+        anonymous = debug.anonymous
         #endif
-        let environment = ProcessInfo.processInfo.environment
-        let baseURL = (try? FestivalClientFactory.baseURL(environment: environment))
-            ?? URL(string: "https://festivalscoretracker.com")!
-        let syncWritesEnabled = ArtworkSettingsKey.bool(.syncEnabled, default: true)
-        let diskStore = ArtworkDiskStore(
-            rootDirectory: ArtworkDiskStore.defaultRoot(
-                for: baseURL, environment: environment
-            ),
-            writesEnabled: syncWritesEnabled
-        )
-        let stateStore = SyncStateStore(
-            rootDirectory: diskStore.syncRootDirectory,
-            writesEnabled: syncWritesEnabled
-        )
-        let songsStore = SongsSyncStore(
-            rootDirectory: diskStore.syncRootDirectory
-                .appendingPathComponent("Songs", isDirectory: true)
-                .appendingPathComponent("v1", isDirectory: true)
-        )
-        let session = FestivalSession(
-            factory: { try FestivalClientFactory.makeClient(environment: ProcessInfo.processInfo.environment) },
-            artwork: ArtworkCache(
-                diskStore: diskStore,
-                networkGate: .shared,
-                writesEnabled: syncWritesEnabled
-            ),
-            syncStateStore: stateStore,
-            songsStore: songsStore,
-            selectionStorage: selectionStorage, debugSelectedPlayer: debugPlayer,
-            debugSelectedBand: debugBand,
-            liveConnection: PublicationLiveConnection.isEnabled() ? PublicationLiveConnection() : nil
+        let session = FestivalLaunch.makeSession(
+            environment: environment, anonymous: anonymous,
+            debugSelectedPlayer: debugPlayer, debugSelectedBand: debugBand
         )
         session.startSongsSync()
         session.startArtworkSync()
         self.init(
-            session: session, storage: initial == nil ? .standard : nil,
+            session: session, storage: initial == nil ? .standard : nil, preferences: .standard,
             initial: initial, initialRoute: initialRoute
         )
         #if DEBUG
@@ -103,19 +80,21 @@ public final class MacAppModel {
         #endif
     }
 
-    /// Create the app model around an existing session (hosted tests).
+    /// Create the app model around an existing session.
     ///
     /// - Parameters:
     ///   - session: Shared session.
     ///   - storage: Where the sidebar selection persists; nil keeps it in memory.
+    ///   - preferences: Settings shared by the shell and its pages.
     ///   - initial: Initial destination override.
     ///   - initialRoute: A route pushed on the initial destination.
     init(
-        session: FestivalSession, storage: UserDefaults?, initial: MacDestination? = nil,
+        session: FestivalSession, storage: UserDefaults?, preferences: UserDefaults, initial: MacDestination? = nil,
         initialRoute: AppRoute? = nil
     ) {
         self.session = session
-        let hideShop = UserDefaults.standard.bool(forKey: "fst.settings.hideShop")
+        self.preferences = preferences
+        let hideShop = preferences.bool(forKey: "fst.settings.hideShop")
         let visible = MacSidebarPolicy.destinations(
             hasPlayer: session.selectedPlayer != nil, hideShop: hideShop
         )

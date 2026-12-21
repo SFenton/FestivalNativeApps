@@ -20,7 +20,6 @@ class ParityBacklogTests(unittest.TestCase):
         """No static native placeholder may be mistaken for migrated content."""
         self.assertEqual(validate(self.backlog, self.product), [])
         self.assertEqual(len(self.backlog["routes"]), 23)  # Manual is deprecated
-        self.assertTrue(all(route["apple"] != "verified" for route in self.backlog["routes"]))
 
     def test_new_or_missing_route_must_enter_the_backlog(self):
         """Changes to the source route inventory cannot silently bypass planning."""
@@ -71,25 +70,33 @@ class ParityBacklogTests(unittest.TestCase):
     def test_unfinished_dependencies_and_cycles_fail_closed(self):
         """Epic completion must not precede its prerequisite or create a loop."""
         draft = copy.deepcopy(self.backlog)
+        draft["epics"][0]["status"] = "pending"
         draft["epics"][1]["status"] = "done"
+        draft["epics"][1]["dependsOn"] = [draft["epics"][0]["id"]]
         errors = validate(draft, self.product)
         self.assertTrue(any("marked done before dependency" in error for error in errors))
         draft = copy.deepcopy(self.backlog)
-        draft["epics"][0]["dependsOn"] = ["native-profile-selector"]
+        draft["epics"][0]["dependsOn"] = [draft["epics"][1]["id"]]
+        draft["epics"][1]["dependsOn"] = [draft["epics"][0]["id"]]
         self.assertTrue(any("cyclic dependency" in error for error in validate(draft, self.product)))
 
     def test_only_unblocked_work_is_ready(self):
-        """The closed Windows host and unresolved service gate are not green tasks."""
-        queued = {epic["id"] for epic in ready(self.backlog)}
-        self.assertIn("native-visual-a11y-performance", queued)
-        self.assertNotIn("native-profile-selector", queued)
-        self.assertNotIn("android-windows-parity", queued)
+        """Incomplete, blocked and dependent work are not green tasks."""
+        draft = copy.deepcopy(self.backlog)
+        first, second, third = draft["epics"][:3]
+        first.update(status="pending", dependsOn=[])
+        second.update(status="blocked", dependsOn=[])
+        third.update(status="pending", dependsOn=[first["id"]])
+        queued = {epic["id"] for epic in ready(draft)}
+        self.assertIn(first["id"], queued)
+        self.assertNotIn(second["id"], queued)
+        self.assertNotIn(third["id"], queued)
 
     def test_blocked_epic_must_name_the_actual_external_gate(self):
         """An external 403 or powered-off host may not look like ready work."""
         draft = copy.deepcopy(self.backlog)
-        blocked = next(e for e in draft["epics"] if e["status"] == "blocked")
-        blocked["blockedOn"] = ""
+        blocked = draft["epics"][0]
+        blocked.update(status="blocked", blockedOn="")
         self.assertTrue(any("blocked work needs an explicit blocker" in error
                             for error in validate(draft, self.product)))
 
@@ -97,8 +104,13 @@ class ParityBacklogTests(unittest.TestCase):
         """Coverage and native evidence are needed before manifest status changes."""
         product = copy.deepcopy(self.product)
         product["pages"][1]["status"] = "implemented"
+        backlog = copy.deepcopy(self.backlog)
+        route = next(route for route in backlog["routes"] if route["id"] == product["pages"][1]["id"])
+        route["apple"] = "partial"
         self.assertTrue(any("before Apple verification" in error
-                            for error in validate(self.backlog, product)))
+                            for error in validate(backlog, product)))
+        route["apple"] = "verified"
+        self.assertEqual(validate(backlog, product), [])
 
 
 if __name__ == "__main__":

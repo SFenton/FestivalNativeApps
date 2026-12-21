@@ -1,27 +1,28 @@
 #if os(macOS)
 import AppKit
-import SwiftUI
 import Testing
 @testable import FestivalCore
 @testable import FestivalUI
-import FestivalDesign
 
 // MARK: - Harness self-tests
 
-/// A tinted `festivalGlass` card over a flat brand surface, like every page's cards.
-private struct TintedGlassProbe: View {
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Harness Probe Title").font(.title.bold())
-            Text("Glass card body text")
-                .padding(16)
-                .festivalGlass(.card, cornerRadius: 22)
-        }
-        .padding(24)
-        .frame(width: 360, height: 240, alignment: .topLeading)
-        .background(BrandTokens.appBackground)
-        .preferredColorScheme(.dark)
+/// An AppKit probe with independent, real accessibility and backing pixels.
+@MainActor
+private func snapshotProbe(_ size: CGSize, color: NSColor, text: String? = nil) -> NSView {
+    let view = NSView(frame: CGRect(origin: .zero, size: size))
+    view.wantsLayer = true
+    view.layer?.backgroundColor = color.cgColor
+    if let text {
+        let label = NSTextField(labelWithString: text)
+        label.font = .systemFont(ofSize: 28, weight: .bold)
+        label.textColor = .white
+        label.frame = CGRect(x: 15, y: 70, width: size.width - 30, height: 60)
+        label.setAccessibilityIdentifier("fst.harness.text")
+        label.setAccessibilityLabel(text)
+        label.setAccessibilityElement(true)
+        view.addSubview(label)
     }
+    return view
 }
 
 /// Readiness budgets keep the Mac value and scale only on a VM such as `apple-ci`.
@@ -115,19 +116,20 @@ private struct TintedGlassProbe: View {
 
 /// A region capture renders only that rect of the host, at least 2x, in top-left points.
 @MainActor
-@Test func hostedRegionCaptureRendersOnlyItsRect() async throws {
+@Test(arguments: [false, true])
+func hostedRegionCaptureRendersOnlyItsRect(flipped: Bool) async throws {
     let size = CGSize(width: 300, height: 200)
-    let host = nativeHostedView(
-        ZStack(alignment: .topLeading) {
-            Color.black
-            Color.white.frame(width: 100, height: 50)
-        }
-        .frame(width: size.width, height: size.height),
-        size: size
-    )
-    let window = nativeHostedWindow(host, size: size)
+    let host = flipped ? AKScrollDocument(frame: CGRect(origin: .zero, size: size)) : snapshotProbe(size, color: .black)
+    host.wantsLayer = true
+    host.layer?.backgroundColor = NSColor.black.cgColor
+    let whiteView = snapshotProbe(CGSize(width: 100, height: 50), color: .white)
+    whiteView.frame.origin = CGPoint(x: 0, y: flipped ? 0 : 150)
+    host.addSubview(whiteView)
+    let window = NSWindow(contentRect: host.frame, styleMask: .borderless, backing: .buffered, defer: false)
+    window.contentView = host
     defer { window.orderOut(nil) }
-    try await nativeHostedSettle(host)
+    host.layoutSubtreeIfNeeded()
+    host.displayIfNeeded()
     let white = CGRect(x: 0, y: 0, width: 100, height: 50)
     let image = try nativeHostedImage(host, in: white)
     #expect(image.width >= 200 && image.height >= 100)
@@ -135,89 +137,59 @@ private struct TintedGlassProbe: View {
     #expect(all >= (image.width / 2) * (image.height / 2) * 9 / 10, "the white rect is drawn (\(all))")
     let black = CGRect(x: 150, y: 120, width: 100, height: 50)
     let none = nativeHostedBrightSamples(
-        in: CGRect(origin: .zero, size: black.size), of: try nativeHostedImage(host, in: black), hostSize: black.size
+        in: CGRect(origin: .zero, size: black.size),
+        of: try nativeHostedImage(host, in: black),
+        hostSize: black.size
     )
     #expect(none == 0)
 }
 
-/// Pins the root cause of blank full-page captures and proves the harness fix.
-///
-/// Without the fallback, tinted Liquid Glass anywhere in the tree makes the
-/// *whole* `cacheDisplay` capture transparent — title, background and all. If
-/// this canary starts failing because the unforced capture has content, AppKit
-/// fixed the limitation: revisit `NativeHostedRoot` and the hosted-snapshot docs.
-@MainActor
-@Test func hostedHarnessForcesGlassFallbackBecauseTintedGlassCapturesBlank() async throws {
-    let size = CGSize(width: 360, height: 240)
-    let real = nativeHostedView(TintedGlassProbe(), size: size, forceGlassFallback: false)
-    let realWindow = nativeHostedWindow(real, size: size)
-    let realImage = try await nativeHostedSettle(real)
-    let forced = nativeHostedView(TintedGlassProbe(), size: size)
-    let forcedWindow = nativeHostedWindow(forced, size: size)
-    let forcedImage = try await nativeHostedSettle(forced, untilText: ["Harness Probe Title"])
-    // Hosted CI runners are VMs whose paravirtual GPU composites tinted glass into the capture, so the
-    // limitation only reproduces (and the canary only means something) on physical Macs.
-    if #available(macOS 26.0, *), !nativeHostedIsVirtualMachine {
-        #expect(
-            nativeHostedContent(realImage).nonBackgroundFraction == 0,
-            "Tinted Liquid Glass now captures; revisit NativeHostedRoot's forced fallback"
-        )
-    }
-    let content = assertRendersContent(
-        forced, image: forcedImage, minimumNonBackgroundFraction: 0.05,
-        containing: ["Harness Probe Title", "Glass card body text"]
-    )
-    #expect(content.background.a == 255)
-    withExtendedLifetime((realWindow, forcedWindow)) {}
-}
-
-/// A transparent, never-painted capture measures as blank and fails the assertion.
+/// A transparent, never-painted capture measures as blank; native text paints.
 @MainActor
 @Test func hostedContentAssertionRejectsBlankAndAcceptsText() async throws {
     let size = CGSize(width: 300, height: 200)
-    let blank = nativeHostedView(Color.clear.frame(width: 300, height: 200), size: size)
-    let blankImage = try nativeHostedImage(blank)
+    let blank = snapshotProbe(size, color: .clear)
+    let blankImage = try nativeHostedCache(blank, in: blank.bounds)
     #expect(nativeHostedContent(blankImage).nonBackgroundFraction == 0)
-    withKnownIssue("A blank capture must fail both coverage checks and the text check") {
-        assertRendersContent(blank, image: blankImage, containing: ["Anything"])
+    #expect(!nativeHostedAccessibility(blank).contains("Anything"))
+    withKnownIssue("The render assertion must reject a transparent capture") {
+        assertRendersContent(blank, image: blankImage)
     }
-
-    let text = nativeHostedView(
-        Text("Visible Evidence").font(.largeTitle).foregroundStyle(.white)
-            .frame(width: 300, height: 200).background(Color.black),
-        size: size
-    )
-    let textImage = try await nativeHostedSettle(text, untilText: ["Visible Evidence"])
-    let measured = assertRendersContent(
-        text, image: textImage, containing: ["Visible Evidence"], notContaining: ["Loading"]
-    )
+    let text = snapshotProbe(size, color: .black, text: "Visible Evidence")
+    let textImage = try nativeHostedCache(text, in: text.bounds)
+    let measured = assertRendersContent(text, image: textImage, containing: ["Visible Evidence"], notContaining: ["Loading"])
     #expect(measured.inkFraction > 0.01)
+    withKnownIssue("A painted view must still fail if required text is missing") {
+        assertRendersContent(text, image: textImage, containing: ["Missing Evidence"])
+    }
+    #expect(nativeHostedAccessibility(text).contains("Visible Evidence"))
+    #expect(!nativeHostedAccessibility(text).contains("Loading"))
 }
 
-/// List rows live in nested `NSTableView` cell hosts the root's accessibility
-/// children do not reach; the walk must follow AppKit subviews too.
+/// Native controls remain reachable through AppKit subviews.
 @MainActor
 @Test func hostedAccessibilityReadsAppKitListRows() async throws {
     let size = CGSize(width: 320, height: 300)
-    let host = nativeHostedView(
-        List(["Alpha Row", "Beta Row"], id: \.self) { Text($0) }
-            .frame(width: 320, height: 300),
-        size: size
-    )
+    let host = NSScrollView(frame: CGRect(origin: .zero, size: size))
+    let table = AKRankingTable(identifier: "fst.harness.list", title: "Rows", reduceMotion: { true })
+    host.documentView = table
+    table.widthAnchor.constraint(equalTo: host.contentView.widthAnchor).isActive = true
     let window = nativeHostedWindow(host, size: size)
-    try await nativeHostedSettle(host, untilText: ["Alpha Row", "Beta Row"])
-    #expect(nativeHostedAccessibility(host).contains("Beta Row"))
-    withExtendedLifetime(window) {}
+    defer { window.close() }
+    table.setRows(["Alpha Row", "Beta Row"].map {
+        AKRankingRow(id: $0, rank: nil, name: $0, songs: nil, value: "1", detail: nil, selected: false, action: nil)
+    })
+    _ = try await nativeHostedSettle(host, untilText: ["Alpha Row", "Beta Row"])
+    let tree = nativeHostedAccessibility(host)
+    #expect(tree.contains("Alpha Row") && tree.contains("Beta Row"))
 }
 
 /// A readiness predicate that never holds is reported rather than silently captured.
 @MainActor
 @Test func hostedSettleReportsReadinessTimeout() async throws {
-    let host = nativeHostedView(
-        Text("Static").frame(width: 100, height: 40), size: CGSize(width: 100, height: 40)
-    )
-    await withKnownIssue("Readiness never holds, so the settle records a timeout") {
-        _ = try await nativeHostedSettle(host, timeout: .milliseconds(200)) { false }
+    let host = snapshotProbe(CGSize(width: 100, height: 40), color: .black)
+    await withKnownIssue("A never-ready view must record a readiness failure") {
+        _ = try await nativeHostedSettle(host, timeout: .milliseconds(20)) { false }
     }
 }
 

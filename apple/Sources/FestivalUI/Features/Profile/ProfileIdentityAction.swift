@@ -1,4 +1,3 @@
-import SwiftUI
 import FestivalCore
 import FestivalDesign
 
@@ -61,52 +60,8 @@ enum ProfileIdentityAction: Hashable {
     /// The prominent fill every placement draws behind the action (header button and
     /// iPhone Duo rail item alike, issue #351): accent blue for Select and Switch, red
     /// for Deselect (web `btnDanger`, `Colors.statusRed`).
-    var prominentFill: Color {
-        isDestructive ? BrandTokens.statusRed : AccentText.prominentFill
-    }
-}
-
-// MARK: - Header button
-
-/// The player page's Select / Switch / Deselect as its own header button (operator,
-/// 2026-09-28). The iPhone Duo rail uses `VerticalBarActionItem` instead.
-struct ProfileIdentityToolbarItem: ToolbarContent {
-    let action: ProfileIdentityAction
-    /// False while the page's read has not proven the action yet (or selection is
-    /// paused): the button keeps its place, disabled, so the toolbar never re-lays out.
-    var isEnabled = true
-    let perform: (ProfileIdentityAction) -> Void
-
-    var body: some ToolbarContent {
-        ToolbarItem(placement: .festivalPageAction) {
-            ProfileIdentityButton(action: action, isEnabled: isEnabled, perform: perform)
-        }
-    }
-}
-
-/// The header's Select / Switch / Deselect button, also shown by the first-run guide's
-/// Statistics slide so the guide draws the real control.
-struct ProfileIdentityButton: View {
-    let action: ProfileIdentityAction
-    var isEnabled = true
-    let perform: (ProfileIdentityAction) -> Void
-
-    /// A short text button: prominent accent blue for Select/Switch, prominent red for
-    /// Deselect (web `btnDanger`, `Colors.statusRed`, white text; operator batch 6.18).
-    var body: some View {
-        Button {
-            perform(action)
-        } label: {
-            Text(action.shortTitle)
-                .font(.body.weight(.semibold))
-                .foregroundStyle(isEnabled ? Color.white : FestivalText.disabled)
-        }
-        .accessibilityLabel(action.title)
-        // A distinct identifier while disabled, so journeys waiting for the action
-        // never tap the placeholder.
-        .accessibilityIdentifier(isEnabled ? action.accessibilityIdentifier : action.accessibilityIdentifier + ".pending")
-        .disabled(!isEnabled)
-        .buttonStyle(.borderedProminent)
-        .tint(action.prominentFill)
+    var prominentFill: BrandColor {
+        let rgb = AccentText.prominentFillRGB
+        return isDestructive ? BrandTokens.statusRed : BrandColor(red: rgb.red, green: rgb.green, blue: rgb.blue)
     }
 }

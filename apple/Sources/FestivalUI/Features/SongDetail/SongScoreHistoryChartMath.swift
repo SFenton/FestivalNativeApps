@@ -3,8 +3,8 @@ import FestivalCore
 
 // MARK: - Score History chart maths
 
-/// The Score History chart's pure presentation rules, shared by the SwiftUI chart and the
-/// UIKit port's Core Graphics chart: the accuracy colour ramp, date and axis labels, the
+/// The Score History chart's pure presentation rules, shared by the native charts:
+/// the accuracy colour ramp, date and axis labels, the
 /// spoken row and chart summaries, and the score axis ticks.
 enum SongScoreHistoryChartMath {
     /// Web `accuracyColor`: red (220, 40, 40) to green (46, 204, 113) over 0 to 100 %.
@@ -60,7 +60,7 @@ enum SongScoreHistoryChartMath {
             + (isBest ? ", best score" : "")
     }
 
-    /// Rounded ticks for the UIKit score axis, using the Swift Charts reference's
+    /// Rounded ticks for the UIKit score axis, using the chart reference's
     /// four-interval density. The last tick can fall below the plot's ceiling.
     ///
     /// - Parameter top: The axis maximum.

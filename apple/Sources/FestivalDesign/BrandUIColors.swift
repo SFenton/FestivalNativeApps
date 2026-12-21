@@ -2,7 +2,7 @@
 #if canImport(UIKit)
 import UIKit
 
-/// ``BrandTokens`` as `UIColor`s, for the UIKit port (`FestivalUI/UIKit`), which never imports SwiftUI.
+/// Semantic colors for the UIKit renderer.
 public enum BrandUIColors {
     public static let accentBlue = UIColor(red: 45.0 / 255, green: 130.0 / 255, blue: 230.0 / 255, alpha: 255.0 / 255)
     public static let accentPurple = UIColor(red: 124.0 / 255, green: 58.0 / 255, blue: 237.0 / 255, alpha: 255.0 / 255)

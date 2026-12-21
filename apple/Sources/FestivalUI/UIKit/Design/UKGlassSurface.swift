@@ -100,11 +100,12 @@ final class UKGlassView: UIView {
         setNeedsLayout()
     }
 
-    private func applySurface() {
+    /// - Parameter reduceTransparency: System preference, supplied directly by hosted accessibility tests.
+    func applySurface(reduceTransparency: Bool = UKAccessibility.systemReduceTransparency) {
         effectView.layer.borderWidth = 0
         effectView.backgroundColor = nil
         effectView.contentView.backgroundColor = nil
-        switch UKAccessibility.glassSurface(traitCollection) {
+        switch UKAccessibility.glassSurface(traitCollection, reduceTransparency: reduceTransparency) {
         case .opaque:
             effectView.effect = nil
             effectView.backgroundColor = BrandUIColors.cardBackground

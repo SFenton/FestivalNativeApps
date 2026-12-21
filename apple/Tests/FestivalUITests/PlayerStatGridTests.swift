@@ -1,7 +1,6 @@
 #if os(macOS)
 import AppKit
 import Foundation
-import SwiftUI
 import Testing
 @testable import FestivalCore
 @testable import FestivalUI
@@ -106,38 +105,5 @@ import FestivalDesign
     )
     let data = try #require(defaults.data(forKey: SongPlayerScoreFilter.storageKey))
     #expect(try SongPlayerScoreFilter.decodeSaved(data) == SongPlayerScoreFilter(hasScores: [.lead]))
-}
-
-// MARK: - Hosted tiles
-
-/// Overview-shaped grid: linked tiles (chevrons), plain tiles, gold stars and a
-/// loading placeholder, at iPhone width.
-@MainActor
-@Test func statGridRendersLinkedPlainAndPlaceholderTiles() throws {
-    let tiles = [
-        StatTile(id: "songs-played", label: "Songs Played", value: "412",
-                 link: .songs(.overall(.hasScores, visible: [.lead]))),
-        StatTile(id: "full-combos", label: "Full Combos", value: "96 (23.3%)",
-                 link: .songs(.overall(.hasFCs, visible: [.lead]))),
-        StatTile(id: "gold-stars", label: "Gold Stars", value: "301", tint: BrandTokens.gold),
-        StatTile(id: "avg-accuracy", label: "Avg Accuracy", value: "98.2%"),
-        StatTile(id: "avg-stars", label: "Avg Stars", value: "6", goldStars: true),
-        StatTile(id: "best-rank", label: "Best Rank", value: "#3",
-                 link: .songDetail(songId: "pulse", instrument: .lead)),
-        StatTile(id: "global-rank", label: "Global Rank", value: "#0,000", isPlaceholder: true),
-    ]
-    let host = nativeHostedView(
-        PlayerStatGrid(tiles: tiles, scope: "overview", onSelect: { _ in })
-        .padding(16)
-        .background(BrandTokens.appBackground)
-        .preferredColorScheme(.dark),
-        size: CGSize(width: 402, height: 520)
-    )
-    let window = nativeHostedWindow(host, size: CGSize(width: 402, height: 520))
-    defer { window.orderOut(nil) }
-    host.layoutSubtreeIfNeeded()
-    let image = try nativeHostedImage(host)
-    _ = try nativeHostedPNG(image, filename: "player-stat-grid.png", environment: "FST_PROFILE_RENDER_OUT")
-    #expect(image.width > 0 && image.height > 0)
 }
 #endif

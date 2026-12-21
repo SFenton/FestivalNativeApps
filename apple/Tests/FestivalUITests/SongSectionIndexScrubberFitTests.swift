@@ -1,5 +1,4 @@
 import CoreGraphics
-import SwiftUI
 import Testing
 @testable import FestivalUI
 
@@ -120,7 +119,7 @@ struct SongSectionIndexScrubberFitTests {
         #expect(SongSectionIndexScrubber.width(for: .accessibility5) == 48)
         #expect(abs(SongSectionIndexScrubber.scale(for: .accessibility5) - 24 / 11) < 0.0001)
         #expect(SongSectionIndexScrubber.maxTypeSize == .accessibility2)
-        let scales = DynamicTypeSize.allCases.map(SongSectionIndexScrubber.scale(for:))
+        let scales = FestivalDynamicTypeSize.allCases.map(SongSectionIndexScrubber.scale(for:))
         #expect(zip(scales, scales.dropFirst()).allSatisfy { $0 <= $1 }, "\(scales)")
     }
 

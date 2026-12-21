@@ -68,31 +68,26 @@ private func changed(_ value: SettingDefault) -> SettingDefault {
 
 /// Reset restores **every** registered setting, so a new toggle cannot be forgotten.
 @MainActor
-@Test func resetRestoresEveryRegisteredSetting() {
-    let defaults = UserDefaults.standard
-    let originals = SettingsRegistry.defaults.map { ($0.key, defaults.object(forKey: $0.key)) }
-    defer {
-        for (key, original) in originals {
-            if let original { defaults.set(original, forKey: key) } else { defaults.removeObject(forKey: key) }
-        }
-    }
+@Test func resetRestoresEveryRegisteredSetting() throws {
+    let suite = "fst.tests.settings.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
     for (key, value) in SettingsRegistry.defaults {
         SettingsRegistry.write(changed(value), for: key, in: defaults)
     }
-    SettingsScreen(session: FestivalSession(factory: { throw FestivalAPIError.invalidResource }))
-        .resetAppSettings()
+    SettingsRegistry.resetAll(in: defaults)
     for (key, value) in SettingsRegistry.defaults {
         #expect(SettingsRegistry.value(for: key, in: defaults) == value, "\(key)")
     }
 }
 
-/// Every `fst.settings.*` / `fst.accessibility.*` `@AppStorage` key in the UI is registered.
-@Test func everyAppStorageSettingIsRegistered() throws {
+/// Both native renderers must use registered defaults for direct preference reads and writes.
+@Test func everyNativeSettingIsRegistered() throws {
     let sources = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         .appendingPathComponent("Sources/FestivalUI")
     let files = try #require(FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil))
-    let pattern = try Regex(#"@AppStorage\("(fst\.(?:settings|accessibility)\.[A-Za-z]+)"\)"#)
+    let pattern = try Regex(#"(?:\bforKey:\s*|\bkey:\s*|\b(?:setting|store|UKSettings\.bool)\()"(fst\.(?:settings|accessibility)\.[A-Za-z]+)""#)
     var found = Set<String>()
     for case let url as URL in files where url.pathExtension == "swift" {
         let text = try String(contentsOf: url, encoding: .utf8)
@@ -101,7 +96,7 @@ private func changed(_ value: SettingDefault) -> SettingDefault {
         }
     }
     let registered = Set(SettingsRegistry.defaults.map(\.key))
-    #expect(!found.isEmpty)
+    #expect(found.contains("fst.accessibility.reduceMotion") && found.contains("fst.settings.hideShop"))
     #expect(found.subtracting(registered).isEmpty, "Unregistered: \(found.subtracting(registered).sorted())")
 }
 

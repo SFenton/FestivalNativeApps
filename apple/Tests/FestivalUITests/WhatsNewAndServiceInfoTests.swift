@@ -2,7 +2,6 @@ import Foundation
 #if os(macOS)
 import AppKit
 #endif
-import SwiftUI
 import Testing
 @testable import FestivalCore
 @testable import FestivalUI
@@ -323,6 +322,11 @@ private struct Boom: Error {}
 // MARK: - Hosted renders
 
 #if os(macOS)
+@Test func firstRunStarsUseWebArtwork() {
+    #expect(StarRating.assetName(gold: true) == "star_gold")
+    #expect(StarRating.assetName(gold: false) == "star_white")
+}
+
 /// Two headed entries, the most the sheet lays out (``ReleaseNotes`` itself has one, unheaded).
 private let sampleWhatsNewEntries = [
     ChangelogEntry(heading: "Version 2610.01.02", sections: [
@@ -335,212 +339,18 @@ private let sampleWhatsNewEntries = [
     ]),
 ]
 
-@MainActor
-@Test func whatsNewSheetRendersVersionAndCategoryHeadingsAndDismiss() async throws {
-    let size = CGSize(width: 402, height: 874)
-    let host = nativeHostedView(
-        WhatsNewSheet(version: "2610.01.02", entries: Changelog.displayEntries(sampleWhatsNewEntries)) {}
-            .frame(width: size.width, height: size.height)
-            .background(BrandTokens.cardBackground)
-            .preferredColorScheme(.dark),
-        size: size
-    )
-    let window = nativeHostedWindow(host, size: size)
-    defer { window.orderOut(nil) }
-    let expected = ["Version 2610.01.02", "Songs", "Rivals", "Other", "Version 2610.01.01", "Dismiss"]
-    let image = try await nativeHostedSettle(host, untilText: expected)
-    _ = try nativeHostedPNG(image, filename: "whats-new.png", environment: "FST_WHATS_NEW_RENDER_OUT")
-    assertRendersContent(host, image: image, containing: expected)
-}
 
 /// `/duo` M1: on the iPhone Duo vertical bar the sheet keeps only its Close (in the
 /// sheet's side bar); the custom Dismiss bar is dropped. Rendered at the folded size.
-@MainActor
-@Test func whatsNewSheetDropsDismissBesideTheVerticalBar() async throws {
-    let size = CGSize(width: 466, height: 678)
-    let folded = DeviceLayout.resolve(LayoutSignals(
-        size: size, widthClass: .compact,
-        safeAreaInsets: EdgeInsets(top: 0, leading: 0, bottom: 34, trailing: 84),
-        verticalBarEdge: .trailing, hinge: .closed
-    ))
-    #expect(!WhatsNewSheet.showsDismissBar(folded))
-    #expect(WhatsNewSheet.showsDismissBar(.standardPhone))
-    let host = nativeHostedView(
-        WhatsNewSheet(version: "2610.01.02", entries: Changelog.displayEntries(sampleWhatsNewEntries)) {}
-            .environment(\.deviceLayout, folded)
-            .frame(width: size.width, height: size.height)
-            .background(BrandTokens.cardBackground)
-            .preferredColorScheme(.dark),
-        size: size
-    )
-    let window = nativeHostedWindow(host, size: size)
-    defer { window.orderOut(nil) }
-    let expected = ["Version 2610.01.02", "Songs"]
-    let image = try await nativeHostedSettle(host, untilText: expected, excluding: ["Dismiss"])
-    _ = try nativeHostedPNG(image, filename: "duo-m1-whats-new-folded.png", environment: "FST_WHATS_NEW_RENDER_OUT")
-    assertRendersContent(host, image: image, containing: expected, notContaining: ["Dismiss"])
-}
 
 /// Without explicit entries the sheet lists the hardcoded ``ReleaseNotes`` (owner,
 /// 2026-12-07) at once: no channel detection and no pending spinner.
-@MainActor
-@Test func whatsNewSheetShowsTheHardcodedNotesByDefault() async throws {
-    let size = CGSize(width: 402, height: 600)
-    let host = nativeHostedView(
-        WhatsNewSheet(version: "2610.01.02") {}
-            .frame(width: size.width, height: size.height)
-            .background(BrandTokens.cardBackground)
-            .preferredColorScheme(.dark),
-        size: size
-    )
-    let window = nativeHostedWindow(host, size: size)
-    defer { window.orderOut(nil) }
-    let note = try #require(ReleaseNotes.entries.first?.sections.first?.items.first)
-    let image = try await nativeHostedSettle(host, untilText: [note, "Dismiss"])
-    // The Mac notes are one line: a deliberately sparse page.
-    assertRendersContent(host, image: image, minimumInkFraction: 0.0005, containing: [note, "Dismiss"])
-}
 
-@MainActor
-@Test func serviceInfoSectionRendersUpdatingState() async throws {
-    let session = FestivalSession(factory: { throw FestivalAPIError.invalidResource })
-    let size = CGSize(width: 402, height: 520)
-    let host = nativeHostedView(
-        SettingsServiceInfoSection(
-            session: session, isVisible: false, initialPhase: try serviceInfoUpdatingSnapshot()
-        )
-            .padding(16)
-            .frame(width: size.width, height: size.height, alignment: .top)
-            .background(BrandTokens.cardBackground)
-            .preferredColorScheme(.dark),
-        size: size
-    )
-    let window = nativeHostedWindow(host, size: size)
-    defer { window.orderOut(nil) }
-    let expected = ["Service Info", "Leaderboard Service State", "Last Successful Publication"]
-    let image = try await nativeHostedSettle(host, untilText: expected)
-    _ = try nativeHostedPNG(image, filename: "service-info-updating.png", environment: "FST_SETTINGS_RENDER_OUT")
-    assertRendersContent(host, image: image, containing: expected)
-}
 
-@MainActor
-@Test func serviceInfoSectionRendersDiscoveryAttemptsAndLoadingStateOnly() async throws {
-    let session = FestivalSession(factory: { throw FestivalAPIError.invalidResource })
-    let size = CGSize(width: 402, height: 520)
-    let host = nativeHostedView(
-        SettingsServiceInfoSection(
-            session: session, isVisible: false, initialPhase: try serviceInfoDiscoverySnapshot()
-        )
-            .padding(16)
-            .frame(width: size.width, height: size.height, alignment: .top)
-            .background(BrandTokens.cardBackground)
-            .preferredColorScheme(.dark),
-        size: size
-    )
-    let window = nativeHostedWindow(host, size: size)
-    defer { window.orderOut(nil) }
-    // The attempt line is the phase element's value (`SettingsServiceInfoAccessibilityTests`
-    // pins it); `serviceInfoRowsShowDiscoveryAttemptsUnderTheBar` pins its text.
-    let expected = ["Registered Player Band Discovery", "Last Successful Publication"]
-    let image = try await nativeHostedSettle(host, untilText: expected)
-    _ = try nativeHostedPNG(image, filename: "service-info-discovery.png", environment: "FST_SETTINGS_RENDER_OUT")
-    assertRendersContent(host, image: image, containing: expected)
-
-    let loadingHost = nativeHostedView(
-        SettingsServiceInfoSection(session: session, isVisible: false, initialPhase: .loading)
-            .padding(16)
-            .frame(width: size.width, height: size.height, alignment: .top)
-            .background(BrandTokens.cardBackground)
-            .preferredColorScheme(.dark),
-        size: size
-    )
-    let loadingWindow = nativeHostedWindow(loadingHost, size: size)
-    defer { loadingWindow.orderOut(nil) }
-    let loadingExpected = ["Leaderboard Service State", "Loading"]
-    let loadingImage = try await nativeHostedSettle(
-        loadingHost, untilText: loadingExpected, excluding: ["Last Successful Publication"]
-    )
-    assertRendersContent(loadingHost, image: loadingImage, containing: loadingExpected)
-    #expect(!nativeHostedAccessibility(loadingHost).contains("Last Successful Publication"))
-}
-@MainActor
-@Test func settingsChoiceRowRendersInlineOptions() async throws {
-    let size = CGSize(width: 402, height: 300)
-    var mode = PathDisplayMode.text
-    let binding = Binding(get: { mode }, set: { mode = $0 })
-    let host = nativeHostedView(
-        VStack {
-            SettingsChoiceRow(
-                title: "CHOpt Path Default View",
-                detail: "Choose whether CHOpt paths open as an image or text table by default.",
-                options: PathDisplayMode.allCases, label: \.label, selection: binding,
-                identifier: "fst.settings.path-default-view", initiallyExpanded: true
-            )
-            Spacer(minLength: 0)
-        }
-        .padding(16)
-        .frame(width: size.width, height: size.height)
-        .background(BrandTokens.cardBackground)
-        .preferredColorScheme(.dark),
-        size: size
-    )
-    let window = nativeHostedWindow(host, size: size)
-    defer { window.orderOut(nil) }
-    let expected = ["CHOpt Path Default View", "Image", "Text"]
-    let image = try await nativeHostedSettle(host, untilText: expected)
-    assertRendersContent(host, image: image, containing: expected)
-}
 
 @Test func settingsChoiceAccessibilityValueSpeaksSelectionAndState() {
     #expect(SettingsChoiceAccessibility.value(selected: "Image", isExpanded: false) == "Image, Collapsed")
     #expect(SettingsChoiceAccessibility.value(selected: "Text", isExpanded: true) == "Text, Expanded")
 }
 
-@MainActor
-@Test func firstRunStarsUseWebArtwork() async throws {
-    #expect(FirstRunStar.assetName(gold: true) == "star_gold")
-    #expect(FirstRunStar.assetName(gold: false) == "star_white")
-    let size = CGSize(width: 200, height: 60)
-    let host = nativeHostedView(
-        HStack { FirstRunStarRow(count: 6); FirstRunStarRow(count: 3); FirstRunStarRow(count: 0) }
-            .frame(width: size.width, height: size.height)
-            .background(BrandTokens.cardBackground),
-        size: size
-    )
-    let window = nativeHostedWindow(host, size: size)
-    defer { window.orderOut(nil) }
-    host.layoutSubtreeIfNeeded()
-    let image = try nativeHostedImage(host)
-    #expect(image.width > 0)
-}
-@MainActor
-@Test func whatsNewModifierPresentsFromInjectedLauncher() async throws {
-    let session = FestivalSession(factory: { throw FestivalAPIError.invalidResource })
-    let launcher = WhatsNewLauncher(
-        store: ChangelogSeenStore(defaults: launcherDefaults()),
-        environment: ["FST_DEBUG_WHATS_NEW": "force"]
-    )
-    let size = CGSize(width: 300, height: 200)
-    let host = nativeHostedView(
-        Text("Root").modifier(WhatsNewLaunchModifier(session: session, launcher: launcher))
-            .frame(width: size.width, height: size.height),
-        size: size
-    )
-    let window = nativeHostedWindow(host, size: size)
-    defer { window.orderOut(nil) }
-    for _ in 0..<40 where launcher.pending || !launcher.resolved {
-        try await Task.sleep(for: .milliseconds(50))
-    }
-    #expect(launcher.resolved)
-    #expect(!launcher.pending)
-    #expect(session.firstRunCenter.activeKey == WhatsNewGate.slotKey)
-
-    // The app-root form uses the shared launcher, which stays off under the test environment.
-    let rootHost = nativeHostedView(Text("Root").whatsNew(session: session), size: size)
-    let rootWindow = nativeHostedWindow(rootHost, size: size)
-    defer { rootWindow.orderOut(nil) }
-    rootHost.layoutSubtreeIfNeeded()
-    try await Task.sleep(for: .milliseconds(100))
-    #expect(WhatsNewLauncher.shared.pending == false)
-}
 #endif

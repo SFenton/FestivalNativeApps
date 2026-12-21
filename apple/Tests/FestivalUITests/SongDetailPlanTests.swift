@@ -3,7 +3,7 @@ import Testing
 @testable import FestivalCore
 @testable import FestivalUI
 
-// MARK: - Song Detail plan (shared by the SwiftUI screen and the UIKit port)
+// MARK: - Song Detail plan (shared by the native screens)
 
 @Test func pathInstrumentsDropKaraokeAndHiddenCharts() {
     let visible: Set<Instrument> = [.lead, .karaoke, .drums]

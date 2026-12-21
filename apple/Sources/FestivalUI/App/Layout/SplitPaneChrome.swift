@@ -1,4 +1,4 @@
-import SwiftUI
+import CoreGraphics
 import Observation
 #if os(iOS)
 import UIKit
@@ -78,7 +78,7 @@ enum SplitPaneChrome {
     ///     trailing pane is open (the leading pane is half width); for the trailing pane,
     ///     it does not cover the list page.
     /// - Returns: The edge set to ignore.
-    static func edgesFacingDivider(role: SplitPaneRole?, isOpen: Bool) -> Edge.Set {
+    static func edgesFacingDivider(role: SplitPaneRole?, isOpen: Bool) -> FestivalEdgeSet {
         switch role {
         case .leading: isOpen ? .trailing : []
         case .trailing: isOpen ? .leading : []
@@ -102,14 +102,6 @@ enum SplitPaneChrome {
     }
 }
 
-extension EnvironmentValues {
-    /// True for pages inside an on-demand split whose container draws the one shared
-    /// backdrop (`SplitPaneChrome`); such pages draw no backdrop of their own.
-    @Entry var splitSharesBackdrop = false
-    /// The split's shared top-scrim height, nil outside a split.
-    @Entry var splitTopScrim: SplitTopScrim?
-}
-
 // MARK: - Top scrim
 
 /// The leading page's top-edge scrim height, shared with the trailing pane and the
@@ -120,100 +112,3 @@ final class SplitTopScrim {
     /// The leading page's scrim height, once measured.
     var height: CGFloat?
 }
-
-// MARK: - Container backdrop
-
-/// The one backdrop behind a split's panes: a mirror of the session's shared backdrop
-/// (`FestivalBackdropView`) sized to the whole split container.
-struct SplitBackdrop: View {
-    let coordinator: FestivalBackgroundCoordinator
-    @State private var appeared = false
-
-    var body: some View {
-        FestivalBackdropView(coordinator: coordinator, appeared: appeared)
-            .onAppear { appeared = true }
-            .onDisappear { appeared = false }
-            .accessibilityHidden(true)
-    }
-}
-
-// MARK: - Clear navigation container
-
-/// Clears a split page's navigation container so the split's one backdrop shows
-/// through; elsewhere it keeps the platform's default fill.
-///
-/// Always applied with the same structure, so a page moving between a split and one
-/// stack (rotation) keeps its identity and scroll position.
-struct SplitNavigationContainerBackground: ViewModifier {
-    /// Whether the page is in a split that shares one backdrop.
-    let clear: Bool
-
-    func body(content: Content) -> some View {
-        #if os(iOS)
-        if #available(iOS 18.0, *) {
-            content.containerBackground(for: .navigation) {
-                if clear { Color.clear } else { Color(uiColor: .systemBackground) }
-            }
-        } else {
-            content
-        }
-        #else
-        // A macOS `NavigationStack` draws no container fill (`.navigation` is iOS only).
-        content
-        #endif
-    }
-}
-
-// MARK: - Bar margins (iOS)
-
-#if os(iOS)
-/// Gives the navigation bar of the stack hosting it at least a window edge's
-/// horizontal layout margins, so a pane that starts mid-window lays out its large
-/// title and bar like a full page at a window edge. Hosted in a page's background.
-struct SplitPaneBarMargins: UIViewControllerRepresentable {
-    func makeUIViewController(context: Context) -> Anchor { Anchor() }
-
-    func updateUIViewController(_ anchor: Anchor, context: Context) { anchor.apply() }
-
-    /// An invisible child controller that finds its navigation controller.
-    final class Anchor: UIViewController {
-        override func loadView() {
-            let view = UIView()
-            view.isUserInteractionEnabled = false
-            view.isAccessibilityElement = false
-            self.view = view
-        }
-
-        override func didMove(toParent parent: UIViewController?) {
-            super.didMove(toParent: parent)
-            apply()
-        }
-
-        override func viewWillAppear(_ animated: Bool) {
-            super.viewWillAppear(animated)
-            apply()
-        }
-
-        override func viewDidLayoutSubviews() {
-            super.viewDidLayoutSubviews()
-            apply()
-        }
-
-        /// Raise the bar's horizontal margins to a window edge's (idempotent).
-        func apply() {
-            guard let navigation = navigationController,
-                  let root = view.window?.rootViewController?.systemMinimumLayoutMargins
-            else { return }
-            let bar = navigation.navigationBar
-            var margins = bar.directionalLayoutMargins
-            let target = SplitPaneChrome.barMargins(
-                current: (margins.leading, margins.trailing), windowEdge: max(root.leading, root.trailing)
-            )
-            guard target.leading != margins.leading || target.trailing != margins.trailing else { return }
-            margins.leading = target.leading
-            margins.trailing = target.trailing
-            bar.directionalLayoutMargins = margins
-        }
-    }
-}
-#endif

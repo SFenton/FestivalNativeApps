@@ -51,7 +51,7 @@ public struct ArtworkNetworkPolicy: Sendable, Equatable {
     }
 }
 
-/// Lock-protected, process-wide artwork network policy.
+/// Lock-protected artwork network policy, shared by the process when requested.
 ///
 /// The shared instance fails closed until Network.framework delivers a first path.
 /// Bare caches use ``open`` so isolated unit tests remain deterministic.
@@ -60,6 +60,9 @@ public final class ArtworkNetworkGate: @unchecked Sendable {
     public static let generationNotification = Notification.Name(
         "ArtworkNetworkGateGenerationDidChange"
     )
+
+    /// The center on which this gate publishes policy and recovery changes.
+    public let notificationCenter: NotificationCenter
 
     private let lock = NSLock()
     private var policy = ArtworkNetworkPolicy()
@@ -70,18 +73,43 @@ public final class ArtworkNetworkGate: @unchecked Sendable {
     private var pendingLocalCacheUpdate = false
     private var localCacheUpdateTask: Task<Void, Never>?
 
-    public init(open: Bool = false) {
+    /// Create a gate with explicit preference and notification owners.
+    ///
+    /// - Parameters:
+    ///   - open: Whether the initial path is already known and usable.
+    ///   - preferences: The suite read at initialization.
+    ///   - notificationCenter: The center receiving policy and recovery changes.
+    public init(open: Bool, preferences: UserDefaults, notificationCenter: NotificationCenter) {
+        self.notificationCenter = notificationCenter
         if open {
             policy.pathKnown = true
             policy.pathSatisfied = true
             policy.sceneActive = true
         }
-        syncDefaults()
+        syncDefaults(preferences, notify: true)
+    }
+
+    /// Create a gate using the standard preferences and the process default center.
+    /// - Parameter open: Whether the initial path is already known and usable.
+    public convenience init(open: Bool = false) {
+        self.init(open: open, preferences: .standard, notificationCenter: NotificationCenter.default)
     }
 
     /// An already-known open gate for isolated cache tests.
     public static func open() -> ArtworkNetworkGate {
         ArtworkNetworkGate(open: true)
+    }
+
+    /// Create an already-known open gate with explicit preference and notification owners.
+    ///
+    /// - Parameters:
+    ///   - preferences: The suite read at initialization.
+    ///   - notificationCenter: The center receiving policy and recovery changes.
+    /// - Returns: An open gate whose notifications stay on the supplied center.
+    public static func open(
+        preferences: UserDefaults, notificationCenter: NotificationCenter
+    ) -> ArtworkNetworkGate {
+        ArtworkNetworkGate(open: true, preferences: preferences, notificationCenter: notificationCenter)
     }
 
     /// Monotonic policy generation observed by tiles and backgrounds.
@@ -203,7 +231,7 @@ public final class ArtworkNetworkGate: @unchecked Sendable {
     /// Publish a path change after the main-actor observable mirror has updated.
     @MainActor
     public func postGenerationChange() {
-        NotificationCenter.default.post(
+        notificationCenter.post(
             name: Self.generationNotification, object: self
         )
     }
@@ -231,7 +259,7 @@ public final class ArtworkNetworkGate: @unchecked Sendable {
             onlyIf: { now.timeIntervalSince(lastRecoveryNotification) >= 5 },
             now: now
         ) else { return }
-        NotificationCenter.default.post(
+        notificationCenter.post(
             name: Self.generationNotification, object: self
         )
     }
@@ -261,7 +289,7 @@ public final class ArtworkNetworkGate: @unchecked Sendable {
         if shouldNotify { currentRecoveryGeneration += 1 }
         lock.unlock()
         guard shouldNotify else { return }
-        NotificationCenter.default.post(
+        notificationCenter.post(
             name: Self.generationNotification, object: self
         )
     }
@@ -310,7 +338,7 @@ public final class ArtworkNetworkGate: @unchecked Sendable {
         guard changed else { return }
         listeners.forEach { $0.yield(generation) }
         if notify {
-            NotificationCenter.default.post(
+            notificationCenter.post(
                 name: Self.generationNotification, object: self
             )
         }

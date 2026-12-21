@@ -1,4 +1,4 @@
-import SwiftUI
+import Foundation
 
 // MARK: - Refresh command (⌘R)
 
@@ -43,37 +43,5 @@ final class RefreshCommandRegistry {
     func refresh() async {
         guard let action = entries.last?.action else { return }
         await action()
-    }
-}
-extension EnvironmentValues {
-    /// Root-owned refresh registry for ⌘R; nil outside the root shell (hosted tests).
-    @Entry var refreshCommandRegistry: RefreshCommandRegistry? = nil
-}
-
-extension View {
-    /// `.refreshable(action:)` that also offers the action to the root's ⌘R shortcut.
-    ///
-    /// - Parameter action: The page's reload.
-    /// - Returns: The refreshable view.
-    func festivalRefreshable(_ action: @escaping @MainActor @Sendable () async -> Void) -> some View {
-        background { RefreshCommandProbe() }
-            .refreshable(action: action)
-    }
-}
-
-/// Zero-size probe inside a `.refreshable` container that registers its `refresh`.
-private struct RefreshCommandProbe: View {
-    @Environment(\.refresh) private var refresh
-    @Environment(\.refreshCommandRegistry) private var registry
-    @State private var id = UUID()
-
-    var body: some View {
-        Color.clear
-            .frame(width: 0, height: 0)
-            .accessibilityHidden(true)
-            .onAppear {
-                if let refresh { registry?.register(id) { await refresh() } }
-            }
-            .onDisappear { registry?.unregister(id) }
     }
 }

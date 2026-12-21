@@ -83,6 +83,23 @@ class CoverageGateTests(unittest.TestCase):
             for error in check_coverage(totals, self.root, rules, "swift")
         ))
 
+    def test_swiftpm_host_omits_only_inactive_files_and_counts_measured_lines(self):
+        """An alternate branch or code outside iOS guards still requires host evidence."""
+        source = self.root / "Sources/UI/Mobile.swift"
+        block = "#if os(iOS)\n#if DEBUG\nlet a = 1\n#else\nlet a = 2\n#endif\n#endif\n"
+        source.write_text(block * 2)
+        totals = {"Sources/Logic/Example.swift": (95, 100), "Sources/UI/Example.swift": (90, 100)}
+        self.assertTrue(check_coverage(totals, self.root, self.rules, "swift"))
+        self.assertEqual(check_coverage(totals, self.root, self.rules, "swift", swiftpm_macos=True), [])
+        measured = {**totals, "Sources/UI/Mobile.swift": (0, 10)}
+        errors = check_coverage(measured, self.root, self.rules, "swift", swiftpm_macos=True)
+        self.assertTrue(any("81.82%" in error for error in errors))
+        for suffix in ("let shared = 1", "#if os(macOS)\nlet shared = 1\n#endif",
+                       "#if os(iOS)\n#elseif\tDEBUG\nlet shared = 1\n#endif", "#if os(iOS)"):
+            source.write_text(block + suffix)
+            errors = check_coverage(totals, self.root, self.rules, "swift", swiftpm_macos=True)
+            self.assertTrue(any("missing coverage" in error for error in errors), suffix)
+
     def test_unclassified_nested_production_source_fails(self):
         """A new nested Swift file cannot evade flat coverage patterns."""
         nested = self.root / "Sources/UI/Nested/NewControl.swift"

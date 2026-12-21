@@ -2,7 +2,7 @@
 
 > **What:** one record per cross-page, cross-platform behavior, such as scroll edges, materials, nav chrome, the modal shell or leaderboard rows: its intent, web source, canonical component on each platform, numbered rules and the known debt. **Read when:** before fixing a bug or building a feature that touches any behavior listed here. Find the precedent first, then extend the canonical component instead of adding a parallel one.
 
-Machine-readable twin: [`contracts/patterns.json`](../../contracts/patterns.json). `python3 tools/pattern_guard.py` checks that both agree, that every canonical file and symbol exists, and that no new code breaks a pattern's guard rules. Skill: [consistency-sweep](../skills/consistency-sweep/SKILL.md).
+Machine-readable twin: [`contracts/patterns.json`](../../contracts/patterns.json). `python3 tools/pattern_guard.py` checks that both agree, that every canonical file and symbol exists, and that no new code breaks a pattern's guard rules. It also checks explicit Apple source/test paths and adjacent symbols in the Rules and Canonical implementation sections; full repository paths, module-relative `FestivalUI/`, `FestivalCore/`, `FestivalAppSupport/`, `FestivalDesign/`, `FestivalUITests/` and `FestivalCoreTests/` paths, and `FestivalUI` source-folder shorthand such as `UIKit/` are accepted. Historical decisions, known debt and test narratives are not retroactively checked. Skill: [consistency-sweep](../skills/consistency-sweep/SKILL.md).
 
 ## How to use a pattern
 
@@ -20,6 +20,7 @@ The registry only lists behaviors the native apps have already needed to share. 
 
 | Pattern | Owns |
 |---|---|
+| [appkit-renderer](appkit-renderer.md) | FestivalDesktop's native AppKit boundary, feature seams, route ownership, separation from UIKit and Apple-wide SwiftUI/Charts retirement |
 | [artwork-background](artwork-background.md) | Shared decorative carousel and static song covers: black boot, motion, local-first disk cache, accessibility and scene resume |
 | [progress-bar](progress-bar.md) | Determinate and indeterminate service progress: one canonical capsule bar, combined accessibility value, Settings accordion and motion policy |
 | [scroll-edge](scroll-edge.md) | Content fading under pinned chrome: page headers, sheet headers, pinned section headers and bottom chrome |

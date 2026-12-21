@@ -78,6 +78,17 @@ class CheckDocsTests(SyntheticTreeTestCase):
         self.assertIn("needs a `description`", errors)
         self.assertIn("skills live in `<name>/SKILL.md` folders", errors)
 
+    def test_skill_description_cannot_contain_an_unquoted_mapping_separator(self) -> None:
+        """A YAML loader rejects a nested mapping separator even if the routing text is nonempty."""
+        skill = check_docs.AGENTS / "skills/native/SKILL.md"
+        for description, valid in (("AppKit: windows", False), ('"AppKit: windows"', True),
+                                   ("'UIKit: lists'", True), ("See https://example.org", True)):
+            with self.subTest(description=description):
+                _write(skill, f"---\nname: native\ndescription: {description}\n---\n")
+                report = check_docs.Report()
+                check_docs.check_skills(report)
+                self.assertEqual(not report.errors, valid)
+
     def test_duplicate_pattern_rule_numbers_fail(self) -> None:
         """A pattern doc that numbers two rules the same is an error, so the run exits non-zero."""
         _write(check_docs.AGENTS / "patterns/demo.md",

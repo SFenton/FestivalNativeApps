@@ -1,179 +1,20 @@
 import CoreGraphics
-import SwiftUI
+import Foundation
+import Observation
 #if os(iOS)
 import UIKit
 #endif
 
-// MARK: - Environment
-
-extension EnvironmentValues {
-    /// Current window layout (pose, section chrome, list/detail, cutout-safe insets).
-    ///
-    /// Published once at the root by ``SwiftUI/View/publishesDeviceLayout(usesSidebarShell:)``;
-    /// defaults to ``DeviceLayout/standardPhone`` in previews and hosted tests.
-    @Entry var deviceLayout: DeviceLayout = .standardPhone
-}
-
-extension View {
-    /// Observe window geometry, size class, the iPhone Duo hinge, the system vertical bar
-    /// and reserved regions, and publish the resolved ``DeviceLayout`` to descendants.
-    ///
-    /// Apply once, at the shell root. It adds only a zero-content background probe, so it
-    /// does not change layout, hit testing or the accessibility tree.
-    ///
-    /// - Parameter usesSidebarShell: True while the platform shell is the iPad/macOS sidebar.
-    /// - Returns: The view with `\.deviceLayout` set for its descendants.
-    func publishesDeviceLayout(usesSidebarShell: Bool) -> some View {
-        modifier(DeviceLayoutPublisher(usesSidebarShell: usesSidebarShell))
-    }
-}
-
-// MARK: - Publisher
-
-/// Gathers ``LayoutSignals`` and injects the resolved layout.
-struct DeviceLayoutPublisher: ViewModifier {
-    let usesSidebarShell: Bool
-
-    #if os(iOS)
-    @Environment(\.horizontalSizeClass) private var sizeClass
-    @Environment(\.verticalSizeClass) private var verticalSizeClass
-    #endif
-    @State private var geometry = WindowGeometry()
-    @State private var verticalBarEdge: HorizontalEdge?
-    @State private var hinge: HingeState?
-
-    /// Signals assembled from the latest observations.
-    private var signals: LayoutSignals {
-        #if os(iOS)
-        let widthClass: WidthClass = sizeClass == .regular ? .regular : .compact
-        let heightClass: WidthClass = verticalSizeClass == .compact ? .compact : .regular
-        #else
-        // macOS has no size classes: each Mac pane derives one from its width.
-        let widthClass: WidthClass = MacLayoutPolicy.widthClass(forWidth: geometry.size.width)
-        let heightClass: WidthClass = .regular
-        #endif
-        let observed = LayoutSignals(
-            size: geometry.size, widthClass: widthClass, heightClass: heightClass,
-            safeAreaInsets: geometry.safeAreaInsets,
-            verticalBarEdge: verticalBarEdge, hinge: hinge,
-            occlusions: geometry.occlusions, divisions: geometry.divisions,
-            hinges: geometry.hinges,
-            usesSidebarShell: usesSidebarShell
-        )
-        #if DEBUG
-        let posed = DebugDuoPose.launch?.apply(to: observed) ?? observed
-        #if os(iOS)
-        return DebugDuoWindowRemote.shared.window?.apply(to: posed) ?? posed
-        #else
-        return posed
-        #endif
-        #else
-        return observed
-        #endif
-    }
-
-    func body(content: Content) -> some View {
-        let layout = DeviceLayout.resolve(signals)
-        content
-            .environment(\.deviceLayout, layout)
-            #if DEBUG && os(iOS)
-            .overlay(alignment: .bottomLeading) { DebugDuoWindowRemote.Readout(layout: layout) }
-            .onAppear { DebugDuoWindowRemote.shared.start() }
-            #endif
-            .background {
-                Color.clear
-                    .ignoresSafeArea()
-                    .onGeometryChange(for: WindowGeometry.self, of: WindowGeometry.init(proxy:)) {
-                        geometry = $0
-                    }
-                    .modifier(DuoSignalProbe(verticalBarEdge: $verticalBarEdge, hinge: $hinge))
-                    .accessibilityHidden(true)
-            }
-            // A real hinge (not the debug pose override) lets the outer display rotate (O1).
-            .onChange(of: hinge, initial: true) { _, newHinge in
-                HingePresence.shared.record(hinge: newHinge, verticalBarEdge: verticalBarEdge)
-            }
-            .onChange(of: verticalBarEdge) { _, newEdge in
-                HingePresence.shared.record(hinge: hinge, verticalBarEdge: newEdge)
-            }
-    }
-}
-
-/// Equatable geometry snapshot taken from the full-window probe.
 struct WindowGeometry: Sendable, Equatable {
     var size: CGSize = .zero
-    var safeAreaInsets = EdgeInsets()
+    var safeAreaInsets = FestivalEdgeInsets()
     var occlusions: [CGRect] = []
     var divisions: [CGRect] = []
     /// Every division, active or not: the hinge even while the inner display is flat.
     var hinges: [CGRect] = []
 
     init() {}
-
-    /// Read size, safe area and (iOS 27.1+) active reserved regions from a proxy that
-    /// spans the whole window.
-    ///
-    /// - Parameter proxy: Geometry of a probe that ignores the safe area.
-    init(proxy: GeometryProxy) {
-        size = proxy.size
-        safeAreaInsets = proxy.safeAreaInsets
-        #if os(iOS)
-        if #available(iOS 27.1, *) {
-            occlusions = proxy.reservedRegions(kind: .occlusion).filter(\.isActive).map(\.frame)
-            divisions = proxy.reservedRegions(kind: .division).filter(\.isActive).map(\.frame)
-            hinges = proxy.reservedRegions(kind: .division, options: [.includeInactive]).map(\.frame)
-        }
-        #endif
-    }
 }
-
-/// Reads the iOS 27.1 vertical-bar edge and hinge; a no-op on earlier systems.
-private struct DuoSignalProbe: ViewModifier {
-    @Binding var verticalBarEdge: HorizontalEdge?
-    @Binding var hinge: HingeState?
-
-    func body(content: Content) -> some View {
-        #if os(iOS)
-        if #available(iOS 27.1, *) {
-            content.modifier(DuoSignalProbe27(verticalBarEdge: $verticalBarEdge, hinge: $hinge))
-        } else {
-            content
-        }
-        #else
-        content
-        #endif
-    }
-}
-
-#if os(iOS)
-/// iOS 27.1 implementation of ``DuoSignalProbe``.
-@available(iOS 27.1, *)
-private struct DuoSignalProbe27: ViewModifier {
-    @Binding var verticalBarEdge: HorizontalEdge?
-    @Binding var hinge: HingeState?
-    @Environment(\.toolbarVerticalEdge) private var edge
-
-    func body(content: Content) -> some View {
-        content
-            .onChange(of: edge, initial: true) { _, newEdge in verticalBarEdge = newEdge }
-            .onHingeChange { _, context in hinge = context.hinge.map(HingeState.init) }
-    }
-}
-
-@available(iOS 27.1, *)
-extension HingeState {
-    /// Map SwiftUI's hinge status.
-    ///
-    /// - Parameter hinge: Current hinge reported by `onHingeChange`.
-    init(_ hinge: DeviceHinge) {
-        switch hinge.status {
-        case .closed: self = .closed
-        case .fullyOpen: self = .fullyOpen
-        default: self = .partiallyOpen
-        }
-    }
-}
-#endif
 
 // MARK: - Debug pose override
 
@@ -305,7 +146,7 @@ enum DebugDuoWindow: String, Sendable, CaseIterable {
             result.hinge = .partiallyOpen
             let measured = signals.size.width > 0 && signals.size.height > 0
             let real = measured ? signals.size : size
-            let insets = measured ? signals.safeAreaInsets : EdgeInsets()
+            let insets = measured ? signals.safeAreaInsets : FestivalEdgeInsets()
             let middle = (max(0, insets.leading) + real.width - max(0, insets.trailing)) / 2
             let fold = CGRect(
                 x: middle - DebugDuoPose.foldHeight / 2, y: 0,
@@ -324,7 +165,7 @@ enum DebugDuoWindow: String, Sendable, CaseIterable {
 ///
 /// Enabled by `FST_DEBUG_DUO_WINDOW_REMOTE=1`; `FST_DEBUG_DUO_WINDOW=<window>` picks the
 /// first one. Each switch also overrides the root view controllers' size classes, so
-/// SwiftUI and the `UITabBarController` behind the `TabView` go through the same trait
+/// the native `UITabBarController` goes through the same trait
 /// change a real fold or unfold pushes (the 2026-10-04 tab-rebuild crash path).
 @MainActor @Observable
 final class DebugDuoWindowRemote {
@@ -373,25 +214,5 @@ final class DebugDuoWindowRemote {
         }
     }
 
-    /// The applied window and resolved layout, readable by UI tests
-    /// (`fst.shell.debug.duo-window`); empty unless the switch is enabled.
-    struct Readout: View {
-        let layout: DeviceLayout
-
-        /// ` fold=<x>`: the book-pose fold's centre in window points, when there is one.
-        private var foldText: String {
-            layout.splitHinge.map { " fold=\(Int($0.midX.rounded()))" } ?? ""
-        }
-
-        var body: some View {
-            if DebugDuoWindowRemote.isEnabled, let window = DebugDuoWindowRemote.shared.window {
-                Text("\(window.rawValue) width=\(layout.widthClass) chrome=\(String(describing: layout.sectionChrome)) regularSet=\(layout.usesRegularSectionSet)\(foldText)")
-                    .font(.system(size: 6))
-                    .foregroundStyle(.yellow)
-                    .allowsHitTesting(false)
-                    .accessibilityIdentifier("fst.shell.debug.duo-window")
-            }
-        }
-    }
 }
 #endif

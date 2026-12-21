@@ -567,6 +567,7 @@ final class UKWhatsNewHeadingCell: UKSelfSizingCell, UKBindingKeyed, UKPinnedFad
         label.numberOfLines = 0
         label.lineBreakMode = .byWordWrapping
         label.adjustsFontForContentSizeCategory = true
+        label.isAccessibilityElement = true
         label.accessibilityTraits.insert(.header)
         contentView.addSubview(label)
         isAccessibilityElement = false
@@ -720,6 +721,7 @@ final class UKWhatsNewBulletCell: UKSelfSizingCell, UKBindingKeyed, UKPinnedFade
         text.lineBreakMode = .byWordWrapping
         text.lineBreakStrategy = Self.lineBreakStrategy
         text.adjustsFontForContentSizeCategory = true
+        text.isAccessibilityElement = true
         contentView.addSubview(dot)
         contentView.addSubview(text)
         isAccessibilityElement = false

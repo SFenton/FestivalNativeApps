@@ -209,7 +209,6 @@ final class DuoShellJourneyTests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Rivals"].waitForExistence(timeout: 10))
     }
 
-    #if FST_UIKIT_PORT
     #if compiler(>=6.4.4) && targetEnvironment(simulator)
     /// The physical split has one Back after a folded View All opens and the hinge unfolds.
     @MainActor
@@ -383,7 +382,6 @@ final class DuoShellJourneyTests: XCTestCase {
                            "\(pose): physical orientation policy did not match \(device)")
         }
     }
-    #endif
 
     // MARK: - Helpers
 

@@ -1,4 +1,4 @@
-import SwiftUI
+import Foundation
 import FestivalAppSupport
 import FestivalCore
 
@@ -57,11 +57,6 @@ extension PlayerStatNavigator {
             push(.bandRankings(bandType: bandType.rawValue, rankBy: rankBy.rawValue, page: page))
         }
     }
-}
-
-extension EnvironmentValues {
-    /// Stat-tile navigation installed by the root shell; nil outside it.
-    @Entry var playerStatNavigator: PlayerStatNavigator?
 }
 
 // MARK: - Songs preset store

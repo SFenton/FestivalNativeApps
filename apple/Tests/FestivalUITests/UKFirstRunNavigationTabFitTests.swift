@@ -2,7 +2,6 @@
 @testable import FestivalCore
 import FestivalDesign
 import Foundation
-import SwiftUI
 import Testing
 import UIKit
 @testable import FestivalUI

@@ -2,7 +2,6 @@
 @testable import FestivalCore
 import FestivalDesign
 import Foundation
-import SwiftUI
 import Testing
 import UIKit
 @testable import FestivalUI
@@ -146,7 +145,7 @@ struct UKFirstRunShellTests {
             widthClass: .compact,
             sectionChrome: .verticalBar(.leading),
             contentArrangement: .stack,
-            overlayInsets: EdgeInsets(),
+            overlayInsets: FestivalEdgeInsets(),
             foldFrame: nil
         )
         let slides = Array(FirstRunCatalog.slides(for: .songs).prefix(2))

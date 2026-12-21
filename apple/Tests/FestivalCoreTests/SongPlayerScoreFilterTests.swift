@@ -121,6 +121,55 @@ private func filterScores() throws -> [String: [Instrument: PlayerScore]] {
     ).map(\.songId) == ["orbit"])
 }
 
+@Test func unsupportedFallbackFullComboFailsClosedOnlyForApplicableFCPredicates() throws {
+    let songs = try invalidFilterSongs()
+    let raw = try invalidFilterScores()
+    let songsById = Dictionary(uniqueKeysWithValues: songs.map { ($0.songId, $0) })
+    let resolved = InvalidScorePolicy.resolve(raw["pulse"] ?? [:], song: songsById["pulse"], leeway: 1)
+    let pulse = try #require(resolved.scores[.lead])
+    #expect(pulse.isFullCombo == true)
+    let fallback = try JSONDecoder().decode(PlayerProfileResponse.self, from: Data("""
+    {"accountId":"fixture-fc","totalScores":1,"scores":[
+      {"si":"pulse","ins":"01","sc":120000,"fc":true,"ml":3,
+       "vs":[{"sc":99500,"ml":0.5}]}]}
+    """.utf8)).scoreIndex(requestedAccountId: "fixture-fc")
+    let unknown = InvalidScorePolicy.resolve(fallback["pulse"] ?? [:], song: songsById["pulse"], leeway: 1)
+    #expect(unknown.scores[.lead]?.isFullCombo == nil)
+    let index = ["pulse": unknown.scores]
+    for filter in [SongPlayerScoreFilter(hasFCs: [.lead]), SongPlayerScoreFilter(missingFCs: [.lead])] {
+        #expect(throws: FestivalAPIError.invalidPlayerProfile) {
+            try filter.filtered(
+                songs, scoresBySong: index, visibleInstruments: [.lead, .drums],
+                selectedInstrument: nil, overThresholdLeeway: 1
+            )
+        }
+        #expect(try filter.filtered(
+            songs, scoresBySong: index, visibleInstruments: [.lead, .drums],
+            selectedInstrument: .drums, overThresholdLeeway: 1
+        ) == songs)
+        #expect(try filter.filtered(
+            songs, scoresBySong: index, visibleInstruments: [.drums],
+            selectedInstrument: nil, overThresholdLeeway: 1
+        ) == songs)
+        #expect(try filter.filtered(
+            [songs[1]], scoresBySong: index, visibleInstruments: [.lead],
+            selectedInstrument: nil, overThresholdLeeway: 1
+        ) == (filter.hasFCs.isEmpty ? [songs[1]] : []))
+    }
+    #expect(try SongPlayerScoreFilter(hasScores: [.lead]).filtered(
+        songs, scoresBySong: index, visibleInstruments: [.lead],
+        selectedInstrument: nil, overThresholdLeeway: 1
+    ).map(\.songId) == ["pulse"])
+    #expect(try SongPlayerScoreFilter(hasFCs: [.lead], overThreshold: [.lead]).filtered(
+        songs, scoresBySong: fallback, visibleInstruments: [.lead],
+        selectedInstrument: nil, overThresholdLeeway: 1
+    ).map(\.songId) == ["pulse"])
+    #expect(try SongPlayerScoreFilter(missingFCs: [.lead]).filtered(
+        songs, scoresBySong: ["pulse": [.lead: pulse]], visibleInstruments: [.lead],
+        selectedInstrument: nil
+    ) == [songs[1]])
+}
+
 /// Global switches retain hidden choices and a persisted preference has stable wire bytes.
 @Test func playerScoreFiltersGlobalDraftAndPersistenceStayTyped() throws {
     let visible: Set<Instrument> = [.lead, .drums]

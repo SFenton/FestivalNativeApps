@@ -1,6 +1,5 @@
 #if DEBUG && os(iOS)
 import FestivalCore
-import SwiftUI
 import Testing
 import UIKit
 @testable import FestivalUI
@@ -185,7 +184,7 @@ struct UKWhatsNewCollectionTests {
         let folded = DeviceLayout.resolve(
             LayoutSignals(
                 size: CGSize(width: 466, height: 678), widthClass: .compact,
-                safeAreaInsets: EdgeInsets(top: 0, leading: 0, bottom: 34, trailing: 84),
+                safeAreaInsets: FestivalEdgeInsets(top: 0, leading: 0, bottom: 34, trailing: 84),
                 verticalBarEdge: .trailing, hinge: .closed
             )
         )
@@ -194,6 +193,63 @@ struct UKWhatsNewCollectionTests {
         #expect(page.debugDismissBarIsVisible)
         page.debugUpdateDismissBar(for: folded)
         #expect(!page.debugDismissBarIsVisible)
+    }
+
+    @Test("T2102: folded Duo reads every mounted heading and bullet in order without Dismiss")
+    func foldedDuoReadsAllHeadingsAndBulletsWithoutDismiss() throws {
+        let (page, sheet, window) = foldedSheet()
+        defer { window.isHidden = true }
+        let notes = try readableNotes(page)
+        #expect(notes.map(\.text) == [
+            "Version 2610.01.02", "Songs", "Rows load faster.",
+            "The A–Z index lands on the letter you tap.", "Rivals", "Rivals refresh correctly.",
+            "Other", "Fixed a crash.", "Version 2610.01.01",
+            "The first release of Festival Score Tracker for iPhone.",
+        ])
+        #expect(notes.map(\.heading) == [true, true, false, false, true, false, true, false, true, false])
+        for note in notes {
+            #expect(note.label.isAccessibilityElement && !note.label.accessibilityElementsHidden, "\(note.text)")
+            var ancestor: UIView? = note.label
+            while let view = ancestor {
+                #expect(!view.isHidden && view.alpha > 0 && !view.accessibilityElementsHidden, "\(note.text)")
+                ancestor = view.superview
+            }
+        }
+        #expect(notes.filter { !$0.heading }.allSatisfy { $0.label.accessibilityTraits.contains(.staticText) })
+        #expect(notes.filter(\.heading).allSatisfy { $0.label.accessibilityTraits.contains(.header) })
+        #expect(notes.filter(\.heading).allSatisfy { $0.label.font.pointSize >= 15 })
+        #expect(zip(notes, notes.dropFirst()).allSatisfy {
+            $0.1.frame.minY >= $0.0.frame.maxY - 0.5
+        })
+        let close = try #require(page.navigationItem.rightBarButtonItem)
+        #expect(close.accessibilityIdentifier == "fst.test.whats-new.close")
+        #expect(close.accessibilityLabel == "Close")
+        #expect(!page.debugDismissBarIsVisible)
+        let dismiss = try #require(descendants(of: UIButton.self, in: page.view).first {
+            $0.accessibilityIdentifier == "fst.whats-new.dismiss"
+        })
+        #expect(dismiss.superview?.isHidden == true)
+        #expect(!notes.contains { $0.text == "Dismiss" })
+        _ = sheet
+    }
+
+    @Test("T2122: the folded Duo sheet renders version and category headings with only Close")
+    func foldedDuoRendersVersionAndCategoryHeadingsWithoutDismiss() throws {
+        let (page, _, window) = foldedSheet()
+        defer { window.isHidden = true }
+        let notes = try readableNotes(page)
+        let headings = notes.filter(\.heading)
+        #expect(headings.map(\.text) == ["Version 2610.01.02", "Songs", "Rivals", "Other", "Version 2610.01.01"])
+        for heading in headings {
+            let frame = heading.label.convert(heading.label.bounds, to: window)
+            #expect(frame.width > 40 && frame.height > 10)
+            #expect(frame.minX >= 0 && frame.maxX <= window.bounds.width)
+            #expect(frame.minY >= 0 && frame.maxY <= window.bounds.height)
+            let region = try capture(heading.label)
+            #expect(try brightPixels(region) > 20, "Heading did not paint: \(heading.text) at \(frame)")
+        }
+        #expect(!page.debugDismissBarIsVisible)
+        #expect(page.navigationItem.rightBarButtonItem?.accessibilityLabel == "Close")
     }
 
     @Test("Reflow capture resolves the same semantic note frame")
@@ -271,6 +327,118 @@ struct UKWhatsNewCollectionTests {
                 #expect(bullet.debugFullConfigureCount == 1)
             }
         }
+    }
+
+    /// - Returns: The actual native sheet, page and window in the folded Duo policy.
+    private func foldedSheet() -> (UKWhatsNewViewController, UKSheetNavigationController, UIWindow) {
+        let entries = [
+            ChangelogEntry(heading: "Version 2610.01.02", sections: [
+                ChangelogSection(title: "Songs", items: ["Rows load faster.", "The A–Z index lands on the letter you tap."]),
+                ChangelogSection(title: "Rivals", items: ["Rivals refresh correctly."]),
+                ChangelogSection(title: "Other", items: ["Fixed a crash."]),
+            ]),
+            ChangelogEntry(heading: "Version 2610.01.01", sections: [
+                ChangelogSection(title: "", items: ["The first release of Festival Score Tracker for iPhone."]),
+            ]),
+        ]
+        let size = CGSize(width: 466, height: 678)
+        let folded = DeviceLayout.resolve(LayoutSignals(
+            size: size, widthClass: .compact,
+            safeAreaInsets: FestivalEdgeInsets(top: 0, leading: 0, bottom: 34, trailing: 84),
+            verticalBarEdge: .trailing, hinge: .closed
+        ))
+        let page = UKWhatsNewViewController(version: "2610.01.02", entries: entries, onDismiss: {})
+        page.additionalSafeAreaInsets = UIEdgeInsets(top: 0, left: 0, bottom: 34, right: 84)
+        let sheet = UKSheetNavigationController(
+            root: page, title: "What's New · 2610.01.02", closeIdentifier: "fst.test.whats-new.close"
+        )
+        let shell = UKRootViewController()
+        shell.layout = folded
+        shell.layoutOverride = folded
+        shell.shellState.layout = folded
+        shell.view = UIView(frame: CGRect(origin: .zero, size: size))
+        let owner = UIViewController()
+        let window = host(owner, size: size)
+        owner.addChild(shell)
+        owner.view.addSubview(shell.view)
+        shell.didMove(toParent: owner)
+        shell.addChild(sheet)
+        sheet.view.frame = shell.view.bounds
+        shell.view.addSubview(sheet.view)
+        sheet.didMove(toParent: shell)
+        sheet.beginAppearanceTransition(true, animated: false)
+        sheet.endAppearanceTransition()
+        sheet.view.layoutIfNeeded()
+        page.view.layoutIfNeeded()
+        page.debugCollection.layoutIfNeeded()
+        #expect(page.ukWindowLayout == folded)
+        return (page, sheet, window)
+    }
+
+    /// - Parameter page: The mounted native notes controller.
+    /// - Returns: Materialized collection stops in native index order and their semantic roles.
+    /// - Throws: The complete fixture is not visible or a cell exposes no single label.
+    private func readableNotes(_ page: UKWhatsNewViewController) throws
+        -> [(text: String, heading: Bool, label: UILabel, frame: CGRect)] {
+        let collection = page.debugCollection
+        let attributes = try #require(collection.collectionViewLayout.layoutAttributesForElements(in: collection.bounds))
+        let visible = attributes.filter { $0.representedElementCategory == .cell }.map(\.indexPath)
+        #expect(visible.map(\.item) == Array(page.debugItems.indices))
+        return try visible.map { index in
+            let cell = try #require(collection.cellForItem(at: index))
+            let elements = try #require(cell.accessibilityElements as? [UILabel])
+            #expect(elements.count == 1)
+            let label = try #require(elements.first)
+            if let heading = cell as? UKWhatsNewHeadingCell {
+                #expect(label === heading.debugLabel)
+            } else if let bullet = cell as? UKWhatsNewBulletCell {
+                #expect(label === bullet.debugText)
+                #expect(bullet.debugDot.isAccessibilityElement == false)
+                #expect(bullet.debugDot.accessibilityElementsHidden)
+            } else {
+                Issue.record("Unexpected notes cell at \(index)")
+            }
+            let heading = cell is UKWhatsNewHeadingCell
+            #expect(heading == (page.debugItems[index.item].kind != .bullet))
+            return (try #require(label.text ?? label.attributedText?.string), heading, label, cell.frame)
+        }
+    }
+
+    /// - Parameter label: A mounted version or section label.
+    /// - Returns: Its rendered glyphs at 2x.
+    /// - Throws: An unavailable rendered bitmap.
+    private func capture(_ label: UILabel) throws -> CGImage {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 2
+        format.opaque = false
+        format.preferredRange = .standard
+        let renderer = UIGraphicsImageRenderer(bounds: label.bounds, format: format)
+        label.layoutIfNeeded()
+        let image = renderer.image { context in label.layer.render(in: context.cgContext) }
+        return try #require(image.cgImage)
+    }
+
+    /// - Parameter image: The cropped native heading at backing scale.
+    /// - Returns: Bright painted pixels, excluding the dark sheet background.
+    /// - Throws: An unavailable normalized bitmap.
+    private func brightPixels(_ image: CGImage) throws -> Int {
+        let rowBytes = image.width * 4
+        var bytes = [UInt8](repeating: 0, count: rowBytes * image.height)
+        let drawn = bytes.withUnsafeMutableBytes { buffer in
+            guard let context = CGContext(
+                data: buffer.baseAddress, width: image.width, height: image.height, bitsPerComponent: 8,
+                bytesPerRow: rowBytes, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else { return false }
+            context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+            return true
+        }
+        try #require(drawn)
+        var bright = 0
+        for index in stride(from: 0, to: bytes.count, by: 4) {
+            if bytes[index] > 190, bytes[index + 1] > 190, bytes[index + 2] > 190 { bright += 1 }
+        }
+        return bright
     }
 
     private func manyEntries(count: Int) -> [ChangelogEntry] {

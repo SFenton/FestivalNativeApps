@@ -1,4 +1,3 @@
-import SwiftUI
 import Testing
 @testable import FestivalUI
 
@@ -39,15 +38,12 @@ struct RootChromeRailPriorityTests {
     @Test("Player Select and Switch rank as the prominent primary rail action (issue #351)")
     func identityRailItemIsPrimary() {
         for identity in [ProfileIdentityAction.select, .switchTo] {
-            let item = VerticalBarActionItem(
-                title: identity.title, systemImage: identity.systemImage,
-                identifier: identity.railAccessibilityIdentifier,
-                prominentFill: identity.prominentFill, action: {}
-            )
-            #expect(item.railItem == .primaryPageAction)
+            #expect(identity.isProminent)
+            #expect(identity.railAccessibilityIdentifier == identity.accessibilityIdentifier + ".rail")
+            #expect(RootChromeRailItem.primaryPageAction.staysVisibleAheadOfOthers)
         }
-        let plain = VerticalBarActionItem(title: "Action", systemImage: "star", identifier: "x", action: {})
-        #expect(plain.railItem == .pageAction)
+        #expect(!RootChromeRailItem.pageAction.staysVisibleAheadOfOthers)
+        #expect(!ProfileIdentityAction.deselect.isProminent)
     }
 
     @Test("One item is inline and only larger groups collapse")

@@ -6,6 +6,7 @@ name: apple-ci
 # scroll-edge journeys pass, so keep its name `apple-ci`.
 # Path-filtered: Android-, Windows- and docs-only changes don't spend the scarce macOS runners (the release machine
 # requires apple-ci only for apple/ and contracts/ changes).
+# The Mac/store release and version-bump workflows are listed: their tests are in tools/release/tests.
 # Release train: pull requests and master run the build and unit tests; the iPhone/iPad simulator journeys run only
 # when the release machine dispatches this workflow on the weekly releases/YYMM.DD branch (workflow_dispatch).
 on:
@@ -20,6 +21,9 @@ on:
       - 'tools/release/**'
       - 'tools/visual/**'
       - '.github/workflows/apple-ci.yml'
+      - '.github/workflows/macos-release.yml'
+      - '.github/workflows/store-release.yml'
+      - '.github/workflows/version-bump.yml'
   push:
     branches: [master]
     paths:
@@ -31,6 +35,9 @@ on:
       - 'tools/release/**'
       - 'tools/visual/**'
       - '.github/workflows/apple-ci.yml'
+      - '.github/workflows/macos-release.yml'
+      - '.github/workflows/store-release.yml'
+      - '.github/workflows/version-bump.yml'
   workflow_dispatch:
 permissions:
   contents: read
@@ -77,32 +84,26 @@ jobs:
       - name: Build the iOS app (simulator SDK, compile only)
         # `build` compiles for the generic simulator destination and never boots a simulator.
         run: python3 tools/ios_sim.py build
-      - name: Render capture directory
-        # Hosted render tests write their captures here; they are uploaded when a test fails.
+      - name: Native render capture directory
+        # Native AppKit hosted evidence is uploaded when a test fails.
         run: |
           mkdir -p "$RUNNER_TEMP/renders"
-          for v in BANDS COMPETE DUO FILTER FIRST_RUN HISTORY LEADERBOARDS LICENSES PATH PROFILE RIVALS SECTION_INDEX SETTINGS SHELL SHOP SONG_ROW SONGS SORT SUGGESTIONS WHATS_NEW; do echo "FST_${v}_RENDER_OUT=$RUNNER_TEMP/renders" >> "$GITHUB_ENV"; done
+          echo "FST_AK_RENDER_OUT=$RUNNER_TEMP/renders" >> "$GITHUB_ENV"
+          echo "FST_AK_AX_OUT=$RUNNER_TEMP/renders" >> "$GITHUB_ENV"
       - name: Swift unit tests (macOS host, no simulator)
         id: unit
         working-directory: apple
         run: swift test --parallel --enable-code-coverage
-      - name: Animation-evidence tests, alone
-        # Their evidence is rendered animation frames (#327). The parallel bundle starves the shared main actor, so
-        # there they end at their 10 s evidence deadline as intermittent known issues; alone they are judged
-        # strictly. Reuses the coverage build and leaves its profile alone. Filter: testing/apple/hosted-snapshots.md.
-        working-directory: apple
-        run: swift test --skip-build --filter 'selectedRowRevealFadesTheRowItReaches|staggeredListRowsFadeInRatherThanPop|serviceInfoIndeterminateBar|songDetailCardsScrolledIntoViewAreReadyAtOnce'
-      - name: Mac keyboard navigation tests, alone
-        # Tab / Shift-Tab and Space through the Songs Filter sheet (#432). They need macOS Keyboard navigation (the
-        # Mac's Full Keyboard Access, `AppleKeyboardUIMode` 2), which the parallel run leaves off so they skip
-        # there, and they swizzle NSApplication's key window, so they run alone. FST_REQUIRE_KEYBOARD_NAVIGATION
-        # turns a skip into a failure. testing/apple/accessibility.md#keyboard.
+      - name: Native animation and keyboard evidence, alone
+        # The AppKit suite ports the four pinned animation cases and Songs Filter keyboard evidence (#327/#432).
+        # The parallel bundle shares the main actor and may leave Full Keyboard Access off. The selection helper
+        # rejects a missing suite, zero tests and skips; it preserves the coverage build and profile.
         working-directory: apple
         env:
           FST_REQUIRE_KEYBOARD_NAVIGATION: "1"
         run: |
           defaults write -g AppleKeyboardUIMode -int 2
-          swift test --skip-build --filter SongsFilterKeyboardTests
+          python3 ../tools/swift_test_selection.py --suite AKNativeEvidenceTests -- --skip-build --filter AKNativeEvidenceTests
       - name: iPhone simulator journeys (serialized, loopback fixture)
         if: github.event_name == 'workflow_dispatch'  # full CI: release branches (release machine)
         # Evidence only an iOS run gives (real Dynamic Type sizes, performAccessibilityAudit, the production nav bar
@@ -318,7 +319,7 @@ jobs:
             --object="$PRODUCTS/FestivalUITests.xctest/Contents/MacOS/FestivalUITests" \
             --instr-profile="$PRODUCTS/codecov/default.profdata" --format=text \
             > "$PRODUCTS/codecov/FestivalApple-merged.json"
-          python3 tools/coverage_gate.py --language swift --report "$PRODUCTS/codecov/FestivalApple-merged.json"
+          python3 tools/coverage_gate.py --language swift --swiftpm-macos --report "$PRODUCTS/codecov/FestivalApple-merged.json"
       - name: Product inventory (informational; --strict fails until every control is certified)
         continue-on-error: true
         run: python3 tools/verify_product.py
@@ -330,6 +331,91 @@ jobs:
           path: apple/.build/out/Products/Debug/codecov/*.json
           if-no-files-found: ignore
           retention-days: 14
+  macos:
+    name: apple-ci Mac build, hosted tests and UI compilation
+    runs-on: xcode-27
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain
+        run: |
+          test -L /Applications/Xcode.app
+          sudo ln -sfn /Applications/Xcode_27.1.app /Applications/Xcode.app
+          sudo xcode-select -s /Applications/Xcode.app
+          xcodebuild -version
+          brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
+      - name: Generate and audit Mac resources
+        run: |
+          (cd apple && xcodegen generate -q)
+          python3 tools/release/macos_bundle.py --resources
+      - name: Build FestivalDesktop and compile its XCUITests
+        run: |
+          xcodebuild -project apple/FestivalNativeApple.xcodeproj -scheme FestivalDesktop \
+            -configuration Debug -destination 'platform=macOS' \
+            -derivedDataPath apple/DerivedData/mac build-for-testing \
+            CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- -quiet
+      - name: Hosted Mac tests (explicit loopback fixture)
+        # Journeys run their own fixtures; this one backs FST_API_BASE_URL (Debug fixture rows, no production fallback).
+        working-directory: apple
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/mock-macos.log"
+          : > "$log"
+          python3 ../tools/mock_service.py --port 0 > "$log" 2>&1 &
+          fixture=$!
+          cleanup() {
+            status=$?
+            kill "$fixture" 2>/dev/null || true
+            wait "$fixture" 2>/dev/null || true
+            if [ "$status" -ne 0 ]; then cat "$log" >&2 || true; fi
+            exit "$status"
+          }
+          trap cleanup EXIT
+          port=
+          for _ in $(seq 60); do
+            port=$(awk '/^Local test fixture service on 127\.0\.0\.1:[1-9][0-9]?[0-9]?[0-9]?[0-9]?$/ { sub(/^.*:/, ""); print; exit }' "$log")
+            if [ -n "$port" ]; then break; fi
+            kill -0 "$fixture"
+            sleep 1
+          done
+          test -n "$port"
+          test "$port" -le 65535
+          kill -0 "$fixture"
+          curl --fail --silent --show-error --max-time 10 --noproxy 127.0.0.1 "http://127.0.0.1:$port/api/songs" > /dev/null
+          export FST_API_BASE_URL="http://127.0.0.1:$port"
+          python3 ../tools/swift_test_selection.py --suite AKJourneyShellTests
+          python3 ../tools/swift_test_selection.py --suite AKJourneyPagesTests
+  macos-gui:
+    name: apple-ci authorized Mac GUI journeys
+    if: github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/heads/releases/')) && vars.FST_MACOS_GUI_TESTS_ENABLED == 'true'
+    runs-on: [self-hosted, macos, fst-macos-gui]
+    timeout-minutes: 90
+    steps:
+      - name: Verify the trusted dispatch ref before checkout
+        run: |
+          case "$GITHUB_REF" in
+            refs/heads/master | refs/heads/releases/[0-9][0-9][0-9][0-9].[0-9][0-9]) ;;
+            *) echo "Untrusted Mac GUI ref: $GITHUB_REF" >&2; exit 1 ;;
+          esac
+      - uses: actions/checkout@v4
+      - name: Compile and run only on the explicitly authorized runner
+        run: |
+          set -euo pipefail
+          python3 tools/mac_app.py build-for-testing
+          python3 tools/mock_service.py --port 18765 > "$RUNNER_TEMP/mock-macos-gui.log" 2>&1 &
+          fixture=$!
+          trap 'kill "$fixture" 2>/dev/null || true' EXIT
+          for _ in $(seq 60); do grep -q "fixture service on" "$RUNNER_TEMP/mock-macos-gui.log" && break; sleep 1; done
+          grep -q "fixture service on 127.0.0.1:18765" "$RUNNER_TEMP/mock-macos-gui.log"
+          python3 tools/mac_app.py test --automation-authorized --fixture http://127.0.0.1:18765 \
+            --result "$RUNNER_TEMP/journeys.xcresult"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: apple-ci-macos-gui
+          path: ${{ runner.temp }}/journeys.xcresult
+          if-no-files-found: error
+          retention-days: 7
   ipad-journeys:
     # The iPad simulator journeys, the iPad's plain-fixture journeys and the Rival Detail journeys on an iPad, an
     # iPhone and a folded iPhone Duo, in parallel with the build job: on the runner the build job's iPhone journeys
@@ -703,7 +789,7 @@ jobs:
     # when the build job succeeded and the journey legs succeeded on a release dispatch, or were skipped on a
     # pull request or master push (release train). A re-run of failed jobs re-runs this one too.
     name: apple-ci
-    needs: [build, ipad-journeys, songs-filter-journeys, scroll-edge-journeys]
+    needs: [build, macos, macos-gui, ipad-journeys, songs-filter-journeys, scroll-edge-journeys]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -712,12 +798,24 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           BUILD: ${{ needs.build.result }}
+          MACOS: ${{ needs.macos.result }}
+          MACOS_GUI: ${{ needs.macos-gui.result }}
+          MACOS_GUI_ENABLED: ${{ vars.FST_MACOS_GUI_TESTS_ENABLED }}
+          REF: ${{ github.ref }}
           IPAD: ${{ needs.ipad-journeys.result }}
           JOURNEYS: ${{ needs.songs-filter-journeys.result }}
           SCROLL_EDGE: ${{ needs.scroll-edge-journeys.result }}
         run: |
-          echo "event: $EVENT, build: $BUILD, ipad-journeys: $IPAD, songs-filter-journeys: $JOURNEYS, scroll-edge-journeys: $SCROLL_EDGE"
-          [ "$BUILD" = success ] || exit 1
+          echo "event: $EVENT, build: $BUILD, macos: $MACOS, ipad-journeys: $IPAD, songs-filter-journeys: $JOURNEYS, scroll-edge-journeys: $SCROLL_EDGE"
+          [ "$BUILD" = success ] && [ "$MACOS" = success ] || exit 1
+          if [ "$MACOS_GUI_ENABLED" = true ] && [ "$EVENT" = workflow_dispatch ]; then
+            case "$REF" in
+              refs/heads/master | refs/heads/releases/[0-9][0-9][0-9][0-9].[0-9][0-9]) [ "$MACOS_GUI" = success ] || exit 1 ;;
+              *) [ "$MACOS_GUI" = skipped ] || exit 1 ;;
+            esac
+          else
+            [ "$MACOS_GUI" = skipped ] || exit 1
+          fi
           for result in "$IPAD" "$JOURNEYS" "$SCROLL_EDGE"; do
             case "$result/$EVENT" in success/workflow_dispatch | skipped/pull_request | skipped/push) ;; *) exit 1 ;; esac
           done

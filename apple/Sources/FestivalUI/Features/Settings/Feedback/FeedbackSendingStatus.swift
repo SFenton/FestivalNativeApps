@@ -1,6 +1,6 @@
-import SwiftUI
+import CoreGraphics
+import Foundation
 import FestivalCore
-import FestivalDesign
 
 // MARK: - Stage
 
@@ -224,9 +224,6 @@ enum FeedbackSendingChoreography {
     ///
     /// - Parameter fade: The fade's length, or nil.
     /// - Returns: The curve, or nil for an immediate change.
-    static func animation(_ fade: TimeInterval?) -> Animation? {
-        fade.map { .timingCurve(ease.x1, ease.y1, ease.x2, ease.y2, duration: $0) }
-    }
 }
 
 // MARK: - Status view
@@ -239,89 +236,10 @@ enum FeedbackSendingChoreography {
 ///
 /// Every stage's text is laid out at once and only the shown one is opaque, so the spinner
 /// above them never moves or restarts when the text swaps.
-struct FeedbackSendingStatusView: View {
-    let kind: FeedbackKind
-    let presentation: FeedbackSendingChoreography.Presentation
-    /// Upload progress, 0...1.
-    let progress: Double
-    let onStop: () -> Void
-
+enum FeedbackSendingStatusView {
     /// Space between the spinner and the stage text.
     static let spinnerSpacing: CGFloat = 20
+
     /// Widest the progress bar grows on a wide sheet.
     static let barMaxWidth: CGFloat = 320
-
-    var body: some View {
-        FestivalCentredFill(padding: FestivalEmptyState<EmptyView>.fillPadding) {
-            VStack(spacing: Self.spinnerSpacing) {
-                FestivalLoadingView(
-                    accessibilityLabel: FeedbackSendingStage.busyLabel(for: kind)
-                )
-                .controlSize(.large)
-                .accessibilityIdentifier("fst.settings.feedback.busy")
-                ZStack(alignment: .top) {
-                    stageSlot(.uploading)
-                    stageSlot(.filing)
-                }
-            }
-            .frame(maxWidth: .infinity)
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("fst.settings.feedback.status")
-        }
-    }
-
-    /// One stage's text. The other stage keeps its layout space with `.hidden()`, which
-    /// (unlike `accessibilityHidden` under zero opacity, which iOS still exposed) takes it
-    /// out of the accessibility tree, so the spinner never moves between stages.
-    @ViewBuilder
-    private func stageSlot(_ stage: FeedbackSendingStage) -> some View {
-        if presentation.stage == stage {
-            stageText(stage)
-        } else {
-            stageText(stage).hidden()
-        }
-    }
-
-    private func stageText(_ stage: FeedbackSendingStage) -> some View {
-        let visible = presentation.showsText && presentation.stage == stage
-        return VStack(spacing: FestivalEmptyState<EmptyView>.spacing) {
-            FestivalStateTitle(stage.title(for: kind))
-                .accessibilityIdentifier("fst.settings.feedback.status.title")
-            if let subtitle = stage.subtitle(for: kind) {
-                FestivalStateSubtitle(subtitle)
-                    .accessibilityIdentifier("fst.settings.feedback.status.subtitle")
-            } else {
-                ProgressView(value: min(max(progress, 0), 1))
-                    .frame(maxWidth: Self.barMaxWidth)
-                    .accessibilityLabel("Upload progress")
-                    .accessibilityIdentifier("fst.settings.feedback.progress")
-                stopButton
-            }
-        }
-        .frame(maxWidth: .infinity)
-        .opacity(visible ? 1 : 0)
-        .allowsHitTesting(visible)
-        .accessibilityHidden(while: !visible)
-    }
-
-    /// Stop Sending at the platform's default control size (HIG Accessibility: "Strive for
-    /// the platform's recommended minimum control size", 44×44 pt on iOS and iPadOS,
-    /// 28×28 pt on macOS), as `ServiceStatusView`'s Retry.
-    @ViewBuilder
-    private var stopButton: some View {
-        #if os(macOS)
-        // A large push button: the regular one is 24 pt tall, under the 28 pt default.
-        Button("Stop Sending", role: .destructive, action: onStop)
-            .controlSize(.large)
-            .accessibilityIdentifier("fst.settings.feedback.stop")
-        #else
-        Button(role: .destructive, action: onStop) {
-            Text("Stop Sending")
-                .foregroundStyle(FestivalSheetActionColor.destructive)
-                .frame(minWidth: 44, minHeight: 44)
-                .contentShape(Rectangle())
-        }
-        .accessibilityIdentifier("fst.settings.feedback.stop")
-        #endif
-    }
 }

@@ -156,7 +156,6 @@ final class BandsJourneyTests: XCTestCase {
         }
     }
 
-    #if FST_UIKIT_PORT
     /// Band Detail uses the same measured plot as Player Profile and keeps its named axes.
     @MainActor
     func testBandRankHistoryKeepsDatesAndAxesReadable() throws {
@@ -362,7 +361,6 @@ final class BandsJourneyTests: XCTestCase {
         XCTAssertLessThanOrEqual(message.frame.maxY, visible.maxY, "End of \(message.identifier) is not reachable")
         return lines.sorted { $0.frame.minY < $1.frame.minY }
     }
-    #endif
 
     /// Compact song cards paint the whole percentile below the title, and scale it at AX5.
     @MainActor

@@ -1,10 +1,10 @@
-import SwiftUI
+import CoreGraphics
 import FestivalCore
 import FestivalDesign
 
 // MARK: - Song board header layout
 
-/// Layout shared by the SwiftUI and UIKit song boards.
+/// Layout shared by the native song boards.
 enum SongBoardHeaderLayout {
     /// Space below the band board's song header or split-pane title, before its grouped cards.
     static let bandBottomGap: CGFloat = 12
@@ -14,8 +14,7 @@ enum SongBoardHeaderLayout {
 
 /// The board line under a song leaderboard header's artist: the board's name (an
 /// instrument or a band size), with the entry total when the service asks for totals.
-/// The header itself is the shared ``SongHeaderRow`` and the bar title
-/// ``SongBarTitleToolbarItem`` (patterns `song-header`, `song-leaderboard-header`).
+/// Standalone and split headers share the same positive-total rule.
 enum SongLeaderboardBoardLine {
     /// Compose the board line.
     ///
@@ -30,8 +29,8 @@ enum SongLeaderboardBoardLine {
     ///   - showsTotals: The response's `showLeaderboardEntryTotals`.
     /// - Returns: "Duos · 1,234 entries" with totals, otherwise "Duos".
     static func text(name: String, totalEntries: Int?, showsTotals: Bool?) -> String {
-        guard showsTotals == true, let totalEntries else { return name }
-        return "\(name) · \(totalEntries.formatted()) entries"
+        guard let total = totalText(totalEntries: totalEntries, showsTotals: showsTotals) else { return name }
+        return "\(name) · \(total)"
     }
 
     // MARK: Split pane beside Song Detail
@@ -44,7 +43,7 @@ enum SongLeaderboardBoardLine {
     /// boards, and boards pushed deeper inside the trailing pane, keep the header.
     ///
     /// - Parameter besideList: The list page beside the board
-    ///   (`EnvironmentValues.splitDetailBesideList`), nil outside a split's detail root.
+    ///   (the split detail's beside-list state), nil outside a split's detail root.
     /// - Returns: False only beside Song Detail.
     static func showsSongHeader(besideList: OnDemandSplitPolicy.ListPage?) -> Bool {
         besideList != .songDetail
@@ -58,7 +57,7 @@ enum SongLeaderboardBoardLine {
     ///   - showsTotals: The response's `showLeaderboardEntryTotals`.
     /// - Returns: "1,234 entries" with totals, otherwise nil.
     static func totalText(totalEntries: Int?, showsTotals: Bool?) -> String? {
-        guard showsTotals == true, let totalEntries else { return nil }
+        guard showsTotals == true, let totalEntries, totalEntries > 0 else { return nil }
         return "\(totalEntries.formatted()) entries"
     }
 }

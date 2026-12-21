@@ -86,6 +86,8 @@ final class SyncCoordinator {
     @ObservationIgnored
     private var observing = false
     @ObservationIgnored
+    private let preferences: UserDefaults
+    @ObservationIgnored
     private let inputProvider: @MainActor () -> Inputs
     @ObservationIgnored
     private let preferenceProvider: @MainActor () -> Bool
@@ -106,17 +108,11 @@ final class SyncCoordinator {
     @ObservationIgnored
     private(set) var passGeneration = 0
     @ObservationIgnored
-    private var observedSyncEnabled = ArtworkSettingsKey.bool(
-        .syncEnabled, default: true
-    )
+    private var observedSyncEnabled: Bool
     @ObservationIgnored
-    private var observedSyncOnCellular = ArtworkSettingsKey.bool(
-        .syncOnCellular, default: false
-    )
+    private var observedSyncOnCellular: Bool
     @ObservationIgnored
-    private var observedImageArtOnCellular = ArtworkSettingsKey.bool(
-        .imageArtOnCellular, default: true
-    )
+    private var observedImageArtOnCellular: Bool
     private(set) var syncStartedAt: ContinuousClock.Instant?
     private(set) var progress = ArtworkSyncProgress(phase: .disabled)
     var hasScheduledRetry: Bool { backoffTask != nil }
@@ -137,15 +133,27 @@ final class SyncCoordinator {
     ///
     /// - Parameters:
     ///   - session: Catalogue and cache owner.
+    ///   - preferences: The suite for artwork preference reads.
     ///   - inputProvider: Test-injectable OS/network policy input.
     ///   - preferenceProvider: Test-injectable user preference.
     init(
         session: FestivalSession,
+        preferences: UserDefaults = .standard,
         inputProvider: (@MainActor () -> Inputs)? = nil,
         preferenceProvider: (@MainActor () -> Bool)? = nil
     ) {
         self.session = session
-        self.inputProvider = inputProvider ?? {
+        self.preferences = preferences
+        self.observedSyncEnabled = ArtworkSettingsKey.bool(
+            .syncEnabled, default: true, in: preferences
+        )
+        self.observedSyncOnCellular = ArtworkSettingsKey.bool(
+            .syncOnCellular, default: false, in: preferences
+        )
+        self.observedImageArtOnCellular = ArtworkSettingsKey.bool(
+            .imageArtOnCellular, default: true, in: preferences
+        )
+        self.inputProvider = inputProvider ?? { [preferences] in
             #if os(iOS)
             let sceneActive = UIApplication.shared.connectedScenes.contains {
                 $0.activationState == .foregroundActive
@@ -162,12 +170,12 @@ final class SyncCoordinator {
                 lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled,
                 syncOnCellular:
                     ArtworkSettingsKey.bool(
-                        .syncOnCellular, default: false
+                        .syncOnCellular, default: false, in: preferences
                     )
             )
         }
-        self.preferenceProvider = preferenceProvider ?? {
-            ArtworkSettingsKey.bool(.syncEnabled, default: true)
+        self.preferenceProvider = preferenceProvider ?? { [preferences] in
+            ArtworkSettingsKey.bool(.syncEnabled, default: true, in: preferences)
         }
     }
 
@@ -199,7 +207,7 @@ final class SyncCoordinator {
         for name in names {
             observations.append(center.addObserver(
                 forName: name,
-                object: name == UserDefaults.didChangeNotification ? UserDefaults.standard : nil,
+                object: name == UserDefaults.didChangeNotification ? self.preferences : nil,
                 queue: .main
             ) { [weak self] note in
                 let noteName = note.name
@@ -214,13 +222,13 @@ final class SyncCoordinator {
                     #endif
                     if noteName == UserDefaults.didChangeNotification {
                         let syncEnabled = ArtworkSettingsKey.bool(
-                            .syncEnabled, default: true
+                            .syncEnabled, default: true, in: self.preferences
                         )
                         let syncOnCellular = ArtworkSettingsKey.bool(
-                            .syncOnCellular, default: false
+                            .syncOnCellular, default: false, in: self.preferences
                         )
                         let imageArtOnCellular = ArtworkSettingsKey.bool(
-                            .imageArtOnCellular, default: true
+                            .imageArtOnCellular, default: true, in: self.preferences
                         )
                         guard syncEnabled != self.observedSyncEnabled
                             || syncOnCellular != self.observedSyncOnCellular
@@ -626,9 +634,7 @@ extension ArtworkSyncEngine {
                 return
             }
             probedSyncThisLaunch = true
-            let allowsCellular = ArtworkSettingsKey.bool(
-                .syncOnCellular, default: false
-            )
+            let allowsCellular = inputProvider().syncOnCellular
             do {
                 let result = try await client.syncManifest(
                     appVersion: appVersion, cursor: saved.cursor, etag: saved.etag,
@@ -639,7 +645,7 @@ extension ArtworkSyncEngine {
                     return
                 }
                 if case .paused = progress.phase {
-                    ArtworkNetworkGate.shared.notifyConnectivityRecovered()
+                    session.artwork.networkGate.notifyConnectivityRecovered()
                 }
                 let state: SyncState
                 let artworkDomain: SyncArtworkDomain?
@@ -910,13 +916,13 @@ extension ArtworkSyncEngine {
                         continue
                     }
                     if result.recoveredAfterRetry {
-                        ArtworkNetworkGate.shared.notifyConnectivityRecovered()
+                        session.artwork.networkGate.notifyConnectivityRecovered()
                     }
                     quarantinedShas.remove(result.item.sha256)
                     consecutiveFailures = 0
                     consecutiveTimeouts = 0
                     if progress.phase != .syncing {
-                        ArtworkNetworkGate.shared.notifyConnectivityRecovered()
+                        session.artwork.networkGate.notifyConnectivityRecovered()
                     }
                     completed += 1
                     publish(.init(
@@ -1217,7 +1223,7 @@ private extension ArtworkSyncEngine {
                     return
                 }
                 if failures[result.item.url, default: 0] > 0 {
-                    ArtworkNetworkGate.shared.notifyConnectivityRecovered()
+                    session.artwork.networkGate.notifyConnectivityRecovered()
                 }
                 consecutiveFailures = 0
                 cached += 1

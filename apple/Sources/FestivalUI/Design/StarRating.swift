@@ -1,5 +1,8 @@
-import SwiftUI
-import FestivalDesign
+import CoreGraphics
+import Foundation
+#if os(macOS)
+import AppKit
+#endif
 
 // MARK: - Star rating
 
@@ -15,7 +18,15 @@ import FestivalDesign
 ///
 /// The row is one accessibility element labelled like the web's `common.starCount` /
 /// `common.goldStarCount` strings ("3 stars", "5 gold stars").
-public struct StarRating: View {
+public enum StarRating {
+    #if os(macOS)
+    /// - Parameter gold: Whether to load the gold rather than white artwork.
+    /// - Returns: The native image from FestivalUI's asset catalog.
+    @MainActor static func image(gold: Bool) -> NSImage? {
+        Bundle.module.image(forResource: assetName(gold: gold))
+    }
+    #endif
+
     // MARK: - Style
 
     /// Visual treatment, matching the two web components.
@@ -26,83 +37,11 @@ public struct StarRating: View {
         /// The web's `MiniStars`: each star centered in a 24 pt circle (20 pt star,
         /// 3 pt gap) that gets a 1.5 pt gold outline when the row is gold.
         case mini
-    }
 
-    private let count: Int
-    private let isGold: Bool
-    private let style: Style
-    private let baseSize: CGFloat?
-    @ScaledMetric(relativeTo: .caption) private var scale: CGFloat = 1
-
-    /// Create a star row.
-    ///
-    /// - Parameters:
-    ///   - stars: Raw service star count. `6` (or more) means gold stars; `0...5` draws
-    ///     that many white stars, clamped to at least one like the web's `MiniStars`.
-    ///   - gold: Force the gold treatment even when `stars` is below six (for example a
-    ///     "gold stars" statistic or an average of exactly six).
-    ///   - style: `.inline` (plain images) or `.mini` (web `MiniStars` circles).
-    ///   - size: Star image edge in points before Dynamic Type scaling; defaults to
-    ///     14 pt for `.inline` and 20 pt for `.mini`.
-    public init(stars: Int, gold: Bool = false, style: Style = .inline, size: CGFloat? = nil) {
-        let display = Self.display(stars: stars, gold: gold)
-        self.count = display.count
-        self.isGold = display.gold
-        self.style = style
-        self.baseSize = size
-    }
-
-    public var body: some View {
-        let starEdge = (baseSize ?? defaultSize) * scale
-        HStack(spacing: spacing * scale) {
-            ForEach(0..<count, id: \.self) { _ in
-                star(edge: starEdge)
-            }
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Self.accessibilityLabel(count: count, gold: isGold))
-    }
-
-    // MARK: - Layout
-
-    private var defaultSize: CGFloat {
-        switch style {
-        case .inline: 14
-        case .mini: 20
-        }
-    }
-
-    private var spacing: CGFloat {
-        switch style {
-        case .inline: 2
-        case .mini: 3
-        }
-    }
-
-    /// One star, wrapped in the `MiniStars` circle when that style is chosen.
-    ///
-    /// - Parameter edge: Scaled star image edge in points.
-    /// - Returns: The star image view.
-    @ViewBuilder
-    private func star(edge: CGFloat) -> some View {
-        let image = Image(Self.assetName(gold: isGold), bundle: .module)
-            .resizable()
-            .interpolation(.high)
-            .aspectRatio(contentMode: .fit)
-            .frame(width: edge, height: edge)
-        switch style {
-        case .inline:
-            image
-        case .mini:
-            // Web: 24 px circle around a 20 px star; keep that 1.2 ratio at any size.
-            let circle = edge * 1.2
-            image
-                .frame(width: circle, height: circle)
-                .overlay(
-                    Circle().strokeBorder(isGold ? BrandTokens.gold : .clear, lineWidth: 1.5)
-                )
-                .clipShape(Circle())
-        }
+        /// Star image edge before Dynamic Type scaling.
+        var defaultSize: CGFloat { self == .inline ? 14 : 20 }
+        /// Gap between stars before Dynamic Type scaling.
+        var spacing: CGFloat { self == .inline ? 2 : 3 }
     }
 
     // MARK: - Semantics
@@ -116,6 +55,14 @@ public struct StarRating: View {
     nonisolated static func display(stars: Int, gold: Bool) -> (count: Int, gold: Bool) {
         if gold || stars >= 6 { return (5, true) }
         return (max(1, stars), false)
+    }
+
+    /// - Parameter stars: Optional service rating, where zero means no rating.
+    /// - Returns: The earned rating's spoken label, or nil when there is none.
+    nonisolated static func scoreLabel(_ stars: Int?) -> String? {
+        guard let stars, stars > 0 else { return nil }
+        let rating = display(stars: stars, gold: false)
+        return accessibilityLabel(count: rating.count, gold: rating.gold)
     }
 
     /// Bundled asset for one star.

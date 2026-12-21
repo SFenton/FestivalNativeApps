@@ -2,19 +2,21 @@
 
 > **What:** the iPhone, iPad and iPhone Duo renderer. **Read when:** writing or reviewing anything under `apple/Sources/FestivalUI/UIKit/` or `apple/Apps/iOS/`.
 
-`FestivalDesktop` continues to use its native SwiftUI renderer. See [architecture](architecture.md) for the shared boundary and Catalyst policy.
+`FestivalDesktop` uses its native AppKit renderer. See [architecture](architecture.md) for the shared boundary and Catalyst policy.
+
+This file retains the original 2026-10-31 lane notes for provenance. The **current** mobile owners are the UIKit seams and controllers below; the separate mobile SwiftUI app and its port workflow are retired. Historical `SwiftUI` references and “not ported” notes describe the original comparison, not unfinished shipping requirements. [UIKit architecture](../../skills/uikit-architecture/SKILL.md) is the current boundary.
 
 ## Shape
 
-- **One universal app.** `FestivalMobile` builds UIKit with the existing `…native` bundle ID and `FST` Home Screen name. Keep the existing app resources, preferences, paths and fixture launch contract. The SwiftUI reference builds only from a clean pinned checkout, not a second shipping target.
+- **One universal app.** `FestivalMobile` builds UIKit with the existing `…native` bundle ID and `FST` Home Screen name. Keep the existing app resources, preferences, paths and fixture launch contract. The separate SwiftUI reference target is retired; reference work, if needed, uses a clean pinned historical checkout, not a second shipping target.
 - **Where the code lives.** `apple/Sources/FestivalUI/UIKit/<Area>/`, inside `FestivalUI` so the port uses its internal models, routes and policies without making them public. Areas: `Foundation`, `Design` (the `FestivalUI/Design` components), `Common`, `Background`, `App` (root, shell, layout), `Features/<Lane>`, `Diagnostics`.
 - **Every file is wrapped in `#if os(iOS)` … `#endif`**: `FestivalUI` also compiles for macOS (`swift build`, `FestivalDesktop`).
-- **Every new type is prefixed `UK`** (`UKSongRowCell`, `UKSongsViewController`), so it never collides with the SwiftUI type it ports and a grep finds the whole port.
-- **No SwiftUI on screen.** Never `UIHostingController`, `UIHostingConfiguration` or a SwiftUI `View` in the port, and no file under `UIKit/` imports SwiftUI. Colours come from `BrandUIColors` (generated beside `BrandTokens` by `tools/generate_tokens.py`). A shared model that exposes a SwiftUI value (`EdgeInsets`, `Color`) gets a UIKit-facing helper outside the port. Swift Charts has no UIKit API: a chart is drawn with Core Graphics / `CAShapeLayer` from the same chart model (`RankHistoryChartModel` …).
+- **Every new UIKit type is prefixed `UK`** (`UKSongRowCell`, `UKSongsViewController`), so renderer types stay distinct and discoverable.
+- **No SwiftUI on screen.** Never `UIHostingController`, `UIHostingConfiguration` or a SwiftUI `View` in the port, and no file under `UIKit/` imports SwiftUI. The retired reference is historical, not a live target. Colours come from `BrandUIColors` (generated beside `BrandTokens` by `tools/generate_tokens.py`). Shared models expose renderer-neutral values (`FestivalEdgeInsets`, `FestivalEdge`, `FestivalLayoutDirection`, `FestivalDynamicTypeSize` and `BrandColor` channels); native adapters belong to `UIKit/Design` or `UIKit/Common`, never to SwiftUI. Swift Charts has no UIKit API: a chart is drawn with Core Graphics / `CAShapeLayer` from the same chart model (`RankHistoryChartModel` …).
 
 ## Reuse, never fork
 
-- **Logic is shared.** Models, loaders, policies, formatting, routes (`AppRoute`, `FestivalSection`, `FestivalTabPolicy`, `ShellPresentation`, `DeviceLayout`) and copy are used as they are. When a SwiftUI view computes something inline that the port needs (a label, a colour choice, a state mapping, a load sequence), move it into a `static func` or a small model type in the SwiftUI file's own folder and call it from both, leaving the SwiftUI behaviour unchanged. Never copy-paste logic.
+- **Logic is shared.** Models, loaders, policies, formatting, routes (`AppRoute`, `FestivalSection`, `FestivalTabPolicy`, `ShellPresentation`, `DeviceLayout`) and copy are used as they are. When a renderer needs a label, colour choice, state mapping or load sequence, extract it into a renderer-independent `static func` or model under the owning feature; never copy-paste logic or reintroduce a SwiftUI view.
 - **Launch.** `FestivalAppSupport` owns client construction and Debug route parsing. `FestivalLaunch.resolve()` wires them into the UIKit window; `MacAppModel` does so for native Mac. `FestivalLaunchResets` owns the `FST_UI_TEST_RESET_*` resets.
 - **Service rules are unchanged** (AGENTS.md, [service-safety.md](../service-safety.md)): the port calls the same `FestivalSession` / `FestivalAPI` methods, never a new endpoint.
 - **Identifiers and labels are stable.** Preserve the accessibility names, states, reading order and test IDs from the reference. `FestivalMobileUITests` and `FestivalMobileIPadUITests` exercise the UIKit product; adapt selectors to the native controls without dropping behavioral assertions.
@@ -40,11 +42,11 @@
 ## Look and motion
 
 - **Same tokens and metrics.** Spacing, radii, colours, row metrics (`LeaderboardRowMetrics` …) and motion durations come from the shared types. Never retype a number that exists as a token or metric.
-- **Text.** SwiftUI `.font(.body)` is `UIFont.preferredFont(forTextStyle: .body)` with `adjustsFontForContentSizeCategory = true`; weights and `.monospacedDigit()` through `UIFontDescriptor`. Dynamic Type up to AX5 lays out as the SwiftUI page does (wrap, stack, scroll). Text is white (`FestivalText` rule): `BrandUIColors.textPrimary`.
+- **Text.** Use `UKFont` / `UKLabel` for native Dynamic Type up to AX5 (wrap, stack, scroll); weights and monospaced digits come through `UIFontDescriptor`. Text is white (`FestivalText` rule): `BrandUIColors.textPrimary`.
 - **Appearance.** Pages are dark over the shared artwork background (`overrideUserInterfaceStyle = .dark` on the shell).
-- **Materials.** Liquid Glass is `UIGlassEffect` in a `UIVisualEffectView` on iOS 26, with the pre-26 fallback the SwiftUI `festivalGlass` uses (blur material plus tint and border); Reduce Transparency and the in-app Less Transparency setting are honoured where the SwiftUI code honours them.
-- **Motion.** SwiftUI springs map to `UIView.animate(springDuration:bounce:…)`; eases to `UIViewPropertyAnimator`. Reduce Motion (system and `fst.accessibility.reduceMotion`) is honoured exactly where the SwiftUI code honours it.
-- **Layout.** Long lists are `UICollectionView` with a compositional layout and a diffable data source (self-sizing cells, measured at the proposed width); short fixed pages may be a `UIScrollView` with `UIStackView`s. Sheets are `UISheetPresentationController` with the detents and grabber the SwiftUI `.presentationDetents` give.
+- **Materials.** `UKGlassView` owns `UIGlassEffect` and its pre-26 / opaque accessibility fallbacks; content cards use `UKCardView` without blur. Follow [surface-materials](../../patterns/surface-materials.md) R2–R4, including system and in-app accessibility settings.
+- **Motion.** `UKFadeIn` and native controller animators own motion; UIKit uses `UIViewPropertyAnimator` and `UIView.animate(springDuration:bounce:…)` as appropriate. Follow shared motion policies and Reduce Motion (system and `fst.accessibility.reduceMotion`).
+- **Layout.** Long lists are `UICollectionView` with a compositional layout and a diffable data source (self-sizing cells, measured at the proposed width); short fixed pages may be a `UIScrollView` with `UIStackView`s. `UKSheet` owns `UISheetPresentationController`, detents and the grabber through `FestivalSheetSizing`.
 - **Navigation.** Sections use FentonPlatform's `FentonNavigationController` without pop admission or custom motion, keeping the system Back and swipe. `UKRootViewController` uses `ShellPresentation` to choose phone tabs (including Search) or the flyout at regular iPad width. `UKSectionStack` supplies Festival's route cut, free-span or hinge geometry and deferred window reshaping to the shared `FentonCoverSplitViewController`. The leading list stays mounted when a full-width profile covers it, but is excluded from hit testing and accessibility.
 
 ## Tools
@@ -52,13 +54,13 @@
 | Command | What |
 |---|---|
 | `python3 tools/ios_sim.py build` | Builds the UIKit app. |
-| `python3 tools/ios_sim.py shot --tab … --route …` | Captures UIKit; run from the pinned SwiftUI checkout to capture the reference. |
+| `python3 tools/ios_sim.py shot --tab … --route …` | Captures UIKit; a historical SwiftUI comparison required a pinned checkout, not a current second target. |
 | `python3 tools/ios_sim.py uitest --only <Class>` | iPhone journeys; `--app ipad --device ipad` selects the iPad journey bundle. |
-| `python3 tools/uikit_perf.py --swiftui-reference <checkout>` | Compares both renderers sequentially in the same simulator ([performance](../../testing/apple/uikit-perf.md)). |
+| `python3 tools/uikit_perf.py --swiftui-reference <checkout>` | Historical reference comparison only; the current renderer is UIKit ([performance](../../testing/apple/uikit-perf.md)). |
 
 ## Lanes
 
-Each lane works in its own worktree and branch off `claude/uikit-port`, owns the files it creates under its area plus its `UK<Lane>Routes.swift`, and may make the minimal shared-logic extractions described above in the SwiftUI folders it ports (keep the SwiftUI app's behaviour and tests unchanged). The orchestrator merges.
+Historical lane assignment (2026-10-31): each lane worked in its own worktree off `claude/uikit-port` and owned its `UK<Lane>Routes.swift`. The branch and staging workflow are not current instructions; see [lanes](../../workflow/lanes.md) for current integration. The UIKit feature areas below remain useful ownership references.
 
 | Lane | Ports | UIKit area |
 |---|---|---|
@@ -91,7 +93,7 @@ Rules for `UIKit/App` (Shell lane, 2026-10-31). The shell is `UKRootViewControll
 
 Feature lanes build pages from these (`UIKit/Design`, `UIKit/Common`); see each type's DocC for parameters. `FST_UIKIT_GALLERY=design` (Debug) launches `UKDesignGalleryViewController`, which shows every one in its states, and `UKDesignGalleryJourneyTests` checks it.
 
-| SwiftUI | UIKit | Notes |
+| Historical SwiftUI reference | Current UIKit owner | Notes |
 |---|---|---|
 | `.font(.body.weight(…))`, `FestivalText` | `UKFont.font(_:weight:monospacedDigit:)`, `UKLabel` (white, Dynamic Type) | `UKAccentText.blue` / `.prominentFill` |
 | `festivalCard`, `festivalCardCapsule`, group segments | `UKCardView(cornerRadius:segment:capsule:)` | add views to `contentView`, or `embed(_:insets:)` |
@@ -105,7 +107,7 @@ Feature lanes build pages from these (`UIKit/Design`, `UIKit/Common`); see each 
 | `festivalSheet`, `FestivalModal`, `festivalModalPresentation` | `UKSheet.present(_:from:title:closeIdentifier:size:sizing:coverage:)`; pages adopt `UKModalScrollProviding` | |
 | `FestivalEmptyState`, `FestivalLoadingView`, `ServiceStatusView/Inline`, `FreshnessDisclosure`, `RefreshErrorBanner` | `UKEmptyStateView`, `UKLoadingView`, `UKServiceStatusView/InlineView`, `UKFreshnessDisclosureView`, `UKRefreshErrorBanner` | fill placements take `hingeProvider` |
 | `FestivalReloadGate`, `festivalFadeIn`, `ListJump` | `UKReloadGate`, `UKFadeIn.fadeIn`, `UKListJump.teleport` | |
-| `festivalNavigationTitle`, `InstrumentPageTitle`, `SongHeaderText`, `SongBoardLine` | `UIViewController.ukSetPageTitle`, `UKInstrumentPageTitleView`, `UKSongHeaderTextView`, `UKSongBoardLine` | `SongHeaderRow` / `SongBarTitle` need `ArtworkTile` (Background lane) |
+| `festivalNavigationTitle`, `InstrumentPageTitle`, `SongHeaderText`, `SongBoardLine` | `UIViewController.ukSetPageTitle`, `UKInstrumentPageTitleView`, `UKSongHeaderTextView`, `UKSongBoardLine` | `UKSongHeaderRowView` / `UKSongBarTitleView` use `UKArtworkTileView` |
 | `LeaderboardColumnSlot`, `LeaderboardRowMetrics` | `UKLeaderboardColumnSlot`, `UKLeaderboardRowMetrics` | |
 | `HorizontalCarousel` | `UKHorizontalCarouselView` | |
 | self-sizing rows | `UKSelfSizingCell`, `UKSelfSizing.fittingHeight(of:width:)` | |
@@ -121,7 +123,7 @@ Rules for `UIKit/Features/Settings` (Settings lane, 2026-10-31).
 - **Reorder lists** (`UKSettingsReorderList`) drag by the 44 pt grip with a zero-duration long press (the SwiftUI drag has no minimum distance), so the page's own pan scrolls everywhere else; the page scroll stops only while a row is lifted. Each row also offers Move Up and Move Down actions.
 - **Sheets.** Notifications, What's New, Privacy Policy, the licence text and the first-run carousel are `UKSheet` pages with their SwiftUI close identifiers. `UKShellSheets.notificationsFactory` and `whatsNewFactory` are set by `UKSettingsRegistration.install()`, called from `UKApp.didFinishLaunching()` and from the lane's route factories (idempotent).
 - **First Run is a hook, not per-page code.** `UKFirstRunHook` exchanges `viewDidAppear` and `viewDidDisappear` on `UIViewController` once and attaches a `UKFirstRunPageWatcher` to each controller that is a guide's page (a section root, or a route with `AppRoute.firstRunPage`). The watcher presents the carousel on the SwiftUI conditions, re-evaluates when the selected player or a gate setting changes, and releases the shared slot when the page goes. The first appearance of the window root starts the launch What's New flow (`UKWhatsNewLaunch`, the shared `WhatsNewLauncher`). A new page lane needs no first-run code; a page that is not a guide's page returns nil from `AppRoute.firstRunPage`. The method exchange is a stopgap (orchestrator, 2026-10-31): it runs only in the UIKit app (installed from `UKApp.didFinishLaunching` and the Settings route factories) and calls the originals, but it should become an explicit page-appearance call from `UKSectionStack` and the shell, and no other lane may add a second exchange on `UIViewController`.
-- **Not ported yet.** The first-run slides show the page-themed illustration (`FirstRunStaticIllustration`) instead of the live mini-demos (`FirstRun/Demo`, 13 files, drawn from the SwiftUI rows and charts); the Report an Issue and Request a Feature rows and form (`Settings/Feedback`) are absent (the rows are hidden, as when the service reports feedback off); the Notifications list has no pinned-header edge fade.
+- **Current native owners.** First Run uses `UKFirstRunPresentation` / `UKFirstRunDemoHosting` and the native demo views; Feedback uses `UKFeedbackFormViewController` and `UKFeedbackPhotoLibrary`, not a missing SwiftUI form; Notifications uses `UKNotificationsViewController` and `UKModalList` primitives. The older lane's “not ported” notes are not open gaps for these native surfaces.
 
 ## Rivals, Compete and Suggestions (Rivals lane)
 
@@ -143,7 +145,7 @@ Rules for `UIKit/Features/Songs` (`UKSongsViewController`, `UKShopViewController
 - **Accessibility parity.** The cell is a container: one `fst.songs.row.<id>` button element with the combined label, then (only while VoiceOver is off, so XCUITest sees what it sees on the SwiftUI row, where combined children stay addressable) the child elements (`fst.songs.metadata.*`, `fst.songs.instrument-status.*`, `fst.songs.shop-*`), then the invalid-score button and the profile-panel cards. With VoiceOver on, only the combined row, the button and the cards are exposed, so nothing is read twice.
 - **Section titles.** The in-list title is a non-pinned supplementary header; once the list has scrolled, `UKSongsSectionBar` (a sibling above the list, clipped to its top) draws the current title and pushes it out for the next, and `UKPinnedHeaderEdgeFade` masks the list container below the bar's bottom edge. The A–Z rail is `UKSongSectionIndexView`; Quick Links come from `UKQuickLinks` over the header frames; far jumps teleport with `UKListJump`.
 - **Forms.** Sort, Filter and Shop Filter are `UKFormViewController` pages (`UKSongsForm.swift`): grouped `UKGroupSectionView` cards of switch, radio and button rows whose closures re-read the draft (`refresh()`), presented through `UKSheet`. Constrain the scrolling form to the sheet's horizontal safe area to keep rows clear of the folded Duo rail. Radio and action rows have at least 44 pt of interactive height before decorative padding ([HIG Accessibility](https://developer.apple.com/design/human-interface-guidelines/accessibility#Mobility), should). Changes apply as they are made, as in SwiftUI. Bulk Select All / Clear All sit as the first row of an open group, not in the section header.
-- **Not ported / differs.** The wide-row panel splits the row evenly (no iPhone Duo fold gutter); the Mac keyboard rows, the per-row stagger fade and the Duo list-jump scroll-stress hooks (`FST_DEBUG_SONGS_*`) are not ported; the Filter Songs `UISearchController` is the stacked system field.
+- **Known native differences.** The wide-row panel splits the row evenly (no iPhone Duo fold gutter); Mac keyboard rows are AppKit-owned, not a mobile port; the historical per-row stagger and Duo list-jump scroll-stress notes are not current gaps. The Filter Songs `UISearchController` is the stacked system field.
 
 
 ## Profile lane
@@ -164,21 +166,21 @@ Rules for `UIKit/Features/Leaderboards` (Leaderboards, Full Rankings incl. combo
 - **One scaffold, one row cell.** Every board is a `UKBoardView`: a `UKReloadGate` around a compositional-layout collection view (head items, rows, tail items) with a bottom chrome stack (the player's footer, then the pager) pinned over the bottom edge, registered through `UKScrollEdge`. Rows are always `UKLeaderboardRowCell`, a segment of its column's group card (`UKCardView` + `FestivalGroupSegment`, hairline above all but the first); the cell hosts one content view chosen by `UKLeaderboardRow.Kind` (`UKRankingRowView`, `UKSongScoreRowView`, `UKSongBandCardView`, `UKScoreHistoryRowView`). Score History sets `separateCards` (each row its own card). Never add a second row cell.
 - **Name columns use `ukNameHolder`.** The name marquee sits in a holder with no intrinsic width that takes the row's slack; without it the marquee's inner label (hugging 251) loses to the slots and the songs/value columns stop aligning.
 - **Songs-column fit (#38)** is computed from text measurement (`UKRankingRowModels.requiredRowWidth`), not a hidden probe row, and re-run on width, column-count and text-size changes.
-- **Song boards** share `UKSongBoardViewController` (song-cover backdrop through `UKBackgroundRegistration(.song)`, scroll-away header, pinned bar title, chrome). The header and bar title come from `UKSongBoardSeam.makeHeader/makePinnedTitle`; the defaults are lane-local stand-ins for `SongHeaderRow` / `SongBarTitle`. When the Song Detail lane's shared header lands, point the seam at it and delete `UKLocalSongHeaderView` / `UKLocalSongBarTitleView`.
+- **Song boards** share `UKSongBoardViewController` (song-cover backdrop through `UKBackgroundRegistration(.song)`, scroll-away header, pinned bar title, chrome). `UKSongBoardSeam.makeHeader/makePinnedTitle` exposes the header and pinned-title seam; `Common/UKSongHeaderRow.swift` owns `UKSongHeaderRowView` and `UKSongBarTitleView`. The older lane-local stand-ins were historical, not a current dependency on a SwiftUI header.
 - **Paging updates the route**: a board that pages sets `ukRoute` (the shell rebuilds its path from it), the UIKit counterpart of rewriting the last `path` element.
 - **Page tools** (Instrument, Rank By, Band Size, Sort, Quick Links) are `UIBarButtonItem`s with menus returned from `ukPageTools`; the band board's switcher also appears in the floating bar's pill except on the Duo vertical bar, where it is a rail item.
-- **Gaps**: the Leaderboards "Your Rank History" dual-source pane for iPhone Duo (needs the Profile lane's rank-history page), the Mac-only menu commands, and the multi-row stacked card of a crowded trailing pane on song boards (#364) are not ported.
+- **Historical gaps (2026-10-31).** The Leaderboards “Your Rank History” dual-source pane for iPhone Duo, Mac-only commands and the multi-row stacked card of a crowded trailing pane on song boards (#364) are recorded as original lane gaps, not current UIKit feature claims. Native Mac commands belong to `AKMainMenu`.
 
 ## Song Detail
 
 Rules for `UIKit/Features/SongDetail` (Song Detail lane, 2026-10-31). Entry: `UKSongDetailViewController` (route `.songDetail`).
 
 - **Shape.** One `UIScrollView` with a vertical stack: hero, Intensity, Score History, the instrument cards, the Duos/Trios/Quads previews. A fill spinner shows until the gate (every card's top ten, the selected player's history, the band read, the Shop feed) settles, then the page fades in with `UKFadeIn` stagger. The gate, tools and Quick Links rules are the SwiftUI page's, shared through `SongDetailPlan`, `SongDetailPageTools`, `SongDetailPreloader` and `SongBandPreviewLoader`.
-- **Shared extractions (SwiftUI side, behaviour unchanged).** `SongDetailPlan` (charts, path instruments, Quick Links order, card captions), `SongScoreHistoryChartMath` (colour ramp, date and axis labels, spoken rows, score ticks), `SongPathsLoad.swift` (`SongPathsLoadState.fetch`, `SongPathsActivation`). Change a rule there, never in the UIKit copy.
+- **Shared seams (renderer-independent).** `SongDetailPlan` (charts, path instruments, Quick Links order, card captions), `SongScoreHistoryChartMath` (colour ramp, date and axis labels, spoken rows, score ticks), `SongPathsLoad.swift` (`SongPathsLoadState.fetch`, `SongPathsActivation`). Change a rule there, never in the UIKit copy.
 - **Cards.** `UKSongScorePreviewView` adopts the page's preload once and reloads only for a new publication, leeway or Retry. Instrument and band previews share the eager `UKProfileColumnGrid` (`HingeColumns.spec`); cards are built once, never lazily.
 - **Rows are one button.** A score row with a destination is a single accessibility element (label `#2, Name, 99,800, Full combo, accuracy 98%`, hint, button trait), as VoiceOver reads the SwiftUI row. XCUITest cannot query the accuracy text inside it (`previewText` helpers in `SongDetailJourneyTests` find nothing under a UIKit button); assert the row label instead.
 - **Score History chart** is Core Graphics (`UKScoreHistoryPlotView`): bars, monotone score line, axes, tap to select the nearest bar, swipe to page. One chart element plus three axis elements, the same labels as the SwiftUI chart.
-- **Paths** (`UKSongPathsViewController`) reuses `SongPathsPolicy`, `PathSwitchTransition` and `SongPathsSheet`'s statics; panes load independently and fade through the spinner. Zoom is `UKPathImageScrollView.zoom`, 1x to 3x.
+- **Paths** (`UKSongPathsViewController`) reuses `SongPathsPolicy`, `PathSwitchTransition` and `SongPathsSheet`'s shared statics; panes load independently and fade through the spinner. Zoom is `UKPathImageScrollView.zoom`, 1x to 3x.
 - **Shop action.** `UKSongDetailShopAction.item`: a breathing glyph (Core Animation opacity) in the navigation bar; a still image as a floating tool (floating tools draw bar items from their image); a titled `bag` item in the Duo vertical bar.
 - **Debug entry.** `FST_UIKIT_DEBUG_SONGDETAIL=<songId or title>` (Debug only, `UKSongDetailDebug`, called from `UKApp`) pushes the page once the catalogue loads; the Songs lane's `FST_DEBUG_SONG` is separate.
-- **Common additions.** `Common/UKScoreRowParts.swift` (`UKAccuracyBadgeView`, `UKSeasonPillView`, `UKPurpleActionButton`, `UKLeaderboardNameView`, `UKSongLeaderboardEntryRowView`) and `Common/UKSongHeaderRow.swift` (`UKSongHeaderRowView`, `UKSongBarTitleView`) are for Song Leaderboard too.
+- **Common native owners.** `Common/UKScoreRowParts.swift` (`UKAccuracyBadgeView`, `UKSeasonPillView`, `UKPurpleActionButton`, `UKLeaderboardNameView`, `UKSongLeaderboardEntryRowView`) and `Common/UKSongHeaderRow.swift` (`UKSongHeaderRowView`, `UKSongBarTitleView`) are for Song Leaderboard too.
