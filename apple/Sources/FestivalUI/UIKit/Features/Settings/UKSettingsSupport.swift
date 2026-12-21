@@ -57,7 +57,7 @@ enum UKSettingsStore {
 // MARK: - Scroll page
 
 /// A Settings-lane page: a transparent scroll view over the shared background holding one
-/// column of cards, 16 pt from the horizontal safe area, 8 pt below the bar and 32 pt above the bottom, capped to
+/// column of cards, 16 pt from the horizontal safe area, 8 pt below the bar and the shared page-end gap above the bottom, capped to
 /// the readable 680 pt column centred on wide windows (`ReadableWidthContainer`).
 @MainActor
 class UKSettingsScrollPage: UIViewController, UKModalScrollProviding, UKScrollReflowSource {
@@ -111,7 +111,7 @@ class UKSettingsScrollPage: UIViewController, UKModalScrollProviding, UKScrollRe
             scrollView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
         columnWidthConstraint = Self.install(
-            column, in: scrollView, side: 16, top: 8, bottom: 32,
+            column, in: scrollView, side: 16, top: 8, bottom: BottomChromeSpacing.pageEndGap,
             maximumWidth: settingsMaximumColumnWidth
         )
         ukRegisterScrollReflow(scrollView, source: self)

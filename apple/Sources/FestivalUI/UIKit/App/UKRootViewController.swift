@@ -206,6 +206,11 @@ final class UKRootViewController: UIViewController {
         backgroundRegistration.viewWillAppear()
     }
 
+    override func viewSafeAreaInsetsDidChange() {
+        super.viewSafeAreaInsetsDidChange()
+        updateBottomToolsReserve()
+    }
+
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         backgroundRegistration.viewDidDisappear()

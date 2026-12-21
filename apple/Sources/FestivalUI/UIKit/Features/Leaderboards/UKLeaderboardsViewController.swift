@@ -171,7 +171,7 @@ final class UKLeaderboardsViewController:
         content.spacing = 24
         content.translatesAutoresizingMaskIntoConstraints = false
         content.isLayoutMarginsRelativeArrangement = true
-        content.layoutMargins = UIEdgeInsets(top: 16, left: 16, bottom: 16, right: 16)
+        content.layoutMargins = UIEdgeInsets(top: 16, left: 16, bottom: BottomChromeSpacing.pageEndGap, right: 16)
         scroll.addSubview(content)
         gate.contentView.addSubview(scroll)
         gate.translatesAutoresizingMaskIntoConstraints = false

@@ -108,7 +108,9 @@ struct UKBottomSearchFieldAccessibilityTests {
             songs.view.layoutIfNeeded()
             let field = try #require(songs.bottomField)
             let actions = try #require(songs.bottomFilterActions)
-            #expect(abs(songs.collectionView.contentInset.bottom - field.scrollBottomInset(in: songs.view)) <= 0.5)
+            #expect(abs(songs.collectionView.contentInset.bottom - field.scrollBottomInset(
+                in: songs.view, existingBottomInset: songs.songSectionBottomInset
+            )) <= 0.5)
             let top = -songs.collectionView.adjustedContentInset.top
             for _ in 0..<3 {
                 songs.view.setNeedsLayout()
@@ -468,14 +470,26 @@ struct UKBottomSearchFieldAccessibilityTests {
         defer { UKFadeIn.isEnabled = oldFades }
         let (songs, shell, shellState, window) = makeSongsHost()
         defer { window.isHidden = true }
+        shell.layoutOverride = shell.layout
+        songs.traitOverrides.preferredContentSizeCategory = .large
+        songs.updateTraitsIfNeeded()
         songs.state = .loaded(try songsPayload())
         songs.recompute()
         try await waitForContent(songs)
         let field = try #require(songs.bottomField)
         let actions = try #require(songs.bottomFilterActions)
+        field.traitOverrides.preferredContentSizeCategory = .large
+        actions.traitOverrides.preferredContentSizeCategory = .large
+        field.field.traitOverrides.preferredContentSizeCategory = .large
+        field.updateTraitsIfNeeded()
+        actions.updateTraitsIfNeeded()
+        field.field.updateTraitsIfNeeded()
+        field.refreshPlacement()
         songs.view.layoutIfNeeded()
-        #expect(abs(field.bounds.height - BottomSearchFieldPlacement.railSearchButtonSize) <= 0.5)
-        #expect(abs(actions.bounds.height - BottomSearchFieldPlacement.railSearchButtonSize) <= 0.5)
+        #expect(abs(field.bounds.height - BottomSearchFieldPlacement.railSearchButtonSize) <= 0.5,
+                "field=\(field.bounds.height), native=\(field.field.font?.pointSize ?? 0), trait=\(field.traitCollection.preferredContentSizeCategory.rawValue), native trait=\(field.field.traitCollection.preferredContentSizeCategory.rawValue), control=\(field.controlHeight), constraints=\(field.constraints.filter { $0.firstAttribute == .height })")
+        #expect(abs(actions.bounds.height - BottomSearchFieldPlacement.railSearchButtonSize) <= 0.5,
+                "actions=\(actions.bounds.height), field=\(field.bounds.height), control=\(actions.controlHeight)")
 
         let portrait = DeviceLayout.resolve(LayoutSignals(
             size: CGSize(width: 669, height: 951), widthClass: .regular,
@@ -483,6 +497,7 @@ struct UKBottomSearchFieldAccessibilityTests {
         ))
         window.frame = CGRect(x: 0, y: 0, width: 669, height: 951)
         shell.layout = portrait
+        shell.layoutOverride = portrait
         shellState.layout = portrait
         songs.installFilterPlacement()
         songs.view.setNeedsLayout()
@@ -495,6 +510,7 @@ struct UKBottomSearchFieldAccessibilityTests {
         ))
         window.frame = CGRect(x: 0, y: 0, width: 951, height: 669)
         shell.layout = landscape
+        shell.layoutOverride = landscape
         shellState.layout = landscape
         songs.installFilterPlacement()
         songs.view.setNeedsLayout()
@@ -606,7 +622,7 @@ struct UKBottomSearchFieldAccessibilityTests {
         let last = songs.view.convert(cell.bounds, from: cell)
         let fieldFrame = songs.view.convert(field.bounds, from: field)
         let actionFrame = songs.view.convert(actions.bounds, from: actions)
-        #expect(fieldFrame.minY - last.maxY >= BottomSearchFieldPlacement.rowPadding + 2 - 0.5)
+        #expect(abs(fieldFrame.minY - last.maxY - BottomChromeSpacing.pageEndGap) <= 1)
         #expect(last.intersection(fieldFrame).isEmpty)
         #expect(last.intersection(actionFrame).isEmpty)
         #expect(last.maxY < actionFrame.minY)
@@ -621,6 +637,7 @@ struct UKBottomSearchFieldAccessibilityTests {
         let session = FestivalSession(factory: { throw FestivalAPIError.invalidResource })
         let shell = UKRootViewController()
         shell.layout = layout
+        shell.layoutOverride = layout
         let shellState = UKShellState()
         shellState.layout = layout
         var context = UKContext(session: session)
@@ -628,6 +645,7 @@ struct UKBottomSearchFieldAccessibilityTests {
         let songs = UKSongsViewController(context: context)
         songs.settings = SongsSettings()
         let owner = UIViewController()
+        owner.traitOverrides.preferredContentSizeCategory = .large
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 466, height: 678))
         window.rootViewController = owner
         owner.view.frame = window.bounds

@@ -206,7 +206,7 @@ private final class UKScoreBlockCell: UKSelfSizingCell {
 final class UKBoardView: UIView, UICollectionViewDelegate, UKScrollReflowSource {
     private static let headReuseIdentifierCapacity = 12
     /// Padding under a pager inside its board chrome slot.
-    static let pagerBottomPadding: CGFloat = 8
+    static var pagerBottomPadding: CGFloat { BottomChromeSpacing.pagerBottomPadding }
     private enum Section: Hashable { case head, rows, tail }
     private struct Item: Hashable {
         let id: String
@@ -261,6 +261,8 @@ final class UKBoardView: UIView, UICollectionViewDelegate, UKScrollReflowSource 
     private var lastViewportSize: CGSize = .zero
     private var windowLayout: DeviceLayout = .standardPhone
     private var hasVerticalBottomTools = false
+    private var hasBottomRowTools = false
+    private weak var chromeBottomPaddingConstraint: NSLayoutConstraint?
     private var layoutObservation: UKObservation?
     private var restoringHeadOffset = false
     private var gatePageBottom: NSLayoutConstraint!
@@ -270,6 +272,8 @@ final class UKBoardView: UIView, UICollectionViewDelegate, UKScrollReflowSource 
         bottom: chromeBottom,
         slotBottomPadding: Self.pagerBottomPadding
     )
+    /// The current downward rail-alignment offset applied to the board's bottom chrome.
+    var rowAnchorOffset: CGFloat { rowAnchor.offset }
     private var loadingAboveChrome = false
     private var debugAppliedMaterialCount = 0
     #if DEBUG
@@ -408,10 +412,13 @@ final class UKBoardView: UIView, UICollectionViewDelegate, UKScrollReflowSource 
         layoutObservation = UKObservation { [weak self] in
             let latest = shell?.layout ?? .standardPhone
             let latestHasVerticalBottomTools = shell?.hasVerticalBottomTools ?? false
+            let latestHasBottomRowTools = shell?.hasBottomRowTools ?? false
+            _ = shell?.splitSelection
             guard let self else { return }
             let hingeChanged = windowLayout.splitHinge != latest.splitHinge
             windowLayout = latest
             hasVerticalBottomTools = latestHasVerticalBottomTools
+            hasBottomRowTools = latestHasBottomRowTools
             updateRowAnchor()
             if columns > 1 && hingeChanged {
                 collectionView.refitHorizontalColumns(animated: true)
@@ -725,6 +732,48 @@ final class UKBoardView: UIView, UICollectionViewDelegate, UKScrollReflowSource 
 
     // MARK: Layout
 
+    private var ownsShellBottomRow: Bool {
+        guard window != nil else { return false }
+        if let controller = ukOwningViewController,
+           controller.ukIsNarrowedBySplit, controller.ukSplitPane == .leading { return false }
+        return hasBottomRowTools || hasVerticalBottomTools
+    }
+
+    /// Installs a pager and optional offline footnote as pass-through chrome slots.
+    ///
+    /// - Parameters:
+    ///   - pagerView: The pager or combined pager/menu control.
+    ///   - top: Padding above the pager.
+    ///   - footnote: The optional offline-boundary note below the pager.
+    /// - Returns: The padded slots in reading order.
+    func installPagerChrome(_ pagerView: UIView, top: CGFloat, footnote: UIView? = nil) -> [UIView] {
+        let padding = BottomChromeSpacing.boardPagerBottomPadding(hasShellBottomRow: ownsShellBottomRow)
+        let pager = ukChromePadded(pagerView, UIEdgeInsets(
+            top: top, left: 0,
+            bottom: footnote == nil ? padding : BottomChromeSpacing.pagerToOfflineFootnoteGap, right: 0
+        ))
+        let last: UIView
+        if let footnote {
+            last = ukChromePadded(footnote, UIEdgeInsets(top: 0, left: 16, bottom: padding, right: 16))
+        } else {
+            last = pager
+        }
+        chromeBottomPaddingConstraint = last.constraints.first {
+            ($0.firstItem as? UIView) === (footnote ?? pagerView)
+                && $0.firstAttribute == .bottom && ($0.secondItem as? UIView) === last
+        }
+        return footnote == nil ? [pager] : [pager, last]
+    }
+
+    /// Keeps the bottom-most slot's padding current without doing scroll-frame work.
+    private func updateChromeBottomPadding() {
+        let padding = BottomChromeSpacing.boardPagerBottomPadding(hasShellBottomRow: ownsShellBottomRow)
+        if let constraint = chromeBottomPaddingConstraint, abs(constraint.constant - (-padding)) > 0.5 {
+            constraint.constant = -padding
+            setNeedsLayout()
+        }
+    }
+
     /// The narrowest usable card width for a section-wide row plan, including book pose.
     var narrowestRowWidth: CGFloat {
         let frame = rowContentFrame(width: safeAreaLayoutGuide.layoutFrame.width)
@@ -861,7 +910,8 @@ final class UKBoardView: UIView, UICollectionViewDelegate, UKScrollReflowSource 
 
     private func updateRowAnchor() {
         guard window != nil else { return }
-        let changed = alignsToSearchRow && !hasVerticalBottomTools
+        updateChromeBottomPadding()
+        let changed = alignsToSearchRow && !ownsShellBottomRow
             ? rowAnchor.update(
                 in: self,
                 chrome: windowLayout.sectionChrome,

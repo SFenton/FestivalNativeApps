@@ -95,7 +95,7 @@ private final class UKSuggestionFooterCell: UKSelfSizingCell {
         stack.spacing = 12
         stack.alignment = .center
         stack.isLayoutMarginsRelativeArrangement = true
-        stack.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 16, leading: 0, bottom: 16, trailing: 0)
+        stack.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 16, leading: 0, bottom: 0, trailing: 0)
         let view = stack
         view.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(view)
@@ -160,6 +160,7 @@ final class UKSuggestionsViewController:
     private var groupSize = 1
     private var usesCompactRows: Bool { groupSize > 1 && collection.traitCollection.userInterfaceIdiom == .phone }
     private var compactItems: [[Item]] = []
+    private var lastPopulatedSectionID: Section?
     private var heights: [Item: CGFloat] = [:]
     private var rowHeights: [UKSuggestionRowHeightKey: CGFloat] = [:]
     private var measuredAt: (width: CGFloat, traits: UITraitCollection)?
@@ -1118,6 +1119,10 @@ final class UKSuggestionsViewController:
             if case let .heading(id) = removed { headings[id] = nil }
         }
         compactItems = usesCompactRows ? snapshot.sectionIdentifiers.map { snapshot.itemIdentifiers(inSection: $0) } : []
+        lastPopulatedSectionID = snapshot.sectionIdentifiers.last { section in
+            (section == .cards || section == .continuations || section == .footer)
+                && snapshot.numberOfItems(inSection: section) > 0
+        }
         for id in changed { heights[id] = nil }
         if pauseChanged { heights[.pausedBanner] = nil }
         heights[.footer] = nil
@@ -1543,6 +1548,13 @@ final class UKSuggestionsViewController:
         sectionID(at: index) == .cards
     }
 
+    /// Spacing below a populated section, reserving the page-end gap only at the end.
+    private func sectionBottomInset(_ section: Section?) -> CGFloat {
+        if section == .banner { return 12 }
+        guard section == .cards || section == .continuations || section == .footer else { return 0 }
+        return section == lastPopulatedSectionID ? BottomChromeSpacing.pageEndGap : UKSuggestionInitialBatchCell.spacing
+    }
+
     private func makeLayout() -> UICollectionViewLayout {
         UICollectionViewCompositionalLayout { [weak self] sectionIndex, environment in
             let width = environment.container.effectiveContentSize.width
@@ -1581,7 +1593,7 @@ final class UKSuggestionsViewController:
             section.contentInsets = isEmptyFooter ? .zero : NSDirectionalEdgeInsets(
                 top: sectionIndex == 0 ? 16 : 0,
                 leading: 16,
-                bottom: sectionID == .banner ? 12 : (sectionID == .cards ? 20 : 16),
+                bottom: self?.sectionBottomInset(sectionID) ?? 0,
                 trailing: 16
             )
             return section
@@ -1608,15 +1620,10 @@ final class UKSuggestionsViewController:
             return .zero
         }
         let id = sectionID(at: section)
-        let bottom: CGFloat = switch id {
-        case .banner: 12
-        case .cards: UKSuggestionInitialBatchCell.spacing
-        default: section == compactItems.count - 1 ? 16 : 0
-        }
         return .init(
             top: section == 0 ? 16 : 0,
             left: 16,
-            bottom: bottom,
+            bottom: sectionBottomInset(id),
             right: 16
         )
     }

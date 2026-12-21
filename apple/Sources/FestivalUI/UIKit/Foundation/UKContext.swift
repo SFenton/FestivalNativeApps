@@ -80,6 +80,8 @@ final class UKShellState {
     var pageToolsRowEdge: PageToolsRowEdge = .bottom
     /// The selected page has tools in the Duo vertical-bar bottom row.
     var hasVerticalBottomTools = false
+    /// The selected page has visible tools in the shell's bottom row.
+    var hasBottomRowTools = false
     /// The drawer or flyout is open. Shell lane.
     var drawerPresented = false
     /// The selection in the on-screen section's trailing pane, or nil outside a split.

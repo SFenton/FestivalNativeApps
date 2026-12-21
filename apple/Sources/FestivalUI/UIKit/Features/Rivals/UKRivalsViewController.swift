@@ -408,7 +408,7 @@ final class UKRivalsViewController:
             section.contentInsets = NSDirectionalEdgeInsets(
                 top: sectionTopInset,
                 leading: 0,
-                bottom: index == UKRivalsHubSection.allCases.count - 1 ? 12 : 24,
+                bottom: index == UKRivalsHubSection.allCases.count - 1 ? BottomChromeSpacing.pageEndGap : 24,
                 trailing: 0
             )
             return section
@@ -500,7 +500,7 @@ final class UKRivalsViewController:
         )
     }
 
-    override var columnInsets: (top: CGFloat, bottom: CGFloat) { (12, 12) }
+    override var columnInsets: (top: CGFloat, bottom: CGFloat) { (12, BottomChromeSpacing.pageEndGap) }
     override var columnSpacing: CGFloat { 24 }
 
     override var settingsSignature: AnyHashable { settingsSnapshot() }

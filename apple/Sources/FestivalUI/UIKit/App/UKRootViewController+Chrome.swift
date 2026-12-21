@@ -238,6 +238,7 @@ extension UKRootViewController {
         shellState.hasVerticalBottomTools = layout.sectionChrome.isVerticalBar
             && !tools.isEmpty
             && !searchActive
+        shellState.hasBottomRowTools = edge == .bottom && !tools.isEmpty && !searchActive
         placeFloatingToolsInSelectedStack()
         let hostedOutsideTabs = floatingTools.superview === view
         let covered = searchActive || (drawer != nil && hostedOutsideTabs)
@@ -246,26 +247,35 @@ extension UKRootViewController {
         let locked = covered || isFloatingToolsTransitioning
         floatingTools.isUserInteractionEnabled = !locked
         floatingTools.accessibilityElementsHidden = locked || tools.isEmpty
-        let reserve = !tools.isEmpty
-            ? controlHeight + FloatingPageToolsFit.verticalPadding * 2 : 0
         if edge == .top {
             for stack in stacks.values {
                 setBottomReserve(0, on: stack)
                 setBottomReserve(0, on: stack.trailing)
             }
-            applyTopReserve(reserve, to: page)
+            applyTopReserve(!tools.isEmpty ? FloatingPageToolsFit.topRowReserve(controlHeight: controlHeight) : 0, to: page)
         } else {
             applyTopReserve(0, to: nil)
-            // A side-by-side detail owns the reserve; lifting its stack would also lift the
-            // leading list's independent Search row.
-            for (section, stack) in stacks {
-                let stackReserve = section == selected ? reserve : 0
-                let sideBySide = stack.showsSideBySidePages
-                setBottomReserve(sideBySide ? 0 : stackReserve, on: stack)
-                setBottomReserve(sideBySide ? stackReserve : 0, on: stack.trailing)
-            }
+            updateBottomToolsReserve()
         }
         refreshFloatingToolsScrollEdge()
+    }
+
+    /// Routes the selected page's pure occlusion boundary to its owning pane.
+    func updateBottomToolsReserve() {
+        guard isViewLoaded, pageToolsRowEdge == .bottom else { return }
+        let style = UKPageToolAppearance.rowStyle(for: layout.sectionChrome, edge: .bottom, pose: layout.pose)
+        let reserve = BottomChromeSpacing.shellBottomReserve(
+            hasBottomTools: shellState.hasBottomRowTools,
+            isVerticalBar: layout.sectionChrome.isVerticalBar,
+            controlHeight: style.metrics.controlHeight,
+            baseSafeAreaBottom: view.safeAreaInsets.bottom
+        )
+        for (section, stack) in stacks {
+            let stackReserve = section == selected ? reserve : 0
+            let sideBySide = stack.showsSideBySidePages
+            setBottomReserve(sideBySide ? 0 : stackReserve, on: stack)
+            setBottomReserve(sideBySide ? stackReserve : 0, on: stack.trailing)
+        }
     }
 
     /// Keeps the canonical native scroll-edge fade bound to the front page's active
@@ -423,18 +433,19 @@ extension UKRootViewController {
         }
 
         if layout.sectionChrome.isVerticalBar {
-            let centre = BottomSearchFieldPlacement.railSearchButtonCenter(
-                windowBottom: view.bounds.maxY
-            )
             let controlHeight = UKPageToolAppearance.rowStyle(
                 for: layout.sectionChrome
             ).metrics.controlHeight
-            let rowBottom = centre + controlHeight / 2 + FloatingPageToolsFit.verticalPadding
+            let controlTop = BottomChromeSpacing.railRowControlTop(
+                windowBottom: view.bounds.maxY, controlHeight: controlHeight
+            )
+            let rowBottom = controlTop + controlHeight + FloatingPageToolsFit.verticalPadding
             let hostY = view.convert(
                 CGPoint(x: view.bounds.midX, y: rowBottom), to: host
             ).y
             let constant = hostY - host.bounds.maxY
             if floatingBottom?.constant != constant { floatingBottom?.constant = constant }
+            updateBottomToolsReserve()
             return
         }
         let y: CGFloat
@@ -453,6 +464,7 @@ extension UKRootViewController {
         }
         let constant = view.convert(CGPoint(x: view.bounds.midX, y: y), to: host).y - host.bounds.maxY
         if floatingBottom?.constant != constant { floatingBottom?.constant = constant }
+        updateBottomToolsReserve()
     }
 
     /// Applies the reusable top-row reserve without moving the navigation bar.
@@ -508,7 +520,7 @@ extension UKRootViewController {
     /// Updates only the vertical reserve on a shell stack or pane.
     private func setBottomReserve(_ reserve: CGFloat, on controller: UIViewController?) {
         guard let controller else { return }
-        guard controller.additionalSafeAreaInsets.bottom != reserve else { return }
+        guard abs(controller.additionalSafeAreaInsets.bottom - reserve) > 0.5 else { return }
         controller.additionalSafeAreaInsets.bottom = reserve
     }
 

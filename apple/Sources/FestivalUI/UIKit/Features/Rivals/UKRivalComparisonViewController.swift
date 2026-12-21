@@ -303,7 +303,7 @@ final class UKRivalDetailViewController: UKRivalComparisonViewController {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-    override var columnInsets: (top: CGFloat, bottom: CGFloat) { (12, 12) }
+    override var columnInsets: (top: CGFloat, bottom: CGFloat) { (12, BottomChromeSpacing.pageEndGap) }
 
     private var pageTitle: String { displayName ?? "Rival" }
 
@@ -437,7 +437,7 @@ final class UKRivalryViewController: UKRivalComparisonViewController {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-    override var columnInsets: (top: CGFloat, bottom: CGFloat) { (12, 12) }
+    override var columnInsets: (top: CGFloat, bottom: CGFloat) { (12, BottomChromeSpacing.pageEndGap) }
 
     private var pageTitle: String { RivalryScreen.title(for: mode) }
     private var subtitle: String { RivalryScreen.subtitle(rivalName: displayName) }

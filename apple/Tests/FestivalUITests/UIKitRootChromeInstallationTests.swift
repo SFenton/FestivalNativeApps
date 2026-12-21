@@ -303,6 +303,106 @@ struct UIKitRootChromeInstallationTests {
         verticalBarEdge: .trailing, hinge: .closed
     ))
 
+    @Test("The shell's pure reserve follows root safe-area changes without moving the rail button")
+    func pureBottomReserveTracksRootSafeArea() throws {
+        let host = HostedFloatingToolsShell.make(visibleStack: false, layout: Self.folded, size: CGSize(width: 466, height: 678))
+        defer { host.close() }
+        let root = host.root
+        host.stack.willMove(toParent: nil)
+        host.stack.view.removeFromSuperview()
+        host.stack.removeFromParent()
+        root.addChild(host.stack)
+        root.view.addSubview(host.stack.view)
+        host.stack.didMove(toParent: root)
+        host.page.revealGate.revealIfReady(true, animated: false)
+        for safe: CGFloat in [0, 34, 21, 20, 34] {
+            root.additionalSafeAreaInsets.bottom = safe
+            root.viewSafeAreaInsetsDidChange()
+            root.updateFloatingTools()
+            root.positionFloatingTools()
+            for _ in 0..<3 {
+                host.stack.view.setNeedsLayout()
+                host.stack.view.layoutIfNeeded()
+                host.window.layoutIfNeeded()
+            }
+            let button = try #require(button(identifiedBy: "fst.test.floating-tools.filter", in: root.floatingTools))
+            let frame = button.convert(button.bounds, to: host.window)
+            let expected = BottomChromeSpacing.shellBottomReserve(
+                hasBottomTools: true, isVerticalBar: true, controlHeight: 48, baseSafeAreaBottom: safe
+            )
+            #expect(abs(frame.minY - (host.window.bounds.maxY - 72)) <= 0.5)
+            #expect(abs(host.stack.additionalSafeAreaInsets.bottom - expected) <= 0.5)
+            let stackBottom = host.stack.view.convert(host.stack.view.safeAreaLayoutGuide.layoutFrame, to: host.window).maxY
+            #expect(abs(stackBottom - frame.minY) <= 0.5, "safe=\(safe), stack safe=\(host.stack.view.safeAreaInsets.bottom), stack frame=\(host.stack.view.frame), stack bottom=\(stackBottom), button top=\(frame.minY)")
+        }
+    }
+
+    @Test("Only an open trailing pane receives the bottom reserve; top-edge poses keep zero")
+    func bottomReserveRoutesToOwningPane() throws {
+        let host = HostedFloatingToolsShell.make(
+            visibleStack: false, section: .rivals, layout: Self.unfoldedLandscape, size: CGSize(width: 951, height: 669)
+        )
+        defer { host.close() }
+        let root = host.root
+        root.additionalSafeAreaInsets.bottom = 34
+        host.page.revealGate.revealIfReady(true, animated: false)
+        let route = AppRoute.rivalDetail(rivalId: "r0", name: "Rival", scope: nil)
+        let detail = HostedFloatingToolsPage()
+        detail.ukRoute = route
+        detail.revealGate.revealIfReady(true, animated: false)
+        host.stack.leading.setViewControllers([host.page, detail], animated: false)
+        host.stack.reshape(path: [route], animated: false)
+        host.window.layoutIfNeeded()
+        let trailing = try #require(host.stack.trailing)
+        root.updateFloatingTools()
+        #expect(host.stack.showsSideBySidePages)
+        #expect(host.stack.additionalSafeAreaInsets.bottom == 0)
+        #expect(trailing.additionalSafeAreaInsets.bottom == 38)
+
+        let board = UKBoardView(
+            gateKey: "leading-anchor", isLoading: false, spinnerLabel: "Rankings",
+            spinnerIdentifier: nil, retainsFrame: false, shell: root.shellState
+        )
+        board.translatesAutoresizingMaskIntoConstraints = false
+        host.page.view.addSubview(board)
+        NSLayoutConstraint.activate([
+            board.leadingAnchor.constraint(equalTo: host.page.view.leadingAnchor),
+            board.trailingAnchor.constraint(equalTo: host.page.view.trailingAnchor),
+            board.topAnchor.constraint(equalTo: host.page.view.topAnchor),
+            board.bottomAnchor.constraint(equalTo: host.page.view.bottomAnchor),
+        ])
+        let pager = UKRankingsPagerView(idPrefix: "fst.leading-anchor", shell: root.shellState)
+        pager.show(RankingsPagerState(page: 1, totalPages: 3))
+        board.installPagerChrome(pager, top: 8).forEach { board.chrome.addArrangedSubview($0) }
+        board.alignsToSearchRow = true
+        host.window.layoutIfNeeded()
+        let pagerFrame = pager.convert(pager.bounds, to: host.window)
+        #expect(abs(pagerFrame.midY - BottomSearchFieldPlacement.railSearchButtonCenter(windowBottom: host.window.bounds.maxY)) <= 1)
+
+        root.layout = .standardPhone
+        root.tabsHidden = false
+        root.updateFloatingTools()
+        #expect(host.stack.additionalSafeAreaInsets.bottom == 0)
+        #expect(trailing.additionalSafeAreaInsets.bottom == 0)
+    }
+
+    @Test("Regular iPad flyout reserves 52 points and never publishes a vertical rail row")
+    func flyoutBottomReserveUsesNonRailMetrics() {
+        let layout = DeviceLayout.resolve(LayoutSignals(
+            size: CGSize(width: 1180, height: 820), widthClass: .regular, usesSidebarShell: true
+        ))
+        let host = HostedFloatingToolsShell.make(visibleStack: false, layout: layout, size: CGSize(width: 1180, height: 820))
+        defer { host.close() }
+        let root = host.root
+        root.tabsHidden = true
+        root.presentation = ShellPresentation.resolve(layout: layout, usesSidebarShell: true, persistentSidebar: false)
+        host.page.revealGate.revealIfReady(true, animated: false)
+        root.updateFloatingTools()
+        #expect(host.stack.additionalSafeAreaInsets.bottom == 52)
+        #expect(root.shellState.hasBottomRowTools)
+        #expect(!root.shellState.hasVerticalBottomTools)
+    }
+
     @Test("Duo bottom-rail tools publish their presence and leave the native bar")
     func duoBottomToolsPublishPresence() throws {
         let host = HostedFloatingToolsShell.make()
