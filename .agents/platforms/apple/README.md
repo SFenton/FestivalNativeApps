@@ -6,6 +6,7 @@
 |---|---|
 | [architecture.md](architecture.md) | Package/target layout, network client, caches, shared components, performance rules and numbers (`tools/apple_perf.py`) |
 | [build-and-run.md](build-and-run.md) | Building, launching against live or fixture service, launch-screen prerequisite |
+| [api-docs.md](api-docs.md) | Confirming an Apple API and its availability; which build compiles which code |
 | [simulators.md](simulators.md) | Which simulator to use and the one-at-a-time rules |
 | [capacity.md](capacity.md) | Machine-wide simulator, device and build slots shared with other repos (`tools/devcap.py`) |
 | [duo.md](duo.md) | iPhone Duo simulator/posture facts |
