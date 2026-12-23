@@ -22,6 +22,14 @@ class RegistryTests(unittest.TestCase):
         self.assertEqual(repos["app"]["slug"], "SFenton/FestivalNativeApps")
         self.assertEqual(repos["service"]["base"], "master")
         self.assertEqual(repos["apple-devtools"]["policy"], "delegate")
+        self.assertEqual(repos["app"]["mustExistChecks"], ["inventory"])
+        self.assertEqual(repos["app"]["advisoryChecks"], [])
+        self.assertEqual(repos["app"]["aggregateChecks"], ["apple-ci"])
+        self.assertTrue(repos["app"]["expectAnyCheck"])
+        self.assertEqual(repos["service"]["mustExistChecks"], [])
+        self.assertEqual(repos["service"]["advisoryChecks"], [])
+        self.assertEqual(repos["service"]["aggregateChecks"], [])
+        self.assertTrue(repos["service"]["expectAnyCheck"])
         self.assertIn("tools-tests", [
             item["name"] for item in repos["app"]["preflight"]
         ])
