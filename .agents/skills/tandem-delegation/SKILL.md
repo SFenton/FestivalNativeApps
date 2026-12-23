@@ -9,21 +9,26 @@ description: Run an operator-requested four-phase design, cross-review, implemen
 
 ## Guardrails
 
-- Call `orchestrator_capabilities` once per T3 thread before the first `delegate_task`. Use the returned provider IDs and models; never silently fall back.
+- Call `orchestrator_capabilities` once per T3 thread before the first `delegate_task`. Search for models omitted from its short list (for example `mai-code` and `terra`) before declaring one unavailable; never silently fall back.
 - Use `delegate_task` with an exact target. The implementation template is:
 
 ```json
 {
-  "providerInstanceId": "acpRegistry_github_copilot",
-  "model": "<model>",
-  "options": [
-    {"id": "reasoning_effort", "value": "high|medium"}
-  ]
+  "task": "<brief>",
+  "isolation": "shared",
+  "mode": "async",
+  "role": "implementation | review",
+  "target": {
+    "providerInstanceId": "acpRegistry_github_copilot",
+    "model": "<model>",
+    "options": {"reasoning_effort": "high | medium"}
+  }
 }
 ```
 
 - Follow a running delegate's `next`; do not poll. Replace or cancel superseded work with `task_cancel`.
 - Delegated subagents start no subagents and never watch pull requests. They leave work for the parent thread.
+- [pr-app](../pr-app/SKILL.md) reuses Phase 3 (`mai-code-2.1` high) and Phase 4 (`gpt-6.1-terra` medium), gated by `tools/tandem_signoff.py`, for PR follow-up fixes.
 
 ## Phase 1: parallel design
 
