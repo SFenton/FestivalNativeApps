@@ -394,8 +394,18 @@ import QuartzCore
     #expect(indicator.intrinsicContentSize == CGSize(width: 24, height: 24))
 }
 
+/// Waits for the status row's arc fade-out to finish and collapse its slot.
 @MainActor
-@Test func ukSyncSettingsStatusRowShowsDownloadArcOnlyWhileSyncing() throws {
+private func waitForOverviewArcCollapse(_ arc: UKSyncDownloadArcView) async throws {
+    let deadline = Date().addingTimeInterval(1.5)
+    while !arc.isHidden && Date() < deadline {
+        try await Task.sleep(for: .milliseconds(25))
+    }
+    #expect(arc.isHidden)
+}
+
+@MainActor
+@Test func ukSyncSettingsStatusRowShowsDownloadArcOnlyWhileSyncing() async throws {
     let connectivity = SyncRowTestConnectivity(.online)
     let session = FestivalSession(factory: { throw FestivalAPIError.invalidResource }, syncConnectivity: connectivity)
     let artwork = UKSettingsToggleRow(title: "Album Art Sync", key: "fst.settings.syncEnabled",
@@ -430,11 +440,16 @@ import QuartzCore
     #expect(overview.accessibilityValue == "Syncing…")
     #expect(overview.accessibilityIdentifier == "fst.settings.sync.overview")
 
-    // Offline forces the text-only "Offline" state even mid-sync.
+    // Offline forces the text-only "Offline" state even mid-sync. The fade-out runs
+    // first and the row collapses the slot only once it finishes (owner regression
+    // 2026-12-24: the arc used to vanish instantly).
     connectivity.state = .offline
     session.syncActivity.refreshConnectivity()
     settings.sync()
-    #expect(arc.isHidden)
+    #expect(!arc.isHidden)
+    #expect(arc.alpha == 0)
+    #expect(arc.layer.animationKeys()?.contains("opacity") == true)
+    try await waitForOverviewArcCollapse(arc)
     #expect(statusLabel.text == "Offline")
     #expect(overview.accessibilityValue == "Offline")
 
@@ -449,7 +464,8 @@ import QuartzCore
     engine.activity = .idle(lastCompleted: Date())
     session.syncActivity.register(engine)
     settings.sync()
-    #expect(arc.isHidden)
+    #expect(!arc.isHidden)
+    try await waitForOverviewArcCollapse(arc)
     #expect(statusLabel.text == "Up to Date")
 
     engine.activity = .paused(.itemsUnavailable)
@@ -463,6 +479,38 @@ import QuartzCore
     settings.sync()
     #expect(arc.isHidden)
     #expect(statusLabel.text == "Sync Failed")
+
+    // Reduce Motion applies the show and hide states directly, without fades.
+    UserDefaults.standard.set(true, forKey: "fst.accessibility.reduceMotion")
+    engine.activity = .syncing(nil)
+    session.syncActivity.register(engine)
+    settings.sync()
+    #expect(!arc.isHidden)
+    #expect(arc.alpha == 1)
+    engine.activity = .failed
+    session.syncActivity.register(engine)
+    settings.sync()
+    #expect(arc.isHidden)
+    #expect(arc.alpha == 0)
+    UserDefaults.standard.removeObject(forKey: "fst.accessibility.reduceMotion")
+}
+
+@MainActor
+@Test func ukSyncIndicatorFadesOutWithSharedFadeContract() async throws {
+    let indicator = UKSyncActivityIndicator()
+    indicator.setVisible(true, animated: false)
+    #expect(indicator.alpha == 1)
+    indicator.setMode(.hidden, animated: true)
+    // Owner regression 2026-12-24: hiding fades the slot over the shared fade-out
+    // duration instead of vanishing instantly.
+    #expect(indicator.layer.animationKeys()?.contains("opacity") == true)
+    // Reduce Motion keeps the established direct-apply contract.
+    UserDefaults.standard.set(true, forKey: "fst.accessibility.reduceMotion")
+    indicator.setMode(.syncing, animated: false)
+    indicator.setMode(.hidden, animated: true)
+    #expect(indicator.alpha == 0)
+    #expect(indicator.layer.animationKeys()?.contains("opacity") != true)
+    UserDefaults.standard.removeObject(forKey: "fst.accessibility.reduceMotion")
 }
 
 @MainActor

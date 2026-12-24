@@ -15,6 +15,7 @@ struct UnifiedSyncSettings: View {
     @State private var focus: AccessibilityFocusRequest?
     @State private var focusToken = 0
     @State private var progressVisible = false
+    @State private var statusArcVisible = false
     @State private var progressAccordion = FestivalAccordionState<Bool>(nil)
     @State private var instrumentAccordion = FestivalAccordionState<Bool>(
         SyncDomainSettings.topSongLeaderboards.value() ? true : nil
@@ -32,21 +33,47 @@ struct UnifiedSyncSettings: View {
 
     var body: some View {
         let _ = settingsRevision
+        let showsArc = SyncSettingsProgress.showsSyncingArc(
+            session.syncActivity.progress, connectivity: session.syncActivity.connectivity
+        )
         FestivalGlassSection("Sync", headerIdentifier: "fst.settings.sync.section.sync") {
             // The download arc beside "Syncing…" (owner decision 2026-12-23, R46): the
             // shared predicate gates it, the composite is decorative and the row stays
-            // one static-text element with its unchanged spoken value.
+            // one static-text element with its unchanged spoken value. The composite
+            // fades with the shared sync-fade contract (R7); the slot collapses only
+            // once the fade-out finishes so the text never jumps.
             SettingsValueRow("Sync Status", detail: statusDetail, spokenValue: statusSpoken,
                 identifier: "fst.settings.sync.overview") {
-                if SyncSettingsProgress.showsSyncingArc(
-                    session.syncActivity.progress, connectivity: session.syncActivity.connectivity
-                ) {
+                if statusArcVisible {
                     HStack(spacing: 8) {
                         FestivalSyncDownloadArc()
                         Text(status)
                     }
+                    .transition(.opacity)
                 } else {
                     Text(status)
+                }
+            }
+            .onChange(of: showsArc) { _, newValue in
+                guard newValue != statusArcVisible else { return }
+                if reduceMotion {
+                    statusArcVisible = newValue
+                    return
+                }
+                withAnimation(.easeInOut(duration: newValue
+                    ? SyncActivityIndicatorTransition.fadeInDuration
+                    : SyncActivityIndicatorTransition.fadeOutDuration)) {
+                    statusArcVisible = newValue
+                }
+            }
+            .onAppear {
+                guard showsArc != statusArcVisible else { return }
+                if reduceMotion {
+                    statusArcVisible = showsArc
+                    return
+                }
+                withAnimation(.easeInOut(duration: SyncActivityIndicatorTransition.fadeInDuration)) {
+                    statusArcVisible = showsArc
                 }
             }
             FestivalAccordionContent(progressAccordion) {

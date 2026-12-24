@@ -27,6 +27,7 @@ final class UKUnifiedSyncSettings {
     private var revealTask: Task<Void, Never>?
     private var revealed = false
     private var overviewArcShown = false
+    private var overviewArcToken = UUID()
     private var lastAnnouncedManualCompletion: Int
 
     init(session: FestivalSession, presenter: UIViewController, artwork: UKSettingsToggleRow) {
@@ -137,6 +138,48 @@ final class UKUnifiedSyncSettings {
         }
     }
 
+    /// Fade the status row's download arc with the shared sync-fade contract (R46/R7):
+    /// 150 ms in, 300 ms out, and the row collapses the arc's layout slot only once the
+    /// fade-out finishes so the text never jumps. Reduce Motion skips the animation and
+    /// applies the state directly.
+    ///
+    /// - Parameter visible: Whether the composite should be displayed.
+    private func transitionOverviewArc(toVisible visible: Bool) {
+        overviewArcToken = UUID()
+        let token = overviewArcToken
+        if UKAccessibility.reduceMotion {
+            overviewArc.isHidden = !visible
+            overviewArc.alpha = visible ? 1 : 0
+            if visible { overviewArc.refreshAnimation() }
+            return
+        }
+        if visible {
+            overviewArc.isHidden = false
+            overviewArc.alpha = 0
+            overviewArc.refreshAnimation()
+            UIView.animate(
+                withDuration: SyncActivityIndicatorTransition.fadeInDuration,
+                delay: 0,
+                options: [.beginFromCurrentState],
+                animations: { [weak self] in self?.overviewArc.alpha = 1 }
+            ) { [weak self] finished in
+                guard let self, finished, self.overviewArcToken == token else { return }
+                self.overviewArc.alpha = 1
+            }
+        } else {
+            UIView.animate(
+                withDuration: SyncActivityIndicatorTransition.fadeOutDuration,
+                delay: 0,
+                options: [.beginFromCurrentState],
+                animations: { [weak self] in self?.overviewArc.alpha = 0 }
+            ) { [weak self] finished in
+                guard let self, finished, self.overviewArcToken == token else { return }
+                self.overviewArc.isHidden = true
+                self.overviewArc.alpha = 0
+            }
+        }
+    }
+
     private func refresh() {
         let activity = session.syncActivity
         if clearError.text != session.syncClearError {
@@ -158,8 +201,7 @@ final class UKUnifiedSyncSettings {
         let showsArc = SyncSettingsProgress.showsSyncingArc(state, connectivity: activity.connectivity)
         if showsArc != overviewArcShown {
             overviewArcShown = showsArc
-            overviewArc.isHidden = !showsArc
-            if showsArc { overviewArc.refreshAnimation() }
+            transitionOverviewArc(toVisible: showsArc)
         }
         overviewStatus.text = status
         overview.accessibilityValue = status
