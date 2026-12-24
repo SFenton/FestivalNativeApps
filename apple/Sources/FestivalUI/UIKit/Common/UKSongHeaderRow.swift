@@ -63,7 +63,14 @@ final class UKSongHeaderRowView: UIView {
 /// (``SongBarTitle``): a 28 pt cover, the title as a headline marquee (never wrapping) and
 /// an optional caption with a small instrument icon. One combined heading element.
 final class UKSongBarTitleView: UIView {
+    private let marquee: UKMarqueeLabel
     private var fitCaption: (() -> Void)?
+
+    /// Enables or pauses the bar title's marquee animation (paused while hidden in a pinned slot).
+    var marqueeEnabled: Bool {
+        get { marquee.animationEnabled }
+        set { marquee.animationEnabled = newValue }
+    }
 
     /// Song Details' bar caption: artist, then year when the catalogue supplies one.
     ///
@@ -87,10 +94,6 @@ final class UKSongBarTitleView: UIView {
         song: Song, session: FestivalSession, caption: String? = nil, captionInstrument: Instrument? = nil,
         captionSuffix: String? = nil, identifier: String? = nil
     ) {
-        super.init(frame: .zero)
-        translatesAutoresizingMaskIntoConstraints = false
-        let art = UKArtworkTileView(size: 28)
-        art.configure(raw: song.albumArt, session: session)
         // The bar is a fixed height: UIKit caps its own title sizes, so the title and caption
         // grow with Dynamic Type only up to a ceiling that keeps both lines inside it.
         let titleFont = UIFontMetrics(forTextStyle: .headline).scaledFont(
@@ -101,6 +104,11 @@ final class UKSongBarTitleView: UIView {
         )
         let title = UKMarqueeLabel(song.title, font: titleFont)
         title.wrapsAtAccessibilitySizes = false
+        marquee = title
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        let art = UKArtworkTileView(size: 28)
+        art.configure(raw: song.albumArt, session: session)
         let artInset = art.intrinsicContentSize.width + 8
         let titleLine = UIStackView(arrangedSubviews: [title])
         titleLine.isLayoutMarginsRelativeArrangement = true
@@ -179,6 +187,73 @@ final class UKSongBarTitleView: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         fitCaption?()
+    }
+}
+
+// MARK: - Pinned bar title
+
+/// The bar's principal title slot of a page with an in-page heading: one persistent
+/// pinned title view shown while the heading is scrolled away, otherwise hidden in place
+/// (with an empty, unspoken placeholder when no title is installed yet, keeping the system
+/// title off the bar — issue #93). Reusing one mounted view avoids reallocating bar views,
+/// artwork tiles, and navigation-bar transitions mid-scroll.
+@MainActor
+final class UKPinnedTitleSlot {
+    private weak var item: UINavigationItem?
+    private let placeholder = UIView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
+    private(set) var title: UIView?
+    private(set) var isShown = false
+
+    /// Creates the slot.
+    ///
+    /// - Parameter item: The page's navigation item.
+    init(item: UINavigationItem) {
+        self.item = item
+        placeholder.isAccessibilityElement = false
+        placeholder.accessibilityElementsHidden = true
+        placeholder.isUserInteractionEnabled = false
+        item.titleView = placeholder
+    }
+
+    /// Sets the pinned title view (rebuilt only when the text, artwork or instrument changes).
+    ///
+    /// - Parameter view: The compact title.
+    func setTitle(_ view: UIView?) {
+        title = view
+        item?.titleView = view ?? placeholder
+        apply(animated: false)
+    }
+
+    /// Re-asserts this slot's title view on the navigation item without rebuilding it.
+    func ensureAttached() {
+        guard let item else { return }
+        let expected = title ?? placeholder
+        if item.titleView !== expected { item.titleView = expected }
+    }
+
+    /// Shows or hides the pinned title.
+    ///
+    /// - Parameters:
+    ///   - shown: Whether the in-page heading has scrolled away.
+    ///   - animated: Cross-fade on reveal.
+    func setShown(_ shown: Bool, animated: Bool) {
+        guard shown != isShown else { return }
+        isShown = shown
+        apply(animated: animated && !UKAccessibility.reduceMotion)
+    }
+
+    private func apply(animated: Bool) {
+        guard let title else { return }
+        title.layer.removeAnimation(forKey: "opacity")
+        title.accessibilityElementsHidden = !isShown
+        title.isHidden = !isShown
+        (title as? UKSongBarTitleView)?.marqueeEnabled = isShown
+        if isShown && animated {
+            title.alpha = 0
+            UIView.animate(withDuration: 0.2) { title.alpha = 1 }
+        } else {
+            title.alpha = 1
+        }
     }
 }
 #endif

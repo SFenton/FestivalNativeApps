@@ -124,61 +124,6 @@ enum UKBoardMenus {
     }
 }
 
-// MARK: - Pinned bar title
-
-/// The bar's principal title slot of a page with an in-page heading: the pinned title while
-/// the heading is scrolled away, otherwise an empty, unspoken placeholder that keeps the
-/// system title off the bar (issue #93).
-@MainActor
-final class UKPinnedTitleSlot {
-    private weak var item: UINavigationItem?
-    private let placeholder = UIView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
-    private var title: UIView?
-    private(set) var isShown = false
-
-    /// Creates the slot.
-    ///
-    /// - Parameter item: The page's navigation item.
-    init(item: UINavigationItem) {
-        self.item = item
-        placeholder.isAccessibilityElement = false
-        placeholder.accessibilityElementsHidden = true
-        placeholder.isUserInteractionEnabled = false
-        item.titleView = placeholder
-    }
-
-    /// Sets the pinned title view (rebuilt when the text or instrument changes).
-    ///
-    /// - Parameter view: The compact title.
-    func setTitle(_ view: UIView?) {
-        title = view
-        item?.titleView = view ?? placeholder
-        apply(animated: false)
-    }
-
-    /// Shows or hides the pinned title.
-    ///
-    /// - Parameters:
-    ///   - shown: Whether the in-page heading has scrolled away.
-    ///   - animated: Cross-fade.
-    func setShown(_ shown: Bool, animated: Bool) {
-        guard shown != isShown else { return }
-        isShown = shown
-        apply(animated: animated && !UKAccessibility.reduceMotion)
-    }
-
-    private func apply(animated: Bool) {
-        guard let title else { return }
-        title.layer.removeAnimation(forKey: "opacity")
-        title.accessibilityElementsHidden = !isShown
-        title.isHidden = !isShown
-        if isShown && animated {
-            title.alpha = 0
-            UIView.animate(withDuration: 0.2) { title.alpha = 1 }
-        } else { title.alpha = 1 }
-    }
-}
-
 // MARK: - Layout helpers
 
 extension UIViewController {

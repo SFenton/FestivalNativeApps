@@ -118,6 +118,7 @@ class UKPlayerProfileViewController: UKProfileScrollViewController, UKPageMenuPr
     /// pauses profile selection until a subsequent validated full payload arrives.
     private var selectionPausedBySyncing = false
     private var isUserInteracting = false
+    private var reflowSettleToken: NSObjectProtocol?
     private var lastVerticalBarChrome: Bool?
     private var committedRankingScopes: Set<String> = []
     private var coverageInstruments: [Instrument] = []
@@ -278,7 +279,7 @@ class UKPlayerProfileViewController: UKProfileScrollViewController, UKPageMenuPr
     override func viewDidLoad() {
         super.viewDidLoad()
         installQuickLinks()
-        _ = scrollView.ukScrollReflowOnSettle { [weak self] in
+        reflowSettleToken = scrollView.ukScrollReflowOnSettle { [weak self] in
             self?.flushPendingSummaryUpgrade()
         }
         render()

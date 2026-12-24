@@ -35,6 +35,14 @@ enum UKInPlaceRefresh {
         changes()
     }
 
+    /// Keeps tabular width templates equal when same-width numeric values change.
+    static func numericTemplate(_ label: String?) -> String? {
+        label.map { value in
+            let zero = 0.formatted()
+            return value.map { $0.isNumber ? zero : String($0) }.joined()
+        }
+    }
+
     /// Returns the index path of the collection cell currently focused by VoiceOver, if any.
     static func focusedIndexPath(in collectionView: UICollectionView) -> IndexPath? {
         guard UKAccessibility.isVoiceOverRunning(),
@@ -86,6 +94,103 @@ enum UKInPlaceValueUpdater {
         UIView.transition(with: view, duration: motion.crossfadeDuration,
                           options: [.transitionCrossDissolve, .allowUserInteraction, .beginFromCurrentState],
                           animations: changes)
+    }
+}
+
+/// Coalesces independently keyed refresh work until the reader's scroller settles.
+@MainActor
+final class UKInPlaceRefreshGate {
+    private weak var scrollView: UIScrollView?
+    private(set) var isUserInteracting = false
+    private var pendingOrder: [AnyHashable] = []
+    private var pendingWork: [AnyHashable: () -> Void] = [:]
+    private var drainTask: Task<Void, Never>?
+    private var drainGeneration = 0
+
+    /// Attaches the scroller whose native interaction flags govern deferral.
+    func attach(to scrollView: UIScrollView) { self.scrollView = scrollView }
+
+    /// Whether a reader interaction or reflow currently prevents adoption.
+    var isDeferring: Bool {
+        UKInPlaceRefresh.motion(for: scrollView, isUserInteracting: isUserInteracting,
+                                reason: .backgroundSync, hasLoadedContent: true) == .deferred
+    }
+
+    private func cancelDrain() {
+        drainGeneration &+= 1
+        drainTask?.cancel()
+        drainTask = nil
+    }
+
+    /// Records an explicit gesture, flushing when it ends and native flags permit.
+    func setUserInteracting(_ interacting: Bool) {
+        isUserInteracting = interacting
+        if interacting {
+            cancelDrain()
+        } else {
+            flush()
+            if !pendingWork.isEmpty { scheduleDrainIfNeeded() }
+        }
+    }
+
+    /// Runs immediately or replaces pending work for a key without changing its order.
+    func perform(_ key: AnyHashable, _ work: @escaping () -> Void) {
+        if !isDeferring {
+            if pendingWork.isEmpty { work(); return }
+            if pendingWork[key] == nil { pendingOrder.append(key) }
+            pendingWork[key] = work
+            flush()
+            return
+        }
+        if pendingWork[key] == nil { pendingOrder.append(key) }
+        pendingWork[key] = work
+        if !isUserInteracting { scheduleDrainIfNeeded() }
+    }
+
+    /// Runs queued work in insertion order after interaction flags have cleared.
+    func flush() {
+        guard !pendingWork.isEmpty else { return }
+        if isDeferring {
+            if !isUserInteracting { scheduleDrainIfNeeded() }
+            return
+        }
+        cancelDrain()
+        let order = pendingOrder, work = pendingWork
+        pendingOrder.removeAll(); pendingWork.removeAll()
+        for key in order { work[key]?() }
+    }
+
+    private func scheduleDrainIfNeeded() {
+        guard drainTask == nil, !pendingWork.isEmpty, !isUserInteracting else { return }
+        drainGeneration &+= 1
+        let generation = drainGeneration
+        drainTask = Task { @MainActor [weak self] in
+            await Task.yield()
+            for _ in 0..<40 {
+                guard !Task.isCancelled, let self, self.drainGeneration == generation,
+                      !self.isUserInteracting, !self.pendingWork.isEmpty else { break }
+                if !self.isDeferring {
+                    self.drainTask = nil
+                    self.flush()
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            if let self, self.drainGeneration == generation { self.drainTask = nil }
+        }
+    }
+
+    /// Cancels only one key, leaving unrelated cards queued.
+    func cancel(key: AnyHashable) {
+        pendingWork.removeValue(forKey: key)
+        pendingOrder.removeAll { $0 == key }
+        if pendingWork.isEmpty { cancelDrain() }
+    }
+
+    /// Cancels all queued work.
+    func cancel() {
+        pendingOrder.removeAll(); pendingWork.removeAll()
+        cancelDrain()
     }
 }
 
@@ -296,15 +401,29 @@ final class UKInPlaceStackReconciler<ID: Hashable> {
 final class UKBackgroundRefresh<Token: Hashable> {
     private var task: Task<Void, Never>?
     private var latest: Token?
+    private var generation = 0
 
     func refresh(_ token: Token, work: @escaping @MainActor () async -> Void) {
         guard latest != token else { return }
         latest = token
         task?.cancel()
-        task = Task { @MainActor in await work() }
+        generation &+= 1
+        let current = generation
+        task = Task { @MainActor [weak self] in
+            await work()
+            if let self, self.generation == current { self.task = nil }
+        }
     }
 
-    func cancel() { task?.cancel(); task = nil; latest = nil }
+    @discardableResult
+    func cancel() -> Bool {
+        let wasRunning = task != nil
+        generation &+= 1
+        task?.cancel()
+        task = nil
+        latest = nil
+        return wasRunning
+    }
 }
 
 /// Observes only requested domains; offscreen observations wait for window attachment.
@@ -325,10 +444,13 @@ final class UKSyncRefreshObserver {
     private var token: SyncRefreshToken?
     private var applied: SyncRefreshToken?
     private let refresh: () -> Bool
+    private let gate: UKInPlaceRefreshGate?
+    private var isCancelled = false
 
-    init(session: FestivalSession, domains: [SyncRefreshDomain], view: UIView, refresh: @escaping () -> Bool) {
+    init(session: FestivalSession, domains: [SyncRefreshDomain], view: UIView, gate: UKInPlaceRefreshGate? = nil, refresh: @escaping () -> Bool) {
         self.view = view
         self.refresh = refresh
+        self.gate = gate
         let initial = session.syncToken(for: domains)
         self.token = initial
         self.applied = initial
@@ -341,15 +463,14 @@ final class UKSyncRefreshObserver {
             view.addSubview(observer)
             windowObserver = observer
         }
-        bag.observe { [weak self] in
-            let token = session.syncToken(for: domains)
-            self?.token = token
-            self?.flushIfNeeded()
-        }
+        bag.observe(
+            track: { [weak self] in self?.token = session.syncToken(for: domains) },
+            apply: { [weak self] in self?.flushIfNeeded() }
+        )
     }
 
-    convenience init(session: FestivalSession, domains: [SyncRefreshDomain], view: UIView, refresh: @escaping () -> Void) {
-        self.init(session: session, domains: domains, view: view) {
+    convenience init(session: FestivalSession, domains: [SyncRefreshDomain], view: UIView, gate: UKInPlaceRefreshGate? = nil, refresh: @escaping () -> Void) {
+        self.init(session: session, domains: domains, view: view, gate: gate) {
             refresh()
             return true
         }
@@ -360,9 +481,12 @@ final class UKSyncRefreshObserver {
     func viewDidAppear() { flushIfNeeded() }
 
     func flushIfNeeded() {
-        guard let window = view?.window, !window.isHidden, let token, applied != token else { return }
-        guard refresh() else { return }
-        applied = token
+        guard !isCancelled, let window = view?.window, !window.isHidden, let token, applied != token else { return }
+        if let gate, gate.isDeferring {
+            gate.perform(ObjectIdentifier(self)) { [weak self] in self?.flushIfNeeded() }
+            return
+        }
+        if refresh() { applied = token }
     }
 
     /// Marks an exact token already satisfied by the owner's own in-flight load, without
@@ -372,7 +496,15 @@ final class UKSyncRefreshObserver {
         applied = expected
     }
 
+    /// Clears the applied token after an in-flight background refresh is cancelled before
+    /// completion so the next flush retries the latest token.
+    func invalidateApplied() {
+        applied = nil
+    }
+
     func cancel() {
+        isCancelled = true
+        gate?.cancel(key: ObjectIdentifier(self))
         bag.removeAll()
         windowObserver?.onAttach = nil
         windowObserver?.removeFromSuperview()

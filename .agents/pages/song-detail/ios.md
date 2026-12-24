@@ -3,6 +3,7 @@
 > **What:** iPhone implementation state, native decisions, gotchas and open gaps for Song Detail. **Read when:** changing Song Detail on iPhone. Behavior: [spec.md](spec.md).
 
 - **Slab iPhone header (2026-12, R42):** Item Shop, Paths and Quick Links share one trailing navigation-bar cluster before Profile. The breathing Shop item explicitly shares system background. HIG `references/hig/toolbars.md`: group by function/frequency and separate account chrome.
+- **In-place history and previews:** preserve mounted Score History and preview sections and compatible row identities across background sync; defer adoption during dragging, tracking, deceleration and reflow, then flush the latest fetched payload without dropping concurrent input changes. Keep the anchor stable and never replay entrances on loaded updates. [HIG Motion](https://developer.apple.com/design/human-interface-guidelines/motion) says to add motion purposefully; [HIG Accessibility](https://developer.apple.com/design/human-interface-guidelines/accessibility) and [VoiceOver](https://developer.apple.com/design/human-interface-guidelines/voiceover) require preserving focus and avoiding unsolicited refresh announcements; move focus only when a focused row disappears. See [in-place-refresh](../../patterns/in-place-refresh.md) R2/R4–R7.
 
 ## Implemented (partial)
 

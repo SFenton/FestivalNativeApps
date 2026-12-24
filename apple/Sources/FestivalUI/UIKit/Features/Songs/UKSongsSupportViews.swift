@@ -245,6 +245,9 @@ final class UKSongsFilterActions: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
+    /// Updates the active Quick Links value without rebuilding shell tools.
+    func setQuickLinksValue(_ value: String) { quickLinks.accessibilityValue = value }
+
     /// Moves the same actions beside the custom field, with an optional book split.
     ///
     /// - Parameters:

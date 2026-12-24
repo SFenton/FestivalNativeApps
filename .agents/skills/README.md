@@ -14,7 +14,7 @@
 | [screenshot-compare](screenshot-compare/SKILL.md) | Visual smoke check of a native screen against the web app |
 | [tandem-delegation](tandem-delegation/SKILL.md) | Operator-requested four-phase design, cross-review, implementation and validation |
 | [deploy-app](deploy-app/SKILL.md) | Resolve, preview and execute a policy-checked local app install |
-| [pr-app](pr-app/SKILL.md) | Prepare the product app pull request |
+| [pr-app](pr-app/SKILL.md) | Open/update, continuously monitor and remediate the product app pull request |
 | [pr-service](pr-service/SKILL.md) | Prepare the service pull request from an owned worktree |
 | [pr-code](pr-code/SKILL.md) | Coordinate idempotent multi-repository pull requests |
 

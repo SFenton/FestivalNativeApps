@@ -14,6 +14,10 @@
       ],
       "protected": [],
       "autoMergeAuthor": "SFenton",
+      "mustExistChecks": ["inventory"],
+      "advisoryChecks": [],
+      "aggregateChecks": ["apple-ci"],
+      "expectAnyCheck": true,
       "preflight": [
         {
           "name": "release-notes",
@@ -81,6 +85,10 @@
         "~/fst-agents/repos/FortniteFestivalLeaderboardScraper"
       ],
       "autoMergeAuthor": "SFenton",
+      "mustExistChecks": [],
+      "advisoryChecks": [],
+      "aggregateChecks": [],
+      "expectAnyCheck": true,
       "preflight": []
     },
     {

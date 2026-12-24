@@ -14,12 +14,13 @@ final class UKSongScoreHistoryView: UIView {
     /// Section identifier (Quick Links anchor).
     static let anchor = SongScoreHistorySection.anchor
 
-    private let song: Song
-    private let entries: [ScoreHistoryEntry]
-    private let available: [Instrument]
+    private var song: Song
+    private var entries: [ScoreHistoryEntry]
+    private var available: [Instrument]
+    private var pool: [Instrument]
     private let context: UKContext
-    private let currentSeason: Int?
-    private let viewportWidth: CGFloat
+    private var currentSeason: Int?
+    private var viewportWidth: CGFloat
     private let section: UKGroupSectionView
     private let graphRow = UIView()
     private let chartHolder = UKLayoutProbeView()
@@ -30,8 +31,47 @@ final class UKSongScoreHistoryView: UIView {
     private var swap: Task<Void, Never>?
     private var heightPin: NSLayoutConstraint?
     private var listViews: [UIView] = []
+    private var listViewsByKey: [String: UIView] = [:]
+    private var renderedListKeys: [String] = []
     private var actionView: UIView?
     private var renderedChartWidth: CGFloat = 0
+    private var selectorAvailable: [Instrument] = []
+    private var selectorKeyboard = false
+    private var selectorCompact = false
+    private struct AppliedSnapshot: Equatable {
+        let songId: String
+        let usesKeyboardIcon: Bool
+        let entries: [ScoreHistoryEntry]
+        let available: [Instrument]
+        let displayed: Instrument
+        let currentSeason: Int?
+        let viewportWidth: CGFloat
+        let contentSizeCategory: UIContentSizeCategory
+    }
+    private struct ChartSignature: Equatable {
+        let songId: String
+        let displayed: Instrument
+        let points: [ScoreHistoryEntry]
+        let currentSeason: Int?
+        let renderedChartWidth: CGFloat
+        let reservesPager: Bool
+    }
+    private struct ActionSignature: Equatable {
+        let songId: String
+        let displayed: Instrument
+        let showsViewAll: Bool
+    }
+    private var lastAppliedSnapshot: AppliedSnapshot?
+    private var lastChartSignature: ChartSignature?
+    private var lastActionSignature: ActionSignature?
+    private var pendingUpdate: (() -> Bool)?
+    /// Called when Dynamic Type changes so an owning controller can route the refresh through
+    /// its single `"song-detail.history"` gate and scroll-anchor wrapper with latest state.
+    var onContentSizeChange: (() -> Void)?
+    /// Called after an instrument swap completes so an owning controller can re-apply any
+    /// latest state through its scroll-anchor wrapper.
+    var onSwapFinished: (() -> Void)?
+    var isSwapping: Bool { swap != nil }
 
     /// The instrument the selector last chose, kept by the page across rebuilds.
     private(set) var chosen: Instrument
@@ -52,6 +92,7 @@ final class UKSongScoreHistoryView: UIView {
     ) {
         self.song = song
         self.entries = entries
+        self.pool = pool
         self.context = context
         self.currentSeason = currentSeason
         self.viewportWidth = viewportWidth
@@ -87,6 +128,17 @@ final class UKSongScoreHistoryView: UIView {
         accessibilityContainerType = .semanticGroup
         accessibilityIdentifier = Self.anchor
         render(for: shown)
+        lastAppliedSnapshot = snapshot(for: shown)
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (view: UKSongScoreHistoryView, _) in
+            if let onContentSizeChange = view.onContentSizeChange {
+                onContentSizeChange()
+            } else {
+                view.update(song: view.song, entries: view.entries, pool: view.pool,
+                            currentSeason: view.currentSeason, viewportWidth: view.viewportWidth,
+                            motion: .resolve(reason: .backgroundSync, hasLoadedContent: true, reduceMotion: true,
+                                             stillBackground: false, keepFades: false, fadeInEnabled: true))
+            }
+        }
     }
 
     @available(*, unavailable)
@@ -117,12 +169,18 @@ final class UKSongScoreHistoryView: UIView {
 
     /// Builds the selector once the row's width is known, choosing the arrow layout from it
     /// (an explicit choice, so the row never waits on the selector's own measuring pass).
-    private func installSelectorIfNeeded() {
+    private func installSelectorIfNeeded(force: Bool = false) {
         let width = selectorHolder.bounds.width
-        guard selector == nil, width > 0 else { return }
+        guard width > 0 else { return }
         let compact = InstrumentSelection(instruments: available, required: true).needsCompact(
             width: Double(width), buttonWidth: Double(InstrumentSelectorMetrics.buttonSize), gap: Double(InstrumentSelectorMetrics.gap)
         )
+        if let selector, !force, selectorAvailable == available, selectorKeyboard == song.usesKeyboardIcon, selectorCompact == compact {
+            if selector.selected != displayed { selector.selected = displayed }
+            return
+        }
+        selector?.removeFromSuperview()
+        selectorAvailable = available; selectorKeyboard = song.usesKeyboardIcon; selectorCompact = compact
         let view = UKInstrumentSelectorView(
             instruments: available, selected: displayed, required: true, compact: compact, look: .graph,
             keyboardIcon: song.usesKeyboardIcon, identifier: "fst.song-detail.history.instrument"
@@ -139,39 +197,117 @@ final class UKSongScoreHistoryView: UIView {
 
     // MARK: Rendering
 
-    private func render(for instrument: Instrument) {
+    private func snapshot(for instrument: Instrument) -> AppliedSnapshot {
+        AppliedSnapshot(songId: song.songId, usesKeyboardIcon: song.usesKeyboardIcon, entries: entries, available: available,
+            displayed: instrument, currentSeason: currentSeason, viewportWidth: viewportWidth.rounded(),
+            contentSizeCategory: traitCollection.preferredContentSizeCategory)
+    }
+
+    /// Updates changed history values in place, retaining compatible mounted rows and chart.
+    @discardableResult
+    func update(song: Song, entries: [ScoreHistoryEntry], pool: [Instrument], currentSeason: Int?,
+                viewportWidth: CGFloat, motion: InPlaceRefreshMotion) -> Bool {
+        if swap != nil {
+            pendingUpdate = { [weak self] in
+                guard let self else { return false }
+                return self.update(song: song, entries: entries, pool: pool, currentSeason: currentSeason, viewportWidth: viewportWidth, motion: motion)
+            }
+            return false
+        }
+        let nextAvailable = SongScoreHistoryModel.instruments(with: entries, in: pool)
+        self.pool = pool
+        let nextDisplayed = SongScoreHistoryModel.resolvedInstrument(preferred: chosen, available: nextAvailable) ?? .lead
+        let oldAvailable = available, oldKeyboard = self.song.usesKeyboardIcon
+        let snapshot = AppliedSnapshot(songId: song.songId, usesKeyboardIcon: song.usesKeyboardIcon, entries: entries,
+            available: nextAvailable, displayed: nextDisplayed, currentSeason: currentSeason, viewportWidth: viewportWidth.rounded(),
+            contentSizeCategory: traitCollection.preferredContentSizeCategory)
+        guard snapshot != lastAppliedSnapshot else { return false }
+        self.song = song; self.entries = entries; available = nextAvailable; self.currentSeason = currentSeason
+        self.viewportWidth = viewportWidth; displayed = nextDisplayed; chosen = nextDisplayed; lastAppliedSnapshot = snapshot
+        if oldAvailable != available || oldKeyboard != song.usesKeyboardIcon { installSelectorIfNeeded(force: true) }
+        else { installSelectorIfNeeded() }
+        render(for: nextDisplayed, motion: motion)
+        return true
+    }
+
+    private func render(for instrument: Instrument, motion: InPlaceRefreshMotion? = nil) {
         let width = chartHolder.bounds.width.rounded()
         let rows = SongScoreHistoryModel.chronological(entries, instrument: instrument)
         let list = SongScoreHistoryModel.bestFirst(rows, limit: SongScoreHistoryModel.listLimit)
-        chartHolder.subviews.forEach { $0.removeFromSuperview() }
-        let chart = UKScoreHistoryChartView(
-            rows: rows, instrument: instrument, chartWidth: width,
-            reservesPager: SongScoreHistoryModel.reservesPager(entries, instruments: available, chartWidth: Double(width)),
-            currentSeason: currentSeason
-        )
-        chartHolder.addSubview(chart)
-        NSLayoutConstraint.activate([
-            chart.leadingAnchor.constraint(equalTo: chartHolder.leadingAnchor), chart.trailingAnchor.constraint(equalTo: chartHolder.trailingAnchor),
-            chart.topAnchor.constraint(equalTo: chartHolder.topAnchor), chart.bottomAnchor.constraint(equalTo: chartHolder.bottomAnchor),
-        ])
-        let template = LeaderboardRowColumns.scoreHistory(rows.map(\.newScore)).scoreLabel
-        let showsSeason = ScoreRowSeasonPolicy.showsColumn(.historyList, width: Double(viewportWidth))
-        listViews = list.enumerated().map { index, entry in
-            UKScoreHistoryRowView(
-                entry: entry, isBest: index == 0, seasonColumn: showsSeason, currentSeason: currentSeason, grouped: true, scoreTemplate: template
-            ).identified("fst.song-detail.history.row.\(index)")
+        let reservesPager = SongScoreHistoryModel.reservesPager(entries, instruments: available, chartWidth: Double(width))
+        let signature = ChartSignature(songId: song.songId, displayed: instrument, points: rows, currentSeason: currentSeason,
+                                       renderedChartWidth: renderedChartWidth > 0 ? renderedChartWidth : width, reservesPager: reservesPager)
+        if lastChartSignature != signature {
+            lastChartSignature = signature
+            chartHolder.subviews.forEach { $0.removeFromSuperview() }
+            let chart = UKScoreHistoryChartView(rows: rows, instrument: instrument, chartWidth: width,
+                reservesPager: reservesPager, currentSeason: currentSeason)
+            chartHolder.addSubview(chart)
+            NSLayoutConstraint.activate([
+                chart.leadingAnchor.constraint(equalTo: chartHolder.leadingAnchor), chart.trailingAnchor.constraint(equalTo: chartHolder.trailingAnchor),
+                chart.topAnchor.constraint(equalTo: chartHolder.topAnchor), chart.bottomAnchor.constraint(equalTo: chartHolder.bottomAnchor),
+            ])
         }
-        section.setRows([graphRow] + listViews)
-        if rows.count > SongScoreHistoryModel.listLimit {
-            let action = UKPurpleActionButton(
-                title: ViewAllCta.viewAllScores, card: "\(instrument.label) Score History",
-                identifier: "fst.song-detail.history.view-all", detail: .playerHistory(song, displayed), context: context
-            )
-            actionView = action
-            section.setAction(action)
-        } else {
-            actionView = nil
-            section.setAction(nil)
+        let template = UKInPlaceRefresh.numericTemplate(LeaderboardRowColumns.scoreHistory(rows.map(\.newScore)).scoreLabel)
+        let showsSeason = ScoreRowSeasonPolicy.showsColumn(.historyList, width: Double(viewportWidth))
+        let focused = UKAccessibility.focusedVoiceOverElement() as? UIView
+        let oldKeys = renderedListKeys
+        let oldViews = listViewsByKey
+        let focusedKey = oldKeys.first { key in oldViews[key].map { focused?.isDescendant(of: $0) == true } == true }
+        let focusedOldView = focusedKey.flatMap { oldViews[$0] }
+        var occurrences: [String: Int] = [:]
+        var nextKeys: [String] = []
+        var nextViewsByKey: [String: UIView] = [:]
+        var nextListViews: [UIView] = []
+        for (index, entry) in list.enumerated() {
+            let base = "\(entry.instrument)|\(entry.scoreAchievedAt ?? entry.changedAt)"
+            let occurrence = occurrences[base, default: 0]
+            occurrences[base] = occurrence + 1
+            let key = "\(base)#\(occurrence)"
+            nextKeys.append(key)
+            let row: UIView
+            if let existing = oldViews[key] as? UKScoreHistoryRowView,
+               existing.updateIfCompatible(entry: entry, isBest: index == 0, seasonColumn: showsSeason,
+                   currentSeason: currentSeason, grouped: true, scoreTemplate: template, traits: traitCollection) {
+                row = existing.identified("fst.song-detail.history.row.\(index)")
+            } else {
+                row = UKScoreHistoryRowView(entry: entry, isBest: index == 0, seasonColumn: showsSeason,
+                    currentSeason: currentSeason, grouped: true, scoreTemplate: template, traits: traitCollection)
+                    .identified("fst.song-detail.history.row.\(index)")
+            }
+            nextViewsByKey[key] = row
+            nextListViews.append(row)
+        }
+        let reconcile = {
+            self.listViews = nextListViews
+            self.listViewsByKey = nextViewsByKey
+            self.renderedListKeys = nextKeys
+            self.section.setRows([self.graphRow] + self.listViews)
+        }
+        if let motion { UKInPlaceValueUpdater.crossfade(section, motion: motion, changes: reconcile) }
+        else { reconcile() }
+        if let focusedKey, let focusedOldView {
+            if !nextKeys.contains(focusedKey) {
+                UKInPlaceRefresh.postFocusFallbackIfDeleted(focus: focusedKey, old: oldKeys, new: nextKeys,
+                    viewForItem: { self.listViewsByKey[$0] }, emptyFallbackView: { self.section })
+            } else if let replacement = listViewsByKey[focusedKey], replacement !== focusedOldView,
+                      UKAccessibility.isVoiceOverRunning() {
+                UKAccessibility.post(.layoutChanged, argument: replacement)
+            }
+        }
+        let actionSignature = ActionSignature(songId: song.songId, displayed: instrument, showsViewAll: rows.count > SongScoreHistoryModel.listLimit)
+        if actionSignature != lastActionSignature {
+            lastActionSignature = actionSignature
+            if actionSignature.showsViewAll {
+                if let existing = actionView as? UKPurpleActionButton {
+                    existing.update(title: ViewAllCta.viewAllScores, card: "\(instrument.label) Score History",
+                                    detail: .playerHistory(song, instrument), context: context)
+                } else {
+                    let action = UKPurpleActionButton(title: ViewAllCta.viewAllScores, card: "\(instrument.label) Score History",
+                        identifier: "fst.song-detail.history.view-all", detail: .playerHistory(song, instrument), context: context)
+                    actionView = action; section.setAction(action)
+                }
+            } else { actionView = nil; section.setAction(nil) }
         }
     }
 
@@ -179,23 +315,24 @@ final class UKSongScoreHistoryView: UIView {
 
     // MARK: Instrument swap
 
-    private func choose(_ target: Instrument) {
+    private func choose(_ target: Instrument, reduceMotion: Bool = UKAccessibility.reduceMotion) {
         chosen = target
-        switch ScoreHistorySwap.plan(displayed: displayed, target: target, reduceMotion: UKAccessibility.reduceMotion) {
+        switch ScoreHistorySwap.plan(displayed: displayed, target: target, reduceMotion: reduceMotion) {
         case .none:
             return
         case .settle:
             swap?.cancel()
-            swap = nil
             UIView.animate(withDuration: ScoreHistorySwap.fadeInSeconds, delay: 0, options: .curveEaseOut) { self.fadingViews.forEach { $0.alpha = 1 } }
             releasePin()
+            finishSwap()
         case .instant:
             swap?.cancel()
-            swap = nil
             displayed = target
             render(for: target)
+            lastAppliedSnapshot = snapshot(for: target)
             fadingViews.forEach { $0.alpha = 1 }
             releasePin()
+            finishSwap()
         case .fade:
             swap?.cancel()
             pinHeight()
@@ -206,6 +343,7 @@ final class UKSongScoreHistoryView: UIView {
                 guard !Task.isCancelled else { return }
                 self.displayed = target
                 self.render(for: target)
+                self.lastAppliedSnapshot = self.snapshot(for: target)
                 self.fadingViews.forEach { $0.alpha = 0 }
                 await Task.yield()
                 guard !Task.isCancelled else { return }
@@ -216,10 +354,27 @@ final class UKSongScoreHistoryView: UIView {
                     self.releasePin()
                     self.layoutIfNeeded()
                 }
-                self.swap = nil
+                self.finishSwap()
             }
         }
     }
+
+    private func finishSwap() {
+        swap = nil
+        let update = pendingUpdate
+        pendingUpdate = nil
+        if let onSwapFinished {
+            onSwapFinished()
+        } else if let update {
+            _ = update()
+        }
+    }
+
+    #if DEBUG
+    func chooseInstrumentForTesting(_ instrument: Instrument, reduceMotion: Bool = false) {
+        choose(instrument, reduceMotion: reduceMotion)
+    }
+    #endif
 
     /// Holds the graph row at its current height for the swap, so the card keeps its size.
     private func pinHeight() {

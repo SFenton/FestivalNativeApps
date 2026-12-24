@@ -267,7 +267,8 @@ def reference_apple_dir(worktree: Path) -> Path:
 
 
 def fixture_args(
-    large: bool = True, dense_suggestions: bool = False, distinct_suggestions_art: bool = False
+    large: bool = True, dense_suggestions: bool = False, distinct_suggestions_art: bool = False,
+    dense_song_detail: bool = False,
 ) -> list[str]:
     """Arguments of the fixture service.
 
@@ -275,6 +276,7 @@ def fixture_args(
         large: Pad the Songs catalogue (108 more songs) and the rankings so the lists are long.
         dense_suggestions: Vary and stagger the large catalogue's artwork for Suggestions.
         distinct_suggestions_art: Give every dense Suggestions song a unique PNG.
+        dense_song_detail: Populate all nine charts and three band sizes on ``fixture-pulse``.
 
     Returns:
         ``mock_service.py`` arguments (an OS-assigned port).
@@ -288,6 +290,8 @@ def fixture_args(
         raise ValueError("--distinct-suggestions-art requires a dense Suggestions fixture")
     if distinct_suggestions_art:
         args.append("--distinct-suggestions-art")
+    if dense_song_detail:
+        args.append("--dense-song-detail")
     return args
 
 
@@ -331,7 +335,8 @@ def build_apps(apps: list[str], swiftui_apple: Path | None) -> int:
 
 @contextmanager
 def fixture_service(
-    enabled: bool, dense_suggestions: bool = False, distinct_suggestions_art: bool = False
+    enabled: bool, dense_suggestions: bool = False, distinct_suggestions_art: bool = False,
+    dense_song_detail: bool = False,
 ):
     """Run the fixture service for a block.
 
@@ -339,6 +344,7 @@ def fixture_service(
         enabled: False yields None (the public service is used).
         dense_suggestions: Stagger generated Suggestions artwork arrivals.
         distinct_suggestions_art: Serve 108 generated per-song cover images.
+        dense_song_detail: Populate nine solo and three band top-ten previews on ``fixture-pulse``.
 
     Yields:
         The service origin (``http://127.0.0.1:<port>``) or None.
@@ -351,6 +357,7 @@ def fixture_service(
         *fixture_args(
             dense_suggestions=dense_suggestions,
             distinct_suggestions_art=distinct_suggestions_art,
+            dense_song_detail=dense_song_detail,
         ),
     ],
                                stdout=subprocess.PIPE, text=True)
@@ -443,9 +450,12 @@ def run_all(args: argparse.Namespace, surfaces: list[Surface], out: Path) -> int
         extra_env["FST_PERF_PROBE_CONTINUATION"] = "1"
     if args.uikit_costs:
         extra_env["FST_PERF_UIKIT_COSTS"] = "1"
+    if args.paint_dump:
+        extra_env["FST_PERF_PAINT_DUMP"] = str(out / "paint-dump.txt")
     with ios_sim.sim_lock(udid, f"uikit perf {args.family}"), fixture_service(
         not args.live, dense_suggestions=args.dense_suggestions,
         distinct_suggestions_art=args.distinct_suggestions_art,
+        dense_song_detail=args.dense_song_detail,
     ) as base_url:
         ios_sim.boot_exclusive(udid)
         simctl("bootstatus", udid, "-b")
@@ -499,6 +509,14 @@ def main(argv: list[str] | None = None) -> int:
         "--distinct-suggestions-art", action="store_true",
         help="use 108 distinct generated PNG cache keys for Suggestions",
     )
+    parser.add_argument(
+        "--dense-song-detail", action="store_true",
+        help="populate nine solo top tens and three band top tens on fixture-pulse",
+    )
+    parser.add_argument(
+        "--paint-dump", action="store_true",
+        help="append PaintCensus system-effect layers to paint-dump.txt under the results folder",
+    )
     parser.add_argument("--reverse-every", type=float, default=0.0,
                         help="reverse the programmatic scroll every N seconds")
     parser.add_argument(
@@ -513,6 +531,8 @@ def main(argv: list[str] | None = None) -> int:
         return uikit_perf_report.main([str(args.report)])
     if args.dense_suggestions and args.live:
         parser.error("--dense-suggestions requires the loopback fixture service")
+    if args.dense_song_detail and args.live:
+        parser.error("--dense-song-detail requires the loopback fixture service")
     if args.distinct_suggestions_art and not args.dense_suggestions:
         parser.error("--distinct-suggestions-art requires --dense-suggestions")
     if args.reverse_every < 0:

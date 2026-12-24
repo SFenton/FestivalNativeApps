@@ -20,6 +20,11 @@ import UIKit
 final class UKFloatingPageToolsView: UIView {
     private final class ToolButton: UIButton {
         var item: UIBarButtonItem?
+        var sheet: UKPageToolSheet?
+        override var accessibilityValue: String? {
+            get { if let item { return item.accessibilityValue }; return super.accessibilityValue }
+            set { super.accessibilityValue = newValue }
+        }
         var glyph: UIView? {
             didSet {
                 guard oldValue !== glyph else { return }
@@ -317,11 +322,11 @@ final class UKFloatingPageToolsView: UIView {
             enabled: item.isEnabled
         )
         button.item = item
+        button.sheet = tool.sheet
         button.isEnabled = item.isEnabled
         button.glyph = titled ? nil : tool.floatingGlyph
         button.setTitleRendering(titled)
         button.accessibilityLabel = item.accessibilityLabel ?? item.title
-        button.accessibilityValue = item.accessibilityValue
         button.accessibilityHint = item.accessibilityHint
         var traits = item.accessibilityTraits
         if !traits.contains(.link) { traits.insert(.button) }
@@ -383,9 +388,9 @@ final class UKFloatingPageToolsView: UIView {
         button.registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (tool: ToolButton, _) in
             tool.updateSymbolSize()
         }
-        if let sheet = tool.sheet {
-            button.addAction(UIAction { _ in
-                if let presenter = presenter() { UKPageToolMenuViewController.present(sheet, from: presenter) }
+        if tool.sheet != nil {
+            button.addAction(UIAction { [weak button] _ in
+                if let sheet = button?.sheet, let host = presenter() { UKPageToolMenuViewController.present(sheet, from: host) }
             }, for: .touchUpInside)
         } else if let menu = item.menu {
             button.menu = menu

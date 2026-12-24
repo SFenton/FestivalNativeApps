@@ -30,6 +30,16 @@ extension UKChromeActions {
 
 // MARK: - Bar items
 
+/// A retained split item that forwards live accessibility values to its source.
+final class UKForwardedBarButtonItem: UIBarButtonItem {
+    weak var sourceItem: UIBarButtonItem?
+
+    override var accessibilityValue: String? {
+        get { if let sourceItem { return sourceItem.accessibilityValue }; return super.accessibilityValue }
+        set { super.accessibilityValue = newValue }
+    }
+}
+
 /// Why a chrome install runs; only selection/badge observations may animate account chrome.
 enum UKChromeAnimation: Equatable {
     case none
@@ -770,11 +780,17 @@ final class UKRootChromeInstallation {
             let key = stableKey(for: source, scope: scope, index: index)
             if #available(iOS 26.0, *), source.identifier == nil { source.identifier = key }
             if let target = retained[key] {
-                if target !== source { copy(source, to: target) }
+                if target !== source {
+                    copy(source, to: target)
+                    (target as? UKForwardedBarButtonItem)?.sourceItem = source
+                } else {
+                    (target as? UKForwardedBarButtonItem)?.sourceItem = nil
+                }
                 return target
             }
-            let target = scope == "split" ? UIBarButtonItem() : source
+            let target = scope == "split" ? UKForwardedBarButtonItem() : source
             if target !== source { copy(source, to: target) }
+            if let forwarded = target as? UKForwardedBarButtonItem, target !== source { forwarded.sourceItem = source }
             retained[key] = target
             return target
         }

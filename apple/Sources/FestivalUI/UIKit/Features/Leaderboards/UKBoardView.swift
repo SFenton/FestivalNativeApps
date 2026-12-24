@@ -257,6 +257,7 @@ final class UKBoardView: UIView, UICollectionViewDelegate, UKScrollReflowSource 
         scrolledBarTopInset: CGFloat, clearingHeader: String?
     )?
     private var pendingSnapshot: (() -> Void)?
+    private var reflowSettleToken: NSObjectProtocol?
     private var lastChromeHeight: CGFloat = -1
     private var lastViewportSize: CGSize = .zero
     private var windowLayout: DeviceLayout = .standardPhone
@@ -365,7 +366,7 @@ final class UKBoardView: UIView, UICollectionViewDelegate, UKScrollReflowSource 
         }
         collectionView.register(UKBoardHostCell.self, forCellWithReuseIdentifier: UKBoardHostCell.bareReuseIdentifier)
         collectionView.register(UKScoreBlockCell.self, forCellWithReuseIdentifier: UKScoreBlockCell.reuse)
-        collectionView.ukScrollReflowOnSettle { [weak self] in self?.flushPendingSnapshot() }
+        reflowSettleToken = collectionView.ukScrollReflowOnSettle { [weak self] in self?.flushPendingSnapshot() }
         voiceOverObserver = NotificationCenter.default.addObserver(
             forName: UIAccessibility.voiceOverStatusDidChangeNotification, object: nil, queue: .main
         ) { [weak self] _ in MainActor.assumeIsolated { self?.reconfigureRows() } }
