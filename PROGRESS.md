@@ -60,6 +60,8 @@ tools/**                      → orchestrator
 
 ## 2. Priorities (from operator, 2026-09-27; updated 2026-09-28)
 
+- **Sync download indicator (owner, 2026-12-24, `e95c4ad00` + `91cc27ca5`):** the header sync slot and the Sync Settings "Sync Status" row now show the standard indeterminate arc around a static, decorative `arrow.down` glyph (11 pt semibold in the 24 pt UIKit arc and status-row composite, 9 pt in the macOS 16 pt navHeader arc) — the owner-chosen differentiator from generic loading, which stays a bare arc. Arc/slot geometry, fades, the offline cloud icon and the "Syncing" busy-indicator contract are unchanged; the composites are `UKSyncDownloadArcView` (UIKit) and `FestivalSyncDownloadArc`/`FestivalNavSyncIndicator` glyph layer (SwiftUI), gated by `SyncSettingsProgress.showsSyncingArc`. Decision recorded in [page-tools-and-nav-chrome R46](.agents/patterns/page-tools-and-nav-chrome.md); iOS + macOS UX/accessibility tests ship in the same change; deployed to the physical Duo for owner review.
+
 - **Apple First Run Round 3 Stage 4 (2026-12-11):** Lane 5 applies the
   Track A V2 copy contract, adds Apple Statistics' P16 Switch Profile lesson as
   slide two, keeps 14 session-pool and 29 static/local slides under one tested
@@ -1357,6 +1359,8 @@ Order: W1 → (W2 ∥ W3) → W4. Blocker for native evidence: operator time in 
 
 ## 5. Known issues / decisions
 
+- **Pre-existing iOS 27.3 chrome test failures:** `UIKitRootChromeInstallationTests/syncIndicatorAccessibilityFollowsVisibility` and `accessibilityAfterBellTransitions` fail identically on clean HEAD on this host's iOS 27.3 simulator (stash-verified during the 2026-12-24 sync download indicator lane); unrelated to that change, separate fix needed.
+- **`FST_DEBUG_TAB` section routing anomaly (shared simulator, 2026-12-24):** launch env reaches the app (`FST_DEBUG_DRAWER=1` opens the drawer) but `FST_DEBUG_TAB=settings` still leaves the shell on Songs on this host's simulator; `-ApplePersistenceIgnoreState` and the restoration bypass do not help. Evidence captures fell back to tap navigation; CI simulators are unaffected. Separate investigation.
 - **Slab iPhone header chrome (2026-12, R42 lane):** single-screen iPhone page tools now use the header while Songs keeps Sort/Filter beside its bottom field; badged avatars use the system 30 pt pill inside shared 44 pt glass so the native badge lands at the top-right. Instrument rankings use one compact bar title on every form factor, and every UIKit pager shows the complete page label. iPhone Duo/iPad keep their prior placement except those all-form-factor title/pager rules.
 - **Persisted page preferences (owner, 2026-12-07):** every user-picked filter, sort, view mode, Rank By and the Songs instrument persists across launches on Apple, Android and Windows, loaded with the launch settings, through one registry per platform ([page-preferences](.agents/patterns/page-preferences.md)). Scope was app-wide at the owner's request, so it includes Android and Windows code outside the orchestrator's usual lanes.
 - **iPhone floating page tools (owner, SFenton/festival-report-tracker#632, 2026-10-13):** the tab-bar accessory is gone on iPhone. Page tools are individual 44 pt Liquid Glass circles above the tab bar (`FloatingPageTools.swift`, web `MobileFloatingActionButton` motion), Notifications shares a header pill with Profile, and titles are leading (`festivalTitleDisplayMode`). Duo, iPad and Mac keep bar items ([page-tools-and-nav-chrome R28](.agents/patterns/page-tools-and-nav-chrome.md)).
