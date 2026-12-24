@@ -882,10 +882,11 @@ final class UKRootChromeInstallation {
 }
 
 /// Non-interactive, zero-layout-shift header activity: the app's standard small white arc
-/// (24 pt, 3 pt stroke) or an offline cloud icon filling its reserved 24 pt slot.
+/// with the decorative download glyph (``UKSyncDownloadArcView``, 24 pt, 3 pt stroke) or
+/// an offline cloud icon filling its reserved 24 pt slot.
 @MainActor
 final class UKSyncActivityIndicator: UIView {
-    private let arc = UKArcView(size: .small)
+    private let arc = UKSyncDownloadArcView()
     private let offlineIcon = UIImageView()
     private var activity: UIActivityIndicatorView?
     private(set) var mode: SyncHeaderIndicatorMode = .hidden
@@ -922,7 +923,7 @@ final class UKSyncActivityIndicator: UIView {
         arc.exposeAsActivityIndicator(label: "Syncing", identifier: "fst.shell.sync-activity")
         arc.isAccessibilityElement = false
         arc.alpha = 0
-        activity = arc.subviews.compactMap { $0 as? UIActivityIndicatorView }.first
+        activity = arc.activityIndicator
         activity?.isAccessibilityElement = false
         accessibilityElements = []
         alpha = 0

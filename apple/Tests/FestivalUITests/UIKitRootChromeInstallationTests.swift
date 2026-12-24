@@ -1371,7 +1371,8 @@ struct UIKitRootChromeInstallationTests {
     func syncIndicatorUsesStandardSmallArc() throws {
         let indicator = UKSyncActivityIndicator()
         indicator.layoutIfNeeded()
-        let arc = try #require(indicator.subviews.compactMap { $0 as? UKArcView }.first)
+        let composite = try #require(indicator.subviews.compactMap { $0 as? UKSyncDownloadArcView }.first)
+        let arc = composite.arc
         #expect(FestivalArcMetrics.small == .init(diameter: 24, lineWidth: 3))
         #expect(abs(arc.frame.width - FestivalArcMetrics.small.diameter) < 0.01)
         #expect(abs(arc.frame.height - FestivalArcMetrics.small.diameter) < 0.01)
@@ -1383,6 +1384,18 @@ struct UIKitRootChromeInstallationTests {
             let inked = path.boundingBox.insetBy(dx: -stroke.lineWidth / 2, dy: -stroke.lineWidth / 2)
             #expect(indicator.bounds.insetBy(dx: -0.01, dy: -0.01).contains(arc.convert(inked, to: indicator)))
         }
+        // The owner-chosen download glyph (2026-12-23, R46): the named symbol at the named
+        // configuration, tinted textPrimary, strictly decorative, and it fades with the
+        // composite instead of adding motion or its own accessibility element.
+        #expect(UKSyncDownloadArcView.glyphSymbolName == "arrow.down")
+        let glyph = try #require(composite.subviews.compactMap { $0 as? UIImageView }.first)
+        #expect(glyph.image?.pngData() == UIImage(
+            systemName: UKSyncDownloadArcView.glyphSymbolName,
+            withConfiguration: UKSyncDownloadArcView.glyphConfiguration
+        )?.pngData())
+        #expect(glyph.tintColor == BrandUIColors.textPrimary)
+        #expect(!glyph.isAccessibilityElement)
+        #expect(composite.alpha == 0)
 
         let hiddenFrame = indicator.frame
         #expect(indicator.alpha == 0)
@@ -1391,9 +1404,13 @@ struct UIKitRootChromeInstallationTests {
         indicator.setVisible(true, animated: false)
         indicator.layoutIfNeeded()
         #expect(indicator.alpha == 1)
+        #expect(composite.alpha == 1)
         #expect(indicator.frame == hiddenFrame)
         #expect(indicator.intrinsicContentSize == CGSize(width: 24, height: 24))
         #expect(abs(arc.frame.width - FestivalArcMetrics.small.diameter) < 0.01)
+        // Offline keeps the cloud icon and drops the arc composite (glyph absent with it).
+        indicator.setMode(.offline, animated: false)
+        #expect(composite.alpha == 0)
     }
 
     @Test("Sync indicator is a busy indicator only while visible")
@@ -1402,8 +1419,8 @@ struct UIKitRootChromeInstallationTests {
         let actions = TestUKChromeActions(layout: Self.folded)
         UKRootChrome.install(on: controller, actions: actions, drawer: true)
         let indicator = try #require(UKRootChrome.syncIndicator(in: controller.navigationItem))
-        let spoken = try #require(indicator.subviews.first?.subviews
-            .compactMap { $0 as? UIActivityIndicatorView }.first)
+        let composite = try #require(indicator.subviews.compactMap { $0 as? UKSyncDownloadArcView }.first)
+        let spoken = try #require(composite.activityIndicator)
         #expect(spoken.accessibilityIdentifier == "fst.shell.sync-activity")
         #expect(!spoken.isAccessibilityElement)
         #expect((indicator.accessibilityElements ?? []).isEmpty)

@@ -198,6 +198,24 @@ struct FestivalInlineArcSpinner: View {
 
 }
 
+// MARK: - Sync glyph
+
+/// The static download glyph inside a sync indicator (owner decision 2026-12-23, R46 of
+/// `page-tools-and-nav-chrome`): strictly decorative, never moves, and the owner-chosen
+/// differentiator between sync activity and generic loading, which stays a bare arc. An
+/// owner override is a one-line change to these constants (mirrors UIKit's
+/// ``UKSyncDownloadArcView``).
+enum FestivalSyncGlyph {
+    /// The glyph's SF Symbol name.
+    static let symbolName = "arrow.down"
+    /// The glyph's font weight.
+    static let weight: Font.Weight = .semibold
+    /// Point size inside the 16 pt `navHeader` arc's 12 pt hole (header slot).
+    static let headerPointSize: CGFloat = 9
+    /// Point size inside the 24 pt small arc's 18 pt hole (status rows).
+    static let rowPointSize: CGFloat = 11
+}
+
 /// Persistent 24 pt toolbar slot; hosts either the 16 pt sync arc or the offline cloud icon.
 struct FestivalNavSyncIndicator: View {
     let mode: SyncHeaderIndicatorMode
@@ -245,6 +263,16 @@ struct FestivalNavSyncIndicator: View {
                 .opacity(syncingOpacity)
                 .id(interruptionGeneration)
                 .accessibilityHidden(mode != .syncing)
+            // The decorative download glyph in the arc's hole (owner decision
+            // 2026-12-23, R46): fades with the arc, never an accessibility element.
+            // It shares the arc's interruption generation so a forced hide recreates it
+            // and drops any in-flight fade, exactly like the arc view above.
+            Image(systemName: FestivalSyncGlyph.symbolName)
+                .font(.system(size: FestivalSyncGlyph.headerPointSize, weight: FestivalSyncGlyph.weight))
+                .foregroundStyle(Color.white)
+                .opacity(syncingOpacity)
+                .id(interruptionGeneration)
+                .accessibilityHidden(true)
             Image(systemName: "icloud.slash")
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(Color.white)
@@ -295,7 +323,7 @@ struct FestivalNavSyncIndicator: View {
 }
 
 /// Draws an arc at an explicit size instead of the environment control size.
-private struct FestivalFixedArc: View {
+struct FestivalFixedArc: View {
     let size: FestivalArcMetrics.Size
     let trackOpacity: Double
 
@@ -319,6 +347,32 @@ private struct FestivalFixedArc: View {
             }
         }
         .frame(width: size.diameter, height: size.diameter)
+    }
+}
+
+// MARK: - Sync download arc (status rows)
+
+/// The Sync Settings status row's download-arc composite: the app's standard small arc
+/// with the decorative ``FestivalSyncGlyph`` centred in its hole (owner decision
+/// 2026-12-23, R46 of `page-tools-and-nav-chrome`; mirrors UIKit's
+/// `UKSyncDownloadArcView`). Strictly decorative — the row's status text supplies
+/// accessibility and this composite is hidden from the accessibility tree (the
+/// progress-bar pattern keeps one spoken unit per row).
+struct FestivalSyncDownloadArc: View {
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    var body: some View {
+        ZStack {
+            FestivalFixedArc(
+                size: FestivalArcMetrics.small,
+                trackOpacity: FestivalArcMetrics.trackOpacity(contrast)
+            )
+            Image(systemName: FestivalSyncGlyph.symbolName)
+                .font(.system(size: FestivalSyncGlyph.rowPointSize, weight: FestivalSyncGlyph.weight))
+                .foregroundStyle(Color.white)
+        }
+        .frame(width: FestivalArcMetrics.small.diameter, height: FestivalArcMetrics.small.diameter)
+        .accessibilityHidden(true)
     }
 }
 

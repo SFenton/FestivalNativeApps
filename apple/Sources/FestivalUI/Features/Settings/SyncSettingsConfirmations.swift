@@ -50,6 +50,18 @@ enum ClearStructuredSyncConfirmation {
 
 /// The single Settings progress/paused presentation, including nil indeterminate work.
 enum SyncSettingsProgress {
+    /// Whether the Sync Status row shows the indeterminate download arc beside its value
+    /// (owner decision 2026-12-23, R46): only while a sync is actively running and the
+    /// device is online. Paused, failed, up-to-date and offline states show text only.
+    ///
+    /// - Parameters:
+    ///   - progress: The aggregated sync progress.
+    ///   - connectivity: The current connectivity state.
+    /// - Returns: True only for `.syncing` while not offline.
+    static func showsSyncingArc(_ progress: OverallSyncProgress, connectivity: SyncConnectivityState) -> Bool {
+        progress.phase == .syncing && connectivity != .offline
+    }
+
     static func presentation(
         _ progress: OverallSyncProgress,
         artwork: ArtworkSyncProgress? = nil,

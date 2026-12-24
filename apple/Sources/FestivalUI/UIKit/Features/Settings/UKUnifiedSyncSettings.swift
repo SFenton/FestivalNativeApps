@@ -6,7 +6,12 @@ import UIKit
 /// UIKit owner for general sync progress and the structured domain rows.
 @MainActor
 final class UKUnifiedSyncSettings {
-    let overview = UKSettingsValueRow("Sync Status", value: "Up to Date", identifier: "fst.settings.sync.overview")
+    /// The decorative download arc beside "Syncing…" (owner decision 2026-12-23, R46):
+    /// strictly hidden from accessibility, so the row remains one static-text element
+    /// with its unchanged spoken value.
+    private let overviewArc = UKSyncDownloadArcView()
+    private let overviewStatus = UKLabel("Up to Date", style: .body, lines: 0, alignment: .right)
+    let overview: UKSettingsValueRow
     let progress: UKArtworkCacheProgressView
     let accordion: UKSettingsAccordionRow
     let now = UKSettingsButtons.prominent("Sync Now", font: UKFont.font(.body), identifier: "fst.settings.sync.now") {}
@@ -21,6 +26,7 @@ final class UKUnifiedSyncSettings {
     private var instrumentAccordionRow: UKSettingsAccordionRow?
     private var revealTask: Task<Void, Never>?
     private var revealed = false
+    private var overviewArcShown = false
     private var lastAnnouncedManualCompletion: Int
 
     init(session: FestivalSession, presenter: UIViewController, artwork: UKSettingsToggleRow) {
@@ -37,6 +43,19 @@ final class UKUnifiedSyncSettings {
         clearError.isHidden = true
         clearErrorRow = UKSettingsAccordionRow(isOpen: false) { clearError }
         storage = SyncDomainID.allCases.filter(\.ownsStorage).map { UKSettingsStorageRow(domain: $0) }
+        // The Sync Status value is the download arc beside the status text (8 pt gap,
+        // centred), mirroring the Service Info state row. The arc is decorative and
+        // hidden from accessibility; the row stays one static-text element. It is built
+        // before the row callbacks below because those closures capture `self`.
+        let statusValue = UIStackView(arrangedSubviews: [overviewArc, overviewStatus])
+        statusValue.spacing = 8
+        statusValue.alignment = .center
+        overview = UKSettingsValueRow(
+            "Sync Status", spokenValue: "Up to Date",
+            identifier: "fst.settings.sync.overview", value: statusValue
+        )
+        overviewArc.isHidden = true
+        overviewArc.accessibilityElementsHidden = true
         rows[.albumArt] = artwork
         var areaRows: [UIView] = [artwork]
         for setting in SyncDomainSettings.allCases where setting != .selectedInstrumentsOnly {
@@ -134,7 +153,17 @@ final class UKUnifiedSyncSettings {
             default: status = "Up to Date"
             }
         }
-        overview.setValue(status)
+        // Show the download arc only while syncing and online (shared predicate); the
+        // status text and the row's spoken value/identifier are unchanged.
+        let showsArc = SyncSettingsProgress.showsSyncingArc(state, connectivity: activity.connectivity)
+        if showsArc != overviewArcShown {
+            overviewArcShown = showsArc
+            overviewArc.isHidden = !showsArc
+            if showsArc { overviewArc.refreshAnimation() }
+        }
+        overviewStatus.text = status
+        overview.accessibilityValue = status
+        overview.setNeedsLayout()
         now.isEnabled = activity.connectivity != .offline && !activity.isManualSyncInFlight && !session.isClearingSyncedData
         instrumentAccordionRow?.follow(SyncDomainSettings.topSongLeaderboards.value())
         for row in storage {

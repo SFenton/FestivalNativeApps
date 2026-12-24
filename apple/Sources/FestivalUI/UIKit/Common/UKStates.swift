@@ -471,6 +471,84 @@ final class UKArcView: UIView {
     private static let restingAngle = -135.0 * .pi / 180
 }
 
+// MARK: - Sync download arc
+
+/// The sync busy composite: the app's standard small arc (24 pt diameter, 3 pt stroke)
+/// with a static, strictly decorative download glyph centred in its hole (owner decision
+/// 2026-12-23, R46 of `page-tools-and-nav-chrome`). The arc remains the app's standard
+/// small arc and the slot geometry is unchanged; the glyph is the owner-chosen
+/// differentiator that separates sync activity from generic loading, which stays a bare
+/// ``UKArcView``.
+///
+/// The glyph never moves (no symbol effect) and fades with the composite's alpha, so it
+/// adds zero motion. The busy-indicator contract is unchanged: forwards
+/// ``exposeAsActivityIndicator(label:identifier:)`` to the inner arc and exposes its
+/// carrier for visibility-driven accessibility toggling. Consumers: the header
+/// ``UKSyncActivityIndicator`` and the Sync Settings status row.
+final class UKSyncDownloadArcView: UIView {
+    /// The glyph's SF Symbol name. An owner override is a one-line change here.
+    static let glyphSymbolName = "arrow.down"
+
+    /// The glyph's symbol configuration (size and weight). An owner override is a
+    /// one-line change here.
+    static let glyphConfiguration = UIImage.SymbolConfiguration(pointSize: 11, weight: .semibold)
+
+    /// The standard small arc drawn inside the composite.
+    let arc = UKArcView(size: .small)
+
+    /// The hidden activity-indicator carrier, set by
+    /// ``exposeAsActivityIndicator(label:identifier:)``.
+    private(set) var activityIndicator: UIActivityIndicatorView?
+
+    private let glyph = UIImageView()
+
+    init() {
+        super.init(frame: CGRect(x: 0, y: 0, width: 24, height: 24))
+        glyph.translatesAutoresizingMaskIntoConstraints = false
+        glyph.image = UIImage(systemName: Self.glyphSymbolName, withConfiguration: Self.glyphConfiguration)
+        glyph.tintColor = BrandUIColors.textPrimary
+        glyph.contentMode = .scaleAspectFit
+        glyph.isAccessibilityElement = false
+        addSubview(arc)
+        addSubview(glyph)
+        // The arc carries its own 24x24 constraints; pinning the edges sizes the
+        // composite to the slot without a second intrinsic-size source.
+        NSLayoutConstraint.activate([
+            arc.leadingAnchor.constraint(equalTo: leadingAnchor),
+            arc.trailingAnchor.constraint(equalTo: trailingAnchor),
+            arc.topAnchor.constraint(equalTo: topAnchor),
+            arc.bottomAnchor.constraint(equalTo: bottomAnchor),
+            glyph.centerXAnchor.constraint(equalTo: centerXAnchor),
+            glyph.centerYAnchor.constraint(equalTo: centerYAnchor),
+            // Stay inside the 18 pt hole (24 pt diameter minus the 3 pt stroke).
+            glyph.widthAnchor.constraint(lessThanOrEqualToConstant: 18),
+            glyph.heightAnchor.constraint(lessThanOrEqualToConstant: 18),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    /// Speaks the inner arc as a busy indicator named `label` (see
+    /// ``UKArcView/exposeAsActivityIndicator(label:identifier:)``) and captures the
+    /// carrier so the header can toggle its accessibility with visibility.
+    ///
+    /// - Parameters:
+    ///   - label: The spoken name ("Syncing").
+    ///   - identifier: Accessibility identifier of the named busy indicator.
+    func exposeAsActivityIndicator(label: String, identifier: String? = nil) {
+        arc.exposeAsActivityIndicator(label: label, identifier: identifier)
+        activityIndicator = arc.subviews.compactMap { $0 as? UIActivityIndicatorView }.first
+    }
+
+    /// Refreshes the inner arc's repeating animation from the shared wall clock.
+    ///
+    /// - Parameter sceneActive: An explicit scene state, or nil to read the owning window.
+    func refreshAnimation(sceneActive: Bool? = nil) {
+        arc.refreshAnimation(sceneActive: sceneActive)
+    }
+}
+
 // MARK: - Service status
 
 /// The full-page service status (``ServiceStatusView``): symbol, heading, message, a

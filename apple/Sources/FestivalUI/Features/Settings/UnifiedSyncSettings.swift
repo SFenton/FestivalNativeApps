@@ -33,8 +33,22 @@ struct UnifiedSyncSettings: View {
     var body: some View {
         let _ = settingsRevision
         FestivalGlassSection("Sync", headerIdentifier: "fst.settings.sync.section.sync") {
+            // The download arc beside "Syncing…" (owner decision 2026-12-23, R46): the
+            // shared predicate gates it, the composite is decorative and the row stays
+            // one static-text element with its unchanged spoken value.
             SettingsValueRow("Sync Status", detail: statusDetail, spokenValue: statusSpoken,
-                identifier: "fst.settings.sync.overview") { Text(status) }
+                identifier: "fst.settings.sync.overview") {
+                if SyncSettingsProgress.showsSyncingArc(
+                    session.syncActivity.progress, connectivity: session.syncActivity.connectivity
+                ) {
+                    HStack(spacing: 8) {
+                        FestivalSyncDownloadArc()
+                        Text(status)
+                    }
+                } else {
+                    Text(status)
+                }
+            }
             FestivalAccordionContent(progressAccordion) {
                 let progress = session.syncActivity.progress
                 let presentation = SyncSettingsProgress.presentation(

@@ -1,4 +1,5 @@
 import Testing
+import Observation
 import FestivalCore
 @testable import FestivalUI
 
@@ -10,6 +11,24 @@ import FestivalCore
     #expect(action.title == "Open Sync Settings")
     #expect(action.identifier == "fst.offline-unavailable.open-sync-settings")
     #expect(StatusAction.none.handler == nil)
+}
+
+@MainActor
+@Test func syncSettingsStatusArcPredicateIsSyncingAndOnline() {
+    // The shared rule behind both Settings-row implementations (owner decision
+    // 2026-12-23, R46): the download arc shows only for an active run while online.
+    let syncing = OverallSyncProgress(phase: .syncing)
+    #expect(SyncSettingsProgress.showsSyncingArc(syncing, connectivity: .online))
+    #expect(SyncSettingsProgress.showsSyncingArc(syncing, connectivity: .unknown))
+    #expect(!SyncSettingsProgress.showsSyncingArc(syncing, connectivity: .offline))
+    for phase in [OverallSyncProgress.Phase.idle, .paused(.itemsUnavailable), .failed, .complete] {
+        #expect(!SyncSettingsProgress.showsSyncingArc(
+            OverallSyncProgress(phase: phase), connectivity: .online
+        ))
+        #expect(!SyncSettingsProgress.showsSyncingArc(
+            OverallSyncProgress(phase: phase), connectivity: .offline
+        ))
+    }
 }
 
 @MainActor
@@ -188,6 +207,67 @@ struct MacSyncSettingsAccessibilityTests {
     #expect(error.role == "AXStaticText" || error.role == "AXUnknown")
     #expect(SyncSettingsClearError(message: nil).message == nil)
 }
+
+@MainActor
+@Test func macSyncDownloadArcCompositeIsLitAndHiddenFromAccessibility() async throws {
+    let size = CGSize(width: 24, height: 24)
+    let host = nativeHostedView(FestivalSyncDownloadArc(), size: size)
+    let window = nativeHostedWindow(host, size: size)
+    defer { window.orderOut(nil) }
+    // The standard small arc plus the decorative glyph draw white ink in the slot.
+    let lit = try await nativeHostedSettle(host, animationGrace: .milliseconds(100)) {
+        (try? maxLuminance(in: nativeHostedImage(host))) ?? 0 > 80
+    }
+    #expect(maxLuminance(in: lit) > 80)
+    // Strictly decorative: no busy-indicator carrier and no glyph element of its own
+    // (an unhidden SF Symbol image would surface one).
+    let nodes = macAccessibilityTree(host)
+    #expect(nodes.first { $0.identifier == "fst.shell.sync-activity" } == nil)
+    #expect(nodes.allSatisfy { !$0.spokenName.lowercased().contains("arrow") })
+}
+
+@MainActor
+@Test func macSyncSettingsStatusRowShowsDownloadArcOnlyWhileSyncing() async throws {
+    let connectivity = SyncRowTestConnectivity(.online)
+    let session = FestivalSession(factory: { throw FestivalAPIError.invalidResource }, syncConnectivity: connectivity)
+    let size = CGSize(width: 520, height: 760)
+    let host = nativeHostedView(UnifiedSyncSettings(session: session), size: size)
+    let window = nativeHostedWindow(host, size: size)
+    defer { window.orderOut(nil) }
+
+    func overviewNode() -> MacAXNode? {
+        macAccessibilityTree(host).first { $0.identifier == "fst.settings.sync.overview" }
+    }
+    // Idle: one static-text row reading "Up to Date", exactly as before the arc.
+    try await nativeHostedSettle(host) { overviewNode() != nil }
+    let idle = try #require(overviewNode())
+    #expect(idle.value == "Up to Date")
+    #expect(idle.role == "AXStaticText" || idle.role == "AXUnknown")
+
+    // Syncing while online: the shared predicate swaps the value to "Syncing…" with the
+    // decorative arc; the row's identifier, static-text role and spoken-value contract hold.
+    let engine = SyncRowTestEngine(.selectedProfileScores)
+    session.syncActivity.register(engine)
+    engine.activity = .syncing(nil)
+    session.syncActivity.register(engine)
+    try await nativeHostedSettle(host, animationGrace: .milliseconds(150)) {
+        overviewNode()?.value.contains("Syncing") == true
+    }
+    let syncing = try #require(overviewNode())
+    #expect(syncing.identifier == "fst.settings.sync.overview")
+    #expect(syncing.role == "AXStaticText" || syncing.role == "AXUnknown")
+    #expect(syncing.value == "Syncing…, Selected Player & Band Scores")
+    // The arc adds no accessibility element of its own.
+    #expect(!macAccessibilityTree(host).contains { $0.spokenName.lowercased().contains("arrow") })
+
+    // Offline forces the text-only state even mid-sync.
+    connectivity.state = .offline
+    session.syncActivity.refreshConnectivity()
+    try await nativeHostedSettle(host, animationGrace: .milliseconds(150)) {
+        overviewNode()?.value.hasPrefix("Offline") == true
+    }
+    #expect(overviewNode()?.value == "Offline, Waiting for network connection.")
+}
 }
 #endif
 
@@ -195,18 +275,21 @@ struct MacSyncSettingsAccessibilityTests {
 import UIKit
 import QuartzCore
 @MainActor
-@Test func ukSyncIndicatorReservesSlotAndOnlyExposesActiveArc() {
+@Test func ukSyncIndicatorReservesSlotAndOnlyExposesActiveArc() throws {
     let indicator = UKSyncActivityIndicator()
     #expect(indicator.alpha == 0)
     #expect(!indicator.isUserInteractionEnabled)
+    let composite = try #require(indicator.subviews.compactMap { $0 as? UKSyncDownloadArcView }.first)
     indicator.setVisible(true, animated: false)
     #expect(indicator.alpha == 1)
-    #expect(indicator.subviews.first?.subviews.first?.isAccessibilityElement == true)
-    #expect(indicator.subviews.first?.subviews.first?.accessibilityLabel == "Syncing")
+    #expect(composite.activityIndicator?.isAccessibilityElement == true)
+    #expect(composite.activityIndicator?.accessibilityLabel == "Syncing")
+    // The download glyph is strictly decorative: never its own accessibility element.
+    #expect(composite.subviews.compactMap { $0 as? UIImageView }.allSatisfy { !$0.isAccessibilityElement })
     indicator.setVisible(false, animated: false)
     #expect(indicator.alpha == 0)
     #expect(!indicator.isHidden)
-    #expect(indicator.subviews.first?.subviews.first?.isAccessibilityElement == false)
+    #expect(composite.activityIndicator?.isAccessibilityElement == false)
 
     indicator.setMode(.offline, animated: false)
     #expect(indicator.alpha == 1)
@@ -233,19 +316,21 @@ import QuartzCore
 }
 
 @MainActor
-@Test func ukSyncIndicatorForcedHidesCommitOpacityWithoutWaitingForFade() {
+@Test func ukSyncIndicatorForcedHidesCommitOpacityWithoutWaitingForFade() throws {
     let indicator = UKSyncActivityIndicator()
+    let composite = try #require(indicator.subviews.compactMap { $0 as? UKSyncDownloadArcView }.first)
     indicator.setVisible(true, animated: false)
     #expect(indicator.alpha == 1)
     indicator.setVisible(false, animated: false)
     #expect(indicator.alpha == 0)
     #expect(!indicator.isHidden)
-    #expect(indicator.subviews.first?.subviews.first?.isAccessibilityElement == false)
+    #expect(composite.activityIndicator?.isAccessibilityElement == false)
 }
 
 @MainActor
 @Test func ukSyncIndicatorForcedHideInterruptsRunningFadeAndInvalidatesCompletion() async throws {
     let indicator = UKSyncActivityIndicator()
+    let composite = try #require(indicator.subviews.compactMap { $0 as? UKSyncDownloadArcView }.first)
     indicator.setVisible(true, animated: false)
     indicator.setVisible(false, animated: true)
     let animation = CABasicAnimation(keyPath: "opacity")
@@ -260,7 +345,7 @@ import QuartzCore
     try await Task.sleep(for: .milliseconds(400))
     #expect(indicator.alpha == 0)
     #expect(!indicator.isHidden)
-    #expect(indicator.subviews.first?.subviews.first?.isAccessibilityElement == false)
+    #expect(composite.activityIndicator?.isAccessibilityElement == false)
     indicator.setVisible(true, animated: false)
     #expect(!indicator.isHidden)
     #expect(indicator.alpha == 1)
@@ -310,6 +395,77 @@ import QuartzCore
 }
 
 @MainActor
+@Test func ukSyncSettingsStatusRowShowsDownloadArcOnlyWhileSyncing() throws {
+    let connectivity = SyncRowTestConnectivity(.online)
+    let session = FestivalSession(factory: { throw FestivalAPIError.invalidResource }, syncConnectivity: connectivity)
+    let artwork = UKSettingsToggleRow(title: "Album Art Sync", key: "fst.settings.syncEnabled",
+        default: true, identifier: "fst.settings.sync")
+    let settings = UKUnifiedSyncSettings(session: session, presenter: UIViewController(), artwork: artwork)
+    let overview = settings.overview
+    // The row stays one static-text element; its identifier and spoken value never change.
+    #expect(overview.isAccessibilityElement)
+    #expect(overview.accessibilityTraits.contains(.staticText))
+    #expect(overview.accessibilityIdentifier == "fst.settings.sync.overview")
+    #expect(overview.accessibilityValue == "Up to Date")
+    let stack = try #require(overview.subviews.compactMap { $0 as? UIStackView }.first)
+    let arc = try #require(stack.arrangedSubviews.compactMap { $0 as? UKSyncDownloadArcView }.first)
+    let statusLabel = try #require(stack.arrangedSubviews.compactMap { $0 as? UILabel }.first)
+    #expect(stack.spacing == 8)
+    #expect(stack.alignment == .center)
+    // The composite is decorative: hidden from accessibility, no element of its own.
+    #expect(arc.accessibilityElementsHidden)
+    #expect(!arc.isAccessibilityElement)
+    // Idle: no arc, text-only value as before.
+    #expect(arc.isHidden)
+    #expect(statusLabel.text == "Up to Date")
+
+    // Syncing while online: the download arc appears beside "Syncing…".
+    let engine = SyncRowTestEngine(.selectedProfileScores)
+    session.syncActivity.register(engine)
+    engine.activity = .syncing(nil)
+    session.syncActivity.register(engine)
+    settings.sync()
+    #expect(!arc.isHidden)
+    #expect(statusLabel.text == "Syncing…")
+    #expect(overview.accessibilityValue == "Syncing…")
+    #expect(overview.accessibilityIdentifier == "fst.settings.sync.overview")
+
+    // Offline forces the text-only "Offline" state even mid-sync.
+    connectivity.state = .offline
+    session.syncActivity.refreshConnectivity()
+    settings.sync()
+    #expect(arc.isHidden)
+    #expect(statusLabel.text == "Offline")
+    #expect(overview.accessibilityValue == "Offline")
+
+    // Back online mid-sync: the arc returns.
+    connectivity.state = .online
+    session.syncActivity.refreshConnectivity()
+    settings.sync()
+    #expect(!arc.isHidden)
+    #expect(statusLabel.text == "Syncing…")
+
+    // Completion, paused and failed states never show the arc.
+    engine.activity = .idle(lastCompleted: Date())
+    session.syncActivity.register(engine)
+    settings.sync()
+    #expect(arc.isHidden)
+    #expect(statusLabel.text == "Up to Date")
+
+    engine.activity = .paused(.itemsUnavailable)
+    session.syncActivity.register(engine)
+    settings.sync()
+    #expect(arc.isHidden)
+    #expect(statusLabel.text == "Sync Incomplete")
+
+    engine.activity = .failed
+    session.syncActivity.register(engine)
+    settings.sync()
+    #expect(arc.isHidden)
+    #expect(statusLabel.text == "Sync Failed")
+}
+
+@MainActor
 @Test func ukStructuredClearErrorIsVisibleAndClearsOnlyAfterSuccess() {
     let session = FestivalSession(factory: { throw FestivalAPIError.invalidResource })
     let artwork = UKSettingsToggleRow(title: "Album Art Sync", key: "fst.settings.syncEnabled",
@@ -328,3 +484,26 @@ import QuartzCore
     #expect(settings.clearError.text == nil)
 }
 #endif
+
+// MARK: - Status row arc fixtures
+
+/// Minimal connectivity source for the Sync Status row arc tests. This file also compiles
+/// into the iOS unit-test target, whose source list does not include `SyncSettingsTests.swift`
+/// where the shared sync fixtures live (the per-file fixture pattern the other engine test
+/// files follow).
+@MainActor @Observable private final class SyncRowTestConnectivity: SyncConnectivitySource {
+    var state: SyncConnectivityState
+    init(_ state: SyncConnectivityState) { self.state = state }
+}
+
+/// Minimal domain engine driving `SyncActivityCenter` progress from a test.
+@MainActor @Observable private final class SyncRowTestEngine: SyncDomainEngine {
+    let domain: SyncDomainID
+    var activity: SyncDomainActivity = .idle(lastCompleted: nil)
+    var lastCompleted: Date?
+    var isColdOrBulk = false
+    init(_ domain: SyncDomainID) { self.domain = domain }
+    func syncNow() { activity = .syncing(nil) }
+    func cancelForClear() { activity = .idle(lastCompleted: nil) }
+    func clear() async -> SyncClearResult { .cleared }
+}
