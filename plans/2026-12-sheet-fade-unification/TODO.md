@@ -209,6 +209,68 @@ legacy code.
       de-dup/fast-path design is already documented in scroll-edge.md "Apple mask
       stability (#383)").
 
+## Phase 5 — Duo sheet presentation unification (owner, 2026-12-26: "1 & 2a")
+
+Goal: What's New and Privacy Policy present identically on the same window — one
+canonical `DeviceLayout` read decides coverage and sizing; What's New becomes a sheet
+on every Duo pose (the folded-Duo cover was a width-class side effect, never an
+explicit owner decision). iPhone and iPad keep the documented full-screen cover.
+The material difference (Privacy glass vs What's New opaque `cardBackground`) is a
+Phase 0 constraint and stays; flagged to the owner, not part of this change.
+
+- [x] Owner decision recorded: **B + 2a** — both modals decide coverage/sizing from one
+      canonical `DeviceLayout` read; What's New is a sheet on every Duo pose.
+- [x] `WhatsNewPresentationStyle.usesSheet` → `layout.pose != .standard` (all Duo poses →
+      sheet; iPhone/iPad/standard-pose windows → cover), with the owner-refined doc.
+- [x] `UKSheet.present` sizes from `presenter.ukWindowLayout.windowWidthClass` (the
+      shell's published layout — the same one every coverage decision reads), not the
+      presenter's trait, so a sheet never sizes from a re-classified window.
+- [x] `UKWhatsNew.make` decouples `regularWidth` (`layout.windowWidthClass == .regular`)
+      from coverage (`usesSheet`), so the folded Duo gets the `.pageSheet` form, matching
+      Privacy Policy there. Both consumers (SwiftUI `whatsNewPresentation`, UIKit
+      `UKWhatsNew.make`) read the same policy.
+- [x] `WhatsNewPresentationStyleTests` rewritten (folded + book poses → sheet; iPhone/iPad
+      → cover; pose assertions) and **registered in `apple/project.yml`** — the file was
+      dead/unwired before; `xcodegen generate` after the edit.
+- [x] Flake root-caused: `PinnedRowFadeEngineTests.scrollOffsetDepthMatchesLegacy`
+      (`fadeDepth == 0`) was **pre-existing** (reproduced on a clean tree with the changes
+      stashed). Cause: simulator app-container pollution —
+      `fst.accessibility.lessTransparency => true` in the container plist made
+      `UKAccessibility.hardEdge` true → fade depth 0. No repo test pollutes
+      `UserDefaults.standard` (all use isolated suites or defer-restore); the pollution
+      came from an app run/screenshot session. Key removed via Python plistlib (plutil
+      mis-parses dotted keys; `simctl spawn defaults read` misleadingly says "Domain not
+      found" — the app domain lives in the container, not top-level Preferences). Sim
+      system `com.apple.Accessibility` verified clean.
+- [x] `scrollOffsetDepthMatchesLegacy` hardened hermetically: saves, sets both
+      `fst.accessibility.*` keys to `false` and restores in `defer` (the sibling
+      `hardEdgeGivesZeroDepth` pattern) — cannot recur from simulator state.
+- [x] All four suites green after hardening: **21 passed, 0 failed** (27.3, iphone
+      74DBB2B3).
+- [x] Guards: `pattern_guard.py` 0 errors / 2 pre-existing warnings; `check_docs.py`
+      0 errors / 8 pre-existing warnings.
+- [x] Docs: modal-shell.md R12 contrast bullet (sheet on every Duo pose, owner
+      2026-12-26; one canonical `DeviceLayout` read); whats-new/ios.md new decision
+      bullet + Tests mention; `contracts/patterns.json` checked — the modal-shell
+      summary never mentions What's New coverage, no change needed. apple-hig skill is
+      not installed on this host; HIG references cited are the ones already established
+      in modal-shell.md (Sheets, Modality, Designing for iPhone Duo).
+- [x] Visual verification on the Duo sim (alias `duo`, 1E71F09C), `ios_sim.py drive`
+      with `FST_DEBUG_DUO_POSE=unfolded-portrait` and `half-portrait`: **both modals
+      present as inset sheets with identical geometry** in both poses — same rounded
+      card, margins and top offset, page visible around the edges (captures in
+      `…/T/opencode/duo-sheet-verify/{privacy,whatsnew}-{unfolded,half}.png`). The
+      material difference shows as designed (Privacy glass-dark vs What's New opaque
+      `cardBackground`).
+- [x] Folded-Duo pose: **no sim pose override exists** (`FST_DEBUG_DUO_POSE` supports
+      only the two portrait poses) and Device Hub UI scripting (`--set-pose`) is
+      blocked — the host app lacks the macOS Accessibility grant, and granting it
+      requires quitting/reopening the host. Folded parity therefore rests on
+      `WhatsNewPresentationStyleTests.duoFoldedAndBookPosesUseASheet`; a physical-Duo
+      redeploy was offered to the user for visual confirmation.
+- [x] Commits: test hardening `3123d3c14`; unification (code + tests + project.yml)
+      `b5d611549`; docs (this record) follow. Branch push/PR remains the user's call.
+
 ## Backlog (add as it comes)
 
 - [x] Deploy current build to the physical Duo (`00008160-000E30D934C00036`):
