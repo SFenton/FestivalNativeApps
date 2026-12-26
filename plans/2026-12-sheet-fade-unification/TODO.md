@@ -269,7 +269,12 @@ Phase 0 constraint and stays; flagged to the owner, not part of this change.
       `WhatsNewPresentationStyleTests.duoFoldedAndBookPosesUseASheet`; a physical-Duo
       redeploy was offered to the user for visual confirmation.
 - [x] Commits: test hardening `3123d3c14`; unification (code + tests + project.yml)
-      `b5d611549`; docs (this record) follow. Branch push/PR remains the user's call.
+      `b5d611549`; docs `b75c00d0a`; this deploy record follows. Branch push/PR
+      remains the user's call.
+- [x] Physical-Duo redeploy for the folded-pose confirmation: Release build from head
+      `b75c00d0a` (BUILD SUCCEEDED, 98.8 s), **install OK**; launch denied — device
+      locked (exit 6). User launches it themselves from the Home screen; the folded-
+      pose visual check is theirs.
 
 ## Backlog (add as it comes)
 
