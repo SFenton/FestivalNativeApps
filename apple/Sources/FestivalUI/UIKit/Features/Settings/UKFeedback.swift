@@ -30,7 +30,6 @@ final class UKFeedbackFormViewController: UIViewController, UKModalScrollProvidi
     private let column = UIStackView()
     private var contentLayout: UKFormContentLayout?
     private var rowFade: UKPinnedFadeStack?
-    private var fadeObserver: UKAccessibilityObserver?
     private var settledWidth: CGFloat = 0
     private let formHolder = UIView()
     private let formPanes = UKHingeColumnsView()
@@ -172,7 +171,6 @@ final class UKFeedbackFormViewController: UIViewController, UKModalScrollProvidi
         contentLayout = UKFormContentLayout(column, in: scroll, bottom: 40, maximumWidth: UKSettingsScrollPage.columnWidth)
         rowFade = UKPinnedFadeStack(container: column, in: scroll)
         scroll.didLayOutRows = { [weak self] in self?.rowFade?.update() }
-        fadeObserver = UKAccessibilityObserver { [weak self] in self?.rowFade?.update() }
         buildForm()
         buildStatus()
         installMediaDrop()

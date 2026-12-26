@@ -135,7 +135,6 @@ final class UKPrivacyPolicyViewController:
     private let policy: PrivacyPolicy
     private lazy var content = UKPrivacyPolicyContent.make(policy: policy, includeSections: false)
     private var rowFade: UKPinnedFadeStack?
-    private var fadeObserver: UKAccessibilityObserver?
     private var nextSection = 0
     private var opening: Task<Void, Never>?
     private var settledWidth: CGFloat = 0
@@ -174,7 +173,6 @@ final class UKPrivacyPolicyViewController:
         )
         rowFade = UKPinnedFadeStack(container: content, in: scrollView)
         scrollView.didLayOutRows = { [weak self] in self?.rowFade?.update() }
-        fadeObserver = UKAccessibilityObserver { [weak self] in self?.rowFade?.update() }
         ukRegisterScrollReflow(scrollView, source: self)
         if UKAccessibility.reduceMotion || UIAccessibility.isVoiceOverRunning { appendRemainder(); return }
         if nextSection < policy.sections.count { appendNext() }

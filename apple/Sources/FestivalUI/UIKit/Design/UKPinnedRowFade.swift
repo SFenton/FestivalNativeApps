@@ -200,6 +200,7 @@ final class UKPinnedFadeStack {
     private weak var scroll: UIScrollView?
     private var rows: [ObjectIdentifier: Row] = [:]
     private var offsetObservation: NSKeyValueObservation?
+    private var settingsObserver: UKAccessibilityObserver?
 
     /// Creates a direct-row adapter for a sheet content column.
     ///
@@ -218,6 +219,13 @@ final class UKPinnedFadeStack {
             offsetObservation = scroll.observe(\.contentOffset, options: [.new]) { [weak self] _, _ in
                 MainActor.assumeIsolated { self?.updateMasksOnly() }
             }
+        }
+        // Accessibility-setting changes (Reduce Motion, Less Transparency, VoiceOver)
+        // re-run the fade so they take effect immediately. `update()` owns the iOS 26
+        // gate, so this is a no-op refresh on 26+. Owning the observer here keeps the
+        // driver whole and lets each heading-less sheet consumer drop its own wiring.
+        settingsObserver = UKAccessibilityObserver { [weak self] in
+            self?.update()
         }
     }
 

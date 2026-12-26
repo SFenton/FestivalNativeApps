@@ -90,7 +90,6 @@ class UKFormViewController: UIViewController, UKModalScrollProviding {
     private static let afterFooterSpacing: CGFloat = 23
     private var contentLayout: UKFormContentLayout?
     private var rowFade: UKPinnedFadeStack?
-    private var fadeObserver: UKAccessibilityObserver?
 
     /// A collection view with no items, so the scrolling form is addressable as the list the
     /// SwiftUI `Form` is (XCUITest finds `Form` content in a table or collection view).
@@ -132,7 +131,6 @@ class UKFormViewController: UIViewController, UKModalScrollProviding {
         (scroll as? UKPinnedFadeCollectionView)?.didLayOutRows = { [weak self] in
             self?.rowFade?.update()
         }
-        fadeObserver = UKAccessibilityObserver { [weak self] in self?.rowFade?.update() }
         #if DEBUG
         let measurement = UIKitLayoutCostProbe.begin(.formBuild)
         defer { UIKitLayoutCostProbe.end(measurement) }
