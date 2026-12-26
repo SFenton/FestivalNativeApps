@@ -20,6 +20,20 @@ struct PinnedRowFadeEngineTests {
 
     @Test("A sheet fade preserves the legacy scroll-offset depth")
     func scrollOffsetDepthMatchesLegacy() throws {
+        // Hermetic: the legacy depth assumes no hard edge (scroll-edge R7), so the in-app
+        // Reduce Transparency / Increase Contrast reads must be off. A prior app run or an
+        // interrupted test can leave them set in the app's standard defaults; clear them for
+        // this test and restore whatever was there (the sibling hard-edge test does the same).
+        let keys = ["fst.accessibility.lessTransparency", "fst.accessibility.moreContrast"]
+        let saved = keys.map { ($0, UserDefaults.standard.object(forKey: $0)) }
+        defer {
+            for (key, value) in saved {
+                if let value { UserDefaults.standard.set(value, forKey: key) }
+                else { UserDefaults.standard.removeObject(forKey: key) }
+            }
+        }
+        for key in keys { UserDefaults.standard.set(false, forKey: key) }
+
         let scroll = UIScrollView(frame: CGRect(x: 0, y: 0, width: 390, height: 300))
         scroll.contentInsetAdjustmentBehavior = .never
         scroll.contentInset = UIEdgeInsets(top: 56, left: 0, bottom: 0, right: 0)
