@@ -915,8 +915,10 @@ final class UKWhatsNewBulletCell: UKSelfSizingCell, UKBindingKeyed, UKPinnedFade
 @MainActor
 enum UKWhatsNew {
     /// The sheet's navigation controller, configured as ``View/whatsNewPresentation``: a full
-    /// cover on iPhone, a centred sheet on the iPhone Duo inner display (and wherever
-    /// ``WhatsNewPresentationStyle`` says so).
+    /// cover on iPhone and iPad, a sheet on every iPhone Duo pose (``WhatsNewPresentationStyle``).
+    /// The sheet's form/page style comes from the layout's window width class — the same
+    /// published layout ``UKSheet/present(_:from:title:closeIdentifier:size:sizing:coverage:onClose:completion:)``
+    /// reads — so What's New and Privacy Policy size identically on the same window.
     ///
     /// - Parameters:
     ///   - layout: The window's layout.
@@ -927,11 +929,12 @@ enum UKWhatsNew {
     {
         let version = WhatsNewGate.appVersion()
         let page = UKWhatsNewViewController(version: version, onDismiss: onDismiss)
+        let usesSheet = WhatsNewPresentationStyle.usesSheet(layout)
         let sheet = UKSheet.make(
             page, title: WhatsNewSheet.title(version: version), closeIdentifier: "fst.whats-new.close",
             size: .large,
-            regularWidth: WhatsNewPresentationStyle.usesSheet(layout),
-            coverage: WhatsNewPresentationStyle.usesSheet(layout) ? .sheet : .fullScreen,
+            regularWidth: layout.windowWidthClass == .regular,
+            coverage: usesSheet ? .sheet : .fullScreen,
             onClose: onDismiss
         )
         sheet.view.backgroundColor = BrandUIColors.cardBackground

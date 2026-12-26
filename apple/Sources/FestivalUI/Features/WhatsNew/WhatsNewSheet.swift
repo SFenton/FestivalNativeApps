@@ -149,11 +149,13 @@ private struct WhatsNewSectionView: View {
 // MARK: - Presentation
 
 extension View {
-    /// Present What's New full height: a cover on iPhone (no rounded sheet corners over
-    /// the page), a large sheet elsewhere. On the iPhone Duo inner display a centered
-    /// sheet instead, like the app's other modals there (HIG iPhone Duo: inner sheets
-    /// are centered with horizontal bars; a cover stretched the iPhone page over the
-    /// whole open display).
+    /// Present What's New full height: a cover on iPhone and iPad (no rounded sheet corners
+    /// over the page), a large sheet elsewhere. On **every** iPhone Duo pose — the folded
+    /// outer display, the unfolded inner display and the book/tent fold — a centered sheet
+    /// instead, matching the app's other modals (Privacy Policy) on the same window
+    /// (owner, 2026-12-26; HIG iPhone Duo: inner sheets are centered with horizontal bars;
+    /// a cover stretched the iPhone page over the whole open display). ``WhatsNewPresentationStyle``
+    /// decides the coverage from the one published ``DeviceLayout``.
     ///
     /// - Parameters:
     ///   - isPresented: Presentation binding.
@@ -178,12 +180,20 @@ extension View {
 
 /// Which presentation What's New uses on iOS.
 enum WhatsNewPresentationStyle {
-    /// Whether to use a centered sheet: the iPhone Duo inner display (a hinged pose at
-    /// regular width). iPhone, the folded Duo and iPad keep the full-screen cover.
+    /// Whether to use a centered sheet: every iPhone Duo pose — the folded outer display,
+    /// the unfolded inner display and the book/tent fold — so the changelog matches the
+    /// other Settings modals (Privacy Policy) on the same window (owner, 2026-12-26,
+    /// refining the 2026-09-28 iPhone cover). iPhone, iPad and other standard-pose
+    /// windows keep the full-screen cover ("a cover stretched the iPhone page";
+    /// [modal-shell](../../../../.agents/patterns/modal-shell.md) R12).
+    ///
+    /// Coverage is this modal's decision; the sheet's form/page style comes from the same
+    /// layout's ``DeviceLayout/windowWidthClass`` — the one published layout every
+    /// coverage and sizing decision reads — so the two never diverge by input.
     ///
     /// - Parameter layout: The window's published layout.
-    /// - Returns: True on the Duo inner display.
+    /// - Returns: True on every iPhone Duo pose.
     nonisolated static func usesSheet(_ layout: DeviceLayout) -> Bool {
-        layout.pose != .standard && layout.windowWidthClass == .regular
+        layout.pose != .standard
     }
 }

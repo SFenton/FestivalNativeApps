@@ -308,7 +308,11 @@ enum UKSheet {
         size: FestivalSheetSize = .large, sizing: FestivalSheetSizing = .automatic,
         coverage: FestivalModalCoverage = .sheet, onClose: (() -> Void)? = nil, completion: (() -> Void)? = nil
     ) -> UKSheetNavigationController {
-        let regular = presenter.traitCollection.horizontalSizeClass == .regular
+        // One source of truth for sheet sizing: the shell's published DeviceLayout — the
+        // same layout every coverage decision (WhatsNewPresentationStyle, SongPathsPolicy)
+        // reads — not the presenter's trait, so a sheet never sizes from a window the
+        // layout has already re-classified (modal-shell R12).
+        let regular = presenter.ukWindowLayout.windowWidthClass == .regular
         // The sheet's glass chrome takes its style from the window, which the app delegate
         // makes dark at launch; this covers a window created elsewhere (the Design gallery).
         presenter.view.window?.overrideUserInterfaceStyle = .dark
