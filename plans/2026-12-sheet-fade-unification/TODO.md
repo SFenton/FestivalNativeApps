@@ -211,9 +211,11 @@ legacy code.
 
 ## Backlog (add as it comes)
 
-- [ ] (optional) Retry physical Duo launch once the device is unlocked:
-      `python3 tools/deploy_app.py deploy duo-device --no-build --json`
-      (last attempt exit 6 = device locked).
+- [x] Deploy current build to the physical Duo (`00008160-000E30D934C00036`):
+      `deploy_app.py deploy duo-device --json` — full Release build from head
+      `fc502ec3c` (BUILD SUCCEEDED, 114 s), install OK, launch OK
+      (`installed: true`, `launched: true`). The earlier exit 6 (device locked)
+      is resolved.
 
 ---
 
