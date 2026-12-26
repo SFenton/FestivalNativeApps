@@ -105,7 +105,13 @@ struct PinnedRowFadeEngineTests {
         scroll.contentOffset = CGPoint(x: 0, y: -26)
         scroll.layoutIfNeeded()
         fade.update()
-        #expect(rows.first?.layer.mask is CAGradientLayer)
+        if #available(iOS 26.0, *) {
+            // The native UKScrollEdge owns the header fade; legacy masks stay off.
+            #expect(rows.allSatisfy { $0.layer.mask == nil })
+            #expect(fade.debugLayerWriteCount == 0)
+        } else {
+            #expect(rows.first?.layer.mask is CAGradientLayer)
+        }
         #expect(rows.allSatisfy { !$0.accessibilityElementsHidden })
 
         let writes = fade.debugLayerWriteCount
@@ -115,6 +121,61 @@ struct PinnedRowFadeEngineTests {
             fade.update()
         }
         #expect(fade.debugLayerWriteCount == writes)
+    }
+
+    @Test("Scroll view layoutSubviews does not fire on a content-offset change without layoutIfNeeded")
+    func layoutSubviewsDoesNotFireOnScroll() throws {
+        let scroll = UKPinnedFadeScrollView(frame: CGRect(x: 0, y: 0, width: 390, height: 300))
+        scroll.contentInsetAdjustmentBehavior = .never
+        scroll.contentInset = UIEdgeInsets(top: 56, left: 0, bottom: 0, right: 0)
+        scroll.contentSize = CGSize(width: 390, height: 900)
+        let row = UIView(frame: CGRect(x: 0, y: 0, width: 390, height: 60))
+        scroll.addSubview(row)
+        var calls = 0
+        scroll.didLayOutRows = { calls += 1 }
+        let window = host(scroll)
+        defer { window.isHidden = true }
+        calls = 0
+        scroll.setContentOffset(CGPoint(x: 0, y: 0), animated: false)
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.3))
+        #expect(calls == 0, "layoutSubviews fired on scroll; calls=\(calls) bounds=\(scroll.bounds)")
+    }
+
+    @Test("Stack fade follows a content-offset change without a layout pass")
+    func stackFadeFollowsContentOffsetWithoutLayout() throws {
+        let scroll = UKPinnedFadeScrollView(frame: CGRect(x: 0, y: 0, width: 390, height: 300))
+        scroll.contentInsetAdjustmentBehavior = .never
+        scroll.contentInset = UIEdgeInsets(top: 56, left: 0, bottom: 0, right: 0)
+        scroll.contentSize = CGSize(width: 390, height: 800)
+        let stack = UIStackView(arrangedSubviews: (0..<12).map { index in
+            let row = UIView()
+            row.accessibilityIdentifier = "fst.stack.offset.row.\(index)"
+            row.heightAnchor.constraint(equalToConstant: 60).isActive = true
+            return row
+        })
+        stack.axis = .vertical
+        stack.frame = CGRect(x: 0, y: 0, width: 390, height: 720)
+        scroll.addSubview(stack)
+        let fade = UKPinnedFadeStack(container: stack, in: scroll)
+        scroll.didLayOutRows = { fade.update() }
+        let window = host(scroll)
+        defer { window.isHidden = true }
+        scroll.contentOffset = CGPoint(x: 0, y: -56)
+        scroll.layoutIfNeeded()
+        fade.update()
+        #expect(stack.arrangedSubviews.allSatisfy { $0.layer.mask == nil })
+
+        scroll.setContentOffset(CGPoint(x: 0, y: -26), animated: false)
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.3))
+
+        if #available(iOS 26.0, *) {
+            // The native UKScrollEdge owns the header fade; legacy masks stay off.
+            #expect(stack.arrangedSubviews.allSatisfy { $0.layer.mask == nil })
+            #expect(fade.debugLayerWriteCount == 0)
+        } else {
+            #expect(stack.arrangedSubviews.first?.layer.mask is CAGradientLayer)
+            #expect(fade.debugLayerWriteCount > 0)
+        }
     }
 
     private func host(_ view: UIView) -> UIWindow {

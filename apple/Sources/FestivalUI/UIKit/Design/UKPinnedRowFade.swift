@@ -199,6 +199,7 @@ final class UKPinnedFadeStack {
     private weak var container: UIView?
     private weak var scroll: UIScrollView?
     private var rows: [ObjectIdentifier: Row] = [:]
+    private var offsetObservation: NSKeyValueObservation?
 
     /// Creates a direct-row adapter for a sheet content column.
     ///
@@ -208,10 +209,25 @@ final class UKPinnedFadeStack {
     init(container: UIView, in scroll: UIScrollView) {
         self.container = container
         self.scroll = scroll
+        // On iOS 26+ the registered `UKScrollEdge` owns the header fade, exactly
+        // as What's New defers to it; legacy row masks would cut the content
+        // hard instead of letting it blur under the header. Before iOS 26 a
+        // content-offset change does not re-run `layoutSubviews`, so drive the
+        // masks from the offset directly rather than waiting for a layout pass.
+        if #unavailable(iOS 26.0) {
+            offsetObservation = scroll.observe(\.contentOffset, options: [.new]) { [weak self] _, _ in
+                MainActor.assumeIsolated { self?.updateMasksOnly() }
+            }
+        }
+    }
+
+    isolated deinit {
+        offsetObservation?.invalidate()
     }
 
     /// Reconciles direct rows and updates their visual fade.
     func update() {
+        if #available(iOS 26.0, *) { return }
         guard let container, let scroll, !scroll.bounds.isEmpty else { return }
         container.layoutIfNeeded()
         let views = ((container as? UIStackView)?.arrangedSubviews ?? container.subviews)
@@ -231,6 +247,17 @@ final class UKPinnedFadeStack {
             return row
         }
         UKPinnedRowFade.update(in: scroll, rows: resolved)
+    }
+
+    /// Recomputes masks from rows already reconciled by ``update()``, without
+    /// reconciling or laying out. Used from the pre-iOS 26 `contentOffset`
+    /// observation, where a full ``update()`` would force layout on every
+    /// scroll tick. Identical stops are de-duplicated by `UKEdgeFadeMask`, so
+    /// repeated calls with unchanged geometry issue no Core Animation writes.
+    func updateMasksOnly() {
+        if #available(iOS 26.0, *) { return }
+        guard let scroll, !scroll.bounds.isEmpty, !rows.isEmpty else { return }
+        UKPinnedRowFade.update(in: scroll, rows: Array(rows.values))
     }
 
     #if DEBUG

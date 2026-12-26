@@ -41,9 +41,15 @@ struct FormSheetRowFadeTests {
         fixture.scroll.layoutIfNeeded()
         fixture.updateRowFade()
         let first = try #require(fixture.stack.arrangedSubviews.first)
-        #expect(first.layer.mask is CAGradientLayer)
+        if #available(iOS 26.0, *) {
+            // The native UKScrollEdge owns the header fade; legacy masks stay off.
+            #expect(first.layer.mask == nil)
+            #expect(fixture.debugRowFadeLayerWriteCount == 0)
+        } else {
+            #expect(first.layer.mask is CAGradientLayer)
+            #expect(fixture.debugRowFadeLayerWriteCount > 0)
+        }
         #expect(!first.accessibilityElementsHidden)
-        #expect(fixture.debugRowFadeLayerWriteCount > 0)
 
         let writes = fixture.debugRowFadeLayerWriteCount
         for _ in 0..<5 {

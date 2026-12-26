@@ -28,7 +28,12 @@
   The prose column uses the horizontal safe-area width so it wraps clear of the Duo cover's
   native vertical bar, including Close.
   Its direct policy sections use `UKPinnedFadeStack` on `UKPinnedFadeScrollView`, preserving
-  selectable/linkable prose while it visually fades under the sheet bar.
+  selectable/linkable prose while it visually fades under the sheet bar. On iOS 26+ the
+  registered `UKScrollEdge` owns the header fade (content blurs under the header, as in
+  What's New) and the legacy row masks stay off; before iOS 26 `UKPinnedFadeStack` drives
+  the row fades from `contentOffset`. The sheet keeps its existing background handling
+  (`view.backgroundColor = .clear` plus `UKSheetNavigationController.applyBackground()`);
+  do not copy What's New's explicit `BrandUIColors.cardBackground`.
   [HIG Scroll views](https://developer.apple.com/design/human-interface-guidelines/scroll-views)
   recommends showing partial content at the edge to indicate that more content is available.
 - The Contact address opens the system browser; no in-app web view and no network call.

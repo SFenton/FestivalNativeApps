@@ -139,7 +139,12 @@ again scrolls behind the floating title (R4a).
 
 **Agent decision (S5, 2026-12; owner may override with `/choose`).** Sheet
 content fades per direct row, never through a sheet-wide or viewport mask.
-`UKPinnedFadeStack` gives each visible arranged subview a visual-only row fade;
+On iOS 26+ the registered `UKScrollEdge` owns the sheet-header fade and
+`UKPinnedFadeStack` stays inert (its legacy row masks would cut content hard
+instead of blurring it under the header, as What's New's pre-iOS 26 gate
+already does); before iOS 26 `UKPinnedFadeStack` gives each visible arranged
+subview a visual-only row fade, driven from `contentOffset` since a scroll
+does not re-run `layoutSubviews`;
 Find Rival keeps its field/card accessible so VoiceOver can scroll it into view.
 Cell adopters (`UKModalRowCell`, `UKNotificationCell`, `UKRivalsSectionCell`)
 retain the covered-row policy. This extends modal-shell R21's per-row
