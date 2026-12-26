@@ -167,16 +167,47 @@ Sweep:
 
 Instruments-style CPU/mem/GPU measurement on the simulator, using the existing harness.
 Note: `xctrace --trace`/`--attach` cannot attach to simulator apps on this host
-(Xcode 27.3) — simulator CPU/mem go through `apple_perf.py` + macOS `sample`; GPU/frames
-through `--fling` and frame-lifetime exports. `--trace` works for the Mac target only.
+(Xcode 27.3) — simulator CPU/mem go through `apple_perf.py` + macOS `sample`/`footprint`;
+GPU/frames through `--fling`. `--trace` works for the Mac target only.
 
-- [ ] Baseline: `python3 tools/apple_perf.py ipad --device <sim> --probe --fling` on the
-      heading-less sheet surfaces (Privacy, What's New).
-- [ ] macOS `sample` for CPU/mem/call trees during a scroll/fling on those surfaces.
-- [ ] Identify optimization opportunities (row-fade layer writes, mask recomputes,
-      KVO churn, accessibility-observer frequency).
-- [ ] Iterate: implement, re-measure, confirm no regression on the fade suites.
-- [ ] Record findings + any durable rule in the right `.agents` file.
+Measurement setup: iPhone 18 Pro sim 74DBB2B3 (iOS 27.3), Release-probe build
+(`apple_perf.py build ipad --configuration Release --probe`, lane-probe), Songs page
+(the heaviest reachable scroll surface; its filter/sort sheets share the refactored
+`UKFormViewController`). The heading-less sheet modals (Privacy, What's New) are not
+directly flingable by the tab/route harness, and on iOS 26+ their legacy row fade is
+gated off, so a fling measures the native `UKScrollEdge` + scroll view, not the inert
+legacy code.
+
+- [x] **Baseline (Release-probe, Songs fling):** 2702 frames, **mean 2.0 ms/frame,
+      0 frames over 16 ms, 2 over 8 ms, 5 late, 7.5 hitch-ms/s, 0 stalls**, worst frame
+      work 11 ms. (Debug baseline for contrast: 47 late, 36.5 hitch-ms/s, 1×140 ms
+      data-load stall — Release optimization removes the hitches.) Scroll is healthy.
+- [x] **Memory:** `footprint` **phys_footprint 60 MB at rest** on Songs (probe). RSS reads
+      ~414 MB but that counts shared/clean framework pages; phys_footprint is the
+      authoritative iOS app-memory metric.
+- [x] **CPU call tree (Release `sample`, Songs scroll window):** the dominant cost is the
+      **artwork pipeline** — AppleJPEG/ImageIO JPEG decode (~128 samples),
+      `ArtworkDecoding.prepare` / `ArtworkCache.load` / `FestivalSession.performThumbnailLoad`
+      and CoreGraphics image draw — as album art loads for newly-visible rows (decoded off
+      the main thread; rendering is inherent to showing art). The native
+      `_UIScrollEdgeEffectLayerDelegate` (the `UKScrollEdge` effect) also appears. The
+      **pinned-title row fade** (`UKPinnedHeaderEdgeFade.updateRow` → `UKEdgeFadeMask.apply/
+      write`, the shared engine, correctly *not* gated on 26+) is a **minor ~7-sample**
+      contributor. The heading-less sheet-fade code does not appear (gated off on 26+).
+- [x] **Optimization assessment:** the sheet-fade unification is **perf-neutral** — on 26+
+      the legacy path is gated off (zero scroll-time cost) and the engine is already tight
+      when it runs (pre-26 KVO fast path avoids layout per scroll tick; `UKEdgeFadeMask`
+      de-duplicates identical stops so unchanged geometry issues no Core Animation write;
+      the structural changes — observer ownership, lazy `UKWhatsNewCellEdgeFade` holder,
+      single gate — add no per-scroll work). **No in-scope optimization is warranted.**
+      The real hotspot (artwork JPEG decode + thumbnail rendering) is the album-art
+      pipeline, already bounded by the shared decoded cache + `ArtworkDiskStore`, and is
+      **out of scope** for this task and risky to touch. Recorded as a follow-up observation,
+      not actioned.
+- [x] Fade suites re-verified green after the pass (no code changed; 18 passed).
+- [x] Findings recorded here; no durable pattern rule changed (the fade engine's
+      de-dup/fast-path design is already documented in scroll-edge.md "Apple mask
+      stability (#383)").
 
 ## Backlog (add as it comes)
 
