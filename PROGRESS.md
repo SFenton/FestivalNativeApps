@@ -60,6 +60,25 @@ tools/**                      → orchestrator
 
 ## 2. Priorities (from operator, 2026-09-27; updated 2026-09-28)
 
+- **Heading-less sheet fade + Duo sheet presentation (2026-12-26, branch
+  `t3/privacy-policy-modal-header-fade`):** the Privacy Policy modal hard-cut its
+  content under the header on iOS 26+ — `UKPinnedFadeStack`'s row masks ran on top of
+  the native `UKScrollEdge`. The stack is now gated to pre-iOS 26 with the pre-26
+  `contentOffset` KVO fast path, one gate fixing Privacy, Feedback and the Songs form
+  together; What's New's five version gates collapsed to one `updateSheetRowFade()` and
+  its two identical cells hoisted into `UKWhatsNewCellEdgeFade`. The perf pass found the
+  unification perf-neutral (26+ runs the native edge; the dominant scroll cost is the
+  out-of-scope artwork JPEG pipeline, recorded not actioned). Owner decision 2026-12-26
+  ("1 & 2a"): What's New is a centred sheet on **every** Duo pose — the folded cover was
+  a width-class side effect, never an explicit decision — and it and Privacy Policy read
+  one canonical `DeviceLayout` for coverage and sizing (`UKSheet.present` sizes from the
+  published `ukWindowLayout`); iPhone and iPad keep the full-screen cover. Evidence: 21
+  unit tests green (the legacy-depth test hardened hermetic after a simulator-defaults
+  flake), unfolded + half-pose Duo sim captures (identical inset sheets), folded pose
+  pinned by tests plus a physical-Duo redeploy for owner confirmation. Decisions:
+  [modal-shell R12](.agents/patterns/modal-shell.md), [whats-new ios](.agents/controls/whats-new/ios.md);
+  tracker: [plans/2026-12-sheet-fade-unification/TODO.md](plans/2026-12-sheet-fade-unification/TODO.md).
+
 - **Sync download indicator (owner, 2026-12-24, `e95c4ad00` + `91cc27ca5`):** the header sync slot and the Sync Settings "Sync Status" row now show the standard indeterminate arc around a static, decorative `arrow.down` glyph (11 pt semibold in the 24 pt UIKit arc and status-row composite, 9 pt in the macOS 16 pt navHeader arc) — the owner-chosen differentiator from generic loading, which stays a bare arc. Arc/slot geometry, the header fade, the offline cloud icon and the "Syncing" busy-indicator contract are unchanged; the composites are `UKSyncDownloadArcView` (UIKit) and `FestivalSyncDownloadArc`/`FestivalNavSyncIndicator` glyph layer (SwiftUI), gated by `SyncSettingsProgress.showsSyncingArc`. Owner regression the same day (`a4196f97e`): the status-row composite faded nothing — it swapped instantly — so both rows now fade with the shared 150/300 ms contract and collapse the slot only after the fade-out (R7), with a header fade-contract regression test. Decision recorded in [page-tools-and-nav-chrome R46](.agents/patterns/page-tools-and-nav-chrome.md); iOS + macOS UX/accessibility tests ship in the same change; deployed to the physical Duo for owner review.
 
 - **Apple First Run Round 3 Stage 4 (2026-12-11):** Lane 5 applies the
