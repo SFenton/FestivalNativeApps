@@ -396,13 +396,20 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
         if leading?.constant != padding.leading { leading?.constant = padding.leading }
         if trailing?.constant != -padding.trailing { trailing?.constant = -padding.trailing }
         let keyboard = view.convert(view.keyboardLayoutGuide.layoutFrame, to: window)
-        let keyboardTop = BottomSearchFieldPlacement.activeKeyboardTop(
+        let activeTop = BottomSearchFieldPlacement.activeKeyboardTop(
             keyboard.minY < safeFrame.maxY - 1 ? keyboard.minY : nil,
             keyboardActive: keyboardActive
         )
+        // A headless host never shows the software keyboard, so its guide stays at rest;
+        // the debug seam supplies a top edge instead and the extra lift is measured from
+        // the guide's resting top down to that synthetic top (UKDebugSimulatedKeyboard).
+        let simulatedTop = activeTop == nil ? UKDebugSimulatedKeyboard.top(in: window) : nil
+        let keyboardTop = activeTop ?? simulatedTop
         let bottomPadding = BottomSearchFieldPlacement.bottomPadding(
             chrome: chrome, rowBottom: keyboardTop ?? container.maxY,
             windowBottom: window.bounds.maxY, fieldHeight: max(bounds.height, minimumHeight), keyboardTop: keyboardTop
+        ) + BottomSearchFieldPlacement.keyboardLift(
+            rowBottom: keyboard.minY, keyboardTop: simulatedTop, fieldBottomPadding: 0, gap: 0
         )
         if bottom?.constant != -bottomPadding { bottom?.constant = -bottomPadding }
         if bookActionWidth != split?.actionWidth {
