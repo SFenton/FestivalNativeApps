@@ -77,9 +77,7 @@ final class UKWhatsNewViewController:
         collection.didLayOutRows = { [weak self] in
             guard let self else { return }
             collection.ukScrollReflowLayoutDidFinish()
-            if #unavailable(iOS 26.0) {
-                UKPinnedRowFade.update(in: collection)
-            }
+            self.updateSheetRowFade()
         }
         collection.accessibilityIdentifier = "fst.whats-new.list"
         collection.backgroundColor = .clear
@@ -177,10 +175,10 @@ final class UKWhatsNewViewController:
         dataSource.apply(snapshot, animatingDifferences: false)
         ukRegisterScrollReflow(collection, source: self)
         pull = UKPullDownToDismiss(scrollView: collection) { [weak self] in self?.onDismiss() }
-        if #unavailable(iOS 26.0) {
-            fadeObserver = UKAccessibilityObserver { [weak self] in
-                self?.updatePinnedRows()
-            }
+        // Set up unconditionally (as the stack-sheet consumers do); `updateSheetRowFade`
+        // owns the iOS 26 gate, so this is a no-op refresh on 26+.
+        fadeObserver = UKAccessibilityObserver { [weak self] in
+            self?.updateSheetRowFade()
         }
         collection.registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) {
             [weak self] (_: UKPinnedFadeCollectionView, _: UITraitCollection) in
@@ -292,7 +290,12 @@ final class UKWhatsNewViewController:
         collection.collectionViewLayout.invalidateLayout()
     }
 
-    private func updatePinnedRows() {
+    /// The single pre-iOS 26 gate for this sheet's heading-less row fade. On iOS 26+ the
+    /// registered `UKScrollEdge` owns the header fade; legacy row masks would cut content
+    /// hard instead of letting it blur under the bar. Every legacy trigger (layout passes,
+    /// accessibility changes) routes through here, so the gate lives in exactly one place
+    /// and the cells themselves carry no version check.
+    private func updateSheetRowFade() {
         if #unavailable(iOS 26.0) {
             UKPinnedRowFade.update(in: collection)
         }
@@ -537,6 +540,62 @@ final class UKWhatsNewLayoutCache {
 
 // MARK: - Cells
 
+/// One What's New cell's pre-iOS 26 sheet-bar edge fade and covered-row policy.
+///
+/// The heading-less sheet-bar driver (``UKWhatsNewViewController/updateSheetRowFade()``)
+/// is the only iOS 26 gate: on 26+ the registered `UKScrollEdge` owns the header fade and
+/// this holder is never asked to update, so its mask stays `nil`. The cell applies the
+/// returned covered-row decision to its own `accessibilityElementsHidden`; the holder never
+/// touches interaction. Shared by the heading and bullet cells so the legacy fade exists in
+/// exactly one place.
+@MainActor
+final class UKWhatsNewCellEdgeFade {
+    private let maskedView: UIView
+    private var edgeFade: UKPinnedHeaderEdgeFade?
+
+    /// Binds the fade to the cell's content view.
+    ///
+    /// - Parameter maskedView: The view the gradient mask is applied to (the cell's
+    ///   `contentView`).
+    init(maskedView: UIView) {
+        self.maskedView = maskedView
+    }
+
+    /// Updates the row mask and reports whether the row is wholly covered by the cut.
+    ///
+    /// - Parameters:
+    ///   - frame: Row frame in the scroll view's coordinates.
+    ///   - edge: Live sheet-bar edge in the scroll view's coordinates.
+    ///   - visibleTop: Scroll view's visible top.
+    ///   - fadeDepth: Current fade depth.
+    /// - Returns: `true` when the row sits entirely under the covered cut and must be
+    ///   hidden from accessibility; the caller assigns it to `accessibilityElementsHidden`.
+    func updateFade(
+        frame: CGRect, edge: CGFloat, visibleTop: CGFloat, fadeDepth: CGFloat
+    ) -> Bool {
+        if edgeFade == nil { edgeFade = UKPinnedHeaderEdgeFade(maskedView: maskedView) }
+        edgeFade?.updateRow(top: frame.minY, edge: edge, depth: fadeDepth)
+        return PinnedHeaderEdgeFade.hiddenInCut(
+            rowTop: frame.minY, rowHeight: frame.height, edge: edge, visibleTop: visibleTop
+        )
+    }
+
+    /// Clears the mask when the cell is reused, so a recycled row starts readable.
+    func resetForReuse() {
+        edgeFade?.updateRow(top: 0, edge: nil, depth: 0)
+    }
+
+    /// Re-lays-out the mask after the cell's bounds change.
+    func layout() {
+        edgeFade?.layout()
+    }
+
+    #if DEBUG
+    /// Core Animation writes issued by this cell's legacy fade.
+    var debugLayerWriteCount: Int { edgeFade?.debugLayerWriteCount ?? 0 }
+    #endif
+}
+
 /// A leading-aligned entry or section heading cell with direct frame layout and one accessibility element.
 @MainActor
 final class UKWhatsNewHeadingCell: UKSelfSizingCell, UKBindingKeyed, UKPinnedFadeRow {
@@ -550,7 +609,7 @@ final class UKWhatsNewHeadingCell: UKSelfSizingCell, UKBindingKeyed, UKPinnedFad
     private let label = UILabel()
     private var topSpacing: CGFloat = 0
     private var cachedFit: (key: BindingKey, width: CGFloat, labelSize: CGSize)?
-    private var edgeFade: UKPinnedHeaderEdgeFade?
+    private var cellEdgeFade: UKWhatsNewCellEdgeFade?
     private var fontRefresh: UKFontRefresh?
     private var boundItem: UKWhatsNewItem?
     var ukLastBindingKey: BindingKey?
@@ -646,22 +705,23 @@ final class UKWhatsNewHeadingCell: UKSelfSizingCell, UKBindingKeyed, UKPinnedFad
             let nextFrame = CGRect(x: x, y: topSpacing, width: labelSize.width, height: labelSize.height)
             if label.frame != nextFrame { label.frame = nextFrame }
         }
-        edgeFade?.layout()
+        cellEdgeFade?.layout()
     }
 
     override func prepareForReuse() {
         super.prepareForReuse()
-        if let edgeFade { edgeFade.updateRow(top: 0, edge: nil, depth: 0) }
+        cellEdgeFade?.resetForReuse()
         if accessibilityElementsHidden { accessibilityElementsHidden = false }
     }
 
-    /// Fades only this row when it crosses the pre-iOS 26 sheet edge.
+    /// Fades only this row when it crosses the pre-iOS 26 sheet edge. The sheet-bar driver
+    /// (``UKWhatsNewViewController/updateSheetRowFade()``) is the only iOS 26 gate, so this
+    /// is never invoked on 26+.
     func updateFade(frame: CGRect, edge: CGFloat, visibleTop: CGFloat, fadeDepth: CGFloat) {
-        guard #unavailable(iOS 26.0) else { return }
-        if edgeFade == nil { edgeFade = UKPinnedHeaderEdgeFade(maskedView: contentView) }
-        edgeFade?.updateRow(top: frame.minY, edge: edge, depth: fadeDepth)
-        accessibilityElementsHidden = PinnedHeaderEdgeFade.hiddenInCut(
-            rowTop: frame.minY, rowHeight: frame.height, edge: edge, visibleTop: visibleTop
+        let fade = cellEdgeFade ?? UKWhatsNewCellEdgeFade(maskedView: contentView)
+        cellEdgeFade = fade
+        accessibilityElementsHidden = fade.updateFade(
+            frame: frame, edge: edge, visibleTop: visibleTop, fadeDepth: fadeDepth
         )
     }
 
@@ -672,7 +732,7 @@ final class UKWhatsNewHeadingCell: UKSelfSizingCell, UKBindingKeyed, UKPinnedFad
 
     #if DEBUG
     /// Number of Core Animation writes issued by this cell's legacy fade.
-    var debugFadeLayerWriteCount: Int { edgeFade?.debugLayerWriteCount ?? 0 }
+    var debugFadeLayerWriteCount: Int { cellEdgeFade?.debugLayerWriteCount ?? 0 }
     #endif
 }
 
@@ -695,7 +755,7 @@ final class UKWhatsNewBulletCell: UKSelfSizingCell, UKBindingKeyed, UKPinnedFade
     private var dotHeight: CGFloat = 21
     private var dotBaselineOffset: CGFloat = -2
     private var cachedFit: (key: BindingKey, width: CGFloat, textSize: CGSize)?
-    private var edgeFade: UKPinnedHeaderEdgeFade?
+    private var cellEdgeFade: UKWhatsNewCellEdgeFade?
     private var fontRefresh: UKFontRefresh?
     private var boundItem: UKWhatsNewItem?
     var ukLastBindingKey: BindingKey?
@@ -817,22 +877,23 @@ final class UKWhatsNewBulletCell: UKSelfSizingCell, UKBindingKeyed, UKPinnedFade
             if dot.frame != dotFrame { dot.frame = dotFrame }
             if text.frame != textFrame { text.frame = textFrame }
         }
-        edgeFade?.layout()
+        cellEdgeFade?.layout()
     }
 
     override func prepareForReuse() {
         super.prepareForReuse()
-        if let edgeFade { edgeFade.updateRow(top: 0, edge: nil, depth: 0) }
+        cellEdgeFade?.resetForReuse()
         if accessibilityElementsHidden { accessibilityElementsHidden = false }
     }
 
-    /// Fades only this row when it crosses the pre-iOS 26 sheet edge.
+    /// Fades only this row when it crosses the pre-iOS 26 sheet edge. The sheet-bar driver
+    /// (``UKWhatsNewViewController/updateSheetRowFade()``) is the only iOS 26 gate, so this
+    /// is never invoked on 26+.
     func updateFade(frame: CGRect, edge: CGFloat, visibleTop: CGFloat, fadeDepth: CGFloat) {
-        guard #unavailable(iOS 26.0) else { return }
-        if edgeFade == nil { edgeFade = UKPinnedHeaderEdgeFade(maskedView: contentView) }
-        edgeFade?.updateRow(top: frame.minY, edge: edge, depth: fadeDepth)
-        accessibilityElementsHidden = PinnedHeaderEdgeFade.hiddenInCut(
-            rowTop: frame.minY, rowHeight: frame.height, edge: edge, visibleTop: visibleTop
+        let fade = cellEdgeFade ?? UKWhatsNewCellEdgeFade(maskedView: contentView)
+        cellEdgeFade = fade
+        accessibilityElementsHidden = fade.updateFade(
+            frame: frame, edge: edge, visibleTop: visibleTop, fadeDepth: fadeDepth
         )
     }
 
@@ -843,7 +904,7 @@ final class UKWhatsNewBulletCell: UKSelfSizingCell, UKBindingKeyed, UKPinnedFade
 
     #if DEBUG
     /// Number of Core Animation writes issued by this cell's legacy fade.
-    var debugFadeLayerWriteCount: Int { edgeFade?.debugLayerWriteCount ?? 0 }
+    var debugFadeLayerWriteCount: Int { cellEdgeFade?.debugLayerWriteCount ?? 0 }
     #endif
 }
 
