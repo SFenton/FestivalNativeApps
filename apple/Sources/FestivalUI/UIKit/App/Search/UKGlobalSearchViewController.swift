@@ -80,10 +80,9 @@ final class UKGlobalSearchViewController:
     private var bottomField: UKBottomSearchField?
     private var systemScopeConstraints: [NSLayoutConstraint] = []
     private var bottomFieldConstraints: [NSLayoutConstraint] = []
-    /// Ends the hint, spinner and empty-state region at the bottom row's chrome edge. A live
-    /// constant because the row's keyboard lift moves its painted top after layout, so a
-    /// constraint to the untransformed `field.topAnchor` would lag behind (load-transition R15).
-    private var statusChromeBottom: NSLayoutConstraint?
+    /// Ends the hint, spinner and empty-state region above the keyboard, and above the system
+    /// search field while it floats there (``updateSystemFieldReserve()``).
+    private var statusKeyboardLimit: NSLayoutConstraint?
 
     // MARK: State
 
@@ -180,7 +179,7 @@ final class UKGlobalSearchViewController:
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         bottomField?.refreshPlacement()
-        updateStatusChromeClip()
+        updateSystemFieldReserve()
         let width = max(0, statusRegion.layoutFrame.width - 48)
         if hint.preferredMaxLayoutWidth != width { hint.preferredMaxLayoutWidth = width }
         let gutters = resolvedHorizontalGutters()
@@ -226,14 +225,21 @@ final class UKGlobalSearchViewController:
         GlobalSearchFieldPlacement.resolve(pose: layoutProvider().pose, asTab: asTab) == .bottom
     }
 
-    /// Ends the status region at the bottom row's shared chrome edge (load-transition R15):
-    /// the row's painted top minus ``BottomSearchFieldPlacement/rowPadding`` — the same edge
-    /// ``UKBottomSearchField/loadingChromeTop`` gives ``UKLoadingView``'s spinner policy, so the
-    /// hint, spinner and empty state centre above the lifted row exactly like the arc does.
-    private func updateStatusChromeClip() {
-        guard let statusChromeBottom, let field = bottomField, !field.isHidden, field.window != nil else { return }
-        let top = field.convert(field.bounds, to: view).minY - BottomSearchFieldPlacement.rowPadding
-        statusChromeBottom.constant = top - view.bounds.height
+    /// Reserves the system search field while it floats above the keyboard (iPhone, folded
+    /// Duo): the keyboard guide stops at the keyboard (load-transition R15).
+    ///
+    /// UIKit moves the field only after the keyboard animation is laid out, so its height is
+    /// reserved from the guide rather than its frame read back, and the region moves once,
+    /// with the keyboard. At rest the safe area already excludes the field, and a field above
+    /// the region (a navigation bar's) or ``UKBottomSearchField`` needs no reserve.
+    private func updateSystemFieldReserve() {
+        guard let window = view.window, let statusKeyboardLimit else { return }
+        let field = searchController.searchBar.searchTextField
+        let regionTop = view.convert(statusRegion.layoutFrame, to: window).minY
+        let floats = bottomField == nil && view.ukActiveKeyboardTop != nil
+            && field.ukLoadingChromeTop.map { $0 > regionTop } ?? false
+        let reserve = floats ? field.bounds.height + 2 * BottomSearchFieldPlacement.rowPadding : 0
+        if abs(statusKeyboardLimit.constant + reserve) > 0.01 { statusKeyboardLimit.constant = -reserve }
     }
 
     /// Marks whether this page's tab is selected (focuses the field when chosen).
@@ -280,24 +286,20 @@ final class UKGlobalSearchViewController:
                 )
                 field.onChange = { [weak self] in self?.model.query = $0 }
                 field.onSubmit = { [weak self] in self?.model.submit() }
-                // The lift moves the row after layout; re-run the status clip from the
-                // painted (transform-aware) top instead of tracking the untransformed anchor.
-                field.onTopChange = { [weak self] _ in self?.view.setNeedsLayout() }
                 field.install(in: self, layout: layoutProvider)
                 field.text = model.query
                 bottomField = field
                 NSLayoutConstraint.deactivate(systemScopeConstraints)
                 resultsBottomConstraint.isActive = false
-                let chromeBottom = statusRegion.bottomAnchor.constraint(lessThanOrEqualTo: view.bottomAnchor)
-                statusChromeBottom = chromeBottom
                 bottomFieldConstraints = [
                     scopeControl.leadingAnchor.constraint(equalTo: field.leadingAnchor),
                     scopeControl.trailingAnchor.constraint(equalTo: field.trailingAnchor),
                     resultsHost.bottomAnchor.constraint(equalTo: field.topAnchor),
-                    chromeBottom,
+                    statusRegion.bottomAnchor.constraint(
+                        lessThanOrEqualTo: field.topAnchor, constant: -BottomSearchFieldPlacement.rowPadding
+                    ),
                 ]
                 NSLayoutConstraint.activate(bottomFieldConstraints)
-                updateStatusChromeClip()
             }
             bottomField?.refreshPlacement()
             focusBottomFieldIfNeeded()
@@ -305,7 +307,6 @@ final class UKGlobalSearchViewController:
             if let bottomField {
                 NSLayoutConstraint.deactivate(bottomFieldConstraints)
                 bottomFieldConstraints.removeAll()
-                statusChromeBottom = nil
                 bottomField.removeFromSuperview()
                 self.bottomField = nil
                 NSLayoutConstraint.activate(systemScopeConstraints)
@@ -570,26 +571,23 @@ final class UKGlobalSearchViewController:
         hint.textColor = BrandUIColors.textPrimary
         hint.accessibilityIdentifier = ids("hint")
         spinner.hingeProvider = { [weak self] in self?.layoutProvider().splitHinge }
-        // One shared chrome edge for both the arc's region policy and the frame clip
-        // (load-transition R15): the bottom row's painted top minus its row padding.
-        spinner.bottomChromeTopProvider = { [weak self] in self?.bottomField?.loadingChromeTop }
         for state in [hint, spinner, emptyState] as [UIView] {
             state.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(state)
         }
-        // The system keyboard guide already reserves the search accessory. The custom
-        // bottom field is separately constrained when installed.
         let region = statusRegion
         view.addLayoutGuide(region)
         let safeArea = view.safeAreaLayoutGuide
         let fill = region.bottomAnchor.constraint(equalTo: safeArea.bottomAnchor)
         fill.priority = .defaultHigh
+        let keyboardLimit = region.bottomAnchor.constraint(lessThanOrEqualTo: view.keyboardLayoutGuide.topAnchor)
+        statusKeyboardLimit = keyboardLimit
         NSLayoutConstraint.activate([
             region.topAnchor.constraint(equalTo: collection.topAnchor),
             region.leadingAnchor.constraint(equalTo: safeArea.leadingAnchor),
             region.trailingAnchor.constraint(equalTo: safeArea.trailingAnchor),
             region.bottomAnchor.constraint(lessThanOrEqualTo: safeArea.bottomAnchor),
-            region.bottomAnchor.constraint(lessThanOrEqualTo: view.keyboardLayoutGuide.topAnchor),
+            keyboardLimit,
             fill,
             hint.centerXAnchor.constraint(equalTo: region.centerXAnchor),
             hint.centerYAnchor.constraint(equalTo: region.centerYAnchor),

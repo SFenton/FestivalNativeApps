@@ -210,6 +210,28 @@ final class UKStateSubtitleLabel: UILabel {
 
 // MARK: - Loading view
 
+extension UIView {
+    /// The lower edge a loading region ends at while this view is bottom chrome (a search row
+    /// above the keyboard), in window coordinates: its top minus the shared row padding, or
+    /// nil while hidden or out of a window (load-transition R15).
+    ///
+    /// The one rule for ``UKBottomSearchField`` and the system search field. The gap is
+    /// included, so consumers never subtract it again.
+    var ukLoadingChromeTop: CGFloat? {
+        guard !isHidden, let window else { return nil }
+        return convert(bounds, to: window).minY - BottomSearchFieldPlacement.rowPadding
+    }
+
+    /// The software keyboard's top edge in window coordinates while it covers this
+    /// controller view's safe area, else nil. The keyboard is not a safe-area inset.
+    var ukActiveKeyboardTop: CGFloat? {
+        guard let window else { return nil }
+        let keyboard = convert(keyboardLayoutGuide.layoutFrame, to: window)
+        let safe = convert(safeAreaLayoutGuide.layoutFrame, to: window)
+        return keyboard.minY < safe.maxY - 1 ? keyboard.minY : nil
+    }
+}
+
 /// The white arc spinner (``FestivalLoadingView``, ``FestivalArcProgressStyle``): a 10%
 /// white track (25% under increased contrast) and a quarter-circle white arc turning once
 /// per 0.8 s. With a `status` it sits beside a white label (small control size); without
@@ -340,24 +362,12 @@ final class UKLoadingView: UIView {
         NotificationCenter.default.removeObserver(self)
     }
 
-    /// The software keyboard's top edge in window coordinates while it covers the page,
-    /// else nil.
-    ///
-    /// The keyboard is not a safe-area inset, so a `fill` spinner must centre above it
-    /// explicitly (load-transition); the Search tab already clips its spinner region to
-    /// `keyboardLayoutGuide` (`UKGlobalSearchViewController`). Walks to the host
-    /// controller the same way, because a gate view sits above the page's safe area.
-    ///
-    /// - Returns: The keyboard's top in window points, or nil while hidden.
+    /// The keyboard's top over the owning controller's view, or nil while hidden. Read from
+    /// the host because a gate view sits above the page's safe area.
     private func activeKeyboardTop() -> CGFloat? {
-        guard let window else { return nil }
         var responder: UIResponder? = next
         while let current = responder {
-            if let controller = current as? UIViewController, let host = controller.viewIfLoaded {
-                let keyboard = host.convert(host.keyboardLayoutGuide.layoutFrame, to: window)
-                let safe = host.convert(host.safeAreaLayoutGuide.layoutFrame, to: window)
-                return keyboard.minY < safe.maxY - 1 ? keyboard.minY : nil
-            }
+            if let host = (current as? UIViewController)?.viewIfLoaded { return host.ukActiveKeyboardTop }
             responder = current.next
         }
         return nil

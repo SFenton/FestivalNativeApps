@@ -21,9 +21,8 @@ private actor UKSearchHoldingRegionTransport: HTTPTransport {
 
 /// The Search tab's hint, spinner and empty state share one region that ends at the Duo
 /// bottom row's chrome edge (load-transition R15): the lifted row minus its row padding,
-/// the same ``UKBottomSearchField/loadingChromeTop`` edge Songs' gate and the Search
-/// spinner's policy consume. Owner recording 2026-12-27: the spinner centred between the
-/// scope bar and the keyboard top, behind the lifted Search Songs row.
+/// the same `ukLoadingChromeTop` edge Songs' gate consumes. The system field of iPhone and
+/// the folded Duo needs a real keyboard: `GlobalSearchJourneyTests` covers it.
 @MainActor
 @Suite("UIKit Search spinner region", .serialized)
 struct UKSearchSpinnerRegionTests {
@@ -85,11 +84,14 @@ struct UKSearchSpinnerRegionTests {
         })
         let spinnerView = try #require(spinnerCandidate)
 
-        // Emulate the keyboard lift: the row rises above the resting bottom edge. The real
-        // keyboard moves the row through its bottom constraint, which dirties layout and
-        // fires onTopChange; a bare transform does not, so dirty the row explicitly.
-        field.transform = CGAffineTransform(translationX: 0, y: -120)
-        field.setNeedsLayout()
+        // Lift the row as the keyboard does, through its bottom constraint. A headless window
+        // has no keyboard to move the guide, so pin the row to the view instead.
+        let restingTop = field.convert(field.bounds, to: window).minY
+        let guideBottom = try #require(controller.view.constraints.first {
+            $0.firstItem === field && $0.firstAttribute == .bottom && $0.secondItem is UILayoutGuide
+        })
+        guideBottom.isActive = false
+        field.bottomAnchor.constraint(equalTo: controller.view.bottomAnchor, constant: -144).isActive = true
         for _ in 0..<10 {
             field.layoutIfNeeded()
             window.setNeedsLayout()
@@ -100,7 +102,7 @@ struct UKSearchSpinnerRegionTests {
 
         let fieldTop = field.convert(field.bounds, to: window).minY
         let chromeTop = fieldTop - BottomSearchFieldPlacement.rowPadding
-        #expect(chromeTop < window.bounds.height, "The lifted row must sit above the window bottom")
+        #expect(fieldTop < restingTop - 60, "The row did not lift: \(restingTop) to \(fieldTop)")
         let spinnerFrame = spinnerView.convert(spinnerView.bounds, to: window)
         #expect(spinnerFrame.maxY <= chromeTop + 0.5,
                 "The spinner region extends behind the lifted row: \(spinnerFrame) vs chrome \(chromeTop)")

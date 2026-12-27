@@ -273,7 +273,7 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
         configureDataSource()
         configureSearch()
         gate = UKReloadGate(key: reloadKey, isLoading: true, spinnerLabel: "Loading songs")
-        gate.spinnerBottomChromeTopProvider = { [weak self] in self?.bottomField?.loadingChromeTop }
+        gate.spinnerBottomChromeTopProvider = { [weak self] in self?.bottomField?.ukLoadingChromeTop }
         gate.onReveal = { [weak self] in self?.revealList() }
         gate.translatesAutoresizingMaskIntoConstraints = false
         view.insertSubview(gate, at: 0)
