@@ -34,6 +34,14 @@ struct BottomSearchFieldPlacementTests {
         #expect(GlobalSearchFieldPlacement.resolve(pose: .unfolded, asTab: false) == .system)
     }
 
+    @Test func profilesSheetUsesTheBottomFieldInEveryDuoPose() {
+        for pose in [DeviceLayout.Pose.folded, .partiallyFolded, .unfolded] {
+            #expect(GlobalSearchFieldPlacement.resolve(pose: pose, asTab: false, inSheet: true) == .bottom)
+        }
+        // iPhone and iPad keep the system field under the sheet's title.
+        #expect(GlobalSearchFieldPlacement.resolve(pose: .standard, asTab: false, inSheet: true) == .system)
+    }
+
     @Test func onlyThePhoneSearchTabDrawsItsLargeTitleInTheBarRow() {
         // Issue #611: the tab's bar row has no items, so the large title fills it.
         #expect(GlobalSearchTitleStyle.resolve(asTab: true) == .inlineLarge)

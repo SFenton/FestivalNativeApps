@@ -61,6 +61,24 @@ Screenshots: `/tmp/laneP/sheet-anon.png` (`FST_DEBUG_SHEET=profile`) shows the r
 - Find Rival is not part of this: the web's rival search is players-only, so `FindRivalSheet` keeps its own player search.
 - Tests: Core `GlobalSearchTests` (`profileTargets*`); hosted `ProfileSelectionSheetRenderTests` (`profileScopeBarStartsOnAllAndNarrowsWithoutRefetching`, `profileSheetPaintsEmptySearchSeparatelyFromAccessDenied`, `profileSheetExposesNativeSearchField`); XCUITest `ProfileSearchScopeJourneyTests` (All → Bands → Players, band opens its page, accessibility audit) and `FestivalMobileUITests.testProfileSearchAccessDeniedAndEmptyStayDistinct` (Players scope: 403 reads "Players unavailable", empty reads "No Players Found", no Retry).
 
+**iPhone Duo field at the bottom, no X beside the field (owner, 2026-12-27).** In every Duo pose
+the sheet shows the shared `UKBottomSearchField` at its bottom
+(`GlobalSearchFieldPlacement.resolve(pose:asTab:inSheet:)`), and it rises above the keyboard like
+Songs' and Search's. `sitsInSheet` measures the row from the sheet's own bottom edge, never the
+covered rail or tab bar, because a sheet can end above the window's bottom. The scope bar stays
+at the top in the same column as the field, including the folded rail edge where the safe area
+supplies the gutter. The hint, spinner and empty state centre above the field through
+`UKReloadGate` ([load-transition](../../patterns/load-transition.md) R15), and results fade under
+it through `UKScrollEdge` ([scroll-edge](../../patterns/scroll-edge.md) R1). iPhone and iPad keep
+the system field under the title, without its Cancel X: the sheet's Close is the only one.
+[HIG Search fields](https://developer.apple.com/design/human-interface-guidelines/search-fields):
+"Place search at the bottom if there's room" (should). Tests: `BottomSearchFieldPlacementTests`,
+hosted `UKSearchSpinnerRegionTests.profilesSheetShowsBottomField`, XCUITest
+`ProfileJourneyTests.testSearchFocusKeepsTitleAndCloseInProfileSheet` and, with a real hinge,
+`testProfileSearchFieldStaysAtSheetBottomAcrossPhysicalDuoPoses`.
+At accessibility text sizes result cells lay out at their width before they are fitted, so a
+band card keeps every wrapped line (`bandResultWrapsWithoutLosingText`).
+
 UIKit presents Profiles through `UKSheet`, so the native inline title, Close
 and accessibility appearance use the shared modal shell. The system search
 field keeps the title and Close while focused ([HIG Sheets](https://developer.apple.com/design/human-interface-guidelines/sheets)).

@@ -24,7 +24,8 @@ enum UKSearchFieldAppearance {
 // MARK: - Bottom search field
 
 /// The iPhone Duo bottom search field: a hinge-aware Liquid Glass capsule
-/// above the keyboard, shared by Songs' Filter and the Search tab (issues #333, #349). The
+/// above the keyboard, shared by Songs' Filter, the Search tab and the Profiles sheet
+/// (issues #333, #349). The
 /// UIKit counterpart of ``BottomSearchField``; placement comes from
 /// ``BottomSearchFieldPlacement``.
 ///
@@ -66,6 +67,15 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
     var contentColumn: ContentColumnInsets = .standard {
         didSet {
             guard contentColumn != oldValue else { return }
+            refreshPlacement()
+        }
+    }
+    /// Whether the host page is a sheet. A sheet covers the section chrome and may end above
+    /// the window's bottom, so the row keeps the rail Search button's size and distance from
+    /// the sheet's own bottom edge in every pose.
+    var sitsInSheet = false {
+        didSet {
+            guard sitsInSheet != oldValue else { return }
             refreshPlacement()
         }
     }
@@ -362,7 +372,10 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
         guard !isHidden, let host, let layout = layoutProvider?() else { return }
         let view = host.view!
         guard let window = view.window else { return }
-        let chrome = Self.placementChrome(layout.sectionChrome, tabBar: host.tabBarController?.tabBar)
+        let chrome: DeviceLayout.SectionChrome = sitsInSheet
+            ? .verticalBar(.trailing)
+            : Self.placementChrome(layout.sectionChrome, tabBar: host.tabBarController?.tabBar)
+        let hostBottom = sitsInSheet ? view.convert(view.bounds, to: window).maxY : window.bounds.maxY
         let minimumHeight = BottomSearchFieldPlacement.fieldHeight(for: chrome)
         if height?.constant != minimumHeight { height?.constant = minimumHeight }
         if preferredHeight?.constant != minimumHeight { preferredHeight?.constant = minimumHeight }
@@ -407,7 +420,7 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
         let keyboardTop = activeTop ?? simulatedTop
         let bottomPadding = BottomSearchFieldPlacement.bottomPadding(
             chrome: chrome, rowBottom: keyboardTop ?? container.maxY,
-            windowBottom: window.bounds.maxY, fieldHeight: max(bounds.height, minimumHeight), keyboardTop: keyboardTop
+            windowBottom: hostBottom, fieldHeight: max(bounds.height, minimumHeight), keyboardTop: keyboardTop
         ) + BottomSearchFieldPlacement.keyboardLift(
             rowBottom: keyboard.minY, keyboardTop: simulatedTop, fieldBottomPadding: 0, gap: 0
         )

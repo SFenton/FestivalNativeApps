@@ -45,6 +45,16 @@ struct ContentColumnInsetsTests {
         #expect(column.container(frame, layoutDirection: .leftToRight) == frame)
     }
 
+    @Test func railGutterPlacesTheFieldAtTheSafeEdge() {
+        // A sheet beside the folded Duo rail: the safe area already supplies the gutter.
+        let column = ContentColumnInsets(leading: 16, trailing: 0)
+        let padding = column.safeAreaPadding(from: BottomSearchFieldPlacement.horizontalPadding(
+            container: column.container(frame, layoutDirection: .leftToRight), hinge: nil
+        ))
+        #expect(padding.leading == 16)
+        #expect(padding.trailing == 0)
+    }
+
     @Test func bookSplitConsumesTheColumnFrame() {
         let column = ContentColumnInsets(leading: 16, trailing: 30.7)
         let container = column.container(frame, layoutDirection: .leftToRight)

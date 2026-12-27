@@ -136,6 +136,9 @@ extension UKRootViewController {
         for stack in stacks.values { stack.layoutDidChange() }
         refreshChrome()
         searchController?.refreshFieldPlacement()
+        // The Profiles sheet shares the Search page and its hinge-aware bottom field.
+        ((presentedViewController as? UINavigationController)?.viewControllers.first
+            as? UKGlobalSearchViewController)?.refreshFieldPlacement()
         updateEdgeSwipe()
         refreshBackground()
         drawer?.view.setNeedsLayout()
