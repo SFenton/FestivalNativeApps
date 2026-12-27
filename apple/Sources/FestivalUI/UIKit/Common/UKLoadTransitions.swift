@@ -184,6 +184,12 @@ final class UKReloadGate: UIView {
         set { spinner.hingeProvider = newValue }
     }
 
+    /// The top of visible bottom chrome in window coordinates, or nil when there is none.
+    var spinnerBottomChromeTopProvider: (() -> CGFloat?)? {
+        get { spinner.bottomChromeTopProvider }
+        set { spinner.bottomChromeTopProvider = newValue }
+    }
+
     /// Creates a gate.
     ///
     /// - Parameters:

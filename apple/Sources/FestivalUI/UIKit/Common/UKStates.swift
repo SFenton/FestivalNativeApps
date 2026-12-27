@@ -243,6 +243,8 @@ final class UKLoadingView: UIView {
     private let usesPageRegion: Bool
     /// Hinge provider for `fill` placement.
     var hingeProvider: (() -> CGRect?)?
+    /// The top of visible bottom chrome in window coordinates, or nil when there is none.
+    var bottomChromeTopProvider: (() -> CGFloat?)?
 
     /// Creates a loading view.
     ///
@@ -310,7 +312,8 @@ final class UKLoadingView: UIView {
                 : convert(safeAreaLayoutGuide.layoutFrame, to: nil)
             region = LoadingRegionPolicy.region(
                 viewport: viewport, usable: usable, fold: resolvedHinge(),
-                keyboardTop: activeKeyboardTop() ?? UKDebugSimulatedKeyboard.top(in: window)
+                keyboardTop: activeKeyboardTop() ?? UKDebugSimulatedKeyboard.top(in: window),
+                bottomChromeTop: bottomChromeTopProvider?()
             )
         } else {
             region = FoldAvoidingPlacement.region(container: viewport, fold: hingeProvider?())
