@@ -9,8 +9,8 @@ import UIKit
 
 /// The Item Shop grid card shows its status like the Songs rows: a pulsing outline on
 /// the shared ``ShopPulseClock`` (``UKRowPulseBorderView``) and, for Leaving Tomorrow,
-/// a pill whose fill breathes from the resting base to the status colour
-/// (``UKShopBreatheFillView``; web `leavingTomorrowPill` / `shopBreatheRed`). A plain
+/// a pill whose fill rises and falls with that outline on the same two-second curve
+/// (``UKShopBreatheFillView``; one capsule with no separate badge background). A plain
 /// offer keeps the neutral rim and no pulse (web `ShopCard` passes no highlight class).
 /// HIG Motion: looping decoration stops under Reduce Motion and an inactive scene;
 /// HIG Accessibility: the spoken state never depends on the animation.
@@ -109,17 +109,46 @@ struct ShopGridCardPulseTests {
         #expect(pulse.isHidden, "rebinding a plain offer must not revive the pulse")
     }
 
-    @Test("The pill breathe peaks at the full status colour on the three-second web cycle")
-    func pillBreatheCurvePeaksAtFullColour() {
-        #expect(ShopStatusTone.period == 3, "web shopBreathe* is a 3 s ease-in-out cycle")
-        #expect(ShopStatusBreathe.intensity(at: 0, animating: true) < 0.001)
-        #expect(abs(ShopStatusBreathe.intensity(at: 1.5, animating: true) - 1) < 0.001,
-                "the web cross-fades the fill to the full status colour, unlike the capped disc")
-        #expect(ShopStatusBreathe.intensity(at: 0.7, animating: false) == 1,
+    @Test("The grid pill and outline share the two-second in-phase curve")
+    func pillAndOutlineShareCurve() {
+        #expect(ShopRowPulseBorder.period == 2)
+        #expect(ShopRowPulseBorder.intensity(at: 0, animating: true) < 0.001)
+        #expect(abs(ShopRowPulseBorder.intensity(at: 0.5, animating: true) - 0.5) < 0.001)
+        #expect(abs(ShopRowPulseBorder.intensity(at: 1, animating: true) - 1) < 0.001,
+                "the fill reaches the full status colour with the outline's peak")
+        #expect(ShopRowPulseBorder.intensity(at: 2, animating: true) < 0.001)
+        for time in [0, 0.25, 0.5, 1, 1.5, 2] {
+            let intensity = ShopRowPulseBorder.intensity(at: time, animating: true)
+            #expect(abs(ShopRowPulseBorder.opacity(at: time, animating: true)
+                - ShopRowPulseBorder.peak * intensity) < 0.001)
+        }
+        #expect(ShopRowPulseBorder.intensity(at: 0.7, animating: false) == 1,
                 "held motion shows the static full colour")
+        #expect(ShopStatusTone.period == 3,
+                "Song Detail keeps its independent three-second breathe")
         let geometry = ShopPulseShape.capsuleFill.geometry(in: CGSize(width: 80, height: 28))
         #expect(geometry.cornerRadius == 14 && geometry.borderWidth == 0)
         #expect(geometry.frame == CGRect(x: 0, y: 0, width: 80, height: 28))
+    }
+
+    @Test("The pill base and animated fill share one capsule geometry")
+    func pillBaseAndFillShareCapsuleGeometry() {
+        let fill = UKShopBreatheFillView(tone: .leaving)
+        fill.frame = CGRect(x: 0, y: 0, width: 120, height: 32)
+        fill.layoutIfNeeded()
+        let pulses = descendants(of: ShopPulseView.self, in: fill)
+        #expect(pulses.count == 2, "the pill has a base and an animated fill, not a badge background")
+        let layers = pulses.compactMap { $0.layer.sublayers?.first }
+        #expect(layers.count == 2)
+        guard layers.count == 2 else { return }
+        let base = layers[0]
+        let animated = layers[1]
+        #expect(base.frame == animated.frame)
+        #expect(base.frame == CGRect(x: 0, y: 0, width: 120, height: 32))
+        #expect(base.cornerRadius == animated.cornerRadius)
+        #expect(base.cornerRadius == 16)
+        #expect(base.borderWidth == 0 && animated.borderWidth == 0)
+        #expect(base.backgroundColor != nil && animated.backgroundColor != nil)
     }
 }
 #endif

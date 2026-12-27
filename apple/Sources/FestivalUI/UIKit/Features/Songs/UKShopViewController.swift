@@ -5,13 +5,15 @@ import UIKit
 
 // MARK: - Leaving pill breathe fill
 
-/// The Item Shop grid card's Leaving Tomorrow pill fill (web `leavingTomorrowPill`,
-/// `shopBreatheRed`): the resting base with the status colour breathing over it (opacity
-/// 0 to 1 and back over three seconds on the shared ``ShopPulseClock``), still at the
-/// full colour under Reduce Motion, an inactive scene and `FST_DEBUG_STILL_BACKGROUND`.
-/// Mirrors ``UKShopBreathingGlyphView``'s gating for a capsule fill instead of the Song
-/// Detail disc (Agent decision, 2026-12-26; `.agents/patterns/shop-offer-status.md` R7).
+/// The Item Shop grid card's Leaving Tomorrow pill. The web uses an independent
+/// three-second `shopBreatheRed`; the owner asked for the grid card's pill and outline
+/// to beat together on the physical Duo, so this fill uses the outline's two-second
+/// raised-cosine intensity on the shared ``ShopPulseClock``. The base and animated
+/// fill are both ``ShopPulseView`` capsules over identical bounds, with no separate
+/// badge background. Reduce Motion, an inactive scene and `FST_DEBUG_STILL_BACKGROUND`
+/// hold the static full colour (`.agents/patterns/shop-offer-status.md` R7).
 final class UKShopBreatheFillView: UIView {
+    private let base = ShopPulseView()
     private let status = ShopPulseView()
     private let tone: ShopStatusTone
     private var observer: UKAccessibilityObserver?
@@ -26,6 +28,12 @@ final class UKShopBreatheFillView: UIView {
         isUserInteractionEnabled = false
         isAccessibilityElement = false
         backgroundColor = .clear
+        let resting = ShopPulseLayer(
+            shape: .capsuleFill, color: ShopStatusTone.base, period: ShopRowPulseBorder.period,
+            restingOpacity: 1, running: false
+        ) { _ in 1 }
+        base.apply(resting, color: ShopStatusTone.ukBase.cgColor)
+        ukPin(base)
         ukPin(status)
         observer = UKAccessibilityObserver { [weak self] in self?.refresh() }
         let center = NotificationCenter.default
@@ -40,6 +48,7 @@ final class UKShopBreatheFillView: UIView {
                 }
             }
         }
+        refresh()
     }
 
     @available(*, unavailable)
@@ -59,9 +68,9 @@ final class UKShopBreatheFillView: UIView {
             still: DebugAnimationOverride.stillBackground
         )
         let pulse = ShopPulseLayer(
-            shape: .capsuleFill, color: tone.target, period: ShopStatusTone.period,
+            shape: .capsuleFill, color: tone.target, period: ShopRowPulseBorder.period,
             restingOpacity: 1, running: running
-        ) { ShopStatusBreathe.intensity(at: $0, animating: true) }
+        ) { ShopRowPulseBorder.intensity(at: $0, animating: true) }
         status.apply(pulse, color: tone.ukTarget.cgColor)
     }
 }
@@ -219,8 +228,8 @@ final class UKShopGridCell: UICollectionViewCell, UKBindingKeyed {
                 content.addArrangedSubview(text)
                 content.isLayoutMarginsRelativeArrangement = true
                 content.layoutMargins = UIEdgeInsets(top: 6, left: 6, bottom: 6, right: 6)
-                // The web pill breathes from the resting base to the status colour
-                // (shopBreatheRed); the fill sits behind the clock and label.
+                // The fill sits behind the clock and label; its base and animated
+                // capsule share the same bounds and geometry (shop-offer-status R7).
                 let fill = UKShopBreatheFillView(tone: .leaving)
                 fill.translatesAutoresizingMaskIntoConstraints = false
                 content.insertSubview(fill, at: 0)
@@ -230,9 +239,6 @@ final class UKShopGridCell: UICollectionViewCell, UKBindingKeyed {
                     fill.topAnchor.constraint(equalTo: content.topAnchor),
                     fill.bottomAnchor.constraint(equalTo: content.bottomAnchor),
                 ])
-                content.backgroundColor = ShopStatusTone.ukBase
-                content.layer.cornerRadius = 14
-                content.layer.masksToBounds = true
                 content.frame = CGRect(origin: .zero, size: content.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize))
                 badge.addSubview(content)
                 badge.bounds.size = content.frame.size
