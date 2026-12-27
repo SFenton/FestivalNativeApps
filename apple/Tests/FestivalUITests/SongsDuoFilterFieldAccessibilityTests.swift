@@ -6,15 +6,15 @@ import Testing
 @testable import FestivalCore
 @testable import FestivalUI
 
-// MARK: - iPhone Duo Filter Songs field in every pose (issue #334, backfilled by #475)
+// MARK: - iPhone Duo Search Songs field in every pose (issue #334, backfilled by #475)
 
-/// #334 made the iPhone Duo bottom "Filter Songs" field (``BottomSearchField``) span its
+/// #334 made the iPhone Duo bottom "Search Songs" field (``BottomSearchField``) span its
 /// page in every pose except a book-pose fold, where it lies on the trailing page. The
 /// placement tests pin its geometry; these hosted checks pin what it exposes to
 /// VoiceOver, Voice Control and Dynamic Type in each pose the change touched (folded,
 /// flat landscape, book landscape, flat portrait, book portrait):
 ///
-/// - one text field named "Filter Songs" (its identifier, an empty value, then the
+/// - one text field named "Search Songs" (its identifier, an empty value, then the
 ///   typed text), with "Clear Search" a named button only while there is text;
 /// - read after the page's rows (it is the page's bottom chrome), then Clear Search;
 /// - its hit region spans the column it is drawn in (the full width, or the right page
@@ -93,7 +93,7 @@ struct SongsDuoFilterFieldAccessibilityTests {
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 BottomSearchField(
                     text: Binding(get: { driver.text }, set: { driver.text = $0 }),
-                    prompt: "Filter Songs", accessibilityLabel: "Filter Songs",
+                    prompt: "Search Songs", accessibilityLabel: "Search Songs",
                     identifier: "fst.songs.filter-field", clearIdentifier: "fst.songs.filter-clear",
                     hinge: BottomSearchFieldPlacement.pageHinge(for: layout), space: "page"
                 )
@@ -161,7 +161,7 @@ struct SongsDuoFilterFieldAccessibilityTests {
 
     // MARK: - Name, role, value and reading order
 
-    /// In every pose the field is one text field named "Filter Songs", read after the
+    /// In every pose the field is one text field named "Search Songs", read after the
     /// page's rows, with no Clear Search while empty; typed text becomes its value and
     /// adds a named Clear Search button right after it.
     @Test(arguments: Pose.allCases)
@@ -174,10 +174,10 @@ struct SongsDuoFilterFieldAccessibilityTests {
         macAccessibilityDump(macAccessibilityTree(hosted.host, navigationOrder: true), name: "songs-duo-filter-\(pose)")
         var read = order.map(\.description)
         let fields = order.filter { $0.identifier == "fst.songs.filter-field" }
-        #expect(fields.count == 1, "\(pose): one Filter Songs field: \(read)")
+        #expect(fields.count == 1, "\(pose): one Search Songs field: \(read)")
         let field = try #require(fields.first)
         #expect(["AXTextField", "AXSearchField"].contains(field.role), "\(pose): field role \(field)")
-        #expect(field.label == "Filter Songs", "\(pose): field name \(field)")
+        #expect(field.label == "Search Songs", "\(pose): field name \(field)")
         #expect(field.value.isEmpty, "\(pose): empty field value \(field)")
         #expect(!order.contains { $0.identifier == "fst.songs.filter-clear" }, "\(pose): no Clear Search while empty: \(read)")
         let rows = order.indices.filter { order[$0].identifier.hasPrefix("fst.test.row.") }
@@ -256,7 +256,7 @@ struct SongsDuoFilterFieldAccessibilityTests {
         #expect(clear.width >= GlobalSearchField.clearTarget && clear.height >= GlobalSearchField.clearTarget,
                 "\(pose): AX5 Clear Search target \(clear)")
         let order = Self.readingOrder(hosted.host)
-        #expect(order.filter { $0.identifier == "fst.songs.filter-field" }.map(\.label) == ["Filter Songs"])
+        #expect(order.filter { $0.identifier == "fst.songs.filter-field" }.map(\.label) == ["Search Songs"])
         #expect(macAccessibilityFindings(order) == [], "\(pose)")
     }
 }

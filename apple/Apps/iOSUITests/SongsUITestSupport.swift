@@ -815,7 +815,7 @@ enum SongsUITestSupport {
     /// Whether an accessibility-audit issue is the system search field's placeholder
     /// contrast near-pass (issue #92).
     ///
-    /// The pinned Filter Songs field is the system `UISearchBarTextField`; iOS draws its
+    /// The pinned Search Songs field is the system `UISearchBarTextField`; iOS draws its
     /// prompt in the system `placeholderText` colour, which the audit reports as passing
     /// only at larger sizes. HIG Search fields asks for the system field, so only this
     /// issue on a search field is accepted; every other element is still audited.
@@ -921,7 +921,7 @@ enum SongsUITestSupport {
 
     /// The Songs list's pinned `.searchable` field, ready to type into.
     ///
-    /// It is matched by its prompt "Filter Songs", so it is never confused with global
+    /// It is matched by its prompt "Search Songs", so it is never confused with global
     /// search's field (`.agents/controls/global-search/ios.md`).
     ///
     /// - Parameter app: Foreground app on the Songs root.
@@ -929,7 +929,7 @@ enum SongsUITestSupport {
     @MainActor
     static func songsSearchField(in app: XCUIApplication) -> XCUIElement {
         let field = app.searchFields.matching(
-            NSPredicate(format: "placeholderValue == %@", "Filter Songs")
+            NSPredicate(format: "placeholderValue == %@", "Search Songs")
         ).firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         return field
@@ -948,13 +948,13 @@ enum SongsUITestSupport {
         return tabs.exists ? tabs.frame.minY : app.windows.firstMatch.frame.maxY
     }
 
-    /// The Songs search entry point: the pinned "Filter Songs" field.
+    /// The Songs search entry point: the pinned "Search Songs" field.
     ///
     /// - Parameter app: Foreground app on the Songs root.
     /// - Returns: The visible search control.
     @MainActor
     static func songsSearchEntry(in app: XCUIApplication) -> XCUIElement {
-        app.searchFields["Filter Songs"]
+        app.searchFields["Search Songs"]
     }
 
     /// Scroll a large-type error until Retry is both tappable and above native navigation.

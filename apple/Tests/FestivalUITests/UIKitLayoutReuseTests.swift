@@ -429,7 +429,7 @@ struct UIKitLayoutReuseTests {
             hinge: .partiallyOpen, divisions: [CGRect(x: 455, y: 0, width: 41, height: 669)]
         ))
         var layout = flat
-        let field = UKBottomSearchField(prompt: "Filter Songs", label: "Filter Songs",
+        let field = UKBottomSearchField(prompt: "Search Songs", label: "Search Songs",
                                         identifier: "fst.songs.filter-field", clearIdentifier: "fst.songs.filter-clear")
         field.bookActionMinimumWidth = UKSongsFilterActions.minimumBookWidth(controlHeight: 48)
         field.trailingActionWidth = 160
@@ -492,7 +492,7 @@ struct UIKitLayoutReuseTests {
         let vertical = RailActions().chromeLayout
         var layout = vertical
         let field = UKBottomSearchField(
-            prompt: "Filter Songs", label: "Filter Songs",
+            prompt: "Search Songs", label: "Search Songs",
             identifier: "fst.songs.filter-field", clearIdentifier: "fst.songs.filter-clear"
         )
         let actions = UKSongsFilterActions()

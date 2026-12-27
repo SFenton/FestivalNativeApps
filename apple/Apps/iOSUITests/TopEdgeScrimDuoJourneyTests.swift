@@ -38,7 +38,7 @@ import XCTest
 final class TopEdgeScrimDuoJourneyTests: XCTestCase {
     /// `TopEdgeScrim.maxHeight`: the tallest the gradient gets, from the window's top.
     private static let scrimBand: CGFloat = 150
-    /// Songs' list actions: on the Duo they sit beside the bottom Filter Songs field
+    /// Songs' list actions: on the Duo they sit beside the bottom Search Songs field
     /// (page tools R31), not in the vertical bar over the gradient.
     private static let tools: [(id: String, label: String)] = [
         ("fst.songs.sort", "Sort"), ("fst.songs.filter", "Filter Songs"),

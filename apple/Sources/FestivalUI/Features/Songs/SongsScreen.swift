@@ -69,7 +69,7 @@ struct SongsScreen: View, Equatable {
     @State private var scrollChrome = SongsScrollChrome()
     /// Far programmatic jumps teleport behind this fade (``ListJump``).
     @State private var jumpFade = ListJumpFade()
-    /// The iPhone Duo bottom Filter field's top in ``pageSpace`` (issue #333).
+    /// The iPhone Duo bottom Search field's top in ``pageSpace`` (issue #333).
     @State private var bottomFilterTop: CGFloat?
     @Environment(\.openProfile) private var openProfile
     @Environment(\.deviceLayout) private var deviceLayout
@@ -452,7 +452,7 @@ struct SongsScreen: View, Equatable {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        // iPhone Duo: the Filter field sits at the bottom of the page, on the trailing
+        // iPhone Duo: the Search field sits at the bottom of the page, on the trailing
         // page across a book-pose fold (owner, issues #333, #349;
         // ``SongsFilterFieldPlacement``, ``BottomSearchField``). A bottom safe-area
         // inset, so the list's last rows and the A–Z scrubber end above it and the
@@ -460,7 +460,7 @@ struct SongsScreen: View, Equatable {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if filterPlacement == .bottom {
                 BottomSearchField(
-                    text: $searchText, prompt: "Filter Songs", accessibilityLabel: "Filter Songs",
+                    text: $searchText, prompt: "Search Songs", accessibilityLabel: "Search Songs",
                     identifier: "fst.songs.filter-field", clearIdentifier: "fst.songs.filter-clear",
                     hinge: BottomSearchFieldPlacement.pageHinge(for: deviceLayout),
                     space: Self.pageSpace
@@ -695,10 +695,10 @@ struct SongsScreen: View, Equatable {
         }
     }
 
-    /// Coordinate space shared by the Duo bottom Filter field and the faded list.
+    /// Coordinate space shared by the Duo bottom Search field and the faded list.
     static let pageSpace = "fst.songs.page"
 
-    /// Where this window shows the Filter Songs field (issue #333): the system field
+    /// Where this window shows the Search Songs field (issue #333): the system field
     /// everywhere but iPhone Duo, which has its own at the bottom of the page.
     private var filterPlacement: SongsFilterFieldPlacement {
         #if os(iOS)
@@ -710,7 +710,7 @@ struct SongsScreen: View, Equatable {
         #endif
     }
 
-    /// Where the `.searchable` Filter Songs field sits.
+    /// Where the `.searchable` Search Songs field sits.
     ///
     /// iOS (iPhone, iPad): the navigation-bar drawer, always displayed, so the
     /// field sits above the list and stays pinned while it scrolls (issue #92; HIG Search
@@ -941,7 +941,7 @@ struct SongsScreen: View, Equatable {
     }
 
     /// The A–Z scrubber region's top: below the collapsed inline bar, fixed so the
-    /// scrubber does not move as the large title and Filter field collapse
+    /// scrubber does not move as the large title and Search field collapse
     /// (``ScrubberTopReserve`` lowers it at accessibility sizes).
     private var scrubberTopReserve: CGFloat {
         deviceLayout.overlayInsets.top + 52
@@ -961,7 +961,7 @@ struct SongsScreen: View, Equatable {
     ///   - payload: The loaded catalogue.
     ///   - visible: Songs left after search and filters, in sort order.
     ///   - effectiveMode: The sort in force.
-    ///   - bottomFieldTop: The iPhone Duo bottom Filter field's top in ``pageSpace``,
+    ///   - bottomFieldTop: The iPhone Duo bottom Search field's top in ``pageSpace``,
     ///     read in `body`; nil elsewhere (no bottom fade).
     /// - Returns: The list.
     private func populatedList(
@@ -1078,7 +1078,7 @@ struct SongsScreen: View, Equatable {
                     scrollChrome.setScrolled(scrolled)
                 })
                 .scrollContentBackground(.hidden)
-                // iPhone Duo: rows fade out above the bottom Filter field and are not
+                // iPhone Duo: rows fade out above the bottom Search field and are not
                 // drawn beneath it (scroll-edge R1, issue #333).
                 .modifier(BottomSearchFieldFade(
                     chromeTop: bottomFieldTop, enabled: filterPlacement == .bottom,
@@ -1985,7 +1985,7 @@ private struct ScrolledAwayTracker: ViewModifier {
 }
 
 /// Starts the A–Z scrubber's region below the collapsed inline bar or, at accessibility
-/// sizes, 8 pt below the expanded header (issue #388): the large title and Filter field
+/// sizes, 8 pt below the expanded header (issue #388): the large title and Search field
 /// then reach below the collapsed top (the field ended at y 312 at AX5, under the rail).
 ///
 /// Reads ``SongsScrollChrome/expandedTopInset`` itself, so the inset re-renders only

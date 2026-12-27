@@ -36,15 +36,15 @@ extension UKSongsViewController: UISearchResultsUpdating, UISearchBarDelegate {
     }
 
     private func configureFilterSearchBar(_ searchBar: UISearchBar) {
-        searchBar.placeholder = "Filter Songs"
+        searchBar.placeholder = "Search Songs"
         searchBar.autocapitalizationType = .none
         searchBar.overrideUserInterfaceStyle = .dark
         let field = searchBar.searchTextField
-        UKSearchFieldAppearance.setPrompt("Filter Songs", on: field)
+        UKSearchFieldAppearance.setPrompt("Search Songs", on: field)
         field.textColor = BrandUIColors.textPrimary
         field.leftView?.tintColor = BrandUIColors.textPrimary
         field.accessibilityIdentifier = "fst.songs.filter-field"
-        field.accessibilityLabel = "Filter Songs"
+        field.accessibilityLabel = "Search Songs"
         field.addAction(UIAction { [weak self, weak field] _ in
             field?.resignFirstResponder()
             self?.topSearchBar.setShowsCancelButton(false, animated: true)
@@ -89,7 +89,7 @@ extension UKSongsViewController: UISearchResultsUpdating, UISearchBarDelegate {
         searchBar.setShowsCancelButton(false, animated: true)
     }
 
-    /// Keeps Filter Songs in the top row (slab iPhone, compact iPad, Duo unfolded portrait),
+    /// Keeps Search Songs in the top row (slab iPhone, compact iPad, Duo unfolded portrait),
     /// the iPad horizontal search chrome, or the iPhone Duo vertical-bar bottom row
     /// (issues #333, #349).
     func installFilterPlacement() {
@@ -131,7 +131,7 @@ extension UKSongsViewController: UISearchResultsUpdating, UISearchBarDelegate {
             topFilterRow?.isHidden = true
             if bottomField == nil {
                 let field = UKBottomSearchField(
-                    prompt: "Filter Songs", label: "Filter Songs", identifier: "fst.songs.filter-field",
+                    prompt: "Search Songs", label: "Search Songs", identifier: "fst.songs.filter-field",
                     clearIdentifier: "fst.songs.filter-clear"
                 )
                 field.onChange = { [weak self] text in self?.setSearch(text) }

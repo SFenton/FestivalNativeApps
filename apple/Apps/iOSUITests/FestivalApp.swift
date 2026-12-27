@@ -262,7 +262,7 @@ enum FestivalApp {
     /// from a live element's `hasKeyboardFocus` or its own `snapshot()`: each of those
     /// resolves the element's query again, and on the starved CI runner one resolution can
     /// hang for 10–90 s, so an `XCTWaiter` polling it times out while its predicate is still
-    /// blocked, whatever the field's focus (the iPhone Duo Filter Songs Return probe, #708).
+    /// blocked, whatever the field's focus (the iPhone Duo Search Songs Return probe, #708).
     /// A live read also returned a cached snapshot's focus after Return in book pose.
     ///
     /// - Parameters:

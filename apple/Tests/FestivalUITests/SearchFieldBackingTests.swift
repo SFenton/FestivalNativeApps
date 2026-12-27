@@ -2,7 +2,7 @@ import CoreGraphics
 import Testing
 @testable import FestivalUI
 
-/// The Filter Songs drawer field's backing (issue #559): Liquid Glass at every scroll
+/// The Search Songs drawer field's backing (issue #559): Liquid Glass at every scroll
 /// position, the opaque fallback under any Reduce Transparency or Increase Contrast
 /// setting (surface-materials R4) and the classic system field before iOS 26. The backing
 /// keeps UIKit's restored fill off the capsule, except the #544 transition fill.

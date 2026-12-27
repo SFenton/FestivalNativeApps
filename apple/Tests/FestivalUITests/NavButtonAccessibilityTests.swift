@@ -300,7 +300,7 @@ private func navA11yControls(_ nodes: [MacAXNode]) -> [MacAXNode] {
     // MARK: iPhone Duo inner portrait (#633)
 
     /// iPhone Duo's inner display in portrait floats page tools above its tab bar (issue
-    /// #633). Songs' bottom Filter Songs field stacks 8 pt above the floating row instead
+    /// #633). Songs' bottom Search Songs field stacks 8 pt above the floating row instead
     /// of covering it; VoiceOver reads the field, then Sort, Filter Songs and Quick Links;
     /// and each tool stays a whole 44 × 44 pt circle (HIG Buttons: "Minimum hit region:
     /// 44x44 pt"), at the default and largest accessibility text sizes.
@@ -327,7 +327,7 @@ private func navA11yControls(_ nodes: [MacAXNode]) -> [MacAXNode] {
                 }
                     .safeAreaInset(edge: .bottom, spacing: 0) {
                         BottomSearchField(
-                            text: .constant(""), prompt: "Filter Songs", accessibilityLabel: "Filter Songs",
+                            text: .constant(""), prompt: "Search Songs", accessibilityLabel: "Search Songs",
                             identifier: "fst.songs.filter-field", clearIdentifier: "fst.songs.filter-clear",
                             hinge: nil, space: "page"
                         )

@@ -12,7 +12,7 @@ struct BottomSearchFieldPlacementTests {
     /// the trailing vertical bar.
     private let innerRow = CGRect(x: 0, y: 600, width: 867, height: 60)
 
-    @Test("Slab iPhone, iPad, and Duo unfolded portrait keep Filter Songs at the top; Duo vertical bars use the bottom field")
+    @Test("Slab iPhone, iPad, and Duo unfolded portrait keep Search Songs at the top; Duo vertical bars use the bottom field")
     func slabUsesTheSystemFieldAndDuoUsesTheBottomField() {
         #expect(SongsFilterFieldPlacement.resolve(pose: .standard, chrome: .tabBar) == .system)
         #expect(SongsFilterFieldPlacement.resolve(pose: .standard, chrome: .sidebar) == .system)
@@ -509,7 +509,7 @@ struct BottomSearchFieldPlacementTests {
     }
     .safeAreaInset(edge: .bottom, spacing: 0) {
         BottomSearchField(
-            text: .constant(""), prompt: "Filter Songs", accessibilityLabel: "Filter Songs",
+            text: .constant(""), prompt: "Search Songs", accessibilityLabel: "Search Songs",
             identifier: "fst.songs.filter-field", clearIdentifier: "fst.songs.filter-clear",
             hinge: fold, space: "page"
         )
@@ -594,7 +594,7 @@ func searchScopeBarAndBottomFieldShareOneColumn(bookPose: Bool) async throws {
     let view = Color.clear
         .safeAreaInset(edge: .bottom, spacing: 0) {
             BottomSearchField(
-                text: .constant(""), prompt: "Filter Songs", accessibilityLabel: "Filter Songs",
+                text: .constant(""), prompt: "Search Songs", accessibilityLabel: "Search Songs",
                 identifier: "fst.songs.filter-field", clearIdentifier: "fst.songs.filter-clear",
                 hinge: nil, space: "page"
             )
@@ -633,7 +633,7 @@ private struct BottomSearchFieldPoseHost: View {
         Color.clear
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 BottomSearchField(
-                    text: .constant(""), prompt: "Filter Songs", accessibilityLabel: "Filter Songs",
+                    text: .constant(""), prompt: "Search Songs", accessibilityLabel: "Search Songs",
                     identifier: "fst.songs.filter-field", clearIdentifier: "fst.songs.filter-clear",
                     hinge: BottomSearchFieldPlacement.pageHinge(for: driver.layout), space: "page"
                 )

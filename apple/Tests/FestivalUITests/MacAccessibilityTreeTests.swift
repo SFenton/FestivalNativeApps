@@ -321,7 +321,7 @@ struct MacAccessibilityTreeTests {
             #expect(labels.contains(player ? "Profile: Fixture Player 1" : "Choose Profile"), "profile item in \(labels)")
             if player { #expect(labels.contains("Notifications"), "bell in \(labels)") }
             let filter = items.compactMap { $0 as? NSSearchToolbarItem }.first
-            #expect(filter?.searchField.placeholderString == "Filter Songs")
+            #expect(filter?.searchField.placeholderString == "Search Songs")
             for item in items where !(item is NSSearchToolbarItem) {
                 #expect(!(item.toolTip ?? "").isEmpty, "\(item.label) has a tooltip")
             }

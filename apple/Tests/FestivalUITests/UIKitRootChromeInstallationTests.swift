@@ -639,7 +639,7 @@ struct UIKitRootChromeInstallationTests {
         #expect(songs.navigationItem.searchController == nil)
         #expect(songs.pageTools().isEmpty)
         #expect(songs.topSearchBar.searchTextField.accessibilityIdentifier == "fst.songs.filter-field")
-        #expect(songs.topSearchBar.searchTextField.accessibilityLabel == "Filter Songs")
+        #expect(songs.topSearchBar.searchTextField.accessibilityLabel == "Search Songs")
         #expect(topRow.actions.orderedAccessibilityElements.first?.accessibilityIdentifier == "fst.songs.sort")
         #expect(topRow.frame.midY < window.bounds.midY)
 
