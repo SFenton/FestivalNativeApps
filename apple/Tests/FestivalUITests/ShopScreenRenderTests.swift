@@ -157,8 +157,11 @@ func shopNewGold(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat) -> Bool {
 }
 
 /// Whether a sample is the red of a Leaving Tomorrow offer's border, clock or pill.
+/// The bright web red (`#EF4444`, the pulse border and the grid pill's breathe peak)
+/// converts to about (0.90, 0.41, 0.37) through the hosted capture's colour space, so
+/// the gate is red dominance rather than the exact channel values.
 func shopLeavingRed(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat) -> Bool {
-    r > 0.5 && g < 0.3 && b < 0.35
+    r > 0.5 && g < 0.5 && b < 0.5 && g < r - 0.1 && b < r - 0.1
 }
 
 /// Sampled New-gold and Leaving-red pixels of a Shop capture.
