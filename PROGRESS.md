@@ -79,25 +79,29 @@ tools/**                      → orchestrator
   [nav-accessories R5](.agents/design/apple/nav-accessories.md).
 
 - **Item Shop grid card pulse + Leaving pill breathe (2026-12-26, branch
-  `t3/item-shop-card-pulse`, `bfc0fd143` + `8afd5022e` + `8cd106ebc`):** the
+  `t3/item-shop-card-pulse`, `bfc0fd143` + `8afd5022e` + `8cd106ebc` + `f480f7a6e` + `1be075da1`):** the
   web `ShopCard` pulses its highlight outline (`shopPulseRed`/`shopPulseGold`, 2 s)
   and breathes the Leaving Tomorrow pill fill to the full status colour
-  (`shopBreatheRed`, 3 s); the Apple grid cards drew a static red border and a
-  solid-red pill instead. `UKShopGridCell` now hosts the canonical
+  (`shopBreatheRed`, 3 s); the Apple grid cards initially drew a static red border
+  and a solid-red pill instead. `UKShopGridCell` hosts the canonical
   `UKRowPulseBorderView` over the clipped content plus a `UKShopBreatheFillView`
   capsule fill, and `ShopScreen.gridOffer` uses `ShopRowPulseBorder` + the new
-  `ShopStatusBreathePill` modifier — both phase-locked on `ShopPulseClock`
-  (2 s outline, 3 s breathe at the full colour; reduce motion/inactive scene hold
-  the static full colours, mirroring the web reduced-motion rule). Plain offers
-  keep the neutral rim. Agent decision recorded as
-  [shop-offer-status R7](.agents/patterns/shop-offer-status.md); Songs-row
-  Leaving-indicator breathing gap recorded as known debt there. Evidence: new
-  `ShopGridCardPulseTests` (5, iOS), iPad before/after PNG + MP4 captures on the
-  fixture service, hosted macOS Shop suites green (shared Leaving-red pixel gate
-  widened for the bright web red's capture conversion). Pre-existing,
-  stash-verified unrelated failures on this host: `UIKitLayoutReuseTests/
-  readablePairUsesStackedRowSpacing`; the Shop read-count hosted tests flake only
-  under full-suite parallel load.
+  `ShopStatusBreathePill` modifier. Follow-up `1be075da1` answers the owner's
+  physical-Duo reports: both renderers now use `ShopRowPulseBorder.period` and
+  `ShopRowPulseBorder.intensity(at:animating:)` for the pill (2 s, the same phase
+  as the outline), and UIKit draws the static base and animated fill as matching
+  `ShopPulseView` capsules with no separate badge background/radius. This
+  deliberately deviates from the web's independent 3 s breathe; Song Detail's
+  3 s disc breathe is unchanged. Plain offers keep the neutral rim, the spoken
+  state is preserved, and reduce-motion/inactive scenes hold the static full
+  colours. Decision recorded as [shop-offer-status R7](.agents/patterns/shop-offer-status.md);
+  Songs-row Leaving-indicator breathing gap remains known debt there. Evidence:
+  `ShopGridCardPulseTests` (6, iOS), related pulse suites, hosted macOS filtered
+  Shop/pulse run (37 tests), iPad before/after PNG + MP4 captures, guards, and a
+  Release Duo deploy (`installed=true`, `launched=true`) manually validated by the
+  owner. Pre-existing, stash-verified unrelated failures on this host:
+  `UIKitLayoutReuseTests/readablePairUsesStackedRowSpacing`; the Shop read-count
+  hosted tests flake only under full-suite parallel load.
 
 - **Heading-less sheet fade + Duo sheet presentation (2026-12-26, branch
   `t3/privacy-policy-modal-header-fade`):** the Privacy Policy modal hard-cut its
