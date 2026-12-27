@@ -78,6 +78,27 @@ tools/**                      → orchestrator
   [songs-filter spec](.agents/controls/songs-filter/spec.md),
   [nav-accessories R5](.agents/design/apple/nav-accessories.md).
 
+- **Item Shop grid card pulse + Leaving pill breathe (2026-12-26, branch
+  `t3/item-shop-card-pulse`, `bfc0fd143` + `8afd5022e` + `8cd106ebc`):** the
+  web `ShopCard` pulses its highlight outline (`shopPulseRed`/`shopPulseGold`, 2 s)
+  and breathes the Leaving Tomorrow pill fill to the full status colour
+  (`shopBreatheRed`, 3 s); the Apple grid cards drew a static red border and a
+  solid-red pill instead. `UKShopGridCell` now hosts the canonical
+  `UKRowPulseBorderView` over the clipped content plus a `UKShopBreatheFillView`
+  capsule fill, and `ShopScreen.gridOffer` uses `ShopRowPulseBorder` + the new
+  `ShopStatusBreathePill` modifier — both phase-locked on `ShopPulseClock`
+  (2 s outline, 3 s breathe at the full colour; reduce motion/inactive scene hold
+  the static full colours, mirroring the web reduced-motion rule). Plain offers
+  keep the neutral rim. Agent decision recorded as
+  [shop-offer-status R7](.agents/patterns/shop-offer-status.md); Songs-row
+  Leaving-indicator breathing gap recorded as known debt there. Evidence: new
+  `ShopGridCardPulseTests` (5, iOS), iPad before/after PNG + MP4 captures on the
+  fixture service, hosted macOS Shop suites green (shared Leaving-red pixel gate
+  widened for the bright web red's capture conversion). Pre-existing,
+  stash-verified unrelated failures on this host: `UIKitLayoutReuseTests/
+  readablePairUsesStackedRowSpacing`; the Shop read-count hosted tests flake only
+  under full-suite parallel load.
+
 - **Heading-less sheet fade + Duo sheet presentation (2026-12-26, branch
   `t3/privacy-policy-modal-header-fade`):** the Privacy Policy modal hard-cut its
   content under the header on iOS 26+ — `UKPinnedFadeStack`'s row masks ran on top of
