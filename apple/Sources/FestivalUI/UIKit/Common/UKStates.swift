@@ -309,7 +309,8 @@ final class UKLoadingView: UIView {
                 ? viewport
                 : convert(safeAreaLayoutGuide.layoutFrame, to: nil)
             region = LoadingRegionPolicy.region(
-                viewport: viewport, usable: usable, fold: resolvedHinge()
+                viewport: viewport, usable: usable, fold: resolvedHinge(),
+                keyboardTop: activeKeyboardTop() ?? UKDebugSimulatedKeyboard.top(in: window)
             )
         } else {
             region = FoldAvoidingPlacement.region(container: viewport, fold: hingeProvider?())
@@ -324,6 +325,58 @@ final class UKLoadingView: UIView {
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
+        setNeedsLayout()
+        if window != nil { installKeyboardObservers() }
+    }
+
+    // MARK: Keyboard-aware fill centre
+
+    private var keyboardObserversInstalled = false
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    /// The software keyboard's top edge in window coordinates while it covers the page,
+    /// else nil.
+    ///
+    /// The keyboard is not a safe-area inset, so a `fill` spinner must centre above it
+    /// explicitly (load-transition); the Search tab already clips its spinner region to
+    /// `keyboardLayoutGuide` (`UKGlobalSearchViewController`). Walks to the host
+    /// controller the same way, because a gate view sits above the page's safe area.
+    ///
+    /// - Returns: The keyboard's top in window points, or nil while hidden.
+    private func activeKeyboardTop() -> CGFloat? {
+        guard let window else { return nil }
+        var responder: UIResponder? = next
+        while let current = responder {
+            if let controller = current as? UIViewController, let host = controller.viewIfLoaded {
+                let keyboard = host.convert(host.keyboardLayoutGuide.layoutFrame, to: window)
+                let safe = host.convert(host.safeAreaLayoutGuide.layoutFrame, to: window)
+                return keyboard.minY < safe.maxY - 1 ? keyboard.minY : nil
+            }
+            responder = current.next
+        }
+        return nil
+    }
+
+    /// Re-centres while the keyboard animates in and out; the guide's frame changes
+    /// outside our own bounds, so one layout pass cannot follow it.
+    private func installKeyboardObservers() {
+        guard !keyboardObserversInstalled else { return }
+        keyboardObserversInstalled = true
+        for name in [
+            UIResponder.keyboardWillChangeFrameNotification,
+            UIResponder.keyboardDidChangeFrameNotification,
+            UIResponder.keyboardDidHideNotification,
+        ] {
+            NotificationCenter.default.addObserver(
+                self, selector: #selector(keyboardFrameChanged), name: name, object: nil
+            )
+        }
+    }
+
+    @objc private func keyboardFrameChanged() {
         setNeedsLayout()
     }
 

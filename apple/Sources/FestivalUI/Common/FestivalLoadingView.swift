@@ -14,10 +14,24 @@ enum LoadingRegionPolicy {
     ///     means the parent already supplied the usable viewport.
     ///   - fold: The active separating fold in window coordinates, if one crosses the
     ///     viewport.
+    ///   - keyboardTop: The software keyboard's top edge in window coordinates, or nil
+    ///     while the keyboard is hidden. The keyboard is not a safe-area inset, so the
+    ///     visible region must end there explicitly: without the clip a `fill` spinner
+    ///     centres mid-window behind the keyboard and the bottom chrome it covers, and
+    ///     the Search tab already clips its own region to `keyboardLayoutGuide`. A top
+    ///     at or above the visible top leaves the region untouched.
     /// - Returns: The fold-safe region, in viewport coordinates.
-    static func region(viewport: CGRect, usable: CGRect? = nil, fold: CGRect?) -> CGRect {
+    static func region(
+        viewport: CGRect, usable: CGRect? = nil, fold: CGRect?, keyboardTop: CGFloat? = nil
+    ) -> CGRect {
         let candidate = viewport.intersection(usable ?? viewport)
-        let visible = candidate.isNull || candidate.isEmpty ? viewport : candidate
+        var visible = candidate.isNull || candidate.isEmpty ? viewport : candidate
+        if let keyboardTop, keyboardTop > visible.minY {
+            visible = CGRect(
+                x: visible.minX, y: visible.minY, width: visible.width,
+                height: keyboardTop - visible.minY
+            )
+        }
         let foldSafe = FoldAvoidingPlacement.region(container: visible, fold: fold)
         return foldSafe.offsetBy(
             dx: visible.minX - viewport.minX,

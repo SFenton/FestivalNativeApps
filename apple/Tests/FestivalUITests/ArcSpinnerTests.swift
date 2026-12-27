@@ -74,6 +74,26 @@ struct ArcSpinnerMetricsTests {
         #expect(LoadingRegionPolicy.region(viewport: viewport, fold: fold)
             == CGRect(x: 0, y: 344, width: 760, height: 476))
     }
+
+    @Test func loadingRegionEndsAtTheOpenKeyboard() {
+        let viewport = CGRect(x: 0, y: 0, width: 402, height: 874)
+        let usable = CGRect(x: 0, y: 59, width: 402, height: 781)
+        let region = LoadingRegionPolicy.region(
+            viewport: viewport, usable: usable, fold: nil, keyboardTop: 538
+        )
+        #expect(region.maxY <= 538, "A fill spinner never centres inside the keyboard")
+        #expect(region.midY < viewport.midY, "The centre moves up into the visible area")
+    }
+
+    @Test func loadingRegionIgnoresAClosedOrDegenerateKeyboard() {
+        let viewport = CGRect(x: 0, y: 100, width: 402, height: 700)
+        let usable = CGRect(x: 0, y: 159, width: 402, height: 600)
+        let whole = CGRect(x: 0, y: 59, width: 402, height: 600)
+        #expect(LoadingRegionPolicy.region(viewport: viewport, usable: usable, fold: nil, keyboardTop: nil)
+            == whole)
+        #expect(LoadingRegionPolicy.region(viewport: viewport, usable: usable, fold: nil, keyboardTop: 120)
+            == whole, "A top at or above the usable top leaves the region whole")
+    }
 }
 
 #if os(iOS)

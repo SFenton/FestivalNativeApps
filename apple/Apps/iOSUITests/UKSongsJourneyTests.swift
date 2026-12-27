@@ -40,7 +40,10 @@ final class UKSongsJourneyTests: XCTestCase {
     }
 
     @MainActor
-    private func fixtureApp(profile: Bool = false, size: String? = nil, route: String? = nil) -> XCUIApplication {
+    private func fixtureApp(
+        profile: Bool = false, size: String? = nil, route: String? = nil,
+        simulatedKeyboard: String? = nil
+    ) -> XCUIApplication {
         var env = [
             "FST_API_BASE_URL": SongsUITestSupport.fixtureURL,
             "FST_UI_TEST_CLEAR_PROFILE": "1",
@@ -49,6 +52,7 @@ final class UKSongsJourneyTests: XCTestCase {
         ]
         if profile { env["FST_DEBUG_PROFILE"] = "fixture-player-1:Fixture Player 1" }
         if let route { env["FST_DEBUG_ROUTE"] = route }
+        if let simulatedKeyboard { env["FST_DEBUG_SIMULATED_KEYBOARD"] = simulatedKeyboard }
         let app = FestivalApp.makeApp(env)
         if let size { app.launchArguments += ["-UIPreferredContentSizeCategoryName", size] }
         return app
@@ -96,6 +100,94 @@ final class UKSongsJourneyTests: XCTestCase {
                     file: file, line: line
                 )
             }
+        }
+    }
+
+    /// One caught filtering-spinner episode: the arc's centre and bottom edge, its
+    /// clearance above a lifted Duo-style bottom row (nil where no row floats), and its
+    /// accessibility name and role at the new centre.
+    @MainActor
+    private struct SpinnerCatch {
+        let midY: CGFloat
+        let maxY: CGFloat
+        let rowClearance: CGFloat?
+        let label: String
+        let role: XCUIElement.ElementType
+
+        /// One immediate read of the named gate spinner. The element must already exist;
+        /// a single snapshot then reads type, label and frame together inside the
+        /// episode's window (the GlobalSearch centre test's precedent), so no later
+        /// property read can race the spinner's fade-out. A snapshot that loses the race
+        /// with the episode simply reports no catch.
+        @MainActor
+        init?(app: XCUIApplication, field: XCUIElement) {
+            let spinner = app.activityIndicators["Loading songs"]
+            guard spinner.exists, let shown = try? spinner.snapshot(),
+                  shown.elementType == .activityIndicator, shown.label == "Loading songs" else { return nil }
+            let liftedRow = field.frame.midY > app.windows.firstMatch.frame.midY
+            self.midY = shown.frame.midY
+            self.maxY = shown.frame.maxY
+            self.rowClearance = liftedRow ? field.frame.minY - shown.frame.maxY : nil
+            self.label = shown.label
+            self.role = shown.elementType
+        }
+    }
+
+    /// Launches Songs once, filters, and reads the caught filtering spinner.
+    ///
+    /// - Throws: A skip when four typing bursts miss the short episode.
+    @MainActor
+    private func catchFilteringSpinner(simulatedKeyboard: String?) throws -> SpinnerCatch {
+        for _ in 0..<4 {
+            let app = fixtureApp(simulatedKeyboard: simulatedKeyboard)
+            app.launch()
+            let caught = readFilteringSpinner(in: app)
+            app.terminate()
+            if let caught { return caught }
+        }
+        throw XCTSkip("No filtering-spinner episode caught in four bursts")
+    }
+
+    /// Taps the Filter Songs field and types one character at a time — each keystroke
+    /// restarts the 250 ms settle, so the gate spinner stays up while the characters land
+    /// — reading the spinner immediately after every keystroke; nil when no episode was
+    /// caught.
+    @MainActor
+    private func readFilteringSpinner(in app: XCUIApplication) -> SpinnerCatch? {
+        let field = app.descendants(matching: .any)["fst.songs.filter-field"].firstMatch
+        guard field.waitForExistence(timeout: FestivalApp.budget(20)) else { return nil }
+        field.tap()
+        for character in "work" {
+            field.typeText(String(character))
+            if let caught = SpinnerCatch(app: app, field: field) { return caught }
+        }
+        // One final read while the last keystroke's settle is still pending.
+        return SpinnerCatch(app: app, field: field)
+    }
+
+    /// The filtering spinner centres in the region above the open keyboard, not
+    /// mid-window behind it or behind the Duo bottom Filter Songs row: the keyboard is
+    /// not a safe-area inset, so the fill region ends at its top (load-transition). A
+    /// headless host never shows the software keyboard, so the simulated-keyboard centre
+    /// is compared against a baseline launch without the simulation, and where the
+    /// bottom row floats the spinner must clear it entirely. The caught spinner stays
+    /// one named activity indicator at the new centre.
+    @MainActor
+    func testFilteringSpinnerCentresAboveTheOpenKeyboardRegion() throws {
+        continueAfterFailure = false
+        let simulated = try catchFilteringSpinner(simulatedKeyboard: "0.55")
+        let baseline = try catchFilteringSpinner(simulatedKeyboard: nil)
+        XCTAssertEqual(simulated.role, .activityIndicator)
+        XCTAssertEqual(baseline.role, .activityIndicator)
+        XCTAssertEqual(simulated.label, "Loading songs")
+        XCTAssertLessThan(
+            simulated.midY, baseline.midY - 40,
+            "The open keyboard did not lift the spinner centre (\(simulated.midY) vs \(baseline.midY))"
+        )
+        if let clearance = simulated.rowClearance {
+            XCTAssertGreaterThanOrEqual(
+                clearance, 0, "The spinner hides behind the lifted Filter Songs row"
+            )
         }
     }
 

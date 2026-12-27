@@ -1,3 +1,4 @@
+#if os(iOS)
 import UIKit
 
 // MARK: - Debug simulated keyboard
@@ -38,3 +39,4 @@ enum UKDebugSimulatedKeyboard {
         return window.bounds.minY + CGFloat(fraction) * window.bounds.height
     }
 }
+#endif
