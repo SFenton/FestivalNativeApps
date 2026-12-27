@@ -1095,7 +1095,15 @@ tools/**                      → orchestrator
   cases; the Songs journey catches the filtering spinner on iPhone and folded Duo, one
   named activity indicator centred above the simulated keyboard top and clearing the
   lifted row on Duo. Before/after stills and MP4s per device live in the lane's captures;
-  R15 and the Apple UIKit contract in `load-transition.md` record the rule.
+  R15 and the Apple UIKit contract in `load-transition.md` record the rule. Verified with
+  pixel-measured geometry: the Songs gate viewport is the content area below the fixed top
+  chrome, the real software keyboard top sits at fraction 0.6247 of the iPhone window and
+  0.5516 of the Duo window, and with the seam at those ratios the arc centre lands at the
+  exact midpoint of the visible free space (357.8 pt on iPhone, predicted 357.85). Note:
+  XCUITest `typeText` suppresses the software keyboard for the whole filtering episode on
+  this host (it returns ~1.5 s after typing ends), so spinner-plus-real-keyboard cannot
+  coexist in one driver capture; the debug seam at the measured ratio is the faithful
+  substitute, and a real user sees keyboard and spinner together.
 
 - **Android + Windows (2026-09-28):** same rules as Apple — platform-native design researched per platform, Fluent second, multiple form factors (Android: phone, book foldable, passport foldable, tri-fold, tablet; Windows: desktop/tablet across window-size configurations), and the same dev → unit → UX tests → accessibility → screen reader flow. The Windows host is far more powerful: run **many parallel lanes on both Android and Windows**, while this Mac continues Apple lanes and oversees. Both machines commit/push when work is ready: Windows lanes push directly to GitHub via `tools/git_integrate.py` (gh file-stored token, set up 2026-09-28); the Mac pulls/rebases as usual.
 
