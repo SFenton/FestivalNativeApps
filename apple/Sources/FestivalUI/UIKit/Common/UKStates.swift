@@ -392,6 +392,15 @@ final class UKLoadingView: UIView {
         }
         return nil
     }
+
+    #if DEBUG
+    /// The arc's frame in window coordinates, for hosted geometry assertions of the
+    /// fill centre (load-transition tests); nil while unplaced or off the fill path.
+    var debugArcFrameInWindow: CGRect? {
+        guard let window, arc.superview === self else { return nil }
+        return arc.convert(arc.bounds, to: window)
+    }
+    #endif
 }
 
 /// The spinning arc.

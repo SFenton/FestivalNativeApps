@@ -41,6 +41,15 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
     var onSubmit: (() -> Void)?
     /// Called when the field's top edge moves (host window coordinates).
     var onTopChange: ((CGFloat) -> Void)?
+    /// The top of this row's visible chrome in window coordinates for
+    /// ``LoadingRegionPolicy`` (load-transition R15): the capsule top minus the shared row
+    /// padding, or nil while the row is hidden or unplaced. Songs' gate and the Search tab's
+    /// status region both consume this edge so the rule lives in one place; providers include
+    /// the gap, so consumers intersect it once and never subtract the padding again.
+    var loadingChromeTop: CGFloat? {
+        guard !isHidden, let window else { return nil }
+        return convert(bounds, to: window).minY - BottomSearchFieldPlacement.rowPadding
+    }
     /// Called after the native editable field lays out a new nonzero width.
     var onFieldWidthChange: ((CGFloat) -> Void)?
     /// Called when the row's laid-out control height changes.
