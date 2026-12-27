@@ -6191,7 +6191,7 @@
       "title": "Item Shop offer status",
       "status": "current",
       "doc": ".agents/patterns/shop-offer-status.md",
-      "summary": "New and Leaving Tomorrow on Songs rows, Item Shop list rows, Item Shop grid cards and first-run demo rows: New is the gold outline alone with no chip, pill or sparkles glyph (operator 2026-09-28 for Songs; #562 for the Shop), only Leaving Tomorrow gets a visible indicator (red clock circle or pill, before the bag and chevron), and both states stay in the row or card's accessible name. Highlighting off or a hidden Shop shows no state. The outline and pill follow a live contrast switch (#516).",
+      "summary": "New and Leaving Tomorrow on Songs rows, Item Shop list rows, Item Shop grid cards and first-run demo rows: New is the gold outline alone with no chip, pill or sparkles glyph (operator 2026-09-28 for Songs; #562 for the Shop), only Leaving Tomorrow gets a visible indicator (red clock circle or pill, before the bag and chevron), and both states stay in the row or card's accessible name. Highlighting off or a hidden Shop shows no state. The outline and pill follow a live contrast switch (#516). A grid card's outline pulses and its Leaving pill's fill breathes on the shared ShopPulseClock (web shopPulseRed / shopBreatheRed; R7, Agent decision 2026-12-26); reduce motion holds the static full colours.",
       "keywords": [
         "item shop",
         "new",
@@ -6218,6 +6218,14 @@
         {
           "path": "pages/shop/components/ShopCard.tsx",
           "symbol": "leavingTomorrowPill"
+        },
+        {
+          "path": "pages/shop/components/ShopCard.tsx",
+          "symbol": "shopPulseRed"
+        },
+        {
+          "path": "styles/animations.module.css",
+          "symbol": "shopBreatheRed"
         }
       ],
       "canonical": {
@@ -6237,6 +6245,14 @@
           {
             "path": "apple/Sources/FestivalUI/Features/Shop/ShopScreen.swift",
             "symbol": "offerBadge"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/Features/Shop/ShopStatusPulse.swift",
+            "symbol": "ShopStatusBreathePill"
+          },
+          {
+            "path": "apple/Sources/FestivalUI/UIKit/Features/Songs/UKShopViewController.swift",
+            "symbol": "UKShopBreatheFillView"
           },
           {
             "path": "apple/Sources/FestivalCore/ShopCatalog.swift",
