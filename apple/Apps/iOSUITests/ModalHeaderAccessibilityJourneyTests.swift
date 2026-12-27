@@ -558,14 +558,14 @@ final class ModalHeaderAccessibilityJourneyTests: XCTestCase {
         RunLoop.current.run(until: Date().addingTimeInterval(FestivalApp.budget(1)))
     }
 
-    /// Filter Songs to `fixture-pulse`, open it, then its Paths sheet, dismissing the
+    /// Search Songs to `fixture-pulse`, open it, then its Paths sheet, dismissing the
     /// Karaoke notice (as `PathsSwitchAccessibilityJourneyTests`).
     @MainActor
     private func openPaths(in app: XCUIApplication) {
         let rows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "fst.songs.row."))
         XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: FestivalApp.budget(20)), "No Songs rows")
         let field = SongsUITestSupport.songsSearchField(in: app)
-        XCTAssertTrue(field.waitForExistence(timeout: FestivalApp.budget(5)), "No Filter Songs field")
+        XCTAssertTrue(field.waitForExistence(timeout: FestivalApp.budget(5)), "No Search Songs field")
         let song = app.buttons["fst.songs.row.fixture-pulse"]
         // The live filter can drop a keystroke while it re-renders, so retype once.
         for _ in 0..<2 where !song.exists {

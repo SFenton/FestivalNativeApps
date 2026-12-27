@@ -58,7 +58,7 @@ final class SongsChromeJourneyTests: XCTestCase {
         )
     }
 
-    /// The pinned Filter Songs field filters the fixture list as text changes, and
+    /// The pinned Search Songs field filters the fixture list as text changes, and
     /// clearing it restores the original rows.
     @MainActor
     func testFilterSongsFieldFiltersAndClears() throws {
@@ -100,7 +100,7 @@ final class SongsChromeJourneyTests: XCTestCase {
         XCTAssertTrue(orbit.exists)
     }
 
-    /// Slab iPhone keeps the pre-#884 system Filter Songs capsule at the top, with
+    /// Slab iPhone keeps the pre-#884 system Search Songs capsule at the top, with
     /// Sort and Filter beside (not inside) the field and no bottom search row.
     @MainActor
     func testSlabPhoneFilterActionsSitBesideTheTopField() throws {
@@ -237,12 +237,12 @@ final class SongsChromeJourneyTests: XCTestCase {
         let field = app.searchFields["fst.songs.filter-field"]
         XCTAssertTrue(field.waitForExistence(timeout: FestivalApp.budget(15)))
         XCTAssertTrue(field.isHittable)
-        XCTAssertEqual(field.label, "Filter Songs")
-        XCTAssertEqual(field.placeholderValue, "Filter Songs")
+        XCTAssertEqual(field.label, "Search Songs")
+        XCTAssertEqual(field.placeholderValue, "Search Songs")
         XCTAssertGreaterThanOrEqual(field.frame.height, 44)
 
         let shot = field.screenshot()
-        let line = try XCTUnwrap(RecognizedText.lines(in: shot, matching: ["Filter Songs"]).first)
+        let line = try XCTUnwrap(RecognizedText.lines(in: shot, matching: ["Search Songs"]).first)
         let image = try XCTUnwrap(shot.image.cgImage)
         let scaleX = CGFloat(image.width) / shot.image.size.width
         let scaleY = CGFloat(image.height) / shot.image.size.height
@@ -251,11 +251,11 @@ final class SongsChromeJourneyTests: XCTestCase {
             width: line.frame.width * scaleX, height: line.frame.height * scaleY
         ).integral))
         let painted = try SongsUITestSupport.measuredTextContrast(in: SongsUITestSupport.bitmapPixels(crop))
-        XCTAssertGreaterThan(painted.text, 0.8, "Filter Songs placeholder is not white: \(painted)")
+        XCTAssertGreaterThan(painted.text, 0.8, "Search Songs placeholder is not white: \(painted)")
     }
 
-    /// Issue #544: after Back from Song Detail, the Filter Songs field is ready at once.
-    /// It exists, can be tapped, keeps its "Filter Songs" label and keeps the text typed
+    /// Issue #544: after Back from Song Detail, the Search Songs field is ready at once.
+    /// It exists, can be tapped, keeps its "Search Songs" label and keeps the text typed
     /// before the song opened, and the list stays where it was (`back-keeps-place`
     /// R1–R3). The capsule drawn during the pop (``SearchDrawerTransitionFill``) is
     /// checked in recordings; XCUITest cannot sample a frame mid-transition.
@@ -296,13 +296,13 @@ final class SongsChromeJourneyTests: XCTestCase {
             back.tap()
             // Ready at once: no settling wait beyond the pop itself.
             let field = SongsUITestSupport.songsSearchEntry(in: app)
-            XCTAssertTrue(field.waitForExistence(timeout: FestivalApp.budget(2)), "Filter Songs field missing after Back")
-            XCTAssertTrue(field.isHittable, "Filter Songs field not tappable right after Back")
-            XCTAssertEqual(field.placeholderValue, "Filter Songs")
+            XCTAssertTrue(field.waitForExistence(timeout: FestivalApp.budget(2)), "Search Songs field missing after Back")
+            XCTAssertTrue(field.isHittable, "Search Songs field not tappable right after Back")
+            XCTAssertEqual(field.placeholderValue, "Search Songs")
             XCTAssertEqual(field.elementType, .searchField)
             // The system capsule is 36 pt; its 44 pt target is proven in
             // testFilterFieldIsGlassAtTopAndScrolled.
-            XCTAssertGreaterThanOrEqual(field.frame.height, 36, "Filter Songs capsule collapsed after Back")
+            XCTAssertGreaterThanOrEqual(field.frame.height, 36, "Search Songs capsule collapsed after Back")
             let returned = app.buttons[identifier]
             XCTAssertTrue(returned.waitForExistence(timeout: FestivalApp.budget(2)))
             return returned.frame
@@ -339,7 +339,7 @@ final class SongsChromeJourneyTests: XCTestCase {
         XCTAssertEqual(kept.value as? String, query, "Filter text was lost on Back")
     }
 
-    /// The Filter Songs drawer field is Liquid Glass at the top of the list and scrolled
+    /// The Search Songs drawer field is Liquid Glass at the top of the list and scrolled
     /// (issue #559): UIKit used to draw it as a flat fill at the top edge and as glass
     /// only once rows scrolled under the bar. Glass draws a bright specular rim just
     /// inside the capsule's top edge; the flat fill has none. Under the app's Reduce
@@ -368,23 +368,23 @@ final class SongsChromeJourneyTests: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: FestivalApp.budget(5)))
         RunLoop.current.run(until: Date().addingTimeInterval(FestivalApp.budget(1)))
         assertSearchFieldContract(field)
-        let top = try fieldPixels(app, field, "Filter Songs at the top")
-        XCTAssertGreaterThan(top.rim, 6, "Filter Songs is flat at the top of the list (rim \(top.rim))")
+        let top = try fieldPixels(app, field, "Search Songs at the top")
+        XCTAssertGreaterThan(top.rim, 6, "Search Songs is flat at the top of the list (rim \(top.rim))")
         try assertSearchFieldTarget(app, field)
         // UIKit restores its flat fill when a search ends; the backing must clear it.
-        let ended = try fieldPixels(app, field, "Filter Songs after a search ends")
-        XCTAssertGreaterThan(ended.rim, 6, "Filter Songs turned flat after Cancel (rim \(ended.rim))")
+        let ended = try fieldPixels(app, field, "Search Songs after a search ends")
+        XCTAssertGreaterThan(ended.rim, 6, "Search Songs turned flat after Cancel (rim \(ended.rim))")
 
         let rail = app.descendants(matching: .any).matching(identifier: "fst.songs.section-index").firstMatch
         if rail.waitForExistence(timeout: FestivalApp.budget(3)) {
             app.swipeUp()
             RunLoop.current.run(until: Date().addingTimeInterval(FestivalApp.budget(1.5)))
             assertSearchFieldContract(field)
-            let scrolled = try fieldPixels(app, field, "Filter Songs scrolled")
+            let scrolled = try fieldPixels(app, field, "Search Songs scrolled")
             // iOS 26.x draws glass under the scrolled bar without its specular rim (with or
             // without the backing); iOS 27, which the report came from, keeps it.
             if ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27 {
-                XCTAssertGreaterThan(scrolled.rim, 6, "Filter Songs is flat scrolled (rim \(scrolled.rim))")
+                XCTAssertGreaterThan(scrolled.rim, 6, "Search Songs is flat scrolled (rim \(scrolled.rim))")
             }
         }
         app.terminate()
@@ -400,9 +400,9 @@ final class SongsChromeJourneyTests: XCTestCase {
             XCTAssertTrue(opaqueField.waitForExistence(timeout: FestivalApp.budget(15)))
             RunLoop.current.run(until: Date().addingTimeInterval(FestivalApp.budget(1)))
             assertSearchFieldContract(opaqueField)
-            let opaque = try fieldPixels(opaqueApp, opaqueField, "Filter Songs, \(name)")
+            let opaque = try fieldPixels(opaqueApp, opaqueField, "Search Songs, \(name)")
             XCTAssertGreaterThanOrEqual(opaque.cardFill, 0.9,
-                                        "\(name): Filter Songs card background covered \(opaque.cardFill) of the capsule interior")
+                                        "\(name): Search Songs card background covered \(opaque.cardFill) of the capsule interior")
             try assertSearchFieldTarget(opaqueApp, opaqueField)
         }
     }
@@ -411,15 +411,15 @@ final class SongsChromeJourneyTests: XCTestCase {
     @MainActor
     private func assertSearchFieldContract(_ field: XCUIElement, line: UInt = #line) {
         XCTAssertEqual(field.elementType, .searchField, line: line)
-        XCTAssertEqual(field.placeholderValue, "Filter Songs", line: line)
-        XCTAssertTrue(field.isHittable, "Filter Songs not tappable", line: line)
+        XCTAssertEqual(field.placeholderValue, "Search Songs", line: line)
+        XCTAssertTrue(field.isHittable, "Search Songs not tappable", line: line)
         // HIG Buttons: "the hit region is at least 44x44 pt".
         let tolerance: CGFloat = 0.01
-        XCTAssertGreaterThanOrEqual(field.frame.height + tolerance, 44, "Filter Songs \(field.frame) under 44 pt tall", line: line)
-        XCTAssertGreaterThanOrEqual(field.frame.width + tolerance, 44, "Filter Songs \(field.frame) under 44 pt wide", line: line)
+        XCTAssertGreaterThanOrEqual(field.frame.height + tolerance, 44, "Search Songs \(field.frame) under 44 pt tall", line: line)
+        XCTAssertGreaterThanOrEqual(field.frame.width + tolerance, 44, "Search Songs \(field.frame) under 44 pt wide", line: line)
     }
 
-    /// Offsets from the Filter Songs field's centre near the edges of a 44 × 44 pt square
+    /// Offsets from the Search Songs field's centre near the edges of a 44 × 44 pt square
     /// (the field's top and bottom edges and two corners of the square).
     private static let filterFieldNearMisses: [CGVector] = [
         CGVector(dx: 0, dy: -21), CGVector(dx: 0, dy: 21),
@@ -434,7 +434,7 @@ final class SongsChromeJourneyTests: XCTestCase {
     ///
     /// - Parameters:
     ///   - app: Foreground app on the Songs root with the field at rest (not focused).
-    ///   - field: The Filter Songs search field.
+    ///   - field: The Search Songs search field.
     @MainActor
     private func assertSearchFieldTarget(
         _ app: XCUIApplication, _ field: XCUIElement, line: UInt = #line
@@ -453,7 +453,7 @@ final class SongsChromeJourneyTests: XCTestCase {
                 XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: focused, object: field)],
                                timeout: FestivalApp.budget(3)),
                 .completed,
-                "Filter Songs \(frame) ignored a tap at (\(Int(offset.dx)), \(Int(offset.dy))) pt from its centre",
+                "Search Songs \(frame) ignored a tap at (\(Int(offset.dx)), \(Int(offset.dy))) pt from its centre",
                 line: line
             )
             let active = field.frame
@@ -475,7 +475,7 @@ final class SongsChromeJourneyTests: XCTestCase {
                 let labels = barButtons.map { "\($0.label) \($0.frame)" }.joined(separator: "; ")
                 try XCTUnwrap(
                     end,
-                    "No end-search button beside Filter Songs \(active): \(labels)",
+                    "No end-search button beside Search Songs \(active): \(labels)",
                     line: line
                 ).tap()
             } else {
@@ -483,21 +483,21 @@ final class SongsChromeJourneyTests: XCTestCase {
                 let keyboard = app.keyboards.firstMatch
                 XCTAssertTrue(
                     keyboard.waitForExistence(timeout: FestivalApp.budget(3)),
-                    "The bottom Filter Songs field has no keyboard", line: line
+                    "The bottom Search Songs field has no keyboard", line: line
                 )
                 let searchKey = keyboard.descendants(matching: .any).matching(
                     NSPredicate(format: "label ==[c] 'Search'")
                 ).firstMatch
                 XCTAssertTrue(
                     searchKey.waitForExistence(timeout: FestivalApp.budget(3)),
-                    "The bottom Filter Songs field has no Search key", line: line
+                    "The bottom Search Songs field has no Search key", line: line
                 )
                 searchKey.tap()
             }
             XCTAssertEqual(
                 XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: unfocused, object: field)],
                                timeout: FestivalApp.budget(3)),
-                .completed, "Filter Songs kept focus after Search or Cancel", line: line
+                .completed, "Search Songs kept focus after Search or Cancel", line: line
             )
             let anchorReturned = NSPredicate { _, _ in
                 abs(field.frame.minY - frame.minY) <= 1
@@ -508,12 +508,12 @@ final class SongsChromeJourneyTests: XCTestCase {
                     timeout: FestivalApp.budget(5)
                 ),
                 .completed,
-                "Filter Songs did not return to its native anchor \(frame): \(field.frame)",
+                "Search Songs did not return to its native anchor \(frame): \(field.frame)",
                 line: line
             )
             XCTAssertEqual(
                 field.frame.minY, frame.minY, accuracy: 1,
-                "Filter Songs moved after Search or Cancel", line: line
+                "Search Songs moved after Search or Cancel", line: line
             )
         }
     }
@@ -568,7 +568,7 @@ final class SongsChromeJourneyTests: XCTestCase {
 
     /// The A–Z rail is centred between the navigation bar and the tab bar, stays put when
     /// the large title collapses, and scrubbing collapses the title like a manual scroll.
-    /// The pinned Filter Songs field stays visible and usable.
+    /// The pinned Search Songs field stays visible and usable.
     ///
     /// Needs a catalogue with at least two initial letters; the loopback fixture's two
     /// songs both start with "F", so this skips there (evidence: lane screenshots).
@@ -597,11 +597,11 @@ final class SongsChromeJourneyTests: XCTestCase {
             app.navigationBars.firstMatch.frame.maxY, bar.maxY - 30,
             "Scrubbing did not collapse the large title"
         )
-        XCTAssertTrue(field.exists, "Filter Songs field disappeared")
+        XCTAssertTrue(field.exists, "Search Songs field disappeared")
     }
 
     /// Issue #92, #632: Sort and Filter float above the tab bar, not in the navigation
-    /// bar, and stay reachable while the Songs list scrolls; the pinned Filter Songs field
+    /// bar, and stay reachable while the Songs list scrolls; the pinned Search Songs field
     /// remains present for local filtering. Issue #300: the row and tab bar stay unchanged
     /// while the page scrolls, and Profile stays the navigation bar's trailing button.
     ///
@@ -638,7 +638,7 @@ final class SongsChromeJourneyTests: XCTestCase {
         guard rail.waitForExistence(timeout: FestivalApp.budget(10)) else {
             throw XCTSkip("Catalogue too short to scroll; use mock_service.py --large-catalogue.")
         }
-        let field = app.searchFields["Filter Songs"]
+        let field = app.searchFields["Search Songs"]
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         let who = profile ? "profile" : "anonymous"
         let accessory = app.descendants(matching: .any).matching(identifier: "fst.page-tools").firstMatch
@@ -669,7 +669,7 @@ final class SongsChromeJourneyTests: XCTestCase {
         }
         assertFloating(tools, "while scrolled")
         XCTAssertEqual(app.tabBars.firstMatch.frame, tabBarFrame, "\(who): tab bar moved or minimized")
-        XCTAssertTrue(field.exists, "\(who): Filter Songs hid while scrolled")
+        XCTAssertTrue(field.exists, "\(who): Search Songs hid while scrolled")
         SongsUITestSupport.record(app, name: "songs-tools-floating-\(who)")
     }
 
@@ -2620,7 +2620,7 @@ final class SongsChromeJourneyTests: XCTestCase {
         }
         let tops = visible.map(\.frame.minY)
         XCTAssertEqual(tops, tops.sorted(), "Rows are not listed top to bottom")
-        XCTAssertTrue(SongsUITestSupport.songsSearchEntry(in: app).isHittable, "Filter Songs not hittable")
+        XCTAssertTrue(SongsUITestSupport.songsSearchEntry(in: app).isHittable, "Search Songs not hittable")
         XCTAssertTrue(
             app.buttons["fst.songs.sort"].isHittable || app.buttons["fst.songs.tools"].isHittable,
             "Sort is not available"

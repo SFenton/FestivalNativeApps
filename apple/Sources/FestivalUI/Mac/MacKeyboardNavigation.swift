@@ -378,7 +378,7 @@ struct MacKeyboardNavigation: ViewModifier {
                 .onChange(of: navigator.focusRequest) { _, _ in focused = true }
                 .onChange(of: navigator.hasRows, initial: true) { _, hasRows in
                     // The list takes focus once when its rows first arrive (like Mail's
-                    // message list), never later: typing in Filter Songs re-selects
+                    // message list), never later: typing in Search Songs re-selects
                     // rows and must keep the field's focus.
                     guard hasRows, isTop, isEnabled, !autoFocused else { return }
                     autoFocused = true

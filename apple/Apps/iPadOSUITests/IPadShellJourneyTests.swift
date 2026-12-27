@@ -106,7 +106,7 @@ final class IPadShellJourneyTests: XCTestCase {
         XCTAssertTrue(floating.isHittable)
         XCTAssertTrue(floating.buttons["fst.songs.sort"].exists)
         XCTAssertTrue(floating.buttons["fst.songs.filter"].exists)
-        XCTAssertTrue(app.navigationBars.firstMatch.searchFields["Filter Songs"].exists)
+        XCTAssertTrue(app.navigationBars.firstMatch.searchFields["Search Songs"].exists)
     }
 
     // MARK: - Flyout

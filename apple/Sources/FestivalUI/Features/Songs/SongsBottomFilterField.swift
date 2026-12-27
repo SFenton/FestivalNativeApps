@@ -2,7 +2,7 @@ import SwiftUI
 
 // MARK: - Policy
 
-/// Where the Songs "Filter Songs" field sits on each device (issue #333).
+/// Where the Songs "Search Songs" field sits on each device (issue #333).
 ///
 /// Slab iPhone, compact/regular iPad, Mac, and iPhone Duo unfolded portrait (horizontal
 /// bottom tab bar) keep the top system field (`UKSongsTopFilterRow` on top-row windows,
@@ -38,7 +38,7 @@ enum SongsFilterFieldPlacement: Equatable {
 
 // MARK: - Modifiers
 
-/// The system `.searchable` Filter Songs field, left off where the page shows its own
+/// The system `.searchable` Search Songs field, left off where the page shows its own
 /// bottom field (iPhone Duo, issue #333).
 ///
 /// On iOS the drawer field is Liquid Glass at every scroll position, with the opaque
@@ -63,7 +63,7 @@ struct SongsSystemFilterField: ViewModifier {
         if enabled {
             content.searchable(
                 text: $text, placement: SongsScreen.filterFieldPlacement,
-                prompt: Text("Filter Songs")
+                prompt: Text("Search Songs")
             )
             #if os(iOS)
             .modifier(SearchDrawerTransitionFill(backing: glassSettings.searchFieldBacking) { [listNudger] in

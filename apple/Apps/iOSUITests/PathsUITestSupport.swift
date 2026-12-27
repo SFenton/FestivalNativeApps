@@ -8,7 +8,7 @@ import XCTest
 /// from Songs, find elements by identifier, pick a menu option, check the Karaoke notice
 /// against the chart behind it and hold Paths reads with the fixture's control.
 enum PathsUITestSupport {
-    /// Filter Songs to `fixture-pulse` (the large catalogue lists it under F), open it, then
+    /// Search Songs to `fixture-pulse` (the large catalogue lists it under F), open it, then
     /// its Paths sheet from the page tools, dismissing the Karaoke notice.
     ///
     /// - Parameter app: The launched app on Songs.
@@ -18,7 +18,7 @@ enum PathsUITestSupport {
         openPathsFromSongDetail(in: app)
     }
 
-    /// Filter Songs to `fixture-pulse` and open its Song Detail, leaving Paths closed.
+    /// Search Songs to `fixture-pulse` and open its Song Detail, leaving Paths closed.
     ///
     /// - Parameter app: The launched app on Songs.
     @MainActor
@@ -26,7 +26,7 @@ enum PathsUITestSupport {
         let rows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "fst.songs.row."))
         XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: FestivalApp.budget(20)), "No Songs rows")
         let field = SongsUITestSupport.songsSearchField(in: app)
-        XCTAssertTrue(field.waitForExistence(timeout: FestivalApp.budget(5)), "No Filter Songs field")
+        XCTAssertTrue(field.waitForExistence(timeout: FestivalApp.budget(5)), "No Search Songs field")
         let song = app.buttons["fst.songs.row.fixture-pulse"]
         // The live filter can drop a keystroke while it re-renders, so retype once.
         for _ in 0..<2 where !song.exists {

@@ -425,7 +425,7 @@ struct BottomContentEndHostedTests {
                 let actions = try #require(songs.bottomFilterActions)
                 let fieldFrame = field.convert(field.bounds, to: window)
                 #expect(fieldFrame.height >= 44 && fieldFrame.width >= 44)
-                #expect(field.field.accessibilityLabel == "Filter Songs")
+                #expect(field.field.accessibilityLabel == "Search Songs")
                 #expect(field.field.accessibilityTraits.contains(.searchField))
                 let controls = actions.orderedAccessibilityElements.filter { !$0.isHidden }
                 #expect(!controls.isEmpty)

@@ -1,6 +1,6 @@
 import XCTest
 
-// MARK: - iPhone Duo bottom Filter Songs field (issue #333, backfilled by #474)
+// MARK: - iPhone Duo bottom Search Songs field (issue #333, backfilled by #474)
 
 /// The Songs Filter field #333 moved to the bottom of the page on iPhone Duo
 /// (`BottomSearchField`), in production chrome: the folded iPhone Duo with its vertical
@@ -8,7 +8,7 @@ import XCTest
 /// on a plain iPhone keeps the iPhone's tab bar over the field, so it cannot measure it.)
 ///
 /// Each run checks:
-/// - name, role and state: one search field named "Filter Songs" (no second, system
+/// - name, role and state: one search field named "Search Songs" (no second, system
 ///   field in the navigation bar); typing shows one "Clear Search" button that empties
 ///   the field;
 /// - placement and reading order: the field lies in the bottom of the window, inside it,
@@ -181,21 +181,21 @@ final class SongsBottomFilterFieldJourneyTests: XCTestCase {
         // Name, role and order, empty.
         let (entries, dump) = try walk(app, name: "songs-duo-filter-\(name)")
         let fields = entries.indices.filter { entries[$0].identifier == Self.fieldID }
-        XCTAssertEqual(fields.count, 1, "Filter Songs fields\n\(dump)")
+        XCTAssertEqual(fields.count, 1, "Search Songs fields\n\(dump)")
         let index = try XCTUnwrap(fields.first)
         let field = entries[index]
         XCTAssertEqual(field.elementType, .searchField, "role\n\(dump)")
-        XCTAssertEqual(field.label, "Filter Songs", "name\n\(dump)")
+        XCTAssertEqual(field.label, "Search Songs", "name\n\(dump)")
         XCTAssertEqual(entries.filter { $0.elementType == .searchField }.count, 1,
                        "a second search field (the system drawer?)\n\(dump)")
         XCTAssertFalse(entries.contains { $0.identifier == Self.clearID }, "Clear shown while empty\n\(dump)")
 
         let promptPaint = RecognizedText.recognize(
-            fieldElement, label: "Filter Songs", frame: field.frame
+            fieldElement, label: "Search Songs", frame: field.frame
         )
         XCTAssertTrue(
-            RecognizedText.showsWhole("Filter Songs", in: promptPaint.text),
-            "Filter Songs placeholder did not fully paint at \(name): \(promptPaint.text ?? "none")"
+            RecognizedText.showsWhole("Search Songs", in: promptPaint.text),
+            "Search Songs placeholder did not fully paint at \(name): \(promptPaint.text ?? "none")"
         )
         #if FST_UIKIT_PORT
         let inlineActions = [("fst.songs.sort", "Sort"), ("fst.songs.filter", "Filter Songs")]
@@ -209,7 +209,7 @@ final class SongsBottomFilterFieldJourneyTests: XCTestCase {
             XCTAssertEqual(action.label, label, "\(label) name at \(name)\n\(dump)")
             XCTAssertGreaterThanOrEqual(action.frame.width, 44, "\(label) width at \(name)")
             XCTAssertGreaterThanOrEqual(action.frame.height, 44, "\(label) height at \(name)")
-            XCTAssertGreaterThan(actionIndex, index, "\(label) reads before Filter Songs\n\(dump)")
+            XCTAssertGreaterThan(actionIndex, index, "\(label) reads before Search Songs\n\(dump)")
             XCTAssertEqual(action.frame.width, action.frame.height, accuracy: 0.5,
                            "\(label) is not circular at \(name): \(action.frame)")
             XCTAssertEqual(action.frame.height, fieldElement.frame.height, accuracy: 0.5,
@@ -329,7 +329,7 @@ final class SongsBottomFilterFieldJourneyTests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [gone], timeout: FestivalApp.budget(10)), .completed,
                        "Clear Search stayed after clearing")
         let value = (fieldElement.value as? String) ?? ""
-        XCTAssertTrue(value.isEmpty || value == "Filter Songs", "the field kept '\(value)'")
+        XCTAssertTrue(value.isEmpty || value == "Search Songs", "the field kept '\(value)'")
         return (frame, try XCTUnwrap(reading.lineHeight))
     }
 
@@ -434,7 +434,7 @@ final class SongsBottomFilterFieldJourneyTests: XCTestCase {
             throw XCTSkip("Songs showed no rows; run tools/mock_service.py on \(SongsUITestSupport.fixtureURL).")
         }
         XCTAssertTrue(app.descendants(matching: .any)[Self.fieldID].waitForExistence(timeout: FestivalApp.budget(10)),
-                      "no bottom Filter Songs field on the folded Duo")
+                      "no bottom Search Songs field on the folded Duo")
         return app
     }
 

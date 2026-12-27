@@ -5,7 +5,7 @@
 | File | Read when |
 |---|---|
 | [liquid-glass.md](liquid-glass.md) | **Which surfaces are glass** (all Apple 26+), shared components `festivalGlass`, `FestivalGlassSection`, `festivalSheet`, `festivalRootChrome` |
-| [nav-accessories.md](nav-accessories.md) | **Where page controls go** (issue #92): trailing top-bar groups (page tools | bell, avatar), the Search tab, the pinned "Filter Songs" field, the narrow-width fold; per-page table for iPhone, the Duo rail and iPad |
+| [nav-accessories.md](nav-accessories.md) | **Where page controls go** (issue #92): trailing top-bar groups (page tools | bell, avatar), the Search tab, the pinned "Search Songs" field, the narrow-width fold; per-page table for iPhone, the Duo rail and iPad |
 | [iphone.md](iphone.md) | iPhone on iOS 26+ (Liquid Glass) and iOS 17–25 (classic) — owned by the Copilot iPhone sessions |
 | [ipados.md](ipados.md) | iPad split view, sidebar, window sizes |
 | [duo.md](duo.md) | iPhone Duo outer/inner layouts and poses |

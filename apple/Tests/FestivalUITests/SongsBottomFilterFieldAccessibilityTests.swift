@@ -4,14 +4,14 @@ import SwiftUI
 import Testing
 @testable import FestivalUI
 
-// MARK: - iPhone Duo bottom Filter Songs field (issue #333, backfilled by #474)
+// MARK: - iPhone Duo bottom Search Songs field (issue #333, backfilled by #474)
 
 /// Accessibility of the Songs Filter field #333 moved to the bottom of the page on iPhone
 /// Duo (`BottomSearchField`, the shared ``GlobalSearchField`` on its floating surface),
 /// rendered as `SongsScreen` places it: a bottom safe-area inset under the list, in the
 /// Duo layout, on the right page across a book-pose fold.
 ///
-/// - Name, role, state: one text field named "Filter Songs" with the field's identifier;
+/// - Name, role, state: one text field named "Search Songs" with the field's identifier;
 ///   with text, one "Clear Search" button that empties it when pressed (AXPress, the
 ///   keyboard and switch path), and none while empty.
 /// - Reading order: the field reads after the rows drawn above it (visual order, top to
@@ -53,7 +53,7 @@ struct SongsBottomFilterFieldAccessibilityTests {
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 BottomSearchField(
-                    text: $text, prompt: "Filter Songs", accessibilityLabel: "Filter Songs",
+                    text: $text, prompt: "Search Songs", accessibilityLabel: "Search Songs",
                     identifier: SongsBottomFilterFieldAccessibilityTests.fieldID,
                     clearIdentifier: SongsBottomFilterFieldAccessibilityTests.clearID,
                     hinge: hinge, space: "page"
@@ -111,11 +111,11 @@ struct SongsBottomFilterFieldAccessibilityTests {
         defer { page.window.orderOut(nil) }
         let (nodes, dump) = Self.reachable(page.host)
         let fields = nodes.indices.filter { nodes[$0].node.identifier == Self.fieldID }
-        #expect(fields.count == 1, "Filter Songs fields\n\(dump)")
+        #expect(fields.count == 1, "Search Songs fields\n\(dump)")
         let index = try #require(fields.first)
         let field = nodes[index]
         #expect(field.node.role == "AXTextField", "role\n\(dump)")
-        #expect(field.node.label == "Filter Songs", "name\n\(dump)")
+        #expect(field.node.label == "Search Songs", "name\n\(dump)")
         #expect(!nodes.contains { $0.node.identifier == Self.clearID }, "Clear shown while empty\n\(dump)")
         #expect(!nodes.contains { $0.node.role == "AXImage" }, "the glass is decorative\n\(dump)")
 
@@ -242,8 +242,8 @@ struct SongsBottomFilterFieldUIKitAccessibilityTests {
         defer { window.isHidden = true }
 
         let field = UKBottomSearchField(
-            prompt: "Filter Songs",
-            label: "Filter Songs",
+            prompt: "Search Songs",
+            label: "Search Songs",
             identifier: "fst.test.songs.filter-field",
             clearIdentifier: "fst.test.songs.filter-clear"
         )

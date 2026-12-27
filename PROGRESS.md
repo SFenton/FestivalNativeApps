@@ -60,6 +60,24 @@ tools/**                      → orchestrator
 
 ## 2. Priorities (from operator, 2026-09-27; updated 2026-09-28)
 
+- **Songs search queries the whole catalogue (owner, 2026-12-26, branch
+  `t3/ios-search-ignores-filters`):** the Songs page's local search field intersected its
+  query with every active filter, so a song hidden by the current filter read "No Results"
+  even though the catalogue held it (the web intersects in one predicate,
+  `useFilteredSongs.ts:116-150`; the owner chose catalogue-wide search on Apple so a query
+  can find songs the filter hides). The shared ``SongsPipeline.visibleSongs`` now applies
+  the instrument, general-metadata, Shop and player-score predicates only when the query is
+  empty or separator-only; the sort always applies, so every Apple platform gets the rule
+  from the canonical component. The field's prompt and name are now **"Search Songs"**
+  (formerly "Filter Songs"; the Filter action button, Filter sheet and first-run slides
+  keep their names). Evidence: before/after simulator recordings and captures — 2020s-only
+  filter plus a search for "Anthem Theory" (2005) went from "No Results for \"Anthem
+  Theory\"" to the song's row under "1 Filtered Song · 110 Total Songs"; new unit test
+  `searchQueriesTheWholeCatalogueDespiteActiveFilters`; the field's journey and
+  accessibility suites renamed with it. Decisions: [songs spec](.agents/pages/songs/spec.md),
+  [songs-filter spec](.agents/controls/songs-filter/spec.md),
+  [nav-accessories R5](.agents/design/apple/nav-accessories.md).
+
 - **Heading-less sheet fade + Duo sheet presentation (2026-12-26, branch
   `t3/privacy-policy-modal-header-fade`):** the Privacy Policy modal hard-cut its
   content under the header on iOS 26+ — `UKPinnedFadeStack`'s row masks ran on top of

@@ -3,7 +3,7 @@ import XCTest
 
 /// Accessibility of the page tools #89 moved out of the search bar (#442, for #89).
 ///
-/// Slab iPhone keeps the managed Filter Songs field in its top row and places Sort and
+/// Slab iPhone keeps the managed Search Songs field in its top row and places Sort and
 /// Filter beside it. iPad keeps the actions in its system bar, and iPhone Duo keeps them
 /// beside the bottom `BottomSearchField`. These journeys measure production chrome that
 /// hosted tests cannot reproduce:
@@ -45,7 +45,7 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
     // MARK: - Songs
 
     /// Songs (Year sort) at the default text size: Sort, Filter Songs and Quick Links are
-    /// separate buttons apart from the Filter Songs field.
+    /// separate buttons apart from the Search Songs field.
     @MainActor
     func testSongsToolsSitApartFromTheFilterField() throws {
         continueAfterFailure = false
@@ -78,7 +78,7 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
         )
     }
 
-    /// iPhone Duo folded keeps its actions in the bottom Filter Songs row.
+    /// iPhone Duo folded keeps its actions in the bottom Search Songs row.
     @MainActor
     func testSongsToolsSitApartFromTheFilterFieldDuoFolded() throws {
         try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .phone, "The Duo window is simulated on an iPhone")
@@ -149,18 +149,18 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
         let field = SongsUITestSupport.songsSearchField(in: app)
         field.tap()
         field.typeText("Flare")
-        XCTAssertEqual(field.value as? String, "Flare", "Filter Songs lost its query")
+        XCTAssertEqual(field.value as? String, "Flare", "Search Songs lost its query")
         let paintedQuery = RecognizedText.recognize(field, label: "Flare", frame: field.frame)
-        XCTAssertTrue(RecognizedText.showsWhole("Flare", in: paintedQuery.text), "Filter Songs covered its query")
+        XCTAssertTrue(RecognizedText.showsWhole("Flare", in: paintedQuery.text), "Search Songs covered its query")
 
         let suffix = " with enough text to keep the native CaretTail visible"
         let longQuery = "Flare" + suffix
         field.typeText(suffix)
-        XCTAssertEqual(field.value as? String, longQuery, "Filter Songs lost a long query")
+        XCTAssertEqual(field.value as? String, longQuery, "Search Songs lost a long query")
         let paintedTail = RecognizedText.recognize(field, label: "CaretTail", frame: field.frame)
         XCTAssertTrue(
             RecognizedText.showsWhole("CaretTail", in: paintedTail.text),
-            "Filter Songs covered the long-query caret tail"
+            "Search Songs covered the long-query caret tail"
         )
         let clear = app.buttons["fst.songs.filter-clear"]
         XCTAssertTrue(clear.waitForExistence(timeout: FestivalApp.budget(5)), "Clear Search is missing while editing")
@@ -178,7 +178,7 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
         XCTAssertTrue(FeedbackJourney.waitUntil(timeout: FestivalApp.budget(5)) {
             let value = field.value as? String ?? ""
             return !clear.exists && (value.isEmpty || value == field.placeholderValue)
-        }, "Clear Search did not empty Filter Songs")
+        }, "Clear Search did not empty Search Songs")
     }
 
     #if compiler(>=6.4.4) && targetEnvironment(simulator)
@@ -613,7 +613,7 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
     /// iPad with a hardware keyboard (`ios_sim.py uitest --a11y full-keyboard-access`):
     /// UIKit's keyboard focus rests in the navigation bar that holds Sort, Filter Songs
     /// and Quick Links, the tools sit in that bar's focus group in drawn order with the
-    /// Filter Songs field after them, and the keyboard operates Quick Links through Go ›
+    /// Search Songs field after them, and the keyboard operates Quick Links through Go ›
     /// Next / Previous Section (⌥⌘↓ / ⌥⌘↑).
     ///
     /// Needs the setting for a focus stop (the board's keyboard journey finds none without
@@ -649,7 +649,7 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
                       "keyboard focus \(entries[focusedNode].node.identifier) is outside the tools' navigation bar")
         if let field = entries.indices.first(where: { entries[$0].node.elementType == .searchField }),
            bar < field, field < entries[bar].end {
-            XCTAssertGreaterThan(field, indices.last ?? field, "the Filter Songs field is focused before the tools")
+            XCTAssertGreaterThan(field, indices.last ?? field, "the Search Songs field is focused before the tools")
         }
 
         // Keyboard operation: Next Section moves Quick Links on; Previous Section returns.
@@ -844,12 +844,12 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
     #endif
 
     /// Require `tools` to be separate, named, 44 pt buttons read in drawn order and, with
-    /// `field`, apart from the Filter Songs field; then audit them.
+    /// `field`, apart from the Search Songs field; then audit them.
     ///
     /// - Parameters:
     ///   - app: The running app, settled on the page.
     ///   - tools: The page's tools in reading order.
-    ///   - field: Whether the page has the Filter Songs field.
+    ///   - field: Whether the page has the Search Songs field.
     ///   - name: Attachment name for the hierarchy dump and screenshot.
     @MainActor
     private func assertToolsApartFromField(
@@ -963,16 +963,16 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
                 let node = entries[index].node
                 return node.elementType == .searchField || node.identifier == "fst.songs.filter-field"
             }
-            XCTAssertEqual(fields.count, 1, "Filter Songs fields \(fields)\n\(context)", file: file, line: line)
+            XCTAssertEqual(fields.count, 1, "Search Songs fields \(fields)\n\(context)", file: file, line: line)
             let fieldIndex = try XCTUnwrap(fields.first, file: file, line: line)
             let fieldNode = entries[fieldIndex].node
             XCTAssertTrue(
-                [fieldNode.label, fieldNode.placeholderValue ?? ""].contains("Filter Songs"),
+                [fieldNode.label, fieldNode.placeholderValue ?? ""].contains("Search Songs"),
                 "field name '\(fieldNode.label)' / '\(fieldNode.placeholderValue ?? "")'", file: file, line: line
             )
             for (tool, index) in zip(tools, indices) {
                 XCTAssertFalse(fieldIndex < index && index < entries[fieldIndex].end,
-                               "\(tool.id) is inside the Filter Songs field\n\(context)",
+                               "\(tool.id) is inside the Search Songs field\n\(context)",
                                file: file, line: line)
                 XCTAssertFalse(entries[index].node.frame.intersects(fieldNode.frame),
                                "\(tool.id) \(entries[index].node.frame) overlaps the field \(fieldNode.frame)",
@@ -987,7 +987,7 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
                     tools.firstIndex(where: { $0.id == Self.filter.id }).map { indices[$0] },
                     file: file, line: line
                 )
-                XCTAssertLessThan(fieldIndex, sortIndex, "Filter Songs reads after Sort\n\(context)",
+                XCTAssertLessThan(fieldIndex, sortIndex, "Search Songs reads after Sort\n\(context)",
                                   file: file, line: line)
                 XCTAssertLessThan(sortIndex, filterIndex, "Sort reads after Filter\n\(context)",
                                   file: file, line: line)
@@ -997,7 +997,7 @@ final class PageToolsSearchFieldJourneyTests: XCTestCase {
                                accuracy: 1, file: file, line: line)
                 XCTAssertLessThanOrEqual(
                     fieldNode.frame.maxX, entries[sortIndex].node.frame.minX,
-                    "Sort overlaps Filter Songs \(fieldNode.frame)",
+                    "Sort overlaps Search Songs \(fieldNode.frame)",
                     file: file, line: line
                 )
                 XCTAssertLessThanOrEqual(

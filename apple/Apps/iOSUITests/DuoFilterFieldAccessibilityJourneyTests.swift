@@ -1,6 +1,6 @@
 import XCTest
 
-/// Accessibility of the iPhone Duo bottom "Filter Songs" field in the poses #334 changed
+/// Accessibility of the iPhone Duo bottom "Search Songs" field in the poses #334 changed
 /// (#475, for #334).
 ///
 /// #334 made the field (`BottomSearchField`) span the page's full bottom width in every
@@ -10,7 +10,7 @@ import XCTest
 /// is the on-device evidence, flat in landscape, in book pose and flat in portrait, at
 /// the default and the largest accessibility text size (AX5):
 ///
-/// - one search field named "Filter Songs" in its column: across the window when flat,
+/// - one search field named "Search Songs" in its column: across the window when flat,
 ///   with its standalone actions after it; on the leading page in book pose when
 ///   `BottomSearchFieldPlacement.bookActionSplit` fits both, or in the full row or
 ///   trailing page when that split does not fit;
@@ -127,7 +127,7 @@ final class DuoFilterFieldAccessibilityJourneyTests: XCTestCase {
         XCTAssertEqual(status, 200, "Songs fixture \(phase) failed")
     }
 
-    /// The real outer display keeps the Search button and Filter Songs level and
+    /// The real outer display keeps the Search button and Search Songs level and
     /// separate. The field is one reachable search control, not a stop for its icon.
     @MainActor
     func testFoldedFilterAlignsWithSearchWithoutOverlappingTheRail() throws {
@@ -144,7 +144,7 @@ final class DuoFilterFieldAccessibilityJourneyTests: XCTestCase {
         XCTAssertTrue(search.waitForExistence(timeout: FestivalApp.budget(10)))
         XCTAssertTrue(field.isHittable)
         XCTAssertTrue([.searchField, .textField].contains(field.elementType))
-        XCTAssertTrue([field.label, field.placeholderValue ?? ""].contains("Filter Songs"))
+        XCTAssertTrue([field.label, field.placeholderValue ?? ""].contains("Search Songs"))
         XCTAssertEqual(app.descendants(matching: .any).matching(identifier: Self.field).count, 1)
         XCTAssertEqual(field.frame.midY, search.frame.midY, accuracy: 3)
         XCTAssertLessThanOrEqual(field.frame.maxX, search.frame.minX)
@@ -159,7 +159,7 @@ final class DuoFilterFieldAccessibilityJourneyTests: XCTestCase {
     }
 
     /// Unfolding from a cold folded launch or rotating into unfolded landscape keeps the
-    /// bottom Filter Songs field, Sort and Filter controls matched to the 48 pt vertical-rail
+    /// bottom Search Songs field, Sort and Filter controls matched to the 48 pt vertical-rail
     /// Search button without latching at the 62 pt horizontal tab-bar height.
     @MainActor
     func testDuoFoldAndRotationPreserveFilterRowHeight() throws {
@@ -227,7 +227,7 @@ final class DuoFilterFieldAccessibilityJourneyTests: XCTestCase {
         for element in [field, sort, filter, search] {
             XCTAssertTrue(element.waitForExistence(timeout: FestivalApp.budget(10)), "\(context): missing \(element)")
         }
-        XCTAssertTrue(field.isHittable, "\(context): Filter Songs must be hittable")
+        XCTAssertTrue(field.isHittable, "\(context): Search Songs must be hittable")
         XCTAssertTrue(sort.isHittable, "\(context): Sort must be hittable")
         XCTAssertTrue(filter.isHittable, "\(context): Filter must be hittable")
         XCTAssertGreaterThanOrEqual(field.frame.height, Self.minimumTarget, "\(context): field min target")
@@ -342,7 +342,7 @@ final class DuoFilterFieldAccessibilityJourneyTests: XCTestCase {
             }, "The editor did not reach its \(book ? "book" : "flat") span: \(field.frame)")
             XCTAssertTrue(keyboard.exists, "The fold dismissed the keyboard")
             XCTAssertLessThanOrEqual(field.frame.maxY, keyboard.frame.minY + 1)
-            XCTAssertEqual(field.label, "Filter Songs")
+            XCTAssertEqual(field.label, "Search Songs")
             XCTAssertEqual(clear.label, "Clear Search")
             let reachable = FeedbackJourney.waitUntil(timeout: 5) { clear.isHittable }
             if !reachable { attach(app, name: "editing-clear-\(book ? "book" : "flat")") }
@@ -366,7 +366,7 @@ final class DuoFilterFieldAccessibilityJourneyTests: XCTestCase {
     // MARK: - Launch
 
     /// Launch Songs in the simulated flat inner landscape against the fixture, with no
-    /// selected player, and wait for the Filter Songs field.
+    /// selected player, and wait for the Search Songs field.
     ///
     /// - Parameter typeSize: A `UIContentSizeCategory` raw value, or nil for the default.
     /// - Returns: The launched app.
@@ -381,12 +381,12 @@ final class DuoFilterFieldAccessibilityJourneyTests: XCTestCase {
         app.launch()
         guard field(in: app).waitForExistence(timeout: FestivalApp.budget(20)) else {
             app.terminate()
-            throw XCTSkip("Songs showed no Filter Songs field; run tools/mock_service.py on \(Self.fixtureURL).")
+            throw XCTSkip("Songs showed no Search Songs field; run tools/mock_service.py on \(Self.fixtureURL).")
         }
         return app
     }
 
-    /// The Filter Songs field.
+    /// The Search Songs field.
     @MainActor
     private func field(in app: XCUIApplication) -> XCUIElement {
         app.descendants(matching: .any).matching(identifier: Self.field).firstMatch
@@ -463,9 +463,9 @@ final class DuoFilterFieldAccessibilityJourneyTests: XCTestCase {
         XCTAssertEqual(settled, .completed, "\(label): field \(element.frame) is not in its column (window \(window), fold \(String(describing: fold)))")
 
         let fields = app.descendants(matching: .any).matching(identifier: Self.field)
-        XCTAssertEqual(fields.count, 1, "\(label): Filter Songs fields")
+        XCTAssertEqual(fields.count, 1, "\(label): Search Songs fields")
         XCTAssertTrue([.searchField, .textField].contains(element.elementType), "\(label): role \(element.elementType.rawValue)")
-        XCTAssertTrue([element.label, element.placeholderValue ?? ""].contains("Filter Songs"),
+        XCTAssertTrue([element.label, element.placeholderValue ?? ""].contains("Search Songs"),
                       "\(label): field name '\(element.label)' / '\(element.placeholderValue ?? "")'")
         let frame = element.frame
         XCTAssertGreaterThanOrEqual(frame.height, 20, "\(label): field text line \(frame)")
@@ -586,7 +586,7 @@ final class DuoFilterFieldAccessibilityJourneyTests: XCTestCase {
         }
         let restY = try XCTUnwrap(
             FestivalApp.currentSnapshot(of: app).flatMap { FestivalApp.node(id, in: $0) },
-            "\(label): no Filter Songs node in a snapshot"
+            "\(label): no Search Songs node in a snapshot"
         ).frame.minY
         let rests = { (root: XCUIElementSnapshot) in
             FestivalApp.node(id, in: root).map { abs($0.frame.minY - restY) <= 1 } ?? false
@@ -601,7 +601,7 @@ final class DuoFilterFieldAccessibilityJourneyTests: XCTestCase {
             origin.withOffset(CGVector(dx: point.x, dy: point.y)).tap()
             XCTAssertTrue(
                 FestivalApp.waitForKeyboardFocus(id, in: app, focused: true, timeout: FestivalApp.budget(3)),
-                "\(label): Filter Songs \(frame) ignored a tap at \(point)"
+                "\(label): Search Songs \(frame) ignored a tap at \(point)"
             )
             // Return ends editing; a Return typed while the keyboard is still animating
             // in can be dropped, so it is sent once more, only while a snapshot still
@@ -614,11 +614,11 @@ final class DuoFilterFieldAccessibilityJourneyTests: XCTestCase {
             if after.map(ended) != true {
                 after = try? FestivalApp.snapshot(of: app, within: FestivalApp.budget(3), until: ended)
             }
-            XCTAssertTrue(after.map(ended) ?? false, "\(label): Filter Songs kept focus after Return")
+            XCTAssertTrue(after.map(ended) ?? false, "\(label): Search Songs kept focus after Return")
             let rested = try? FestivalApp.snapshot(of: app, within: FestivalApp.budget(3), until: rests)
             XCTAssertTrue(
                 rested.map(rests) ?? false,
-                "\(label): Filter Songs did not settle back to \(frame) after Return "
+                "\(label): Search Songs did not settle back to \(frame) after Return "
                     + "(snapshot minY \(String(describing: rested.flatMap { FestivalApp.node(id, in: $0) }?.frame.minY)), rest \(restY))"
             )
         }

@@ -61,7 +61,7 @@ final class PageToolsRegistry {
     private(set) var isCovered = false
     /// The selected tab's floating row's top edge in global (window) points, or `nil`
     /// while no tab's row is on screen. A page's own bottom chrome (the iPhone Duo
-    /// Filter Songs field, ``BottomSearchField``) stacks above it (issue #633).
+    /// Search Songs field, ``BottomSearchField``) stacks above it (issue #633).
     private(set) var floatingRowTop: CGFloat?
     /// The row that made the current ``floatingRowTop`` report.
     @ObservationIgnored private var floatingRowOwner: UUID?

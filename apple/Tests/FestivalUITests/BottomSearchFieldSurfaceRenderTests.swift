@@ -60,7 +60,7 @@ func bottomSearchFieldIsOpaqueAndBorderedUnderAccessibilitySettings(mode: Bottom
             ZStack(alignment: .bottom) {
                 Color(.sRGB, red: 1, green: 0, blue: 0)
                 BottomSearchField(
-                    text: .constant("Song"), prompt: "Filter Songs", accessibilityLabel: "Filter Songs",
+                    text: .constant("Song"), prompt: "Search Songs", accessibilityLabel: "Search Songs",
                     identifier: identifier, clearIdentifier: "\(identifier).clear", hinge: nil
                 )
             }

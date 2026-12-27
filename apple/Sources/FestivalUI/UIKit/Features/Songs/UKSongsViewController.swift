@@ -35,7 +35,7 @@ enum UKSongsDisclosureKind: Hashable, Sendable {
 
 /// The Songs catalogue page (``SongsScreen``) in UIKit: a diffable compositional collection view
 /// of material row cards under a floating section bar, with the A–Z rail, Quick Links, the
-/// Sort and Filter tools, the Filter Songs field and the loading, failed, empty and paused
+/// Sort and Filter tools, the Search Songs field and the loading, failed, empty and paused
 /// states. All filtering, sorting, grouping and provenance rules come from ``SongsPipeline``.
 final class UKSongsViewController: UIViewController, UICollectionViewDelegate, UKPageToolsProviding, UKScrollReflowSource {
     // MARK: State
@@ -976,7 +976,7 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
 
     // MARK: Search
 
-    /// Sets the Filter Songs text and settles it after 250 ms.
+    /// Sets the Search Songs text and settles it after 250 ms.
     func setSearch(_ text: String) {
         guard text != searchText else { return }
         searchText = text

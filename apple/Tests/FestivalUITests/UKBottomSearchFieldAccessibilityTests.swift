@@ -11,8 +11,8 @@ struct UKBottomSearchFieldAccessibilityTests {
     @Test("The magnifier and placeholder use primary text and remain accessible")
     func primaryForeground() throws {
         let field = UKBottomSearchField(
-            prompt: "Filter Songs",
-            label: "Filter Songs",
+            prompt: "Search Songs",
+            label: "Search Songs",
             identifier: "fst.test.filter-field",
             clearIdentifier: "fst.test.filter-clear"
         )
@@ -31,7 +31,7 @@ struct UKBottomSearchFieldAccessibilityTests {
             effectiveRange: nil
         ) as? UIColor
         #expect(colour == BrandUIColors.textPrimary)
-        #expect(field.field.accessibilityLabel == "Filter Songs")
+        #expect(field.field.accessibilityLabel == "Search Songs")
         #expect(field.field.accessibilityTraits.contains(.searchField))
 
         field.setPrompt("Search")
@@ -58,7 +58,7 @@ struct UKBottomSearchFieldAccessibilityTests {
         songs.loadViewIfNeeded()
         let field = songs.searchController.searchBar.searchTextField
         let placeholder = try #require(field.attributedPlaceholder)
-        #expect(placeholder.string == "Filter Songs")
+        #expect(placeholder.string == "Search Songs")
         #expect(placeholder.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? UIColor == BrandUIColors.textPrimary)
         let textColor = try #require(field.textColor?.resolvedColor(with: UITraitCollection(userInterfaceStyle: .dark)))
         var white: CGFloat = 0
@@ -66,14 +66,14 @@ struct UKBottomSearchFieldAccessibilityTests {
         #expect(textColor.getWhite(&white, alpha: &alpha))
         #expect(abs(white - 1) < 0.001 && alpha == 1)
         #expect(field.leftView?.tintColor == BrandUIColors.textPrimary)
-        #expect(field.accessibilityLabel == "Filter Songs")
+        #expect(field.accessibilityLabel == "Search Songs")
     }
 
     @Test("The bottom field scroll inset guards pre-layout and hidden geometry")
     func bottomFieldScrollInsetGuardsPreLayoutAndHidden() {
         let container = UIView(frame: CGRect(x: 0, y: 0, width: 466, height: 678))
         let field = UKBottomSearchField(
-            prompt: "Filter Songs", label: "Filter Songs",
+            prompt: "Search Songs", label: "Search Songs",
             identifier: "fst.test.filter-field", clearIdentifier: "fst.test.filter-clear"
         )
         container.addSubview(field)
@@ -120,7 +120,7 @@ struct UKBottomSearchFieldAccessibilityTests {
             scrollToSettledEnd(songs)
             try assertLastSongClears(field, actions, in: songs)
             #expect(field.field.accessibilityTraits.contains(.searchField))
-            #expect(field.field.accessibilityLabel == "Filter Songs")
+            #expect(field.field.accessibilityLabel == "Search Songs")
             #expect(field.bounds.height >= 44)
             let controls = actions.orderedAccessibilityElements
             #expect(Array(controls.compactMap(\.accessibilityIdentifier).prefix(2)) == ["fst.songs.sort", "fst.songs.filter"])
@@ -263,7 +263,7 @@ struct UKBottomSearchFieldAccessibilityTests {
             // Quick Links may become available when catalogue sections are built.
             #expect(field.frame.width >= 44)
             #expect(abs(actions.frame.maxX - loadingEdge) <= 0.5)
-            #expect(field.field.accessibilityLabel == "Filter Songs")
+            #expect(field.field.accessibilityLabel == "Search Songs")
             #expect(field.field.accessibilityTraits.contains(.searchField))
             #expect(field.bounds.height >= 44)
             let controls = actions.orderedAccessibilityElements
@@ -412,8 +412,8 @@ struct UKBottomSearchFieldAccessibilityTests {
         var currentLayout = folded
 
         let field = UKBottomSearchField(
-            prompt: "Filter Songs",
-            label: "Filter Songs",
+            prompt: "Search Songs",
+            label: "Search Songs",
             identifier: "fst.test.filter-field",
             clearIdentifier: "fst.test.filter-clear"
         )
@@ -538,8 +538,8 @@ struct UKBottomSearchFieldAccessibilityTests {
             verticalBarEdge: .trailing, hinge: .fullyOpen
         ))
         let field = UKBottomSearchField(
-            prompt: "Filter Songs",
-            label: "Filter Songs",
+            prompt: "Search Songs",
+            label: "Search Songs",
             identifier: "fst.test.filter-field",
             clearIdentifier: "fst.test.filter-clear"
         )
@@ -768,8 +768,8 @@ struct UKBottomSearchFieldAccessibilityTests {
             hinge: .closed
         ))
         let field = UKBottomSearchField(
-            prompt: "Filter Songs",
-            label: "Filter Songs",
+            prompt: "Search Songs",
+            label: "Search Songs",
             identifier: "fst.test.filter-field",
             clearIdentifier: "fst.test.filter-clear"
         )

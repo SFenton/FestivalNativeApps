@@ -259,7 +259,7 @@ final class NavButtonHitRegionJourneyTests: XCTestCase {
         app.swipeUp()
         RunLoop.current.run(until: Date().addingTimeInterval(FestivalApp.budget(1)))
         XCTAssertFalse(app.buttons["fst.songs.tools"].exists, "Sort and Filter folded while scrolled")
-        XCTAssertTrue(field.exists, "Filter Songs field disappeared while scrolled")
+        XCTAssertTrue(field.exists, "Search Songs field disappeared while scrolled")
         let frames = ids.map { app.buttons[$0].frame }
         for (id, (frame, start)) in zip(ids, zip(frames, before)) {
             XCTAssertGreaterThanOrEqual(frame.width, 44, "\(id) \(frame)")
@@ -376,7 +376,7 @@ final class NavButtonHitRegionJourneyTests: XCTestCase {
             in: app, profileLabel: Self.selectedProfileLabel, expectsBell: false
         )
         // Songs: drawer → Quick Links → Profile in the bar; Sort and Filter share the
-        // bottom Filter Songs row.
+        // bottom Search Songs row.
         let quickLinks = app.buttons["fst.quick-links.open"].exists ? ["fst.quick-links.open"] : []
         XCTAssertEqual(
             order.navigationBar,

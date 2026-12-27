@@ -196,7 +196,7 @@ final class InCardViewAllAccessibilityJourneyTests: XCTestCase {
 
     // MARK: - Launch and reveal
 
-    /// Filter Songs to `Pulse` and open the row, as `PathsUITestSupport.openPaths` does:
+    /// Search Songs to `Pulse` and open the row, as `PathsUITestSupport.openPaths` does:
     /// the large catalogue lists `fixture-pulse` under F, below the first screen.
     ///
     /// - Parameters:
@@ -212,7 +212,7 @@ final class InCardViewAllAccessibilityJourneyTests: XCTestCase {
             throw XCTSkip("\(card.name): Songs never loaded; run tools/mock_service.py --large-catalogue on \(Self.origin).")
         }
         let field = SongsUITestSupport.songsSearchField(in: app)
-        XCTAssertTrue(field.waitForExistence(timeout: FestivalApp.budget(5)), "No Filter Songs field")
+        XCTAssertTrue(field.waitForExistence(timeout: FestivalApp.budget(5)), "No Search Songs field")
         let song = app.buttons[identifier]
         // The live filter can drop a keystroke while it re-renders, so retype once.
         for _ in 0..<2 where !song.exists {

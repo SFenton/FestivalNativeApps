@@ -600,7 +600,7 @@ final class UKSongsJourneyTests: XCTestCase {
             assertTarget(lead, "\(phase) Fixture Orbit")
             assertTarget(trail, "\(phase) Fixture Pulse")
             let field = app.descendants(matching: .any)["fst.songs.filter-field"]
-            XCTAssertTrue(field.waitForExistence(timeout: 5), "\(phase): Filter Songs field missing")
+            XCTAssertTrue(field.waitForExistence(timeout: 5), "\(phase): Search Songs field missing")
             let geometry = XCTAttachment(string:
                 "\(phase): angle=\(hinge.angle); window=\(window.frame); "
                     + "lead=\(lead.frame); trail=\(trail.frame); "
@@ -621,7 +621,7 @@ final class UKSongsJourneyTests: XCTestCase {
         @discardableResult
         func assertInlineActionPresentation(_ phase: String) -> CGRect {
             let field = app.searchFields["fst.songs.filter-field"]
-            XCTAssertTrue(field.waitForExistence(timeout: 5), "\(phase): Filter Songs field missing")
+            XCTAssertTrue(field.waitForExistence(timeout: 5), "\(phase): Search Songs field missing")
             assertInlineFilterActions(in: app, field: field, wide: true)
             let sort = app.buttons["fst.songs.sort"]
             let filter = app.buttons["fst.songs.filter"]
@@ -656,7 +656,7 @@ final class UKSongsJourneyTests: XCTestCase {
             let search = app.buttons.matching(NSPredicate(format: "label == %@", "Search")).firstMatch
             XCTAssertTrue(search.exists && field.exists)
             XCTAssertLessThanOrEqual(field.frame.maxX, hingeX - requiredHingeClearance)
-            XCTAssertEqual(field.label, "Filter Songs")
+            XCTAssertEqual(field.label, "Search Songs")
             for (button, label) in [(sort, "Sort"), (filter, "Filter Songs")] {
                 XCTAssertTrue(button.isHittable)
                 XCTAssertEqual(button.label, label)
@@ -699,7 +699,7 @@ final class UKSongsJourneyTests: XCTestCase {
             paintedTail: String? = nil
         ) -> CGRect {
             let field = app.searchFields["fst.songs.filter-field"]
-            XCTAssertTrue(field.waitForExistence(timeout: 5), "\(phase): Filter Songs field missing")
+            XCTAssertTrue(field.waitForExistence(timeout: 5), "\(phase): Search Songs field missing")
             field.tap()
             field.typeText(query)
             let clear = app.buttons["fst.songs.filter-clear"]
@@ -792,7 +792,7 @@ final class UKSongsJourneyTests: XCTestCase {
             // disappears. Wait for the resulting card state, not the transient AX gap.
             let restored = FeedbackJourney.waitUntil(timeout: 5) {
                 let value = (field.value as? String) ?? ""
-                return !clear.exists && (value.isEmpty || value == "Filter Songs")
+                return !clear.exists && (value.isEmpty || value == "Search Songs")
                     && ordinaryPair(
                         hingeX: hingeX, expectedLead: keptLead, expectedTrail: keptTrail
                     )
@@ -956,7 +956,7 @@ final class UKSongsJourneyTests: XCTestCase {
         let sort = app.buttons["fst.songs.sort"]
         let filter = app.buttons["fst.songs.filter"]
         XCTAssertTrue(sort.isHittable && filter.isHittable)
-        XCTAssertEqual(field.label, "Filter Songs")
+        XCTAssertEqual(field.label, "Search Songs")
         XCTAssertEqual(sort.label, "Sort")
         XCTAssertEqual(filter.label, "Filter Songs")
         for control in [field, sort, filter] { assertTarget(control, control.label) }
@@ -972,8 +972,8 @@ final class UKSongsJourneyTests: XCTestCase {
         }
         walk(try app.snapshot())
         XCTAssertEqual(order, expectedOrder)
-        let paint = RecognizedText.recognize(field, label: "Filter Songs", frame: field.frame)
-        XCTAssertTrue(RecognizedText.showsWhole("Filter Songs", in: paint.text), "\(paint)")
+        let paint = RecognizedText.recognize(field, label: "Search Songs", frame: field.frame)
+        XCTAssertTrue(RecognizedText.showsWhole("Search Songs", in: paint.text), "\(paint)")
         SongsUITestSupport.record(app, name: "duo-book-songs-ax5-opaque-actions")
         filter.tap()
         let done = app.buttons["fst.songs.filter.done"]
@@ -2752,7 +2752,7 @@ final class UKSongsJourneyTests: XCTestCase {
         SongsUITestSupport.record(app, name: "stars-filter-no-results")
         if app.windows.firstMatch.frame.size == CGSize(width: 466, height: 678) {
             XCTAssertEqual(title.frame.midX, 191, accuracy: 2, "The status must center clear of the cover rail")
-            XCTAssertEqual(title.frame.midY, 350, accuracy: 4, "The status must center above the bottom Filter Songs field")
+            XCTAssertEqual(title.frame.midY, 350, accuracy: 4, "The status must center above the bottom Search Songs field")
         }
 
         openFilter(in: app)
