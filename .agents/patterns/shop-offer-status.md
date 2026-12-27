@@ -14,7 +14,7 @@ New and Leaving Tomorrow look the same wherever a Shop song appears. New is a ca
 |---|---|
 | `FortniteFestivalWeb/src/pages/songs/components/SongRow.tsx` (`shopHighlightGold`, `leavingCircleMobile`) | Row outline: red Leaving, gold New, green in Shop. `leavingIndicator` adds the "Leaving Tomorrow" pill (wide) or the timer circle (`IoTimerOutline`, compact) **only** for Leaving; then the bag and chevron. No New indicator. |
 | `FortniteFestivalWeb/src/pages/shop/ShopPage.tsx` (`shopHighlightGold`) | The Shop list passes `shopHighlightGold` / `shopHighlightRed` to the shared `SongRow`. |
-| `FortniteFestivalWeb/src/pages/shop/components/ShopCard.tsx` (`shopHighlightGold`, `leavingTomorrowPill`) | Grid card: red or gold outline; a "Leaving Tomorrow" pill only when leaving. No New pill. |
+| `FortniteFestivalWeb/src/pages/shop/components/ShopCard.tsx` (`shopPulseRed`/`shopPulseGold`, `leavingTomorrowPill`) | Grid card: the highlight outline pulses (`shopPulseRed`/`shopPulseGold`, 2 s, opacity 0→0.7→0) and a "Leaving Tomorrow" pill with a breathing fill (`leavingTomorrowPill` → `shopBreatheRed`, 3 s, base→full red) only when leaving. No New pill. |
 
 The web gives New no accessible text at all; the natives add it (R3).
 
@@ -31,6 +31,7 @@ The web gives New no accessible text at all; the natives add it (R3).
 4. **R4. One component per platform.** Each platform draws the status through its canonical pieces below; a feature folder never adds its own New badge, Leaving pill or status marker.
 5. **R5. Highlighting off or Shop hidden shows no state.** When Item Shop highlighting is off or the Shop is hidden, no outline, indicator or spoken state appears (Apple `ShopPresentationPolicy.highlight(for:hidden:highlightingDisabled:)`); the official link stays.
 6. **R6. The status colours follow a live contrast switch (#516).** Switching a contrast theme on or off while a Shop or Songs page is open repaints the outline and the Leaving pill at once (Highlight / HighlightText under a contrast theme, the brand gold/red otherwise), with no reload. On Windows the code-set brushes don't follow `{ThemeResource}`, so `ShopPulseRing` repaints itself and `ShopPage` re-applies `ApplyBadge` to its realized tiles and rows on `ContrastTheme.Changed`, as `SuggestionSongRow` and `MetadataPill` do ([metadata-pills](metadata-pills.md)). Evidence: `tools/windows/journeys/a11y-shop-offers.json` `shop-offers-contrast-live` (Desert paint check on the pill).
+7. **R7. A grid card's outline pulses and its Leaving pill breathes with it on the shared clock (Agent decision, 2026-12-26; documented deviation from the web timing).** The web `ShopCard` pulses its highlight outline (`shopPulseRed`/`shopPulseGold`, 2 s opacity 0→0.7→0, `animations.module.css`) and its Leaving Tomorrow pill cross-fades the fill from the resting base to the full status colour (`leavingTomorrowPill` → `shopBreatheRed`, 3 s), both live; a static red border and solid pill were the bug. Apple uses the canonical row pulse (`UKRowPulseBorderView` / `ShopRowPulseBorder`, 2 s, outset like the rows). After the owner's physical-Duo report, the grid pill deliberately uses that outline's **2 s raised-cosine intensity and shared `ShopPulseClock` phase**, so the border and fill beat together instead of drifting against the web's independent 3 s breathe; Song Detail's 3 s disc breathe is unchanged. The pill base and animated fill use identical capsule geometry, with no separate badge background/corner radius. The fill reaches the **full** status colour (the web cross-fades there, unlike the Song Detail disc's 0.8-capped opacity). A plain offer keeps the neutral rim with no pulse (web passes no highlight class). Reduce Motion, an inactive scene and the UI-test still override hold the static full colour, mirroring the web reduced-motion rule (border held at its visible state, breathe held at the target fill). The spoken state is unchanged (R3). Evidence: `ShopGridCardPulseTests` (iOS), before/after captures and the physical-Duo follow-up in the lane log.
 
 ## Canonical implementation
 
@@ -38,9 +39,10 @@ The web gives New no accessible text at all; the natives add it (R3).
 |---|---|---|---|
 | Spoken New with no visible badge (R1, R3) | `apple/Sources/FestivalUI/Features/Songs/SongRowView.swift` `ShopNewStatusMarker` (1 pt clear element: label plus `fst.shop.badge.new.<id>` / `fst.songs.shop-badge.<id>`), used by `SongRowView` (`shopBadge`, `shopOfferTrailing`) and the grid card's `offerBadge` in `ShopScreen.swift`; the grid card's name also includes the state (`cardAccessibilityLabel`) | `ShopListRow` `stateDescription = "New"` (`ui/shop/ShopScreen.kt`); Songs `ShopBadge` shows the bag, never a New glyph (`ui/songs/SongRow.kt` `shopBadgeIcon`) | `ShopOfferItem.Announcement` ends in "New" (`Festival.Core/ViewModels/ShopViewModel.cs`) |
 | Leaving indicator (R2) | `SongRowView.swift` `ShopLeavingIndicator` (rows); `ShopScreen.swift` `offerBadge` (grid pill) | `ui/shop/ShopScreen.kt` `ShopBadgeLabel` (Leaving only) | `ShopOfferItem.ShowsPill` (Leaving only) applied by `ShopPage.xaml.cs` `ApplyBadge` |
-| Outline (R1, R2) | `SongRowView` row border (`ShopRowPulseBorder`); UIKit `UKRowPulseBorderView` in `UKSongRowCell.swift`; grid card `ShopScreen.swift` `borderColor(for:)` | `ui/shop/ShopScreen.kt` `shopOutline` | `ShopOfferItem.Pulse` (`SongRowShopPulse`) drawn by `Controls/ShopPulseRing.cs` (repaints on a contrast switch, R6) |
+| Outline (R1, R2) | `SongRowView` row border (`ShopRowPulseBorder`); UIKit `UKRowPulseBorderView` in `UKSongRowCell.swift`; grid cards reuse both (`ShopScreen.swift` `gridOffer` overlay via `highlightTone(for:)`, `UKShopGridCell` pulse) — R7 | `ui/shop/ShopScreen.kt` `shopOutline` | `ShopOfferItem.Pulse` (`SongRowShopPulse`) drawn by `Controls/ShopPulseRing.cs` (repaints on a contrast switch, R6) |
+| Grid card pill breathe (R7) | `ShopStatusPulse.swift` `ShopStatusBreathePill` (SwiftUI); `UKShopViewController.swift` `UKShopBreatheFillView` (UIKit); curve/period `ShopRowPulseBorder.intensity(at:animating:)` / `ShopRowPulseBorder.period` (2 s), with identical capsule base/fill geometry | — (grid cards use `ShopBadgeLabel`) | — |
 
-Apple consumers: Songs rows, Item Shop list rows (`SongRowView` with `SongRowShopOffer`), Item Shop grid cards (`ShopScreen` in a regular-width window: iPadOS, macOS and the unfolded iPhone Duo) and the first-run Songs/Shop demos (`FirstRunNativeShopDemo`, `FirstRunShopDemos`, both through `FirstRunSongRow` → `SongRowView`). Tests: `ShopRowAccessibilityTests` (`newShopRowsDrawNoBadgeButStillSayNew`, `newShopCardsDrawNoPillButStillSayNew`, `shopRowsNameTheirActionsAndShopState`, `shopRowsReadInVisualOrderWithFullSizeBagTargets`), `ShopScreenRenderTests` (gold outline, no gold glyph) and the iOS `ShopJourneyTests` compact-row journey (clock before bag).
+Apple consumers: Songs rows, Item Shop list rows (`SongRowView` with `SongRowShopOffer`), Item Shop grid cards (`ShopScreen` in a regular-width window: iPadOS, macOS and the unfolded iPhone Duo) and the first-run Songs/Shop demos (`FirstRunNativeShopDemo`, `FirstRunShopDemos`, both through `FirstRunSongRow` → `SongRowView`). Tests: `ShopRowAccessibilityTests` (`newShopRowsDrawNoBadgeButStillSayNew`, `newShopCardsDrawNoPillButStillSayNew`, `shopRowsNameTheirActionsAndShopState`, `shopRowsReadInVisualOrderWithFullSizeBagTargets`), `ShopScreenRenderTests` (gold outline, no gold glyph), the iOS `ShopJourneyTests` compact-row journey (clock before bag) and `ShopGridCardPulseTests` (R7 card outline pulse and pill breathe, iOS).
 
 The UIKit first-run Shop row family is an approved inert exception to the production
 trailing controls: `UKFirstRunSongsPreview` uses `UKSongRowView`'s `GuideExample` plus
@@ -72,7 +74,10 @@ The shared UIKit Songs and Shop row clock likewise fits the scaled `.subheadline
 
 ## Known debt
 
-None.
+- Apple Songs-row Leaving indicator (clock circle / pill) is static while the web
+  `leavingIndicator` fill breathes; the grid card fix (R7) does not cover it. Bring the
+  row indicator onto the shared clock in a follow-up (web `shopBreatheRed` curve, same
+  hold rules as R7).
 
 ## Guards (`tools/pattern_guard.py`)
 

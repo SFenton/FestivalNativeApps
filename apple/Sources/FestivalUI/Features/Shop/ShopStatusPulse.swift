@@ -137,6 +137,48 @@ struct ShopStatusBreathe: ViewModifier {
     }
 }
 
+// MARK: - Leaving pill breathe
+
+/// The Item Shop grid card's Leaving Tomorrow pill fill. The web breathes the pill's
+/// background on its own three-second `shopBreatheRed`, which drifts against the card's
+/// two-second outline; on the physical Duo the owner asked for one synchronized beat
+/// (2026-12-26), so the fill uses the outline's own curve: ``ShopRowPulseBorder``'s
+/// raised-cosine intensity over ``ShopRowPulseBorder/period`` on the shared
+/// ``ShopPulseClock`` — border opacity and pill fill rise and fall together. The base
+/// and the fill use the same capsule geometry over identical bounds, so the pill is a
+/// single shape (no second background capsule). Reduce Motion, an
+/// inactive scene or the UI-test still override hold the static full colour.
+/// (.agents/patterns/shop-offer-status.md R7, documented deviation from the web's 3 s.)
+struct ShopStatusBreathePill: ViewModifier {
+    /// Status colour the fill beats to.
+    let tone: ShopStatusTone
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @AppStorage("fst.accessibility.reduceMotion") private var appReduceMotion = false
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.festivalWindowVisible) private var windowVisible
+
+    func body(content: Content) -> some View {
+        let running = ShopStatusBreathe.animates(
+            reduceMotion: systemReduceMotion || appReduceMotion,
+            sceneActive: AnimationActivity.sceneActive(scenePhase, windowVisible: windowVisible),
+            still: DebugAnimationOverride.stillBackground
+        )
+        content.background {
+            ZStack {
+                Capsule().fill(ShopStatusTone.base)
+                if running {
+                    ShopPulseLayer(
+                        shape: .capsuleFill, color: tone.target, period: ShopRowPulseBorder.period,
+                        restingOpacity: 1, running: true
+                    ) { ShopRowPulseBorder.intensity(at: $0, animating: true) }
+                } else {
+                    Capsule().fill(tone.target)
+                }
+            }
+        }
+    }
+}
+
 // MARK: - Row border pulse
 
 extension ShopStatusTone {
@@ -180,6 +222,21 @@ struct ShopRowPulseBorder: View {
     /// Web cycle length.
     static let period: Double = 2
 
+    /// Raised-cosine intensity of the shared pulse, 0 at the cycle start and end and 1
+    /// at the half period. The grid card's Leaving pill fill uses this same curve and
+    /// period so its fill beats exactly in phase with the card outline (owner report on
+    /// the physical Duo, 2026-12-26; shop-offer-status R7).
+    ///
+    /// - Parameters:
+    ///   - time: Seconds since any fixed reference.
+    ///   - animating: False holds the static full intensity.
+    /// - Returns: Intensity in 0...1.
+    static func intensity(at time: TimeInterval, animating: Bool) -> Double {
+        guard animating else { return 1 }
+        let phase = time.truncatingRemainder(dividingBy: period) / period
+        return (1 - cos(2 * .pi * phase)) / 2
+    }
+
     /// Border opacity at a time.
     ///
     /// - Parameters:
@@ -187,9 +244,7 @@ struct ShopRowPulseBorder: View {
     ///   - animating: False holds the peak.
     /// - Returns: 0…``peak``.
     static func opacity(at time: TimeInterval, animating: Bool) -> Double {
-        guard animating else { return peak }
-        let phase = time.truncatingRemainder(dividingBy: period) / period
-        return peak * (1 - cos(2 * .pi * phase)) / 2
+        peak * intensity(at: time, animating: animating)
     }
 
     var body: some View {
