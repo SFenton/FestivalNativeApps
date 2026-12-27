@@ -1084,6 +1084,19 @@ tools/**                      → orchestrator
   restored windows on both families. Selecting a bar still inserts a named
   detail row 10 pt below the pager; paging clears it and restores the 15 pt gap.
 
+- **UIKit keyboard-aware fill spinner (local lane, 2026-12-26):** the Songs filtering
+  spinner centred mid-window behind the open keyboard and the lifted bottom Filter Songs
+  row it covered, because the keyboard is not a safe-area inset. The canonical fix is in
+  the load-transition pattern: `LoadingRegionPolicy.region(keyboardTop:)` clips the usable
+  region at the open keyboard's top, `UKLoadingView` passes the owning controller's
+  `keyboardLayoutGuide` top and re-centres on keyboard frame notifications, and
+  `FST_DEBUG_SIMULATED_KEYBOARD` supplies a synthetic top for headless hosts that never
+  show the software keyboard. The geometry suite covers the clip and the closed/degenerate
+  cases; the Songs journey catches the filtering spinner on iPhone and folded Duo, one
+  named activity indicator centred above the simulated keyboard top and clearing the
+  lifted row on Duo. Before/after stills and MP4s per device live in the lane's captures;
+  R15 and the Apple UIKit contract in `load-transition.md` record the rule.
+
 - **Android + Windows (2026-09-28):** same rules as Apple — platform-native design researched per platform, Fluent second, multiple form factors (Android: phone, book foldable, passport foldable, tri-fold, tablet; Windows: desktop/tablet across window-size configurations), and the same dev → unit → UX tests → accessibility → screen reader flow. The Windows host is far more powerful: run **many parallel lanes on both Android and Windows**, while this Mac continues Apple lanes and oversees. Both machines commit/push when work is ready: Windows lanes push directly to GitHub via `tools/git_integrate.py` (gh file-stored token, set up 2026-09-28); the Mac pulls/rebases as usual.
 
 
