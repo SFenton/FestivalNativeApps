@@ -73,13 +73,21 @@ final class UKGlobalSearchViewController:
     private var dataSource: UICollectionViewDiffableDataSource<Int, Item>?
     private let statusRegion = UILayoutGuide()
     private let hint = UILabel()
-    private lazy var spinner = UKLoadingView(accessibilityLabel: "Searching", placement: .fill, identifier: ids("loading"))
+    /// The shared spinner-to-content transition (load-transition R3) over ``statusRegion``. Its
+    /// content is the hint and empty state; the result list lies over it, is committed when
+    /// the gate reveals and enters with its own card stagger.
+    private lazy var gate = UKReloadGate(
+        key: 0, isLoading: model.isSearching, spinnerLabel: "Searching", spinnerIdentifier: ids("loading")
+    )
     /// Holds the current ``UKEmptyStateView`` (`GlobalSearchEmptyStateView`), replaced per query.
     private let emptyState = UIView()
     private let searchController = UISearchController(searchResultsController: nil)
     private var bottomField: UKBottomSearchField?
     private var systemScopeConstraints: [NSLayoutConstraint] = []
     private var bottomFieldConstraints: [NSLayoutConstraint] = []
+    /// Ends the hint, spinner and empty-state region above the keyboard, and above the system
+    /// search field while it floats there (``updateSystemFieldReserve()``).
+    private var statusKeyboardLimit: NSLayoutConstraint?
 
     // MARK: State
 
@@ -176,6 +184,7 @@ final class UKGlobalSearchViewController:
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         bottomField?.refreshPlacement()
+        updateSystemFieldReserve()
         let width = max(0, statusRegion.layoutFrame.width - 48)
         if hint.preferredMaxLayoutWidth != width { hint.preferredMaxLayoutWidth = width }
         let gutters = resolvedHorizontalGutters()
@@ -219,6 +228,23 @@ final class UKGlobalSearchViewController:
 
     private var usesBottomField: Bool {
         GlobalSearchFieldPlacement.resolve(pose: layoutProvider().pose, asTab: asTab) == .bottom
+    }
+
+    /// Reserves the system search field while it floats above the keyboard (iPhone, folded
+    /// Duo): the keyboard guide stops at the keyboard (load-transition R15).
+    ///
+    /// UIKit moves the field only after the keyboard animation is laid out, so its height is
+    /// reserved from the guide rather than its frame read back, and the region moves once,
+    /// with the keyboard. At rest the safe area already excludes the field, and a field above
+    /// the region (a navigation bar's) or ``UKBottomSearchField`` needs no reserve.
+    private func updateSystemFieldReserve() {
+        guard let window = view.window, let statusKeyboardLimit else { return }
+        let field = searchController.searchBar.searchTextField
+        let regionTop = view.convert(statusRegion.layoutFrame, to: window).minY
+        let floats = bottomField == nil && view.ukActiveKeyboardTop != nil
+            && field.ukLoadingChromeTop.map { $0 > regionTop } ?? false
+        let reserve = floats ? field.bounds.height + 2 * BottomSearchFieldPlacement.rowPadding : 0
+        if abs(statusKeyboardLimit.constant + reserve) > 0.01 { statusKeyboardLimit.constant = -reserve }
     }
 
     /// Marks whether this page's tab is selected (focuses the field when chosen).
@@ -275,7 +301,7 @@ final class UKGlobalSearchViewController:
                     scopeControl.trailingAnchor.constraint(equalTo: field.trailingAnchor),
                     resultsHost.bottomAnchor.constraint(equalTo: field.topAnchor),
                     statusRegion.bottomAnchor.constraint(
-                        lessThanOrEqualTo: field.topAnchor, constant: -BottomChromeSpacing.pageEndGap
+                        lessThanOrEqualTo: field.topAnchor, constant: -BottomSearchFieldPlacement.rowPadding
                     ),
                 ]
                 NSLayoutConstraint.activate(bottomFieldConstraints)
@@ -549,33 +575,36 @@ final class UKGlobalSearchViewController:
         hint.adjustsFontForContentSizeCategory = true
         hint.textColor = BrandUIColors.textPrimary
         hint.accessibilityIdentifier = ids("hint")
-        spinner.hingeProvider = { [weak self] in self?.layoutProvider().splitHinge }
-        for state in [hint, spinner, emptyState] as [UIView] {
+        gate.spinnerHingeProvider = { [weak self] in self?.layoutProvider().splitHinge }
+        gate.onReveal = { [weak self] in self?.render(revealing: true) }
+        // Under the list, so the gate never takes a card's touches.
+        view.insertSubview(gate, belowSubview: resultsHost)
+        for state in [hint, emptyState] as [UIView] {
             state.translatesAutoresizingMaskIntoConstraints = false
-            view.addSubview(state)
+            gate.contentView.addSubview(state)
         }
-        // The system keyboard guide already reserves the search accessory. The custom
-        // bottom field is separately constrained when installed.
         let region = statusRegion
         view.addLayoutGuide(region)
         let safeArea = view.safeAreaLayoutGuide
         let fill = region.bottomAnchor.constraint(equalTo: safeArea.bottomAnchor)
         fill.priority = .defaultHigh
+        let keyboardLimit = region.bottomAnchor.constraint(lessThanOrEqualTo: view.keyboardLayoutGuide.topAnchor)
+        statusKeyboardLimit = keyboardLimit
         NSLayoutConstraint.activate([
             region.topAnchor.constraint(equalTo: collection.topAnchor),
             region.leadingAnchor.constraint(equalTo: safeArea.leadingAnchor),
             region.trailingAnchor.constraint(equalTo: safeArea.trailingAnchor),
             region.bottomAnchor.constraint(lessThanOrEqualTo: safeArea.bottomAnchor),
-            region.bottomAnchor.constraint(lessThanOrEqualTo: view.keyboardLayoutGuide.topAnchor),
+            keyboardLimit,
             fill,
             hint.centerXAnchor.constraint(equalTo: region.centerXAnchor),
             hint.centerYAnchor.constraint(equalTo: region.centerYAnchor),
             hint.leadingAnchor.constraint(greaterThanOrEqualTo: region.leadingAnchor, constant: 24),
             hint.trailingAnchor.constraint(lessThanOrEqualTo: region.trailingAnchor, constant: -24),
-            spinner.topAnchor.constraint(equalTo: region.topAnchor),
-            spinner.bottomAnchor.constraint(equalTo: region.bottomAnchor),
-            spinner.leadingAnchor.constraint(equalTo: region.leadingAnchor),
-            spinner.trailingAnchor.constraint(equalTo: region.trailingAnchor),
+            gate.topAnchor.constraint(equalTo: region.topAnchor),
+            gate.bottomAnchor.constraint(equalTo: region.bottomAnchor),
+            gate.leadingAnchor.constraint(equalTo: region.leadingAnchor),
+            gate.trailingAnchor.constraint(equalTo: region.trailingAnchor),
             emptyState.topAnchor.constraint(equalTo: region.topAnchor),
             emptyState.bottomAnchor.constraint(equalTo: region.bottomAnchor),
             emptyState.leadingAnchor.constraint(equalTo: region.leadingAnchor),
@@ -586,8 +615,13 @@ final class UKGlobalSearchViewController:
 
     // MARK: Rendering
 
-    /// Renders the model: the placeholder, spinner or empty state, or the result cards.
-    private func render(reflowing: Bool = false) {
+    /// Renders the model: the placeholder or empty state, or the result cards, once the gate's
+    /// spinner has faded out.
+    ///
+    /// - Parameters:
+    ///   - reflowing: Only the layout changed, so nothing enters again.
+    ///   - revealing: The gate is revealing this content after its spinner, so all of it enters.
+    private func render(reflowing: Bool = false, revealing: Bool = false) {
         let scope = model.scope
         let query = model.query
         let outcomes = model.outcomes
@@ -606,15 +640,19 @@ final class UKGlobalSearchViewController:
         }
         bottomField?.text = query
 
+        gate.update(key: 0, isLoading: searching)
+        let waiting = !gate.showsContent
+        let quiet = !revealing && (reflowing || model.lastUpdateWasBackground)
         var showsHint = false
-        var showsSpinner = false
         var showsEmptyState = false
         var items: [Item] = []
-        if !hasQuery {
+        if waiting {
+            // The gate fades the outgoing hint or empty state; the next one waits for its reveal.
+            showsHint = !hint.isHidden
+            showsEmptyState = !emptyState.isHidden
+        } else if !hasQuery {
             hint.text = GlobalSearch.enterQueryHint(for: scope, targets: model.targets)
             showsHint = true
-        } else if searching {
-            showsSpinner = true
         } else if empty, let state = GlobalSearch.emptyState(scope: scope, query: query, targets: model.targets) {
             // The shared empty state (empty-error-states R5/R8), read as one element (#299).
             emptyState.subviews.forEach { $0.removeFromSuperview() }
@@ -683,7 +721,7 @@ final class UKGlobalSearchViewController:
             self.displayedPlayerIssue = nextPlayerIssue
             self.displayedBandIssue = nextBandIssue
         }
-        updateEntrances(for: items, reflowing: reflowing)
+        updateEntrances(for: items, quiet: quiet, revealing: revealing)
         var snapshot = NSDiffableDataSourceSnapshot<Int, Item>()
         snapshot.appendSections([0])
         snapshot.appendItems(items, toSection: 0)
@@ -714,7 +752,7 @@ final class UKGlobalSearchViewController:
             let changed = items.filter { old.contains($0) }
             diff.apply(snapshot, to: dataSource, collectionView: collection, old: previous, new: next,
                        visible: visible, anchor: anchor, changedItems: changed,
-                       reason: (reflowing || model.lastUpdateWasBackground) ? .backgroundSync : .userIntentChange,
+                       reason: quiet ? .backgroundSync : .userIntentChange,
                        anchorY: { [weak self] id in
                 guard let self,
                       let item = dataSource.snapshot().itemIdentifiers.first(where: { $0.logicalIDs.contains(id) }),
@@ -738,29 +776,32 @@ final class UKGlobalSearchViewController:
                captureFocus: captureFocus, willApply: commitDisplayed, onApplied: { [weak self] in
                 guard let self else { return }
                 self.hint.isHidden = !showsHint
-                self.spinner.isHidden = !showsSpinner
                 self.emptyState.isHidden = !showsEmptyState
                 self.resultsHost.isHidden = items.isEmpty
             })
         } else {
             commitDisplayed()
             hint.isHidden = !showsHint
-            spinner.isHidden = !showsSpinner
             emptyState.isHidden = !showsEmptyState
             resultsHost.isHidden = items.isEmpty
         }
-        if !reflowing, !model.lastUpdateWasBackground { scheduleAnnouncement(model.resultAnnouncement) }
+        if waiting {
+            scheduleAnnouncement(nil)
+        } else if !quiet {
+            scheduleAnnouncement(model.resultAnnouncement)
+        }
     }
 
-    private func updateEntrances(for items: [Item], reflowing: Bool) {
+    private func updateEntrances(for items: [Item], quiet: Bool, revealing: Bool) {
         let key = model.songs.map { CardID.song($0.id) }
             + model.players.map { CardID.player($0.accountId) }
             + model.bands.map { CardID.band($0.id) }
-        let suppressEntrance = reflowing || model.lastUpdateWasBackground
+        // A reveal follows a spinner that replaced every card, so repeated results enter again too.
+        if revealing { entranceKey = nil }
         if !items.isEmpty, entranceKey != key {
             let retained = entranceKey != nil
             entranceKey = key
-            if suppressEntrance {
+            if quiet {
                 entranceSettleTask?.cancel()
                 entranceScope.close()
             } else {
@@ -788,7 +829,7 @@ final class UKGlobalSearchViewController:
             case let .cards(cards): cards.map(EntranceID.card)
             }
             for id in ids {
-                if suppressEntrance { appearedItems.insert(id) }
+                if quiet { appearedItems.insert(id) }
                 entranceSlots[id] = next
                 next += 1
             }

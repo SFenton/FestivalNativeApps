@@ -40,7 +40,10 @@ final class UKSongsJourneyTests: XCTestCase {
     }
 
     @MainActor
-    private func fixtureApp(profile: Bool = false, size: String? = nil, route: String? = nil) -> XCUIApplication {
+    private func fixtureApp(
+        profile: Bool = false, size: String? = nil, route: String? = nil,
+        simulatedKeyboard: String? = nil
+    ) -> XCUIApplication {
         var env = [
             "FST_API_BASE_URL": SongsUITestSupport.fixtureURL,
             "FST_UI_TEST_CLEAR_PROFILE": "1",
@@ -49,6 +52,7 @@ final class UKSongsJourneyTests: XCTestCase {
         ]
         if profile { env["FST_DEBUG_PROFILE"] = "fixture-player-1:Fixture Player 1" }
         if let route { env["FST_DEBUG_ROUTE"] = route }
+        if let simulatedKeyboard { env["FST_DEBUG_SIMULATED_KEYBOARD"] = simulatedKeyboard }
         let app = FestivalApp.makeApp(env)
         if let size { app.launchArguments += ["-UIPreferredContentSizeCategoryName", size] }
         return app
@@ -96,6 +100,139 @@ final class UKSongsJourneyTests: XCTestCase {
                     file: file, line: line
                 )
             }
+        }
+    }
+
+    /// One caught filtering-spinner episode: the arc's centre and bottom edge, the live
+    /// chrome boundaries that determine its region, and its accessibility name and role.
+    @MainActor
+    private struct SpinnerCatch {
+        /// The shared bottom search row's gap above its capsule (8 pt in UIKit).
+        private static let bottomRowPadding: CGFloat = 8
+        /// The top filter row's internal clearance below its painted stack (10 pt in UIKit).
+        private static let topRowContentClearance: CGFloat = 10
+
+        let midY: CGFloat
+        let maxY: CGFloat
+        let headerBottom: CGFloat?
+        let upperEdge: CGFloat?
+        let fieldTop: CGFloat
+        let liftedRow: Bool
+        let keyboardTop: CGFloat?
+        let lowerChromeTop: CGFloat
+        let rowClearance: CGFloat?
+        let label: String
+        let role: XCUIElement.ElementType
+
+        /// One immediate read of the named gate spinner. The element must already exist;
+        /// a single snapshot then reads type, label and frame together inside the
+        /// episode's window (the GlobalSearch centre test's precedent), so no later
+        /// property read can race the spinner's fade-out. A snapshot that loses the race
+        /// with the episode simply reports no catch.
+        @MainActor
+        init?(app: XCUIApplication, field: XCUIElement, keyboardTop: CGFloat?) {
+            let spinner = app.activityIndicators["Loading songs"]
+            guard spinner.exists, let shown = try? spinner.snapshot(),
+                  shown.elementType == .activityIndicator, shown.label == "Loading songs" else { return nil }
+            let window = app.windows.firstMatch.frame
+            let fieldFrame = field.frame
+            let tabs = app.tabBars.firstMatch
+            let tabFrame = tabs.frame
+            self.midY = shown.frame.midY
+            self.maxY = shown.frame.maxY
+            self.headerBottom = try? FestivalApp.navigationBarContentBottom(in: app)
+            let topRow = app.descendants(matching: .any)["fst.songs.filter-top-row"].firstMatch
+            let topRowBottom = topRow.exists
+                ? topRow.frame.maxY - Self.topRowContentClearance : nil
+            self.upperEdge = [self.headerBottom, topRowBottom].compactMap { $0 }.max()
+            self.fieldTop = fieldFrame.minY
+            self.liftedRow = fieldFrame.midY > window.midY
+            self.keyboardTop = keyboardTop
+            // A vertical Duo rail is not a lower edge. A horizontal tab bar is the
+            // safe-area bottom boundary when no keyboard or lifted row is earlier.
+            self.lowerChromeTop = tabs.exists && !tabFrame.isEmpty && tabFrame.width > tabFrame.height
+                ? tabFrame.minY : window.maxY
+            self.rowClearance = self.liftedRow ? fieldFrame.minY - shown.frame.maxY : nil
+            self.label = shown.label
+            self.role = shown.elementType
+        }
+
+        /// The earliest lower edge of the visible loading region, in window coordinates.
+        var lowerEdge: CGFloat {
+            let rowEdge = liftedRow ? fieldTop - Self.bottomRowPadding : nil
+            let edges: [CGFloat?] = [lowerChromeTop, keyboardTop, rowEdge]
+            return edges.compactMap { $0 }.min() ?? lowerChromeTop
+        }
+    }
+
+    /// Launches Songs once, filters, and reads the caught filtering spinner.
+    ///
+    /// - Throws: A skip when four typing bursts miss the short episode.
+    @MainActor
+    private func catchFilteringSpinner(simulatedKeyboard: String?) throws -> SpinnerCatch {
+        for _ in 0..<4 {
+            let app = fixtureApp(simulatedKeyboard: simulatedKeyboard)
+            app.launch()
+            let caught = readFilteringSpinner(in: app, simulatedKeyboard: simulatedKeyboard)
+            app.terminate()
+            if let caught { return caught }
+        }
+        throw XCTSkip("No filtering-spinner episode caught in four bursts")
+    }
+
+    /// Taps the Filter Songs field and types one character at a time — each keystroke
+    /// restarts the 250 ms settle, so the gate spinner stays up while the characters land
+    /// — reading the spinner immediately after every keystroke; nil when no episode was
+    /// caught.
+    @MainActor
+    private func readFilteringSpinner(in app: XCUIApplication, simulatedKeyboard: String?) -> SpinnerCatch? {
+        let field = app.descendants(matching: .any)["fst.songs.filter-field"].firstMatch
+        guard field.waitForExistence(timeout: FestivalApp.budget(20)) else { return nil }
+        let window = app.windows.firstMatch.frame
+        let keyboardTop = simulatedKeyboard.flatMap(Double.init).map {
+            window.minY + CGFloat($0) * window.height
+        }
+        field.tap()
+        for character in "work" {
+            field.typeText(String(character))
+            if let caught = SpinnerCatch(app: app, field: field, keyboardTop: keyboardTop) { return caught }
+        }
+        // One final read while the last keystroke's settle is still pending.
+        return SpinnerCatch(app: app, field: field, keyboardTop: keyboardTop)
+    }
+
+    /// The filtering spinner centres in the region above the open keyboard, not
+    /// mid-window behind it or behind the Duo bottom Filter Songs row: the keyboard is
+    /// not a safe-area inset, so the fill region ends at its top (load-transition). A
+    /// headless host never shows the software keyboard, so the simulated-keyboard centre
+    /// is compared against a baseline launch without the simulation, and where the
+    /// bottom row floats the spinner must clear it entirely. The caught spinner stays
+    /// one named activity indicator at the new centre.
+    @MainActor
+    func testFilteringSpinnerCentresAboveTheOpenKeyboardRegion() throws {
+        continueAfterFailure = false
+        let simulated = try catchFilteringSpinner(simulatedKeyboard: "0.55")
+        let baseline = try catchFilteringSpinner(simulatedKeyboard: nil)
+        for (name, caught) in [("simulated keyboard", simulated), ("baseline", baseline)] {
+            XCTAssertEqual(caught.role, .activityIndicator)
+            XCTAssertEqual(caught.label, "Loading songs")
+            let upperEdge = try XCTUnwrap(
+                caught.upperEdge, "The drawn Songs upper chrome boundary was not readable"
+            )
+            let expectedMidY = (upperEdge + caught.lowerEdge) / 2
+            XCTAssertEqual(
+                caught.midY, expectedMidY, accuracy: 1,
+                "\(name): spinner midY \(caught.midY), expected \(expectedMidY) between upper chrome \(upperEdge) (header \(caught.headerBottom.map { String(describing: $0) } ?? "none")) and earliest lower edge \(caught.lowerEdge) (field top \(caught.fieldTop), keyboard top \(caught.keyboardTop.map { String(describing: $0) } ?? "none"))"
+            )
+        }
+        XCTAssertLessThan(
+            simulated.midY, baseline.midY - 40,
+            "The open keyboard did not lift the spinner centre (\(simulated.midY) vs \(baseline.midY))"
+        )
+        if let clearance = simulated.rowClearance {
+            XCTAssertGreaterThanOrEqual(
+                clearance, 0, "The spinner hides behind the lifted Search Songs row"
+            )
         }
     }
 

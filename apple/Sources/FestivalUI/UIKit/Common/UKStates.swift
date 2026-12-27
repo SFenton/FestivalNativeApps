@@ -210,6 +210,28 @@ final class UKStateSubtitleLabel: UILabel {
 
 // MARK: - Loading view
 
+extension UIView {
+    /// The lower edge a loading region ends at while this view is bottom chrome (a search row
+    /// above the keyboard), in window coordinates: its top minus the shared row padding, or
+    /// nil while hidden or out of a window (load-transition R15).
+    ///
+    /// The one rule for ``UKBottomSearchField`` and the system search field. The gap is
+    /// included, so consumers never subtract it again.
+    var ukLoadingChromeTop: CGFloat? {
+        guard !isHidden, let window else { return nil }
+        return convert(bounds, to: window).minY - BottomSearchFieldPlacement.rowPadding
+    }
+
+    /// The software keyboard's top edge in window coordinates while it covers this
+    /// controller view's safe area, else nil. The keyboard is not a safe-area inset.
+    var ukActiveKeyboardTop: CGFloat? {
+        guard let window else { return nil }
+        let keyboard = convert(keyboardLayoutGuide.layoutFrame, to: window)
+        let safe = convert(safeAreaLayoutGuide.layoutFrame, to: window)
+        return keyboard.minY < safe.maxY - 1 ? keyboard.minY : nil
+    }
+}
+
 /// The white arc spinner (``FestivalLoadingView``, ``FestivalArcProgressStyle``): a 10%
 /// white track (25% under increased contrast) and a quarter-circle white arc turning once
 /// per 0.8 s. With a `status` it sits beside a white label (small control size); without
@@ -243,6 +265,8 @@ final class UKLoadingView: UIView {
     private let usesPageRegion: Bool
     /// Hinge provider for `fill` placement.
     var hingeProvider: (() -> CGRect?)?
+    /// The top of visible bottom chrome in window coordinates, or nil when there is none.
+    var bottomChromeTopProvider: (() -> CGFloat?)?
 
     /// Creates a loading view.
     ///
@@ -309,7 +333,9 @@ final class UKLoadingView: UIView {
                 ? viewport
                 : convert(safeAreaLayoutGuide.layoutFrame, to: nil)
             region = LoadingRegionPolicy.region(
-                viewport: viewport, usable: usable, fold: resolvedHinge()
+                viewport: viewport, usable: usable, fold: resolvedHinge(),
+                keyboardTop: activeKeyboardTop() ?? UKDebugSimulatedKeyboard.top(in: window),
+                bottomChromeTop: bottomChromeTopProvider?()
             )
         } else {
             region = FoldAvoidingPlacement.region(container: viewport, fold: hingeProvider?())
@@ -325,6 +351,46 @@ final class UKLoadingView: UIView {
     override func didMoveToWindow() {
         super.didMoveToWindow()
         setNeedsLayout()
+        if window != nil { installKeyboardObservers() }
+    }
+
+    // MARK: Keyboard-aware fill centre
+
+    private var keyboardObserversInstalled = false
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    /// The keyboard's top over the owning controller's view, or nil while hidden. Read from
+    /// the host because a gate view sits above the page's safe area.
+    private func activeKeyboardTop() -> CGFloat? {
+        var responder: UIResponder? = next
+        while let current = responder {
+            if let host = (current as? UIViewController)?.viewIfLoaded { return host.ukActiveKeyboardTop }
+            responder = current.next
+        }
+        return nil
+    }
+
+    /// Re-centres while the keyboard animates in and out; the guide's frame changes
+    /// outside our own bounds, so one layout pass cannot follow it.
+    private func installKeyboardObservers() {
+        guard !keyboardObserversInstalled else { return }
+        keyboardObserversInstalled = true
+        for name in [
+            UIResponder.keyboardWillChangeFrameNotification,
+            UIResponder.keyboardDidChangeFrameNotification,
+            UIResponder.keyboardDidHideNotification,
+        ] {
+            NotificationCenter.default.addObserver(
+                self, selector: #selector(keyboardFrameChanged), name: name, object: nil
+            )
+        }
+    }
+
+    @objc private func keyboardFrameChanged() {
+        setNeedsLayout()
     }
 
     private func resolvedHinge() -> CGRect? {
@@ -336,6 +402,15 @@ final class UKLoadingView: UIView {
         }
         return nil
     }
+
+    #if DEBUG
+    /// The arc's frame in window coordinates, for hosted geometry assertions of the
+    /// fill centre (load-transition tests); nil while unplaced or off the fill path.
+    var debugArcFrameInWindow: CGRect? {
+        guard let window, arc.superview === self else { return nil }
+        return arc.convert(arc.bounds, to: window)
+    }
+    #endif
 }
 
 /// The spinning arc.

@@ -1127,6 +1127,27 @@ tools/**                      → orchestrator
   restored windows on both families. Selecting a bar still inserts a named
   detail row 10 pt below the pager; paging clears it and restores the 15 pt gap.
 
+- **UIKit keyboard-aware fill spinner (local lane, 2026-12-26):** the Songs filtering
+  spinner centred mid-window behind the open keyboard and the lifted bottom Filter Songs
+  row it covered, because the keyboard is not a safe-area inset. The canonical fix is in
+  the load-transition pattern: `LoadingRegionPolicy` now intersects the safe area, the
+  active keyboard top and optional visible bottom chrome once; `UKLoadingView` passes the
+  owning controller's `keyboardLayoutGuide` top and re-centres on keyboard frame
+  notifications. Songs supplies the live Search Songs row top minus the shared 8 pt row
+  padding, and `onTopChange` re-layouts the gate as the row moves. `FST_DEBUG_SIMULATED_KEYBOARD`
+  supplies a synthetic top for headless hosts that never show the software keyboard. The
+  geometry suite covers the clip and closed/degenerate cases; hosted Duo geometry and
+  accessibility coverage pass, the focused iPhone journey passes, the large-fixture bottom
+  row journeys pass 3/3, and the shared iPhone build succeeds. The Duo simulator can miss
+  the transient filtering spinner while queries retry through the 250 ms search settle;
+  that assertion remains, with hosted coverage and physical-device evidence used instead
+  of weakening it. The full Duo accessibility class also retains a pre-existing
+  `unfolded-portrait-default` keyboard-focus failure reproduced on clean `HEAD`, unrelated
+  to this patch. Physical `duo-device` deployment and real-keyboard before/after still and
+  MP4 verification are still pending; the measured keyboard fractions (iPhone 0.6247, Duo
+  0.5516) are capture seams, not physical-device proof. R13/R15 and the Apple UIKit contract
+  in `load-transition.md` record the rule.
+
 - **Android + Windows (2026-09-28):** same rules as Apple — platform-native design researched per platform, Fluent second, multiple form factors (Android: phone, book foldable, passport foldable, tri-fold, tablet; Windows: desktop/tablet across window-size configurations), and the same dev → unit → UX tests → accessibility → screen reader flow. The Windows host is far more powerful: run **many parallel lanes on both Android and Windows**, while this Mac continues Apple lanes and oversees. Both machines commit/push when work is ready: Windows lanes push directly to GitHub via `tools/git_integrate.py` (gh file-stored token, set up 2026-09-28); the Mac pulls/rebases as usual.
 
 
@@ -1427,6 +1448,8 @@ Order: W1 → (W2 ∥ W3) → W4. Blocker for native evidence: operator time in 
 - **Persisted page preferences (owner, 2026-12-07):** every user-picked filter, sort, view mode, Rank By and the Songs instrument persists across launches on Apple, Android and Windows, loaded with the launch settings, through one registry per platform ([page-preferences](.agents/patterns/page-preferences.md)). Scope was app-wide at the owner's request, so it includes Android and Windows code outside the orchestrator's usual lanes.
 - **iPhone floating page tools (owner, SFenton/festival-report-tracker#632, 2026-10-13):** the tab-bar accessory is gone on iPhone. Page tools are individual 44 pt Liquid Glass circles above the tab bar (`FloatingPageTools.swift`, web `MobileFloatingActionButton` motion), Notifications shares a header pill with Profile, and titles are leading (`festivalTitleDisplayMode`). Duo, iPad and Mac keep bar items ([page-tools-and-nav-chrome R28](.agents/patterns/page-tools-and-nav-chrome.md)).
 - **Apple loading placement (SFenton/festival-report-tracker#624):** page/result indicators use the canonical `FestivalLoadingView(placement: .fill)` and the existing empty-state fold policy ([load-transition](.agents/patterns/load-transition.md) R13). Ordinary phone, flat Duo, tablet and Mac region centres remain unchanged; active vertical/horizontal folds use the larger usable side. Inline/card indicators and Paths are unchanged.
+- **Spinner bottom-chrome shared edge (owner recording, 2026-12-27):** the Songs filtering spinner and the Search tab's hint, spinner and empty state end above the visible search field through one edge, `UIView.ukLoadingChromeTop` (load-transition R15). It covers the system search field of iPhone and the folded Duo as well as the custom Duo row; verified on both simulators with the real software keyboard.
+- **Search spinner fade-out (owner report, 2026-12-27):** the UIKit Search page toggled a bare `UKLoadingView`, so its spinner cut out in one frame. It now uses the shared `UKReloadGate` like Songs and the boards: spinner out over 500 ms, then the cards' own stagger, or the hint or empty state.
 - **Android loading regions (#624):** page gates and reload spinners share `LoadingRegion` and the existing `HingeSide` policy; lazy spinners measure the result area rather than a viewport fraction. Song Details keeps its scroll viewport and supplies chrome padding only to the gate's spinner. Other platform checks remain in their own worker lanes.
 
 - **App versions and What's New (operator, 2026-10-01):** every platform is `YYMM.DD.NN` (UTC date + daily counter) from `<platform>/v<version>` tags; only a version bump starts a build; user-visible changes carry `Release-Note:`/`Release-Note-<Platform>:` trailers and nobody hand-edits `WhatsNew.json`. See `.agents/workflow/release-machine.md#versions-notes-and-whats-new`.

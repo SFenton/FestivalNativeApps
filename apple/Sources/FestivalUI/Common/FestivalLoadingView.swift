@@ -5,8 +5,8 @@ import FestivalDesign
 // MARK: - Visible loading region
 
 /// Resolves a page or result spinner's usable viewport without subtracting chrome twice.
-/// `usable` and `fold` use window coordinates; the result uses the viewport's local
-/// coordinate space.
+/// `usable`, `fold`, `keyboardTop` and `bottomChromeTop` use window coordinates; the
+/// result uses the viewport's local coordinate space.
 enum LoadingRegionPolicy {
     /// - Parameters:
     ///   - viewport: The actual viewport supplied by the parent.
@@ -14,10 +14,35 @@ enum LoadingRegionPolicy {
     ///     means the parent already supplied the usable viewport.
     ///   - fold: The active separating fold in window coordinates, if one crosses the
     ///     viewport.
-    /// - Returns: The fold-safe region, in viewport coordinates.
-    static func region(viewport: CGRect, usable: CGRect? = nil, fold: CGRect?) -> CGRect {
+    ///   - keyboardTop: The software keyboard's top edge in window coordinates, or nil
+    ///     while the keyboard is hidden. The keyboard is not a safe-area inset, so the
+    ///     visible region must end there explicitly: without the clip a `fill` spinner
+    ///     centres mid-window behind the keyboard and the bottom chrome it covers, and
+    ///     the Search tab already clips its own region to `keyboardLayoutGuide`.
+    ///   - bottomChromeTop: The top of visible bottom chrome in window coordinates, or
+    ///     nil when no lower chrome floats over the viewport. Any desired gap is already
+    ///     included by the provider, so the policy does not subtract it again.
+    /// - Returns: The fold-safe region, in viewport coordinates. The safe area and both
+    ///   lower edges are intersected once; a boundary at or above the visible top is
+    ///   treated as degenerate and leaves that edge out.
+    static func region(
+        viewport: CGRect, usable: CGRect? = nil, fold: CGRect?, keyboardTop: CGFloat? = nil,
+        bottomChromeTop: CGFloat? = nil
+    ) -> CGRect {
         let candidate = viewport.intersection(usable ?? viewport)
-        let visible = candidate.isNull || candidate.isEmpty ? viewport : candidate
+        var visible = candidate.isNull || candidate.isEmpty ? viewport : candidate
+        var bottom = visible.maxY
+        for edge in [keyboardTop, bottomChromeTop] {
+            if let edge, edge > visible.minY {
+                bottom = min(bottom, edge)
+            }
+        }
+        if bottom < visible.maxY {
+            visible = CGRect(
+                x: visible.minX, y: visible.minY, width: visible.width,
+                height: bottom - visible.minY
+            )
+        }
         let foldSafe = FoldAvoidingPlacement.region(container: visible, fold: fold)
         return foldSafe.offsetBy(
             dx: visible.minX - viewport.minX,

@@ -104,7 +104,7 @@ final class GlobalSearchJourneyTests: XCTestCase {
         let scope = app.segmentedControls["fst.global-search.scope"]
         XCTAssertTrue(scope.waitForExistence(timeout: 5), "Scope bar missing")
         XCTAssertEqual(
-            scope.frame.minY - bar.frame.maxY, 8, accuracy: 3,
+            scope.frame.minY - bar.frame.maxY, 2, accuracy: 3,
             "Scope bar is not directly under the navigation bar: bar \(bar.frame), scope \(scope.frame)"
         )
     }
@@ -180,13 +180,14 @@ final class GlobalSearchJourneyTests: XCTestCase {
         closeSearch(in: app)
     }
 
-    /// Bottom system search uses the column below the scope and the keyboard's
-    /// search accessory as the viewport; it doesn't reserve a second field.
+    /// The hint, spinner and empty state centre between the scope bar and the search field
+    /// floating at the bottom, with or without the keyboard (load-transition R15).
     private func assertStatusUsesResultsRegion(_ status: CGRect, scope: CGRect, field: CGRect) {
         guard field.minY > scope.maxY else { return }
         XCTAssertEqual(status.midX, scope.midX, accuracy: 3, "Status should clear the side rail")
-        XCTAssertEqual(status.midY, (scope.maxY + field.maxY) / 2, accuracy: 14,
-                       "Status should be centered below the scope without a second field inset")
+        // The results start 4 pt below the scope bar and end 8 pt above the field.
+        XCTAssertEqual(status.midY, (scope.maxY + 4 + field.minY - 8) / 2, accuracy: 2,
+                       "Status \(status) is not centred between scope \(scope) and field \(field)")
     }
 
     /// At the largest text size (AX5) the Search tab keeps its large title whole inside
@@ -599,8 +600,7 @@ final class GlobalSearchJourneyTests: XCTestCase {
         XCTAssertTrue(empty.waitForExistence(timeout: 10), "Players scope has no empty state")
         XCTAssertEqual(empty.label, "No Players Found. Check the spelling or try a different player name.")
         XCTAssertFalse(app.buttons["Retry"].exists, "Players empty state offered Retry")
-        let window = app.windows.firstMatch.frame
-        XCTAssertEqual(empty.frame.midX, window.midX, accuracy: 2, "Empty state is not centred horizontally")
+        XCTAssertEqual(empty.frame.midX, scope.frame.midX, accuracy: 2, "Empty state is not centred horizontally")
         XCTAssertGreaterThan(empty.frame.minY, scope.frame.maxY + 40, "Empty state is not centred vertically")
         // Without Retry, the keyboard's Search key re-runs a possibly timed-out search.
         let scopedField = app.searchFields.firstMatch

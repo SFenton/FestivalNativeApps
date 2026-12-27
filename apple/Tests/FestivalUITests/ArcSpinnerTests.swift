@@ -74,6 +74,47 @@ struct ArcSpinnerMetricsTests {
         #expect(LoadingRegionPolicy.region(viewport: viewport, fold: fold)
             == CGRect(x: 0, y: 344, width: 760, height: 476))
     }
+
+    @Test func loadingRegionEndsAtTheOpenKeyboard() {
+        let viewport = CGRect(x: 0, y: 0, width: 402, height: 874)
+        let usable = CGRect(x: 0, y: 59, width: 402, height: 781)
+        let region = LoadingRegionPolicy.region(
+            viewport: viewport, usable: usable, fold: nil, keyboardTop: 538
+        )
+        #expect(region.maxY <= 538, "A fill spinner never centres inside the keyboard")
+        #expect(region.midY < viewport.midY, "The centre moves up into the visible area")
+    }
+
+    @Test func loadingRegionIntersectsSafeAreaKeyboardAndBottomChromeOnce() {
+        let viewport = CGRect(x: 0, y: 0, width: 402, height: 874)
+        let usable = CGRect(x: 0, y: 59, width: 402, height: 781)
+        let region = LoadingRegionPolicy.region(
+            viewport: viewport, usable: usable, fold: nil,
+            keyboardTop: 538, bottomChromeTop: 470
+        )
+        #expect(region == CGRect(x: 0, y: 59, width: 402, height: 411))
+        #expect(region.midY == (usable.minY + 470) / 2, "The spinner centres between the header and lifted row")
+
+        let safeAreaLimited = LoadingRegionPolicy.region(
+            viewport: viewport,
+            usable: CGRect(x: 0, y: 59, width: 402, height: 421),
+            fold: nil, keyboardTop: 538, bottomChromeTop: 600
+        )
+        #expect(safeAreaLimited.maxY == 480, "A lower keyboard or chrome edge cannot extend past the safe area")
+    }
+
+    @Test func loadingRegionIgnoresAClosedOrDegenerateKeyboard() {
+        let viewport = CGRect(x: 0, y: 100, width: 402, height: 700)
+        let usable = CGRect(x: 0, y: 159, width: 402, height: 600)
+        let whole = CGRect(x: 0, y: 59, width: 402, height: 600)
+        #expect(LoadingRegionPolicy.region(viewport: viewport, usable: usable, fold: nil, keyboardTop: nil)
+            == whole)
+        #expect(LoadingRegionPolicy.region(viewport: viewport, usable: usable, fold: nil, keyboardTop: 120)
+            == whole, "A top at or above the usable top leaves the region whole")
+        #expect(LoadingRegionPolicy.region(
+            viewport: viewport, usable: usable, fold: nil, keyboardTop: 120, bottomChromeTop: 100
+        ) == whole, "Degenerate lower boundaries do not empty the region")
+    }
 }
 
 #if os(iOS)

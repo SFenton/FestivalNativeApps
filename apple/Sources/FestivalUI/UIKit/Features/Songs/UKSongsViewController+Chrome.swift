@@ -119,6 +119,7 @@ extension UKSongsViewController: UISearchResultsUpdating, UISearchBarDelegate {
             }
             updateGateContentTop()
             chromeGate.applyOverlayVisibility()
+            gate.setNeedsLayout()
             return
         }
         lastPlacement = placement
@@ -135,7 +136,11 @@ extension UKSongsViewController: UISearchResultsUpdating, UISearchBarDelegate {
                     clearIdentifier: "fst.songs.filter-clear"
                 )
                 field.onChange = { [weak self] text in self?.setSearch(text) }
-                field.onTopChange = { [weak self] _ in self?.layoutChrome() }
+                field.onTopChange = { [weak self] _ in
+                    guard let self else { return }
+                    self.gate.setNeedsLayout()
+                    self.layoutChrome()
+                }
                 let actions = UKSongsFilterActions()
                 actions.onSort = { [weak self] in self?.presentSort() }
                 actions.onFilter = { [weak self] in self?.presentFilter() }
@@ -236,6 +241,7 @@ extension UKSongsViewController: UISearchResultsUpdating, UISearchBarDelegate {
         updateGateContentTop()
         constrainStatusAboveFilterField()
         layoutChrome()
+        gate.setNeedsLayout()
     }
 }
 

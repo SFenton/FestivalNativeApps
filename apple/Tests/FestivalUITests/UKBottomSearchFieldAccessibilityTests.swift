@@ -176,6 +176,42 @@ struct UKBottomSearchFieldAccessibilityTests {
         try assertLastSongClears(growingField, growingActions, in: growing)
     }
 
+    @Test("The Duo Songs spinner centres above the lifted bottom Search Songs row")
+    func songsSpinnerCentresAboveLiftedBottomRow() async throws {
+        let oldFades = UKFadeIn.isEnabled
+        UKFadeIn.isEnabled = false
+        defer { UKFadeIn.isEnabled = oldFades }
+        let (songs, _, _, window) = makeSongsHost()
+        defer { window.isHidden = true }
+        songs.state = .loaded(try songsPayload())
+        songs.recompute()
+        try await waitForContent(songs)
+
+        let field = try #require(songs.bottomField)
+        field.transform = CGAffineTransform(translationX: 0, y: -120)
+        field.setNeedsLayout()
+        field.layoutIfNeeded()
+        songs.searchText = "w"
+        songs.recompute()
+        songs.view.setNeedsLayout()
+        songs.view.layoutIfNeeded()
+        songs.gate.layoutIfNeeded()
+
+        let indicator = try #require(descendants(of: songs.gate).first {
+            $0 is UIActivityIndicatorView
+        } as? UIActivityIndicatorView)
+        #expect(indicator.accessibilityLabel == "Loading songs")
+        #expect(indicator.accessibilityTraits.contains(.updatesFrequently))
+        let actual = indicator.convert(indicator.bounds, to: window)
+        let safe = songs.gate.convert(songs.gate.safeAreaLayoutGuide.layoutFrame, to: window)
+        let fieldTop = field.convert(field.bounds, to: window).minY
+        let bottom = fieldTop - BottomSearchFieldPlacement.rowPadding
+        #expect(bottom < safe.maxY, "The lifted row must be the lower visible boundary")
+        #expect(abs(actual.midY - (safe.minY + bottom) / 2) < 1,
+                "Spinner \(actual) is not centred between \(safe.minY) and \(bottom)")
+        #expect(actual.maxY <= fieldTop, "The spinner overlaps the lifted Search Songs row")
+    }
+
     @Test("Songs keeps the Duo filter row aligned from loading through the catalogue")
     func songsLoadingColumnIsStable() throws {
         let catalogue = try JSONDecoder().decode(SongsResponse.self, from: Data("""
