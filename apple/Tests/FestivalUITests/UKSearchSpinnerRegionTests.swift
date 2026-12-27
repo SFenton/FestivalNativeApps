@@ -17,6 +17,19 @@ private actor UKSearchHoldingRegionTransport: HTTPTransport {
     }
 }
 
+/// Answers both searches after a short hold, so the spinner is up when the results land.
+private struct UKSearchDelayedTransport: HTTPTransport {
+    func send(_ request: URLRequest) async throws -> HTTPResult {
+        try await Task.sleep(for: .milliseconds(500))
+        guard request.url?.path == "/api/account/search" else {
+            return HTTPResult(status: 200, data: Data(#"{"results":[],"totalCount":0}"#.utf8))
+        }
+        return HTTPResult(status: 200, data: Data("""
+        {"results":[{"accountId":"fixture-fade","displayName":"Fixture Fade"}]}
+        """.utf8))
+    }
+}
+
 // MARK: - Tests
 
 /// The Search tab's hint, spinner and empty state share one region that ends at the Duo
@@ -129,6 +142,64 @@ struct UKSearchSpinnerRegionTests {
                 "The hint extends behind the lifted row: \(hintFrame) vs chrome \(chromeTop)")
         #expect(abs(hintFrame.midY - (spinnerFrame.minY + chromeTop) / 2) < 1,
                 "Hint \(hintFrame) is not centred in the region ending at \(chromeTop)")
+    }
+
+    @Test("The Search spinner fades out before each result set fades in")
+    func spinnerFadesOutBeforeResultsEnter() async throws {
+        try #require(UKFadeIn.isEnabled && !UKAccessibility.reduceMotion)
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .first { $0.activationState == .foregroundActive })
+        let client = try FestivalAPI(
+            baseURL: URL(string: "http://127.0.0.1:18937")!, transport: UKSearchDelayedTransport()
+        )
+        let model = GlobalSearchModel(targets: .profiles)
+        let controller = UKGlobalSearchViewController(
+            model: model, session: FestivalSession(factory: { client }), asTab: false,
+            layout: { .standardPhone }, open: { _ in }, dismiss: {}
+        )
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UINavigationController(rootViewController: controller)
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        window.layoutIfNeeded()
+        let gate = try #require(descendants(of: UKReloadGate.self, in: controller.view).first)
+        let spinner = try #require(descendants(of: UKLoadingView.self, in: gate).first)
+
+        // A first search, then a rerun that returns the same result.
+        model.query = "Fixture"
+        for pass in ["first search", "same results again"] {
+            var fading = 0
+            var sawSpinner = false
+            var card: UKSearchPlayerResultButton?
+            let deadline = ContinuousClock.now.advanced(by: .seconds(6))
+            while card == nil, ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(8))
+                let alpha = spinner.layer.presentation()?.opacity ?? 0
+                if !gate.showsContent {
+                    sawSpinner = sawSpinner || alpha > 0.95
+                    #expect(gate.contentView.accessibilityElementsHidden, "Old content is readable under the spinner")
+                    if sawSpinner, !model.isSearching, alpha > 0.05, alpha < 0.95 { fading += 1 }
+                } else if sawSpinner {
+                    card = descendants(of: UKSearchPlayerResultButton.self, in: controller.view).first { $0.window != nil }
+                    if card != nil {
+                        #expect(alpha < 0.05, "\(pass): results arrived with the spinner at \(alpha)")
+                    }
+                }
+            }
+            let shown = try #require(card, "\(pass): results never arrived")
+            #expect(fading >= 5, "\(pass): the spinner cut out (\(fading) partly faded samples)")
+            #expect(shown.alpha < 1 || shown.layer.animation(forKey: "opacity") != nil,
+                    "\(pass): the result appeared without its entrance")
+            try await Task.sleep(for: .milliseconds(900))
+            #expect(shown.layer.presentation()?.opacity ?? 0 > 0.99)
+
+            // The gate lies under the list: it neither takes the card's touches nor its reading.
+            let point = shown.convert(CGPoint(x: shown.bounds.midX, y: shown.bounds.midY), to: window)
+            #expect(window.hitTest(point, with: nil)?.isDescendant(of: shown) == true)
+            #expect(shown.accessibilityLabel == "Fixture Fade" && shown.accessibilityTraits.contains(.button))
+            #expect(spinner.alpha == 0, "The faded spinner is still exposed to VoiceOver")
+            model.retry()
+        }
     }
 
     /// Polls up to three seconds for a laid-out view.
