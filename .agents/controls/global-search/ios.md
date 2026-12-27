@@ -34,7 +34,7 @@ UIKit uses the equivalent `UINavigationItem.LargeTitleDisplayMode.inline` on the
 
 ## Songs: filter stays separate
 
-Songs keeps its own list filter: the **inline** `.searchable(placement: .navigationBarDrawer(displayMode: .always))` field with the prompt "Filter Songs", pinned above the list. It filters the list together with sort, filters and the A–Z scrubber. HIG Search fields: "Use an inline field when adjacency clarifies that it filters one view rather than searches globally"; Music does the same (global Search tab plus an inline Library filter). Global search never reads or writes the Songs text, and vice versa ([spec](spec.md#page-local-search-songs-is-separate)).
+Songs keeps its own list filter: the **inline** `.searchable(placement: .navigationBarDrawer(displayMode: .always))` field with the prompt "Search Songs" (renamed from "Filter Songs", owner 2026-12-26), pinned above the list. A query searches the whole catalogue regardless of the Filter's predicates and keeps the current sort and A–Z scrubber order ([songs spec](../../pages/songs/spec.md)). HIG Search fields: "Use an inline field when adjacency clarifies that it filters one view rather than searches globally"; Music does the same (global Search tab plus an inline Library filter). Global search never reads or writes the Songs text, and vice versa ([spec](spec.md#page-local-search-songs-is-separate)).
 
 ## Implementation
 

@@ -30,7 +30,7 @@ Pushed pages never show the root chrome; `FestivalTabStack` applies `.pageTraili
 
 ## Search tab, no dock
 
-Issue #92 removed the header Search button and the custom accessory dock (`FloatingPageControls`, `.festivalTabAccessory`). Global search is the trailing Search tab (`RootTab.search`, `RootTabTransition`); page tools float as individual glass circles above the tab bar on iPhone (#632; top-bar items elsewhere); Songs has the pinned "Filter Songs" field. Only a window too narrow for the circles folds Songs' Sort and Filter into one control (`FloatingPageToolsFit`; bars: `SongsToolbarFold`). The horizontal tab bar never minimizes on scroll ([R40](../../patterns/page-tools-and-nav-chrome.md)). Details: [nav-accessories.md](../../design/apple/nav-accessories.md), [global-search](../global-search/ios.md).
+Issue #92 removed the header Search button and the custom accessory dock (`FloatingPageControls`, `.festivalTabAccessory`). Global search is the trailing Search tab (`RootTab.search`, `RootTabTransition`); page tools float as individual glass circles above the tab bar on iPhone (#632; top-bar items elsewhere); Songs has the pinned "Search Songs" field. Only a window too narrow for the circles folds Songs' Sort and Filter into one control (`FloatingPageToolsFit`; bars: `SongsToolbarFold`). The horizontal tab bar never minimizes on scroll ([R40](../../patterns/page-tools-and-nav-chrome.md)). Details: [nav-accessories.md](../../design/apple/nav-accessories.md), [global-search](../global-search/ios.md).
 
 ## Drawer
 
