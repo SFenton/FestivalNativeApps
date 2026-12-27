@@ -333,6 +333,37 @@ struct SongsPipelineTests {
         #expect(pipeline.effectiveSortMode == .intensity)
     }
 
+    @Test func searchQueriesTheWholeCatalogueDespiteActiveFilters() throws {
+        let catalogue = try JSONDecoder().decode(SongsResponse.self, from: Data("""
+        {"count":2,"currentSeason":9,"songs":[
+          {"songId":"old","title":"Old Anthem","artist":"Fixture","year":2005},
+          {"songId":"new","title":"New Anthem","artist":"Fixture","year":2024}
+        ]}
+        """.utf8))
+        let payload = CatalogPayload(
+            catalog: catalogue, publicationId: 7,
+            observedPublicationId: 7, isStale: false
+        )
+        let session = FestivalSession(factory: { throw FestivalAPIError.invalidResource })
+        var settings = SongsSettings()
+        settings.generalFilterData = try SongGeneralFilter(excludedDecades: [2000]).encoded()
+        let pipeline = SongsPipeline(
+            session: session, payload: payload, settings: settings,
+            instrument: nil, visibleInstruments: [.lead]
+        )
+        // No query: the excluded decade narrows the list as before.
+        #expect(try pipeline.visibleSongs(in: payload, search: "").get().map(\.songId) == ["new"])
+        // A whitespace-only query is still no query, so the filter applies.
+        #expect(try pipeline.visibleSongs(in: payload, search: "   ").get().map(\.songId) == ["new"])
+        // A separator-only query matches everything, so the filter still applies.
+        #expect(try pipeline.visibleSongs(in: payload, search: "-").get().map(\.songId) == ["new"])
+        // An active query searches the whole catalogue (owner, 2026-12-26): the
+        // excluded 2000s song is findable even while the filter hides it.
+        #expect(try pipeline.visibleSongs(in: payload, search: "Old Anthem").get().map(\.songId) == ["old"])
+        // A query that also matches a visible song returns both, unfiltered.
+        #expect(try pipeline.visibleSongs(in: payload, search: "Anthem").get().map(\.songId) == ["new", "old"])
+    }
+
     @Test func indexSectionsBecomeScrubberGroups() throws {
         let sections = [SongSection(id: 0, label: "A", songs: []), SongSection(id: 1, label: "B", songs: [])]
         let groups = try #require(SongsPipeline.listGroups(indexSections: sections, shopSections: nil, durationSections: nil, yearSections: nil))

@@ -446,28 +446,41 @@ struct SongsPipeline {
 
     /// The songs left after search, filters and sort.
     ///
+    /// While a search query is active it searches the **whole catalogue**: the selected
+    /// instrument, general metadata, Shop membership and player-score filters do not
+    /// narrow search results (owner, 2026-12-26 — the web intersects search and filters
+    /// in one predicate, `useFilteredSongs.ts`; Apple searches the catalogue so a query
+    /// can find songs the current filter hides). The sort order always applies. An
+    /// empty or separator-only query behaves as no query and every filter applies.
+    ///
     /// - Parameters:
     ///   - payload: The loaded catalogue.
     ///   - search: The settled search query.
     /// - Returns: The ordered rows, or the filter/sort failure.
     func visibleSongs(in payload: CatalogPayload, search: String) -> Result<[Song], Error> {
         let general = appliedGeneralFilter ?? SongGeneralFilter()
+        let searching = !search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !SongSearch.normalized(search).isEmpty
         let matching = payload.catalog.songs.filter { song in
             SongSearch.matches(song, query: search)
-                && (instrument.map(song.supports) ?? true)
-                && general.matchesMetadata(song)
+                && (searching || (instrument.map(song.supports) ?? true))
+                && (searching || general.matchesMetadata(song))
         }
         let mode = effectiveSortMode
         let membership = shopOffersForCurrentSongs.map { Set($0.keys) }
         return Result {
-            let publicFiltered = try effectiveShopFilter.filtered(matching, offersById: shopOffersForCurrentSongs)
-            let filtered = try effectivePlayerScoreFilter.filtered(
-                publicFiltered,
-                scoresBySong: scoreFilterAvailable
-                    ? playerScoreIndex(songs: payload.catalog.songs) : nil,
-                visibleInstruments: visibleInstruments, selectedInstrument: instrument,
-                overThresholdLeeway: invalidScoreLeeway
-            )
+            let publicFiltered = searching
+                ? matching
+                : try effectiveShopFilter.filtered(matching, offersById: shopOffersForCurrentSongs)
+            let filtered = searching
+                ? publicFiltered
+                : try effectivePlayerScoreFilter.filtered(
+                    publicFiltered,
+                    scoresBySong: scoreFilterAvailable
+                        ? playerScoreIndex(songs: payload.catalog.songs) : nil,
+                    visibleInstruments: visibleInstruments, selectedInstrument: instrument,
+                    overThresholdLeeway: invalidScoreLeeway
+                )
             MainThreadStallMonitor.count("songs.sort")
             let scores = mode.needsScores || (mode == .shop && instrument != nil)
                 ? sortScores(for: payload) : nil
