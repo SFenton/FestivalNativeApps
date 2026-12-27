@@ -150,6 +150,7 @@ targets:
       - path: Tests/FestivalUITests/UKRivalsSectionLayoutTests.swift
       - path: Tests/FestivalUITests/UKSongsRowSectionFadeTests.swift
       - path: Tests/FestivalUITests/CoreAnimationDecorationTests.swift
+      - path: Tests/FestivalUITests/ShopGridCardPulseTests.swift
       - path: Tests/FestivalUITests/PerfProbeTests.swift
       - path: Tests/FestivalUITests/UKGlobalSearchReuseTests.swift
       - path: Tests/FestivalUITests/UKLoadMoreFooterTests.swift

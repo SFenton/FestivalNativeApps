@@ -3,6 +3,69 @@ import FestivalCore
 import FestivalDesign
 import UIKit
 
+// MARK: - Leaving pill breathe fill
+
+/// The Item Shop grid card's Leaving Tomorrow pill fill (web `leavingTomorrowPill`,
+/// `shopBreatheRed`): the resting base with the status colour breathing over it (opacity
+/// 0 to 1 and back over three seconds on the shared ``ShopPulseClock``), still at the
+/// full colour under Reduce Motion, an inactive scene and `FST_DEBUG_STILL_BACKGROUND`.
+/// Mirrors ``UKShopBreathingGlyphView``'s gating for a capsule fill instead of the Song
+/// Detail disc (Agent decision, 2026-12-26; `.agents/patterns/shop-offer-status.md` R7).
+final class UKShopBreatheFillView: UIView {
+    private let status = ShopPulseView()
+    private let tone: ShopStatusTone
+    private var observer: UKAccessibilityObserver?
+    nonisolated(unsafe) private var sceneObservers: [NSObjectProtocol] = []
+
+    /// Creates the fill for a card's status tone.
+    ///
+    /// - Parameter tone: Leaving Tomorrow; the only tone a grid card pill breathes.
+    init(tone: ShopStatusTone) {
+        self.tone = tone
+        super.init(frame: .zero)
+        isUserInteractionEnabled = false
+        isAccessibilityElement = false
+        backgroundColor = .clear
+        ukPin(status)
+        observer = UKAccessibilityObserver { [weak self] in self?.refresh() }
+        let center = NotificationCenter.default
+        sceneObservers = [UIScene.didActivateNotification, UIScene.willDeactivateNotification].map { name in
+            center.addObserver(forName: name, object: nil, queue: .main) { [weak self] notification in
+                guard let scene = notification.object as? UIScene else { return }
+                let sceneID = ObjectIdentifier(scene)
+                MainActor.assumeIsolated {
+                    guard let self, let scene = self.window?.windowScene,
+                          ObjectIdentifier(scene) == sceneID else { return }
+                    self.refresh(sceneActive: name == UIScene.didActivateNotification)
+                }
+            }
+        }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    deinit { sceneObservers.forEach(NotificationCenter.default.removeObserver) }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        refresh()
+    }
+
+    private func refresh(sceneActive: Bool? = nil) {
+        let foreground = sceneActive ?? (window?.windowScene?.activationState == .foregroundActive)
+        let running = ShopStatusBreathe.animates(
+            reduceMotion: UKAccessibility.reduceMotion, sceneActive: foreground,
+            still: DebugAnimationOverride.stillBackground
+        )
+        let pulse = ShopPulseLayer(
+            shape: .capsuleFill, color: tone.target, period: ShopStatusTone.period,
+            restingOpacity: 1, running: running
+        ) { ShopStatusBreathe.intensity(at: $0, animating: true) }
+        status.apply(pulse, color: tone.ukTarget.cgColor)
+    }
+}
+
 // MARK: - Shop grid card
 
 /// One Item Shop grid card (`gridOffer`): square cover art under a bottom scrim with the
@@ -43,7 +106,10 @@ final class UKShopGridCell: UICollectionViewCell, UKBindingKeyed {
     private let scrim = CAGradientLayer()
     private let titleLabel = UILabel()
     private let artistLabel = UILabel()
+    /// The plain offer's neutral rim; highlights pulse over it instead (R7).
     private let border = CALayer()
+    /// The canonical Songs/Shop row pulse (``UKRowPulseBorderView``) over the card.
+    private let pulse = UKRowPulseBorderView()
     private let badge = UIView()
     private var raw: String?
     private var loadedRaw: String?
@@ -88,6 +154,9 @@ final class UKShopGridCell: UICollectionViewCell, UKBindingKeyed {
         contentView.addSubview(badge)
         contentView.addSubview(mainProxy)
         contentView.addSubview(badgeProxy)
+        // Over the clipped card content, like the row's pulse over its card, so the
+        // 2 pt outset stroke is not halved by the content clip.
+        addSubview(pulse)
         isAccessibilityElement = false
         generationObserver = NotificationCenter.default.addObserver(
             forName: ArtworkNetworkGate.generationNotification,
@@ -125,13 +194,18 @@ final class UKShopGridCell: UICollectionViewCell, UKBindingKeyed {
             #endif
             titleLabel.text = offer.title
             artistLabel.text = offer.artist
-            let color: UIColor
-            switch highlight {
-            case .leavingTomorrow: color = BrandUIColors.statusRed
-            case .new: color = BrandUIColors.gold
-            case nil: color = BrandUIColors.glassBorder
+            // A highlighted card pulses its outline on the shared clock like the rows;
+            // a plain offer keeps the neutral rim (shop-offer-status R7).
+            if let highlight {
+                border.isHidden = true
+                pulse.isHidden = false
+                pulse.configure(tone: ShopStatusTone(highlight: highlight), cornerRadius: 12)
+            } else {
+                border.isHidden = false
+                border.borderColor = BrandUIColors.glassBorder.cgColor
+                pulse.isHidden = true
+                pulse.configure(tone: nil, cornerRadius: 12)
             }
-            border.borderColor = color.cgColor
             badge.subviews.forEach { $0.removeFromSuperview() }
             badge.backgroundColor = .clear
             if highlight == .leavingTomorrow {
@@ -145,7 +219,18 @@ final class UKShopGridCell: UICollectionViewCell, UKBindingKeyed {
                 content.addArrangedSubview(text)
                 content.isLayoutMarginsRelativeArrangement = true
                 content.layoutMargins = UIEdgeInsets(top: 6, left: 6, bottom: 6, right: 6)
-                content.backgroundColor = BrandUIColors.statusRed
+                // The web pill breathes from the resting base to the status colour
+                // (shopBreatheRed); the fill sits behind the clock and label.
+                let fill = UKShopBreatheFillView(tone: .leaving)
+                fill.translatesAutoresizingMaskIntoConstraints = false
+                content.insertSubview(fill, at: 0)
+                NSLayoutConstraint.activate([
+                    fill.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+                    fill.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+                    fill.topAnchor.constraint(equalTo: content.topAnchor),
+                    fill.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+                ])
+                content.backgroundColor = ShopStatusTone.ukBase
                 content.layer.cornerRadius = 14
                 content.layer.masksToBounds = true
                 content.frame = CGRect(origin: .zero, size: content.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize))
@@ -212,6 +297,7 @@ final class UKShopGridCell: UICollectionViewCell, UKBindingKeyed {
         scrim.frame = bounds
         border.frame = bounds
         CATransaction.commit()
+        pulse.frame = bounds
         let width = max(0, bounds.width - 32)
         let artist = ceil(artistLabel.font.lineHeight)
         let title = ceil(titleLabel.font.lineHeight)
@@ -224,6 +310,8 @@ final class UKShopGridCell: UICollectionViewCell, UKBindingKeyed {
     override func prepareForReuse() {
         super.prepareForReuse()
         task?.cancel()
+        pulse.configure(tone: nil, cornerRadius: 12)
+        pulse.isHidden = true
         onOpen = nil
     }
 

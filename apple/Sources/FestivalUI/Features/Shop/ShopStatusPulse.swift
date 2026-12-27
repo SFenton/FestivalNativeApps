@@ -137,6 +137,45 @@ struct ShopStatusBreathe: ViewModifier {
     }
 }
 
+// MARK: - Leaving pill breathe
+
+/// The web's `leavingTomorrowPill` / `shopBreatheRed` pill fill: the resting base
+/// breathing to the status colour over ``ShopStatusTone/period`` on the shared
+/// ``ShopPulseClock`` — the Item Shop grid card's Leaving Tomorrow pill (Agent decision,
+/// 2026-12-26; `.agents/patterns/shop-offer-status.md` R7).
+/// The peak is the full status colour (the web cross-fades the fill to it, unlike the
+/// Song Detail disc's capped 0.8), and Reduce Motion, an inactive scene or the UI-test
+/// still override hold the static full colour, like the web's reduced-motion rule.
+struct ShopStatusBreathePill: ViewModifier {
+    /// Status colour the fill breathes to.
+    let tone: ShopStatusTone
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @AppStorage("fst.accessibility.reduceMotion") private var appReduceMotion = false
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.festivalWindowVisible) private var windowVisible
+
+    func body(content: Content) -> some View {
+        let running = ShopStatusBreathe.animates(
+            reduceMotion: systemReduceMotion || appReduceMotion,
+            sceneActive: AnimationActivity.sceneActive(scenePhase, windowVisible: windowVisible),
+            still: DebugAnimationOverride.stillBackground
+        )
+        content.background {
+            ZStack {
+                Capsule().fill(ShopStatusTone.base)
+                if running {
+                    ShopPulseLayer(
+                        shape: .capsuleFill, color: tone.target, period: ShopStatusTone.period,
+                        restingOpacity: 1, running: true
+                    ) { ShopStatusBreathe.intensity(at: $0, animating: true) }
+                } else {
+                    Capsule().fill(tone.target)
+                }
+            }
+        }
+    }
+}
+
 // MARK: - Row border pulse
 
 extension ShopStatusTone {

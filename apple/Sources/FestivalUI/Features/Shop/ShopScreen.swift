@@ -750,7 +750,9 @@ struct ShopScreen: View {
     }
 
     /// The web `ShopCard`: a square of full-bleed art with a bottom scrim holding the
-    /// title and artist, the Leaving Tomorrow pill top-right and the highlight border;
+    /// title and artist, the Leaving Tomorrow pill top-right (breathing in the status
+    /// colour, web `leavingTomorrowPill`) and the pulsing highlight border (web
+    /// `shopPulseRed`/`shopPulseGold` on the shared clock, like the Songs rows);
     /// the whole card opens the official Item Shop (batch 6.9). Song Detail stays
     /// reachable from the card's context menu and VoiceOver actions.
     ///
@@ -783,8 +785,15 @@ struct ShopScreen: View {
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 12))
                 .overlay {
-                    RoundedRectangle(cornerRadius: 12)
-                        .stroke(borderColor(for: offer), lineWidth: 2)
+                    // The web `ShopCard` pulses its highlight outline (`shopPulseRed` /
+                    // `shopPulseGold`) on the shared clock, like the Songs rows; a plain
+                    // offer keeps the neutral rim (shop-offer-status R7).
+                    if let tone = highlightTone(for: offer) {
+                        ShopRowPulseBorder(tone: tone, cornerRadius: 12)
+                    } else {
+                        RoundedRectangle(cornerRadius: 12)
+                            .stroke(BrandTokens.glassBorder, lineWidth: 2)
+                    }
                 }
             }
             .festivalRowButtonStyle()
@@ -808,18 +817,14 @@ struct ShopScreen: View {
         .aspectRatio(1, contentMode: .fit)
     }
 
-    /// Reflect leaving/new highlights without erasing a hidden preference.
+    /// The pulse tone a grid card draws, or nil for a plain offer's neutral rim.
     ///
     /// - Parameter offer: Source-labelled current Shop item.
-    /// - Returns: Fluent border color for the effective highlight state.
-    private func borderColor(for offer: ShopSong) -> Color {
-        switch ShopPresentationPolicy.highlight(
+    /// - Returns: Effective highlight tone without erasing a hidden preference.
+    private func highlightTone(for offer: ShopSong) -> ShopStatusTone? {
+        ShopPresentationPolicy.highlight(
             for: offer, hidden: hideShop, highlightingDisabled: disableHighlights
-        ) {
-        case .leavingTomorrow: BrandTokens.statusRed
-        case .new: BrandTokens.gold
-        case nil: BrandTokens.glassBorder
-        }
+        ).map(ShopStatusTone.init(highlight:))
     }
 
     /// The grid card's labelled Leaving Tomorrow pill (list rows use the shared Song
@@ -841,7 +846,7 @@ struct ShopScreen: View {
             .font(.caption.bold())
             .foregroundStyle(FestivalText.primary)
             .padding(6)
-            .background(BrandTokens.statusRed, in: Capsule())
+            .modifier(ShopStatusBreathePill(tone: .leaving))
             .accessibilityLabel(ShopHighlight.leavingTomorrow.label)
             .accessibilityIdentifier("fst.shop.badge.leaving.\(offer.songId)")
         case .new:
