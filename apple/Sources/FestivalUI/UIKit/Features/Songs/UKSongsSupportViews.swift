@@ -340,7 +340,7 @@ final class UKSongsFilterActions: UIView {
     func update(
         showLabels: Bool, canFilter: Bool, sortValue: String, filterValue: String,
         sortActive: Bool, filterActive: Bool, hasQuickLinks: Bool = false,
-        quickLinksValue: String = "", quickLinksMenu: UIMenu? = nil
+        quickLinksEnabled: Bool = true, quickLinksValue: String = "", quickLinksMenu: UIMenu? = nil
     ) {
         let sortTitle = showLabels ? "Sort" : nil
         let filterTitle = showLabels ? "Filter" : nil
@@ -348,6 +348,8 @@ final class UKSongsFilterActions: UIView {
         let sortChanged = self.sortActive != sortActive || sort.configuration?.title != sortTitle
         let filterChanged = self.filterActive != filterActive || filter.configuration?.title != filterTitle
         let quickLinksChanged = quickLinks.configuration?.title != quickLinksTitle
+            || quickLinks.isEnabled != quickLinksEnabled
+        quickLinks.isEnabled = quickLinksEnabled
         let visibilityChanged = filter.isHidden == canFilter || quickLinks.isHidden == hasQuickLinks
         let menuChanged = quickLinks.menu !== quickLinksMenu
             || quickLinks.showsMenuAsPrimaryAction != (quickLinksMenu != nil)
@@ -444,10 +446,17 @@ final class UKSongsFilterActions: UIView {
             active: active, surface: .bottomRow, title: title,
             image: customGlyph ? nil : symbolImage(for: button),
             symbolConfiguration: previous?.preferredSymbolConfigurationForImage,
-            traits: traitCollection
+            traits: traitCollection, enabled: button.isEnabled
         )
+        glyph.tintColor = button.isEnabled ? BrandUIColors.textPrimary : BrandUIColors.textDisabled
         setIconOnly(title == nil, for: button)
         UKPageToolAppearance.applyState(active: active, to: button)
+        // Explicit traits replace UIKit's own, so the unavailable state is set here too.
+        if button.isEnabled {
+            button.accessibilityTraits.subtract(.notEnabled)
+        } else {
+            button.accessibilityTraits.insert(.notEnabled)
+        }
         refreshAccessibilityOrder()
     }
 

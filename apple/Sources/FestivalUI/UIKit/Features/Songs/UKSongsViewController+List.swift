@@ -21,8 +21,13 @@ extension UKSongsViewController: UKContentColumnProviding {
 
     /// Whether the current presentation, or projected sort during loading, needs
     /// the trailing A–Z rail column.
+    ///
+    /// Beside the bottom row the applied sort decides, not the result count: a search that
+    /// leaves one letter hides the index, and the row must not widen under the reader's
+    /// thumb (page-tools R39).
     var reservesIndexColumn: Bool {
-        state.isLoading ? makePipeline().reservesIndexColumn : showsIndex
+        if state.isLoading { return makePipeline().reservesIndexColumn }
+        return showsIndex || (lastPlacement == .bottom && SongSectionIndex.supports(effectiveMode))
     }
 
     /// Width to keep clear of the trailing A–Z rail beyond the rows' own margin.
@@ -462,6 +467,10 @@ extension UKSongsViewController: UKContentColumnProviding {
         groups = newGroups
         showsIndex = newShowsIndex
         effectiveMode = mode
+        if case .loaded = state, !refreshing, searchText.isEmpty, settledSearch.isEmpty {
+            let hasLinks = (groups ?? []).contains { $0.quickLink != nil }
+            quickLinksSlotMode = hasLinks ? mode : nil
+        }
         gate.update(key: reloadKey, isLoading: state.isLoading || searchText != settledSearch || refreshing)
         if gate.showsContent {
             chromeGate.revealIfReady(presented.allowsBottomFilterRow)
