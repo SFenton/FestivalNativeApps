@@ -285,7 +285,13 @@ final class UKLoadingView: UIView {
     ) {
         self.placement = placement
         self.usesPageRegion = usesPageRegion
-        arc = UKArcView(size: size ?? (placement == .fill ? .large : (status == nil ? .medium : .small)))
+        // `layoutSubviews` alone positions a fill arc. Under Auto Layout it would have a size
+        // but no position, and the engine resets such a view to the host's origin after the
+        // first pass, leaving the arc in the page's top-left corner until a later layout.
+        arc = UKArcView(
+            size: size ?? (placement == .fill ? .large : (status == nil ? .medium : .small)),
+            frameSized: placement == .fill && status == nil
+        )
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         if let status {
