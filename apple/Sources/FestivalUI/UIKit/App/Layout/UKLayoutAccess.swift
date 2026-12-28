@@ -50,10 +50,12 @@ extension UIViewController {
     /// leading pane and not covered by a full-width profile). False when a list page fills the
     /// whole window with no trailing pane open.
     var ukIsNarrowedBySplit: Bool {
-        guard let stack = ukSectionStack, stack.isSplitVisible, ukSplitPane != nil else {
+        guard let stack = ukSectionStack, stack.isSplitVisible, let pane = ukSplitPane else {
             return false
         }
-        return true
+        // The outgoing pane keeps its narrow layout while it slides away; the page it leaves
+        // must lay out full width at once, because nothing lays it out again afterwards.
+        return pane == .trailing || !stack.isClosingPane
     }
 
     /// The layout this page should adapt to: the window layout, re-classified by the pane's

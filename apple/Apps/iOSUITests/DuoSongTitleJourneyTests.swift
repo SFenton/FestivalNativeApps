@@ -141,6 +141,42 @@ final class DuoSongTitleJourneyTests: XCTestCase {
             lower.press(forDuration: 0.05, thenDragTo: upper)
         }
         XCTAssertTrue(open.isHittable, "No Duos leaderboard action")
+        SongsUITestSupport.waitUntilFrameSettles(open)
+        // Untouched beside the board, the page returns to exactly where it was.
+        let original = open.frame
+        func closeBoard() {
+            app.buttons.matching(identifier: SplitBandUITestSupport.rootBackID).firstMatch.tap()
+            XCTAssertTrue(SplitBandUITestSupport.waitForPane(app, open: false))
+        }
+        open.tap()
+        XCTAssertTrue(SplitBandUITestSupport.waitForPane(app, open: true))
+        SongsUITestSupport.waitUntilFrameSettles(open)
+        closeBoard()
+        let returned = FeedbackJourney.waitUntil(timeout: 8) { abs(open.frame.minY - original.minY) <= 2 }
+        SongsUITestSupport.record(app, name: "song-place-unmoved")
+        XCTAssertTrue(returned, "Expected \(original), got \(open.frame)")
+        XCTAssertTrue(open.isHittable)
+
+        // Moved beside the board, it keeps what is being read, or the top.
+        open.tap()
+        XCTAssertTrue(SplitBandUITestSupport.waitForPane(app, open: true))
+        SongsUITestSupport.waitUntilFrameSettles(open)
+        upper.press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.025, dy: 0.5)),
+                    withVelocity: .slow, thenHoldForDuration: 0.2)
+        SongsUITestSupport.waitUntilFrameSettles(open)
+        let bandRow = app.buttons.matching(NSPredicate(
+            format: "identifier BEGINSWITH %@", "fst.song-detail.band-row.")).allElementsBoundByIndex.first {
+            $0.isHittable && $0.frame.minY > window.frame.minY + 100
+        }
+        let read = try XCTUnwrap(bandRow ?? (open.isHittable ? open : nil), "Nothing readable beside the board")
+        let readID = read.identifier, readY = read.frame.minY
+        closeBoard()
+        let kept = FeedbackJourney.waitUntil(timeout: 8) { abs(app.buttons[readID].frame.minY - readY) <= 24 }
+        SongsUITestSupport.record(app, name: "song-place-moved")
+        XCTAssertTrue(kept, "\(readID) moved from \(readY) to \(app.buttons[readID].frame)")
+
+        for _ in 0..<12 where !open.isHittable { lower.press(forDuration: 0.05, thenDragTo: upper) }
+        SongsUITestSupport.waitUntilFrameSettles(open)
         open.tap()
         XCTAssertTrue(SplitBandUITestSupport.waitForPane(app, open: true))
         func scrollToTop(_ top: CGFloat) {
@@ -150,10 +186,7 @@ final class DuoSongTitleJourneyTests: XCTestCase {
         }
         scrollToTop(98)
         assertRests(at: 98, "beside-board")
-        app.buttons.matching(identifier: SplitBandUITestSupport.rootBackID).firstMatch.tap()
-        XCTAssertTrue(SplitBandUITestSupport.waitForPane(app, open: false))
-        // Closing scrolls back to the board's opener (`UKSplitSelection`, #710).
-        scrollToTop(16)
+        closeBoard()
         assertRests(at: 16, "board-closed")
     }
     #endif

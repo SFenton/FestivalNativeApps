@@ -317,6 +317,14 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
         geometry != nil && trailing != nil && cut?.cover != .overSplit
     }
 
+    /// Whether the trailing pane is only sliding out: the list page already has the full width.
+    var isClosingPane: Bool { trailing != nil && !isDetailOpen && placeholder == nil }
+
+    /// The list page's scroller, when it keeps the reader's place around an open detail.
+    private var leadingScroller: UKControlScrollView? {
+        leading.topViewController?.contentScrollView(for: .top) as? UKControlScrollView
+    }
+
     /// The one native navigation item that can own the system display-edge rail.
     var chromeOwner: UIViewController? {
         if transitionRailOwner == .leading { return leading.topViewController }
@@ -435,6 +443,13 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
         } else {
             leadingRoutes = target
             trailingRoutes = []
+        }
+        // The list page keeps its reader's place; capture it before any geometry changes.
+        let opensDetail = split && candidate?.selection != nil
+        if opensDetail, !isDetailOpen {
+            leadingScroller?.splitWillOpen()
+        } else if isDetailOpen, candidate?.selection == nil {
+            leadingScroller?.splitWillClose()
         }
         // Detach the pooled pages first: a controller has one parent.
         let leadingScreens = leadingRoutes.map(screen)
@@ -592,6 +607,7 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
                 self.trailing?.view.alpha = trailingAlpha
                 self.applyPageSafeAreas()
                 self.leading.view.layoutIfNeeded()
+                self.leadingScroller?.applySplitPlace()
                 self.trailing?.view.layoutIfNeeded()
             }
             return
@@ -605,6 +621,7 @@ final class UKSectionStack: FentonCoverSplitViewController, UINavigationControll
                 self.trailing?.view.alpha = trailingAlpha
                 self.applyPageSafeAreas()
                 self.leading.view.layoutIfNeeded()
+                self.leadingScroller?.applySplitPlace()
                 self.trailing?.view.layoutIfNeeded()
             }
         } : nil
