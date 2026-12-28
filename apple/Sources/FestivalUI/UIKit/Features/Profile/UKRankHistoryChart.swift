@@ -338,25 +338,33 @@ final class UKRankHistoryPlotView: UKHistoryChartViewport {
         return path
     }
 
-    private func drawAxisLabels(plot: CGRect) {
-        let font = axisFont
-        let white = BrandUIColors.textPrimary
-        let right = NSMutableParagraphStyle()
-        right.alignment = .right
-        let left = NSMutableParagraphStyle()
-        left.alignment = .left
-        let height = font.lineHeight
-        for tick in valueTicks {
+    /// Every value and rank tick with the frame it draws in, beside the plot in the gutters
+    /// ``plotFrame(in:font:)`` reserves.
+    var axisLabels: [(text: String, frame: CGRect)] {
+        let plot = plotRect
+        let height = ceil(axisFont.lineHeight)
+        let values = valueTicks.map { tick in
             let text = valueKind.tick(tick)
-            let rect = CGRect(x: 0, y: axisLabelTop(at: y(forValue: tick, in: plot)),
-                              width: plot.minX - Self.axisLabelGap, height: ceil(height))
-            (text as NSString).draw(in: rect, withAttributes: [.font: font, .foregroundColor: white, .paragraphStyle: right])
+            let width = Self.labelWidth(text, font: axisFont)
+            return (text, CGRect(x: plot.minX - Self.compactAxisLabelGap - width,
+                                 y: axisLabelTop(at: y(forValue: tick, in: plot)), width: width, height: height))
         }
-        for rank in scale.rankTicks {
-            let yy = y(forValue: scale.y(forRank: rank), in: plot)
-            let rect = CGRect(x: plot.maxX + Self.axisLabelGap, y: axisLabelTop(at: yy),
-                              width: bounds.width - plot.maxX - Self.axisLabelGap, height: ceil(height))
-            ("#\(rank.formatted())" as NSString).draw(in: rect, withAttributes: [.font: font, .foregroundColor: white, .paragraphStyle: left])
+        let ranks = scale.rankTicks.map { rank in
+            let text = "#\(rank.formatted())"
+            return (text, CGRect(x: plot.maxX + Self.compactAxisLabelGap,
+                                 y: axisLabelTop(at: y(forValue: scale.y(forRank: rank), in: plot)),
+                                 width: Self.labelWidth(text, font: axisFont), height: height))
+        }
+        return values + ranks
+    }
+
+    private func drawAxisLabels(plot: CGRect) {
+        let white = BrandUIColors.textPrimary
+        // Drawn from a point, not in a rect, so a label can never wrap and lose its end.
+        for label in axisLabels {
+            (label.text as NSString).draw(
+                at: label.frame.origin, withAttributes: [.font: axisFont, .foregroundColor: white]
+            )
         }
         drawDateLabels(
             points[windowDomain.indexes(in: points.indices)].map { ($0.label, windowDomain.x($0.index, in: plot)) },
@@ -481,6 +489,9 @@ final class UKRoundGlyphButton: UIControl {
 final class UKRankHistoryChartView: UIView {
     /// Horizontal chrome kept inside a flush history card so two 96 pt bars fit at 308.5 pt.
     static let rowInset: CGFloat = 11
+    /// Space above the summary and below the last row. The flush history card adds none itself;
+    /// this matches Song Detail's Score History graph row.
+    static let verticalInset: CGFloat = 14
     private static let axisSpacing: CGFloat = 0
     private var points: [RankHistoryCharts.Point]
     private let title: String
@@ -569,8 +580,8 @@ final class UKRankHistoryChartView: UIView {
         NSLayoutConstraint.activate([
             column.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.rowInset),
             column.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.rowInset),
-            column.topAnchor.constraint(equalTo: topAnchor),
-            column.bottomAnchor.constraint(equalTo: bottomAnchor),
+            column.topAnchor.constraint(equalTo: topAnchor, constant: Self.verticalInset),
+            column.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -Self.verticalInset),
         ])
         plot.onAdjust = { [weak self] direction in
             guard let self else { return }

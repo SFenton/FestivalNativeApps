@@ -228,6 +228,84 @@ struct ProfilePageBodyHostedTests {
         #expect(buttons.allSatisfy { $0.accessibilityLabel?.isEmpty == false && $0.bounds.width >= 44 && $0.bounds.height >= 44 })
     }
 
+    @Test("The rank history card pads its first and last rows, with or without a pager, at every text size",
+          arguments: [UIContentSizeCategory.large, .accessibilityExtraExtraExtraLarge], [1, 12])
+    func rankHistoryPadsItsCardVertically(category: UIContentSizeCategory, count: Int) throws {
+        let chart = UKRankHistoryChartView(
+            points: (0..<count).map {
+                RankHistoryCharts.Point(
+                    id: "\($0)", index: $0, label: "12/\($0 + 1)/26", rank: 4,
+                    value: 114_274_102, rankedAccountCount: 976_075
+                )
+            },
+            valueKind: .playerTotalScore, title: "Lead rank history", identifierPrefix: "fst.test.rank-history",
+            initialCardWidth: 370
+        )
+        let section = UKGroupSectionView("Rank History", rows: .flush(separatorInset: 0))
+        section.setRows([chart])
+        let host = host(layout: book)
+        defer { host.close() }
+        host.window.traitOverrides.preferredContentSizeCategory = category
+        host.page.view.addSubview(section)
+        NSLayoutConstraint.activate([
+            section.topAnchor.constraint(equalTo: host.page.view.topAnchor),
+            section.leadingAnchor.constraint(equalTo: host.page.view.leadingAnchor),
+            section.widthAnchor.constraint(equalToConstant: 370),
+        ])
+        host.window.layoutIfNeeded()
+
+        func elements(_ view: UIView) -> [UIView] {
+            if view.isHidden { return [] }
+            // Without an assistive client a plain label reports false, but it is still a spoken row.
+            return view.isAccessibilityElement || view is UILabel ? [view] : view.subviews.flatMap(elements)
+        }
+        let spoken = elements(chart)
+        let summary = try #require(spoken.first)
+        #expect(summary.accessibilityLabel?.hasPrefix("Latest") == true)
+        let buttons = spoken.filter { $0.accessibilityIdentifier?.hasSuffix("-page") == true }
+        #expect(buttons.isEmpty == (count == 1))
+        let frames = spoken.map { $0.convert($0.bounds, to: chart) }
+        let top = try #require(frames.map(\.minY).min())
+        let bottom = try #require(frames.map(\.maxY).max())
+        let label = try #require(spoken.compactMap { $0 as? UILabel }.first ?? (count == 1 ? UILabel() : nil))
+        #expect(count == 1 || label.accessibilityLabel?.hasPrefix("Showing") == true)
+        #expect(abs(top - UKRankHistoryChartView.verticalInset) <= 0.5)
+        #expect(abs(chart.bounds.height - bottom - UKRankHistoryChartView.verticalInset) <= 0.5)
+    }
+
+    @Test("Every score and rank tick fits whole between the plot and the chart's edge",
+          arguments: [UIContentSizeCategory.large, .accessibilityExtraExtraExtraLarge])
+    func rankHistoryAxisLabelsFit(category: UIContentSizeCategory) throws {
+        let host = host(layout: book)
+        defer { host.close() }
+        host.window.traitOverrides.preferredContentSizeCategory = category
+        let plot = UKRankHistoryPlotView(identifier: "fst.test.rank-history.chart")
+        plot.setSeries((0..<3).map {
+            RankHistoryCharts.Point(
+                id: "\($0)", index: $0, label: "12/\($0 + 1)/26", rank: 4 + 1_000 * $0,
+                value: 114_274_102, rankedAccountCount: 976_075
+            )
+        }, valueKind: .playerTotalScore, title: "Lead rank history")
+        host.page.view.addSubview(plot)
+        NSLayoutConstraint.activate([
+            plot.topAnchor.constraint(equalTo: host.page.view.topAnchor),
+            plot.leadingAnchor.constraint(equalTo: host.page.view.leadingAnchor),
+            plot.widthAnchor.constraint(equalToConstant: 330),
+        ])
+        host.window.layoutIfNeeded()
+
+        let chart = try #require(plot.accessibilityElements?.first as? UKRankHistoryChartElement)
+        let area = chart.accessibilityFrameInContainerSpace
+        let labels = plot.axisLabels
+        #expect(labels.contains { $0.text == "100M" })
+        #expect(labels.contains { $0.text.hasPrefix("#") && $0.text.count > 1 })
+        for label in labels {
+            #expect(label.frame.width >= UKHistoryChartViewport.labelWidth(label.text, font: plot.axisFont))
+            #expect(label.frame.minX >= -0.01 && label.frame.maxX <= plot.bounds.width + 0.01, "\(label.text)")
+            #expect(label.frame.maxX <= area.minX || label.frame.minX >= area.maxX, "\(label.text)")
+        }
+    }
+
     @Test("Book-pose columns end and begin outside the reserved fold")
     func bookPoseColumnsMeetTheFold() throws {
         let host = host(layout: book)

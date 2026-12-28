@@ -150,7 +150,9 @@ enum UKHorizontalReflow {
 @MainActor
 final class UKScrollReflowCollectionView: UKCollectionView {
     private struct VisibleFrame {
-        let cell: UICollectionViewCell
+        let cell: UICollectionReusableView
+        /// Nil for a cell, else the supplementary kind.
+        let kind: String?
         let path: IndexPath
         let frame: CGRect
     }
@@ -198,13 +200,24 @@ final class UKScrollReflowCollectionView: UKCollectionView {
 
     /// Refit the installed layout once, preserving its scroll metrics. Animate only
     /// the moving horizontal edges of cells that still represent the same item.
-    func refitHorizontalColumns(animated: Bool) {
+    ///
+    /// - Parameters:
+    ///   - animated: Whether the edges move visibly.
+    ///   - supplementaryKinds: Headings over a column, which travel with its cells.
+    func refitHorizontalColumns(animated: Bool, supplementaryKinds: [String] = []) {
         let paintedCollection = layer.presentation()
-        let origins: [VisibleFrame] = visibleCells.compactMap { cell in
+        let moving: [(view: UICollectionReusableView, kind: String?, path: IndexPath)] =
+            visibleCells.compactMap { cell in indexPath(for: cell).map { (cell, nil, $0) } }
+            + supplementaryKinds.flatMap { kind in
+                indexPathsForVisibleSupplementaryElements(ofKind: kind).compactMap { path in
+                    supplementaryView(forElementKind: kind, at: path).map { ($0, kind, path) }
+                }
+            }
+        let origins: [VisibleFrame] = moving.compactMap { cell, kind, path in
             guard animated, !UKAccessibility.reduceMotion, !isTracking, !isDecelerating,
-                  let path = indexPath(for: cell), !cell.isHidden, cell.alpha > 0.01,
+                  !cell.isHidden, cell.alpha > 0.01,
                   let p = cell.layer.presentation(), let paintedCollection else { return nil }
-            return VisibleFrame(cell: cell, path: path, frame: p.convert(p.bounds, to: paintedCollection))
+            return VisibleFrame(cell: cell, kind: kind, path: path, frame: p.convert(p.bounds, to: paintedCollection))
         }
         ukCancelHorizontalScrollReflow()
         UIView.performWithoutAnimation {
@@ -219,8 +232,14 @@ final class UKScrollReflowCollectionView: UKCollectionView {
                 if let token { self?.ukScrollReflowLayoutTransitionDidFinish(token) }
             }
         }
-        for old in origins where indexPath(for: old.cell) == old.path && old.cell.transform.isIdentity {
+        for old in origins where old.cell.transform.isIdentity {
             let cell = old.cell
+            if let kind = old.kind {
+                guard supplementaryView(forElementKind: kind, at: old.path) === cell else { continue }
+                movingContents.add(cell)
+            } else {
+                guard (cell as? UICollectionViewCell).flatMap({ indexPath(for: $0) }) == old.path else { continue }
+            }
             let frame = cell.frame
             guard !frame.isEmpty, UKHorizontalReflow.animate(
                 cell, from: old.frame, to: frame, key: Self.horizontalReflowKey
