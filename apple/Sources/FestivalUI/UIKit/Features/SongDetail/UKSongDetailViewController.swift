@@ -11,6 +11,14 @@ protocol UKSongPreviewCard: UIView {
     var currentBody: UIView? { get }
 }
 
+// MARK: - Reveal header
+
+extension UKSongDetailViewController: UKScrollRevealHeaderPage {
+    var revealHeaderScrollView: UIScrollView { scrollView }
+    var hidesBarTitleAtRest: Bool { true }
+    var isRevealHeaderHidden: Bool { heroTitleHidden }
+}
+
 // MARK: - Song Detail
 
 /// The song page (``SongDetailScreen``): a spinner until every visible chart's top ten, the
@@ -132,7 +140,7 @@ final class UKSongDetailViewController:
     private lazy var titleSlot = UKPinnedTitleSlot(item: navigationItem)
     private var barTitleView: UKSongBarTitleView?
     private var barTitleKey: String?
-    private var pageTopScrollEdge: UKScrollEdge?
+    private(set) var pageTopScrollEdge: UKScrollEdge?
     private var needsInitialOffset = true
 
     // Seams
@@ -315,35 +323,6 @@ final class UKSongDetailViewController:
     override func viewSafeAreaInsetsDidChange() {
         super.viewSafeAreaInsetsDidChange()
         applyReclaimedTopInset()
-    }
-
-    private var reclaimedTopInset: CGFloat {
-        UKScrollRevealHeaderTopInset.reclaimedInset(
-            sectionChrome: ukWindowLayout.sectionChrome,
-            hidesBarTitleAtRest: true,
-            splitPane: ukSplitPane,
-            pageSafeAreaTop: view.safeAreaInsets.top,
-            containerSafeAreaTop: navigationController?.view.safeAreaInsets.top
-                ?? view.window?.safeAreaInsets.top
-                ?? 0
-        )
-    }
-
-    private var scrolledBarTopInset: CGFloat {
-        UKScrollRevealHeaderTopInset.scrolledBarTopInset(
-            reclaimed: reclaimedTopInset,
-            pageSafeAreaTop: view.safeAreaInsets.top,
-            adjustedContentInsetTop: scrollView.adjustedContentInset.top
-        )
-    }
-
-    private func applyReclaimedTopInset() {
-        UKPageScrollViewport.applyReclaimedTopInset(reclaimedTopInset, to: scrollView)
-        updateTopScrollEdge()
-    }
-
-    private func updateTopScrollEdge() {
-        pageTopScrollEdge?.setHidden(reclaimedTopInset > 0 && !heroTitleHidden)
     }
 
     private func configureScroll() {

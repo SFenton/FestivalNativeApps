@@ -372,11 +372,17 @@ extension UKRootViewController {
             hostSafeFrame.width - padding.leading - padding.trailing
         )
 
+        // A pane that is sliding out no longer overlaps the page: `intersection` is then
+        // `CGRect.null`, whose infinite edges Auto Layout rejects with an exception.
+        var paneFrame = CGRect.null
         if let stack = stacks[selected],
            stack.showsSideBySidePages,
            let trailing = stack.trailing?.viewIfLoaded {
-            let paneFrame = trailing.convert(trailing.bounds, to: host)
+            paneFrame = trailing.convert(trailing.bounds, to: host)
                 .intersection(hostSafeFrame)
+        }
+
+        if !paneFrame.isNull {
             if direction == .leftToRight {
                 padding.leading = paneFrame.minX - hostSafeFrame.minX + column.leading
                 padding.trailing = hostSafeFrame.maxX - paneFrame.maxX + column.trailing

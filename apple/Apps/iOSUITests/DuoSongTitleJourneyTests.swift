@@ -50,6 +50,114 @@ final class DuoSongTitleJourneyTests: XCTestCase {
         )
     }
 
+    #if FST_UIKIT_PORT && compiler(>=6.4.4) && targetEnvironment(simulator)
+    /// Unfolded, the window can split but the song fills it: the header still starts at the
+    /// top, flat and half open, as it does on the cover.
+    @MainActor
+    func testSongDetailHeaderFillsTheTopOnTheUnfoldedDuo() throws {
+        let environment = ProcessInfo.processInfo.environment
+        try XCTSkipUnless(
+            environment["FST_DUO_SPLIT_TEST"] == "1"
+                && (environment["SIMULATOR_DEVICE_NAME"] ?? "").contains("Duo"),
+            "Opt in on a dedicated iPhone Duo with the loopback fixture"
+        )
+        guard #available(iOS 27.3, *) else { throw XCTSkip("Needs the iOS 27.3 hinge runtime") }
+        let device = XCUIDevice.shared
+        let hinge = try XCTUnwrap(device.hinge, "The Duo simulator has no XCUIHinge")
+        let originalAngle = hinge.angle
+        let originalOrientation = device.orientation
+        defer {
+            device.orientation = originalOrientation
+            hinge.angle = originalAngle
+        }
+        device.orientation = .portrait
+        for angle in [CGFloat.pi, .pi / 2] {
+            hinge.angle = angle
+            let app = try launch([:])
+            defer { app.terminate() }
+            let window = app.windows.firstMatch
+            XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 15) {
+                abs(hinge.angle - angle) < 0.05 && abs(window.frame.width - 951) < 1
+            }, "Expected the inner landscape window; angle \(hinge.angle), window \(window.frame)")
+            try assertTitleFollowsTheHeader(
+                in: app, header: "fst.song-detail.hero-title", pinned: "fst.song-detail.pinned-title"
+            )
+        }
+    }
+
+    /// The resting header moves with the reserve: 16 pt at full width, below the shared title
+    /// line beside a board, below the bar in portrait, and back to 16 pt each time.
+    @MainActor
+    func testRestingSongHeaderFollowsSplitAndRotationOnTheUnfoldedDuo() throws {
+        let environment = ProcessInfo.processInfo.environment
+        try XCTSkipUnless(
+            environment["FST_DUO_SPLIT_TEST"] == "1"
+                && (environment["SIMULATOR_DEVICE_NAME"] ?? "").contains("Duo"),
+            "Opt in on a dedicated iPhone Duo with the loopback fixture"
+        )
+        guard #available(iOS 27.3, *) else { throw XCTSkip("Needs the iOS 27.3 hinge runtime") }
+        let device = XCUIDevice.shared
+        let hinge = try XCTUnwrap(device.hinge, "The Duo simulator has no XCUIHinge")
+        let originalAngle = hinge.angle
+        let originalOrientation = device.orientation
+        defer {
+            device.orientation = originalOrientation
+            hinge.angle = originalAngle
+        }
+        device.orientation = .portrait
+        hinge.angle = .pi
+        let app = try launch(["FST_DEBUG_SONG": "", "FST_DEBUG_PROFILE": "fixture-player-1:Fixture Player 1"])
+        defer { app.terminate() }
+        let song = app.buttons["fst.songs.row.fixture-pulse"]
+        XCTAssertTrue(song.waitForExistence(timeout: FestivalApp.budget(25)))
+        song.tap()
+        let hero = element("fst.song-detail.hero-title", in: app)
+        XCTAssertTrue(hero.waitForExistence(timeout: 20))
+        let window = app.windows.firstMatch
+
+        func assertRests(at top: CGFloat, _ phase: String) {
+            let settled = FeedbackJourney.waitUntil(timeout: 8) {
+                hero.exists && abs(hero.frame.minY - window.frame.minY - top) <= 3
+            }
+            SongsUITestSupport.record(app, name: "song-header-rest-\(phase)")
+            XCTAssertTrue(settled, "\(phase): expected \(top), got \(hero.frame) in \(window.frame)")
+        }
+        assertRests(at: 16, "landscape")
+
+        device.orientation = .landscapeLeft
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 15) { window.frame.height > window.frame.width })
+        let bar = app.navigationBars.firstMatch
+        let portraitSettled = FeedbackJourney.waitUntil(timeout: 8) { hero.frame.minY >= bar.frame.maxY }
+        SongsUITestSupport.record(app, name: "song-header-rest-portrait")
+        XCTAssertTrue(portraitSettled, "The header is under the bar: \(hero.frame), bar \(bar.frame)")
+        device.orientation = .portrait
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 15) { window.frame.width > window.frame.height })
+        assertRests(at: 16, "landscape-return")
+
+        let lower = window.coordinate(withNormalizedOffset: CGVector(dx: 0.025, dy: 0.74))
+        let upper = window.coordinate(withNormalizedOffset: CGVector(dx: 0.025, dy: 0.33))
+        let open = app.buttons["fst.song-detail.band-leaderboard.Band_Duets"]
+        for _ in 0..<12 where !(open.exists && open.isHittable) {
+            lower.press(forDuration: 0.05, thenDragTo: upper)
+        }
+        XCTAssertTrue(open.isHittable, "No Duos leaderboard action")
+        open.tap()
+        XCTAssertTrue(SplitBandUITestSupport.waitForPane(app, open: true))
+        func scrollToTop(_ top: CGFloat) {
+            for _ in 0..<20 where !(hero.exists && hero.frame.minY > window.frame.minY + top - 3) {
+                upper.press(forDuration: 0.05, thenDragTo: lower)
+            }
+        }
+        scrollToTop(98)
+        assertRests(at: 98, "beside-board")
+        app.buttons.matching(identifier: SplitBandUITestSupport.rootBackID).firstMatch.tap()
+        XCTAssertTrue(SplitBandUITestSupport.waitForPane(app, open: false))
+        // Closing scrolls back to the board's opener (`UKSplitSelection`, #710).
+        scrollToTop(16)
+        assertRests(at: 16, "board-closed")
+    }
+    #endif
+
     @MainActor
     func testSongLeaderboardTitleWaitsForTheHeader() throws {
         let app = try launch(
@@ -337,6 +445,9 @@ final class DuoSongTitleJourneyTests: XCTestCase {
         song.tap()
         let hero = element("fst.song-detail.hero-title", in: app)
         XCTAssertTrue(hero.waitForExistence(timeout: 15))
+        SongsUITestSupport.waitUntilFrameSettles(hero)
+        XCTAssertEqual(hero.frame.minY - window.frame.minY, 16, accuracy: 3,
+                       "The full-width song did not reclaim the empty bar: \(hero.frame)")
         let fullWidth = hero.frame.width
         XCTAssertNil(SplitBandUITestSupport.trailingPane(app))
         let openID = "fst.song-detail.band-leaderboard.Band_Duets"
@@ -565,6 +676,12 @@ final class DuoSongTitleJourneyTests: XCTestCase {
         XCTAssertTrue(hero.exists && hero.isHittable, "Close didn't return to Song Detail")
         XCTAssertTrue(hero.label.hasPrefix(Self.titlePrefix))
         XCTAssertEqual(hero.frame.width, fullWidth, accuracy: 1)
+        for _ in 0..<4 where abs(hero.frame.minY - window.frame.minY - 16) > 3 {
+            upper.press(forDuration: 0.05, thenDragTo: lower)
+            SongsUITestSupport.waitUntilFrameSettles(hero)
+        }
+        XCTAssertEqual(hero.frame.minY - window.frame.minY, 16, accuracy: 3,
+                       "Closing the board did not reclaim the empty bar again: \(hero.frame)")
     }
 
     /// Verify pixels as well as the selected row's spoken values; its AX label alone cannot reveal clipping.

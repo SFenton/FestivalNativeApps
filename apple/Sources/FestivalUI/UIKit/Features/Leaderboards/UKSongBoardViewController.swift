@@ -41,7 +41,7 @@ class UKSongBoardViewController: UIViewController, UKPageToolsProviding, UKBackg
     /// The session.
     var session: FestivalSession { context.session }
     private let observations = UKObservationBag()
-    private var pageTopScrollEdge: UKScrollEdge?
+    private(set) var pageTopScrollEdge: UKScrollEdge?
     nonisolated(unsafe) private var settingsObserver: NSObjectProtocol?
 
     init(
@@ -274,37 +274,6 @@ class UKSongBoardViewController: UIViewController, UKPageToolsProviding, UKBackg
     }
 
     // MARK: Chrome
-
-    private var reclaimedTopInset: CGFloat {
-        UKScrollRevealHeaderTopInset.reclaimedInset(
-            sectionChrome: ukWindowLayout.sectionChrome,
-            hidesBarTitleAtRest: showsSongHeader,
-            splitPane: ukSplitPane,
-            pageSafeAreaTop: view.safeAreaInsets.top,
-            containerSafeAreaTop: navigationController?.view.safeAreaInsets.top
-                ?? view.window?.safeAreaInsets.top
-                ?? 0
-        )
-    }
-
-    private var scrolledBarTopInset: CGFloat {
-        UKScrollRevealHeaderTopInset.scrolledBarTopInset(
-            reclaimed: reclaimedTopInset,
-            pageSafeAreaTop: view.safeAreaInsets.top,
-            adjustedContentInsetTop: boardView.collectionView.adjustedContentInset.top
-        )
-    }
-
-    private func applyReclaimedTopInset() {
-        UKPageScrollViewport.applyReclaimedTopInset(
-            reclaimedTopInset, to: boardView.collectionView
-        )
-        updateTopScrollEdge()
-    }
-
-    private func updateTopScrollEdge() {
-        pageTopScrollEdge?.setHidden(reclaimedTopInset > 0 && !headerHidden)
-    }
 
     private var splitRowWidth: CGFloat {
         boardView.safeAreaLayoutGuide.layoutFrame.width - WideColumns.rowMargins
@@ -545,6 +514,14 @@ class UKSongBoardViewController: UIViewController, UKPageToolsProviding, UKBackg
         }
         return holder
     }
+}
+
+// MARK: - Reveal header
+
+extension UKSongBoardViewController: UKScrollRevealHeaderPage {
+    var revealHeaderScrollView: UIScrollView { boardView.collectionView }
+    var hidesBarTitleAtRest: Bool { showsSongHeader }
+    var isRevealHeaderHidden: Bool { headerHidden }
 }
 
 #if DEBUG

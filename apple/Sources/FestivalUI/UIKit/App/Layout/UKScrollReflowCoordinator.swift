@@ -425,6 +425,8 @@ final class UKScrollReflowCoordinator {
         let revision: Int
         let offset: CGFloat
         let range: CGFloat
+        /// Whether the page rested at its top when the layout began changing.
+        var wasAtTop = false
         #if DEBUG
         var identifier = "unidentified-scroll"
         var wasDeep = false
@@ -559,10 +561,10 @@ final class UKScrollReflowCoordinator {
                 revision: revision(), offset: scrollView.contentOffset.y,
                 range: maximumOffset(scrollView) - minimumOffset(scrollView)
             )
+            snapshot.wasAtTop = scrollView.contentOffset.y <= minimumOffset(scrollView) + 1
             #if DEBUG
             snapshot.identifier = scrollView.accessibilityIdentifier ?? "unidentified-scroll"
-            snapshot.wasDeep = scrollRange(scrollView) > 1
-                && scrollView.contentOffset.y > minimumOffset(scrollView) + 1
+            snapshot.wasDeep = scrollRange(scrollView) > 1 && !snapshot.wasAtTop
             snapshot.dataSource = (scrollView as? UICollectionView)?.dataSource as? NSObject
             #endif
             return snapshot
@@ -672,8 +674,18 @@ final class UKScrollReflowCoordinator {
                 abandon = true
                 return
             }
-            guard scrollRange(scrollView) > 1,
-                  snapshot.offset > minimumOffset(scrollView) + 1 else { return }
+            // A page at rest stays at rest: the top inset can change with the pose, so the
+            // captured offset says nothing about the new top.
+            if snapshot.wasAtTop {
+                let top = minimumOffset(scrollView)
+                if scrollView.contentOffset.y > top + 0.5 {
+                    scrollView.setContentOffset(
+                        CGPoint(x: scrollView.contentOffset.x, y: top), animated: false
+                    )
+                }
+                return
+            }
+            guard scrollRange(scrollView) > 1 else { return }
             guard let frame = source.ukScrollReflowFrame(
                 for: snapshot.position.anchor, in: scrollView
             ) else {
