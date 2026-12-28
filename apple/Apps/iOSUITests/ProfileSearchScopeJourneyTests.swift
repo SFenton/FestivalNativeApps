@@ -82,6 +82,32 @@ final class ProfileSearchScopeJourneyTests: XCTestCase {
         return (app, scope)
     }
 
+    /// Audit the sheet, accepting the system field's known placeholder findings.
+    ///
+    /// The Dynamic Type audit enlarges the text in place. In All on the folded Duo the headings
+    /// push the band card's last line off screen as it grows, which the audit reports as
+    /// "partially unsupported" without an element. The caller accepts that only when each single
+    /// scope, where the same text stays on screen, audits clean; hosted
+    /// `UKSearchSpinnerRegionTests.bandResultWrapsWithoutLosingText` measures its growth.
+    ///
+    /// - Returns: Whether that unattributed Dynamic Type finding appeared.
+    @MainActor
+    private func auditResults(_ app: XCUIApplication) throws -> Bool {
+        var unattributed = false
+        try app.performAccessibilityAudit(for: .all) { issue in
+            if issue.auditType == .dynamicType, issue.element == nil,
+               issue.compactDescription.contains("partially unsupported") {
+                unattributed = true
+                return true
+            }
+            // UIKit's text-field prediction, accepted for the shared Duo field (#710).
+            if issue.auditType == .textClipped, issue.element?.identifier == "fst.profile.search",
+               issue.detailedDescription.contains("may be clipped at larger Dynamic Type sizes") { return true }
+            return SongsUITestSupport.isSystemSearchIssue(issue)
+        }
+        return unattributed
+    }
+
     /// All lists players then bands under their section titles, Players and Bands narrow
     /// to one kind without a section title, and the sheet passes the accessibility audit.
     @MainActor
@@ -103,9 +129,7 @@ final class ProfileSearchScopeJourneyTests: XCTestCase {
         // Search dismisses the keyboard (its prediction bar is system chrome); results stay.
         app.typeText("\n")
         XCTAssertTrue(band.waitForExistence(timeout: 5))
-        try app.performAccessibilityAudit(for: .all) { issue in
-            SongsUITestSupport.isSystemSearchIssue(issue)
-        }
+        let offScreen = try auditResults(app)
 
         scope.buttons["Bands"].tap()
         XCTAssertTrue(scope.buttons["Bands"].isSelected)
@@ -113,12 +137,18 @@ final class ProfileSearchScopeJourneyTests: XCTestCase {
         XCTAssertTrue(band.waitForExistence(timeout: 5))
         XCTAssertFalse(player.exists, "Bands still lists players")
         XCTAssertFalse(bandsTitle.exists, "A single scope repeats its title")
+        if offScreen {
+            XCTAssertFalse(try auditResults(app), "Band card text does not scale while it stays on screen")
+        }
 
         scope.buttons["Players"].tap()
         XCTAssertTrue(field("Search players", in: app).waitForExistence(timeout: 5), "Players prompt missing")
         XCTAssertTrue(player.waitForExistence(timeout: 5))
         XCTAssertFalse(band.exists, "Players still lists bands")
         XCTAssertFalse(playersTitle.exists, "A single scope repeats its title")
+        if offScreen {
+            XCTAssertFalse(try auditResults(app), "Player card text does not scale while it stays on screen")
+        }
     }
 
     /// With no player and no band, All shows one centred players-or-bands empty state

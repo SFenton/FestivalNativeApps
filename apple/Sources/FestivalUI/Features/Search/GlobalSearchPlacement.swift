@@ -1,6 +1,6 @@
 // MARK: - Field placement
 
-/// Where the Search tab's field sits (issue #349).
+/// Where the Search tab's and the Profiles sheet's field sits (issue #349).
 ///
 /// The system `.searchable` field everywhere but the iPhone Duo inner display. There,
 /// beside the vertical tab bar, the system field took only the bottom trailing ~370 pt
@@ -13,10 +13,14 @@
 /// column. HIG Search fields: "Place search at the bottom if there's room; this keeps
 /// priority search easy to reach". The folded outer display keeps the system field,
 /// which already spans its bottom like an iPhone's.
+///
+/// The Profiles sheet has no system bottom field in any Duo pose (its `.stacked` bar sits
+/// under the title), so it shows the shared bottom field in all of them (owner, 2026-12-27).
 enum GlobalSearchFieldPlacement: Equatable {
     /// The system `.searchable` field of the Search tab (or the iPad sidebar page).
     case system
-    /// The tab's own ``BottomSearchField`` (iPhone Duo inner display).
+    /// The shared bottom field: the tab on the iPhone Duo inner display, the Profiles sheet
+    /// on either display.
     case bottom
 
     /// The placement for a device pose.
@@ -24,9 +28,13 @@ enum GlobalSearchFieldPlacement: Equatable {
     /// - Parameters:
     ///   - pose: The window's ``DeviceLayout/pose``.
     ///   - asTab: Whether search is the phone Search tab (false: the iPad sidebar page).
+    ///   - inSheet: Whether search is the Profiles sheet.
     /// - Returns: `.bottom` for the Search tab on an unfolded or partially folded iPhone
-    ///   Duo, else `.system`.
-    nonisolated static func resolve(pose: DeviceLayout.Pose, asTab: Bool) -> GlobalSearchFieldPlacement {
+    ///   Duo and for the Profiles sheet in every Duo pose, else `.system`.
+    nonisolated static func resolve(
+        pose: DeviceLayout.Pose, asTab: Bool, inSheet: Bool = false
+    ) -> GlobalSearchFieldPlacement {
+        if inSheet { return pose == .standard ? .system : .bottom }
         guard asTab else { return .system }
         switch pose {
         case .unfolded, .partiallyFolded: return .bottom

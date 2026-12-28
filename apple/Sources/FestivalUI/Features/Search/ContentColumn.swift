@@ -32,7 +32,8 @@ struct ContentColumnInsets: Equatable, Sendable {
     }
 
     /// Expands placement padding measured in the trimmed container back to safe-area
-    /// coordinates.
+    /// coordinates. An inset under the standard margin (a sheet beside the folded Duo rail,
+    /// whose safe area already supplies the gutter) moves that edge out to the column.
     ///
     /// - Parameter padding: Padding calculated from ``container(_:layoutDirection:)``.
     /// - Returns: Leading and trailing insets measured from the page's safe area.
@@ -40,8 +41,8 @@ struct ContentColumnInsets: Equatable, Sendable {
         from padding: (leading: CGFloat, trailing: CGFloat)
     ) -> (leading: CGFloat, trailing: CGFloat) {
         (
-            leading: padding.leading + max(0, leading - BottomSearchFieldPlacement.margin),
-            trailing: padding.trailing + max(0, trailing - BottomSearchFieldPlacement.margin)
+            leading: max(0, padding.leading + leading - BottomSearchFieldPlacement.margin),
+            trailing: max(0, padding.trailing + trailing - BottomSearchFieldPlacement.margin)
         )
     }
 }

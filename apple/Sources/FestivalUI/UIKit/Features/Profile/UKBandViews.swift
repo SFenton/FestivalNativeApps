@@ -34,7 +34,8 @@ final class UKPlayerBandRowView: UIControl {
     private var onOpen: (AppRoute) -> Void
     private let details = UIStackView()
     private var lines: [(row: UIStackView, name: UKRowLabel, icons: UIStackView)] = []
-    private let countLabel = UKLabel(style: .caption1)
+    /// Wraps at large text sizes, where one line of a narrow card loses "together".
+    private let countLabel = UKLabel(style: .caption1, wrapsToLayoutWidth: true)
     private var cardEdges: (top: NSLayoutConstraint, left: NSLayoutConstraint, bottom: NSLayoutConstraint, right: NSLayoutConstraint)?
 
     /// Creates the row.
