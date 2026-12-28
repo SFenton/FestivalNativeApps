@@ -1,4 +1,5 @@
 import CoreGraphics
+import FestivalCore
 import SwiftUI
 
 // MARK: - Geometry (pure)
@@ -198,6 +199,35 @@ enum HingeColumns {
     static func fitCount(width: CGFloat, minimum: CGFloat, spacing: CGFloat) -> Int {
         guard minimum > 0, width > 0, width.isFinite else { return 1 }
         return max(1, Int(((width + spacing) / (minimum + spacing)).rounded(.down)))
+    }
+
+    /// The most stat-tile columns a grid may show: two when it fits on one side of a
+    /// vertical book-pose fold, so folding never changes a pane's count (stat-tile-grid R4).
+    ///
+    /// Decided from the width alone, so a grid has its final count before it has a frame.
+    ///
+    /// - Parameters:
+    ///   - width: The grid's width.
+    ///   - layout: The window layout.
+    /// - Returns: ``StatGridColumns/maximumColumnsPerScreen`` or ``StatGridColumns/maximumColumns``.
+    static func maximumStatColumns(width: CGFloat, layout: DeviceLayout) -> Int {
+        guard let fold = layout.splitHinge, fold.height > fold.width,
+              width <= max(fold.minX, layout.size.width - fold.maxX) else { return StatGridColumns.maximumColumns }
+        return StatGridColumns.maximumColumnsPerScreen
+    }
+
+    /// The most bars a rank-history chart shows on one side of a landscape iPhone Duo inner
+    /// display, flat or in book pose, so folding never changes a chart's count (chart-date-axis R9).
+    ///
+    /// - Parameters:
+    ///   - width: The chart card's width.
+    ///   - layout: The window layout.
+    /// - Returns: Two for a card that fits one side, or nil when only the width decides.
+    static func maximumChartBars(width: CGFloat, layout: DeviceLayout) -> Int? {
+        guard layout.pose == .unfolded || layout.pose == .partiallyFolded,
+              layout.orientation == .landscape, layout.size.width > 0 else { return nil }
+        let side = layout.splitHinge.map { max($0.minX, layout.size.width - $0.maxX) } ?? layout.size.width / 2
+        return width <= side ? 2 : nil
     }
 
     /// Lazy-grid columns whose centre gutter sits on the fold: fixed leading columns,

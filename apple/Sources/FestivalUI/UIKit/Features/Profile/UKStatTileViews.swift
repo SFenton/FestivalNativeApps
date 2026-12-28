@@ -251,7 +251,8 @@ final class UKStatGridView: UIView, UKWidthDependent {
             : StatGridColumns.minimumColumns
         return StatGridColumns.count(
             forWidth: Double(width), minimumTileWidth: minimum,
-            spacing: StatGridColumns.spacing, minimumColumns: minimumColumns
+            spacing: StatGridColumns.spacing, minimumColumns: minimumColumns,
+            maximumColumns: HingeColumns.maximumStatColumns(width: width, layout: grid.layoutProvider())
         )
     }
 

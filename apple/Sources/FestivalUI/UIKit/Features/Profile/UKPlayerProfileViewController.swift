@@ -1484,7 +1484,8 @@ class UKPlayerProfileViewController: UKProfileScrollViewController, UKPageMenuPr
         } else {
             let history = UKPlayerRankHistoryCardView(
                 session: session, accountId: accountId, instrument: instrument, preloaded: historyPreloads[instrument],
-                navigator: context.navigator
+                navigator: context.navigator,
+                layoutProvider: { [weak self] in self?.layout ?? .standardPhone }
             )
             let card = UKInstrumentStatsCardView(
                 session: session, accountId: accountId, instrument: instrument,

@@ -347,6 +347,11 @@ public enum StatGridColumns {
     public static let accessibilityMinimumColumns = 1
     /// Wider cards stop at four so tiles never shrink to a sliver of text.
     public static let maximumColumns = 4
+    /// Most columns in a grid that sits on one screen of a partially folded iPhone Duo.
+    /// The hinge splits the window unevenly (about 440 | 354 pt beside the vertical bar,
+    /// against 406 | 406 flat), so width alone gave the leading pane three columns while
+    /// its neighbor, and both flat panes, kept two.
+    public static let maximumColumnsPerScreen = 2
 
     /// How many columns fit a card's content width.
     ///
@@ -354,10 +359,12 @@ public enum StatGridColumns {
     ///   - width: Content width inside the card, in points.
     ///   - minimumTileWidth: Narrowest tile; defaults to ``minimumTileWidth``.
     ///   - spacing: Gap between tiles; defaults to ``spacing``.
-    /// - Returns: `2...4` columns.
+    ///   - minimumColumns: Fewest columns; defaults to ``minimumColumns``.
+    ///   - maximumColumns: Most columns; defaults to ``maximumColumns``.
+    /// - Returns: `2...4` columns by default.
     public static func count(
         forWidth width: Double, minimumTileWidth: Double = minimumTileWidth, spacing: Double = spacing,
-        minimumColumns: Int = minimumColumns
+        minimumColumns: Int = minimumColumns, maximumColumns: Int = maximumColumns
     ) -> Int {
         guard width.isFinite, width > 0 else { return Self.minimumColumns }
         let fit = Int(((width + spacing) / (minimumTileWidth + spacing)).rounded(.down))
