@@ -139,6 +139,55 @@ private final class FakeClock {
     #expect(scope.scheduleFade(.pastFirstScreen) == 0)
 }
 
+// MARK: - Window-sized stagger
+
+/// A phone screenful keeps the web's 125 ms steps and the eight-step floor.
+@Test func staggerKeepsThePhoneTimingAndFloor() {
+    #expect(FestivalStagger.standard.count == FestivalFadeIn.maxStaggeredItems)
+    #expect(FestivalStagger.standard.interval == FestivalFadeIn.staggerInterval)
+    #expect(FestivalStagger(visibleCount: 0) == .standard)
+    #expect(FestivalStagger(viewportHeight: 0, itemHeight: 64) == .standard)
+    #expect(FestivalStagger(viewportHeight: 800, itemHeight: 0) == .standard)
+    #expect(FestivalStagger.standard.start(forIndex: -1) == .never)
+}
+
+/// Every visible item starts after the one before it, on any window, and the wave never
+/// outlasts its limit; only items below the fold share the tail.
+@Test(arguments: [9, 18, 20, 24, 60])
+func staggerGivesEveryVisibleItemItsOwnStep(visible: Int) {
+    let stagger = FestivalStagger(visibleCount: visible)
+    var last = 0.0
+    for index in 0..<visible {
+        guard case let .after(delay) = stagger.start(forIndex: index) else {
+            Issue.record("item \(index) of \(visible) has no step of its own")
+            return
+        }
+        #expect(delay > last)
+        last = delay
+    }
+    #expect(last <= FestivalStagger.maxWave + 1e-9)
+    #expect(abs(stagger.tailDelay - last) < 1e-9)
+    #expect(stagger.start(forIndex: visible) == .pastFirstScreen)
+    #expect(abs(stagger.completionDelay(itemCount: 1000) - (last + FestivalFadeIn.duration)) < 1e-9)
+}
+
+/// The estimate follows height and columns, so rotating or unfolding changes it.
+@Test func staggerEstimateFollowsTheViewport() {
+    #expect(FestivalStagger(viewportHeight: 640, itemHeight: 64).count == 11)
+    #expect(FestivalStagger(viewportHeight: 640, itemHeight: 64, columns: 2).count == 22)
+}
+
+/// Rows below the fold fade with the measured screen's last row, not the eighth.
+@MainActor
+@Test func fadeScopeTailFollowsItsStagger() {
+    let clock = FakeClock()
+    let scope = FestivalFadeInScope(now: { clock.time })
+    scope.stagger = FestivalStagger(visibleCount: 16)
+    #expect(scope.scheduleFade(.pastFirstScreen) == 2.0)
+    scope.reset()
+    #expect(scope.stagger.count == 16)
+}
+
 // MARK: - Card entrance (owner, issue #614)
 
 @Test func fadeInCardStartUsesTheCardsStaggerSlot() {

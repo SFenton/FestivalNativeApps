@@ -357,8 +357,10 @@ final class UKNotificationsViewController:
     /// The first reveal's stagger (operator batch 7): rows fade in once, not when rebuilt.
     private func fadeInRows() {
         collection.layoutIfNeeded()
-        for (index, cell) in collection.visibleCells.sorted(by: { $0.frame.minY < $1.frame.minY }).enumerated() {
-            UKFadeIn.fadeIn(cell, staggerIndex: index)
+        let cells = collection.visibleCells.sorted { $0.frame.minY < $1.frame.minY }
+        let stagger = FestivalStagger(visibleCount: cells.count)
+        for (index, cell) in cells.enumerated() {
+            UKFadeIn.fadeIn(cell, staggerIndex: index, stagger: stagger)
         }
     }
 
