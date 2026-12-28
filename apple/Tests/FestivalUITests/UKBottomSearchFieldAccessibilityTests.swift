@@ -423,6 +423,66 @@ struct UKBottomSearchFieldAccessibilityTests {
         }
     }
 
+    @Test("The A–Z rail fades out and in with the rows around a search")
+    func sectionIndexFadesWithRows() async throws {
+        let oldFades = UKFadeIn.isEnabled
+        UKFadeIn.isEnabled = true
+        defer { UKFadeIn.isEnabled = oldFades }
+        try #require(!UKAccessibility.reduceMotion)
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .first { $0.activationState == .foregroundActive })
+        let (songs, _, _, window) = makeSongsHost()
+        window.windowScene = scene
+        window.isHidden = false
+        defer { window.isHidden = true }
+        songs.state = .loaded(try songsPayload())
+        songs.recompute()
+        try await waitForContent(songs)
+        try await Task.sleep(for: .milliseconds(600))
+        let rail = songs.indexView
+
+        /// The opacity on screen: the rail's own, times every ancestor's, or 0 while hidden.
+        func painted() -> Float {
+            var opacity: Float = 1
+            var next: UIView? = rail
+            while let view = next, view !== songs.view {
+                if view.isHidden { return 0 }
+                opacity *= view.layer.presentation()?.opacity ?? view.layer.opacity
+                next = view.superview
+            }
+            return opacity
+        }
+        /// Runs one search and counts the partly faded frames until its results settle.
+        func fadeFrames(search: String) async throws -> Int {
+            var partial = 0
+            songs.setSearch(search)
+            let deadline = ContinuousClock.now + .seconds(3)
+            var settled: ContinuousClock.Instant?
+            while ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(8))
+                let opacity = painted()
+                if opacity > 0.05, opacity < 0.95 { partial += 1 }
+                if !songs.gate.showsContent {
+                    #expect(songs.gate.contentView.accessibilityElementsHidden)
+                } else if songs.settledSearch == search {
+                    if settled == nil { settled = .now }
+                    if let settled, ContinuousClock.now - settled > .milliseconds(600) { break }
+                }
+            }
+            return partial
+        }
+
+        #expect(painted() > 0.99)
+        let frame = rail.convert(rail.bounds, to: songs.view)
+        #expect(try await fadeFrames(search: "Alpha") >= 3, "The rail cut out")
+        #expect(rail.isHidden && painted() == 0)
+        #expect(try await fadeFrames(search: "") >= 5, "The rail cut in")
+        #expect(painted() > 0.99)
+        #expect(rail.convert(rail.bounds, to: songs.view) == frame)
+        let point = CGPoint(x: frame.midX, y: frame.midY)
+        #expect(songs.view.hitTest(point, with: nil)?.isDescendant(of: rail) == true)
+    }
+
     @Test("Typing does not change the label room beside the Duo field")
     func clearButtonDoesNotChangeEditableWidth() {
         let (songs, _, _, window) = makeSongsHost()

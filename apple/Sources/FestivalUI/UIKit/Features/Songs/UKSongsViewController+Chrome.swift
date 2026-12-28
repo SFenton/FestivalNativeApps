@@ -831,8 +831,14 @@ extension UKSongsViewController {
         } else if lastPlacement == .bottom || topFilterRow?.isHidden == false {
             updateTools(pipeline: pipeline)
         }
-        indexView.isHidden = !showsIndex
+        // A rail the new results do not need fades out with the old rows first.
+        if showsIndex || gate.showsContent { updateIndexVisibility() }
         layoutIndex()
+    }
+
+    /// Shows the A–Z rail only for a list that has sections to jump between.
+    func updateIndexVisibility() {
+        indexView.isHidden = !(showsIndex && presented.isList)
     }
 
     private func navigationHeaderFrame(forQuickLink id: String) -> CGRect? {
@@ -886,7 +892,8 @@ extension UKSongsViewController {
         let available = max(0, bottom - top)
         let size = indexView.configure(sections: indexSections, availableHeight: available)
         let x = view.bounds.width - view.safeAreaInsets.right - max(2, ukLayout.cutoutInsets.trailing) - size.width
-        indexView.frame = CGRect(x: x, y: top + max(0, (available - size.height) / 2), width: size.width, height: size.height)
+        let frame = CGRect(x: x, y: top + max(0, (available - size.height) / 2), width: size.width, height: size.height)
+        indexView.frame = gate.contentView.convert(frame, from: view)
     }
 
     /// Jumps to a section's title from the A–Z rail and names it in the section bar at once.
