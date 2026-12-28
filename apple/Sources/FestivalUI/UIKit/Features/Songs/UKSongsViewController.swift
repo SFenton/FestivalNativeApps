@@ -117,6 +117,9 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
     var songsByIdPayload: Int?
     var songsByIdCatalogRevision = -1
     var effectiveMode = SongSortMode.title
+    /// The sort whose unsearched list offered Quick Links. Their button keeps its place in
+    /// the search row, unavailable, while a search leaves too few sections to jump between.
+    var quickLinksSlotMode: SongSortMode?
     var lastReorderKey: [String] = []
     var lastSnapshotKey: [String] = []
     var pendingRefreshReason: InPlaceRefreshReason = .userIntentChange

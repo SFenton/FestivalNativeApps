@@ -375,6 +375,69 @@ struct UKBottomSearchFieldAccessibilityTests {
         }
     }
 
+    @Test("A search keeps the Duo row's width, with or without an index or Quick Links")
+    func songsSearchKeepsBottomRowWidth() async throws {
+        let oldFades = UKFadeIn.isEnabled
+        UKFadeIn.isEnabled = false
+        defer { UKFadeIn.isEnabled = oldFades }
+        for mode in [SongSortMode.title, .year] {
+            let (songs, _, _, window) = makeSongsHost()
+            defer { window.isHidden = true }
+            songs.settings.sortMode = mode
+            songs.state = .loaded(try songsPayload())
+            songs.recompute()
+            try await waitForContent(songs)
+            let field = try #require(songs.bottomField)
+            let actions = try #require(songs.bottomFilterActions)
+            songs.view.layoutIfNeeded()
+            let fieldFrame = field.frame, actionsFrame = actions.frame
+            let hadLinks = songs.quickLinks?.tool != nil
+            #expect(songs.showsIndex == (mode == .title))
+            #expect(hadLinks == (mode == .year))
+
+            // One match (no index, one section), no match, then cleared.
+            for search in ["Alpha", "zzz", ""] {
+                field.text = search
+                songs.searchText = search
+                songs.recompute()
+                songs.view.layoutIfNeeded()
+                #expect(field.frame == fieldFrame, "\(mode) filtering \(search)")
+                #expect(actions.frame == actionsFrame, "\(mode) filtering \(search)")
+                songs.settledSearch = search
+                songs.recompute()
+                try await waitForContent(songs)
+                songs.view.layoutIfNeeded()
+                #expect(field.frame == fieldFrame, "\(mode) settled \(search)")
+                #expect(actions.frame == actionsFrame, "\(mode) settled \(search)")
+                if !search.isEmpty { #expect(!songs.showsIndex) }
+
+                let links = actions.orderedAccessibilityElements.compactMap { $0 as? UIButton }
+                    .first { $0.accessibilityIdentifier == "fst.quick-links.open" }
+                #expect((links != nil) == hadLinks)
+                if let links {
+                    #expect(links.accessibilityLabel == "Quick Links")
+                    #expect(links.bounds.width >= 44 && links.bounds.height >= 44)
+                    #expect(links.accessibilityTraits.contains(.notEnabled) == !search.isEmpty)
+                }
+            }
+        }
+    }
+
+    @Test("Typing does not change the label room beside the Duo field")
+    func clearButtonDoesNotChangeEditableWidth() {
+        let (songs, _, _, window) = makeSongsHost()
+        defer { window.isHidden = true }
+        guard let field = songs.bottomField else { return #expect(Bool(false)) }
+        let empty = field.editableWidth(reserving: 104)
+        #expect(empty > 0)
+        field.text = "wa"
+        #expect(field.editableWidth(reserving: 104) == empty)
+        songs.view.layoutIfNeeded()
+        #expect(field.editableWidth(reserving: 104) == empty)
+        // With Clear showing, the projection equals the laid-out editor.
+        #expect(abs(field.editableWidth(reserving: field.trailingActionWidth) - field.field.bounds.width) <= 1)
+    }
+
     @Test("An initial error cannot reveal the Duo row before a successful retry")
     func songsBottomRowErrorThenRetry() async throws {
         let oldFades = UKFadeIn.isEnabled
