@@ -8,7 +8,16 @@ import UIKit
 /// A section of the Songs list.
 enum UKSongsSectionID: Hashable {
     case notices
-    case group(String)
+    /// One titled section, or two one-song sections side by side on a two-column line.
+    case group(String, beside: String? = nil)
+
+    /// The section keys on this line, leading first.
+    var groupKeys: [String] {
+        switch self {
+        case .notices: []
+        case let .group(key, beside): [key] + (beside.map { [$0] } ?? [])
+        }
+    }
 }
 
 /// An item of the Songs list.
@@ -132,6 +141,8 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
         let noticeInsets: NSDirectionalEdgeInsets
     }
     var lastGridFit: GridFit?
+    /// The column count the applied section lines were built for.
+    var sectionLineColumns = 1
 
     /// Every visual input that affects rendered song cells without changing snapshot membership.
     struct RowRenderSignature: Equatable {
@@ -372,6 +383,7 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
         lastNoticeFoldReserve = noticeReserve
         let layoutChanged = widthChanged || noticeWidthChanged || gridBandChanged
         if layoutChanged { sectionLandingAnchor = nil }
+        regroupSectionLinesIfNeeded()
         if presented.isList, refreshSongLayout(animated: layoutChanged) {
             if layoutChanged { reconfigureRows() }
         } else if widthChanged || noticeWidthChanged {

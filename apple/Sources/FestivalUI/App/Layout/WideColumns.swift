@@ -145,6 +145,27 @@ enum WideColumns {
         return index - index % size
     }
 
+    /// Group consecutive titled sections into the lines a two-column page draws (R11):
+    /// two neighbouring sections of exactly one item share a line, each title over its own
+    /// card; every other section starts a new line in the leading column. Order never
+    /// changes, so a single section before a longer one leaves its trailing column empty.
+    ///
+    /// - Parameters:
+    ///   - sizes: Each section's item count, in order.
+    ///   - columns: Cards per row; one column never shares a line.
+    /// - Returns: The section indices of each line, in order: one or two per line.
+    static func sectionLines(sizes: [Int], columns: Int) -> [Range<Int>] {
+        var lines: [Range<Int>] = []
+        var index = 0
+        while index < sizes.count {
+            let pairs = columns == 2 && index + 1 < sizes.count && sizes[index] == 1 && sizes[index + 1] == 1
+            let end = index + (pairs ? 2 : 1)
+            lines.append(index..<end)
+            index = end
+        }
+        return lines
+    }
+
     // MARK: Balanced columns
 
     /// Where two column-major columns split a page of unequal sections (R7): the left

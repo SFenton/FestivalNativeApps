@@ -295,6 +295,23 @@ private struct Ranked: Identifiable, Equatable {
     #expect(WideColumns.readable(WideColumns.count(layout: Windows.iPhonePortrait), typeSize: .large) == 1)
 }
 
+/// Neighbouring one-item sections share a line; every longer section starts its own (R11).
+@Test(arguments: [
+    ([1, 1, 1, 1], [0..<2, 2..<4]),
+    ([1, 2, 1, 1], [0..<1, 1..<2, 2..<4]),
+    ([1, 1, 1], [0..<2, 2..<3]),
+    ([2, 1, 1, 1], [0..<1, 1..<3, 3..<4]),
+    ([1, 1, 2, 1], [0..<2, 2..<3, 3..<4]),
+    ([1, 3, 1, 3, 1], [0..<1, 1..<2, 2..<3, 3..<4, 4..<5]),
+    ([3, 4], [0..<1, 1..<2]),
+    ([1], [0..<1]),
+    ([], []),
+] as [([Int], [Range<Int>])])
+func oneItemSectionsShareALine(sizes: [Int], lines: [Range<Int>]) {
+    #expect(WideColumns.sectionLines(sizes: sizes, columns: 2) == lines)
+    #expect(WideColumns.sectionLines(sizes: sizes, columns: 1) == sizes.indices.map { $0..<($0 + 1) })
+}
+
 /// Two readable columns widen the cap by one column and the gutter.
 @Test func readableWidthCapsEachColumn() {
     #expect(ReadableWidthContainer.maxWidth(columns: 1) == 680)

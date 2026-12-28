@@ -37,6 +37,11 @@ enum UKSongsSectionBar {
 /// boundary supplementary view while rows receive the separate edge mask.
 final class UKSongsSectionHeaderView: UICollectionReusableView {
     static let kind = "UKSongsSectionHeader"
+    /// The title over the trailing card when two one-song sections share a line.
+    static let trailingKind = "UKSongsTrailingSectionHeader"
+    static let kinds = [kind, trailingKind]
+    /// Whether this title belongs to a line's trailing section.
+    private var trailing = false
     static let topPadding: CGFloat = 8
     static let bottomPadding: CGFloat = 2
     private let label = UILabel()
@@ -78,7 +83,12 @@ final class UKSongsSectionHeaderView: UICollectionReusableView {
     }
 
     /// Sets the title.
-    func configure(group: SongsListGroup) {
+    ///
+    /// - Parameters:
+    ///   - group: The section to name.
+    ///   - trailing: Whether it sits over the trailing card of a shared line.
+    func configure(group: SongsListGroup, trailing: Bool = false) {
+        self.trailing = trailing
         label.text = group.label
         accessibilityLabel = group.spokenLabel ?? group.label
         listIdentifier = group.accessibilityID
@@ -89,7 +99,8 @@ final class UKSongsSectionHeaderView: UICollectionReusableView {
     /// Keeps the pinned heading discoverable under the established UIKit test/accessibility
     /// identifier while retaining the group's identifier for its in-list state.
     func setPinned(_ pinned: Bool, obscured: Bool = false) {
-        accessibilityIdentifier = pinned ? "fst.songs.section-bar" : listIdentifier
+        accessibilityIdentifier = pinned
+            ? (trailing ? "fst.songs.section-bar.trailing" : "fst.songs.section-bar") : listIdentifier
         accessibilityElementsHidden = obscured
         isAccessibilityElement = !obscured
         alpha = obscured ? 0 : 1

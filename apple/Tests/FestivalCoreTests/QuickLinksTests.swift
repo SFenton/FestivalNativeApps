@@ -70,6 +70,18 @@ private func frames(_ entries: [(String, Double, Double)]) -> [String: QuickLink
     #expect(QuickLinks.naturalActive(sections: sections, frames: f, activationOffset: 0) == "b")
 }
 
+/// Two sections on one line: scrolling names the leading one, and a jump can still own the other.
+@Test func naturalActiveNamesTheFirstSectionOfASharedLine() {
+    var shared = sections
+    shared[1].sharesPreviousLine = true
+    let f = frames([("a", 0, 30), ("b", 0, 30), ("c", 100, 30), ("d", 200, 30)])
+    #expect(QuickLinks.naturalActive(sections: shared, frames: f, activationOffset: 0) == "a")
+    var tracker = QuickLinkTracker()
+    tracker.beginJump(to: "b")
+    tracker.settle(sections: shared, frames: f, viewportHeight: 600, activationOffset: 0)
+    #expect(tracker.activeID == "b")
+}
+
 @Test func naturalActiveDefaultsToFirstAndSkipsUnbuiltSections() {
     #expect(QuickLinks.naturalActive(sections: [], frames: [:]) == nil)
     #expect(QuickLinks.naturalActive(sections: sections, frames: [:]) == "a")

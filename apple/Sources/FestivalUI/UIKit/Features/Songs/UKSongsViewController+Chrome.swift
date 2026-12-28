@@ -708,7 +708,8 @@ extension UKSongsViewController {
             return
         }
         let visibleTop = collectionView.contentOffset.y + sectionPinInset
-        let clipTop = ukWindowLayout.sectionChrome.isVerticalBar ? visibleTop : nil
+        // A passed title over the trailing column would show through the centred page title.
+        let clipTop = ukWindowLayout.sectionChrome.isVerticalBar || songColumns == 2 ? visibleTop : nil
         // The compositional layout pins boundary headers at the adjusted inset, which can
         // differ from a navigation bar whose bounds stay tall after a Dynamic Type change.
         let pinTop = collectionView.contentOffset.y + max(0, adjustedInset)
@@ -736,7 +737,11 @@ extension UKSongsViewController {
         updatePinnedHeading(
             section: pinned.indexPath.section, visibleTop: clipTop, supplementaries: supplementaries
         )
-        let edge = pinned.frame.maxY
+        // A shared line's titles pin together; clear the rows below the taller one.
+        let beside = collectionView.layoutAttributesForSupplementaryElement(
+            ofKind: UKSongsSectionHeaderView.trailingKind, at: pinned.indexPath
+        )
+        let edge = max(pinned.frame.maxY, beside?.frame.maxY ?? 0)
         let fade = PinnedHeaderEdgeFade.height(hardEdge: scrollChromeUsesHardEdge)
         updateRowSectionFades(
             edge: edge, visibleTop: visibleTop,
@@ -758,15 +763,22 @@ extension UKSongsViewController {
     private func updatePinnedHeading(
         section: Int?, visibleTop: CGFloat? = nil, supplementaries: [IndexPath]? = nil
     ) {
-        let paths = supplementaries ?? collectionView.indexPathsForVisibleSupplementaryElements(
-            ofKind: UKSongsSectionHeaderView.kind
-        )
+        for kind in UKSongsSectionHeaderView.kinds {
+            updatePinnedHeading(
+                kind: kind, section: section, visibleTop: visibleTop,
+                paths: (kind == UKSongsSectionHeaderView.kind ? supplementaries : nil)
+                    ?? collectionView.indexPathsForVisibleSupplementaryElements(ofKind: kind)
+            )
+        }
+    }
+
+    private func updatePinnedHeading(kind: String, section: Int?, visibleTop: CGFloat?, paths: [IndexPath]) {
         for indexPath in paths {
             #if DEBUG
             UIKitLayoutCostProbe.record(.songsSupplementaryCheck)
             #endif
             guard let header = collectionView.supplementaryView(
-                forElementKind: UKSongsSectionHeaderView.kind, at: indexPath
+                forElementKind: kind, at: indexPath
             ) as? UKSongsSectionHeaderView else { continue }
             let pinned = indexPath.section == section
             let obscured = visibleTop.map { header.frame.maxY <= $0 + 0.5 } ?? false
@@ -806,9 +818,14 @@ extension UKSongsViewController {
     // MARK: Rail and Quick Links
 
     func configureQuickLinksAndIndex(pipeline: SongsPipeline) {
-        let sections = showsIndex ? [] : (groups ?? []).compactMap(\.quickLink)
+        let beside = Set(dataSource.snapshot().sectionIdentifiers.compactMap { $0.groupKeys.dropFirst().first })
+        let sections = showsIndex ? [] : (groups ?? []).compactMap { group -> QuickLinkSection? in
+            var link = group.quickLink
+            link?.sharesPreviousLine = beside.contains("\(group.id)")
+            return link
+        }
         let title = "\(effectiveMode.label) Quick Links"
-        let key = sections.map(\.id) + [title]
+        let key = sections.map { $0.sharesPreviousLine ? "\($0.id)+" : $0.id } + [title]
         if key != quickLinksKey {
             quickLinksKey = key
             quickLinks?.willDisappear()
@@ -863,7 +880,7 @@ extension UKSongsViewController {
 
     private func sectionIndex(forGroup index: Int) -> Int? {
         guard let group = (groups.flatMap { $0.indices.contains(index) ? $0[index] : nil }) else { return nil }
-        return dataSource.snapshot().sectionIdentifiers.firstIndex(of: .group("\(group.id)"))
+        return dataSource.snapshot().sectionIdentifiers.firstIndex { $0.groupKeys.contains("\(group.id)") }
     }
 
     /// Centres the index in the same usable region as the SwiftUI Songs overlay.
