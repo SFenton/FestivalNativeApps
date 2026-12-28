@@ -198,7 +198,72 @@ final class ProfileJourneyTests: XCTestCase {
         XCTAssertTrue(close.isHittable, "Close hid behind the focused search field")
         XCTAssertTrue(app.navigationBars["Profiles"].exists, "Sheet title hid while searching")
         SongsUITestSupport.record(app, name: "profile-picker-focused")
+        // Close is the sheet's only X: the focused field adds no Cancel beside itself.
+        let beside = app.buttons.allElementsBoundByIndex.filter {
+            $0.frame.minX >= search.frame.maxX - 1 && abs($0.frame.midY - search.frame.midY) < 22
+                && !$0.frame.isEmpty && !["fst.profile.close", "fst.profile.clear"].contains($0.identifier)
+        }
+        XCTAssertTrue(beside.isEmpty, "A redundant button sits beside the field: \(beside.map(\.label))")
+        if (ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] ?? "").contains("Duo") {
+            let scope = app.segmentedControls["fst.profile.scope"].frame
+            XCTAssertGreaterThan(search.frame.minY, scope.maxY, "The Duo field is not under the scope bar")
+            XCTAssertLessThan(hint.frame.maxY, search.frame.minY, "The hint is not above the bottom field")
+            let keyboard = app.keyboards.firstMatch
+            if keyboard.waitForExistence(timeout: 3) {
+                XCTAssertLessThanOrEqual(search.frame.maxY, keyboard.frame.minY)
+            }
+        }
         close.tap()
         XCTAssertTrue(close.waitForNonExistence(timeout: 5))
     }
+
+    #if compiler(>=6.4.4) && targetEnvironment(simulator)
+    /// The Profiles sheet keeps one bottom field in the scope bar's column, inside the sheet and
+    /// clear of the fold and keyboard, while the physical hinge moves under the open sheet.
+    @MainActor
+    func testProfileSearchFieldStaysAtSheetBottomAcrossPhysicalDuoPoses() throws {
+        let environment = ProcessInfo.processInfo.environment
+        try XCTSkipUnless(environment["FST_DUO_SPLIT_TEST"] == "1"
+            && (environment["SIMULATOR_DEVICE_NAME"] ?? "").contains("Duo"))
+        guard #available(iOS 27.3, *) else { throw XCTSkip("Needs the iOS 27.3 hinge runtime") }
+        continueAfterFailure = false
+        let device = XCUIDevice.shared
+        let hinge = try XCTUnwrap(device.hinge)
+        let originalAngle = hinge.angle
+        let originalOrientation = device.orientation
+        defer {
+            device.orientation = originalOrientation
+            hinge.angle = originalAngle
+        }
+        device.orientation = .portrait
+        hinge.angle = .pi
+        let app = launchFixtureApp()
+        let profile = app.buttons["fst.shell.profile"]
+        XCTAssertTrue(profile.waitForExistence(timeout: 15))
+        profile.tap()
+        let fields = app.descendants(matching: .any).matching(identifier: "fst.profile.search")
+        let scope = app.segmentedControls["fst.profile.scope"]
+        let window = app.windows.firstMatch
+        XCTAssertTrue(scope.waitForExistence(timeout: 10))
+        for (pose, angle) in [("flat", CGFloat.pi), ("book", CGFloat.pi / 2), ("flat-again", CGFloat.pi)] {
+            hinge.angle = angle
+            let settled = FeedbackJourney.waitUntil(timeout: 12) {
+                guard abs(hinge.angle - angle) < 0.05, fields.count == 1 else { return false }
+                let field = fields.firstMatch.frame
+                let bar = scope.frame
+                let fold = window.frame.midX
+                let clearsFold = pose != "book" || bar.maxX <= fold || bar.minX >= fold
+                return abs(field.minX - bar.minX) < 2 && abs(field.maxX - bar.maxX) < 2
+                    && field.minY > window.frame.midY && field.maxY <= window.frame.maxY - 16 && clearsFold
+            }
+            SongsUITestSupport.record(app, name: "profile-duo-\(pose)")
+            XCTAssertTrue(settled, "\(pose): field \(fields.firstMatch.frame), scope \(scope.frame), window \(window.frame)")
+        }
+        fields.firstMatch.tap()
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 8))
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 5) { fields.firstMatch.frame.maxY <= keyboard.frame.minY })
+        SongsUITestSupport.record(app, name: "profile-duo-flat-keyboard")
+    }
+    #endif
 }

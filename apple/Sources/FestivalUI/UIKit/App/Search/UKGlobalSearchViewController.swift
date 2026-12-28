@@ -14,7 +14,8 @@ import UIKit
 /// shared ``GlobalSearchModel``, so it survives closing and reopening the tab. The field is
 /// the system search bar in the navigation bar (the Search tab: a `UISearchTab` activates it
 /// and returns to the previous tab when it is dismissed), or ``UKBottomSearchField`` on the
-/// iPhone Duo inner display (``GlobalSearchFieldPlacement``).
+/// iPhone Duo inner display and in the Profiles sheet on either Duo display
+/// (``GlobalSearchFieldPlacement``).
 @MainActor
 final class UKGlobalSearchViewController:
     UIViewController, UISearchResultsUpdating, UISearchBarDelegate, UICollectionViewDelegate,
@@ -69,7 +70,6 @@ final class UKGlobalSearchViewController:
     private lazy var collection = UKScrollReflowCollectionView(
         frame: .zero, collectionViewLayout: Self.makeLayout()
     )
-    private lazy var resultsBottomConstraint = resultsHost.bottomAnchor.constraint(equalTo: view.bottomAnchor)
     private var dataSource: UICollectionViewDiffableDataSource<Int, Item>?
     private let statusRegion = UILayoutGuide()
     private let hint = UILabel()
@@ -83,6 +83,8 @@ final class UKGlobalSearchViewController:
     private let emptyState = UIView()
     private let searchController = UISearchController(searchResultsController: nil)
     private var bottomField: UKBottomSearchField?
+    /// Fades results out above ``bottomField`` (scroll-edge R1), as Songs' bottom row does.
+    private var bottomEdge: UKScrollEdge?
     private var systemScopeConstraints: [NSLayoutConstraint] = []
     private var bottomFieldConstraints: [NSLayoutConstraint] = []
     /// Ends the hint, spinner and empty-state region above the keyboard, and above the system
@@ -183,13 +185,15 @@ final class UKGlobalSearchViewController:
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        bottomField?.refreshPlacement()
         updateSystemFieldReserve()
         let width = max(0, statusRegion.layoutFrame.width - 48)
         if hint.preferredMaxLayoutWidth != width { hint.preferredMaxLayoutWidth = width }
         let gutters = resolvedHorizontalGutters()
         systemScopeConstraints[0].constant = gutters.leading
         systemScopeConstraints[1].constant = -gutters.trailing
+        bottomField?.contentColumn = ContentColumnInsets(leading: gutters.leading, trailing: gutters.trailing)
+        bottomField?.refreshPlacement()
+        updateResultsBottomInset()
         let layout = layoutProvider()
         let columnCount = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
             ? 1
@@ -226,8 +230,20 @@ final class UKGlobalSearchViewController:
         return NSDirectionalEdgeInsets(top: 0, leading: inset, bottom: 0, trailing: inset)
     }
 
+    /// Whether this is the Profiles sheet rather than the Search tab or page.
+    private var inSheet: Bool { model.targets == .profiles }
+
     private var usesBottomField: Bool {
-        GlobalSearchFieldPlacement.resolve(pose: layoutProvider().pose, asTab: asTab) == .bottom
+        GlobalSearchFieldPlacement.resolve(pose: layoutProvider().pose, asTab: asTab, inSheet: inSheet) == .bottom
+    }
+
+    /// Ends the results the shared page-end gap above the bottom field (R44), or above the
+    /// safe area without one.
+    private func updateResultsBottomInset() {
+        let existing = GlobalSearchResultLayout.cardVerticalInset
+        let inset = bottomField?.scrollBottomInset(in: view, existingBottomInset: existing)
+            ?? BottomChromeSpacing.trailingScrollInset(existingBottomInset: existing)
+        if abs(collection.contentInset.bottom - inset) > 0.5 { collection.contentInset.bottom = inset }
     }
 
     /// Reserves the system search field while it floats above the keyboard (iPhone, folded
@@ -274,7 +290,8 @@ final class UKGlobalSearchViewController:
         searchController.searchBar.autocapitalizationType = .none
         searchController.searchBar.searchTextField.accessibilityIdentifier = ids.field
         searchController.searchBar.searchTextField.textColor = BrandUIColors.textPrimary
-        if asTab { searchController.automaticallyShowsCancelButton = true }
+        // The Profiles sheet has its own Close; a second X beside the field is redundant (owner).
+        searchController.automaticallyShowsCancelButton = !inSheet
         definesPresentationContext = true
         refreshFieldPlacement()
     }
@@ -291,15 +308,16 @@ final class UKGlobalSearchViewController:
                 )
                 field.onChange = { [weak self] in self?.model.query = $0 }
                 field.onSubmit = { [weak self] in self?.model.submit() }
+                field.onTopChange = { [weak self] _ in self?.updateResultsBottomInset() }
+                field.sitsInSheet = inSheet
                 field.install(in: self, layout: layoutProvider)
                 field.text = model.query
                 bottomField = field
+                bottomEdge = UKScrollEdge(scrollView: collection, bottomOverlays: field)
                 NSLayoutConstraint.deactivate(systemScopeConstraints)
-                resultsBottomConstraint.isActive = false
                 bottomFieldConstraints = [
                     scopeControl.leadingAnchor.constraint(equalTo: field.leadingAnchor),
                     scopeControl.trailingAnchor.constraint(equalTo: field.trailingAnchor),
-                    resultsHost.bottomAnchor.constraint(equalTo: field.topAnchor),
                     statusRegion.bottomAnchor.constraint(
                         lessThanOrEqualTo: field.topAnchor, constant: -BottomSearchFieldPlacement.rowPadding
                     ),
@@ -312,10 +330,10 @@ final class UKGlobalSearchViewController:
             if let bottomField {
                 NSLayoutConstraint.deactivate(bottomFieldConstraints)
                 bottomFieldConstraints.removeAll()
+                bottomEdge = nil
                 bottomField.removeFromSuperview()
                 self.bottomField = nil
                 NSLayoutConstraint.activate(systemScopeConstraints)
-                resultsBottomConstraint.isActive = true
             }
             if navigationItem.searchController == nil {
                 navigationItem.searchController = searchController
@@ -323,12 +341,7 @@ final class UKGlobalSearchViewController:
                 navigationItem.hidesSearchBarWhenScrolling = false
             }
         }
-        let bottomInset = BottomChromeSpacing.trailingScrollInset(
-            existingBottomInset: GlobalSearchResultLayout.cardVerticalInset
-        )
-        if abs(collection.contentInset.bottom - bottomInset) > 0.5 {
-            collection.contentInset.bottom = bottomInset
-        }
+        updateResultsBottomInset()
         view.setNeedsLayout()
     }
 
@@ -413,7 +426,7 @@ final class UKGlobalSearchViewController:
             resultsHost.topAnchor.constraint(equalTo: scopeControl.bottomAnchor, constant: 4),
             resultsHost.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
             resultsHost.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
-            resultsBottomConstraint,
+            resultsHost.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
         let contentCell = UICollectionView.CellRegistration<UKSearchContentCell, Item> { [weak self] cell, _, item in
             guard let self else { return }
@@ -632,9 +645,10 @@ final class UKGlobalSearchViewController:
         scopeControl.selectedSegmentIndex = model.targets.scopes.firstIndex(of: scope) ?? 0
         let prompt = GlobalSearch.prompt(for: scope, targets: model.targets)
         searchController.searchBar.placeholder = prompt
-        searchController.searchBar.searchTextField.accessibilityLabel = model.targets == .profiles
-            ? prompt : model.targets.fieldLabel
+        let fieldLabel = model.targets == .profiles ? prompt : model.targets.fieldLabel
+        searchController.searchBar.searchTextField.accessibilityLabel = fieldLabel
         bottomField?.setPrompt(prompt)
+        bottomField?.field.accessibilityLabel = fieldLabel
         if searchController.searchBar.text != query, !searchController.searchBar.searchTextField.isFirstResponder {
             searchController.searchBar.text = query
         }
@@ -1129,6 +1143,12 @@ private final class UKSearchContentCell: UKSelfSizingCell {
 
     override func preferredLayoutAttributesFitting(_ attributes: UICollectionViewLayoutAttributes) -> UICollectionViewLayoutAttributes {
         hosted?.ukPrepare(width: max(0, attributes.size.width - insets.left - insets.right))
+        if UKFont.isAccessibilitySize(traitCollection) {
+            // Wrapping labels learn their wrap width in layout; fitting before that measures a
+            // band card a line short and drops its last words.
+            contentView.bounds.size.width = attributes.size.width
+            contentView.layoutIfNeeded()
+        }
         return super.preferredLayoutAttributesFitting(attributes)
     }
 
