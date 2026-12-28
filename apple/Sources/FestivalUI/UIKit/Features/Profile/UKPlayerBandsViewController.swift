@@ -65,6 +65,10 @@ final class UKPlayerBandsViewController:
     )
     private var dataSource: UICollectionViewDiffableDataSource<Section, [String]>?
     private var positions: [String: Int] = [:]
+    /// The cards' entrance steps, sized to the window at each reveal.
+    private var stagger = FestivalStagger.standard
+    /// Card height before measurement: the layout's estimate and the entrance stagger's.
+    private static let estimatedCardHeight: CGFloat = 80
     private var appliedBatchSize = 1
     private var columns = 1
     private var appliedSplitHinge: CGRect?
@@ -292,11 +296,11 @@ final class UKPlayerBandsViewController:
                 )
                 group = UKHinge.rowGroup(
                     in: self.collection, layout: self.ukLayout, columns: columns,
-                    contentFrame: frame, estimatedHeight: 80
+                    contentFrame: frame, estimatedHeight: Self.estimatedCardHeight
                 )
             } else {
                 let item = NSCollectionLayoutItem(layoutSize: NSCollectionLayoutSize(
-                    widthDimension: .fractionalWidth(1), heightDimension: .estimated(80)
+                    widthDimension: .fractionalWidth(1), heightDimension: .estimated(Self.estimatedCardHeight)
                 ))
                 group = NSCollectionLayoutGroup.vertical(layoutSize: item.layoutSize, subitems: [item])
             }
@@ -428,6 +432,9 @@ final class UKPlayerBandsViewController:
         entries = Dictionary(rows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let ids = rows.map(\.id)
         positions = Dictionary(uniqueKeysWithValues: ids.enumerated().map { ($1, $0) })
+        stagger = FestivalStagger(
+            viewportHeight: collection.bounds.height, itemHeight: Self.estimatedCardHeight, columns: columns
+        )
         appliedBatchSize = batchSize
         let batches = stride(from: 0, to: ids.count, by: appliedBatchSize).map {
             Array(ids[$0..<min($0 + appliedBatchSize, ids.count)])
@@ -447,15 +454,15 @@ final class UKPlayerBandsViewController:
     /// The first stagger is over once the last shown card has faded in; cards rebuilt after
     /// that (scrolled away and back) appear without a fade (issue #30).
     private func startSettle(count: Int) {
-        settleTask = Task { @MainActor [weak self] in
-            await FadeStagger.settle(afterRevealing: count) { self?.staggerSettled = true }
+        settleTask = Task { @MainActor [weak self, stagger] in
+            await FadeStagger.settle(afterRevealing: count, stagger: stagger) { self?.staggerSettled = true }
         }
     }
 
     func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
         guard !staggerSettled, let cell = cell as? UKPlayerBandCell, let ids = dataSource?.itemIdentifier(for: indexPath) else { return }
         for (id, row) in zip(ids, cell.cards) {
-            if let index = positions[id] { UKFadeIn.fadeIn(row, staggerIndex: index) }
+            if let index = positions[id] { UKFadeIn.fadeIn(row, staggerIndex: index, stagger: stagger) }
         }
     }
 }

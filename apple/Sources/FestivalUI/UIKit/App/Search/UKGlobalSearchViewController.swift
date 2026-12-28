@@ -111,6 +111,8 @@ final class UKGlobalSearchViewController:
     )
     private var lastResultsWidth: CGFloat = 0
     private let entranceScope = FestivalFadeInScope()
+    /// A one-line result card at the default text size: sizes the entrance stagger before layout.
+    private static let typicalResultHeight: CGFloat = 64
     private var entranceKey: [CardID]?
     private var entranceSlots: [EntranceID: Int] = [:]
     private var appearedItems: Set<EntranceID> = []
@@ -827,10 +829,14 @@ final class UKGlobalSearchViewController:
                 } else { appearedItems.removeAll() }
                 entranceScope.noteContentOffset(collection.contentOffset.y)
                 entranceScope.reset()
+                let stagger = FestivalStagger(
+                    viewportHeight: collection.bounds.height, itemHeight: Self.typicalResultHeight, columns: resultColumns
+                )
+                entranceScope.stagger = stagger
                 entranceSettleTask?.cancel()
                 let count = GlobalSearch.staggerSlotTotal(scope: model.scope, outcomes: model.outcomes, targets: model.targets)
                 entranceSettleTask = Task { [weak self] in
-                    await FadeStagger.settle(afterRevealing: count) { self?.entranceScope.close() }
+                    await FadeStagger.settle(afterRevealing: count, stagger: stagger) { self?.entranceScope.close() }
                 }
             }
         }

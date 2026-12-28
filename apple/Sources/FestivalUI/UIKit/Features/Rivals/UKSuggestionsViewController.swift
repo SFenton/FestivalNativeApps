@@ -190,6 +190,8 @@ final class UKSuggestionsViewController:
     private var entered: Set<String> = []
     private var settledGenerations: Set<Int> = []
     private var entranceScopes: [Int: FestivalFadeInScope] = [:]
+    /// Card height before measurement: the layout's estimate and the entrance stagger's.
+    private static let estimatedCardHeight: CGFloat = 320
     private var entranceTasks: [UIView: Task<Void, Never>] = [:]
     private var entranceSettleTasks: [Int: Task<Void, Never>] = [:]
     private var continuationClaims = SuggestionsPaginationPolicy.Claims()
@@ -1564,7 +1566,7 @@ final class UKSuggestionsViewController:
                 && !isAX
                 && (self.map { WideColumns.count(layout: $0.ukLayout, width: width) == 2 } ?? false)
             let columns = grid ? 2 : 1
-            let height = NSCollectionLayoutDimension.estimated(320)
+            let height = NSCollectionLayoutDimension.estimated(Self.estimatedCardHeight)
             let groupSize = NSCollectionLayoutSize(
                 widthDimension: .fractionalWidth(1), heightDimension: height
             )
@@ -1915,6 +1917,11 @@ final class UKSuggestionsViewController:
     /// Opens the entrance window for the initial batch of the current mix.
     private func beginBatchEntrance(generation: Int, count: Int) {
         let scope = FestivalFadeInScope()
+        let stagger = FestivalStagger(
+            viewportHeight: collection.bounds.height, itemHeight: Self.estimatedCardHeight,
+            columns: WideColumns.count(layout: ukLayout, width: collection.safeAreaLayoutGuide.layoutFrame.width)
+        )
+        scope.stagger = stagger
         entranceScopes[generation] = scope
         scope.noteContentOffset(collection.contentOffset.y)
         for cell in collection.visibleCells {
@@ -1922,7 +1929,7 @@ final class UKSuggestionsViewController:
             enterSuggestion(cell, at: indexPath)
         }
         entranceSettleTasks[generation] = Task { @MainActor [weak self] in
-            await FadeStagger.settle(afterRevealing: count) {
+            await FadeStagger.settle(afterRevealing: count, stagger: stagger) {
                 guard let self else { return }
                 self.settledGenerations.insert(generation)
                 self.entranceScopes.removeValue(forKey: generation)?.close()

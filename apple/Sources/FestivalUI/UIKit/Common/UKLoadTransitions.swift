@@ -62,9 +62,12 @@ enum UKFadeIn {
     ///   - view: The view; set to transparent and shifted down first.
     ///   - staggerIndex: Its place in a staggered list; nil fades it at once; negative
     ///     shows it without a fade (a row rebuilt after the first reveal).
+    ///   - stagger: How the list's first screenful staggers.
     ///   - rises: Whether it also rises 12 pt (`fadeInUp`).
-    static func fadeIn(_ view: UIView, staggerIndex: Int? = nil, rises: Bool = true) {
-        let start: FestivalFadeInStart = staggerIndex.map { FestivalFadeIn.start(forIndex: $0) } ?? .after(0)
+    static func fadeIn(
+        _ view: UIView, staggerIndex: Int? = nil, stagger: FestivalStagger = .standard, rises: Bool = true
+    ) {
+        let start: FestivalFadeInStart = staggerIndex.map { stagger.start(forIndex: $0) } ?? .after(0)
         let delay: TimeInterval
         switch start {
         case .never:
@@ -74,7 +77,7 @@ enum UKFadeIn {
         case let .after(seconds), let .card(seconds):
             delay = seconds
         case .pastFirstScreen:
-            delay = Double(FestivalFadeIn.maxStaggeredItems) * FestivalFadeIn.staggerInterval
+            delay = stagger.tailDelay
         }
         guard isEnabled, !UKAccessibility.reduceMotion else {
             view.alpha = 1
@@ -93,7 +96,7 @@ enum UKFadeIn {
     ///   - scope: The entrance window shared by the contents of the scroll view.
     /// - Returns: A waiting task the caller cancels when discarding the content, if needed.
     static func scopedEntrance(_ view: UIView, index: Int, scope: FestivalFadeInScope) -> Task<Void, Never>? {
-        let start = FestivalFadeIn.start(forIndex: index)
+        let start = scope.stagger.start(forIndex: index)
         guard isEnabled, !UKAccessibility.reduceMotion, let delay = scope.scheduleFade(start) else { return nil }
         prepareEntrance(view, rises: true)
         return Task { @MainActor [weak view] in

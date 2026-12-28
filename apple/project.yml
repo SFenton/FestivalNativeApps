@@ -141,6 +141,7 @@ targets:
       - path: Tests/FestivalUITests/BottomContentEndHostedTests.swift
       - path: Tests/FestivalUITests/UKBottomSearchFieldAccessibilityTests.swift
       - path: Tests/FestivalUITests/UKSearchSpinnerRegionTests.swift
+      - path: Tests/FestivalUITests/UKShopStaggerTests.swift
       - path: Tests/FestivalUITests/SongsBottomFilterFieldAccessibilityTests.swift
       - path: Tests/FestivalUITests/ModalListShellTests.swift
       - path: Tests/FestivalUITests/UKSortDirectionControlTests.swift

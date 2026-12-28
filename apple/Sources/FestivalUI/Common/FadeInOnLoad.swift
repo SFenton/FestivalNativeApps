@@ -24,8 +24,8 @@ public enum FestivalFadeIn {
     /// Distance content rises while fading (web `fadeInUp` `translateY(12px)`).
     public static let riseDistance: CGFloat = 12
 
-    /// Items at or beyond this index do not stagger (web `estimateVisibleCount`, roughly
-    /// one iPhone screen of cards or rows).
+    /// Items at or beyond this index do not stagger: roughly one iPhone screen of cards or
+    /// rows, and the fewest a measured page staggers (``FestivalStagger``).
     public static let maxStaggeredItems = 8
 
     /// CSS `ease-out` is `cubic-bezier(0, 0, 0.58, 1)`.
@@ -110,6 +110,71 @@ public enum FestivalFadeIn {
     }
 }
 
+/// How a list's first screenful staggers, sized to what the window shows.
+///
+/// Every item on screen gets its own step (web `estimateVisibleCount`), whatever the
+/// device, orientation or column count; items below the fold fade with the last one.
+/// The steps are the web's 125 ms until the whole wave would outlast ``maxWave``; a
+/// denser screen shortens the steps rather than dropping its last rows into one block.
+public struct FestivalStagger: Equatable, Sendable {
+    /// Longest time from the reveal to the last staggered item's start: the web's 20
+    /// steps of 125 ms.
+    public static let maxWave: TimeInterval = 2.5
+
+    /// One phone screenful, for pages that do not measure their viewport.
+    public static let standard = FestivalStagger(visibleCount: FestivalFadeIn.maxStaggeredItems)
+
+    /// Items that get their own step; the rest fade with the last of them.
+    public let count: Int
+    /// Seconds between consecutive items.
+    public let interval: TimeInterval
+
+    /// Staggers the items a window shows.
+    ///
+    /// - Parameter visibleCount: Items on screen, partly visible ones included; never
+    ///   fewer steps than ``FestivalFadeIn/maxStaggeredItems``.
+    public init(visibleCount: Int) {
+        count = max(visibleCount, FestivalFadeIn.maxStaggeredItems)
+        interval = min(FestivalFadeIn.staggerInterval, Self.maxWave / Double(count))
+    }
+
+    /// Estimates the visible items when the rows are not laid out yet (web
+    /// `estimateVisibleCount`: the rows that fit plus a partial one, in every column).
+    ///
+    /// - Parameters:
+    ///   - viewportHeight: Height of the scrolling viewport, in points.
+    ///   - itemHeight: Typical item height, in points.
+    ///   - columns: Items per row.
+    public init(viewportHeight: CGFloat, itemHeight: CGFloat, columns: Int = 1) {
+        guard viewportHeight.isFinite, viewportHeight > 0, itemHeight > 0 else {
+            self = .standard
+            return
+        }
+        self.init(visibleCount: (Int((viewportHeight / itemHeight).rounded(.up)) + 1) * max(1, columns))
+    }
+
+    /// Seconds from the reveal until the last staggered item, and everything below it, starts.
+    public var tailDelay: TimeInterval { Double(count) * interval }
+
+    /// When the item at `index` starts fading (``FestivalFadeIn/start(forIndex:maxStaggered:)``).
+    ///
+    /// - Parameter index: Zero-based position in render order; negative means "no fade".
+    /// - Returns: Its own step, or the shared tail below the first screen.
+    public func start(forIndex index: Int) -> FestivalFadeInStart {
+        guard index >= 0 else { return .never }
+        return index < count ? .after(Double(index + 1) * interval) : .pastFirstScreen
+    }
+
+    /// Seconds from the reveal until the last of `itemCount` items has finished fading.
+    ///
+    /// - Parameter itemCount: Items revealed together.
+    /// - Returns: The settled time; 0 for no items.
+    public func completionDelay(itemCount: Int) -> TimeInterval {
+        guard itemCount > 0 else { return 0 }
+        return Double(min(itemCount, count)) * interval + FestivalFadeIn.duration
+    }
+}
+
 /// When one fading item starts, before a page scope adjusts it for scrolling.
 public enum FestivalFadeInStart: Equatable, Sendable {
     /// Fade after this many seconds (0 for a block fade).
@@ -162,6 +227,10 @@ public final class FestivalFadeInScope {
         if let frozenTime { return { frozenTime } }
         return clock
     }
+
+    /// How this page's first screenful staggers. A page that knows its viewport sets it
+    /// before scheduling an arm's fades; a reset keeps it.
+    public var stagger = FestivalStagger.standard
 
     /// The content's resting position, captured from the first report after (re)arming.
     private var restingOffset: CGFloat?
@@ -406,8 +475,7 @@ public final class FestivalFadeInScope {
             case let .card(seconds):
                 delay = max(0, opened + seconds - time)
             case .pastFirstScreen:
-                let lastStaggered = Double(FestivalFadeIn.maxStaggeredItems) * FestivalFadeIn.staggerInterval
-                delay = max(0, opened + lastStaggered - time)
+                delay = max(0, opened + stagger.tailDelay - time)
             case .never:
                 return nil
             }
