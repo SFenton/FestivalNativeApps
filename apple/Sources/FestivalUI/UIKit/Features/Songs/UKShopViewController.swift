@@ -938,13 +938,20 @@ final class UKShopViewController:
         enteredOffers.removeAll()
         entranceScope.noteContentOffset(collectionView.contentOffset.y)
         entranceScope.reset()
+        // Every offer on screen gets its own step, in any window, orientation or column count.
+        collectionView.layoutIfNeeded()
+        let lastVisible = collectionView.indexPathsForVisibleItems
+            .filter { if case .offer? = dataSource.itemIdentifier(for: $0) { true } else { false } }
+            .map(\.item).max()
+        entranceScope.stagger = FestivalStagger(visibleCount: (lastVisible ?? -1) + 1)
         for cell in collectionView.visibleCells {
             guard let indexPath = collectionView.indexPath(for: cell) else { continue }
             enterOffer(cell, at: indexPath)
         }
         let count = offers.count
+        let stagger = entranceScope.stagger
         entranceSettleTask = Task { [weak self] in
-            await FadeStagger.settle(afterRevealing: count) { self?.entranceScope.close() }
+            await FadeStagger.settle(afterRevealing: count, stagger: stagger) { self?.entranceScope.close() }
         }
     }
 

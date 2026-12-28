@@ -62,10 +62,13 @@ enum FadeStagger {
     ///
     /// - Parameters:
     ///   - count: Rows revealed together.
+    ///   - stagger: How the page's first screenful staggers.
     ///   - settle: Called on completion (not called if cancelled).
     @MainActor
-    static func settle(afterRevealing count: Int, _ settle: () -> Void) async {
-        let delay = FestivalFadeIn.completionDelay(itemCount: count)
+    static func settle(
+        afterRevealing count: Int, stagger: FestivalStagger = .standard, _ settle: () -> Void
+    ) async {
+        let delay = stagger.completionDelay(itemCount: count)
         try? await Task.sleep(for: .seconds(delay))
         guard !Task.isCancelled else { return }
         settle()
