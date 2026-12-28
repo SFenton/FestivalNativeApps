@@ -147,7 +147,7 @@ extension UKSongsViewController: UISearchResultsUpdating, UISearchBarDelegate {
                 actions.onQuickLinks = { [weak self] in self?.presentBottomQuickLinks() }
                 let column = ukContentColumn
                 let pipeline = makePipeline()
-                let hasQuickLinks = quickLinks?.tool != nil
+                let hasQuickLinks = showsQuickLinksSlot
                 let buttonCount = (pipeline.canPresentFilter ? 2 : 1)
                     + (hasQuickLinks ? 1 : 0)
                 let minimumActionWidth = UKSongsFilterActions.minimumBookWidth(
@@ -181,7 +181,7 @@ extension UKSongsViewController: UISearchResultsUpdating, UISearchBarDelegate {
                     guard let self, let field else { return }
                     let pipeline = self.makePipeline()
                     let buttonCount = (pipeline.canPresentFilter ? 2 : 1)
-                        + (self.quickLinks?.tool != nil ? 1 : 0)
+                        + (self.showsQuickLinksSlot ? 1 : 0)
                     self.bottomFilterActions?.setControlHeight(height)
                     field.bookActionMinimumWidth = UKSongsFilterActions.minimumBookWidth(
                         controlHeight: height, buttonCount: buttonCount
@@ -831,8 +831,14 @@ extension UKSongsViewController {
         } else if lastPlacement == .bottom || topFilterRow?.isHidden == false {
             updateTools(pipeline: pipeline)
         }
-        indexView.isHidden = !showsIndex
+        // A rail the new results do not need fades out with the old rows first.
+        if showsIndex || gate.showsContent { updateIndexVisibility() }
         layoutIndex()
+    }
+
+    /// Shows the A–Z rail only for a list that has sections to jump between.
+    func updateIndexVisibility() {
+        indexView.isHidden = !(showsIndex && presented.isList)
     }
 
     private func navigationHeaderFrame(forQuickLink id: String) -> CGRect? {
@@ -886,7 +892,8 @@ extension UKSongsViewController {
         let available = max(0, bottom - top)
         let size = indexView.configure(sections: indexSections, availableHeight: available)
         let x = view.bounds.width - view.safeAreaInsets.right - max(2, ukLayout.cutoutInsets.trailing) - size.width
-        indexView.frame = CGRect(x: x, y: top + max(0, (available - size.height) / 2), width: size.width, height: size.height)
+        let frame = CGRect(x: x, y: top + max(0, (available - size.height) / 2), width: size.width, height: size.height)
+        indexView.frame = gate.contentView.convert(frame, from: view)
     }
 
     /// Jumps to a section's title from the A–Z rail and names it in the section bar at once.
@@ -999,6 +1006,11 @@ extension UKSongsViewController {
         return tools + [quickLinks?.tool].compactMap { $0 }
     }
 
+    /// Whether the search row shows Quick Links, including its unavailable place during a search.
+    var showsQuickLinksSlot: Bool {
+        quickLinks?.tool != nil || quickLinksSlotMode == effectiveMode
+    }
+
     func updateTools(pipeline: SongsPipeline) {
         let filterActive = pipeline.generalFilterActive || pipeline.appliedPlayerScoreFilter?.isActive == true
         let canFilter = pipeline.canPresentFilter
@@ -1008,7 +1020,7 @@ extension UKSongsViewController {
         if lastPlacement == .bottom {
             if let bottomFilterActions, let bottomField {
                 let quickLinksTool = quickLinks?.tool
-                let hasQuickLinks = quickLinksTool != nil
+                let hasQuickLinks = showsQuickLinksSlot
                 let buttonCount = (canFilter ? 2 : 1) + (hasQuickLinks ? 1 : 0)
                 bottomField.bookActionMinimumWidth = UKSongsFilterActions.minimumBookWidth(
                     controlHeight: bottomField.controlHeight, buttonCount: buttonCount
@@ -1044,7 +1056,8 @@ extension UKSongsViewController {
                 filterValue: pipeline.filterAccessibilityValue,
                 sortActive: sortCustomized,
                 filterActive: filterActive,
-                hasQuickLinks: quickLinks?.tool != nil,
+                hasQuickLinks: showsQuickLinksSlot,
+                quickLinksEnabled: quickLinks?.tool != nil,
                 quickLinksValue: quickLinks?.controller.activeSection?.title ?? "",
                 quickLinksMenu: quickLinks?.tool?.sheet == nil ? quickLinks?.tool?.item.menu : nil
             )
@@ -1168,7 +1181,7 @@ extension UKSongsViewController {
         }
         actions.update(showLabels: showLabels, canFilter: canFilter, sortValue: sortValue,
                        filterValue: filterValue, sortActive: sortActive, filterActive: filterActive,
-                       hasQuickLinks: hasQuickLinks,
+                       hasQuickLinks: hasQuickLinks, quickLinksEnabled: quickLinksTool != nil,
                        quickLinksValue: quickLinks?.controller.activeSection?.title ?? "",
                        quickLinksMenu: quickLinksTool?.sheet == nil ? quickLinksTool?.item.menu : nil)
         companionField.trailingActionWidth = actions.intrinsicContentSize.width

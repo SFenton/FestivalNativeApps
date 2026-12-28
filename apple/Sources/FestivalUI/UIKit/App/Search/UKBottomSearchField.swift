@@ -101,6 +101,9 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
     private var reportedTop: CGFloat?
     private var reportedControlHeight: CGFloat?
     private var keyboardActive = false
+    private static let contentInset: CGFloat = 12
+    private static let contentSpacing: CGFloat = 8
+    private static let clearTrailingInset: CGFloat = 4
     private static let horizontalReflowKey = "festival.bottom-search-horizontal-reflow"
     private let movingContents = NSHashTable<UIView>.weakObjects()
     private struct PaintedSpans {
@@ -162,10 +165,10 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
         }, for: .touchUpInside)
         let stack = UIStackView(arrangedSubviews: [icon, field, clearButton])
         stack.axis = .horizontal
-        stack.spacing = 8
+        stack.spacing = Self.contentSpacing
         stack.translatesAutoresizingMaskIntoConstraints = false
         glass.contentView.addSubview(stack)
-        let contentTrailing = stack.trailingAnchor.constraint(equalTo: glass.contentView.trailingAnchor, constant: -12)
+        let contentTrailing = stack.trailingAnchor.constraint(equalTo: glass.contentView.trailingAnchor, constant: -Self.contentInset)
         self.contentTrailing = contentTrailing
         clearWidth = clearButton.widthAnchor.constraint(equalToConstant: GlobalSearchField.clearTarget)
         NSLayoutConstraint.activate([
@@ -175,7 +178,7 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
             glass.trailingAnchor.constraint(equalTo: trailingAnchor),
             stack.topAnchor.constraint(equalTo: glass.contentView.topAnchor),
             stack.bottomAnchor.constraint(equalTo: glass.contentView.bottomAnchor),
-            stack.leadingAnchor.constraint(equalTo: glass.contentView.leadingAnchor, constant: 12),
+            stack.leadingAnchor.constraint(equalTo: glass.contentView.leadingAnchor, constant: Self.contentInset),
             contentTrailing,
             clearButton.heightAnchor.constraint(greaterThanOrEqualToConstant: GlobalSearchField.clearTarget),
         ])
@@ -222,7 +225,7 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
         if empty { clearWidth?.isActive = false }
         clearButton.isHidden = empty
         if !empty { clearWidth?.isActive = true }
-        contentTrailing?.constant = empty ? -12 : -4
+        contentTrailing?.constant = empty ? -Self.contentInset : -Self.clearTrailingInset
     }
 
     private func refreshIconSymbol() {
@@ -333,6 +336,9 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
     }
 
     /// Projects the editable width for a companion action group without laying out the page.
+    ///
+    /// Clear is always reserved, so typing cannot change whether the actions fit their
+    /// labels and resize the row (page-tools R31).
     func editableWidth(reserving actions: CGFloat) -> CGFloat {
         guard let view = host?.viewIfLoaded, let window = view.window, let layout = layoutProvider?(),
               bounds.width > 0, field.bounds.width > 0 else { return 0 }
@@ -349,7 +355,8 @@ final class UKBottomSearchField: UIView, UITextFieldDelegate, UIGestureRecognize
         return max(
             0,
             safeFrame.width - padding.leading - padding.trailing
-                - (bounds.width - field.bounds.width)
+                - (Self.contentInset + icon.intrinsicContentSize.width + Self.contentSpacing)
+                - (Self.contentSpacing + GlobalSearchField.clearTarget + Self.clearTrailingInset)
         )
     }
 

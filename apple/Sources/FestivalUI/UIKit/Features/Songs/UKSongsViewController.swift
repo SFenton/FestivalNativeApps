@@ -117,6 +117,9 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
     var songsByIdPayload: Int?
     var songsByIdCatalogRevision = -1
     var effectiveMode = SongSortMode.title
+    /// The sort whose unsearched list offered Quick Links. Their button keeps its place in
+    /// the search row, unavailable, while a search leaves too few sections to jump between.
+    var quickLinksSlotMode: SongSortMode?
     var lastReorderKey: [String] = []
     var lastSnapshotKey: [String] = []
     var pendingRefreshReason: InPlaceRefreshReason = .userIntentChange
@@ -301,7 +304,8 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
         view.addSubview(debugPublicationMarker)
         updateDebugPublicationMarker()
         #endif
-        view.addSubview(indexView)
+        // Inside the gate, the A–Z rail fades, ignores touches and leaves VoiceOver with the rows.
+        gate.contentView.addSubview(indexView)
         pageTopScrollEdge = UKScrollEdge(scrollView: collectionView)
         reflowSettleObserver = collectionView.ukScrollReflowOnSettle { [weak self] in
             self?.publicationScrollInteractionEnded()
@@ -582,6 +586,7 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
     }
 
     private func revealList() {
+        updateIndexVisibility()
         sectionBarNeedsUpdate()
         chromeGate.revealIfReady(presented.allowsBottomFilterRow)
         captureRenderedVisibleInputs()
