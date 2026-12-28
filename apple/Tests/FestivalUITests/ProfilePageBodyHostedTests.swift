@@ -166,6 +166,68 @@ struct ProfilePageBodyHostedTests {
         #expect(chart.fitsColumn(cardWidth: 391, traits: traits))
     }
 
+    /// The bars a chart shows, read from its pager's accessible range label ("Dec 9 – Dec 10").
+    private func visibleBars(_ chart: UIView, labels: [String]) -> Int? {
+        func texts(_ view: UIView) -> [String] {
+            ((view as? UILabel)?.accessibilityLabel.map { [$0] } ?? []) + view.subviews.flatMap(texts)
+        }
+        guard let text = texts(chart).first(where: { $0.hasPrefix("Showing ") })?.dropFirst("Showing ".count) else { return nil }
+        let ends = text.components(separatedBy: " – ").compactMap(labels.firstIndex(of:))
+        guard let first = ends.first, let last = ends.last else { return nil }
+        return last - first + 1
+    }
+
+    @Test("Rank history pages by its current width and keeps two bars on each side of a Duo")
+    func rankHistoryBarsFollowTheCurrentWidth() {
+        let points = (0..<10).map { index in
+            RankHistoryCharts.Point(
+                id: "2026-12-\(index + 10)", index: index, label: "Dec \(index + 10)", rank: 12,
+                value: 1_234_567, rankedAccountCount: 8_000
+            )
+        }
+        let labels = points.map(\.label)
+        var layout = DeviceLayout.standardPhone
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 951, height: 669))
+        let owner = UIViewController()
+        window.rootViewController = owner
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        let chart = UKRankHistoryChartView(
+            points: points, valueKind: .playerTotalScore, title: "Lead rank history",
+            identifierPrefix: "fst.test.rank-history", layoutProvider: { layout }
+        )
+        owner.view.addSubview(chart)
+        let width = chart.widthAnchor.constraint(equalToConstant: 600)
+        NSLayoutConstraint.activate([
+            width, chart.leadingAnchor.constraint(equalTo: owner.view.leadingAnchor),
+            chart.topAnchor.constraint(equalTo: owner.view.topAnchor),
+        ])
+        func bars(_ value: CGFloat, prepares: Bool) -> Int? {
+            width.constant = value
+            if prepares { chart.prepare(cardWidth: value) }
+            // One pass only: a second would hide a count taken from the previous width.
+            chart.setNeedsLayout()
+            owner.view.layoutIfNeeded()
+            return visibleBars(chart, labels: labels)
+        }
+        // Without a limit, each width gives the same count whatever the width before it was.
+        for prepares in [true, false] {
+            let wide = bars(600, prepares: prepares)
+            #expect((wide ?? 0) > 2)
+            #expect(bars(355, prepares: prepares) == 2)
+            #expect(bars(600, prepares: prepares) == wide)
+        }
+        for (pose, widths) in [(flat(), [408]), (book, [440, 355]), (flat(), [408])] as [(DeviceLayout, [CGFloat])] {
+            layout = pose
+            for value in widths { #expect(bars(value, prepares: true) == 2) }
+        }
+        // The plot stays one adjustable element, and its pager buttons keep their target size.
+        func elements(_ view: UIView) -> [UIView] { [view] + view.subviews.flatMap(elements) }
+        let buttons = elements(chart).compactMap { $0 as? UKRoundGlyphButton }
+        #expect(buttons.count == 4)
+        #expect(buttons.allSatisfy { $0.accessibilityLabel?.isEmpty == false && $0.bounds.width >= 44 && $0.bounds.height >= 44 })
+    }
+
     @Test("The rank history card pads its first and last rows, with or without a pager, at every text size",
           arguments: [UIContentSizeCategory.large, .accessibilityExtraExtraExtraLarge], [1, 12])
     func rankHistoryPadsItsCardVertically(category: UIContentSizeCategory, count: Int) throws {

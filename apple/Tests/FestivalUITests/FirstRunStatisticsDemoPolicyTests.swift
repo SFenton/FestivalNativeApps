@@ -1,5 +1,6 @@
 #if os(iOS)
 import Foundation
+import SwiftUI
 import Testing
 import UIKit
 @testable import FestivalCore
@@ -77,6 +78,55 @@ struct FirstRunStatisticsDemoPolicyTests {
         grid.maxRows = nil
         #expect(grid.visibleTileViews.count == originals.count)
         #expect(grid.tileViews.allSatisfy { view in originals.contains { $0 === view } })
+    }
+
+    @Test("Partially folding a Duo keeps a pane's tiles in two columns and reading order")
+    func bookPosePaneKeepsTwoColumns() throws {
+        var layout = DeviceLayout(
+            pose: .unfolded, orientation: .landscape, widthClass: .regular,
+            sectionChrome: .verticalBar(.trailing), contentArrangement: .stack,
+            overlayInsets: EdgeInsets(), foldFrame: nil, size: CGSize(width: 951, height: 669)
+        )
+        let grid = UKStatGridView(
+            tiles: FirstRunStatisticsSamples.overview,
+            scope: "tile", identifierPrefix: "test.statistics", layoutProvider: { layout }
+        )
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 951, height: 669))
+        let owner = UIViewController()
+        window.rootViewController = owner
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        owner.view.addSubview(grid)
+        let width = grid.widthAnchor.constraint(equalToConstant: 407)
+        NSLayoutConstraint.activate([
+            width, grid.leadingAnchor.constraint(equalTo: owner.view.leadingAnchor, constant: 16),
+            grid.topAnchor.constraint(equalTo: owner.view.topAnchor),
+        ])
+        func expectTwoColumns(_ gridWidth: CGFloat) {
+            width.constant = gridWidth
+            grid.prepare(width: gridWidth)
+            owner.view.layoutIfNeeded()
+            #expect(grid.columnCount(forWidth: gridWidth) == 2)
+            let frames = grid.tileViews.map { $0.convert($0.bounds, to: grid) }
+            #expect(Set(frames.map { $0.minX.rounded() }).count == 2)
+            // Source order is reading order: left, right, then the next row.
+            for (index, frame) in frames.enumerated() where index > 0 {
+                let previous = frames[index - 1]
+                #expect(index % 2 == 1 ? frame.minX > previous.maxX : frame.minY > previous.maxY)
+            }
+            for (tile, frame) in zip(grid.tileViews, frames) {
+                #expect(frame.width >= 44 && frame.height >= 44)
+                #expect(tile.isAccessibilityElement && tile.accessibilityLabel?.isEmpty == false)
+            }
+        }
+        expectTwoColumns(407)
+        layout = DeviceLayout(
+            pose: .partiallyFolded, orientation: .landscape, widthClass: .regular,
+            sectionChrome: .verticalBar(.trailing), contentArrangement: .stack,
+            overlayInsets: EdgeInsets(), foldFrame: CGRect(x: 465, y: 0, width: 20, height: 669),
+            size: CGSize(width: 951, height: 669)
+        )
+        expectTwoColumns(449)
     }
 
     @Test("Statistics grids and table contain only whole fitted content")

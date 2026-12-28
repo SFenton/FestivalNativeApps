@@ -504,6 +504,9 @@ final class UKRankHistoryChartView: UIView {
     private let rangeLabel = UKLabel(style: .footnote, monospacedDigit: true, lines: 0, alignment: .center)
     private var buttons: [UKRoundGlyphButton] = []
     private var chartWidth: CGFloat = 0
+    /// The most bars a page may show, or nil when only the width decides.
+    private var maximumBars: Int?
+    private let layoutProvider: () -> DeviceLayout
     private var start: Int?
     private let gestureDelegate = UKRankHistoryPagingGesture()
 
@@ -515,19 +518,22 @@ final class UKRankHistoryChartView: UIView {
     ///   - title: Accessibility title, e.g. "Band rank history".
     ///   - identifierPrefix: Identifier prefix for the chart and its pager buttons.
     ///   - initialCardWidth: Expected card width so the first frame already pages correctly.
+    ///   - layoutProvider: The window layout, for the iPhone Duo bar limit.
     init(
         points: [RankHistoryCharts.Point], valueKind: RankHistoryValueKind, title: String, identifierPrefix: String,
-        initialCardWidth: CGFloat = 0
+        initialCardWidth: CGFloat = 0, layoutProvider: @escaping () -> DeviceLayout = { .standardPhone }
     ) {
         self.points = points
         self.title = title
         self.valueKind = valueKind
         self.identifierPrefix = identifierPrefix
+        self.layoutProvider = layoutProvider
         plot = UKRankHistoryPlotView(identifier: "\(identifierPrefix).chart")
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         plot.setSeries(points, valueKind: valueKind, title: title)
         chartWidth = proposedPlotWidth(cardWidth: initialCardWidth, traits: traitCollection)
+        maximumBars = HingeColumns.maximumChartBars(width: initialCardWidth, layout: layoutProvider())
         build()
         reload(animated: false)
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (chart: UKRankHistoryChartView, _) in
@@ -674,7 +680,7 @@ final class UKRankHistoryChartView: UIView {
 
     private var paging: RankHistoryPaging {
         let size = chartWidth > 0 ? plot.pageFit(width: chartWidth, traits: traitCollection).count : points.count
-        return RankHistoryPaging(count: points.count, pageSize: size)
+        return RankHistoryPaging(count: points.count, pageSize: maximumBars.map { min($0, size) } ?? size)
     }
 
     private var currentStart: Int { paging.clamp(start ?? paging.latestStart) }
@@ -741,18 +747,17 @@ final class UKRankHistoryChartView: UIView {
     /// Updates the page capacity before the padded card row lays out.
     func prepare(cardWidth: CGFloat) {
         let measured = proposedPlotWidth(cardWidth: cardWidth, traits: traitCollection)
-        guard abs(measured - chartWidth) > 0.5 else { return }
+        let limit = HingeColumns.maximumChartBars(width: cardWidth, layout: layoutProvider())
+        guard abs(measured - chartWidth) > 0.5 || limit != maximumBars else { return }
         chartWidth = measured
+        maximumBars = limit
         reload(animated: false)
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        let measured = plot.bounds.width.rounded()
-        if measured > 0, abs(measured - chartWidth) > 0.5 {
-            chartWidth = measured
-            reload(animated: false)
-        }
+        // The nested plot still has its previous frame here, so its width is one resize behind.
+        if bounds.width > 0 { prepare(cardWidth: bounds.width) }
     }
 
     /// Uses the actual rank and date labels to decide if a proposed card can remain paired.
@@ -793,6 +798,7 @@ final class UKPlayerRankHistoryCardView: UIView, UKWidthDependent {
     private let host = UIView()
     private var chart: UKRankHistoryChartView?
     private let navigator: (any UKNavigating)?
+    private let layoutProvider: () -> DeviceLayout
     /// Called when the card's visibility or size may have changed (the page re-collects Quick Links).
     var onChange: (() -> Void)?
 
@@ -805,11 +811,15 @@ final class UKPlayerRankHistoryCardView: UIView, UKWidthDependent {
     ///   - accountId: Viewed account.
     ///   - instrument: Played, Settings-visible chart.
     ///   - preloaded: The page's finished history read, or nil to read here.
-    init(session: FestivalSession, accountId: String, instrument: Instrument, preloaded: PlayerRankHistoryCard.Phase?, navigator: (any UKNavigating)? = nil) {
+    ///   - navigator: Opens routes from the status row.
+    ///   - layoutProvider: The window layout, for the iPhone Duo bar limit.
+    init(session: FestivalSession, accountId: String, instrument: Instrument, preloaded: PlayerRankHistoryCard.Phase?, navigator: (any UKNavigating)? = nil,
+         layoutProvider: @escaping () -> DeviceLayout = { .standardPhone }) {
         self.session = session
         self.accountId = accountId
         self.instrument = instrument
         self.navigator = navigator
+        self.layoutProvider = layoutProvider
         phase = preloaded ?? .loading
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
@@ -890,7 +900,7 @@ final class UKPlayerRankHistoryCardView: UIView, UKWidthDependent {
             let chart = UKRankHistoryChartView(
                 points: RankHistoryCharts.points(snapshots), valueKind: .playerTotalScore,
                 title: "\(instrument.label) rank history", identifierPrefix: "fst.player.rank-history.\(instrument.rawValue)",
-                initialCardWidth: cardWidth
+                initialCardWidth: cardWidth, layoutProvider: layoutProvider
             )
             self.chart = chart
             section.setRows([chart])

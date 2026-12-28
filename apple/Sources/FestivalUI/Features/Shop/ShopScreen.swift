@@ -941,11 +941,12 @@ enum ShopArtworkPrimePolicy {
 /// Column count for the Item Shop grid.
 ///
 /// A landscape inner display keeps an even grid count through flat and book poses.
-/// A flat portrait inner display uses every card that fits the measured width.
+/// A portrait inner display, flat or partially folded, uses every card that fits the
+/// measured width: its fold is horizontal, so no column meets it.
 enum ShopGridPolicy {
     /// Narrowest card in the adaptive grid.
     static let minimumCardWidth: CGFloat = 210
-    /// Narrowest adaptive card on a flat inner display, including portrait.
+    /// Narrowest adaptive card on the inner display, flat or partially folded.
     static let minimumInnerCardWidth: CGFloat = 190
     /// Narrowest card on each side of a book-pose fold (``HingeGrid``): the trailing
     /// side, narrowed by the vertical bar, keeps two cards (pattern `hinge-columns`).
@@ -955,19 +956,19 @@ enum ShopGridPolicy {
 
     /// The adaptive card minimum for this layout.
     static func minimumCardWidth(for layout: DeviceLayout) -> CGFloat {
-        layout.pose == .unfolded ? minimumInnerCardWidth : minimumCardWidth
+        layout.pose == .unfolded || layout.pose == .partiallyFolded ? minimumInnerCardWidth : minimumCardWidth
     }
 
-    /// The even column count on the inner display, unless fully open in portrait.
+    /// The even column count on the landscape inner display.
     ///
     /// - Parameters:
     ///   - width: The grid's measured width (0 before the first layout pass).
     ///   - layout: Current `\.deviceLayout`.
-    /// - Returns: 2, 4, … on the Duo inner display (flat or partially folded), or nil
-    ///   for the adaptive grid (other windows, unmeasured, or room for one column only).
+    /// - Returns: 2, 4, … on the landscape Duo inner display (flat or partially folded), or
+    ///   nil for the adaptive grid (portrait, other windows, unmeasured, or room for one column only).
     static func evenColumnCount(width: CGFloat, layout: DeviceLayout) -> Int? {
         guard layout.pose == .unfolded || layout.pose == .partiallyFolded, width > 0 else { return nil }
-        if layout.pose == .unfolded, layout.orientation == .portrait { return nil }
+        if layout.orientation == .portrait { return nil }
         let fit = MacKeyboardPolicy.adaptiveColumns(width: width, minimum: minimumInnerCardWidth, spacing: spacing)
         guard fit >= 2 else { return nil }
         return fit - fit % 2
@@ -978,7 +979,7 @@ enum ShopGridPolicy {
     /// - Parameters:
     ///   - width: The grid's measured width.
     ///   - layout: Current `\.deviceLayout`.
-    /// - Returns: The even count on the Duo inner display, else the adaptive count.
+    /// - Returns: The even count on the landscape Duo inner display, else the adaptive count.
     static func columnCount(width: CGFloat, layout: DeviceLayout) -> Int {
         evenColumnCount(width: width, layout: layout)
             ?? MacKeyboardPolicy.adaptiveColumns(width: width, minimum: minimumCardWidth(for: layout), spacing: spacing)
