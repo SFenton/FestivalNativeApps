@@ -28,6 +28,10 @@ public struct QuickLinkSection: Identifiable, Hashable, Sendable {
     /// Spoken name when the short visible `title` relies on its indented parent for
     /// context (e.g. "Rank History" under "Lead" is spoken "Lead Rank History").
     public let spokenTitle: String?
+    /// Whether the section starts on the same line as the one before it (two one-song
+    /// Songs sections side by side). It is a jump target like any other, but scrolling
+    /// alone names the line's first section.
+    public var sharesPreviousLine = false
 
     /// VoiceOver name for menu rows and the rotor: `spokenTitle`, else `title`.
     public var accessibilityTitle: String { spokenTitle ?? title }
@@ -204,7 +208,7 @@ public enum QuickLinks {
     ///
     /// The last section, in display order, whose top has crossed the activation
     /// line wins; sections without a known frame (not yet laid out by a lazy
-    /// container) are skipped. With no section past the line, the first wins.
+    /// container) and sections beside an earlier one are skipped. With no section past the line, the first wins.
     ///
     /// - Parameters:
     ///   - sections: Display-ordered sections.
@@ -219,7 +223,7 @@ public enum QuickLinks {
         guard var active = sections.first?.id else { return nil }
         let threshold = activationOffset + 1
         for section in sections {
-            guard let frame = frames[section.id] else { continue }
+            guard !section.sharesPreviousLine, let frame = frames[section.id] else { continue }
             if frame.minY <= threshold {
                 active = section.id
             } else {

@@ -138,15 +138,47 @@ extension UKSongsViewController: UKContentColumnProviding {
         section.interGroupSpacing = 4
         section.contentInsets = songRowInsets
         if groups != nil {
-            let header = NSCollectionLayoutBoundarySupplementaryItem(
-                layoutSize: NSCollectionLayoutSize(widthDimension: fullWidth, heightDimension: .estimated(32)),
-                elementKind: UKSongsSectionHeaderView.kind, alignment: .top
-            )
-            pinSongsSectionHeader(header)
-            section.boundarySupplementaryItems = [header]
+            section.boundarySupplementaryItems = sectionHeaders(sharesLine: id.groupKeys.count == 2 && columns == 2)
             section.supplementariesFollowContentInsets = false
         }
         return section
+    }
+
+    /// The pinned titles of one line: a full-width title, or one over each card when two
+    /// one-song sections share it. Both pin and push out together because they bound the
+    /// same collection section.
+    private func sectionHeaders(sharesLine: Bool) -> [NSCollectionLayoutBoundarySupplementaryItem] {
+        func header(
+            _ kind: String, width: NSCollectionLayoutDimension, alignment: NSRectAlignment
+        ) -> NSCollectionLayoutBoundarySupplementaryItem {
+            let header = NSCollectionLayoutBoundarySupplementaryItem(
+                layoutSize: NSCollectionLayoutSize(widthDimension: width, heightDimension: .estimated(32)),
+                elementKind: kind, alignment: alignment
+            )
+            pinSongsSectionHeader(header)
+            return header
+        }
+        let insets = songRowInsets
+        let content = songRowFrame.width
+        guard sharesLine, content > 0 else {
+            return [header(UKSongsSectionHeaderView.kind, width: .fractionalWidth(1), alignment: .top)]
+        }
+        // Each title keeps the page's leading margin before its own card, so both texts
+        // start the same distance inside their cards, flat or around a book fold.
+        let card = cellWidth(at: IndexPath(item: 1, section: 0))
+        let trailing = insets.leading + card + insets.trailing
+        let leading = insets.leading + content + insets.trailing - trailing
+        return [
+            header(UKSongsSectionHeaderView.kind, width: .absolute(leading), alignment: .topLeading),
+            header(UKSongsSectionHeaderView.trailingKind, width: .absolute(trailing), alignment: .topTrailing),
+        ]
+    }
+
+    /// Width a title keeps clear of the A–Z rail; a shared line's leading title ends before it.
+    private func headerTrailingReserve(kind: String, section: Int) -> CGFloat {
+        let ids = dataSource.snapshot().sectionIdentifiers
+        let shared = songColumns == 2 && ids.indices.contains(section) && ids[section].groupKeys.count == 2
+        return shared && kind == UKSongsSectionHeaderView.kind ? 0 : scrubberExtraInset
     }
 
     private func estimatedSongRowHeight(section: Int, columns: Int) -> CGFloat {
@@ -196,17 +228,40 @@ extension UKSongsViewController: UKContentColumnProviding {
             }
         }
 
-        let headerRegistration = UICollectionView.SupplementaryRegistration<UKSongsSectionHeaderView>(
-            elementKind: UKSongsSectionHeaderView.kind
-        ) { [weak self] header, _, indexPath in
-            guard let self, case let ids = self.dataSource.snapshot().sectionIdentifiers, ids.indices.contains(indexPath.section), case let id = ids[indexPath.section],
-                  case let .group(key) = id, let group = self.groups?.first(where: { "\($0.id)" == key }) else { return }
-            header.trailingReserve = self.scrubberExtraInset
-            header.configure(group: group)
+        let headerRegistrations = Dictionary(uniqueKeysWithValues: UKSongsSectionHeaderView.kinds.enumerated().map { column, kind in
+            (kind, UICollectionView.SupplementaryRegistration<UKSongsSectionHeaderView>(
+                elementKind: kind
+            ) { [weak self] header, _, indexPath in
+                guard let self, let group = self.sectionGroup(at: IndexPath(item: column, section: indexPath.section)) else { return }
+                header.trailingReserve = self.headerTrailingReserve(kind: kind, section: indexPath.section)
+                header.configure(group: group, trailing: column == 1)
+            })
+        })
+        dataSource.supplementaryViewProvider = { collection, kind, indexPath in
+            headerRegistrations[kind].map {
+                collection.dequeueConfiguredReusableSupplementary(using: $0, for: indexPath)
+            }
         }
-        dataSource.supplementaryViewProvider = { collection, _, indexPath in
-            collection.dequeueConfiguredReusableSupplementary(using: headerRegistration, for: indexPath)
-        }
+    }
+
+    /// The titled section a line's card or title belongs to.
+    ///
+    /// - Parameter indexPath: The line and the card's position in it.
+    /// - Returns: The section; on a line with one title, that one for every card.
+    private func sectionGroup(at indexPath: IndexPath) -> SongsListGroup? {
+        let ids = dataSource.snapshot().sectionIdentifiers
+        guard ids.indices.contains(indexPath.section) else { return nil }
+        let keys = ids[indexPath.section].groupKeys
+        let key = keys.count == 2 && indexPath.item == 1 ? keys[1] : keys.first
+        return groups?.first { "\($0.id)" == key }
+    }
+
+    /// The section name spoken with a card, only where two sections share its line.
+    private func sharedLineSectionName(at indexPath: IndexPath) -> String? {
+        let ids = dataSource.snapshot().sectionIdentifiers
+        guard ids.indices.contains(indexPath.section), ids[indexPath.section].groupKeys.count == 2,
+              let group = sectionGroup(at: indexPath) else { return nil }
+        return "In \(group.spokenLabel ?? group.label)"
     }
 
     /// The observed shell layout updates these rows when the display or rail changes.
@@ -305,6 +360,7 @@ extension UKSongsViewController: UKContentColumnProviding {
         var input = rowInput(for: song, context: row)
         input.profilePanelFoldBand = profilePanelFoldBand
         cell.configure(input, width: cellWidth(at: indexPath), traits: collectionView.traitCollection)
+        cell.sectionName = sharedLineSectionName(at: indexPath)
         cell.onOpen = { [weak self, songId] in
             guard let self else { return }
             self.open(self.songsById[songId] ?? song)
@@ -553,23 +609,56 @@ extension UKSongsViewController: UKContentColumnProviding {
 
     // MARK: Snapshot
 
-    private func applySnapshot(pipeline: SongsPipeline) {
+    /// The notices and song sections for the current column count. One-song neighbours
+    /// share a section, and so a line, in two columns (``WideColumns/sectionLines(sizes:columns:)``).
+    private func makeSnapshot() -> NSDiffableDataSourceSnapshot<UKSongsSectionID, UKSongsItem> {
+        sectionLineColumns = songColumns
         var snapshot = NSDiffableDataSourceSnapshot<UKSongsSectionID, UKSongsItem>()
         if !disclosures.isEmpty {
             snapshot.appendSections([.notices])
             snapshot.appendItems(disclosures.map { .notice(UKSongsDisclosureKind($0)) }, toSection: .notices)
         }
         if let groups {
-            for group in groups {
-                let id = UKSongsSectionID.group("\(group.id)")
+            for line in WideColumns.sectionLines(sizes: groups.map(\.songs.count), columns: sectionLineColumns) {
+                let id = UKSongsSectionID.group(
+                    "\(groups[line.lowerBound].id)", beside: line.count == 2 ? "\(groups[line.lowerBound + 1].id)" : nil
+                )
                 snapshot.appendSections([id])
-                snapshot.appendItems(group.songs.map { .song($0.songId) }, toSection: id)
+                snapshot.appendItems(groups[line].flatMap(\.songs).map { .song($0.songId) }, toSection: id)
             }
         } else {
             snapshot.appendSections([.group("all")])
             snapshot.appendItems(visibleSongs.map { .song($0.songId) }, toSection: .group("all"))
         }
-        let key = snapshot.sectionIdentifiers.map { "\($0)" } + snapshot.itemIdentifiers.map { "\($0)" }
+        return snapshot
+    }
+
+    private static func snapshotKey(
+        _ snapshot: NSDiffableDataSourceSnapshot<UKSongsSectionID, UKSongsItem>
+    ) -> [String] {
+        snapshot.sectionIdentifiers.map { "\($0)" } + snapshot.itemIdentifiers.map { "\($0)" }
+    }
+
+    /// Re-pairs one-song sections after a rotation, resize or text-size change alters the
+    /// column count. Songs and their order stay the same; only the lines change.
+    func regroupSectionLinesIfNeeded() {
+        guard presented.isList, groups != nil, dataSource != nil, !lastSnapshotKey.isEmpty,
+              songColumns != sectionLineColumns else { return }
+        var snapshot = makeSnapshot()
+        let key = Self.snapshotKey(snapshot)
+        guard key != lastSnapshotKey else { return }
+        lastSnapshotKey = key
+        sectionLandingAnchor = nil
+        cancelSongArtworkPrefetches()
+        rebuildSongArtworkLookahead(from: snapshot)
+        snapshot.reconfigureItems(snapshot.itemIdentifiers)
+        UIView.performWithoutAnimation { dataSource.apply(snapshot, animatingDifferences: false) }
+        configureQuickLinksAndIndex(pipeline: makePipeline())
+    }
+
+    private func applySnapshot(pipeline: SongsPipeline) {
+        var snapshot = makeSnapshot()
+        let key = Self.snapshotKey(snapshot)
         let layoutChanged = refreshSongLayout(animated: true)
         let disclosuresChanged = disclosures != lastDisclosures
         let reorderKey = [settings.sortMode.rawValue, String(settings.sortAscending), pipeline.filterAccessibilityValue, instrument?.rawValue ?? "", settledSearch]
@@ -722,10 +811,11 @@ extension UKSongsViewController: UKContentColumnProviding {
         guard fit != previous else { return false }
         let hadLayout = previous != nil
         lastGridFit = fit
-        for case let header as UKSongsSectionHeaderView in collectionView.visibleSupplementaryViews(
-            ofKind: UKSongsSectionHeaderView.kind
-        ) {
-            header.trailingReserve = scrubberExtraInset
+        for kind in UKSongsSectionHeaderView.kinds {
+            for path in collectionView.indexPathsForVisibleSupplementaryElements(ofKind: kind) {
+                let header = collectionView.supplementaryView(forElementKind: kind, at: path) as? UKSongsSectionHeaderView
+                header?.trailingReserve = headerTrailingReserve(kind: kind, section: path.section)
+            }
         }
         let animates = hadLayout && animated && !UKAccessibility.reduceMotion
             && !UIAccessibility.isReduceMotionEnabled
@@ -738,7 +828,9 @@ extension UKSongsViewController: UKContentColumnProviding {
                 trace?.begin(leading: leading, trailing: trailing)
             } else { nil }
             #endif
-            collectionView.refitHorizontalColumns(animated: animates)
+            collectionView.refitHorizontalColumns(
+                animated: animates, supplementaryKinds: [UKSongsSectionHeaderView.trailingKind]
+            )
             #if DEBUG
             if let generation { trace?.finish(generation: generation, completed: true) }
             #endif
