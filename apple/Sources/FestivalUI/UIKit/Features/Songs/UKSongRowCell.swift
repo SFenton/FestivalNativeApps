@@ -335,6 +335,12 @@ final class UKSongRowCell: UICollectionViewCell, UKBindingKeyed {
 
     deinit { if let voiceOver { NotificationCenter.default.removeObserver(voiceOver) } }
 
+    /// The section spoken with the card when two sections share its line, where reading
+    /// order alone (both titles, then both cards) doesn't say which title it belongs to.
+    var sectionName: String? {
+        didSet { if sectionName != oldValue { refreshRowAccessibility() } }
+    }
+
     // MARK: Configure
 
     /// Fills the cell.
@@ -400,6 +406,7 @@ final class UKSongRowCell: UICollectionViewCell, UKBindingKeyed {
         shopLink = nil
         rowIdentifierOverride = nil
         rowOpens = true
+        sectionName = nil
         updateSectionFade(frame: .zero, edge: nil, visibleTop: 0, fadeDepth: 0)
     }
 
@@ -570,6 +577,7 @@ final class UKSongRowCell: UICollectionViewCell, UKBindingKeyed {
             identifier: rowIdentifierOverride ?? (row.input?.shopOffer == nil ? "fst.songs.row.\(songId)" : "fst.shop.row.\(songId)"),
             label: row.spokenParts.joined(separator: ", "), traits: rowOpens ? .button : .staticText, frame: card.frame
         )
+        rowProxy.accessibilityValue = sectionName
         rowProxy.onActivate = { [weak self] in self?.onOpen?() }
     }
 

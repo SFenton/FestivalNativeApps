@@ -1,4 +1,5 @@
 import CoreGraphics
+import FestivalCore
 import SwiftUI
 import Testing
 @testable import FestivalUI
@@ -162,6 +163,60 @@ private let grid = HorizontalSpan(minX: 16, maxX: 851)
     let (count, width) = flat.metrics(for: grid.width)
     #expect(flat.columnFrames(for: grid.width).count == count)
     #expect(flat.columnFrames(for: grid.width).allSatisfy { $0.width == width })
+}
+
+@Test func statGridsOnOneScreenOfABookPoseStayAtTwoColumns() {
+    func layout(_ pose: DeviceLayout.Pose, size: CGSize = CGSize(width: 951, height: 669), fold: CGRect?) -> DeviceLayout {
+        DeviceLayout(
+            pose: pose, orientation: size.width > size.height ? .landscape : .portrait, widthClass: .regular,
+            sectionChrome: .verticalBar(.trailing), contentArrangement: .stack,
+            overlayInsets: EdgeInsets(), foldFrame: fold, size: size
+        )
+    }
+    func count(_ width: CGFloat, _ layout: DeviceLayout) -> Int {
+        StatGridColumns.count(
+            forWidth: Double(width), maximumColumns: HingeColumns.maximumStatColumns(width: width, layout: layout)
+        )
+    }
+    let book = layout(.partiallyFolded, fold: fold)
+    // The wider leading pane passes the 436 pt three-column width; both panes keep two.
+    #expect(StatGridColumns.count(forWidth: 449) == 3)
+    #expect(count(449, book) == 2)
+    #expect(count(366, book) == 2)
+    // Flat panes already have two; a grid across both screens keeps its own rule.
+    let flat = layout(.unfolded, fold: nil)
+    #expect(count(407, flat) == 2)
+    #expect(count(grid.width, flat) == 4)
+    #expect(count(grid.width, book) == 4)
+    // A horizontal fold (portrait) and an ordinary window are unaffected.
+    let portrait = layout(
+        .partiallyFolded, size: CGSize(width: 669, height: 951), fold: CGRect(x: 0, y: 465, width: 669, height: 20)
+    )
+    #expect(count(449, portrait) == 3)
+    #expect(count(449, .standardPhone) == 3)
+}
+
+@Test func rankHistoryChartsOnOneSideOfALandscapeDuoShowAtMostTwoBars() {
+    func layout(_ pose: DeviceLayout.Pose, size: CGSize = CGSize(width: 951, height: 669), fold: CGRect? = nil) -> DeviceLayout {
+        DeviceLayout(
+            pose: pose, orientation: size.width > size.height ? .landscape : .portrait, widthClass: .regular,
+            sectionChrome: .verticalBar(.trailing), contentArrangement: .stack,
+            overlayInsets: EdgeInsets(), foldFrame: fold, size: size
+        )
+    }
+    let flat = layout(.unfolded), book = layout(.partiallyFolded, fold: fold)
+    for width in [355, 408, 440] as [CGFloat] {
+        #expect(HingeColumns.maximumChartBars(width: width, layout: flat) == 2)
+        #expect(HingeColumns.maximumChartBars(width: width, layout: book) == 2)
+    }
+    // A chart across both sides, a portrait display and other windows keep the width rule.
+    #expect(HingeColumns.maximumChartBars(width: grid.width, layout: flat) == nil)
+    let tall = CGSize(width: 669, height: 951)
+    #expect(HingeColumns.maximumChartBars(width: 308, layout: layout(.unfolded, size: tall)) == nil)
+    #expect(HingeColumns.maximumChartBars(
+        width: 308, layout: layout(.partiallyFolded, size: tall, fold: CGRect(x: 0, y: 465, width: 669, height: 20))
+    ) == nil)
+    #expect(HingeColumns.maximumChartBars(width: 400, layout: .standardPhone) == nil)
 }
 
 @Test func adaptiveGridsWithTwoFlatColumnsAlwaysSplitAtTheFold() throws {

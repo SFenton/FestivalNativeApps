@@ -361,7 +361,9 @@ final class UKProfileColumnGrid: UIView, UKWidthDependent {
             return proposed
         case let .stat(minimumTile, minimumColumns):
             count = StatGridColumns.count(
-                forWidth: Double(width), minimumTileWidth: minimumTile, spacing: Double(spacing), minimumColumns: minimumColumns
+                forWidth: Double(width), minimumTileWidth: minimumTile, spacing: Double(spacing),
+                minimumColumns: minimumColumns,
+                maximumColumns: HingeColumns.maximumStatColumns(width: width, layout: layout)
             )
             band = hingeBand(in: layout, minimumSide: max(CGFloat(minimumTile), HingeColumns.minimumSide))
             perSide = .fit(minimum: CGFloat(minimumTile))

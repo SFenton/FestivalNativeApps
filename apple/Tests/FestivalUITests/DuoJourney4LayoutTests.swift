@@ -17,6 +17,12 @@ private let innerPortrait = DeviceLayout.resolve(LayoutSignals(
     size: CGSize(width: 669, height: 951), widthClass: .regular, heightClass: .regular, hinge: .fullyOpen
 ))
 
+/// iPhone Duo inner display, partially folded in portrait: a horizontal fold.
+private let innerHalfPortrait = DeviceLayout.resolve(LayoutSignals(
+    size: CGSize(width: 669, height: 951), widthClass: .regular, heightClass: .regular,
+    hinge: .partiallyOpen, divisions: [CGRect(x: 0, y: 463, width: 669, height: 24)]
+))
+
 /// iPhone Duo inner display, book pose: a vertical fold down the middle.
 private let innerBook = DeviceLayout.resolve(LayoutSignals(
     size: CGSize(width: 951, height: 669), widthClass: .regular, heightClass: .regular,
@@ -39,15 +45,18 @@ private let iPad = DeviceLayout.resolve(LayoutSignals(
 
 // MARK: - S1 Item Shop grid
 
-/// The inner display balances the book and flat landscape layouts, while flat portrait
-/// fits a third card only when the measured space keeps all three at the inner-display minimum.
-@Test func shopGridBalancesTheHingeWithoutWastingFlatPortraitSpace() {
+/// The inner display balances the book and flat landscape layouts, while portrait, flat or
+/// partially folded, fits a third card only when the measured space keeps all three at the inner-display minimum.
+@Test func shopGridBalancesTheHingeWithoutWastingPortraitSpace() {
     // Grid widths: window minus the 84 pt bar and 2 × 16 pt padding.
     #expect(ShopGridPolicy.evenColumnCount(width: 835, layout: innerLandscape) == 4)
     #expect(ShopGridPolicy.evenColumnCount(width: 835, layout: innerBook) == 4)
-    #expect(ShopGridPolicy.columnCount(width: 637, layout: innerPortrait) == 3)
-    #expect(ShopGridPolicy.columnCount(width: 594, layout: innerPortrait) == 3)
-    #expect(ShopGridPolicy.columnCount(width: 593, layout: innerPortrait) == 2)
+    #expect(innerHalfPortrait.pose == .partiallyFolded && innerHalfPortrait.orientation == .portrait)
+    for portrait in [innerPortrait, innerHalfPortrait] {
+        #expect(ShopGridPolicy.columnCount(width: 637, layout: portrait) == 3)
+        #expect(ShopGridPolicy.columnCount(width: 594, layout: portrait) == 3)
+        #expect(ShopGridPolicy.columnCount(width: 593, layout: portrait) == 2)
+    }
     #expect(ShopGridPolicy.columnCount(width: 835, layout: innerLandscape) == 4)
     // The adaptive grid would have drawn 3 columns there (one across the fold).
     #expect(ShopGridPolicy.columnCount(width: 835, layout: .standardPhone) == 3)
