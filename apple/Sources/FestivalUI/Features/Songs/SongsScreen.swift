@@ -1845,9 +1845,11 @@ private struct SongsNavigationSubtitle: ViewModifier {
         #if os(macOS)
         content.toolbar {
             ToolbarItem(placement: .navigation) {
-                SongsHeaderSubtitleView(
-                    subtitle: subtitle, status: status, revealRevision: revealRevision
-                )
+                MacToolbarStatusItem("Songs") {
+                    SongsHeaderSubtitleView(
+                        subtitle: subtitle, status: status, revealRevision: revealRevision
+                    )
+                }
             }
         }
         #else

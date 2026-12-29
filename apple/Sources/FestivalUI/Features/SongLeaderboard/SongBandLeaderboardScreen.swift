@@ -366,7 +366,14 @@ struct SongBandLeaderboardContent: View {
                 settledKey = nil
                 state = .failed(.offlineUnavailable(.profileDetailRequiresConnection(.bandSongLeaderboard)))
             } else {
-                Task { await load() }
+                // Coming online (also the first reading after launch) refreshes loaded rows in place.
+                Task {
+                    if case .loaded = state {
+                        await InPlaceRefreshTask.run { await load() }
+                    } else {
+                        await load()
+                    }
+                }
             }
         }
         .task(id: requestKey) { await load() }

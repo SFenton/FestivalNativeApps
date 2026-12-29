@@ -399,10 +399,22 @@ public enum MacWindowMetrics {
 struct MacGlobalToolbarItems: ToolbarContent {
     let model: MacAppModel
 
+    /// The sync item's tooltip: what the glyph means now, nothing while the item is empty.
+    static func syncHelp(_ mode: SyncHeaderIndicatorMode) -> String {
+        switch mode {
+        case .hidden: ""
+        case .syncing: "Syncing"
+        case .offline: "Offline"
+        }
+    }
+
     var body: some ToolbarContent {
         ToolbarItem(placement: .primaryAction) {
-            FestivalNavSyncIndicator(mode: model.session.syncActivity.indicatorMode,
-                hidesImmediately: model.session.syncActivity.indicatorHidesImmediately)
+            MacToolbarStatusItem("Sync Status") {
+                FestivalNavSyncIndicator(mode: model.session.syncActivity.indicatorMode,
+                    hidesImmediately: model.session.syncActivity.indicatorHidesImmediately)
+            }
+            .help(Self.syncHelp(model.session.syncActivity.indicatorMode))
         }
         .syncIndicatorItemBackground()
         ToolbarItemGroup(placement: .primaryAction) {

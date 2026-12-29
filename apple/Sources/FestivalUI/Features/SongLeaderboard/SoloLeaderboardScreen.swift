@@ -354,6 +354,10 @@ struct SoloLeaderboardScreen: View {
                 await loadPage()
             } else if let lastRequest, lastRequest != requestKey {
                 await loadPage()
+            } else if lastRequest == nil {
+                // Opened with its rows: they answer this request, so a failed refresh keeps them.
+                lastRequest = requestKey
+                settledKey = requestKey
             }
         }
         .task(id: session.syncToken(for: [.publication, .offlineData])) {
@@ -376,7 +380,14 @@ struct SoloLeaderboardScreen: View {
                 settledKey = nil
                 state = .failed(.offlineUnavailable(.profileDetailRequiresConnection(.soloSongLeaderboard)))
             } else {
-                Task { await loadPage() }
+                // Coming online (also the first reading after launch) refreshes loaded rows in place.
+                Task {
+                    if case .loaded = state {
+                        await InPlaceRefreshTask.run { await loadPage() }
+                    } else {
+                        await loadPage()
+                    }
+                }
             }
         }
     }
