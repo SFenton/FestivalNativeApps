@@ -417,14 +417,15 @@ public enum PublicationSessionReducer {
         case let .applyPlayerRefreshFailure(identity, request, seq, started, issue, message, coherent, observation, source, load, error):
             guard s.profileRequestRevision == request, seq > s.committedSelectedProfileReadSeq, s.selectedPlayer == identity,
                   s.publicationId == started else { return .playerRefreshDecision(committed: false, clearScores: false, restoreRetained: false, bumpPlayerScores: false) }
-            let previous = s.playerLoadState
             s.committedSelectedProfileReadSeq = seq
             if coherent {
                 s.selectedPlayerScoreObservation = observation; s.selectedPlayerScoreSourceIsLocal = source; s.playerLoadState = load; s.playerError = error
             } else {
                 s.selectedPlayerScoreObservation = nil; s.selectedPlayerScoreSourceIsLocal = false; s.playerLoadState = .failed(issue); s.playerError = message
             }
-            return .playerRefreshDecision(committed: true, clearScores: !coherent, restoreRetained: coherent, bumpPlayerScores: previous != s.playerLoadState)
+            // `load` is the state before the read, not the `.loading` it set. Pages reload when these scores change, so
+            // calling a repeated failure a change made them read the same failing profile without end.
+            return .playerRefreshDecision(committed: true, clearScores: !coherent, restoreRetained: coherent, bumpPlayerScores: load != s.playerLoadState)
         case let .propagateSelectedPlayerProfileRead(account, payload, identity, revision, seq, valid):
             guard let selected = s.selectedPlayer, selected == identity, s.selectionRevision == revision,
                   selected.accountId.caseInsensitiveCompare(account) == .orderedSame else { return .profilePropagation(applied: false, clearScores: false, superseded: false, bumpPlayerScores: false) }

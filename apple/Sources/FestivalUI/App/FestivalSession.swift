@@ -1226,7 +1226,7 @@ final class FestivalSession {
                   requestReadSeq > committedSelectedProfileReadSeq,
                   selectedPlayer == identity else { return }
             let commitPreviousSignature = playerScoreSignature
-            let commitPreviousLoadState = playerLoadState
+            let commitPreviousLoadState = retainedLoadState
             let outcome = dispatchPublication(.applyPlayerRefreshFailure(identity: identity, requestRevision: requestRevision,
                 requestReadSeq: requestReadSeq, startedPublicationId: startedPublicationId, issue: ServiceIssue(error),
                 errorDescription: error.localizedDescription, hasCoherentRetained: hasCoherentRetained, retainedObservation: retainedObservation,
