@@ -27,8 +27,12 @@ Helpers: `apple/Tests/FestivalUITests/NativeHostedSnapshot.swift`; self-tests in
 
 ## Settling rule (parallel runs)
 
-Under `swift test --parallel` every hosted test shares one main actor, which runs ~99% busy for most of the ~3-minute bundle. A wait that takes 3 s alone can take 80 s there, and a `.task` load moves just as slowly. So:
+Run the whole macOS suite with `python3 tools/swift_tests.py`, as `apple-ci` does. It caps how many tests run at once, and it fails a run in which any bundle ends without its "Test run with N tests" line. **`swift test`'s exit status alone is not evidence:** from 20 December 2026 the UI bundle ended part-way with status 0 on every run, and nothing reported it.
 
+Every hosted test shares one main actor. Uncapped, about 2,000 tests start together, the main actor runs ~99% busy, and a wait that takes 3 s alone can take 80 s; a `.task` load moves just as slowly. The cap shortens this but does not remove it. So:
+
+- **Never send AppKit a click or press that starts a tracking loop**, and never call `NSApplication.nextEvent` or `postEvent` from a test. Either can stop the main run loop, which ends the process with status 0 and drops every test left. For a segmented control set `selectedSegment` and `sendAction`; for a real click use `nativeHostedClick`, which posts its mouse-up only from inside the tracking loop.
+- **Take a "nothing was read again" baseline after reads go quiet**, not when the rows appear: a page can re-read once after its first load (`settledShopReads`).
 - **Wait on a condition, never on time.** The condition is the final text, an accessibility identifier, a toolbar item, a transport's `requests(atLeast:)` or a `ManualTestClock` sleeper. Do not use a fixed sleep or a `clock.now < deadline` loop.
 - **Bound every wait in poll time.** `nativeHostedSettle` and `NativeHostedPollBudget` charge the sleeps they request and their own work but not the delay before each poll resumes, so starvation stretches the wait instead of spending its budget, while an expensive loop still stops after about its bound. (A first version charged only the sleeps. On `apple-ci` a reveal loop that walked the accessibility tree for ~100 ms every 20 ms then ran for 22 minutes before it failed.) The bound is a hang guard: give it at least 20 s (60 s for a full page with many reads), never a tight value.
 - **Keep each main-actor turn cheap**, because one slow capture delays every other test's turn. Profile with `sample <swiftpm-testing-helper pid>` during a full run. Usual causes are translucent layers (next table) and per-pixel `NSColor` loops.

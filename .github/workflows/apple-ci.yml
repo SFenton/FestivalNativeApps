@@ -84,8 +84,8 @@ jobs:
           for v in BANDS COMPETE DUO FILTER FIRST_RUN HISTORY LEADERBOARDS LICENSES PATH PROFILE RIVALS SECTION_INDEX SETTINGS SHELL SHOP SONG_ROW SONGS SORT SUGGESTIONS WHATS_NEW; do echo "FST_${v}_RENDER_OUT=$RUNNER_TEMP/renders" >> "$GITHUB_ENV"; done
       - name: Swift unit tests (macOS host, no simulator)
         id: unit
-        working-directory: apple
-        run: swift test --parallel --enable-code-coverage
+        # Caps how many hosted tests share the main thread, and fails when a test bundle ends early with status 0.
+        run: python3 tools/swift_tests.py --enable-code-coverage
       - name: Animation-evidence tests, alone
         # Their evidence is rendered animation frames (#327). The parallel bundle starves the shared main actor, so
         # there they end at their 10 s evidence deadline as intermittent known issues; alone they are judged
