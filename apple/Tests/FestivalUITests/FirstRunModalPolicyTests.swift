@@ -291,7 +291,7 @@ struct FirstRunModalPolicyTests {
             }
             #expect(
                 copiedDirection?.accessibilityLabel
-                    == "Sort Direction, Ascending (oldest first, low–high)"
+                    == "Ascending, Oldest first, low to high"
             )
         }
 

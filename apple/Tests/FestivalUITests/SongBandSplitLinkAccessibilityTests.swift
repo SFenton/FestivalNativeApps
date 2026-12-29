@@ -159,6 +159,8 @@ struct SongBandSplitLinkAccessibilityTests {
     /// Scroll Song Detail, in the leading pane, to the end of its content, a screen at a
     /// time so each section is built on the way.
     static func scrollLeadingPaneToEnd(_ host: NSHostingView<NativeHostedRoot<AnyView>>) async throws {
+        // On a loaded machine the page can appear before its content is tall enough to scroll.
+        _ = try await nativeHostedSettle(host, timeout: .seconds(30)) { leadingScrollView(in: host) != nil }
         let scroll = try #require(leadingScrollView(in: host), "Song Detail scrolls")
         var previous = -1.0
         for _ in 0..<20 {

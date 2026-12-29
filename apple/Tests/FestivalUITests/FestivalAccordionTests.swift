@@ -323,17 +323,34 @@ func nativeHostedClick(_ point: CGPoint, in host: NSView, window: NSWindow) {
         with: .leftMouseUp, location: location, modifierFlags: [], timestamp: timestamp + 0.001,
         windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 0
     ) else { return }
-    // Enqueue mouse-up before dispatching mouse-down: AppKit controls such as NSSwitch enter
-    // NSControlTrackMouse inside sendEvent(.leftMouseDown) and block in an event-tracking
-    // runloop until a matching .leftMouseUp is dequeued from NSApplication.shared.
-    NSApplication.shared.postEvent(up, atStart: false)
+    // AppKit controls such as NSSwitch block inside sendEvent(.leftMouseDown), in an
+    // event-tracking run loop, until a mouse-up is dequeued from NSApplication.shared. Post
+    // it only from inside that loop: posting makes AppKit stop whichever run loop runs next,
+    // and stopping the test process's main loop ends it with status 0, silently dropping
+    // every test still to run.
+    let release = NativeClickRelease(up)
+    let timer = Timer(timeInterval: 0.01, repeats: false) { _ in
+        MainActor.assumeIsolated { release.post() }
+    }
+    RunLoop.main.add(timer, forMode: .eventTracking)
     window.sendEvent(down)
-    // Non-tracking views (e.g. SwiftUI Button) do not consume the queued mouse-up inside
-    // mouseDown; drain and dispatch it directly so their click completes too.
-    if let pendingUp = NSApplication.shared.nextEvent(
-        matching: .leftMouseUp, until: nil, inMode: .default, dequeue: true
-    ) {
-        window.sendEvent(pendingUp)
+    timer.invalidate()
+    // Any other view (a SwiftUI Button) returns from mouse-down at once and takes the
+    // mouse-up directly.
+    if !release.posted { window.sendEvent(up) }
+}
+
+/// The mouse-up a tracking control waits for, and whether one asked for it.
+@MainActor
+private final class NativeClickRelease {
+    private let event: NSEvent
+    private(set) var posted = false
+
+    init(_ event: NSEvent) { self.event = event }
+
+    func post() {
+        posted = true
+        NSApplication.shared.postEvent(event, atStart: false)
     }
 }
 

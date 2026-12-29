@@ -327,7 +327,7 @@ private let routableRivalId = "f1c749eb07c32578cfa3e59ec38c03a8"
     )
 }
 
-private func rivalsSegmentedControls(in view: NSView) -> [NSSegmentedControl] {
+func rivalsSegmentedControls(in view: NSView) -> [NSSegmentedControl] {
     let current = (view as? NSSegmentedControl).map { [$0] } ?? []
     return current + view.subviews.flatMap { rivalsSegmentedControls(in: $0) }
 }

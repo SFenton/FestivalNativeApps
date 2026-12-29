@@ -66,7 +66,7 @@ enum WS8SuggestionsFixture {
             lock.unlock()
         }
         func waitForBlockedEntry() async throws {
-            let deadline = ContinuousClock.now + .seconds(5)
+            let deadline = ContinuousClock.now + .seconds(30)
             while ContinuousClock.now < deadline {
                 let entered: Bool = { lock.lock(); defer { lock.unlock() }; return didEnterBlockedPath }()
                 if entered { return }

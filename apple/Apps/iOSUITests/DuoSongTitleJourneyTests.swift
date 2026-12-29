@@ -72,7 +72,7 @@ final class DuoSongTitleJourneyTests: XCTestCase {
         }
         device.orientation = .portrait
         for angle in [CGFloat.pi, .pi / 2] {
-            hinge.angle = angle
+            holdDuoHinge(at: angle)
             let app = try launch([:])
             defer { app.terminate() }
             let window = app.windows.firstMatch
@@ -218,6 +218,7 @@ final class DuoSongTitleJourneyTests: XCTestCase {
                           "Needs a folded iPhone Duo")
         let origin = try loopbackOrigin()
         continueAfterFailure = false
+        holdDuoHinge(at: 0)
         for size in ["UICTContentSizeCategoryL", "UICTContentSizeCategoryAccessibilityXXXL"] {
             let app = FestivalApp.makeApp([
                 "FST_API_BASE_URL": origin,
@@ -268,13 +269,15 @@ final class DuoSongTitleJourneyTests: XCTestCase {
         }
     }
 
-    /// The folded Band Size action uses accent blue normally and white with Increase Contrast.
+    /// The folded Band Size action is a neutral bottom-row tool, white with or without Increase
+    /// Contrast (page-tools-and-nav-chrome R33, R35), and speaks a new size.
     @MainActor
-    func testFoldedBandSizeRailTintAndSelection() throws {
+    func testFoldedBandSizeToolIsNeutralAndSpeaksItsSelection() throws {
         try XCTSkipUnless((ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] ?? "").contains("Duo"),
                           "Needs a folded iPhone Duo")
         let origin = try loopbackOrigin()
         continueAfterFailure = false
+        holdDuoHinge(at: 0)
         for contrast in [false, true] {
             let app = FestivalApp.makeApp([
                 "FST_API_BASE_URL": origin,
@@ -305,8 +308,8 @@ final class DuoSongTitleJourneyTests: XCTestCase {
             capture.name = contrast ? "band-size-rail-contrast" : "band-size-rail"
             capture.lifetime = .keepAlways
             add(capture)
-            XCTAssertGreaterThan(contrast ? white : blue, 0.10, "Band Size glyph: blue \(blue), white \(white)")
-            XCTAssertLessThan(contrast ? blue : white, 0.05, "Unexpected competing glyph tint")
+            XCTAssertGreaterThan(white, 0.10, "Band Size glyph: blue \(blue), white \(white)")
+            XCTAssertLessThan(blue, 0.05, "Only a modified tool is blue")
 
             menu.tap()
             let trios = app.buttons["Trios"].firstMatch
@@ -500,7 +503,9 @@ final class DuoSongTitleJourneyTests: XCTestCase {
         open.tap()
 
         let titleID = "fst.song-band-leaderboard.board-title"
-        let titles = app.descendants(matching: .any).matching(identifier: titleID)
+        // The bar's own wrapper repeats its title view's identifier and label for the same
+        // element, so count the headings (static text), not every node carrying the ID.
+        let titles = app.staticTexts.matching(identifier: titleID)
         let title = titles.firstMatch
         let row = app.buttons["fst.song-band-leaderboard.row.fixture-band-1:1"]
         let opened = SplitBandUITestSupport.waitForPane(app, open: true)
@@ -937,6 +942,16 @@ final class DuoSongTitleJourneyTests: XCTestCase {
     /// accessibility text size, where they overflow and the header can scroll away.
     @MainActor
     func testPlayerHistoryTitleWaitsForTheHeader() throws {
+        // Unfolded, history opens in a pane beside the song instead of as its own page.
+        #if compiler(>=6.4.4) && targetEnvironment(simulator)
+        if #available(iOS 27.3, *), let hinge = XCUIDevice.shared.hinge {
+            let angle = hinge.angle
+            addTeardownBlock { @MainActor in
+                if #available(iOS 27.3, *) { XCUIDevice.shared.hinge?.angle = angle }
+            }
+            hinge.angle = 0
+        }
+        #endif
         let app = try launch(
             ["FST_DEBUG_PROFILE": "fixture-history-multi:Multi History", "FST_DEBUG_SONG": ""],
             arguments: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityM"]

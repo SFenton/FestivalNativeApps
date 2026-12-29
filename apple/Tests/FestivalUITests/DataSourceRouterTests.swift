@@ -109,12 +109,14 @@ struct DataSourceRouterTests {
         let router = DataSourceRouter(source: Source(publication: 7))
         router.updateConnectivity(.offline)
         #expect(router.connectivity == .offline)
+        let start = ContinuousClock.now
         router.updateConnectivity(.online)
         #expect(router.connectivity == .offline)
-        try? await Task.sleep(for: .milliseconds(100))
-        #expect(router.connectivity == .offline)
-        try? await Task.sleep(for: .milliseconds(200))
+        for _ in 0..<1_000 where router.connectivity == .offline {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
         #expect(router.connectivity == .online)
+        #expect(ContinuousClock.now - start >= .milliseconds(250), "came online before the settle interval")
     }
 
     @Test func testLatchExpiryPublishesAutomatically() async {
@@ -125,7 +127,9 @@ struct DataSourceRouterTests {
         let before = published
         router.transportFailed(URLError(.networkConnectionLost))
         #expect(published == before + 1)
-        try? await Task.sleep(for: .milliseconds(100))
+        for _ in 0..<1_000 where published < before + 2 {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
         #expect(published == before + 2)
         #expect(router.connectivity == .online)
     }

@@ -295,7 +295,9 @@ struct SongsPipelineTests {
         check(.score, player: true, instrument: .lead, expected: .score)
     }
 
-    @Test func scoreSortsPauseWithoutCurrentScoresButIntensityDoesNot() throws {
+    /// Scores that have not arrived yet give title order without a transient notice; only a
+    /// paused publication or a hidden instrument explains itself.
+    @Test func scoreSortsFallBackQuietlyWithoutCurrentScoresButIntensityDoesNot() throws {
         let player = try JSONDecoder().decode(SelectedPlayerIdentity.self, from: Data("""
         {"accountId":"fixture-pause","displayName":"Fixture Pause"}
         """.utf8))
@@ -320,7 +322,7 @@ struct SongsPipelineTests {
                 instrument: mode.needsChart ? .lead : nil,
                 visibleInstruments: [.lead]
             )
-            #expect(pipeline.sortPausedMessage?.contains(mode.label) == true)
+            #expect(pipeline.sortPausedMessage == nil)
             #expect(pipeline.effectiveSortMode == .title)
         }
         var intensity = SongsSettings()

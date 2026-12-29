@@ -96,8 +96,13 @@ struct UKCardViewTests {
         private var available = true
         private(set) var catalogueReads: [Int] = []
         private let paged: Bool
+        /// Keeps each song's ID across catalogues, as the service does, and changes its title.
+        private let keepsSongIDs: Bool
 
-        init(paged: Bool = false) { self.paged = paged }
+        init(paged: Bool = false, keepsSongIDs: Bool = false) {
+            self.paged = paged
+            self.keepsSongIDs = keepsSongIDs
+        }
 
         func serve(_ publication: Int, available: Bool) {
             self.publication = publication
@@ -120,8 +125,11 @@ struct UKCardViewTests {
                     }
                     return HTTPResult(status: 200, data: Data("{\"count\":240,\"songs\":[\(songs.joined(separator: ","))]}".utf8), headers: headers)
                 }
-                let songs = (1...40).map { #"{"songId":"fixture-\#(publication)-\#($0)","title":"Fixture \#($0)","artist":"Fixture","difficulty":{"guitar":3,"bass":2}}"# }
+                let prefix = keepsSongIDs ? "fixture" : "fixture-\(publication)"
+                let title = keepsSongIDs ? "Edition \(publication) Song" : "Fixture"
+                let songs = (1...40).map { #"{"songId":"\#(prefix)-\#($0)","title":"\#(title) \#($0)","artist":"Fixture","difficulty":{"guitar":3,"bass":2}}"# }
                 return HTTPResult(status: 200, data: Data("{\"count\":40,\"songs\":[\(songs.joined(separator: ","))]}".utf8), headers: headers)
+            case "/api/shop": return HTTPResult(status: 200, data: Data(#"{"count":0,"songs":[]}"#.utf8), headers: headers)
             case "/api/player/fixture-player-1/rivals/all": return HTTPResult(status: 404, data: Data())
             default: throw FestivalAPIError.invalidResource
             }
@@ -139,7 +147,7 @@ struct UKCardViewTests {
         let window = UIWindow(windowScene: scene)
         window.rootViewController = songs
         window.makeKeyAndVisible()
-        defer { window.isHidden = true }
+        defer { window.isHidden = true; window.rootViewController = nil }
         func shows(_ id: Int) -> Bool { songs.visibleSongs.first?.songId.hasPrefix("fixture-\(id)-") == true }
         try #require(await FrameTicker.wait(timeout: 8) { shows(7) } != nil)
         window.rootViewController = UIViewController()
@@ -153,7 +161,8 @@ struct UKCardViewTests {
             try #require(await FrameTicker.wait(timeout: 3) { observed == session.publicationRevision } != nil)
             #expect(!songs.refreshing && shows(7))
         }
-        #expect(await transport.catalogueReads.allSatisfy { $0 == 7 })
+        // The session stages each new catalogue once; the hidden page adds no read of its own.
+        #expect(await transport.catalogueReads.filter { $0 != 7 } == [8, 9])
         window.rootViewController = songs
         try #require(await FrameTicker.wait(timeout: 8) { shows(9) && !songs.refreshing } != nil)
         await transport.serve(10, available: true)
@@ -171,6 +180,10 @@ struct UKCardViewTests {
         gate.update(key: 8, isLoading: false)
         #expect(await FrameTicker.wait(timeout: 4) { !arc.prefersDisplayRate && !gate.contentView.accessibilityElementsHidden } != nil)
     }
+
+    /// Songs per fixture category that make even a filtered first batch longer than the idle
+    /// runway (`SuggestionsPaginationPolicy`), so nothing is appended until a test asks.
+    private static let songsPastRunway = 40
 
     private func suggestionsHost(
         _ transport: Catalogue, navigation: Bool = false, fixedDisplayCount: Int? = nil
@@ -197,7 +210,7 @@ struct UKCardViewTests {
     func suggestionsTopEdgeTracksLoadedRows() async throws {
         guard #available(iOS 26.0, *) else { return }
         let (_, page, window) = try suggestionsHost(Catalogue(), navigation: true)
-        defer { window.isHidden = true }
+        defer { window.isHidden = true; window.rootViewController = nil }
         let list = try #require(descendants(of: page.view).compactMap { $0 as? UICollectionView }.first)
         window.layoutIfNeeded()
         #expect(page.contentScrollView(for: .top) === list, "Navigation must attach to the list while the first load is gated")
@@ -232,7 +245,7 @@ struct UKCardViewTests {
             let window = UIWindow(windowScene: scene)
             window.rootViewController = UINavigationController(rootViewController: page)
             window.makeKeyAndVisible()
-            defer { window.isHidden = true }
+            defer { window.isHidden = true; window.rootViewController = nil }
             window.layoutIfNeeded()
             let scroll = try #require(descendants(of: page.view).first {
                 $0.accessibilityIdentifier == identifier
@@ -303,7 +316,7 @@ struct UKCardViewTests {
         let window = UIWindow(windowScene: scene)
         window.rootViewController = UINavigationController(rootViewController: page)
         window.makeKeyAndVisible()
-        defer { window.isHidden = true }
+        defer { window.isHidden = true; window.rootViewController = nil }
         try #require(await FrameTicker.wait(timeout: 6) {
             descendants(of: page.view).contains { $0 is UKServiceStatusView }
         } != nil)
@@ -330,7 +343,7 @@ struct UKCardViewTests {
     func suggestionsContentSoftensBeneathNavigation() async throws {
         guard #available(iOS 26.0, *) else { return }
         let (_, page, window) = try suggestionsHost(Catalogue(), navigation: true)
-        defer { window.isHidden = true }
+        defer { window.isHidden = true; window.rootViewController = nil }
         let list = try #require(descendants(of: page.view).compactMap { $0 as? UICollectionView }.first)
         let bar = try #require(page.navigationController?.navigationBar)
         try #require(await FrameTicker.wait(timeout: 6) {
@@ -392,7 +405,7 @@ struct UKCardViewTests {
     @Test("An open compact Suggestions list switches to wrapping category cards at AX5 and restores compact rows")
     func compactSuggestionsAdaptsToLiveTextSize() async throws {
         let (_, page, window) = try suggestionsHost(Catalogue())
-        defer { window.isHidden = true }
+        defer { window.isHidden = true; window.rootViewController = nil }
         for (size, compact) in [(UIContentSizeCategory.large, true), (.accessibilityExtraExtraExtraLarge, false), (.large, true)] {
             page.traitOverrides.preferredContentSizeCategory = size
             page.view.setNeedsLayout()
@@ -410,8 +423,10 @@ struct UKCardViewTests {
     @Test("Appending at the old end keeps the same accessible Suggestions row under the reader")
     func appendKeepsReadingPosition() async throws {
         guard #available(iOS 17.4, *) else { return }
-        let (_, page, window) = try suggestionsHost(Catalogue(paged: true))
-        defer { window.isHidden = true }
+        let (_, page, window) = try suggestionsHost(
+            Catalogue(paged: true), fixedDisplayCount: Self.songsPastRunway
+        )
+        defer { window.isHidden = true; window.rootViewController = nil }
         let list = try #require(descendants(of: page.view).compactMap { $0 as? UICollectionView }.first)
         try #require(await FrameTicker.wait(timeout: 8) {
             list.numberOfSections == 3 && list.numberOfItems(inSection: 1) == 0
@@ -456,9 +471,9 @@ struct UKCardViewTests {
         defaults.set(try SuggestionFilterSettings.defaults().encoded(), forKey: key)
         defer { defaults.set(saved, forKey: key) }
         let (_, page, window) = try suggestionsHost(
-            Catalogue(paged: true), fixedDisplayCount: 10
+            Catalogue(paged: true), fixedDisplayCount: Self.songsPastRunway
         )
-        defer { window.isHidden = true }
+        defer { window.isHidden = true; window.rootViewController = nil }
         let list = try #require(descendants(of: page.view).compactMap { $0 as? UICollectionView }.first)
         try #require(await FrameTicker.wait(timeout: 8) {
             list.numberOfSections == 3 && list.numberOfItems(inSection: 1) == 0
@@ -516,9 +531,9 @@ struct UKCardViewTests {
         }
         defaults.set(try filter.encoded(), forKey: key)
         let (_, page, window) = try suggestionsHost(
-            Catalogue(paged: true), fixedDisplayCount: 10
+            Catalogue(paged: true), fixedDisplayCount: Self.songsPastRunway
         )
-        defer { window.isHidden = true }
+        defer { window.isHidden = true; window.rootViewController = nil }
         let list = try #require(descendants(of: page.view).compactMap { $0 as? UICollectionView }.first)
         func firstBatch() -> UKSuggestionInitialBatchCell? {
             list.visibleCells.compactMap { $0 as? UKSuggestionInitialBatchCell }.first
@@ -542,25 +557,26 @@ struct UKCardViewTests {
         #expect(anchor.accessibilityLabel == name)
     }
 
-    @Test("A failed replacement catalogue offers Retry instead of presenting the old mix as current")
-    func supersededSuggestionsWaitForReplacement() async throws {
-        let transport = Catalogue()
+    @Test("A failed replacement catalogue keeps the current mix until the replacement is complete")
+    func failedReplacementKeepsCurrentMix() async throws {
+        let transport = Catalogue(keepsSongIDs: true)
         let (session, page, window) = try suggestionsHost(transport)
-        defer { window.isHidden = true }
+        defer { window.isHidden = true; window.rootViewController = nil }
         let list = try #require(descendants(of: page.view).compactMap { $0 as? UICollectionView }.first)
         func containsRows(from publication: Int) -> Bool {
             page.view.layoutIfNeeded()
-            return !list.isHidden && descendants(of: list).contains { $0.accessibilityIdentifier?.hasPrefix("fst.suggestions.row.fixture-\(publication)-") == true }
+            return !list.isHidden && descendants(of: list).contains {
+                $0 is UKSuggestionSongRowView && $0.accessibilityLabel?.contains("Edition \(publication) Song") == true
+            }
         }
         try #require(await FrameTicker.wait(timeout: 5) { containsRows(from: 7) } != nil)
         await transport.serve(8, available: false)
         _ = try await session.refreshPublication()
-        func retry() -> UIButton? {
-            descendants(of: page.view).compactMap { $0 as? UIButton }.first { $0.accessibilityIdentifier == "fst.service-status.retry" }
-        }
-        try #require(await FrameTicker.wait(timeout: 5) { list.isHidden && retry() != nil } != nil)
+        #expect(await transport.catalogueReads.contains(8), "The replacement must have been tried")
+        // The old catalogue and scores still belong together, so they stay; nothing mixes in.
+        #expect(await FrameTicker.wait(timeout: 1) { !containsRows(from: 7) || containsRows(from: 8) } == nil)
         await transport.serve(8, available: true)
-        try #require(retry()).sendActions(for: .primaryActionTriggered)
+        _ = try await session.refreshPublication()
         #expect(await FrameTicker.wait(timeout: 5) { containsRows(from: 8) && !containsRows(from: 7) } != nil)
     }
 
@@ -569,7 +585,7 @@ struct UKCardViewTests {
         let transport = Catalogue()
         await transport.serve(7, available: false)
         let (_, page, window) = try suggestionsHost(transport)
-        defer { window.isHidden = true }
+        defer { window.isHidden = true; window.rootViewController = nil }
         try #require(await FrameTicker.wait(timeout: 5) {
             self.descendants(of: page.view).contains { $0.accessibilityIdentifier == "fst.service-status.retry" }
         } != nil)
@@ -882,7 +898,7 @@ struct UKCardViewTests {
         #expect(after == before)
         #expect(tile.subviews.count == 3)
         #if DEBUG
-        #expect(UIKitLayoutCostProbe.summary.contains("artwork_spinner_starts=2"))
+        #expect(UIKitLayoutCostProbe.summary.contains("artwork_spinner_starts=1"))
         #endif
         let arc = try #require(descendants(of: tile).compactMap { $0 as? UKArcView }.first)
         #expect((arc.layer.sublayers ?? []).compactMap { $0.animation(forKey: "spin") }.count
@@ -910,7 +926,7 @@ struct UKCardViewTests {
         let second = UKArtworkTileView(size: 44)
         second.configure(raw: "/__fixture__/art/held-second.png", session: session)
         window.addSubview(second)
-        defer { window.isHidden = true }
+        defer { window.isHidden = true; window.rootViewController = nil }
 
         let arcs = try [first, second].map { tile in
             try #require(descendants(of: tile).compactMap { $0 as? UKArcView }.first)
@@ -943,7 +959,7 @@ struct UKCardViewTests {
         tile.configure(raw: "/__fixture__/art/held-scene.png", session: session)
         window.addSubview(tile)
         let arc = try #require(descendants(of: tile).compactMap { $0 as? UKArcView }.first)
-        defer { window.isHidden = true }
+        defer { window.isHidden = true; window.rootViewController = nil }
 
         arc.refreshAnimation(sceneActive: false)
         #expect(spinAnimation(in: arc) == nil)
@@ -987,7 +1003,7 @@ struct UKCardViewTests {
         row.frame = CGRect(x: 0, y: 0, width: 366, height: height)
         window.addSubview(row)
         row.layoutIfNeeded()
-        defer { window.isHidden = true }
+        defer { window.isHidden = true; window.rootViewController = nil }
 
         let tile = try #require(descendants(of: row).compactMap {
             $0 as? UKArtworkTileView
@@ -1044,6 +1060,14 @@ struct UKCardViewTests {
 
     @Test("The normal and system Increase Contrast surfaces keep the approved tint and rim")
     func translucentStatesKeepTintAndRim() {
+        let key = CardBackgroundOpacity.storageKey
+        let saved = UserDefaults.standard.object(forKey: key)
+        UserDefaults.standard.removeObject(forKey: key)
+        NotificationCenter.default.post(name: UserDefaults.didChangeNotification, object: nil)
+        defer {
+            UserDefaults.standard.set(saved, forKey: key)
+            NotificationCenter.default.post(name: UserDefaults.didChangeNotification, object: nil)
+        }
         let normal = UKCardView()
         normal.applySurface(increasedContrast: true)
         expectSurface(normal, tint: UKCardView.tint(increasedContrast: true),

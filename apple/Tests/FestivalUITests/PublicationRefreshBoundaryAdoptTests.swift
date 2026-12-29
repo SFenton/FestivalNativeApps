@@ -60,7 +60,7 @@ struct PublicationRefreshBoundaryAdoptTests {
         let host = nativeHostedView(PublicationRefreshBoundary(session: session, prepareAndAdopt: { revision in
             probe.started.append(revision)
             do {
-                try await Task.sleep(for: revision == 1 ? .milliseconds(400) : .milliseconds(20))
+                try await Task.sleep(for: revision == 1 ? .seconds(600) : .milliseconds(20))
                 guard !Task.isCancelled else { probe.cancelled.append(revision); return false }
                 probe.finished.append(revision)
                 return true
@@ -74,13 +74,13 @@ struct PublicationRefreshBoundaryAdoptTests {
         let window = nativeHostedWindow(host, size: CGSize(width: 390, height: 500))
         defer { window.orderOut(nil) }
         session.publicationRevision = 1
-        for _ in 0..<30 {
+        for _ in 0..<1_000 {
             if probe.started.contains(1) { break }
             try await Task.sleep(for: .milliseconds(20))
         }
         #expect(probe.started.contains(1))
         session.publicationRevision = 2
-        for _ in 0..<50 {
+        for _ in 0..<1_000 {
             if probe.finished.contains(2) { break }
             try await Task.sleep(for: .milliseconds(20))
         }

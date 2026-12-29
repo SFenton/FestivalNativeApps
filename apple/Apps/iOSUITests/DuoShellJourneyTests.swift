@@ -140,7 +140,8 @@ final class DuoShellJourneyTests: XCTestCase {
     }
 
     /// Fold → unfolded landscape → unfolded portrait → fold, with Compete selected and
-    /// Rivals pushed on its stack, then Profile → Statistics on the same stack.
+    /// Rivals pushed on its stack, then Profile → Statistics, which opens under Songs and leaves
+    /// Compete's stack alone (back-keeps-place R7).
     @MainActor
     func testFoldAndUnfoldKeepPhoneTabsSelectionAndStack() throws {
         continueAfterFailure = false
@@ -183,29 +184,32 @@ final class DuoShellJourneyTests: XCTestCase {
             record(app, name: "duo-shell-rivals-\(pose)")
         }
 
-        // Unfolded, the Profile button pushes Statistics on the current stack.
+        // The Profile button opens the player's own Statistics under Songs.
         post("unfolded-landscape")
         waitForWindow("unfolded-landscape", in: app)
         ShellUITestSupport.tapToolbarItem("fst.shell.profile", overflowLabels: ["Profile: Fixture Player 1", "Fixture Player 1", "FP"], in: app)
         XCTAssertTrue(SongsUITestSupport.playerPage(in: app).waitForExistence(timeout: 15),
                       "Profile did not open the selected player's Statistics")
         SongsUITestSupport.assertPlayerTitle("Fixture Player 1", in: app)
-        assertPhoneTabs(selected: "Compete", in: app, pose: "unfolded-landscape")
+        assertPhoneTabs(selected: "Songs", in: app, pose: "unfolded-landscape")
         record(app, name: "duo-shell-statistics-unfolded-landscape")
 
         for pose in ["unfolded-portrait", "folded"] {
             post(pose)
             waitForWindow(pose, in: app)
             XCTAssertEqual(app.state, .runningForeground, "The app stopped after switching to \(pose)")
-            assertPhoneTabs(selected: "Compete", in: app, pose: pose)
+            assertPhoneTabs(selected: "Songs", in: app, pose: pose)
             XCTAssertTrue(SongsUITestSupport.playerPage(in: app).waitForExistence(timeout: 10),
-                          "Statistics left Compete's stack after switching to \(pose)")
+                          "Statistics left Songs' stack after switching to \(pose)")
         }
 
-        // Back pops to the Rivals page underneath: the whole stack survived.
+        // Back reaches the Songs root, and Compete still has Rivals open.
         // The Duo puts Back in the system vertical bar, outside the navigation bar.
         let back = app.buttons["BackButton"]
         (back.waitForExistence(timeout: 5) && back.isHittable ? back : app.navigationBars.buttons.firstMatch).tap()
+        XCTAssertTrue(SongsUITestSupport.playerPage(in: app).waitForNonExistence(timeout: 10))
+        assertPhoneTabs(selected: "Songs", in: app, pose: "folded")
+        try XCTUnwrap(ShellUITestSupport.tabButtons("Compete", in: app).first(where: \.isHittable)).tap()
         XCTAssertTrue(app.navigationBars["Rivals"].waitForExistence(timeout: 10))
     }
 
@@ -270,7 +274,14 @@ final class DuoShellJourneyTests: XCTestCase {
         }
         back.tap()
         XCTAssertTrue(back.waitForNonExistence(timeout: 10))
-        XCTAssertTrue(ShellUITestSupport.backButton(in: app).isHittable)
+        // Leaderboards opens as its own root, so closing the board leaves nothing to go back to.
+        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 10) { viewAll.isHittable })
+        XCTAssertFalse(
+            app.buttons.matching(NSPredicate(format: "label == %@", "Back"))
+                .allElementsBoundByIndex.contains(where: \.isHittable),
+            "Closing the board left a stale Back"
+        )
+        record(app, name: "duo-board-closed")
     }
 
     /// Compare the native horizontal tab slots with no tools, with Song Detail's

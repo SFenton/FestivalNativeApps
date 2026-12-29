@@ -32,7 +32,7 @@ struct UKSongScorePreviewTests {
         let host = UIViewController()
         host.view.addSubview(view)
         let window = wsMount(host)
-        defer { window.isHidden = true }
+        defer { window.isHidden = true; window.rootViewController = nil }
         try await wsWait {
             wsViews(view).contains { $0 is UKServiceStatusInlineView }
         }
@@ -239,7 +239,7 @@ struct UKSongBoardViewControllerTests {
         let soloTitleID = try #require(OfflineUnavailability.profileDetailRequiresConnection(.soloSongLeaderboard).identifier)
         let soloVC = UKSongLeaderboardViewController(context: .init(session: session, navigator: navigator), song: song, instrument: .lead, page: 1, focusSelected: false)
         let soloWindow = wsMount(soloVC)
-        defer { soloWindow.isHidden = true }
+        defer { soloWindow.isHidden = true; soloWindow.rootViewController = nil }
         try await wsWait { (wsView(soloTitleID, soloVC.view) as? UILabel)?.text == "Full Leaderboard Available Online" }
         let soloRetry = try #require(wsView("fst.service-status.retry", soloVC.view) as? UIButton)
         #expect(!soloRetry.isHidden && soloRetry.isEnabled && soloRetry.configuration?.title == "Retry")
@@ -248,7 +248,7 @@ struct UKSongBoardViewControllerTests {
         let bandTitleID = try #require(OfflineUnavailability.profileDetailRequiresConnection(.bandSongLeaderboard).identifier)
         let bandVC = UKSongBandLeaderboardViewController(context: .init(session: session, navigator: navigator), song: song, bandType: BandType.duets.rawValue, page: 1, focus: nil)
         let bandWindow = wsMount(bandVC)
-        defer { bandWindow.isHidden = true }
+        defer { bandWindow.isHidden = true; bandWindow.rootViewController = nil }
         try await wsWait { (wsView(bandTitleID, bandVC.view) as? UILabel)?.text == "Full Leaderboard Available Online" }
         let bandRetry = try #require(wsView("fst.service-status.retry", bandVC.view) as? UIButton)
         #expect(!bandRetry.isHidden && bandRetry.isEnabled && bandRetry.configuration?.title == "Retry")
@@ -263,7 +263,7 @@ struct UKSongBoardViewControllerTests {
 
         let latchedSoloVC = UKSongLeaderboardViewController(context: .init(session: latchedSession, navigator: navigator), song: song, instrument: .lead, page: 1, focusSelected: false)
         let latchedSoloWindow = wsMount(latchedSoloVC)
-        defer { latchedSoloWindow.isHidden = true }
+        defer { latchedSoloWindow.isHidden = true; latchedSoloWindow.rootViewController = nil }
         try await wsWait { (wsView(soloTitleID, latchedSoloVC.view) as? UILabel)?.text == "Full Leaderboard Available Online" }
         let latchedSoloRetry = try #require(wsView("fst.service-status.retry", latchedSoloVC.view) as? UIButton)
         #expect(!latchedSoloRetry.isHidden && latchedSoloRetry.isEnabled)
@@ -276,7 +276,7 @@ struct UKSongBoardViewControllerTests {
         #expect(latchedSession.dataRouter.connectivity == .offline)
         let latchedBandVC = UKSongBandLeaderboardViewController(context: .init(session: latchedSession, navigator: navigator), song: song, bandType: BandType.duets.rawValue, page: 1, focus: nil)
         let latchedBandWindow = wsMount(latchedBandVC)
-        defer { latchedBandWindow.isHidden = true }
+        defer { latchedBandWindow.isHidden = true; latchedBandWindow.rootViewController = nil }
         try await wsWait { (wsView(bandTitleID, latchedBandVC.view) as? UILabel)?.text == "Full Leaderboard Available Online" }
         let latchedBandRetry = try #require(wsView("fst.service-status.retry", latchedBandVC.view) as? UIButton)
         #expect(!latchedBandRetry.isHidden && latchedBandRetry.isEnabled)
@@ -296,7 +296,7 @@ struct UKSongBoardViewControllerTests {
         let soloTitleID = try #require(OfflineUnavailability.profileDetailRequiresConnection(.soloSongLeaderboard).identifier)
         let soloVC = UKSongLeaderboardViewController(context: .init(session: session, navigator: navigator), song: song, instrument: .lead, page: 1, focusSelected: false)
         let soloWindow = wsMount(soloVC)
-        defer { soloWindow.isHidden = true }
+        defer { soloWindow.isHidden = true; soloWindow.rootViewController = nil }
         try await wsWait { !soloVC.boardView.rowIDs.isEmpty }
         session.dataRouter.transportFailed(URLError(.notConnectedToInternet))
         try await wsWait {
@@ -315,7 +315,7 @@ struct UKSongBoardViewControllerTests {
         let bandTitleID = try #require(OfflineUnavailability.profileDetailRequiresConnection(.bandSongLeaderboard).identifier)
         let bandVC = UKSongBandLeaderboardViewController(context: .init(session: session, navigator: navigator), song: song, bandType: BandType.duets.rawValue, page: 1, focus: nil)
         let bandWindow = wsMount(bandVC)
-        defer { bandWindow.isHidden = true }
+        defer { bandWindow.isHidden = true; bandWindow.rootViewController = nil }
         try await wsWait { !bandVC.boardView.rowIDs.isEmpty }
         session.dataRouter.transportFailed(URLError(.notConnectedToInternet))
         try await wsWait {
@@ -415,7 +415,7 @@ struct UKSuggestionsOfflineAndBandTests {
         let navigator = WSSuggestionsNavigator()
         let page = UKSuggestionsViewController(context: .init(session: session, navigator: navigator), fixedDisplayCount: 2)
         let window = wsMount(page)
-        defer { window.isHidden = true }
+        defer { window.isHidden = true; window.rootViewController = nil }
         try await wsWait { wsView("fst.suggestions.offline-unavailable", page.view) != nil }
         #expect((wsView(OfflineSyncAccessibility.title, page.view) as? UILabel)?.text == "Suggestions Unavailable Offline")
         let cta = try #require(wsView(OfflineSyncAccessibility.settings, page.view) as? UIButton)
@@ -458,7 +458,7 @@ struct UKSuggestionsOfflineAndBandTests {
         let navigator = WSSuggestionsNavigator()
         let page = UKSuggestionsViewController(context: .init(session: session, navigator: navigator), fixedDisplayCount: 2)
         let window = wsMount(page)
-        defer { window.isHidden = true }
+        defer { window.isHidden = true; window.rootViewController = nil }
         try await wsWait {
             wsView("fst.suggestions.list", page.view) != nil
                 && !page.pageTools.isEmpty
@@ -601,7 +601,7 @@ struct UKSuggestionsOfflineAndBandTests {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 393, height: 852))
         window.rootViewController = root
         window.makeKeyAndVisible()
-        defer { window.isHidden = true }
+        defer { window.isHidden = true; window.rootViewController = nil }
         root.loadViewIfNeeded()
         window.layoutIfNeeded()
 
@@ -642,7 +642,7 @@ struct UKSuggestionsOfflineAndBandTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let page = UKSuggestionsViewController(context: .init(session: session), fixedDisplayCount: 10)
         let window = wsMount(page)
-        defer { window.isHidden = true }
+        defer { window.isHidden = true; window.rootViewController = nil }
         try await wsWait {
             guard let collection = wsView("fst.suggestions.list", page.view) as? UICollectionView else { return false }
             return collection.visibleCells.contains { $0 is UKSuggestionInitialBatchCell }
@@ -675,7 +675,7 @@ struct UKSuggestionsOfflineAndBandTests {
         session.syncSettingsStorage.set(false, forKey: SyncDomainSettings.offlineSuggestions.rawValue)
         let page = UKSuggestionsViewController(context: .init(session: session), fixedDisplayCount: 2)
         let window = wsMount(page)
-        defer { window.isHidden = true }
+        defer { window.isHidden = true; window.rootViewController = nil }
         try await wsWait { wsView("fst.suggestions.offline-unavailable", page.view) != nil }
         transport.goOnline()
         let fresh = try #require(try await session.songsStore.catalogPayload())
@@ -698,7 +698,7 @@ struct UKSuggestionsOfflineAndBandTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let page = UKSuggestionsViewController(context: .init(session: session), fixedDisplayCount: 2)
         let window = wsMount(page)
-        defer { window.isHidden = true }
+        defer { window.isHidden = true; window.rootViewController = nil }
         try await wsWait { wsView("fst.suggestions.paused", page.view) != nil }
         #expect(page.pageTools.isEmpty)
         try await WS8SuggestionsFixture.seed(session.offlineStore, publication: 7, band: true)
@@ -757,7 +757,7 @@ struct UKSuggestionsOfflineAndBandTests {
         let page = UKSuggestionsViewController(context: .init(session: session), fixedDisplayCount: 2)
         installHooks(page)
         let window = wsMount(page)
-        defer { window.isHidden = true }
+        defer { window.isHidden = true; window.rootViewController = nil }
         try await wsWait {
             wsView("fst.suggestions.list", page.view) != nil
                 && wsViews(page.view).contains { $0 is UKSuggestionSongRowView }
@@ -827,7 +827,7 @@ struct UKSuggestionsOfflineAndBandTests {
         let pausedPage = UKSuggestionsViewController(context: .init(session: pausedSession), fixedDisplayCount: 2)
         installHooks(pausedPage)
         let pausedWindow = wsMount(pausedPage)
-        defer { pausedWindow.isHidden = true }
+        defer { pausedWindow.isHidden = true; pausedWindow.rootViewController = nil }
         try await wsWait { wsView("fst.suggestions.paused", pausedPage.view) != nil }
         let pausedOverlay = try #require(wsView("fst.suggestions.paused", pausedPage.view))
         focusedElement = pausedOverlay
@@ -865,7 +865,7 @@ struct UKSuggestionsOfflineAndBandTests {
             }
         }
         let window = wsMount(page)
-        defer { window.isHidden = true }
+        defer { window.isHidden = true; window.rootViewController = nil }
         let externalToolbarButton = UIButton(frame: CGRect(x: 0, y: 0, width: 44, height: 44))
         window.addSubview(externalToolbarButton)
         defer { externalToolbarButton.removeFromSuperview() }
@@ -946,7 +946,7 @@ struct UKSuggestionsOfflineAndBandTests {
             PagePreferenceStore(defaults: session.syncSettingsStorage).set(PagePreferences.suggestionsFilter, hideAll)
             let page = UKSuggestionsViewController(context: .init(session: session), fixedDisplayCount: 2)
             let window = wsMount(page)
-            defer { window.isHidden = true }
+            defer { window.isHidden = true; window.rootViewController = nil }
             try await wsWait {
                 wsView("fst.suggestions.no-results", page.view) != nil
                     && page.debugMixState.categoriesCount > 0
@@ -984,7 +984,7 @@ struct UKSuggestionsOfflineAndBandTests {
             PagePreferenceStore(defaults: session.syncSettingsStorage).set(PagePreferences.suggestionsFilter, hideAll)
             let page = UKSuggestionsViewController(context: .init(session: session), fixedDisplayCount: 2)
             let window = wsMount(page)
-            defer { window.isHidden = true }
+            defer { window.isHidden = true; window.rootViewController = nil }
             try await wsWait {
                 wsView("fst.suggestions.no-results", page.view) != nil
                     && page.debugMixState.categoriesCount > 0
@@ -1022,7 +1022,7 @@ struct UKSuggestionsOfflineAndBandTests {
 
         let page = UKSuggestionsViewController(context: .init(session: session), fixedDisplayCount: 2)
         let window = wsMount(page)
-        defer { window.isHidden = true }
+        defer { window.isHidden = true; window.rootViewController = nil }
 
         try await wsWait {
             wsView("fst.suggestions.list", page.view) != nil && page.debugMixState.visibleCount > 0
@@ -1118,7 +1118,7 @@ struct UKSuggestionsOfflineAndBandTests {
                 .defaultAppStorage(appStorage)
             )
             let window = wsMount(host)
-            defer { window.isHidden = true }
+            defer { window.isHidden = true; window.rootViewController = nil }
 
             try await wsWait({
                 if case let .loadedCarousel(ids, pause, _, _) = latestProbe?.displayState {
@@ -1180,7 +1180,7 @@ struct UKSuggestionsOfflineAndBandTests {
                 .defaultAppStorage(appStorage)
             )
             let window = wsMount(host)
-            defer { window.isHidden = true }
+            defer { window.isHidden = true; window.rootViewController = nil }
 
             // Wait deterministically for loaded mix with non-empty underlying categories, empty visible list, and hasMore == true.
             try await wsWait({
@@ -1219,7 +1219,7 @@ struct UKSuggestionsOfflineAndBandTests {
                 .defaultAppStorage(appStorage)
             )
             let window = wsMount(host)
-            defer { window.isHidden = true }
+            defer { window.isHidden = true; window.rootViewController = nil }
 
             try await wsWait({
                 if case let .loadedCarousel(ids, pause, _, _) = latestProbe?.displayState {

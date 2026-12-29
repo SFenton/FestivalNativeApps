@@ -24,6 +24,27 @@ final class NotificationsJourneyTests: XCTestCase {
         ])
     }
 
+    /// The control that announces the unread count, and its label for a count: the Duo's own
+    /// bell, or the account avatar where the two share one control.
+    ///
+    /// - Parameters:
+    ///   - app: The launched app, with its account avatar already on screen.
+    ///   - player: The selected profile's name.
+    /// - Returns: The control and a function from an unread count to its expected label.
+    @MainActor
+    private func badge(in app: XCUIApplication, player: String) -> (control: XCUIElement, label: (Int) -> String) {
+        let bell = app.buttons["fst.shell.notifications"]
+        if bell.exists {
+            return (bell, { $0 == 0 ? "Notifications" : "Notifications, \($0) unread" })
+        }
+        let isDuo = (ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] ?? "").contains("Duo")
+        XCTAssertFalse(isDuo, "Duo keeps separate Notifications and Profile controls")
+        return (app.buttons["fst.shell.profile"].firstMatch, { count in
+            let suffix = count == 1 ? "1 unread notification" : "\(count) unread notifications"
+            return count == 0 ? "Profile: \(player)" : "Profile: \(player), \(suffix)"
+        })
+    }
+
     /// A resumed scene revalidates the bell even when live updates are unavailable.
     @MainActor
     func testBellRefreshesWhenTheSceneReturns() async throws {
@@ -58,8 +79,9 @@ final class NotificationsJourneyTests: XCTestCase {
         defer { app.terminate() }
         let account = app.buttons["fst.shell.profile"].firstMatch
         XCTAssertTrue(account.waitForExistence(timeout: FestivalApp.budget(15)))
-        XCTAssertTrue(account.wait(
-            for: \.label, toEqual: "Profile: Notifications Fixture, 1 unread notifications",
+        let badge = badge(in: app, player: "Notifications Fixture")
+        XCTAssertTrue(badge.control.wait(
+            for: \.label, toEqual: badge.label(1),
             timeout: FestivalApp.budget(15)
         ))
 
@@ -75,12 +97,12 @@ final class NotificationsJourneyTests: XCTestCase {
         try await SongsUITestSupport.advanceFixturePublication(port: port)
         if !liveUpdates { app.activate() }
 
-        XCTAssertTrue(account.wait(
-            for: \.label, toEqual: "Profile: Notifications Fixture, 2 unread notifications",
+        XCTAssertTrue(badge.control.wait(
+            for: \.label, toEqual: badge.label(2),
             timeout: FestivalApp.budget(45)
         ))
-        XCTAssertTrue(FestivalApp.isAllowedBadgeValue(account.value, label: account.label))
-        XCTAssertTrue(account.isHittable)
+        XCTAssertTrue(FestivalApp.isAllowedBadgeValue(badge.control.value, label: badge.control.label))
+        XCTAssertTrue(badge.control.isHittable)
         XCTAssertFalse(app.buttons["fst.notifications.close"].exists, "The count updates before opening the sheet")
         ShellUITestSupport.openNotifications(in: app)
         let first = app.buttons["fst.notifications.row.fixture-notif-1"]
@@ -100,9 +122,10 @@ final class NotificationsJourneyTests: XCTestCase {
         app.launch()
         let account = app.buttons["fst.shell.profile"]
         XCTAssertTrue(account.waitForExistence(timeout: 15))
-        XCTAssertEqual(
-            account.label, "Profile: Fixture Player 1, 2 unread notifications",
-            "Two unseen fixture notifications must be announced with their count"
+        let badge = badge(in: app, player: "Fixture Player 1")
+        XCTAssertTrue(
+            badge.control.wait(for: \.label, toEqual: badge.label(2), timeout: FestivalApp.budget(10)),
+            "Two unseen fixture notifications must be announced with their count: \(badge.control.label)"
         )
         let songsRow = app.buttons["fst.songs.row.fixture-pulse"]
         XCTAssertTrue(songsRow.waitForExistence(timeout: 15), "Songs is the page under the sheet")
@@ -127,7 +150,7 @@ final class NotificationsJourneyTests: XCTestCase {
         XCTAssertTrue(songsRow.waitForExistence(timeout: 10), "Back returns to Songs")
         XCTAssertFalse(app.navigationBars["Notifications"].exists, "Back does not reopen the sheet")
         XCTAssertEqual(
-            account.label, "Profile: Fixture Player 1",
+            badge.control.label, badge.label(0),
             "Opening a row and closing the sheet marks rows seen"
         )
     }
@@ -204,11 +227,15 @@ final class NotificationsJourneyTests: XCTestCase {
         app.launch()
         let account = app.buttons["fst.shell.profile"]
         XCTAssertTrue(account.waitForExistence(timeout: 15))
-        XCTAssertEqual(account.label, "Profile: Fixture Player 1, 2 unread notifications")
+        let badge = badge(in: app, player: "Fixture Player 1")
+        XCTAssertTrue(
+            badge.control.wait(for: \.label, toEqual: badge.label(2), timeout: FestivalApp.budget(10)),
+            badge.control.label
+        )
         // Empty, or on iOS 27 only the system badge's own phrase for this count (#678).
         XCTAssertTrue(
-            FestivalApp.isAllowedBadgeValue(account.value, label: account.label),
-            "The system badge's count must not be read twice (label already has it): '\(String(describing: account.value))'"
+            FestivalApp.isAllowedBadgeValue(badge.control.value, label: badge.control.label),
+            "The system badge's count must not be read twice (label already has it): '\(String(describing: badge.control.value))'"
         )
         ShellUITestSupport.openNotifications(in: app)
         XCTAssertTrue(app.navigationBars["Notifications"].waitForExistence(timeout: 15))
@@ -218,12 +245,12 @@ final class NotificationsJourneyTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["New"].firstMatch.exists, "Preparing the first viewport must not mark the feed seen")
         XCTAssertFalse(app.staticTexts["Older"].firstMatch.exists)
         app.buttons["fst.notifications.close"].tap()
-        XCTAssertTrue(account.waitForExistence(timeout: 10))
+        XCTAssertTrue(badge.control.waitForExistence(timeout: 10))
         XCTAssertEqual(
-            account.label, "Profile: Fixture Player 1", "Viewing the sheet must mark rows seen"
+            badge.control.label, badge.label(0), "Viewing the sheet must mark rows seen"
         )
         XCTAssertEqual(
-            account.value as? String ?? "", "",
+            badge.control.value as? String ?? "", "",
             "A cleared badge must not leave a stale count for VoiceOver"
         )
         ShellUITestSupport.openNotifications(in: app)
@@ -236,8 +263,9 @@ final class NotificationsJourneyTests: XCTestCase {
         XCTAssertFalse(app.staticTexts["Older"].exists)
     }
 
-    /// An unread notification without a destination is still a button. It moves to
-    /// Older when activated and keeps the sheet open.
+    /// An unread notification without a destination is still a button. Activating it keeps the
+    /// sheet open and the row under New until the sheet closes (controls/notifications/spec.md);
+    /// reopening shows it read.
     @MainActor
     func testAggregateNotificationCanBeMarkedReadWithoutNavigating() throws {
         continueAfterFailure = false
@@ -250,11 +278,19 @@ final class NotificationsJourneyTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(aggregate.frame.height, 44)
         XCTAssertFalse(app.staticTexts["Older"].exists)
         aggregate.tap()
-        let older = app.staticTexts["Older"].firstMatch
-        XCTAssertTrue(older.waitForExistence(timeout: 10), "Activating the aggregate marks it read")
-        XCTAssertTrue(app.buttons["fst.notifications.close"].isHittable, "The sheet remains open")
-        XCTAssertTrue(app.staticTexts["New"].firstMatch.exists, "The other notification remains unread")
-        XCTAssertGreaterThanOrEqual(aggregate.frame.minY, older.frame.maxY - 0.5)
+        XCTAssertFalse(
+            app.staticTexts["Older"].waitForExistence(timeout: 2), "Rows keep their New grouping while the sheet is open"
+        )
+        XCTAssertTrue(aggregate.isHittable, "The row stays in place")
+        XCTAssertTrue(app.staticTexts["New"].firstMatch.exists)
+        let close = app.buttons["fst.notifications.close"]
+        XCTAssertTrue(close.isHittable, "The sheet remains open")
+        close.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 10))
+
+        ShellUITestSupport.openNotifications(in: app)
+        XCTAssertTrue(aggregate.waitForExistence(timeout: 15))
+        XCTAssertFalse(app.staticTexts["New"].exists, "Closing the sheet leaves every row read")
     }
 
     /// A multi-chart message wraps and grows without losing any of its four paragraphs
@@ -297,6 +333,7 @@ final class NotificationsJourneyTests: XCTestCase {
     @MainActor
     func testDefaultRowsKeepNativeListSpacing() {
         continueAfterFailure = false
+        holdDuoHinge(at: 0) // The open Duo is wide enough to need one line fewer.
         XCUIDevice.shared.orientation = .portrait
         let app = fixtureApp()
         defer { app.terminate() }
@@ -328,10 +365,8 @@ final class NotificationsJourneyTests: XCTestCase {
     /// Measure the whole folded multi-chart row using a second row beyond the visible edge.
     @MainActor
     func testFoldedMultiChartRowKeepsItsFullExtent() throws {
-        guard #available(iOS 27.3, *), let hinge = XCUIDevice.shared.hinge, hinge.angle < 0.05 else {
-            throw XCTSkip("Requires the folded Duo cover")
-        }
         continueAfterFailure = false
+        guard holdDuoHinge(at: 0) else { throw XCTSkip("Requires an iPhone Duo") }
         XCUIDevice.shared.orientation = .portrait
         let app = fixtureApp(profile: "fixture-notify-multi-followed:Notifications Fixture")
         defer { app.terminate() }
@@ -386,10 +421,8 @@ final class NotificationsJourneyTests: XCTestCase {
     /// A bold instrument name fits the first message line on the real folded cover.
     @MainActor
     func testFoldedRankMessageKeepsInstrumentOnFirstLine() throws {
-        guard #available(iOS 27.3, *), let hinge = XCUIDevice.shared.hinge, hinge.angle < 0.05 else {
-            throw XCTSkip("Requires the folded Duo cover")
-        }
         continueAfterFailure = false
+        guard holdDuoHinge(at: 0) else { throw XCTSkip("Requires an iPhone Duo") }
         XCUIDevice.shared.orientation = .portrait
         let app = fixtureApp()
         defer { app.terminate() }
@@ -414,10 +447,8 @@ final class NotificationsJourneyTests: XCTestCase {
     /// The AX5 rank message keeps the reference's visible line pitch on the Duo cover.
     @MainActor
     func testFoldedRankMessageKeepsAX5LinePitch() throws {
-        guard #available(iOS 27.3, *), let hinge = XCUIDevice.shared.hinge, hinge.angle < 0.05 else {
-            throw XCTSkip("Requires the folded Duo cover")
-        }
         continueAfterFailure = false
+        guard holdDuoHinge(at: 0) else { throw XCTSkip("Requires an iPhone Duo") }
         XCUIDevice.shared.orientation = .portrait
         let app = fixtureApp()
         defer { app.terminate() }
@@ -449,6 +480,7 @@ final class NotificationsJourneyTests: XCTestCase {
     @MainActor
     func testRankChipOutlineAndSpokenLabel() throws {
         continueAfterFailure = false
+        holdDuoHinge(at: 0) // XCTest crops element screenshots along the wrong axis on the open Duo.
         XCUIDevice.shared.orientation = .portrait
         let app = fixtureApp()
         defer { app.terminate() }

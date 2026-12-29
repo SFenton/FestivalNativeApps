@@ -177,3 +177,39 @@ enum ShellUITestSupport {
         ).firstMatch
     }
 }
+
+// MARK: - iPhone Duo pose
+
+extension XCTestCase {
+    /// Hold the Duo's hinge at an angle for the rest of this test, then put it back. Call it
+    /// before measuring anything that depends on the panel, so the result never depends on the
+    /// pose the previous test left behind.
+    ///
+    /// The simulated hinge sometimes stops short of the requested angle, so a stalled move is
+    /// asked for again before it counts as a failure.
+    ///
+    /// - Parameter angle: Radians: 0 is the folded cover, `.pi` fully open.
+    /// - Returns: False, changing nothing, on a device without a hinge.
+    @MainActor
+    @discardableResult
+    func holdDuoHinge(
+        at angle: CGFloat, file: StaticString = #filePath, line: UInt = #line
+    ) -> Bool {
+        #if compiler(>=6.4.4) && targetEnvironment(simulator)
+        guard #available(iOS 27.3, *), let hinge = XCUIDevice.shared.hinge else { return false }
+        let original = hinge.angle
+        addTeardownBlock { @MainActor in
+            XCUIDevice.shared.hinge?.angle = original
+        }
+        for _ in 0..<3 {
+            if abs(hinge.angle - angle) < 0.02 { return true }
+            hinge.angle = angle
+            if FeedbackJourney.waitUntil(timeout: 5, { abs(hinge.angle - angle) < 0.02 }) { return true }
+        }
+        XCTFail("The hinge stopped at \(hinge.angle), not \(angle)", file: file, line: line)
+        return true
+        #else
+        return false
+        #endif
+    }
+}

@@ -1009,10 +1009,26 @@ func boardBottomChromeFadeKeepsRowsAndPagerReadable(board: ScrollEdgeBoard, mode
     }
 
     let document = try #require(scroll.documentView)
-    let end = document.frame.height + scroll.contentInsets.bottom - scroll.contentView.bounds.height
-        + scroll.contentInsets.top
-    for (place, offset) in [("mid", CGFloat(300)), ("end", end)] {
-        try await scrollHosted(scroll, to: offset, host: host)
+    func end() -> CGFloat {
+        document.frame.height + scroll.contentInsets.bottom - scroll.contentView.bounds.height + scroll.contentInsets.top
+    }
+    for place in ["mid", "end"] {
+        if place == "mid" {
+            try await scrollHosted(scroll, to: 300, host: host)
+        } else {
+            // Lazy rows can still grow the page after a scroll: follow its end until it holds.
+            var reached = -CGFloat.infinity
+            for _ in 0..<10 where abs(end() - reached) > 0.5 {
+                reached = end()
+                try await scrollHosted(scroll, to: reached, host: host)
+            }
+        }
+        // Rows built by the scroll join the tree at its end until the next accessibility update.
+        _ = try await nativeHostedSettle(host, timeout: .seconds(30)) {
+            let nodes = macAccessibilityTree(host, navigationOrder: true)
+            let positions = rowIDs.compactMap { id in nodes.firstIndex { $0.identifier == id } }
+            return !positions.isEmpty && positions == positions.sorted()
+        }
         let nodes = macAccessibilityTree(host, navigationOrder: true)
         macAccessibilityDump(nodes, name: "\(board.rawValue)-\(place)-\(mode.rawValue)")
         #expect(macAccessibilityFindings(nodes).isEmpty, "\(place): \(macAccessibilityFindings(nodes))")

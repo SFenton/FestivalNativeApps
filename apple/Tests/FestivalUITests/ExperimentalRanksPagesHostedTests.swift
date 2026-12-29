@@ -391,11 +391,12 @@ private let bandRankTilesOn = ["adjusted-rank", "weighted-rank", "fc-rate-rank"]
         )
         defer { window.orderOut(nil) }
         try await nativeHostedSettle(host, untilText: ["Lead Rivals"], excluding: ["Loading"])
-        let segment = try #require(nativeHostedAccessibilityElement(in: host) {
-            nativeHostedAccessibilityString($0, "accessibilityLabel") == "Leaderboard"
-                || nativeHostedAccessibilityString($0, "accessibilityTitle") == "Leaderboard"
-        })
-        _ = segment.perform(NSSelectorFromString("accessibilityPerformPress"))
+        // Not an accessibility press: AppKit answers one on a segment with a tracking loop, which can
+        // end the whole test process early (see `nativeHostedClick`).
+        let picker = try #require(rivalsSegmentedControls(in: host).first)
+        #expect(picker.label(forSegment: 1) == "Leaderboard")
+        picker.selectedSegment = 1
+        picker.sendAction(picker.action, to: picker.target)
         let isLeaderboard: @Sendable (String) -> Bool = { $0.contains("/leaderboard-rivals/") }
         try await waitFor(host, "the Leaderboard tab") { await !rankByRequests(transport, where: isLeaderboard).isEmpty }
         try await nativeHostedSettle(host, untilText: ["Lead Rivals"], excluding: ["Loading"])

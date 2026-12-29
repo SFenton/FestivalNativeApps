@@ -1184,7 +1184,7 @@ struct UKOfflineTransitionsTests {
             teamKey: ukSampleTeamKey
         )
         let window = ukMount(vc)
-        defer { window.isHidden = true }
+        defer { window.isHidden = true; window.rootViewController = nil }
 
         try await ukWait {
             guard let row = ukView("fst.band.song-row.song-1", in: vc.view) else { return false }
@@ -1258,7 +1258,7 @@ struct UKOfflineTransitionsTests {
             teamKey: ukSampleTeamKey
         )
         let window = ukMount(vc)
-        defer { window.isHidden = true }
+        defer { window.isHidden = true; window.rootViewController = nil }
 
         // Wait until Band Detail loads online with failed history/songs (503) and empty song lookup.
         try await ukWait {
@@ -1310,7 +1310,7 @@ struct UKOfflineTransitionsTests {
             teamKey: ukSampleTeamKey
         )
         let window = ukMount(vc)
-        defer { window.isHidden = true }
+        defer { window.isHidden = true; window.rootViewController = nil }
 
         try await ukWait {
             guard let row = ukView("fst.band.song-row.song-1", in: vc.view) else { return false }
@@ -1377,7 +1377,7 @@ struct UKOfflineTransitionsTests {
             displayName: "Ana"
         )
         let window = ukMount(vc)
-        defer { window.isHidden = true }
+        defer { window.isHidden = true; window.rootViewController = nil }
 
         try await ukWait {
             guard let overviewTile = ukView("fst.player.stat.overview.songs-played", in: vc.view) as? UIControl,
@@ -1551,7 +1551,7 @@ struct UKOfflineTransitionsTests {
             displayName: "Ana"
         )
         let window = ukMount(vc)
-        defer { window.isHidden = true }
+        defer { window.isHidden = true; window.rootViewController = nil }
 
         try await ukWait {
             guard let overviewTile = ukView("fst.player.stat.overview.songs-played", in: vc.view) as? UKStatTileView else {
@@ -1620,7 +1620,7 @@ struct UKOfflineTransitionsTests {
             displayName: "Ana"
         )
         let window = ukMount(vc, size: CGSize(width: 390, height: 600))
-        defer { window.isHidden = true }
+        defer { window.isHidden = true; window.rootViewController = nil }
 
         // Cold offline launch mounts the multi-instrument summary with zero HTTP requests.
         try await ukWait {
@@ -1734,7 +1734,7 @@ struct UKOfflineTransitionsTests {
             displayName: "Ana"
         )
         let window = ukMount(vc, size: CGSize(width: 390, height: 600))
-        defer { window.isHidden = true }
+        defer { window.isHidden = true; window.rootViewController = nil }
 
         try await ukWait {
             ukView("fst.player.stat.Solo_Drums.global-rank", in: vc.view) != nil
@@ -1810,7 +1810,7 @@ struct UKOfflineTransitionsTests {
             displayName: "Ana"
         )
         let window = ukMount(vc, size: CGSize(width: 390, height: 600))
-        defer { window.isHidden = true }
+        defer { window.isHidden = true; window.rootViewController = nil }
 
         // Ensure VoiceOver is OFF so anchoring follows ordinary scrolling (no focused VoiceOver ID).
         #expect(!UKAccessibility.isVoiceOverRunning())
@@ -1890,7 +1890,7 @@ struct UKOfflineTransitionsTests {
             displayName: "Ana"
         )
         let window = ukMount(vc, size: CGSize(width: 390, height: 600))
-        defer { window.isHidden = true }
+        defer { window.isHidden = true; window.rootViewController = nil }
 
         try await ukWait {
             ukView("fst.player.stat.Solo_Drums.global-rank", in: vc.view) != nil
@@ -4535,7 +4535,7 @@ struct UKOfflineTransitionsTests {
             teamKey: ukSampleTeamKey
         )
         let window = ukMount(vc)
-        defer { window.isHidden = true }
+        defer { window.isHidden = true; window.rootViewController = nil }
 
         try await ukWait {
             ukView("fst.band.offline-summary-note", in: vc.view) != nil
@@ -4596,7 +4596,7 @@ struct UKOfflineTransitionsTests {
             teamKey: ukSampleTeamKey
         )
         let window = ukMount(vc)
-        defer { window.isHidden = true }
+        defer { window.isHidden = true; window.rootViewController = nil }
 
         // Wait until the initial load is suspended in `.loading`.
         try await ukWait { transport.isSuspended }
@@ -4781,7 +4781,7 @@ struct UKOfflineTransitionsTests {
             displayName: "Ana"
         )
         let window = ukMount(vc)
-        defer { window.isHidden = true }
+        defer { window.isHidden = true; window.rootViewController = nil }
 
         try await ukWait {
             ukView("fst.player.global-rank.Solo_Guitar.available", in: vc.view) != nil
@@ -4865,7 +4865,7 @@ struct UKOfflineTransitionsTests {
             displayName: "Ana"
         )
         let window = ukMount(vc)
-        defer { window.isHidden = true }
+        defer { window.isHidden = true; window.rootViewController = nil }
 
         try await ukWait {
             ukView("fst.player.syncing", in: vc.view) != nil
@@ -5158,7 +5158,7 @@ struct UKOfflineTransitionsTests {
             displayName: "Ana"
         )
         let window = ukMount(vc)
-        defer { window.isHidden = true }
+        defer { window.isHidden = true; window.rootViewController = nil }
         try await ukWait {
             ukView("fst.player.stat.overview.songs-played", in: vc.view) != nil
                 && vc.loadCompletionCountForTesting >= 1
@@ -5349,7 +5349,7 @@ struct UKOfflineTransitionsTests {
         router.updateConnectivity(.offline)
         let vc = UKPlayerProfileViewController(context: UKContext(session: session), accountId: ukSamplePlayerId, displayName: "Ana")
         let window = ukMount(vc)
-        defer { window.isHidden = true }
+        defer { window.isHidden = true; window.rootViewController = nil }
 
         // Even with zero played instruments and zero rank cards, page-level fst.player.stale-disclosure MUST show.
         try await ukWait {
@@ -5438,7 +5438,7 @@ struct UKOfflineTransitionsTests {
         // 1. UIKit Leaderboards overview card surfaces the mismatched spotlight disclosure.
         let overviewVC = UKLeaderboardsViewController(context: UKContext(session: session))
         let overviewWindow = ukMount(overviewVC)
-        defer { overviewWindow.isHidden = true }
+        defer { overviewWindow.isHidden = true; overviewWindow.rootViewController = nil }
         try await ukWait {
             ukView("fst.leaderboards.card.Solo_Guitar.spotlight", in: overviewVC.view) != nil
                 && ukView("fst.leaderboards.card.Solo_Guitar.spotlight.stale", in: overviewVC.view) != nil
@@ -5454,7 +5454,7 @@ struct UKOfflineTransitionsTests {
             focusSelected: false
         )
         let fullWindow = ukMount(fullVC)
-        defer { fullWindow.isHidden = true }
+        defer { fullWindow.isHidden = true; fullWindow.rootViewController = nil }
         try await ukWait {
             ukView("fst.full-rankings.spotlight-footer", in: fullVC.view) != nil
                 && ukView("fst.full-rankings.spotlight-footer.stale", in: fullVC.view) != nil
@@ -5555,7 +5555,7 @@ struct UKOfflineTransitionsTests {
             focusSelected: false
         )
         let fullWindow = ukMount(fullVC)
-        defer { fullWindow.isHidden = true }
+        defer { fullWindow.isHidden = true; fullWindow.rootViewController = nil }
         try await ukWait { blocking.isRankingsPageSuspended }
         try await seedGlobalRankings(in: store, publicationId: 124, benScore: 300000)
         blocking.resumeRankingsPage()
@@ -5588,7 +5588,7 @@ struct UKOfflineTransitionsTests {
 
         let vc = UKPlayerProfileViewController(context: UKContext(session: session), accountId: ukSamplePlayerId, displayName: "Ana")
         let window = ukMount(vc)
-        defer { window.isHidden = true }
+        defer { window.isHidden = true; window.rootViewController = nil }
         try await ukWait {
             ukView("fst.player.available", in: vc.view) != nil
                 && ukView("fst.player.syncing-notice", in: vc.view) == nil
@@ -5710,7 +5710,7 @@ struct UKOfflineTransitionsTests {
 
         let profileVC = UKPlayerProfileViewController(context: UKContext(session: session), accountId: ukSamplePlayerId, displayName: "Ana")
         let profileWindow = ukMount(profileVC)
-        defer { profileWindow.isHidden = true }
+        defer { profileWindow.isHidden = true; profileWindow.rootViewController = nil }
         try await ukWait {
             ukView("fst.player.available", in: profileVC.view) != nil
                 && ukView("fst.player.global-rank.Solo_Guitar.paused", in: profileVC.view) != nil
@@ -5730,7 +5730,7 @@ struct UKOfflineTransitionsTests {
         //    MUST disclose mismatch (.stale) instead of unqualified "Not yet ranked" (.unranked).
         let overviewVC = UKLeaderboardsViewController(context: UKContext(session: session))
         let overviewWindow = ukMount(overviewVC)
-        defer { overviewWindow.isHidden = true }
+        defer { overviewWindow.isHidden = true; overviewWindow.rootViewController = nil }
         try await ukWait {
             ukView("fst.leaderboards.card.Solo_Guitar.spotlight.stale", in: overviewVC.view) != nil
         }
@@ -5747,7 +5747,7 @@ struct UKOfflineTransitionsTests {
             focusSelected: false
         )
         let fullWindow = ukMount(fullVC)
-        defer { fullWindow.isHidden = true }
+        defer { fullWindow.isHidden = true; fullWindow.rootViewController = nil }
         try await ukWait {
             ukView("fst.full-rankings.spotlight-footer.stale", in: fullVC.view) != nil
         }
@@ -5978,8 +5978,8 @@ struct UKOfflineTransitionsTests {
         #expect(liveBand.rankings.entries.first?.totalScore == 999_000)
     }
 
-    @Test("WS-6: song solo and band boards reconcile atomic rollover shrinkage and leeway truncation")
-    func ws6SongSoloAndBandBoardAtomicRollover() async throws {
+    @Test("WS-6: full song boards never fall back to stored rows, offline or after a failed live read")
+    func ws6FullSongBoardsNeverServeStoredRows() async throws {
         let prevBoards = UserDefaults.standard.object(forKey: SyncDomainSettings.topSongLeaderboards.rawValue)
         UserDefaults.standard.set(true, forKey: SyncDomainSettings.topSongLeaderboards.rawValue)
         defer {
@@ -6090,54 +6090,25 @@ struct UKOfflineTransitionsTests {
         let session = FestivalSession(factory: { api }, songsStore: songsStore, dataRouter: router, selectionStorage: defaults)
         router.updateConnectivity(.offline)
 
-        // 1. Direct local solo board rollover: routing sees 30 rows (pub 123, page 2 valid); while suspended,
-        //    SQLite shrinks to 10 exhausted rows at pub 124 -> MUST clamp to page 1 with atomic publicationId 124.
-        blocking.suspendNextSoloBoard()
-        let soloTask = Task { try await session.leaderboard(songId: "song-1", instrument: .lead, page: 2, top: 25, leeway: nil) }
-        try await ukWait { blocking.isSoloBoardSuspended }
-        try await seedSongBoards(in: store, publicationId: 124, soloRowCount: 10, soloLocalEntries: 10, bandRowCount: 30, bandLocalEntries: 30)
-        blocking.resumeSoloBoard()
-        let soloResult = try await soloTask.value
-        #expect(soloResult.page == 1)
-        #expect(soloResult.publicationId == 124)
-        #expect(soloResult.leaderboard.entries.count == 10)
-
-        // 2. Direct local band board rollover: routing sees 30 rows (pub 124, page 2 valid); while suspended,
-        //    SQLite shrinks to 8 exhausted rows at pub 125 -> MUST clamp to page 1 with atomic publicationId 125.
-        blocking.suspendNextBandBoard()
-        let bandTask = Task { try await session.songBandLeaderboard(songId: "song-1", bandType: .duets, page: 2, pageSize: 25) }
-        try await ukWait { blocking.isBandBoardSuspended }
-        try await seedSongBoards(in: store, publicationId: 125, soloRowCount: 10, soloLocalEntries: 10, bandRowCount: 8, bandLocalEntries: 8)
-        blocking.resumeBandBoard()
-        let bandResult = try await bandTask.value
-        #expect(bandResult.page == 1)
-        #expect(bandResult.publicationId == 125)
-        #expect(bandResult.leaderboard.entries.count == 8)
-
-        // 3. Online transport-failure fallback with non-exhausted truncated solo board (10 stored < 50 localEntries):
-        //    routing sees pub 125, live times out -> MUST NOT clamp truncated board; MUST rethrow transport error.
-        try await seedSongBoards(in: store, publicationId: 125, soloRowCount: 10, soloLocalEntries: 50, bandRowCount: 8, bandLocalEntries: 8)
-        router.updateConnectivity(.online)
-        try await ukWait { router.connectivity == .online }
-        await #expect(throws: URLError.self) {
+        // Offline: a complete stored board (30 of 30 rows) still never stands in for the full one.
+        await #expect(throws: OfflineRoutingError.self) {
             _ = try await session.leaderboard(songId: "song-1", instrument: .lead, page: 2, top: 25, leeway: nil)
         }
-
-        // 4. Online transport-failure fallback for songBandLeaderboard across a rollover:
-        //    session observes pub 126 while local band board is pub 125 with 8 exhausted rows ->
-        //    live times out -> MUST fall back to clamped page 1 with atomic publicationId 125 and isStale == true.
-        session.setPublicationForTesting(publicationId: 125, pendingPublicationId: 126)
-        let bandFallback = try await session.songBandLeaderboard(songId: "song-1", bandType: .duets, page: 2, pageSize: 25)
-        #expect(bandFallback.page == 1)
-        #expect(bandFallback.publicationId == 125)
-        #expect(bandFallback.isStale == true)
-        #expect(bandFallback.leaderboard.entries.count == 8)
-
-        // 5. Online transport-failure fallback for non-exhausted truncated songBandLeaderboard (8 stored < 50 localEntries):
-        //    live times out -> MUST NOT clamp truncated board; MUST rethrow transport error.
-        try await seedSongBoards(in: store, publicationId: 125, soloRowCount: 10, soloLocalEntries: 50, bandRowCount: 8, bandLocalEntries: 50)
-        await #expect(throws: URLError.self) {
+        await #expect(throws: OfflineRoutingError.self) {
             _ = try await session.songBandLeaderboard(songId: "song-1", bandType: .duets, page: 2, pageSize: 25)
+        }
+
+        // Online, a failed live read surfaces its own error across a publication rollover too.
+        router.updateConnectivity(.online)
+        try await ukWait { router.connectivity == .online }
+        for pending in [nil, 124] {
+            session.setPublicationForTesting(publicationId: 123, pendingPublicationId: pending)
+            await #expect(throws: URLError.self) {
+                _ = try await session.leaderboard(songId: "song-1", instrument: .lead, page: 1, top: 25, leeway: nil)
+            }
+            await #expect(throws: URLError.self) {
+                _ = try await session.songBandLeaderboard(songId: "song-1", bandType: .duets, page: 1, pageSize: 25)
+            }
         }
     }
 
@@ -6305,7 +6276,7 @@ struct UKOfflineTransitionsTests {
             preview.topAnchor.constraint(equalTo: host.view.topAnchor),
         ])
         let window = ukMount(host)
-        defer { window.isHidden = true }
+        defer { window.isHidden = true; window.rootViewController = nil }
 
         #expect(ukView("fst.song-detail.band-stale.Band_Duets", in: preview) == nil)
         session.setPublicationForTesting(publicationId: 123, pendingPublicationId: 124)
@@ -6450,7 +6421,7 @@ struct UKOfflineTransitionsTests {
         let song = try JSONDecoder().decode(Song.self, from: Data(#"{"songId":"song-1","title":"Song One","artist":"Artist","difficulty":{"guitar":4}}"#.utf8))
         let page = UKSongDetailViewController(song: song, context: UKContext(session: session, navigator: navigator))
         let window = ukMount(page)
-        defer { window.isHidden = true }
+        defer { window.isHidden = true; window.rootViewController = nil }
 
         // 1. Initial load succeeds at pub 123: rows and selected footer render online with enabled navigation and no stale disclosure.
         try await ukWait { ukView("fst.song-detail.band-row.Band_Duets.0", in: page.view) != nil }
@@ -6491,7 +6462,7 @@ struct UKOfflineTransitionsTests {
         #expect(rolloverBanner.isAccessibilityElement == true)
         #expect((ukView("fst.song-detail.band-row.Band_Duets.0", in: page.view) as? UKSongBandRowView) === absentRow)
 
-        // 4. Online -> offline: disclosure switches to offline label, absent normal rows disable in place, selected footer stays active.
+        // 4. Online -> offline: disclosure switches to offline label, normal rows and the selected footer disable in place.
         router.updateConnectivity(.offline)
         try await ukWait { router.connectivity == .offline }
         try await ukWait {
@@ -6511,17 +6482,14 @@ struct UKOfflineTransitionsTests {
         absentRow.onTap?()
         #expect(navigator.pushed.isEmpty)
 
-        // Selected footer retains its song-band-leaderboard navigation offline without replacing the row.
+        // The selected footer opens the full board, which is online-only, so it disables in place too.
         #expect((ukView("fst.song-detail.band-selected.Band_Duets", in: page.view) as? UKSongBandRowView) === footerRow)
-        #expect(footerRow.allowsBand == true)
-        #expect(footerRow.isUserInteractionEnabled == true)
-        #expect(footerRow.accessibilityTraits.contains(.button))
-        #expect(ukChevron(in: footerRow)?.alpha == 1)
+        #expect(footerRow.allowsBand == false)
+        #expect(footerRow.isUserInteractionEnabled == false)
+        #expect(!footerRow.accessibilityTraits.contains(.button))
+        #expect(ukChevron(in: footerRow)?.alpha == 0)
         footerRow.onTap?()
-        #expect(navigator.pushed.count == 1)
-        if case .songBandLeaderboard? = navigator.pushed.last {} else {
-            Issue.record("Expected selected footer tap to open songBandLeaderboard, got \(String(describing: navigator.pushed.last))")
-        }
+        #expect(navigator.pushed.isEmpty)
 
         // 5. Offline-data capability update while still offline and .failed re-enables the newly synced band in place via async lookup.
         let subjectKey = "b:\(SongDetailBandTransport.syncedLaterBandId)"
@@ -6960,7 +6928,7 @@ struct UKOfflineTransitionsTests {
         #expect(recorder.pageScrolls.dropFirst(scrollsBeforeBand).contains("Page 1"))
     }
 
-    @Test("WS-6: local song band boards preserve show_totals and selectedPlayerEntry across previews and full boards")
+    @Test("WS-6: local song band boards preserve show_totals and selectedPlayerEntry in previews, while full boards stay live")
     func ws6SongBandLocalPreservesShowTotalsAndSelectedPlayer() async throws {
         let prevSongBoards = UserDefaults.standard.object(forKey: SyncDomainSettings.topSongLeaderboards.rawValue)
         UserDefaults.standard.set(true, forKey: SyncDomainSettings.topSongLeaderboards.rawValue)
@@ -7128,7 +7096,7 @@ struct UKOfflineTransitionsTests {
         try await ukWait { router.connectivity == .online }
 
         // 1. Selected player at rank 12 (outside top-10 preview, inside local top-N) + showTotals == true:
-        //    combined preview & single board BOTH serve locally (even with uppercase/mixed-case accountId) with rank 12 & subtitle!
+        //    the combined preview serves locally (even with uppercase/mixed-case accountId) with rank 12 & subtitle!
         let combinedRank12 = try await session.songBandLeaderboards(songId: "song-1", accountId: selectedRank12MixedCaseAccountId)
         #expect(transport.hits == 0)
         #expect(combinedRank12.response.showLeaderboardEntryTotals == true)
@@ -7138,10 +7106,11 @@ struct UKOfflineTransitionsTests {
         #expect(duetsPreview.selectedPlayerEntry?.rank == 12)
         #expect(duetsPreview.footerEntry?.rank == 12)
 
+        // The full board is online-only (offline-availability R11), so it never answers from the local Top 10.
         let singleRank12 = try await session.songBandLeaderboard(songId: "song-1", bandType: .duets, page: 1, pageSize: 10, accountId: selectedRank12MixedCaseAccountId)
-        #expect(transport.hits == 0)
-        #expect(singleRank12.leaderboard.showLeaderboardEntryTotals == true)
-        #expect(singleRank12.leaderboard.selectedPlayerEntry?.rank == 12)
+        #expect(transport.hits == 1)
+        #expect(singleRank12.leaderboard.selectedPlayerEntry?.rank == 105)
+        transport.resetHits()
 
         // 2. Selected player inside top-10 (rank 2) -> highlight populated locally with footerEntry == nil (already in top 10).
         let combinedRank2 = try await session.songBandLeaderboards(songId: "song-1", accountId: top10AccountId)
@@ -7182,273 +7151,97 @@ struct UKOfflineTransitionsTests {
         #expect(exhaustedMixedCase.response.preview(for: .duets).selectedPlayerEntry?.rank == 12)
     }
 
-    @Test("WS-6: UKSongBandLeaderboardViewController discloses stale fallback rows, empty boards, and accessibility state")
-    func ws6SongBandLeaderboardDisclosesStaleFallbackAndEmptyBoard() async throws {
-        let prevSongBoards = UserDefaults.standard.object(forKey: SyncDomainSettings.topSongLeaderboards.rawValue)
-        UserDefaults.standard.set(true, forKey: SyncDomainSettings.topSongLeaderboards.rawValue)
-        defer {
-            if let prevSongBoards { UserDefaults.standard.set(prevSongBoards, forKey: SyncDomainSettings.topSongLeaderboards.rawValue) }
-            else { UserDefaults.standard.removeObject(forKey: SyncDomainSettings.topSongLeaderboards.rawValue) }
-        }
+    @Test("WS-6: UKSongBandLeaderboardViewController is live only, discloses staging and yields to the offline state")
+    func ws6SongBandLeaderboardIsLiveOnlyAndDisclosesStaging() async throws {
+        final class BandBoardTransport: HTTPTransport, @unchecked Sendable {
+            enum Mode: Sendable { case rows, empty, fail }
+            private let lock = NSLock()
+            private var _mode = Mode.rows
+            var mode: Mode {
+                get { lock.withLock { _mode } }
+                set { lock.withLock { _mode = newValue } }
+            }
 
-        final class FailingBandBoardTransport: HTTPTransport, @unchecked Sendable {
             func send(_ request: URLRequest) async throws -> HTTPResult {
+                let headers = ["X-FST-Publication-Id": "123"]
                 if request.url?.path == "/api/publication" {
                     return HTTPResult(
                         status: 200,
                         data: Data(#"{"contractVersion":1,"publicationId":123,"publishedScrapeId":123,"readyForPinning":true,"pinningEnabled":true,"unreadySurfaces":[]}"#.utf8),
-                        headers: ["X-FST-Publication-Id": "123"]
+                        headers: headers
                     )
                 }
-                throw URLError(.timedOut)
+                let mode = mode
+                guard mode != .fail else { throw URLError(.timedOut) }
+                let entry = #"{"bandId":"00000000-0000-4000-8000-000000000001","bandType":"Band_Duets","teamKey":"team-1","members":[],"score":200000,"rank":1,"accuracy":99,"isFullCombo":false,"stars":5,"season":8,"difficulty":3,"percentile":0.5}"#
+                let count = mode == .rows ? 1 : 0
+                return HTTPResult(
+                    status: 200,
+                    data: Data(#"{"songId":"song-1","bandType":"Band_Duets","count":\#(count),"totalEntries":\#(count),"localEntries":\#(count),"entries":[\#(mode == .rows ? entry : "")]}"#.utf8),
+                    headers: headers
+                )
             }
         }
 
-        func seedDuetsBoard(in store: OfflineSQLiteStore, rowCount: Int, localEntries: Int) async throws {
-            let accCount = max(1, rowCount)
-            let dirAccountsRaw = try JSONSerialization.data(withJSONObject: [
-                "fmt": "fstc/1", "domain": "offline-dir", "shard": "acct:0",
-                "pub": 123, "dirEpoch": 1,
-                "cols": [
-                    "ord": Array(0..<accCount),
-                    "id": (0..<accCount).map { String(format: "%032x", $0 + 100) },
-                    "name": (0..<accCount).map { "Player \($0 + 1)" },
-                    "fold": (0..<accCount).map { "player \($0 + 1)" },
-                ],
-            ])
-            let accSha = SHA256.hash(data: dirAccountsRaw).map { String(format: "%02x", $0) }.joined()
-            let accRef = OfflineShardRef(shardKey: "acct:0", sha256: accSha, wireBytes: dirAccountsRaw.count, rawBytes: dirAccountsRaw.count, rows: accCount)
-            let accShard = try OfflineShardCodec.decode(dirAccountsRaw, ref: accRef, domain: "offline-dir", dirEpoch: 1)
-
-            let dirBandsRaw = try JSONSerialization.data(withJSONObject: [
-                "fmt": "fstc/1", "domain": "offline-dir", "shard": "band:0",
-                "pub": 123, "dirEpoch": 1,
-                "cols": [
-                    "ord": Array(0..<accCount),
-                    "id": (0..<accCount).map { String(format: "00000000-0000-4000-8000-%012x", $0 + 1) },
-                    "type": Array(repeating: BandType.duets.offlineCode, count: accCount),
-                    "teamKey": (0..<accCount).map { "team-\($0 + 1)" },
-                    "name": (0..<accCount).map { "Band \($0 + 1)" },
-                    "fold": (0..<accCount).map { "band \($0 + 1)" },
-                    "memberStart": Array(0..<accCount),
-                    "memberCount": Array(repeating: 1, count: accCount),
-                    "member": ["slot": Array(repeating: 0, count: accCount), "account": Array(0..<accCount)],
-                ],
-            ])
-            let bandDirSha = SHA256.hash(data: dirBandsRaw).map { String(format: "%02x", $0) }.joined()
-            let bandDirRef = OfflineShardRef(shardKey: "band:0", sha256: bandDirSha, wireBytes: dirBandsRaw.count, rawBytes: dirBandsRaw.count, rows: accCount)
-            let bandDirShard = try OfflineShardCodec.decode(dirBandsRaw, ref: bandDirRef, domain: "offline-dir", dirEpoch: 1)
-
-            let key = "band:\(BandType.duets.offlineCode):0"
-            let bbDict: [String: Any] = [
-                "fmt": "fstc/1", "domain": "offline-bandboards", "shard": key,
-                "pub": 123, "dirEpoch": 1,
-                "cols": [
-                    "songId": ["song-1"],
-                    "reportedTotalEntries": [localEntries],
-                    "localEntries": [localEntries],
-                    "showTotals": [1],
-                    "rowStart": [0],
-                    "rowCount": [rowCount],
-                    "row": [
-                        "band": Array(0..<rowCount),
-                        "rank": rowCount > 0 ? Array(1...rowCount) : [],
-                        "score": (0..<rowCount).map { 200_000 - $0 * 1000 },
-                        "accuracy": Array(repeating: 99, count: rowCount),
-                        "fl": Array(repeating: 28, count: rowCount),
-                        "season": Array(repeating: NSNull(), count: rowCount),
-                        "pct": Array(repeating: 990_000, count: rowCount),
-                        "memberStart": Array(0..<rowCount),
-                        "memberCount": Array(repeating: 1, count: rowCount),
-                    ],
-                    "member": [
-                        "slot": Array(repeating: 0, count: rowCount),
-                        "account": Array(0..<rowCount),
-                        "instrument": Array(repeating: 0, count: rowCount),
-                        "score": Array(repeating: 100_000, count: rowCount),
-                        "accuracy": Array(repeating: 99, count: rowCount),
-                        "fl": Array(repeating: 28, count: rowCount),
-                        "season": Array(repeating: NSNull(), count: rowCount),
-                    ],
-                ],
-            ]
-            let raw = try JSONSerialization.data(withJSONObject: bbDict)
-            let sha = SHA256.hash(data: raw).map { String(format: "%02x", $0) }.joined()
-            let ref = OfflineShardRef(shardKey: key, sha256: sha, wireBytes: raw.count, rawBytes: raw.count, rows: rowCount)
-            let shard = try OfflineShardCodec.decode(raw, ref: ref, domain: "offline-bandboards", dirEpoch: 1)
-            _ = try await store.applyGlobal(.init(
-                manifests: [
-                    "offline-dir": .init(status: .ready, position: "e1.123", publicationId: 123, dirEpoch: 1, shards: [accRef, bandDirRef]),
-                    "offline-bandboards": .init(status: .ready, position: "e1.123", publicationId: 123, dirEpoch: 1, shards: [ref]),
-                ],
-                shards: [
-                    "offline-dir": [accRef.shardKey: accShard, bandDirRef.shardKey: bandDirShard],
-                    "offline-bandboards": [key: shard],
-                ]
-            ))
-        }
-
-        let store = OfflineSQLiteStore()
-        try await seedDuetsBoard(in: store, rowCount: 25, localEntries: 150)
-        let router = DataSourceRouter(source: store.readStore, settleInterval: .milliseconds(30))
-        let api = try FestivalAPI(baseURL: URL(string: "https://example.invalid")!, transport: FailingBandBoardTransport())
+        let router = DataSourceRouter(source: OfflineSQLiteStore().readStore, settleInterval: .milliseconds(30))
+        let transport = BandBoardTransport()
+        let api = try FestivalAPI(baseURL: URL(string: "https://example.invalid")!, transport: transport)
         let (songsStore, songsRoot) = try await ukMakeSeededSongsStore(publicationId: 123)
         defer { try? FileManager.default.removeItem(at: songsRoot) }
-        let defaults = try #require(UserDefaults(suiteName: "fst.uktests.ws6-band-board-stale.\(UUID().uuidString)"))
+        let defaults = try #require(UserDefaults(suiteName: "fst.uktests.ws6-band-board-live.\(UUID().uuidString)"))
         let session = FestivalSession(factory: { api }, songsStore: songsStore, dataRouter: router, selectionStorage: defaults)
         session.setPublicationForTesting(publicationId: 123, pendingPublicationId: nil)
         router.updateConnectivity(.online)
         try await ukWait { router.connectivity == .online }
 
         let song = try JSONDecoder().decode(Song.self, from: Data(#"{"songId":"song-1","title":"Song One","artist":"Artist"}"#.utf8))
-        let firstRowID = "fst.song-band-leaderboard.row.00000000-0000-4000-8000-000000000001:1"
+        let rowID = "fst.song-band-leaderboard.row.00000000-0000-4000-8000-000000000001:1"
+        let staleID = "fst.song-band-leaderboard.board-stale"
+        let staging = "Scores are from an earlier publication while updates load."
+        func board() -> UKSongBandLeaderboardViewController {
+            UKSongBandLeaderboardViewController(
+                context: UKContext(session: session), song: song, bandType: BandType.duets.rawValue, page: 1, focus: nil
+            )
+        }
 
-        // 1. Fresh local board (no selected player) -> loads rows with NO stale disclosure.
-        let freshVC = UKSongBandLeaderboardViewController(context: UKContext(session: session), song: song, bandType: BandType.duets.rawValue, page: 1, focus: nil)
-        let freshWindow = ukMount(freshVC)
-        defer { freshWindow.isHidden = true }
-        try await ukWait { ukView("fst.song-band-leaderboard.header", in: freshVC.view) != nil && ukView(firstRowID, in: freshVC.view) != nil }
-        #expect(ukView("fst.song-band-leaderboard.board-stale", in: freshVC.view) == nil)
+        // 1. Live rows carry no disclosure until a newer publication is staged.
+        let vc = board()
+        let window = ukMount(vc)
+        defer { window.isHidden = true; window.rootViewController = nil }
+        try await ukWait { ukView(rowID, in: vc.view) != nil }
+        #expect(ukView(staleID, in: vc.view) == nil)
+        session.setPublicationForTesting(publicationId: 123, pendingPublicationId: 124)
+        try await ukWait { ukView(staleID, in: vc.view)?.accessibilityLabel == staging }
+        #expect(ukView(staleID, in: vc.view)?.isAccessibilityElement == true)
 
-        // Staging pub 124 reactively discloses the retained pub-123 board.
+        // 2. Going offline replaces the live rows with the offline state; reconnecting restores them.
+        session.setPublicationForTesting(publicationId: 123, pendingPublicationId: nil)
+        let offlineID = try #require(OfflineUnavailability.profileDetailRequiresConnection(.bandSongLeaderboard).identifier)
+        router.updateConnectivity(.offline)
+        try await ukWait { vc.boardView.rowIDs.isEmpty && ukView(offlineID, in: vc.view) != nil }
+        router.updateConnectivity(.online)
+        try await ukWait { !vc.boardView.rowIDs.isEmpty && ukView(offlineID, in: vc.view) == nil }
+
+        // 3. An empty board keeps its own message beside the disclosure.
+        transport.mode = .empty
+        let emptyVC = board()
+        let emptyWindow = ukMount(emptyVC)
+        defer { emptyWindow.isHidden = true; emptyWindow.rootViewController = nil }
+        try await ukWait { ukView("fst.song-band-leaderboard.empty", in: emptyVC.view) != nil }
         session.setPublicationForTesting(publicationId: 123, pendingPublicationId: 124)
         try await ukWait {
-            ukView("fst.song-band-leaderboard.board-stale", in: freshVC.view)?.accessibilityLabel
-                == "Scores are from an earlier publication while updates load."
-        }
-        let stagedBanner = try #require(ukView("fst.song-band-leaderboard.board-stale", in: freshVC.view))
-        #expect(stagedBanner.isAccessibilityElement == true)
-
-        // 2. Online transport timeout on selected-player-missing live-first path -> renders stale local rows WITH disclosure.
-        let staleDefaults = try #require(UserDefaults(suiteName: "fst.uktests.ws6-band-board-stale-selected.\(UUID().uuidString)"))
-        let savedIdentity = try JSONEncoder().encode(
-            try SelectedPlayerIdentity(searchResult: PlayerSearchResult(accountId: ukSamplePlayerIdB, displayName: "Ben"))
-        )
-        staleDefaults.set(savedIdentity, forKey: SelectedPlayerIdentity.storageKey)
-        let staleSession = FestivalSession(factory: { api }, songsStore: songsStore, dataRouter: router, selectionStorage: staleDefaults)
-        staleSession.setPublicationForTesting(publicationId: 123, pendingPublicationId: nil)
-        let staleVC = UKSongBandLeaderboardViewController(context: UKContext(session: staleSession), song: song, bandType: BandType.duets.rawValue, page: 1, focus: nil)
-        let staleWindow = ukMount(staleVC)
-        defer { staleWindow.isHidden = true }
-        try await ukWait {
-            ukView("fst.song-band-leaderboard.board-stale", in: staleVC.view) != nil
-                && ukView(firstRowID, in: staleVC.view) != nil
-        }
-        let staleBanner = try #require(ukView("fst.song-band-leaderboard.board-stale", in: staleVC.view))
-        #expect(staleBanner.isAccessibilityElement == true)
-        #expect(staleBanner.accessibilityLabel == OfflineDisclosure.label(.scores, publicationId: 123))
-
-        // 3. Stale empty board fallback -> shows "No band scores found" ALONGSIDE canonical freshness disclosure.
-        try await seedDuetsBoard(in: store, rowCount: 0, localEntries: 0)
-        staleSession.setPublicationForTesting(publicationId: 124, pendingPublicationId: nil)
-        let emptyVC = UKSongBandLeaderboardViewController(context: UKContext(session: staleSession), song: song, bandType: BandType.duets.rawValue, page: 1, focus: nil)
-        let emptyWindow = ukMount(emptyVC)
-        defer { emptyWindow.isHidden = true }
-        try await ukWait {
             ukView("fst.song-band-leaderboard.empty", in: emptyVC.view) != nil
-                && ukView("fst.song-band-leaderboard.board-stale", in: emptyVC.view) != nil
-        }
-        let emptyBanner = try #require(ukView("fst.song-band-leaderboard.board-stale", in: emptyVC.view))
-        #expect(emptyBanner.isAccessibilityElement == true)
-        #expect(emptyBanner.accessibilityLabel == "Scores are from an earlier publication while updates load.")
-
-        // 4. Connectivity change while a background live refresh is held pending immediately updates the disclosure.
-        actor HangingBandBoardTransport: HTTPTransport {
-            private var continuations: [UUID: CheckedContinuation<HTTPResult, Error>] = [:]
-            private var cancelledIds: Set<UUID> = []
-            private var requestCount = 0
-            private var released = false
-
-            func pendingRequests() -> Int { requestCount }
-            func activePendingCount() -> Int { continuations.count }
-
-            private func store(_ continuation: CheckedContinuation<HTTPResult, Error>, id: UUID) {
-                if released || cancelledIds.remove(id) != nil {
-                    continuation.resume(throwing: URLError(.cancelled))
-                } else {
-                    continuations[id] = continuation
-                }
-            }
-
-            private func cancelOne(_ id: UUID) {
-                if let continuation = continuations.removeValue(forKey: id) {
-                    continuation.resume(throwing: URLError(.cancelled))
-                } else {
-                    cancelledIds.insert(id)
-                }
-            }
-
-            func releaseAll() {
-                released = true
-                let waiting = Array(continuations.values)
-                continuations.removeAll()
-                for c in waiting { c.resume(throwing: URLError(.cancelled)) }
-            }
-
-            func send(_ request: URLRequest) async throws -> HTTPResult {
-                requestCount += 1
-                if released { throw URLError(.cancelled) }
-                let id = UUID()
-                return try await withTaskCancellationHandler {
-                    try await withCheckedThrowingContinuation { continuation in
-                        Task { self.store(continuation, id: id) }
-                    }
-                } onCancel: {
-                    Task { await self.cancelOne(id) }
-                }
-            }
+                && ukView(staleID, in: emptyVC.view)?.accessibilityLabel == staging
         }
 
-        let liveStore = OfflineSQLiteStore()
-        try await seedDuetsBoard(in: liveStore, rowCount: 25, localEntries: 150)
-        let liveRouter = DataSourceRouter(source: liveStore.readStore, settleInterval: .milliseconds(30))
-        let hangingTransport = HangingBandBoardTransport()
-        defer { Task { await hangingTransport.releaseAll() } }
-        let hangingApi = try FestivalAPI(baseURL: URL(string: "https://example.invalid")!, transport: hangingTransport)
-        let liveDefaults = try #require(UserDefaults(suiteName: "fst.uktests.ws6-band-board-conn.\(UUID().uuidString)"))
-        let liveSession = FestivalSession(factory: { hangingApi }, songsStore: songsStore, dataRouter: liveRouter, selectionStorage: liveDefaults)
-        liveSession.setPublicationForTesting(publicationId: 124, pendingPublicationId: nil)
-        liveRouter.updateConnectivity(.offline)
-        try await ukWait { liveRouter.connectivity == .offline }
-
-        let connVC = UKSongBandLeaderboardViewController(context: UKContext(session: liveSession), song: song, bandType: BandType.duets.rawValue, page: 1, focus: nil)
-        let connWindow = ukMount(connVC)
-        defer { connWindow.isHidden = true }
-        try await ukWait {
-            ukView(firstRowID, in: connVC.view) != nil
-                && ukView("fst.song-band-leaderboard.board-stale", in: connVC.view)?.accessibilityLabel
-                    == OfflineDisclosure.label(.scores, publicationId: 123)
-        }
-
-        // Reconnect while pub-123 board is retained under pub-124 -> background live request hangs,
-        // yet accessible disclosure updates immediately without waiting for the live request.
-        liveRouter.updateConnectivity(.online)
-        try await ukWait { liveRouter.connectivity == .online }
-        try await ukWait {
-            ukView("fst.song-band-leaderboard.board-stale", in: connVC.view)?.accessibilityLabel
-                == "Scores are from an earlier publication while updates load."
-        }
-        let onlineBanner = try #require(ukView("fst.song-band-leaderboard.board-stale", in: connVC.view))
-        #expect(onlineBanner.isAccessibilityElement == true)
-        var pendingActive = false
-        for _ in 0..<100 {
-            if await hangingTransport.pendingRequests() >= 1, await hangingTransport.activePendingCount() >= 1 {
-                pendingActive = true
-                break
-            }
-            try await Task.sleep(for: .milliseconds(20))
-        }
-        #expect(pendingActive == true)
-
-        // Reverse transition back to offline immediately restores the cached/offline disclosure.
-        liveRouter.updateConnectivity(.offline)
-        try await ukWait { liveRouter.connectivity == .offline }
-        try await ukWait {
-            ukView("fst.song-band-leaderboard.board-stale", in: connVC.view)?.accessibilityLabel
-                == OfflineDisclosure.label(.scores, publicationId: 123)
-        }
-        let offlineBanner = try #require(ukView("fst.song-band-leaderboard.board-stale", in: connVC.view))
-        #expect(offlineBanner.isAccessibilityElement == true)
+        // 4. A failed first read offers Retry and shows no rows.
+        session.setPublicationForTesting(publicationId: 123, pendingPublicationId: nil)
+        transport.mode = .fail
+        let failedVC = board()
+        let failedWindow = ukMount(failedVC)
+        defer { failedWindow.isHidden = true; failedWindow.rootViewController = nil }
+        try await ukWait { ukView("fst.service-status.retry", in: failedVC.view) != nil }
+        #expect(failedVC.boardView.rowIDs.isEmpty)
     }
 
     @Test("WS-6: exhausted reread budget prohibits renewed local fallback on live failure across public board callers")
@@ -7683,12 +7476,19 @@ struct UKOfflineTransitionsTests {
         try await assertTwoRolloversProhibitFallback(expectedPages: [2, 3], readPages: { blocking.recordedBandRankingsPages }) {
             _ = try await session.bandRankings(bandType: .duets, rankBy: .totalscore, page: 3, pageSize: 25)
         }
-        try await assertTwoRolloversProhibitFallback(expectedPages: [3, 2, 3], readPages: { blocking.recordedSoloBoardPages }) {
-            _ = try await session.leaderboard(songId: "song-1", instrument: .lead, page: 3, top: 25, leeway: nil)
+
+        // Full song boards are online-only: one live attempt, and no stored board stands in for it.
+        try await seedAllBoards(in: store, rowCount: 40)
+        blocking.resetRecordedPages()
+        transport.resetHits()
+        await #expect(throws: URLError.self) {
+            _ = try await session.leaderboard(songId: "song-1", instrument: .lead, page: 2, top: 25, leeway: nil)
         }
-        try await assertTwoRolloversProhibitFallback(expectedPages: [3, 2, 3], readPages: { blocking.recordedBandBoardPages }) {
-            _ = try await session.songBandLeaderboard(songId: "song-1", bandType: .duets, page: 3, pageSize: 25)
+        #expect(transport.hits == 1)
+        await #expect(throws: URLError.self) {
+            _ = try await session.songBandLeaderboard(songId: "song-1", bandType: .duets, page: 2, pageSize: 25)
         }
+        #expect(transport.hits == 2)
     }
 
     @Test func coldOfflineProfileReloadsWhenConcurrentRefreshSelectedPlayerAdvancesReadSeq() async throws {
@@ -7723,7 +7523,7 @@ struct UKOfflineTransitionsTests {
             displayName: "Ana"
         )
         let window = ukMount(vc)
-        defer { window.isHidden = true }
+        defer { window.isHidden = true; window.rootViewController = nil }
         try await ukWait { blocking.isSubjectDocumentSuspended }
 
         // Concurrent cold-launch refreshSelectedPlayer() commits local scores and advances committedSelectedProfileReadSeq (0 -> 1).

@@ -323,10 +323,9 @@ struct RivalDetailAccessibilityTests {
 
     // MARK: - Text scaling
 
-    /// At AX5 the rows keep their full names, grow with the text (the rank pills stack one
-    /// per line) and stay inside the page; View All stays reachable. macOS does not scale fonts
-    /// with Dynamic Type, and the 72 pt art + instrument column (#558) sets a standard row's
-    /// height, so here the stacking alone must grow it; the device journeys
+    /// At AX5 the rows keep their full names, never shrink and stay inside the page; View All
+    /// stays reachable. macOS does not scale fonts with Dynamic Type, and the rank pills stack
+    /// by width at every text size (rival-rows R3), so the row need not grow here; the device journeys
     /// (`RivalDetailFrozenAccessibilityJourneyTests`) measure the ≥ 1.35× Dynamic Type growth.
     @Test func frozenRivalDetailGrowsAtAccessibilitySizes() async throws {
         let name = "Fixture Orbit, Lead, you rank 3, Rival Nine ranks 20, you lead"
@@ -340,7 +339,7 @@ struct RivalDetailAccessibilityTests {
         let elements = macAccessibilityTree(host).filter(\.isElement)
         macAccessibilityDump(elements, name: "rival-detail-frozen-ax5")
         let row = try #require(Self.frame(named: name, in: host), "the AX5 row keeps its whole name")
-        #expect(row.height > standardRow.height + 4, "the stacked pills grow the row: \(standardRow.height) → \(row.height)")
+        #expect(row.height >= standardRow.height - 0.5, "the AX5 row never shrinks: \(standardRow.height) → \(row.height)")
         #expect(row.minX >= -0.5 && row.maxX <= host.bounds.width + 0.5, "no sideways overflow: \(row)")
         for node in Self.songRows(elements) {
             #expect(node.role == "AXButton", "\(node)")

@@ -212,14 +212,16 @@ final class UKSongDetailJourneyTests: XCTestCase {
         let fresh = try openSongDetail(fixture, contentSize: contentSize)
         defer { fresh.terminate() }
         let portrait = try measure(fresh, size: portraitSize, phase: "fresh-portrait")
-        XCTAssertLessThan(portrait[0].maxY, portrait[1].minY, "The two instrument cards must stack in portrait")
-        XCTAssertGreaterThan(portrait[2].width, landscape[2].width)
+        // Portrait is wide enough for the same two columns (`WideColumns`), in narrower cards.
+        XCTAssertEqual(portrait[0].minY, portrait[1].minY, accuracy: 1, "Portrait must keep two columns")
+        XCTAssertLessThanOrEqual(portrait[0].maxX, portrait[1].minX)
+        XCTAssertLessThan(portrait[2].width, landscape[2].width)
         for (rotatedFrame, freshFrame) in zip(rotated, portrait) {
             XCTAssertEqual(rotatedFrame.minX, freshFrame.minX, accuracy: 1)
             XCTAssertEqual(rotatedFrame.width, freshFrame.width, accuracy: 1)
             XCTAssertEqual(rotatedFrame.height, freshFrame.height, accuracy: 1)
         }
-        XCTAssertLessThan(rotated[0].maxY, rotated[1].minY, "Rotation must stack the same instrument cards")
+        XCTAssertEqual(rotated[0].minY, rotated[1].minY, accuracy: 1, "Rotation must keep the cards side by side")
     }
 
     /// Checks one held first load against the named page chrome on a physical Duo display.
@@ -422,8 +424,9 @@ final class UKSongDetailJourneyTests: XCTestCase {
     /// Compact Paths hugs its outer icons, fills the middle and keeps the modal confirmation visible.
     @MainActor
     func testCompactPathsKeepsSelectorsAndCloseReachable() throws {
+        holdDuoHinge(at: 0) // A half-open Duo is always Side by Side, so it has no View menu.
         let app = FestivalApp.makeApp([
-            "FST_API_BASE_URL": "http://127.0.0.1:8765", "FST_DEBUG_ANONYMOUS": "1",
+            "FST_API_BASE_URL": SongsUITestSupport.fixtureURL, "FST_DEBUG_ANONYMOUS": "1",
             "FST_DEBUG_STILL_BACKGROUND": "1", "FST_UI_TEST_RESET_VISUALS": "1",
             "FST_UI_TEST_RESET_SONG_CARDS": "1",
         ])
@@ -449,7 +452,13 @@ final class UKSongDetailJourneyTests: XCTestCase {
         XCTAssertGreaterThan(view.frame.width, 48, "the symbol and chevron both have room")
         XCTAssertLessThan(instrument.frame.maxX, difficulty.frame.minX)
         XCTAssertLessThan(difficulty.frame.maxX, view.frame.minX)
-        XCTAssertGreaterThan(difficulty.frame.width, instrument.frame.width + view.frame.width)
+        if app.windows.firstMatch.frame.width >= 600 {
+            // Room for all three names: the menus share the width equally (chopt-paths).
+            XCTAssertEqual(instrument.frame.width, difficulty.frame.width, accuracy: 1)
+            XCTAssertEqual(view.frame.width, difficulty.frame.width, accuracy: 1)
+        } else {
+            XCTAssertGreaterThan(difficulty.frame.width, instrument.frame.width + view.frame.width)
+        }
         let image = try XCTUnwrap(close.screenshot().image.cgImage)
         let pixels = try XCTUnwrap(ButtonFillPixels(image: image, pointWidth: close.frame.width))
         let blue = try XCTUnwrap(pixels.fraction(in: CGRect(origin: .zero, size: close.frame.size),

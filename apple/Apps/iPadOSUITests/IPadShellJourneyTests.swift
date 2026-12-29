@@ -74,7 +74,7 @@ final class IPadShellJourneyTests: XCTestCase {
         app.launchEnvironment["FST_DEBUG_ROUTE"] = "fullRankings:Solo_Guitar"
         app.launch()
         defer { app.terminate() }
-        let pinned = element(app, "fst.full-rankings.pinned-title")
+        let pinned = element(app, "fst.full-rankings.pane-title")
         XCTAssertTrue(pinned.waitForExistence(timeout: FestivalApp.budget(20)))
         XCTAssertFalse(element(app, "fst.full-rankings.title").exists)
         let before = pinned.frame
@@ -84,10 +84,10 @@ final class IPadShellJourneyTests: XCTestCase {
         XCTAssertEqual(pinned.frame.height, before.height, accuracy: 1)
     }
 
-    /// Compact iPad remains a horizontal-tab iPad, not a slab iPhone: Songs keeps its
-    /// system drawer field and the R28 floating tools.
+    /// Compact iPad has one Songs row under the bar: Search Songs with Sort and Filter beside
+    /// it, and no second row of floating tools (page-tools-and-nav-chrome R42).
     @MainActor
-    func testCompactSongsKeepsFloatingToolsAndDrawerField() throws {
+    func testCompactSongsKeepsSortAndFilterBesideSearch() throws {
         let app = fixtureApp(profile: true)
         app.launch()
         defer { app.terminate() }
@@ -101,12 +101,22 @@ final class IPadShellJourneyTests: XCTestCase {
         )
         XCTAssertTrue(WindowResize.resize(app, toScreenFraction: 0.25), "The window did not compact")
         XCTAssertLessThan(app.windows.firstMatch.frame.width, 500)
-        let floating = app.descendants(matching: .any)["fst.page-tools"]
-        XCTAssertTrue(floating.waitForExistence(timeout: 15))
-        XCTAssertTrue(floating.isHittable)
-        XCTAssertTrue(floating.buttons["fst.songs.sort"].exists)
-        XCTAssertTrue(floating.buttons["fst.songs.filter"].exists)
-        XCTAssertTrue(app.navigationBars.firstMatch.searchFields["Search Songs"].exists)
+        let field = app.searchFields["Search Songs"]
+        XCTAssertTrue(field.waitForExistence(timeout: 15))
+        XCTAssertTrue(field.isHittable)
+        var trailing = field.frame.maxX
+        for id in ["fst.songs.sort", "fst.songs.filter"] {
+            let button = app.buttons[id]
+            XCTAssertTrue(button.waitForExistence(timeout: 5), id)
+            XCTAssertTrue(button.isHittable, id)
+            XCTAssertEqual(button.frame.midY, field.frame.midY, accuracy: 2, "\(id) shares the field's row")
+            XCTAssertGreaterThanOrEqual(button.frame.minX, trailing - 1, "\(id) follows the control before it")
+            XCTAssertGreaterThanOrEqual(button.frame.height, 44 - 0.5, id)
+            trailing = button.frame.maxX
+        }
+        XCTAssertFalse(
+            app.descendants(matching: .any)["fst.page-tools"].buttons["fst.songs.sort"].exists, "Sort is not repeated"
+        )
     }
 
     // MARK: - Flyout
@@ -127,13 +137,16 @@ final class IPadShellJourneyTests: XCTestCase {
         XCTAssertFalse(element(app, "fst.shell.drawer.suggestions").exists, "profile rows need a player")
     }
 
-    /// Flyout rows switch destinations, including Item Shop and Settings.
+    /// Flyout rows switch destinations. Item Shop opens as a page of Songs, so it has Back
+    /// where a section's first page has the flyout button.
     @MainActor
     func testFlyoutSwitchesDestinations() throws {
         let app = fixtureApp(profile: false)
         launchFilled(app)
         chooseInFlyout(app, "shop")
         XCTAssertTrue(app.navigationBars["Item Shop"].waitForExistence(timeout: 15))
+        leadingBack(app).tap()
+        XCTAssertTrue(element(app, "fst.songs.list").waitForExistence(timeout: 15), "Back returns to Songs")
         chooseInFlyout(app, "leaderboards")
         XCTAssertTrue(app.navigationBars["Leaderboards"].waitForExistence(timeout: 15))
         chooseInFlyout(app, "settings")
@@ -165,11 +178,15 @@ final class IPadShellJourneyTests: XCTestCase {
         SongsUITestSupport.record(app, name: "settings-service-updating-inline-ipad")
 
         XCTAssertTrue(back.waitForExistence(timeout: 5) && back.isHittable,
-                      "The detail's Back must remain reachable beside the root drawer")
+                      "The open topic has its own Back")
         XCTAssertEqual(back.label, "Back")
-        XCTAssertTrue(element(app, "fst.shell.drawer.open").isHittable)
+        // Back replaces the menu button while a topic is open; it returns with the
+        // placeholder (split-panes R8).
+        let drawer = element(app, "fst.shell.drawer.open")
+        XCTAssertFalse(drawer.exists, "an open topic offers one leading control")
         back.tap()
         XCTAssertTrue(element(app, "fst.settings.placeholder").waitForExistence(timeout: 10))
+        XCTAssertTrue(drawer.waitForExistence(timeout: 5) && drawer.isHittable, "the menu button returns")
         appSettings.tap()
         XCTAssertTrue(appSettings.waitForSelection(timeout: 10))
         let controls = app.switches["fst.settings.show-instrument-icons"]
@@ -240,9 +257,14 @@ final class IPadShellJourneyTests: XCTestCase {
         XCTAssertTrue(list.waitForExistence(timeout: 20))
         let before = list.frame
         openFlyout(app)
-        XCTAssertEqual(list.frame, before, "the flyout slides over the content without resizing it")
+        XCTAssertFalse(list.exists, "VoiceOver stays in the flyout while it covers the page")
+        let flyout = element(app, "fst.shell.drawer").frame
+        XCTAssertLessThan(flyout.width, app.windows.firstMatch.frame.width / 2)
+        XCTAssertTrue(flyout.intersects(before), "the flyout slides over the content")
         element(app, "fst.shell.drawer.close").tap()
         XCTAssertTrue(waitForDisappearance(of: element(app, "fst.shell.drawer"), timeout: 5), "Close closes")
+        XCTAssertTrue(list.waitForExistence(timeout: 5))
+        XCTAssertEqual(list.frame, before, "the content was not resized")
         openFlyout(app)
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
         XCTAssertTrue(waitForDisappearance(of: element(app, "fst.shell.drawer"), timeout: 5), "the scrim closes")
@@ -303,11 +325,11 @@ final class IPadShellJourneyTests: XCTestCase {
         }
     }
 
-    /// Issue #350 (`wide-columns`): Search results pair into two columns in landscape,
-    /// stack in portrait and pair again on rotation without a new search (the
-    /// results never leave the screen).
+    /// `wide-columns` R1 and R4: Search results pair into two columns in both orientations of
+    /// a full window and refit on rotation without a new search (the results never leave
+    /// the screen).
     @MainActor
-    func testSearchResultsUseTwoColumnsInLandscapeOnly() throws {
+    func testSearchResultsKeepTwoColumnsThroughRotation() throws {
         let app = fixtureApp(profile: false)
         launchFilled(app)
         XCTAssertTrue(app.buttons["fst.songs.row.fixture-pulse"].waitForExistence(timeout: 20))
@@ -318,34 +340,27 @@ final class IPadShellJourneyTests: XCTestCase {
         field.typeText("Fixture")
         let songs = app.buttons.matching(identifier: "fst.global-search.result.song")
         XCTAssertTrue(songs.element(boundBy: 1).waitForExistence(timeout: 15), "two song results")
-        func assertPaired(_ paired: Bool, _ message: String) {
+        func assertPaired(_ message: String) {
             let first = songs.element(boundBy: 0).frame
             let second = songs.element(boundBy: 1).frame
-            if paired {
-                XCTAssertEqual(first.minY, second.minY, accuracy: 2, "\(message): one row")
-                XCTAssertLessThan(min(first.maxX, second.maxX), max(first.minX, second.minX), "\(message): side by side")
-            } else {
-                XCTAssertGreaterThan(abs(first.minY - second.minY), first.height - 2, "\(message): stacked")
-                XCTAssertEqual(first.width, second.width, accuracy: 2, "\(message): full width")
-            }
+            XCTAssertEqual(first.minY, second.minY, accuracy: 2, "\(message): one row")
+            XCTAssertLessThan(min(first.maxX, second.maxX), max(first.minX, second.minX), "\(message): side by side")
+            XCTAssertEqual(first.width, second.width, accuracy: 2, "\(message): equal columns")
         }
-        assertPaired(true, "landscape")
+        assertPaired("landscape")
+        let wide = songs.element(boundBy: 0).frame.width
+        func waitForWidth(_ message: String, _ matches: @escaping (CGFloat) -> Bool) {
+            let refit = XCTNSPredicateExpectation(
+                predicate: NSPredicate { _, _ in matches(songs.element(boundBy: 0).frame.width) }, object: nil)
+            XCTAssertEqual(XCTWaiter().wait(for: [refit], timeout: 10), .completed, message)
+            XCTAssertFalse(app.activityIndicators.firstMatch.exists, "rotation does not search again")
+        }
         XCUIDevice.shared.orientation = .portrait
-        let stacked = XCTNSPredicateExpectation(
-            predicate: NSPredicate { _, _ in
-                abs(songs.element(boundBy: 0).frame.minY - songs.element(boundBy: 1).frame.minY) > 10
-            }, object: nil)
-        XCTAssertEqual(XCTWaiter().wait(for: [stacked], timeout: 10), .completed, "portrait reflows")
-        XCTAssertFalse(app.activityIndicators.firstMatch.exists, "rotation does not search again")
-        assertPaired(false, "portrait")
+        waitForWidth("portrait refits the columns") { $0 < wide - 20 }
+        assertPaired("portrait")
         XCUIDevice.shared.orientation = .landscapeLeft
-        let paired = XCTNSPredicateExpectation(
-            predicate: NSPredicate { _, _ in
-                abs(songs.element(boundBy: 0).frame.minY - songs.element(boundBy: 1).frame.minY) < 2
-            }, object: nil)
-        XCTAssertEqual(XCTWaiter().wait(for: [paired], timeout: 10), .completed, "landscape reflows")
-        XCTAssertFalse(app.activityIndicators.firstMatch.exists, "rotation does not search again")
-        assertPaired(true, "landscape again")
+        waitForWidth("landscape refits the columns") { abs($0 - wide) < 2 }
+        assertPaired("landscape again")
         // The trailing card of a paired List row opens only its own song (architecture
         // "List rows hold one action": each card is its own plain button).
         let pair = [songs.element(boundBy: 0), songs.element(boundBy: 1)]
@@ -857,7 +872,7 @@ final class IPadShellJourneyTests: XCTestCase {
 
     // MARK: - Keyboard
 
-    /// ⌘2 selects the second destination and ⌘1 returns to Songs.
+    /// ⌘2 and ⌘3 select the second and third destinations and ⌘1 returns to Songs.
     @MainActor
     func testCommandDigitSelectsDestination() throws {
         let app = fixtureApp(profile: false)
@@ -866,7 +881,7 @@ final class IPadShellJourneyTests: XCTestCase {
         app.typeKey("2", modifierFlags: .command)
         XCTAssertTrue(app.navigationBars["Leaderboards"].waitForExistence(timeout: 15))
         app.typeKey("3", modifierFlags: .command)
-        XCTAssertTrue(app.navigationBars["Item Shop"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 15))
         app.typeKey("1", modifierFlags: .command)
         XCTAssertTrue(element(app, "fst.songs.list").waitForExistence(timeout: 15))
     }
