@@ -239,9 +239,9 @@ private func scrollAwayCurrentSection(
 // MARK: - Tests
 
 /// Issue #5 (accessibility, #388): the floating section bar is the scroll-away decision
-/// VoiceOver can perceive. It enters the tree as one heading once the List leaves its
-/// top (> 24 pt), stays through small drags back towards the top (hysteresis down to
-/// 8 pt, so VoiceOver never sees it flicker), and leaves at the top, where the List reads
+/// VoiceOver can perceive. It enters the tree as one heading as soon as the in-list title
+/// crosses its pin line (> 1 pt, issue #631), stays through drags that stop short of the top
+/// (so VoiceOver never sees it flicker), and leaves at the top, where the List reads
 /// exactly as it did before scrolling. A feedback loop between the chrome and the
 /// decision never settles, so every step here would time out instead.
 @MainActor
@@ -258,7 +258,7 @@ private func scrollAwayCurrentSection(
 
     // Offsets past the List's top, and whether the bar should be in the tree after each.
     let path: [(offset: CGFloat, scrolled: Bool)] = [
-        (30, true), (6, false), (26, true), (10, true), (20, true), (4, false), (12, false), (0, false),
+        (30, true), (6, true), (26, true), (0, false), (4, true), (12, true), (0, false),
     ]
     for step in path {
         try await songs.scroll(to: step.offset) { songs.showsSectionBar == step.scrolled }

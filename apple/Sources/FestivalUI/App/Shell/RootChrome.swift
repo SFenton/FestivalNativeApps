@@ -302,6 +302,36 @@ extension ToolbarContent {
 #endif
 
 #if os(macOS)
+/// A toolbar item that shows state instead of a control. Unlike a button's label, such content
+/// gives the item no name, so macOS would show it blank wherever items appear as text (the
+/// overflow menu, Icon and Text). VoiceOver keeps reading the content itself.
+struct MacToolbarStatusItem<Content: View>: View {
+    private let name: String
+    private let content: Content
+
+    /// Create the item.
+    ///
+    /// - Parameters:
+    ///   - name: The item's name.
+    ///   - content: The state it shows.
+    init(_ name: String, @ViewBuilder content: () -> Content) {
+        self.name = name
+        self.content = content()
+    }
+
+    var body: some View {
+        // The toolbar takes the item's name from any Label in it. This one draws nothing and sits
+        // behind: a Label around the content would make VoiceOver speak the name in its place.
+        content.background {
+            Label(name, systemImage: "circle").labelStyle(NameOnly()).accessibilityHidden(true)
+        }
+    }
+
+    private struct NameOnly: LabelStyle {
+        func makeBody(configuration: Configuration) -> some View { Color.clear }
+    }
+}
+
 extension ToolbarContent {
     /// The idle sync item must not produce an empty Liquid Glass bubble beside Search.
     @ToolbarContentBuilder
@@ -771,9 +801,11 @@ enum NotificationBadge {
     ///   - unreadCount: The exact unread count, not the capped badge text.
     /// - Returns: The selected Profile label, including unread notifications when present.
     static func accountAccessibilityLabel(displayName: String, unreadCount: Int) -> String {
-        unreadCount > 0
-            ? "Profile: \(displayName), \(unreadCount) unread notifications"
-            : "Profile: \(displayName)"
+        switch unreadCount {
+        case ...0: "Profile: \(displayName)"
+        case 1: "Profile: \(displayName), 1 unread notification"
+        default: "Profile: \(displayName), \(unreadCount) unread notifications"
+        }
     }
 }
 

@@ -245,6 +245,7 @@ final class UKRootViewController: UIViewController {
         center.addObserver(self, selector: #selector(sceneForeground(_:)), name: UIScene.willEnterForegroundNotification, object: nil)
         center.addObserver(self, selector: #selector(sceneBackground(_:)), name: UIScene.didEnterBackgroundNotification, object: nil)
         center.addObserver(self, selector: #selector(sceneForeground(_:)), name: UIScene.didActivateNotification, object: nil)
+        center.addObserver(self, selector: #selector(windowBecameKey(_:)), name: UIWindow.didBecomeKeyNotification, object: nil)
         session.acquireLiveUpdates(liveToken)
         #if DEBUG
         installDebugDuoWindow()
@@ -286,10 +287,16 @@ final class UKRootViewController: UIViewController {
         guard let scene = notification.object as? UIWindowScene,
               scene === view.window?.windowScene else { return }
         session.syncActivity.sceneBackgrounded(false)
+        publishMenuSections()
         backgroundRegistration.reclaim()
         guard needsNotificationRefreshOnForeground else { return }
         needsNotificationRefreshOnForeground = false
         refreshNotifications()
+    }
+
+    @objc private func windowBecameKey(_ notification: Notification) {
+        guard let window = viewIfLoaded?.window, notification.object as? UIWindow === window else { return }
+        publishMenuSections()
     }
 
     @objc private func sceneBackground(_ notification: Notification) {

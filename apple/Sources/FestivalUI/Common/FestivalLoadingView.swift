@@ -287,7 +287,7 @@ struct FestivalNavSyncIndicator: View {
                 identifier: mode == .syncing ? "fst.shell.sync-activity" : nil)
                 .opacity(syncingOpacity)
                 .id(interruptionGeneration)
-                .accessibilityHidden(mode != .syncing)
+                .accessibilityHidden(while: mode != .syncing)
             // The decorative download glyph in the arc's hole (owner decision
             // 2026-12-23, R46): fades with the arc, never an accessibility element.
             // It shares the arc's interruption generation so a forced hide recreates it
@@ -304,10 +304,10 @@ struct FestivalNavSyncIndicator: View {
                 .opacity(offlineOpacity)
                 .accessibilityLabel("Offline")
                 .accessibilityIdentifier(mode == .offline ? "fst.shell.sync-activity" : "")
-                .accessibilityHidden(mode != .offline)
+                .accessibilityHidden(while: mode != .offline)
         }
         .frame(width: 24, height: 24)
-        .accessibilityHidden(mode == .hidden)
+        .accessibilityHidden(while: mode == .hidden)
         .onAppear {
             syncingOpacity = mode == .syncing ? 1 : 0
             offlineOpacity = mode == .offline ? 1 : 0

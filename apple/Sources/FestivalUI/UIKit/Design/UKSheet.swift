@@ -32,7 +32,9 @@ final class UKSheetNavigationController: UINavigationController, UINavigationCon
     private var headerEdge: UKScrollEdge?
     private var backdrop: UIView?
     private var observer: UKAccessibilityObserver?
-    private var registeredCoverage = false
+    /// Ends with the sheet even when its window is torn down without a disappearance.
+    private let coverage = UKSheetCoverageToken()
+    private var coversPage = false
     #if FST_PERF_TOUCH_DRIVER
     private(set) var ukPerfHasAppeared = false
     #endif
@@ -166,19 +168,17 @@ final class UKSheetNavigationController: UINavigationController, UINavigationCon
         #if FST_PERF_TOUCH_DRIVER
         ukPerfHasAppeared = true
         #endif
-        if !registeredCoverage {
-            registeredCoverage = true
-            FestivalSheetCoverage.shared.begin()
-        }
+        coversPage = true
+        coverage.begin()
         registerHeaderScrollView(for: topViewController)
         takeKeyboardCommands()
     }
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
-        if registeredCoverage && (isBeingDismissed || presentingViewController == nil) {
-            registeredCoverage = false
-            FestivalSheetCoverage.shared.end()
+        if coversPage && (isBeingDismissed || presentingViewController == nil) {
+            coversPage = false
+            coverage.end()
             if let onDismiss {
                 Task { @MainActor in onDismiss() }
             }

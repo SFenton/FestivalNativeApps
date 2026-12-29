@@ -141,6 +141,8 @@ targets:
       - path: Tests/FestivalUITests/BottomContentEndHostedTests.swift
       - path: Tests/FestivalUITests/UKBottomSearchFieldAccessibilityTests.swift
       - path: Tests/FestivalUITests/UKSearchSpinnerRegionTests.swift
+      - path: Tests/FestivalUITests/UKFillSpinnerCentringTests.swift
+      - path: Tests/FestivalUITests/UKSplitPlaceTests.swift
       - path: Tests/FestivalUITests/UKShopStaggerTests.swift
       - path: Tests/FestivalUITests/SongsBottomFilterFieldAccessibilityTests.swift
       - path: Tests/FestivalUITests/ModalListShellTests.swift
@@ -218,6 +220,8 @@ targets:
       # Issue #311 avatar journey, run on iPad too (its Search page has the avatar).
       - path: Apps/iOSUITests/ProfileAvatarFillJourneyTests.swift
       - path: Apps/iOSUITests/ProfileAvatarPixels.swift
+      # Song Detail's first-load spinner, opened from its Songs row, in both orientations.
+      - path: Apps/iOSUITests/SongDetailSpinnerJourneyTests.swift
       # Issue #373 inline photo library and cross-app drop journeys.
       - path: Apps/iOSUITests/FeedbackMediaJourneyTests.swift
       # Issue #444 Rival Detail during a publish freeze, at regular width (and the

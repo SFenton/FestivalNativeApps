@@ -103,13 +103,15 @@ private actor HeldShopTransport: HTTPTransport {
         if session.currentShop?.shop.songs.first?.isNew == true { break }
         try await Task.sleep(for: .milliseconds(50))
     }
-    #expect(await transport.shopReadCount() == 2)
+    // The page reads again when its first answer changes the session, so only the floor is fixed.
+    #expect(await transport.shopReadCount() >= 2)
     #expect(session.shopOffersById["fixture-pulse"]?.isNew == true)
 
     await transport.releaseOldShopRead()
     await #expect(throws: CancellationError.self) { try await oldSongsRead.value }
     #expect(session.shopOffersById["fixture-pulse"]?.isNew == true)
+    let readsBefore = await transport.shopReadCount()
     let next = try await session.shop()
     #expect(next.shop.songs.first?.isNew == true)
-    #expect(await transport.shopReadCount() == 3)
+    #expect(await transport.shopReadCount() > readsBefore)
 }

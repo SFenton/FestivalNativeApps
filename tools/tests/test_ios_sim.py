@@ -165,6 +165,8 @@ class UnitTestCommandTests(unittest.TestCase):
         self.assertEqual(argv[argv.index("-resultBundlePath") + 1], "/tmp/result.xcresult")
         self.assertIn("-only-testing:FestivalMobileUnitTests/ModalListShellTests", argv)
         self.assertIn("-only-testing:FestivalMobileUnitTests/UKPaneTitleTests", argv)
+        # Hosted suites share one app process, so they must not run concurrently.
+        self.assertEqual(argv[argv.index("-parallel-testing-enabled") + 1], "NO")
         self.assertEqual(
             argv[-4:],
             ["-collect-test-diagnostics", "never", "test-without-building", "-quiet"],
@@ -183,6 +185,11 @@ class UnitTestCommandTests(unittest.TestCase):
             events.append(("lock", udid, purpose))
             yield
 
+        @contextlib.contextmanager
+        def fake_accessibility(udid, settings):
+            events.append(("accessibility", udid, settings))
+            yield
+
         def fake_bounded(command, timeout, **_kwargs):
             commands.append((command, timeout))
             return 0
@@ -190,6 +197,7 @@ class UnitTestCommandTests(unittest.TestCase):
         with TemporaryDirectory() as tmp, \
                 mock.patch.object(ios_sim, "derived_data", return_value=Path(tmp)), \
                 mock.patch.object(ios_sim, "sim_lock", side_effect=fake_lock), \
+                mock.patch.object(ios_sim, "simulator_accessibility", side_effect=fake_accessibility), \
                 mock.patch.object(ios_sim, "boot_exclusive",
                                   side_effect=lambda udid: events.append(("boot", udid))), \
                 mock.patch.object(ios_sim, "run_bounded", side_effect=fake_bounded), \
@@ -207,6 +215,7 @@ class UnitTestCommandTests(unittest.TestCase):
         self.assertEqual(events, [
             ("lock", resolve_device("iphone"), "unit tests"),
             ("boot", resolve_device("iphone")),
+            ("accessibility", resolve_device("iphone"), ["no-client"]),
         ])
         self.assertEqual(commands[0][1], 42)
         self.assertIn(
@@ -1142,6 +1151,13 @@ class A11yCommandsTests(unittest.TestCase):
 
     def test_no_settings_runs_nothing(self):
         self.assertEqual(a11y_commands("UDID", None), ([], []))
+
+    def test_unit_runs_turn_the_accessibility_client_off(self):
+        """Hosted tests read accessibility in process, which an active client changes."""
+        enable, restore = a11y_commands("UDID", ["no-client"])
+        self.assertEqual([cmd[-3:] for cmd in enable], [
+            ["AccessibilityEnabled", "-bool", "false"], ["ApplicationAccessibilityEnabled", "-bool", "false"]])
+        self.assertTrue(all("delete" in cmd for cmd in restore))
 
     def test_bold_text_writes_the_legibility_preference(self):
         enable, restore = a11y_commands("UDID", ["bold-text"])

@@ -33,7 +33,11 @@ verify() {
   fi
   python3 "$ROOT/tools/ios_sim.py" build || { echo "iOS build failed" >&2; return 1; }
   if [[ $RUN_TESTS == 1 ]]; then
-    (cd "$ROOT/apple" && swift test --parallel 2>&1 | tail -5)
+    python3 "$ROOT/tools/swift_tests.py" >"$log" 2>&1 || {
+      grep -E "✘|swift_tests:|error:" "$log" | tail -30 >&2
+      echo "swift test failed" >&2
+      return 1
+    }
   fi
 }
 

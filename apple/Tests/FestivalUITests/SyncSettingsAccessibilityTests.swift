@@ -131,16 +131,13 @@ struct MacSyncSettingsAccessibilityTests {
     defer { window.orderOut(nil) }
 
     model.visible = true
+    // The arc fades in, so wait until it is lit, not only named.
     try await nativeHostedSettle(host) {
         nativeHostedAccessibilityElement("fst.shell.sync-activity", in: host) != nil
+            && ((try? maxLuminance(in: nativeHostedImage(host))) ?? 0) > 80
     }
-    let litPeak = maxLuminance(in: try nativeHostedImage(host))
-    #expect(litPeak > 80)
 
-    // Begin 300 ms animated fade-out and confirm the fade is actively in flight before
-    // interrupting it with a forced immediate hide well under the 300 ms wall-clock threshold.
-    let clock = ContinuousClock()
-    let fadeStart = clock.now
+    // Begin the 300 ms animated fade-out, then interrupt it with a forced immediate hide.
     model.hidesImmediately = false
     model.visible = false
     try await Task.sleep(for: .milliseconds(30))
@@ -150,15 +147,17 @@ struct MacSyncSettingsAccessibilityTests {
     #expect(hasActiveAnimation(in: host.layer) || midFadePeak > 0)
 
     model.hidesImmediately = true
-    let settled = try await nativeHostedSettle(
-        host, timeout: .milliseconds(180), animationGrace: .milliseconds(25)
-    ) {
-        nativeHostedAccessibilityElement("fst.shell.sync-activity", in: host) == nil
-            && ((try? maxLuminance(in: nativeHostedImage(host))) == 0)
-    }
-    let elapsed = clock.now - fadeStart
-    #expect(elapsed < .milliseconds(250))
-    #expect(maxLuminance(in: settled) == 0)
+    // Counted in 10 ms turns, not wall-clock time: a fade left running needs about 27 of them,
+    // and a busy machine only makes each turn longer.
+    var turns = 0
+    repeat {
+        turns += 1
+        try await Task.sleep(for: .milliseconds(10))
+        host.layoutSubtreeIfNeeded()
+        host.displayIfNeeded()
+    } while maxLuminance(in: try nativeHostedImage(host)) > 0 && turns < 100
+    #expect(turns <= 8, "the forced hide waited for the fade")
+    #expect(nativeHostedAccessibilityElement("fst.shell.sync-activity", in: host) == nil)
     #expect(host.fittingSize == size)
 }
 

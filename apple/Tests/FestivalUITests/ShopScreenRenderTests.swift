@@ -379,7 +379,7 @@ func shopListUsesTwoColumnsOnlyInWideLayouts(placement: ShopListPlacement) async
         #expect(frames[1].minY > frames[0].maxY, "\(placement): the second offer is not under the first")
         #expect(abs(frames[1].minX - frames[0].minX) < 1)
     }
-    let reads = await transport.recordedPaths()
+    let reads = try await settledShopReads(transport)
     guard placement == .wide else { return }
     storage.set(ShopViewMode.grid.rawValue, forKey: "fst.shop.viewMode")
     try await nativeHostedSettle(host, timeout: .seconds(30)) {
@@ -389,7 +389,22 @@ func shopListUsesTwoColumnsOnlyInWideLayouts(placement: ShopListPlacement) async
     try await nativeHostedSettle(host, timeout: .seconds(30)) {
         ids.allSatisfy { nativeHostedAccessibilityFrame($0, in: host) != nil }
     }
-    #expect(await transport.recordedPaths() == reads, "Switching List and Grid read the Shop again")
+    let after = try await settledShopReads(transport)
+    #expect(after == reads, "Switching List and Grid read the Shop again")
+}
+
+/// The paths read so far, once none has been added for half a second. A first load publishes the
+/// feed it read, and the page answers that change with one quiet re-read after its rows show.
+@MainActor
+private func settledShopReads(_ transport: HostedShopTransport) async throws -> [String] {
+    var paths = await transport.recordedPaths()
+    for _ in 0..<20 {
+        try await Task.sleep(for: .milliseconds(500))
+        let now = await transport.recordedPaths()
+        if now == paths { break }
+        paths = now
+    }
+    return paths
 }
 
 /// Owns an injected iPhone Duo layout so a test can fold the same Shop in place.
@@ -461,12 +476,13 @@ private struct ShopLayoutHost: View {
     let flatRows = try await rows(meetingAt: size.width / 2)
     #expect(abs(flatRows[0].minY - flatRows[1].minY) < 1, "flat: the rows are not side by side")
     #expect(abs(flatRows[0].width - flatRows[1].width) < 1.5, "flat: uneven columns")
-    let reads = await transport.recordedPaths()
+    let reads = try await settledShopReads(transport)
 
     box.layout = book
     let bookRows = try await rows(meetingAt: fold.midX)
     #expect(abs(bookRows[0].maxX - fold.minX) < 1.5, "book: the leading column does not end at the fold")
     #expect(abs(bookRows[1].minX - fold.maxX) < 1.5, "book: the trailing column does not start at the fold")
-    #expect(await transport.recordedPaths() == reads, "Folding read the Shop again")
+    let after = try await settledShopReads(transport)
+    #expect(after == reads, "Folding read the Shop again")
 }
 #endif

@@ -37,6 +37,11 @@ final class UKLeaderboardsJourneyTests: XCTestCase {
         app.descendants(matching: .any).matching(identifier: identifier).firstMatch
     }
 
+    /// The board's one bar heading. Its label also names the text drawn inside it, so query the ID.
+    private func rankingsTitles(in app: XCUIApplication) -> XCUIElementQuery {
+        app.staticTexts.matching(identifier: "fst.full-rankings.pane-title")
+    }
+
     private func assertTarget(_ element: XCUIElement, _ name: String, file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertGreaterThanOrEqual(element.frame.height, 43.5, "\(name) is shorter than 44 pt", file: file, line: line)
         XCTAssertGreaterThanOrEqual(element.frame.width, 43.5, "\(name) is narrower than 44 pt", file: file, line: line)
@@ -112,7 +117,7 @@ final class UKLeaderboardsJourneyTests: XCTestCase {
             window.frame.size == CGSize(width: 951, height: 669) && abs(hinge.angle - .pi / 2) < 0.05
                 && selection.isHittable
         }, "Expected the overview on the 951 × 669 pt physical book window")
-        let heading = app.staticTexts.matching(NSPredicate(format: "label == %@", "Lead Rankings"))
+        let heading = rankingsTitles(in: app)
         let title = heading.firstMatch
         let contentHeading = element("fst.full-rankings.title", in: app)
         let collection = app.collectionViews["fst.full-rankings.rows"]
@@ -154,9 +159,9 @@ final class UKLeaderboardsJourneyTests: XCTestCase {
         XCTAssertEqual(heading.count, 1)
 
         try selectInstrument(.drums, in: app, atAX5: false)
-        let drumsTitle = app.staticTexts["Drums Rankings"]
         XCTAssertTrue(count.isHittable)
-        XCTAssertFalse(title.exists)
+        XCTAssertEqual(heading.count, 1)
+        XCTAssertEqual(title.label, "Drums Rankings")
         XCTAssertFalse(contentHeading.exists)
 
         back.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
@@ -164,7 +169,7 @@ final class UKLeaderboardsJourneyTests: XCTestCase {
         XCTAssertTrue(SplitBandUITestSupport.waitForPane(app, open: false))
         XCTAssertTrue(selection.isHittable && !selection.isSelected)
         XCTAssertTrue(app.buttons["fst.shell.drawer.open"].isHittable)
-        XCTAssertFalse(drumsTitle.exists)
+        XCTAssertFalse(title.exists)
         recordRankingsChrome(in: app, phase: "back")
     }
 
@@ -193,157 +198,156 @@ final class UKLeaderboardsJourneyTests: XCTestCase {
         }
         device.orientation = .portrait
         hinge.angle = .pi
-        let app = FestivalApp.makeApp([
-            "FST_API_BASE_URL": SongsUITestSupport.fixtureURL,
-            "FST_DEBUG_PROFILE": "fixture-player-1:Fixture Player 1",
-            "FST_DEBUG_TAB": "leaderboards",
-            "FST_DEBUG_FLAT_BACKDROP": "1",
-            "FST_DEBUG_SPLIT_ANIMATION_TRACE": "1",
-        ])
-        app.launchArguments += ["-fst.accessibility.reduceMotion", "NO"]
-        app.launch()
-        defer { app.terminate() }
-        let window = app.windows.firstMatch
-        XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 20) {
-            window.frame.size == CGSize(width: 951, height: 669) && abs(hinge.angle - .pi) < 0.05
-        }, "Expected the real unfolded Duo inner landscape window: \(window.frame)")
+        // Selecting a player swaps the Leaderboards tab for Compete, so each account state
+        // opens the boards its own tab offers.
+        for selectsPlayer in [false, true] {
+            let app = FestivalApp.makeApp([
+                "FST_API_BASE_URL": SongsUITestSupport.fixtureURL,
+                "FST_UI_TEST_CLEAR_PROFILE": "1",
+                "FST_DEBUG_TAB": selectsPlayer ? "compete" : "leaderboards",
+                "FST_DEBUG_FLAT_BACKDROP": "1",
+                "FST_DEBUG_SPLIT_ANIMATION_TRACE": "1",
+            ].merging(selectsPlayer ? ["FST_DEBUG_PROFILE": "fixture-player-1:Fixture Player 1"] : [:]) { $1 })
+            app.launchArguments += ["-fst.accessibility.reduceMotion", "NO"]
+            app.launch()
+            defer { app.terminate() }
+            let window = app.windows.firstMatch
+            XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 20) {
+                window.frame.size == CGSize(width: 951, height: 669) && abs(hinge.angle - .pi) < 0.05
+            }, "Expected the real unfolded Duo inner landscape window: \(window.frame)")
 
-        func traceFields(_ raw: String) -> [String: String] {
-            Dictionary(uniqueKeysWithValues: raw.split(separator: ";").compactMap { value in
-                let pair = value.split(separator: "=", maxSplits: 1)
-                return pair.count == 2 ? (String(pair[0]), String(pair[1])) : nil
-            })
-        }
-        let probe = element("fst.debug.split-animation-trace", in: app)
-        XCTAssertTrue(probe.waitForExistence(timeout: 10), "The pane/rail presentation trace is absent")
-        func generation() -> Int {
-            let fields = traceFields(probe.value as? String ?? "")
-            return Int(fields["generation"] ?? "") ?? -1
-        }
-        func waitForTrace(after previous: Int, route: String, edge: String) throws -> String {
-            var result = ""
-            let settled = FeedbackJourney.waitUntil(timeout: 12) {
-                let raw = probe.value as? String ?? ""
-                let fields = traceFields(raw)
-                guard Int(fields["generation"] ?? "") ?? -1 > previous,
-                      fields["state"] == "settled" else { return false }
-                result = raw
-                return true
+            func traceFields(_ raw: String) -> [String: String] {
+                Dictionary(uniqueKeysWithValues: raw.split(separator: ";").compactMap { value in
+                    let pair = value.split(separator: "=", maxSplits: 1)
+                    return pair.count == 2 ? (String(pair[0]), String(pair[1])) : nil
+                })
             }
-            let attachment = XCTAttachment(string: result)
-            attachment.name = "duo-rail-\(route)-\(edge)-presentation"
-            attachment.lifetime = .keepAlways
-            add(attachment)
-            XCTAssertTrue(settled, "\(route) \(edge): no settled rail presentation trace: \(result)")
-            return result
-        }
-        func assertPaneAnimated(_ raw: String, route: String, edge: String) {
-            let fields = traceFields(raw)
-            XCTAssertEqual(fields["format"], "split-presentation-v2")
-            XCTAssertEqual(
-                Float(fields["target-trailing-opacity"] ?? ""),
-                edge == "open" ? 1 : 0,
-                "\(route) \(edge): wrong trailing pane opacity target"
-            )
-            let opacities = (fields["trailing-opacity-samples"] ?? "")
-                .split(separator: "|")
-                .compactMap { sample -> Float? in
-                    let pair = sample.split(separator: "@", maxSplits: 1)
-                    guard pair.count == 2 else { return nil }
-                    return Float(pair[1])
+            let probe = element("fst.debug.split-animation-trace", in: app)
+            XCTAssertTrue(probe.waitForExistence(timeout: 10), "The pane/rail presentation trace is absent")
+            func generation() -> Int {
+                let fields = traceFields(probe.value as? String ?? "")
+                return Int(fields["generation"] ?? "") ?? -1
+            }
+            func waitForTrace(after previous: Int, route: String, edge: String) throws -> String {
+                var result = ""
+                let settled = FeedbackJourney.waitUntil(timeout: 12) {
+                    let raw = probe.value as? String ?? ""
+                    let fields = traceFields(raw)
+                    guard Int(fields["generation"] ?? "") ?? -1 > previous,
+                          fields["state"] == "settled" else { return false }
+                    result = raw
+                    return true
                 }
-                .filter { $0 > 0 && $0 < 1 }
-            XCTAssertGreaterThanOrEqual(
-                opacities.count, 2,
-                "\(route) \(edge): no intermediate trailing pane opacity: \(raw)"
-            )
-        }
-        struct RailCycle {
-            let route: String
-            let action: String
-            let contextual: String
-            let section: String?
-        }
-        let cycles = [
-            RailCycle(
-                route: "lead-full", action: "fst.leaderboards.card.Solo_Guitar.view-all",
-                contextual: "fst.full-rankings.instrument-menu", section: nil
-            ),
-            RailCycle(
-                route: "bass-full", action: "fst.leaderboards.card.Solo_Bass.view-all",
-                contextual: "fst.full-rankings.instrument-menu", section: nil
-            ),
-            RailCycle(
-                route: "duets-band", action: "fst.leaderboards.band-card.Band_Duets.view-all",
-                contextual: "fst.band-rankings.band-type-menu", section: nil
-            ),
-            RailCycle(
-                route: "compete-lead", action: "fst.compete.leaderboard-card.Solo_Guitar.view-all",
-                contextual: "fst.full-rankings.instrument-menu", section: "fst.tab.compete"
-            ),
-        ]
-        for cycle in cycles {
-            if let section = cycle.section {
-                let tab = app.descendants(matching: .any)[section]
-                XCTAssertTrue(tab.waitForExistence(timeout: 10), "Missing Compete tab")
-                tab.tap()
+                let attachment = XCTAttachment(string: result)
+                attachment.name = "duo-rail-\(route)-\(edge)-presentation"
+                attachment.lifetime = .keepAlways
+                add(attachment)
+                XCTAssertTrue(settled, "\(route) \(edge): no settled rail presentation trace: \(result)")
+                return result
             }
-            let action = app.buttons[cycle.action]
-            for _ in 0..<15 where !(action.exists && action.isHittable) { app.swipeUp() }
-            XCTAssertTrue(action.isHittable, "\(cycle.route): opener did not become visible")
-            let openingGeneration = generation()
-            action.tap()
-            XCTAssertTrue(
-                SplitBandUITestSupport.waitForPane(app, open: true),
-                "\(cycle.route): split did not open"
-            )
-            let opening = try waitForTrace(after: openingGeneration, route: cycle.route, edge: "open")
-            assertPaneAnimated(opening, route: cycle.route, edge: "open")
-            let back = app.buttons[SplitBandUITestSupport.rootBackID]
-            let contextual = app.buttons[cycle.contextual]
-            let profile = app.buttons["fst.shell.profile"]
-            XCTAssertTrue(back.isHittable, "\(cycle.route): Back is not operable")
-            XCTAssertTrue(profile.isHittable, "\(cycle.route): profile left the rail")
-            XCTAssertTrue(contextual.isHittable, "\(cycle.route): contextual action left the rail")
-            for control in [back, profile, contextual] {
-                XCTAssertGreaterThanOrEqual(control.frame.width, 43.5)
-                XCTAssertGreaterThanOrEqual(control.frame.height, 43.5)
+            func assertPaneAnimated(_ raw: String, route: String, edge: String) {
+                let fields = traceFields(raw)
+                XCTAssertEqual(fields["format"], "split-presentation-v2")
+                XCTAssertEqual(
+                    Float(fields["target-trailing-opacity"] ?? ""),
+                    edge == "open" ? 1 : 0,
+                    "\(route) \(edge): wrong trailing pane opacity target"
+                )
+                let opacities = (fields["trailing-opacity-samples"] ?? "")
+                    .split(separator: "|")
+                    .compactMap { sample -> Float? in
+                        let pair = sample.split(separator: "@", maxSplits: 1)
+                        guard pair.count == 2 else { return nil }
+                        return Float(pair[1])
+                    }
+                    .filter { $0 > 0 && $0 < 1 }
+                XCTAssertGreaterThanOrEqual(
+                    opacities.count, 2,
+                    "\(route) \(edge): no intermediate trailing pane opacity: \(raw)"
+                )
             }
-            let nodes = try FestivalApp.snapshotNodes(in: app) { node in
-                [SplitBandUITestSupport.rootBackID, "fst.shell.profile", cycle.contextual]
-                    .contains(node.identifier)
+            struct RailCycle {
+                let route: String
+                let action: String
+                let contextual: String
             }
-            let backIndex = try XCTUnwrap(nodes.firstIndex { $0.identifier == SplitBandUITestSupport.rootBackID })
-            let profileIndex = try XCTUnwrap(nodes.firstIndex { $0.identifier == "fst.shell.profile" })
-            let contextualIndex = try XCTUnwrap(nodes.firstIndex { $0.identifier == cycle.contextual })
-            XCTAssertLessThan(backIndex, profileIndex, "\(cycle.route): Back must lead account")
-            XCTAssertLessThan(profileIndex, contextualIndex, "\(cycle.route): account must lead contextual")
-            let closingGeneration = generation()
-            back.tap()
-            XCTAssertTrue(
-                SplitBandUITestSupport.waitForPane(app, open: false),
-                "\(cycle.route): actual Back did not close"
-            )
-            let closing = try waitForTrace(after: closingGeneration, route: cycle.route, edge: "back")
-            assertPaneAnimated(closing, route: cycle.route, edge: "back")
-            XCTAssertFalse(action.isSelected, "\(cycle.route): Back did not clear the split selection")
+            let cycles = selectsPlayer ? [
+                RailCycle(
+                    route: "compete-lead", action: "fst.compete.leaderboard-card.Solo_Guitar.view-all",
+                    contextual: "fst.full-rankings.instrument-menu"
+                ),
+            ] : [
+                RailCycle(
+                    route: "lead-full", action: "fst.leaderboards.card.Solo_Guitar.view-all",
+                    contextual: "fst.full-rankings.instrument-menu"
+                ),
+                RailCycle(
+                    route: "bass-full", action: "fst.leaderboards.card.Solo_Bass.view-all",
+                    contextual: "fst.full-rankings.instrument-menu"
+                ),
+                RailCycle(
+                    route: "duets-band", action: "fst.leaderboards.band-card.Band_Duets.view-all",
+                    contextual: "fst.band-rankings.band-type-menu"
+                ),
+            ]
+            for (index, cycle) in cycles.enumerated() {
+                let action = app.buttons[cycle.action]
+                for _ in 0..<15 where !(action.exists && action.isHittable) { app.swipeUp() }
+                XCTAssertTrue(action.isHittable, "\(cycle.route): opener did not become visible")
+                let openingGeneration = generation()
+                action.tap()
+                XCTAssertTrue(
+                    SplitBandUITestSupport.waitForPane(app, open: true),
+                    "\(cycle.route): split did not open"
+                )
+                let opening = try waitForTrace(after: openingGeneration, route: cycle.route, edge: "open")
+                assertPaneAnimated(opening, route: cycle.route, edge: "open")
+                let back = app.buttons[SplitBandUITestSupport.rootBackID]
+                let contextual = app.buttons[cycle.contextual]
+                let profile = app.buttons["fst.shell.profile"]
+                XCTAssertTrue(back.isHittable, "\(cycle.route): Back is not operable")
+                XCTAssertTrue(profile.isHittable, "\(cycle.route): profile left the rail")
+                XCTAssertTrue(contextual.isHittable, "\(cycle.route): contextual action is not operable")
+                // R42: the board's own menu is a page tool at the foot of its pane, not a rail item.
+                let pane = try XCTUnwrap(SplitBandUITestSupport.trailingPane(app))
+                XCTAssertTrue(pane.contains(contextual.frame), "\(cycle.route): the menu left its pane")
+                XCTAssertLessThanOrEqual(contextual.frame.maxX, back.frame.minX, "\(cycle.route): the menu meets the rail")
+                XCTAssertGreaterThanOrEqual(contextual.frame.width, 43.5)
+                XCTAssertGreaterThanOrEqual(contextual.frame.height, 43.5)
+                let nodes = try FestivalApp.snapshotNodes(in: app) { node in
+                    [SplitBandUITestSupport.rootBackID, "fst.shell.profile"].contains(node.identifier)
+                }
+                let backIndex = try XCTUnwrap(nodes.firstIndex { $0.identifier == SplitBandUITestSupport.rootBackID })
+                let profileIndex = try XCTUnwrap(nodes.firstIndex { $0.identifier == "fst.shell.profile" })
+                XCTAssertLessThan(backIndex, profileIndex, "\(cycle.route): Back must lead account")
+                let closingGeneration = generation()
+                // The system draws rail items at 38 pt, so prove Back's 44 pt target by touch
+                // (page-tools-and-nav-chrome R27), at another edge each time.
+                back.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                    .withOffset(SplitBandUITestSupport.nearMisses[index]).tap()
+                XCTAssertTrue(
+                    SplitBandUITestSupport.waitForPane(app, open: false),
+                    "\(cycle.route): actual Back did not close"
+                )
+                let closing = try waitForTrace(after: closingGeneration, route: cycle.route, edge: "back")
+                assertPaneAnimated(closing, route: cycle.route, edge: "back")
+                XCTAssertFalse(action.isSelected, "\(cycle.route): Back did not clear the split selection")
+                XCTAssertTrue(app.buttons["fst.shell.drawer.open"].isHittable)
+            }
+
+            guard !selectsPlayer else { continue }
+            // Interrupt an entering split with the real Back item instead of waiting for idle.
+            let rapid = app.buttons["fst.leaderboards.card.Solo_Guitar.view-all"]
+            XCTAssertTrue(rapid.waitForExistence(timeout: 10))
+            for _ in 0..<15 where !rapid.isHittable { app.swipeDown() }
+            XCTAssertTrue(rapid.isHittable, "Rapid Lead opener did not return to view")
+            rapid.tap()
+            let rapidBack = app.buttons[SplitBandUITestSupport.rootBackID]
+            XCTAssertTrue(rapidBack.waitForExistence(timeout: 3))
+            rapidBack.tap()
+            XCTAssertTrue(SplitBandUITestSupport.waitForPane(app, open: false), "Rapid Back did not settle closed")
             XCTAssertTrue(app.buttons["fst.shell.drawer.open"].isHittable)
         }
-
-        // Interrupt an entering split with the real Back item instead of waiting for idle.
-        let leaderboards = app.descendants(matching: .any)["fst.tab.leaderboards"]
-        XCTAssertTrue(leaderboards.waitForExistence(timeout: 10))
-        leaderboards.tap()
-        let rapid = app.buttons["fst.leaderboards.card.Solo_Guitar.view-all"]
-        XCTAssertTrue(rapid.waitForExistence(timeout: 10))
-        for _ in 0..<15 where !rapid.isHittable { app.swipeDown() }
-        XCTAssertTrue(rapid.isHittable, "Rapid Lead opener did not return to view")
-        rapid.tap()
-        let rapidBack = app.buttons[SplitBandUITestSupport.rootBackID]
-        XCTAssertTrue(rapidBack.waitForExistence(timeout: 3))
-        rapidBack.tap()
-        XCTAssertTrue(SplitBandUITestSupport.waitForPane(app, open: false), "Rapid Back did not settle closed")
-        XCTAssertTrue(app.buttons["fst.shell.drawer.open"].isHittable)
     }
 
     private enum InstrumentChoice: String {
@@ -377,9 +381,10 @@ final class UKLeaderboardsJourneyTests: XCTestCase {
                           "AX5 menu clipped \(choice.label): \(painted)")
         }
         item.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).tap()
-        let title = app.staticTexts["\(choice.label) Rankings"]
+        let title = rankingsTitles(in: app).firstMatch
         XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 12) {
-            title.isHittable && instrument.value as? String == choice.label
+            title.isHittable && title.label == "\(choice.label) Rankings"
+                && instrument.value as? String == choice.label
                 && !app.activityIndicators["fst.full-rankings.loading"].exists
         })
         recordRankingsChrome(in: app, phase: "instrument")
@@ -419,7 +424,7 @@ final class UKLeaderboardsJourneyTests: XCTestCase {
             XCTAssertTrue(FeedbackJourney.waitUntil(timeout: 20) {
                 app.windows.firstMatch.frame.size == CGSize(width: 951, height: 669) && action.isHittable
             })
-            let title = app.staticTexts["Lead Rankings"]
+            let title = rankingsTitles(in: app).firstMatch
             let spinner = app.activityIndicators["fst.full-rankings.loading"]
             let collection = app.collectionViews["fst.full-rankings.rows"]
             let count = element("fst.full-rankings.ranked-count", in: app)
@@ -441,7 +446,7 @@ final class UKLeaderboardsJourneyTests: XCTestCase {
                 !count.exists || countTop - count.frame.minY > 44
             }, "\(phase): the trailing board did not scroll")
             try assertPaintedTrailingTitle(title, phase: "\(phase) scrolled", in: app)
-            XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label == %@", "Lead Rankings")).count, 1)
+            XCTAssertEqual(rankingsTitles(in: app).count, 1)
             let back = app.buttons[SplitBandUITestSupport.rootBackID]
             XCTAssertTrue(back.isHittable)
             XCTAssertFalse(app.buttons["fst.shell.drawer.open"].exists)
@@ -1050,21 +1055,32 @@ final class UKLeaderboardsJourneyTests: XCTestCase {
         }
         XCTAssertGreaterThan(glyphPixels, 10, "the disabled First Page glyph is visible over the card")
         XCTAssertTrue(element("fst.full-rankings.ranked-count", in: app).exists)
-        XCTAssertTrue(element("fst.full-rankings.pinned-title", in: app).isHittable)
+        XCTAssertTrue(rankingsTitles(in: app).firstMatch.isHittable)
         XCTAssertFalse(element("fst.full-rankings.title", in: app).exists)
         let firstRow = app.buttons["fst.rankings.row.fixture-player-1"]
         let secondRow = app.buttons["fst.rankings.row.fixture-player-2"]
         XCTAssertTrue(firstRow.exists && secondRow.exists)
-        XCTAssertEqual(secondRow.frame.minY - firstRow.frame.minY, 49, accuracy: 1.0 / 3.0,
-                       "row pitch includes the 48 pt content and 1 pt separator")
+        if secondRow.frame.minX > firstRow.frame.maxX {
+            // Unfolded Duo: rows pair as separate cards (leaderboard-row R10, two columns).
+            XCTAssertEqual(secondRow.frame.minY, firstRow.frame.minY, accuracy: 1.0 / 3.0)
+            let nextPair = app.buttons.matching(
+                NSPredicate(format: "identifier BEGINSWITH %@", "fst.rankings.row.")
+            ).element(boundBy: 2)
+            XCTAssertEqual(nextPair.frame.minX, firstRow.frame.minX, accuracy: 1.0 / 3.0)
+            XCTAssertEqual(nextPair.frame.minY - firstRow.frame.maxY, 6, accuracy: 1.0 / 3.0,
+                           "paired cards keep the 6 pt row gap")
+        } else {
+            XCTAssertEqual(secondRow.frame.minY - firstRow.frame.minY, 49, accuracy: 1.0 / 3.0,
+                           "row pitch includes the 48 pt content and 1 pt separator")
+        }
     }
 
-    /// Instrument Rankings keeps one compact bar title from load through scroll; on slab
-    /// iPhone its Instrument menu is a header tool before Profile.
+    /// Instrument Rankings keeps one compact bar title from load through scroll, with its
+    /// Instrument menu in the page-tools row.
     @MainActor
     func testInstrumentRankingsTitleNeverCollapses() throws {
         let app = launch(route: "fullRankings:Solo_Guitar")
-        let pinned = element("fst.full-rankings.pinned-title", in: app)
+        let pinned = rankingsTitles(in: app).firstMatch
         XCTAssertTrue(pinned.waitForExistence(timeout: FestivalApp.budget(20)))
         XCTAssertFalse(element("fst.full-rankings.title", in: app).exists)
         let bar = app.navigationBars.firstMatch
@@ -1077,11 +1093,12 @@ final class UKLeaderboardsJourneyTests: XCTestCase {
         XCTAssertEqual(pinned.frame.height, initialTitle.height, accuracy: 1)
         XCTAssertEqual(bar.frame.height, initialBar.height, accuracy: 1)
         if UIDevice.current.userInterfaceIdiom == .phone {
-            let instrument = bar.buttons["fst.full-rankings.instrument-menu"]
-            let profile = bar.buttons["fst.shell.profile"]
+            // R42: the instrument menu is in the page-tools row, apart from the account button.
+            let instrument = app.buttons["fst.full-rankings.instrument-menu"]
+            let profile = app.buttons["fst.shell.profile"]
             XCTAssertTrue(instrument.isHittable)
             XCTAssertTrue(profile.isHittable)
-            XCTAssertLessThan(instrument.frame.maxX, profile.frame.minX - 4)
+            XCTAssertFalse(instrument.frame.insetBy(dx: -4, dy: -4).intersects(profile.frame))
         }
     }
 
@@ -1089,6 +1106,16 @@ final class UKLeaderboardsJourneyTests: XCTestCase {
     /// scoped audit finds no Dynamic Type or clipped-text issues.
     @MainActor
     func testFullRankingsGrowsAtAX5() throws {
+        let texts = ["fst.rankings.row.fixture-player-1", "fst.full-rankings.ranked-count"]
+        var defaults: [String: CGFloat] = [:]
+        let standard = launch(route: "fullRankings:Solo_Guitar")
+        for id in texts {
+            let text = element(id, in: standard)
+            XCTAssertTrue(text.waitForExistence(timeout: FestivalApp.budget(20)), id)
+            defaults[id] = text.frame.height
+        }
+        standard.terminate()
+
         let app = launch(route: "fullRankings:Solo_Guitar", size: Self.ax5)
         let row = app.buttons["fst.rankings.row.fixture-player-1"]
         XCTAssertTrue(row.waitForExistence(timeout: FestivalApp.budget(20)))
@@ -1096,11 +1123,33 @@ final class UKLeaderboardsJourneyTests: XCTestCase {
         XCTAssertGreaterThan(row.frame.height, 80, "AX5 row did not grow: \(row.frame)")
         XCTAssertGreaterThanOrEqual(row.frame.minX, screen.minX - 0.5)
         XCTAssertLessThanOrEqual(row.frame.maxX, screen.maxX + 0.5)
-        try app.performAccessibilityAudit(for: [.dynamicType, .textClipped]) { issue in
-            // The system bar and floating tools are not this page's.
-            guard let element = issue.element else { return false }
-            return !element.identifier.hasPrefix("fst.rankings.") && !element.identifier.hasPrefix("fst.full-rankings.")
+        // The audit can call text "partially unsupported" without naming an element, so the
+        // page's own text is measured against the default size (testing/apple/accessibility.md).
+        for id in texts {
+            let height = element(id, in: app).frame.height
+            XCTAssertGreaterThanOrEqual(height, try XCTUnwrap(defaults[id]) * 1.35, "\(id) did not grow at AX5")
         }
+        // It also calls a label "clipped" without naming it, so every text of the count and the
+        // first row must be painted whole before an unnamed issue is accepted.
+        let count = element("fst.full-rankings.ranked-count", in: app)
+        for (text, shown) in [(count, ["1,200 ranked players"]), (row, ["Fixture Player 1", "39 / 50", "89,000,000"])] {
+            for value in shown {
+                let reading = RecognizedText.recognize(text, label: value, frame: text.frame)
+                XCTAssertTrue(
+                    RecognizedText.showsWhole(value, in: reading.text), "'\(value)' is cut: '\(reading.text ?? "")'"
+                )
+            }
+        }
+        var issues: [String] = []
+        try app.performAccessibilityAudit(for: [.dynamicType, .textClipped]) { issue in
+            if issue.element == nil { return true }
+            // The system bar and floating tools are not this page's.
+            let id = issue.element?.identifier ?? "unidentified"
+            guard issue.element == nil || id.hasPrefix("fst.rankings.") || id.hasPrefix("fst.full-rankings.") else { return true }
+            issues.append("\(id) '\(issue.element?.label ?? "")': \(issue.compactDescription) \(issue.detailedDescription)")
+            return true
+        }
+        XCTAssertEqual(issues, [])
     }
 
     // MARK: Band Rankings

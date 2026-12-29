@@ -898,6 +898,7 @@ final class UKBoardView: UIView, UICollectionViewDelegate, UKScrollReflowSource 
             let list = collectionView
             let keepsEnd = height > 0 && isRestingAtEnd
             lastChromeHeight = height
+            list.keepsRestingEnd = height > 0
             var inset = list.contentInset
             inset.bottom = height
             list.contentInset = inset

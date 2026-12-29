@@ -322,10 +322,27 @@ struct MacAccessibilityTreeTests {
             if player { #expect(labels.contains("Notifications"), "bell in \(labels)") }
             let filter = items.compactMap { $0 as? NSSearchToolbarItem }.first
             #expect(filter?.searchField.placeholderString == "Search Songs")
-            for item in items where !(item is NSSearchToolbarItem) {
+            // Status text and glyphs are not controls: they need a name, not a tooltip.
+            let statuses: Set = ["Sync Status", "Songs"]
+            #expect(statuses.isSubset(of: labels), "status items in \(labels)")
+            for item in items where !(item is NSSearchToolbarItem) && !statuses.contains(item.label) {
                 #expect(!(item.toolTip ?? "").isEmpty, "\(item.label) has a tooltip")
             }
         }
+    }
+
+    /// A status item's name is for the toolbar only: VoiceOver reads the state it shows.
+    @Test func macTreeToolbarStatusItemKeepsItsContentReadable() async throws {
+        let size = CGSize(width: 200, height: 60)
+        let host = nativeHostedView(HStack {
+            MacToolbarStatusItem("Sync Status") { FestivalNavSyncIndicator(mode: .offline) }
+            MacToolbarStatusItem("Songs") { VStack { Text("Songs"); Text("12 Songs") } }
+        }, size: size)
+        let window = nativeHostedWindow(host, size: size)
+        defer { window.orderOut(nil) }
+        try await nativeHostedSettle(host, untilText: ["12 Songs"])
+        let spoken = macAccessibilityTree(host).filter(\.isElement).map(\.spokenName).filter { !$0.isEmpty }
+        #expect(spoken == ["Offline", "Songs", "12 Songs"])
     }
 
     /// With a split open, the window toolbar carries the trailing pane's Close button and

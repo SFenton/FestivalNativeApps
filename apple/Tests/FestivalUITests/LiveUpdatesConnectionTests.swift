@@ -96,14 +96,20 @@ func liveConnectionRemembersUnsupportedSyncHintsAcrossForegroundCycles() async t
         if hints.count() > 0 && legacy.count() > 0 { break }
         try await Task.sleep(for: .milliseconds(10))
     }
-    #expect(hints.count() == 1)
+    // One try for each hint version (v2, then v1) before the legacy socket.
+    #expect(hints.count() == 2)
     #expect(legacy.count() >= 1)
     connection.release(token)
 
+    let legacyBefore = legacy.count()
     let second = UUID()
     connection.acquire(second, session: session)
-    try await Task.sleep(for: .milliseconds(100))
-    #expect(hints.count() == 1)
+    // Reaching the legacy socket again proves the second cycle made its choice.
+    for _ in 0..<500 where legacy.count() == legacyBefore {
+        try await Task.sleep(for: .milliseconds(10))
+    }
+    #expect(legacy.count() > legacyBefore)
+    #expect(hints.count() == 2, "both unsupported versions are remembered")
     connection.release(second)
 }
 

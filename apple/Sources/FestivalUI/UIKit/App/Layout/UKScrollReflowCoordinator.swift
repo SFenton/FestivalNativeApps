@@ -160,6 +160,9 @@ final class UKScrollReflowCollectionView: UKCollectionView {
     private static let horizontalReflowKey = "festival.collection-hinge-reflow"
     private let movingContents = NSHashTable<UIView>.weakObjects()
     private var accessibilityObserver: UKAccessibilityObserver?
+    /// Whether a list resting at its end stays there through a reflow, because pinned chrome
+    /// would cover its last row (page-tools-and-nav-chrome R44).
+    var keepsRestingEnd = false
 
     override func layoutSubviews() {
         super.layoutSubviews()
@@ -267,12 +270,35 @@ private final class UKScrollReflowWeakView {
     init(_ value: UIView) { self.value = value }
 }
 
+/// The reader's place as one reflow left it. A layout too short to show that place parks the
+/// page elsewhere, which says nothing about what the reader chose: the next reflow starts
+/// from this place, not from where the page was parked. A move at the same width is the
+/// reader's and ends it; a move that comes with a new width is the layout's.
+@MainActor
+private struct UKScrollReflowKeptPlace {
+    let position: UKScrollReflowPosition
+    let wasAtTop: Bool
+    let wasAtKeptEnd: Bool
+    let intentRevision: Int
+    let revision: Int
+    /// Where the page was last left, and the width it had there.
+    var offset: CGFloat
+    var width: CGFloat
+
+    /// Whether the page is still where the reflow left it, or where UIKit clamped it since.
+    func isUnmoved(offset current: CGFloat, maximum: CGFloat) -> Bool {
+        abs(current - min(offset, maximum)) <= 0.5
+    }
+}
+
 @MainActor
 private final class UKScrollReflowActivity {
     var intentRevision = 0
     weak var coordinator: UKScrollReflowCoordinator?
     weak var owner: UIViewController?
     let settleStorage = UKScrollReflowSettleStorage()
+    /// The place the last reflow kept, until the reader moves the page.
+    var kept: UKScrollReflowKeptPlace?
 
     func intentDidChange() { intentRevision &+= 1 }
 }
@@ -444,6 +470,12 @@ final class UKScrollReflowCoordinator {
         let revision: Int
         let offset: CGFloat
         let range: CGFloat
+        /// Whether the page rested at its top when the layout began changing.
+        var wasAtTop = false
+        /// Whether the page rested at an end it keeps when the layout began changing.
+        var wasAtKeptEnd = false
+        /// Whether newer reader intent or data ended this capture early.
+        var abandoned = false
         #if DEBUG
         var identifier = "unidentified-scroll"
         var wasDeep = false
@@ -539,9 +571,11 @@ final class UKScrollReflowCoordinator {
     ) {
         var tracks = DuoScrollReflowPolicy.tracks(from: from, to: to)
         #if DEBUG
-        // An explicitly instrumented iPad resize can exercise the same layout callbacks.
+        // An explicitly instrumented iPad resize can exercise the same layout callbacks. As on
+        // Duo, a same-size publication during a pass must not cancel it.
         if trace != nil, UIDevice.current.userInterfaceIdiom == .pad,
-           from.pose == .standard, to.pose == .standard, from.size != to.size {
+           from.pose == .standard, to.pose == .standard,
+           from.size != to.size || activePass != nil {
             tracks = true
         }
         #endif
@@ -572,16 +606,21 @@ final class UKScrollReflowCoordinator {
                   let source = registration.source.value,
                   let position = source.ukScrollReflowPosition(in: scrollView) else { return nil }
             let activity = scrollView.ukScrollReflowActivity
+            let kept = keptPlace(in: scrollView, source: source, revision: revision())
             var snapshot = Snapshot(
                 scrollView: scrollView, ownerView: owner, source: registration.source,
-                position: position, intentRevision: activity?.intentRevision ?? 0,
+                position: kept?.position ?? position, intentRevision: activity?.intentRevision ?? 0,
                 revision: revision(), offset: scrollView.contentOffset.y,
                 range: maximumOffset(scrollView) - minimumOffset(scrollView)
             )
+            snapshot.wasAtTop = kept?.wasAtTop
+                ?? (scrollView.contentOffset.y <= minimumOffset(scrollView) + 1)
+            snapshot.wasAtKeptEnd = kept?.wasAtKeptEnd ?? (!snapshot.wasAtTop
+                && (scrollView as? UKScrollReflowCollectionView)?.keepsRestingEnd == true
+                && scrollView.contentOffset.y >= maximumOffset(scrollView) - 1)
             #if DEBUG
             snapshot.identifier = scrollView.accessibilityIdentifier ?? "unidentified-scroll"
-            snapshot.wasDeep = scrollRange(scrollView) > 1
-                && scrollView.contentOffset.y > minimumOffset(scrollView) + 1
+            snapshot.wasDeep = scrollRange(scrollView) > 1 && !snapshot.wasAtTop
             snapshot.dataSource = (scrollView as? UICollectionView)?.dataSource as? NSObject
             #endif
             return snapshot
@@ -645,9 +684,52 @@ final class UKScrollReflowCoordinator {
     ///   - owner: Page whose scroller completed layout.
     ///   - scrollView: Registered scroller.
     func layoutDidFinish(for owner: UIViewController, scrollView: UIScrollView) {
+        guard tracks(owner: owner, scrollView: scrollView) else {
+            followKeptPlace(owner: owner, scrollView: scrollView)
+            return
+        }
         sampleLayoutCompletion(
             for: owner, scrollView: scrollView, settleImmediately: false
         )
+    }
+
+    /// Keeps the last reflow's place through layouts outside a pass: a closing split takes the
+    /// page off screen and returns it at another width, where UIKit picks its own offset.
+    private func followKeptPlace(owner: UIViewController, scrollView: UIScrollView) {
+        guard let activity = scrollView.ukScrollReflowActivity, var kept = activity.kept,
+              scrollView.window != nil else { return }
+        guard !scrollView.isTracking, !scrollView.isDecelerating,
+              kept.intentRevision == activity.intentRevision else {
+            activity.kept = nil
+            return
+        }
+        let maximum = maximumOffset(scrollView)
+        if abs(scrollView.bounds.width - kept.width) <= 0.5 {
+            if !kept.isUnmoved(offset: scrollView.contentOffset.y, maximum: maximum) {
+                activity.kept = nil
+            }
+            return
+        }
+        guard let source = registrations.first(where: { $0.owner.value === owner })?.source.value,
+              let frame = source.ukScrollReflowFrame(for: kept.position.anchor, in: scrollView)
+        else { return }
+        let minimum = minimumOffset(scrollView)
+        let target = if kept.wasAtTop {
+            minimum
+        } else if kept.wasAtKeptEnd {
+            maximum
+        } else {
+            min(max(minimum, frame.minY - scrollView.adjustedContentInset.top
+                - kept.position.viewportY), maximum)
+        }
+        kept.offset = target
+        kept.width = scrollView.bounds.width
+        activity.kept = kept
+        if abs(scrollView.contentOffset.y - target) > 0.5 {
+            scrollView.setContentOffset(
+                CGPoint(x: scrollView.contentOffset.x, y: target), animated: false
+            )
+        }
     }
 
     private func sampleLayoutCompletion(
@@ -659,6 +741,8 @@ final class UKScrollReflowCoordinator {
         let sampled = pass.sample(where: {
             $0.ownerView === owner && $0.scrollView === scrollView
         }) { snapshot in
+            // Losing its window is the layout's doing; only newer intent or data ends the place.
+            defer { if abandon, scrollView.window != nil { snapshot.abandoned = true } }
             #if DEBUG
             snapshot.layoutSamples += 1
             #endif
@@ -691,8 +775,34 @@ final class UKScrollReflowCoordinator {
                 abandon = true
                 return
             }
-            guard scrollRange(scrollView) > 1,
-                  snapshot.offset > minimumOffset(scrollView) + 1 else { return }
+            // A page at rest stays at rest: the top inset can change with the pose, so the
+            // captured offset says nothing about the new top.
+            if snapshot.wasAtTop {
+                let top = minimumOffset(scrollView)
+                if scrollView.contentOffset.y > top + 0.5 {
+                    scrollView.setContentOffset(
+                        CGPoint(x: scrollView.contentOffset.x, y: top), animated: false
+                    )
+                }
+                return
+            }
+            guard scrollRange(scrollView) > 1 else { return }
+            // Holding the leading row here would slide the last row under pinned chrome.
+            if snapshot.wasAtKeptEnd {
+                #if DEBUG
+                snapshot.clamped = true
+                #endif
+                let end = maximumOffset(scrollView)
+                if abs(scrollView.contentOffset.y - end) > 0.5 {
+                    #if DEBUG
+                    snapshot.restoreCount += 1
+                    #endif
+                    scrollView.setContentOffset(
+                        CGPoint(x: scrollView.contentOffset.x, y: end), animated: false
+                    )
+                }
+                return
+            }
             guard let frame = source.ukScrollReflowFrame(
                 for: snapshot.position.anchor, in: scrollView
             ) else {
@@ -763,9 +873,16 @@ final class UKScrollReflowCoordinator {
     ) {
         guard activePass === pass else { return }
         pendingSettlements[ObjectIdentifier(scrollView)] = nil
-        let complete = pass.settle(where: {
+        keepPlace(from: pass, owner: owner, scrollView: scrollView)
+        var complete = pass.settle(where: {
             $0.ownerView === owner && $0.scrollView === scrollView
         })
+        // A pane the new layout dropped never lays out again, so the pass must not wait for it.
+        for snapshot in pass.snapshots where !complete && snapshot.scrollView?.window == nil {
+            complete = pass.settle(where: {
+                $0.ownerView === snapshot.ownerView && $0.scrollView === snapshot.scrollView
+            })
+        }
         guard complete else { return }
         activePass = nil
         let settledScrollViews = pass.snapshots.map(\.scrollView)
@@ -779,6 +896,43 @@ final class UKScrollReflowCoordinator {
         #if DEBUG
         finishTrace(pass.snapshots)
         #endif
+    }
+
+    /// Remembers the place this pass kept for a scroller, or forgets it for newer intent.
+    private func keepPlace(
+        from pass: DuoScrollReflowPolicy.Pass<Snapshot>,
+        owner: UIViewController, scrollView: UIScrollView
+    ) {
+        guard let activity = scrollView.ukScrollReflowActivity,
+              let snapshot = pass.snapshots.first(where: {
+                  $0.ownerView === owner && $0.scrollView === scrollView
+              }) else { return }
+        guard !snapshot.abandoned, !scrollView.isTracking, !scrollView.isDecelerating,
+              activity.intentRevision == snapshot.intentRevision else {
+            activity.kept = nil
+            return
+        }
+        activity.kept = UKScrollReflowKeptPlace(
+            position: snapshot.position, wasAtTop: snapshot.wasAtTop,
+            wasAtKeptEnd: snapshot.wasAtKeptEnd, intentRevision: snapshot.intentRevision,
+            revision: snapshot.revision, offset: scrollView.contentOffset.y,
+            width: scrollView.bounds.width
+        )
+    }
+
+    /// The place the last reflow kept, while the reader has not moved the page since.
+    private func keptPlace(
+        in scrollView: UIScrollView, source: any UKScrollReflowSource, revision: Int
+    ) -> UKScrollReflowKeptPlace? {
+        guard let activity = scrollView.ukScrollReflowActivity, let kept = activity.kept,
+              !scrollView.isTracking, !scrollView.isDecelerating,
+              kept.intentRevision == activity.intentRevision, kept.revision == revision,
+              kept.isUnmoved(
+                  offset: scrollView.contentOffset.y, maximum: maximumOffset(scrollView)
+              ),
+              source.ukScrollReflowFrame(for: kept.position.anchor, in: scrollView) != nil
+        else { return nil }
+        return kept
     }
 
     #if DEBUG

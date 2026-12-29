@@ -53,13 +53,13 @@ enum UKScrollRevealHeaderTopInset {
     /// - Parameters:
     ///   - sectionChrome: The window's current section chrome.
     ///   - hidesBarTitleAtRest: The page intentionally leaves its navigation title hidden until scroll.
-    ///   - splitPane: The page's split-pane role, if any.
+    ///   - isBesidePane: Another pane is on screen beside the page, so both keep one title line.
+    ///     A window that can split but shows the page full width is not split.
     /// - Returns: Whether the resting page should fill the otherwise empty top reserve.
     static func reclaimsEmptyTopBar(
-        sectionChrome: DeviceLayout.SectionChrome, hidesBarTitleAtRest: Bool,
-        splitPane: SplitPaneRole?
+        sectionChrome: DeviceLayout.SectionChrome, hidesBarTitleAtRest: Bool, isBesidePane: Bool
     ) -> Bool {
-        sectionChrome.isVerticalBar && hidesBarTitleAtRest && splitPane == nil
+        sectionChrome.isVerticalBar && hidesBarTitleAtRest && !isBesidePane
     }
 
     /// The page-only safe-area reserve that can be removed from the scroller.
@@ -67,17 +67,17 @@ enum UKScrollRevealHeaderTopInset {
     /// - Parameters:
     ///   - sectionChrome: The window's current section chrome.
     ///   - hidesBarTitleAtRest: The page intentionally leaves its navigation title hidden until scroll.
-    ///   - splitPane: The page's split-pane role, if any.
+    ///   - isBesidePane: Another pane is on screen beside the page.
     ///   - pageSafeAreaTop: The page view's resolved top safe-area inset.
     ///   - containerSafeAreaTop: The navigation controller or window's own top inset.
     /// - Returns: The empty reserve to reclaim, or zero.
     static func reclaimedInset(
         sectionChrome: DeviceLayout.SectionChrome, hidesBarTitleAtRest: Bool,
-        splitPane: SplitPaneRole?, pageSafeAreaTop: CGFloat, containerSafeAreaTop: CGFloat
+        isBesidePane: Bool, pageSafeAreaTop: CGFloat, containerSafeAreaTop: CGFloat
     ) -> CGFloat {
         guard reclaimsEmptyTopBar(
             sectionChrome: sectionChrome, hidesBarTitleAtRest: hidesBarTitleAtRest,
-            splitPane: splitPane
+            isBesidePane: isBesidePane
         ) else { return 0 }
         return max(0, pageSafeAreaTop - containerSafeAreaTop)
     }
@@ -95,6 +95,58 @@ enum UKScrollRevealHeaderTopInset {
         reclaimed > 0
             ? max(pageSafeAreaTop, adjustedContentInsetTop)
             : adjustedContentInsetTop
+    }
+}
+
+/// A song page whose bar title stays hidden until its in-page header scrolls away.
+///
+/// The one owner of the reclaimed top reserve for Song Detail and every song board: adopters
+/// describe their page, and call ``applyReclaimedTopInset()`` from their layout callbacks.
+/// Never compute the reserve or write `contentInset.top` in a page.
+@MainActor
+protocol UKScrollRevealHeaderPage: UIViewController {
+    /// The page's scroller, which gives up the empty reserve.
+    var revealHeaderScrollView: UIScrollView { get }
+    /// Whether the page leads with its own header, so the bar title is hidden at rest.
+    var hidesBarTitleAtRest: Bool { get }
+    /// Whether that header has scrolled away and the pinned title is showing.
+    var isRevealHeaderHidden: Bool { get }
+    /// The page's native top edge effect, hidden while the header rests in the reserve.
+    var pageTopScrollEdge: UKScrollEdge? { get }
+}
+
+extension UKScrollRevealHeaderPage {
+    /// The empty bar reserve the resting page fills, or zero.
+    var reclaimedTopInset: CGFloat {
+        UKScrollRevealHeaderTopInset.reclaimedInset(
+            sectionChrome: ukWindowLayout.sectionChrome,
+            hidesBarTitleAtRest: hidesBarTitleAtRest,
+            isBesidePane: ukIsNarrowedBySplit,
+            pageSafeAreaTop: view.safeAreaInsets.top,
+            containerSafeAreaTop: navigationController?.view.safeAreaInsets.top
+                ?? view.window?.safeAreaInsets.top
+                ?? 0
+        )
+    }
+
+    /// The top obstruction line once the pinned title is showing.
+    var scrolledBarTopInset: CGFloat {
+        UKScrollRevealHeaderTopInset.scrolledBarTopInset(
+            reclaimed: reclaimedTopInset,
+            pageSafeAreaTop: view.safeAreaInsets.top,
+            adjustedContentInsetTop: revealHeaderScrollView.adjustedContentInset.top
+        )
+    }
+
+    /// Applies the current reserve to the scroller and its edge effect.
+    func applyReclaimedTopInset() {
+        UKPageScrollViewport.applyReclaimedTopInset(reclaimedTopInset, to: revealHeaderScrollView)
+        updateTopScrollEdge()
+    }
+
+    /// Shows the edge effect only when content can pass under a visible title.
+    func updateTopScrollEdge() {
+        pageTopScrollEdge?.setHidden(reclaimedTopInset > 0 && !isRevealHeaderHidden)
     }
 }
 

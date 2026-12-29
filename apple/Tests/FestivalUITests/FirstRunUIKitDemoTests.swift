@@ -6,6 +6,26 @@ import Testing
 import UIKit
 @testable import FestivalUI
 
+/// Holds every read until released, so a test can observe the loading state.
+private actor FirstRunHeldTransport: HTTPTransport {
+    private let wrapped: any HTTPTransport
+    private var released = false
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+
+    init(_ wrapped: any HTTPTransport) { self.wrapped = wrapped }
+
+    func release() {
+        released = true
+        waiting.forEach { $0.resume() }
+        waiting.removeAll()
+    }
+
+    func send(_ request: URLRequest) async throws -> HTTPResult {
+        if !released { await withCheckedContinuation { waiting.append($0) } }
+        return try await wrapped.send(request)
+    }
+}
+
 private actor FirstRunLane3Transport: HTTPTransport {
     private let catalogue: Data
     private let shop: Data
@@ -1280,7 +1300,18 @@ struct FirstRunShopUIKitDemoTests {
     func overviewColdRevealFiresFromGate() async throws {
         let restore = accessibilitySettings(reduceMotion: true)
         defer { restore() }
-        let session = try fixtureSession()
+        // Hold the catalogue read: the gate waits only while one is in flight.
+        let bytes = try firstRunLane3FixtureBytes()
+        let hold = FirstRunHeldTransport(
+            FirstRunLane3Transport(catalogue: bytes.catalogue, shop: bytes.shop)
+        )
+        let client = try FestivalAPI(transport: hold)
+        let session = FestivalSession(factory: { client })
+        let load = Task { try await session.catalog() }
+        for _ in 0..<100 where !session.isCatalogLoading {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try #require(session.isCatalogLoading)
         let demo = UKFirstRunSongListPreview(
             session: session, kind: .itemShopOverview
         )
@@ -1290,7 +1321,8 @@ struct FirstRunShopUIKitDemoTests {
         )
         demo.firstRunDemoSetActive(true, animated: false)
         #expect(demo.debugRevealCount == 0)
-        _ = try await session.catalog()
+        await hold.release()
+        _ = try await load.value
         for _ in 0..<20 where demo.debugRevealCount == 0 {
             try await Task.sleep(for: .milliseconds(50))
         }

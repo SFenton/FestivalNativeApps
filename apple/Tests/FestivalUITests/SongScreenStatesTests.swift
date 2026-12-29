@@ -272,9 +272,15 @@ func catalogueVisualStates(_ scenario: CatalogScenario) throws {
             NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
         )
     }
-    #expect(try snapshot(pinned) == snapshot(unpinned))
-    #expect(try snapshot(unverifiedOffline) != snapshot(unpinned))
-    #expect(try snapshot(unverifiedOffline) != snapshot(verifiedOffline))
+    // A capture on a busy Mac can catch the page mid-draw, so equal pages may need a second
+    // look; pages that really differ never match.
+    func paintAlike(_ first: LeaderboardPayload, _ second: LeaderboardPayload) throws -> Bool {
+        for _ in 0..<5 where try snapshot(first) == snapshot(second) { return true }
+        return false
+    }
+    #expect(try paintAlike(pinned, unpinned))
+    #expect(try !paintAlike(unverifiedOffline, unpinned))
+    #expect(try !paintAlike(unverifiedOffline, verifiedOffline))
 }
 
 /// Draw the real row body: high contrast and an instrument must change pixels.

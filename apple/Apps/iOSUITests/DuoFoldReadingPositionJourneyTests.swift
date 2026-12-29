@@ -6,7 +6,9 @@ import XCTest
 final class DuoFoldReadingPositionJourneyTests: XCTestCase {
     // MARK: - Scrolled pages
 
+    /// The default fixture's two-row boards leave Compete too short to scroll this far.
     func testCompeteRetainsItsScrolledCardOnReturnToFlat() throws {
+        try requireLargeRankings()
         try check(
             launch: ["FST_DEBUG_TAB": "compete", "FST_DEBUG_PROFILE": "fixture-player-1:Fixture Player 1"],
             scrollID: "fst.rivals.page.scroll", anchorID: "fst.compete.leaderboard-card.Solo_Bass"
@@ -73,6 +75,23 @@ final class DuoFoldReadingPositionJourneyTests: XCTestCase {
     }
 
     // MARK: - Fixture and measurements
+
+    /// Skips, naming the command to run, unless the fixture serves full-length boards.
+    private func requireLargeRankings() throws {
+        let origin = try XCTUnwrap(
+            ProcessInfo.processInfo.environment["FST_FIXTURE_URL"], "Set FST_FIXTURE_URL to the loopback fixture"
+        )
+        let url = try XCTUnwrap(URL(string: "\(origin)/__fixture__/health"))
+        let done = expectation(description: "fixture options")
+        nonisolated(unsafe) var large = false
+        URLSession.shared.dataTask(with: url) { data, _, _ in
+            let health = data.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
+            large = (health?["options"] as? [String: Any])?["largeRankings"] as? Bool ?? false
+            done.fulfill()
+        }.resume()
+        wait(for: [done], timeout: 5)
+        try XCTSkipUnless(large, "Start `mock_service.py --large-rankings`")
+    }
 
     /// Restricts every journey to the owned loopback service.
     private func fixtureApp(_ launch: [String: String]) throws -> XCUIApplication {

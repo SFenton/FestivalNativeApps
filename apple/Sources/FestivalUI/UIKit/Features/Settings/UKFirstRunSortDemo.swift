@@ -391,7 +391,8 @@ final class UKFirstRunSortDemo: UIView, UKFirstRunDemoHosting {
         let cardWidth = min(512, max(0, stage.size.width))
         var chosen: (rung: FirstRunSortDemoRung, compactSpacing: Bool)?
         for rung in configuration.rungs {
-            for compact in [false, true] {
+            // Compact spacing never shows the hint, so a hint rung has no compact form.
+            for compact in rung.showsHint ? [false] : [false, true] {
                 let candidate = makeComposition(
                     rung: rung, compactSpacing: compact
                 )

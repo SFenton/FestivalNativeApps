@@ -96,7 +96,13 @@ enum WindowResize {
             if item.waitForExistence(timeout: 3) {
                 item.tap()
                 Thread.sleep(forTimeInterval: 2)
-                return true
+                // iPadOS can answer the tile by moving every window aside to show the Home
+                // Screen, which leaves the tiled window off screen; activating brings it back.
+                if app.windows.firstMatch.frame.minX < -1 {
+                    app.activate()
+                    Thread.sleep(forTimeInterval: 1.5)
+                }
+                return app.windows.firstMatch.frame.minX >= -1
             }
         }
         return false

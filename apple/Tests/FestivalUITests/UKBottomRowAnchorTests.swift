@@ -98,6 +98,8 @@ struct UKBottomRowAnchorTests {
         window.makeKeyAndVisible()
         defer { window.isHidden = true }
 
+        owner.additionalSafeAreaInsets.bottom = 34
+
         let board = UKBoardView(
             gateKey: "anchor",
             isLoading: false,
@@ -106,6 +108,7 @@ struct UKBottomRowAnchorTests {
             retainsFrame: false,
             shell: shell
         )
+        board.translatesAutoresizingMaskIntoConstraints = false
         owner.view.addSubview(board)
         NSLayoutConstraint.activate([
             board.leadingAnchor.constraint(equalTo: owner.view.leadingAnchor),

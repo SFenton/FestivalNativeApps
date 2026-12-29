@@ -785,16 +785,17 @@ def screenshot_display(args: argparse.Namespace, udid: str) -> str | None:
     return None
 
 
-def _accessibility_preference(key: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
+def _accessibility_preference(key: str, value: str = "true") -> tuple[tuple[str, ...], tuple[str, ...]]:
     """One boolean ``com.apple.Accessibility`` preference as an (enable, restore) step.
 
     Args:
         key: Preference key (from the runtime's ``libAccessibility``).
+        value: ``true`` or ``false``.
 
     Returns:
-        ``simctl`` argv tails that write it true, then delete it.
+        ``simctl`` argv tails that write it, then delete it.
     """
-    return (("spawn", "{udid}", "defaults", "write", "com.apple.Accessibility", key, "-bool", "true"),
+    return (("spawn", "{udid}", "defaults", "write", "com.apple.Accessibility", key, "-bool", value),
             ("spawn", "{udid}", "defaults", "delete", "com.apple.Accessibility", key))
 
 
@@ -826,6 +827,12 @@ A11Y_SETTINGS: dict[str, tuple[tuple[tuple[str, ...], tuple[str, ...]], ...]] = 
                            ("ui", "{udid}", "increase_contrast", "disabled")),),
     "reduce-transparency": (_accessibility_preference("EnhancedBackgroundContrastEnabled"),),
     "bold-text": (_accessibility_preference("EnhancedTextLegibilityEnabled"),),
+    # Hosted unit tests read accessibility in process. In an app launched while an accessibility
+    # client is on, UIKit answers those getters itself and system views add their own elements, so
+    # the same test passes or fails with whatever last used the simulator. Journeys are the
+    # evidence with a client on.
+    "no-client": (_accessibility_preference("AccessibilityEnabled", "false"),
+                  _accessibility_preference("ApplicationAccessibilityEnabled", "false")),
     "full-keyboard-access": (
         _accessibility_preference("FullKeyboardAccessUsesSimulatedKeyboardForAutomation"),
         _accessibility_preference("FullKeyboardAccessEnabled"),
@@ -1785,6 +1792,8 @@ def unit_test_argv(
         "-resultBundlePath", str(result_bundle),
     ]
     command.extend(f"-only-testing:{UNIT_TEST_TARGET}/{selector}" for selector in selectors)
+    # Suites share one app's key window, defaults and accessibility hooks, so they run in turn.
+    command += ["-parallel-testing-enabled", "NO"]
     command += ["-collect-test-diagnostics", "never", "test-without-building", "-quiet"]
     return command
 
@@ -1836,7 +1845,7 @@ def cmd_unittest(args: argparse.Namespace) -> int:
     with sim_lock(udid, "unit tests"):
         start = time.monotonic()
         boot_exclusive(udid)
-        with open(log_path, "w") as log:
+        with open(log_path, "w") as log, simulator_accessibility(udid, ["no-client"]):
             returncode = run_bounded(
                 command, args.timeout, watch=log_path, stop_on=NO_DESTINATION_SIGNATURE,
                 cwd=APPLE_DIR, stdout=log, stderr=subprocess.STDOUT,

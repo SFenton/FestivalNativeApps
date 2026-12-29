@@ -889,6 +889,10 @@ final class SuggestionsViewModel {
         }
         loadGeneration += 1
         let loadToken = loadGeneration
+        // Deselecting mid-load starts no new load, so nothing else would leave `.loading`.
+        defer {
+            if loadToken == loadGeneration, activeSubject(session) != subject { invalidate() }
+        }
         activeMode = if case .band = subject { .band() } else { .solo }
         if session.dataRouter.connectivity == .offline {
             let route = await offlineSuggestionsRoute(session: session, subject: subject)

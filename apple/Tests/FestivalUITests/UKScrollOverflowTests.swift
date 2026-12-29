@@ -86,23 +86,23 @@ struct UKScrollOverflowTests {
     @Test("The reveal inset policy only reclaims non-split Duo song pages")
     func scrollRevealInsetPolicyOnlyReclaimsNonSplitDuoSongPages() {
         #expect(UKScrollRevealHeaderTopInset.reclaimsEmptyTopBar(
-            sectionChrome: .verticalBar(.trailing), hidesBarTitleAtRest: true, splitPane: nil
+            sectionChrome: .verticalBar(.trailing), hidesBarTitleAtRest: true, isBesidePane: false
         ))
         #expect(!UKScrollRevealHeaderTopInset.reclaimsEmptyTopBar(
-            sectionChrome: .tabBar, hidesBarTitleAtRest: true, splitPane: nil
+            sectionChrome: .tabBar, hidesBarTitleAtRest: true, isBesidePane: false
         ))
         #expect(!UKScrollRevealHeaderTopInset.reclaimsEmptyTopBar(
-            sectionChrome: .verticalBar(.trailing), hidesBarTitleAtRest: false, splitPane: nil
+            sectionChrome: .verticalBar(.trailing), hidesBarTitleAtRest: false, isBesidePane: false
         ))
         #expect(!UKScrollRevealHeaderTopInset.reclaimsEmptyTopBar(
-            sectionChrome: .verticalBar(.trailing), hidesBarTitleAtRest: true, splitPane: .leading
+            sectionChrome: .verticalBar(.trailing), hidesBarTitleAtRest: true, isBesidePane: true
         ))
         #expect(UKScrollRevealHeaderTopInset.reclaimedInset(
-            sectionChrome: .verticalBar(.trailing), hidesBarTitleAtRest: true, splitPane: nil,
+            sectionChrome: .verticalBar(.trailing), hidesBarTitleAtRest: true, isBesidePane: false,
             pageSafeAreaTop: 82, containerSafeAreaTop: 0
         ) == 82)
         #expect(UKScrollRevealHeaderTopInset.reclaimedInset(
-            sectionChrome: .verticalBar(.trailing), hidesBarTitleAtRest: true, splitPane: nil,
+            sectionChrome: .verticalBar(.trailing), hidesBarTitleAtRest: true, isBesidePane: false,
             pageSafeAreaTop: 20, containerSafeAreaTop: 32
         ) == 0)
         #expect(UKScrollRevealHeaderTopInset.scrolledBarTopInset(

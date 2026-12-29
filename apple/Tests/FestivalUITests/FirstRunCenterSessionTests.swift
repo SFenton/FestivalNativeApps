@@ -137,7 +137,7 @@ struct FirstRunCenterSessionTests {
     }
 
     #if os(iOS)
-    @Test func watcherDisappearanceKeepsAnActivePresentationSlot() throws {
+    @Test func watcherDisappearanceKeepsAnActivePresentationSlot() async throws {
         let (suite, store) = try store()
         defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
         let center = FirstRunCenter(store: store, debugMode: .normal)
@@ -157,6 +157,12 @@ struct FirstRunCenterSessionTests {
         #expect(center.activeKey == FirstRunPageKey.songs.rawValue)
         watcher.disappeared()
         #expect(center.activeKey == FirstRunPageKey.songs.rawValue)
+
+        // Dismiss the guide: a sheet left up keeps the app-wide backdrop and paging paused.
+        await withCheckedContinuation { continuation in
+            host.dismiss(animated: false) { continuation.resume() }
+        }
+        #expect(host.presentedViewController == nil)
     }
 
     @Test func refusedPresentationDoesNotPersistOrSuppressSlides() async throws {

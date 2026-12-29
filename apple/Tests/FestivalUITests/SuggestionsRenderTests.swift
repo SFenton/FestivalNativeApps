@@ -288,6 +288,48 @@ private func suggestionsScreenImage(
     #expect(image.width > 0 && image.height > 0)
 }
 
+/// Counts the selected player's score reads and denies every one.
+private actor DeniedProfileTransport: HTTPTransport {
+    private(set) var profileReads = 0
+
+    func send(_ request: URLRequest) async throws -> HTTPResult {
+        switch request.url?.path {
+        case "/api/publication":
+            return HTTPResult(status: 200, data: Data("""
+            {"contractVersion":1,"publicationId":7,"publishedScrapeId":42,
+             "readyForPinning":true,"pinningEnabled":true,"unreadySurfaces":[]}
+            """.utf8))
+        case "/api/player/fixture-denied":
+            profileReads += 1
+            return HTTPResult(status: 403, data: Data(#"{"status":"player_profile_denied"}"#.utf8))
+        default:
+            throw FestivalAPIError.invalidResource
+        }
+    }
+}
+
+/// A denied profile settles on its failure. The page reloads when the player's scores change, so
+/// a repeated failure reported as a change made it read the same denied profile without end.
+@MainActor
+@Test func suggestionsScreenStopsReadingADeniedProfile() async throws {
+    let transport = DeniedProfileTransport()
+    let client = try FestivalAPI(transport: transport)
+    let player = try JSONDecoder().decode(SelectedPlayerIdentity.self, from: Data("""
+    {"accountId":"fixture-denied","displayName":"Denied Player"}
+    """.utf8))
+    let session = FestivalSession(factory: { client }, debugSelectedPlayer: player)
+    let storage = try #require(UserDefaults(suiteName: "fst.tests.suggestions.denied-reads.\(UUID().uuidString)"))
+    _ = try await suggestionsScreenImage(session: session, storage: storage)
+    guard case .failed = session.playerLoadState else {
+        Issue.record("still \(session.playerLoadState)")
+        return
+    }
+    let settled = await transport.profileReads
+    #expect((1...4).contains(settled), "\(settled) reads")
+    try await Task.sleep(for: .seconds(1))
+    #expect(await transport.profileReads == settled, "the page keeps asking")
+}
+
 /// The fixture catalogue may or may not produce a populated mix for this account;
 /// either reachable outcome (`fst.suggestions.list` or `.no-results`) is a valid,
 /// fully-loaded render — this proves `ensureLoaded`/the generator path actually ran
@@ -307,8 +349,8 @@ private func suggestionsScreenImage(
 
 /// Holds only Suggestions' optional rivals annotation while the first generator builds.
 private actor HeldSuggestionsRivalsTransport: HTTPTransport {
-    private var heldRivals: CheckedContinuation<HTTPResult, Error>?
-    private var waiting: CheckedContinuation<Void, Never>?
+    private var heldRivals: [CheckedContinuation<HTTPResult, Error>] = []
+    private var waiting: (count: Int, continuation: CheckedContinuation<Void, Never>)?
 
     /// Serve one coherent selected-player fixture and suspend `/rivals/all`.
     ///
@@ -357,31 +399,33 @@ private actor HeldSuggestionsRivalsTransport: HTTPTransport {
             )
         case "/api/player/fixture-player-1/rivals/all":
             return try await withCheckedThrowingContinuation { continuation in
-                heldRivals = continuation
-                waiting?.resume()
-                waiting = nil
+                heldRivals.append(continuation)
+                guard let waiting, heldRivals.count >= waiting.count else { return }
+                waiting.continuation.resume()
+                self.waiting = nil
             }
         default:
             throw FestivalAPIError.invalidResource
         }
     }
 
-    /// Wait until the optional rivals request is actually suspended.
-    func waitForHeldRivals() async {
-        if heldRivals != nil { return }
-        await withCheckedContinuation { waiting = $0 }
+    /// Wait until `count` optional rivals requests are actually suspended.
+    func waitForHeldRivals(_ count: Int = 1) async {
+        if heldRivals.count >= count { return }
+        await withCheckedContinuation { waiting = (count, $0) }
     }
 
-    /// Complete the optional annotation read as an ordinary no-rivals result.
+    /// Complete every held annotation read as an ordinary no-rivals result.
     func releaseRivals() {
-        heldRivals?.resume(returning: HTTPResult(status: 404, data: Data()))
-        heldRivals = nil
+        heldRivals.forEach { $0.resume(returning: HTTPResult(status: 404, data: Data())) }
+        heldRivals = []
     }
 }
 
-/// A menu remix during the first optional annotation read must not orphan that build.
+/// A menu remix during the first optional annotation read must not orphan the page: the repeated
+/// load replaces the first one (the newest load wins), and one mix comes out of it.
 @MainActor
-@Test func remixDuringInitialRivalsReadKeepsTheFirstSuggestionsMix() async throws {
+@Test func remixDuringInitialRivalsReadStillSettlesOnOneMix() async throws {
     let transport = HeldSuggestionsRivalsTransport()
     let client = try FestivalAPI(transport: transport)
     let identity = try JSONDecoder().decode(
@@ -398,15 +442,19 @@ private actor HeldSuggestionsRivalsTransport: HTTPTransport {
     let buildingGeneration = model.mixGeneration
 
     model.startNewMix()
-    await model.ensureLoaded(session: session)
-    #expect(model.mixGeneration == buildingGeneration)
+    #expect(model.mixGeneration == buildingGeneration, "nothing to remix yet")
+    let secondLoad = Task { await model.ensureLoaded(session: session) }
+    await transport.waitForHeldRivals(2)
 
     await transport.releaseRivals()
     await firstLoad.value
+    await secondLoad.value
     #expect(model.loadState == .loaded)
+    #expect(!model.categories.isEmpty)
 
+    let settledGeneration = model.mixGeneration
     model.startNewMix()
-    #expect(model.mixGeneration == buildingGeneration + 1)
+    #expect(model.mixGeneration == settledGeneration + 1)
 }
 
 // MARK: - Local pagination

@@ -600,11 +600,11 @@ private func windowGeometry(_ layout: DeviceLayout) -> OnDemandSplitPolicy.Geome
     #expect(closed == 1)
 }
 
-/// Songs uses two cards per row only in landscape regular windows.
+/// Songs uses two cards per row in regular windows in both orientations (`wide-columns` R1).
 @Test func songsGridColumns() {
     #expect(SongGridPolicy.columns(layout: SplitLayouts.iPadLandscape) == 2)
     #expect(SongGridPolicy.columns(layout: SplitLayouts.duoInnerLandscape) == 2)
-    #expect(SongGridPolicy.columns(layout: SplitLayouts.iPadPortrait) == 1)
+    #expect(SongGridPolicy.columns(layout: SplitLayouts.iPadPortrait) == 2)
     #expect(SongGridPolicy.columns(layout: SplitLayouts.iPhonePortrait) == 1)
     #expect(SongGridPolicy.columns(layout: SplitLayouts.largeIPhoneLandscape) == 1)
     #expect(SongGridPolicy.columns(layout: SplitLayouts.duoFolded) == 1)

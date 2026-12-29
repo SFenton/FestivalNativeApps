@@ -21,6 +21,7 @@ final class UKFloatingPageToolsView: UIView {
     private final class ToolButton: UIButton {
         var item: UIBarButtonItem?
         var sheet: UKPageToolSheet?
+        var owner: ObjectIdentifier?
         override var accessibilityValue: String? {
             get { if let item { return item.accessibilityValue }; return super.accessibilityValue }
             set { super.accessibilityValue = newValue }
@@ -303,7 +304,7 @@ final class UKFloatingPageToolsView: UIView {
     }
 
     /// Carry a rebuilt item's look, spoken name and value, and menu onto its existing button.
-    /// The menu is replaced only when its rows changed: swapping an equal menu while it opens
+    /// The menu is replaced only when its page or rows changed: swapping an equal menu while it opens
     /// crashed the context menu's row list (Full Rankings' instrument menu).
     private static func refresh(
         _ button: ToolButton,
@@ -312,6 +313,8 @@ final class UKFloatingPageToolsView: UIView {
         titled: Bool
     ) {
         let item = tool.item
+        let changedPage = button.owner != tool.owner
+        button.owner = tool.owner
         let active = UKPageToolAppearance.isActive(item)
         button.configuration = UKPageToolAppearance.configuration(
             active: active, surface: surface, title: titled ? tool.item.title : nil,
@@ -337,7 +340,7 @@ final class UKFloatingPageToolsView: UIView {
         button.invalidateIntrinsicContentSize()
         button.superview?.setNeedsLayout()
         guard let menu = item.menu, let current = button.menu else { return }
-        if signature(of: current) != signature(of: menu) { button.menu = menu }
+        if changedPage || signature(of: current) != signature(of: menu) { button.menu = menu }
         button.preferredMenuElementOrder = item.preferredMenuElementOrder
     }
 

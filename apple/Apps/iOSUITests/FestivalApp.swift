@@ -334,7 +334,7 @@ enum FestivalApp {
         let unread = label.firstMatch(of: /^Notifications, ([0-9]+) unread$/).flatMap {
             Int($0.1)
         } ?? label.firstMatch(
-            of: /^Profile: .+, ([0-9]+) unread notifications$/
+            of: /^Profile: .+, ([0-9]+) unread notifications?$/
         ).flatMap { Int($0.1) }
         guard let unread, unread > 0 else { return false }
         let badgeCap = 9

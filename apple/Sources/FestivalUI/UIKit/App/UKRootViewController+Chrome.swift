@@ -117,6 +117,32 @@ extension UKRootViewController {
         }.map(\.item)
     }
 
+    /// The reusable row's tools: every visible pane's, once each (page-tools-and-nav-chrome
+    /// R30, split-panes R8). When both panes offer a tool, by identifier or spoken name, the
+    /// frontmost page's instance wins.
+    func visibleRowTools() -> [UKPageTool] {
+        guard let front = frontPage else { return [] }
+        guard let stack = stacks[selected], stack.isDetailOpen, stack.showsSideBySidePages else {
+            return rowTools(of: front)
+        }
+        // A list pane that is changing pages adds its new page's tools once it settles.
+        let leadingMoves = isFloatingToolsTransitioning && stack.leading.transitionCoordinator != nil
+        let pages = stack.chromePages.filter { !leadingMoves || $0.navigationController !== stack.leading }
+        var seen: Set<String> = []
+        let merged = pages.flatMap { rowTools(of: $0) }.reversed().filter { tool in
+            let names = [
+                tool.item.accessibilityIdentifier.map { "id:\($0)" },
+                (tool.item.accessibilityLabel ?? tool.item.title).map { "name:\($0)" },
+            ].compactMap { $0 }.filter { !$0.hasSuffix(":") }
+            guard seen.isDisjoint(with: names) else { return false }
+            seen.formUnion(names)
+            return true
+        }
+        return merged.reversed().enumerated()
+            .sorted { ($0.element.order, $0.offset) < ($1.element.order, $1.offset) }
+            .map(\.element)
+    }
+
     private func rowTools(of page: UIViewController?) -> [UKPageTool] {
         guard let page else { return [] }
         let provider = page as? UKPageToolsProviding
@@ -129,6 +155,10 @@ extension UKRootViewController {
                 slabPhone: isSlabPhone,
                 flyout: presentation.navigation == .flyout
             ) == .floatingRow
+        }.map { tool in
+            var tool = tool
+            tool.owner = ObjectIdentifier(page)
+            return tool
         }
     }
 
@@ -210,7 +240,7 @@ extension UKRootViewController {
         return stacks.values.first { $0.owns(controller) }
     }
 
-    /// Publishes and positions the front page's reusable tools, or clears the row.
+    /// Publishes and positions the visible pages' reusable tools, or clears the row.
     func updateFloatingTools() {
         guard isViewLoaded else { return }
         #if DEBUG
@@ -222,7 +252,7 @@ extension UKRootViewController {
         let edge = pageToolsRowEdge
         shellState.pageToolsRowEdge = edge
         let page = frontPage
-        let tools = rowTools(of: page)
+        let tools = visibleRowTools()
         let style = UKPageToolAppearance.rowStyle(
             for: layout.sectionChrome,
             edge: edge,
@@ -283,7 +313,7 @@ extension UKRootViewController {
     func refreshFloatingToolsScrollEdge() {
         let edge = pageToolsRowEdge
         let page = frontPage
-        let tools = rowTools(of: page)
+        let tools = visibleRowTools()
         let activeScrollView: UIScrollView? = if !tools.isEmpty, !searchActive, let page {
             page.contentScrollView(for: .top) ?? page.contentScrollView(for: .bottom)
         } else {
@@ -317,7 +347,7 @@ extension UKRootViewController {
     /// must live with the tool's host, not span to the shell.
     func placeFloatingToolsInSelectedStack() {
         let root: UIView = view
-        let stack = !rowTools(of: frontPage).isEmpty && !searchActive
+        let stack = !visibleRowTools().isEmpty && !searchActive
             ? stacks[selected]?.viewIfLoaded : nil
         let host = stack.flatMap { $0.isDescendant(of: root) ? $0 : nil } ?? root
         guard floatingTools.superview !== host else {
@@ -372,11 +402,17 @@ extension UKRootViewController {
             hostSafeFrame.width - padding.leading - padding.trailing
         )
 
+        // A pane that is sliding out no longer overlaps the page: `intersection` is then
+        // `CGRect.null`, whose infinite edges Auto Layout rejects with an exception.
+        var paneFrame = CGRect.null
         if let stack = stacks[selected],
            stack.showsSideBySidePages,
            let trailing = stack.trailing?.viewIfLoaded {
-            let paneFrame = trailing.convert(trailing.bounds, to: host)
+            paneFrame = trailing.convert(trailing.bounds, to: host)
                 .intersection(hostSafeFrame)
+        }
+
+        if !paneFrame.isNull {
             if direction == .leftToRight {
                 padding.leading = paneFrame.minX - hostSafeFrame.minX + column.leading
                 padding.trailing = hostSafeFrame.maxX - paneFrame.maxX + column.trailing

@@ -233,12 +233,6 @@ struct UKSongsPublicationRefreshTests {
             window.rootViewController = nil
         }
         songs.loadViewIfNeeded()
-        let presented = UIViewController()
-        await withCheckedContinuation { continuation in
-            songs.present(presented, animated: false) {
-                continuation.resume()
-            }
-        }
         songs.cancelTasks()
         songs.isVisible = true
         let old = publicationTestPayload(title: "Fixture Orbit", publication: 7)
@@ -253,6 +247,13 @@ struct UKSongsPublicationRefreshTests {
             ),
             payload: old
         )
+        // An open sheet holds every list change until it closes.
+        let presented = UIViewController()
+        await withCheckedContinuation { continuation in
+            songs.present(presented, animated: false) {
+                continuation.resume()
+            }
+        }
         session.setPublicationForTesting(publicationId: 8)
         session.publicationRevision = 1
         session.committedCatalog = publicationTestPayload(
@@ -260,24 +261,31 @@ struct UKSongsPublicationRefreshTests {
         )
         #expect(songs.publicationMayHaveChanged() == .deferred)
         // Queue a real search change while deferred: recompute must hold until deferral clears.
-        songs.settledSearch = "no-match-while-deferred"
+        songs.searchText = "no-match-while-deferred"
+        songs.settledSearch = songs.searchText
         songs.recompute()
         #expect(songs.pendingRecomputeWhileDeferred)
         #expect(songs.visibleSongs.count == 1)
-        // Simulate a newer observation converging back to identical visible inputs while deferred.
+        // A newer observation with identical visible inputs still waits for the sheet.
         session.committedCatalog = publicationTestPayload(
             title: "Fixture Orbit", publication: 8
         )
-        #expect(songs.publicationMayHaveChanged() == .silent)
-        #expect(songs.deferredPublicationRevision == nil)
-        #expect(!songs.pendingRecomputeWhileDeferred)
-        #expect(songs.shownRevision == 1)
-        #expect(songs.visibleSongs.isEmpty)
+        #expect(songs.publicationMayHaveChanged() == .deferred)
+        #expect(songs.visibleSongs.count == 1)
         await withCheckedContinuation { continuation in
             songs.dismiss(animated: false) {
                 continuation.resume()
             }
         }
+        // Once it closes, the publication and the held search land together, without a gate.
+        for _ in 0..<100 where songs.deferredPublicationRevision != nil {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        #expect(songs.deferredPublicationRevision == nil)
+        #expect(!songs.pendingRecomputeWhileDeferred)
+        #expect(!songs.refreshing)
+        #expect(songs.shownRevision == 1)
+        #expect(songs.visibleSongs.isEmpty)
     }
 }
 #endif

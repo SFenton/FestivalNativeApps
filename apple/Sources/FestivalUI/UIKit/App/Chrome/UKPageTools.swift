@@ -30,6 +30,8 @@ struct UKPageTool {
     var verticalBarPlacement: UKPageToolRailPlacement
     /// Whether the Duo bottom row may draw the tool's title beside its glyph.
     var showsTitleInBottomRow: Bool
+    /// The page offering the tool, set by the shell: a kept button must adopt a new page's menu.
+    var owner: ObjectIdentifier?
 
     /// Creates a tool.
     ///

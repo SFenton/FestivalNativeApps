@@ -96,7 +96,7 @@ struct UKFirstRunChromeTests {
         let (window, carousel) = host(
             slides: slides, layout: { .standardPhone }
         )
-        defer { window.isHidden = true }
+        defer { window.isHidden = true; window.rootViewController = nil }
         carousel.presentationDidFinish(animated: false)
         let dots = try #require(
             identified("fst.first-run.dots", in: carousel.view) as? UKFirstRunDots
@@ -144,7 +144,7 @@ struct UKFirstRunChromeTests {
         let (window, carousel) = host(
             slides: slides, layout: { Self.rail }, sheet: true
         )
-        defer { window.isHidden = true }
+        defer { window.isHidden = true; window.rootViewController = nil }
         carousel.presentationDidFinish(animated: false)
 
         // `rightBarButtonItems` lays out bottom-to-top on the vertical rail, so
@@ -179,7 +179,7 @@ struct UKFirstRunChromeTests {
         let (window, carousel) = host(
             slides: slides, layout: { Self.rail }
         )
-        defer { window.isHidden = true }
+        defer { window.isHidden = true; window.rootViewController = nil }
         carousel.presentationDidFinish(animated: false)
 
         #expect(carousel.navigationItem.trailingItemGroups.isEmpty)
@@ -195,7 +195,7 @@ struct UKFirstRunChromeTests {
         let (window, carousel) = host(
             slides: slides, layout: { Self.rail }, sheet: true
         )
-        defer { window.isHidden = true }
+        defer { window.isHidden = true; window.rootViewController = nil }
         carousel.presentationDidFinish(animated: false)
 
         let page0 = carousel.navigationItem.rightBarButtonItems ?? []
@@ -246,7 +246,7 @@ struct UKFirstRunChromeTests {
         let (window, carousel) = host(
             slides: [slide], layout: { Self.rail }, sheet: true
         )
-        defer { window.isHidden = true }
+        defer { window.isHidden = true; window.rootViewController = nil }
         carousel.presentationDidFinish(animated: false)
 
         #expect(carousel.navigationItem.trailingItemGroups.isEmpty)
@@ -263,7 +263,7 @@ struct UKFirstRunChromeTests {
         let (window, carousel) = host(
             slides: slides, layout: { layout }, sheet: true
         )
-        defer { window.isHidden = true }
+        defer { window.isHidden = true; window.rootViewController = nil }
         carousel.presentationDidFinish(animated: false)
         let close = try #require(carousel.navigationItem.rightBarButtonItem)
 
@@ -292,7 +292,7 @@ struct UKFirstRunChromeTests {
         let (window, carousel) = host(
             slides: slides, layout: { .standardPhone }
         )
-        defer { window.isHidden = true }
+        defer { window.isHidden = true; window.rootViewController = nil }
         carousel.presentationDidFinish(animated: false)
         let body = try identified("fst.first-run.body", in: carousel.view)
         let firstElements = body.accessibilityElements as? [UIView]
@@ -333,7 +333,7 @@ struct UKFirstRunChromeTests {
             slides: slides, layout: { unfoldedLandscape }, sheet: true,
             size: CGSize(width: 720, height: 640)
         )
-        defer { window.isHidden = true }
+        defer { window.isHidden = true; window.rootViewController = nil }
         carousel.presentationDidFinish(animated: false)
 
         #expect(carousel.navigationItem.trailingItemGroups.isEmpty)
@@ -370,7 +370,7 @@ struct UKFirstRunChromeTests {
         window.frame = CGRect(x: 0, y: 0, width: 393, height: 700)
         window.rootViewController = sheet
         window.makeKeyAndVisible()
-        defer { window.isHidden = true }
+        defer { window.isHidden = true; window.rootViewController = nil }
         sheet.view.layoutIfNeeded()
         carousel.view.layoutIfNeeded()
         carousel.viewIsAppearing(false)
