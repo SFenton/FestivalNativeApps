@@ -333,6 +333,8 @@ class UKProfileScrollViewController: UIViewController, UIScrollViewDelegate, UKP
         for (section, view) in anchors { byID[section.id] = view }
         quickLinkViewsByID = byID
         quickLinks?.discover(anchors.map(\.0))
+        // A section added just now has no frame yet, and nothing re-measures until the next scroll.
+        if view.window != nil { scrollView.layoutIfNeeded() }
         quickLinks?.invalidateSectionFrames()
     }
 

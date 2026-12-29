@@ -1,4 +1,5 @@
 #if os(iOS)
+import FestivalAppSupport
 import FestivalCore
 import UIKit
 
@@ -8,6 +9,18 @@ import UIKit
 /// read the key window when the menu opens. Unavailable commands stay listed.
 @MainActor
 enum UKMenuBar {
+    /// The focused window's visible destinations, which ⌘1…⌘9 number in order.
+    private(set) static var visible: [FestivalSection] = []
+
+    /// Renumbers the Go menu when the focused window's visible destinations change.
+    ///
+    /// - Parameter sections: The visible destinations in flyout (or tab) order.
+    static func update(visible sections: [FestivalSection]) {
+        guard MenuBarCommandsSupport.isAvailable, sections != visible else { return }
+        visible = sections
+        UIMenuSystem.main.setNeedsRebuild()
+    }
+
     /// Adds the app's menus to the system menu bar.
     ///
     /// - Parameter builder: The menu builder from `UIApplicationDelegate.buildMenu(with:)`.
@@ -33,7 +46,7 @@ enum UKMenuBar {
         )
         builder.insertChild(UIMenu(options: .displayInline, children: [find]), atEndOfMenu: .edit)
 
-        builder.insertSibling(goMenu(), afterMenu: .view)
+        builder.insertSibling(goMenu(visible: visible), afterMenu: .view)
         builder.insertSibling(profileMenu(), afterMenu: UIMenu.Identifier("com.festival.menu.go"))
         if #available(iOS 26, *) {
             builder.insertSibling(
@@ -51,16 +64,19 @@ enum UKMenuBar {
         builder.replaceChildren(ofMenu: .help) { _ in [site, whatsNew, licenses] }
     }
 
-    private static func goMenu() -> UIMenu {
+    /// The Go menu: every destination, with ⌘1…⌘9 on the visible ones only.
+    ///
+    /// - Parameter visible: The visible destinations in flyout (or tab) order.
+    /// - Returns: The menu.
+    static func goMenu(visible: [FestivalSection]) -> UIMenu {
         var children: [UIMenuElement] = [
             UIKeyCommand(title: "Back", action: #selector(UKShellCommands.ukGoBack), input: "[", modifierFlags: .command),
         ]
-        let destinations = FestivalShellCommands.destinations(sidebar: true, visible: [])
-        var digit = 1
+        let destinations = FestivalShellCommands.destinations(sidebar: true, visible: visible)
         var items: [UIMenuElement] = []
         for destination in destinations {
             let command: UICommand
-            if digit <= 9 {
+            if let digit = visible.prefix(9).firstIndex(of: destination).map({ $0 + 1 }) {
                 command = UIKeyCommand(
                     title: destination.title, image: nil, action: #selector(UKShellCommands.ukSelectDestination(_:)),
                     input: String(digit), modifierFlags: .command, propertyList: destination.rawValue
@@ -71,7 +87,6 @@ enum UKMenuBar {
                     propertyList: destination.rawValue
                 )
             }
-            digit += 1
             items.append(command)
         }
         children.append(UIMenu(options: .displayInline, children: items))

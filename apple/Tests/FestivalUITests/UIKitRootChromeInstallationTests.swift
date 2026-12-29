@@ -67,6 +67,7 @@ private final class HostedFloatingToolsPage: UIViewController, UKPageToolsProvid
     lazy var revealGate = UKChromeRevealGate(owner: self)
     var ukChromeRevealGate: UKChromeRevealGate? { revealGate }
     var showsTools = true
+    var extraTools: [UKPageTool] = []
 
     let tool = {
         let item = UIBarButtonItem(
@@ -79,7 +80,7 @@ private final class HostedFloatingToolsPage: UIViewController, UKPageToolsProvid
     }()
 
     var ukPageTools: [UKPageTool] {
-        showsTools ? [UKPageTool(order: 1, item: tool, verticalBarPlacement: .bottomRail)] : []
+        (showsTools ? [UKPageTool(order: 1, item: tool, verticalBarPlacement: .bottomRail)] : []) + extraTools
     }
 }
 
@@ -384,6 +385,80 @@ struct UIKitRootChromeInstallationTests {
         root.updateFloatingTools()
         #expect(host.stack.additionalSafeAreaInsets.bottom == 0)
         #expect(trailing.additionalSafeAreaInsets.bottom == 0)
+    }
+
+    @Test("An open split offers both panes' tools once, and a shared tool acts on the detail")
+    func splitRowOffersEveryVisiblePanesTools() throws {
+        let host = HostedFloatingToolsShell.make(
+            visibleStack: false, section: .rivals, layout: Self.unfoldedLandscape, size: CGSize(width: 951, height: 669)
+        )
+        defer { host.close() }
+        let root = host.root
+        func tool(_ id: String, _ name: String, order: Int, menu: UIMenu? = nil) -> UKPageTool {
+            let item = UIBarButtonItem(title: name, image: UIImage(systemName: "map"), primaryAction: nil, menu: menu)
+            item.accessibilityIdentifier = id
+            item.accessibilityLabel = name
+            return UKPageTool(order: order, item: item, verticalBarPlacement: .bottomRail)
+        }
+        // Equal rows on purpose: only the page tells the two menus apart.
+        func menu() -> UIMenu { UIMenu(title: "Rank By", children: [UIAction(title: "Total") { _ in }]) }
+        let listMenu = menu(), detailMenu = menu()
+        host.page.showsTools = false
+        host.page.extraTools = [
+            tool("fst.test.rank", "Rank By", order: 10, menu: listMenu),
+            tool("fst.test.paths", "Paths", order: 20),
+            tool("fst.quick-links.open", "Quick Links", order: 90),
+        ]
+        host.page.revealGate.revealIfReady(true, animated: false)
+        root.updateFloatingTools()
+        #expect(button(identifiedBy: "fst.test.rank", in: root.floatingTools)?.menu?.identifier == listMenu.identifier)
+
+        let route = AppRoute.rivalDetail(rivalId: "r0", name: "Rival", scope: nil)
+        let detail = HostedFloatingToolsPage()
+        detail.ukRoute = route
+        detail.showsTools = false
+        detail.extraTools = [
+            tool("fst.test.band-size", "Band Size", order: 10),
+            tool("fst.test.rank", "Rank By", order: 20, menu: detailMenu),
+        ]
+        detail.revealGate.revealIfReady(true, animated: false)
+        host.stack.leading.setViewControllers([host.page, detail], animated: false)
+        host.stack.reshape(path: [route], animated: false)
+        host.window.layoutIfNeeded()
+        root.updateFloatingTools()
+        try #require(host.stack.showsSideBySidePages)
+        #expect(root.visibleRowTools().map(\.item.accessibilityIdentifier) == [
+            "fst.test.band-size", "fst.test.paths", "fst.test.rank", "fst.quick-links.open",
+        ])
+        #expect(button(identifiedBy: "fst.test.rank", in: root.floatingTools)?.menu?.identifier == detailMenu.identifier)
+        #expect(button(identifiedBy: "fst.test.paths", in: root.floatingTools)?.accessibilityLabel == "Paths")
+
+        // The same row on the detail alone, then an equal tool from the list page: a kept
+        // button must still act on the page now offering it.
+        detail.extraTools = [tool("fst.test.rank", "Rank By", order: 10, menu: detailMenu)]
+        host.page.extraTools = [tool("fst.test.rank", "Rank By", order: 10, menu: listMenu)]
+        root.updateFloatingTools()
+        #expect(button(identifiedBy: "fst.test.rank", in: root.floatingTools)?.menu?.identifier == detailMenu.identifier)
+        detail.extraTools = []
+        root.updateFloatingTools()
+        #expect(button(identifiedBy: "fst.test.rank", in: root.floatingTools)?.menu?.identifier == listMenu.identifier)
+    }
+
+    @Test("The Go menu numbers the visible destinations and lists hidden ones without a shortcut")
+    func goMenuNumbersVisibleDestinations() throws {
+        func digits(_ visible: [FestivalSection]) throws -> [String: String] {
+            let list = try #require(UKMenuBar.goMenu(visible: visible).children.compactMap { $0 as? UIMenu }.first)
+            #expect(list.children.count >= 7, "hidden destinations stay listed")
+            return Dictionary(uniqueKeysWithValues: list.children.compactMap { $0 as? UIKeyCommand }.compactMap { command in
+                (command.propertyList as? String).flatMap { raw in command.input.map { (raw, $0) } }
+            })
+        }
+        #expect(try digits([.songs, .leaderboards, .settings]) == [
+            FestivalSection.songs.rawValue: "1", FestivalSection.leaderboards.rawValue: "2",
+            FestivalSection.settings.rawValue: "3",
+        ])
+        #expect(try digits([.songs, .suggestions, .statistics, .rivals, .leaderboards, .settings])[
+            FestivalSection.leaderboards.rawValue] == "5")
     }
 
     @Test("Regular iPad flyout reserves 52 points and never publishes a vertical rail row")
@@ -2871,8 +2946,8 @@ struct UIKitNotificationSeenTests {
 
             let installation = try #require(UKRootChrome.existingInstallation(for: controller.navigationItem))
             let profile = try #require(controller.navigationItem.rightBarButtonItems?.first)
-            let suffix = count == 1 ? "1 unread notification" : "\(count) unread notifications"
-            #expect(profile.accessibilityLabel == "Profile: Fixture Player 1, \(suffix)")
+            let suffix = count == 0 ? "" : count == 1 ? ", 1 unread notification" : ", \(count) unread notifications"
+            #expect(profile.accessibilityLabel == "Profile: Fixture Player 1\(suffix)")
             #expect(profile.accessibilityValue == "")
             #expect((profile.menu?.children.last as? UIAction)?.subtitle
                     == (count == 0 ? nil : "\(count) unread"))

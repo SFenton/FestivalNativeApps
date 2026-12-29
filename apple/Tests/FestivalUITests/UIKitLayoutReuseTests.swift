@@ -186,10 +186,12 @@ struct UIKitLayoutReuseTests {
         let rows = try? #require(grid.subviews.first as? UIStackView)
         #expect(rows?.spacing == 20)
 
+        // Too narrow for two readable columns (`WideColumns`), whatever the orientation.
         layout = DeviceLayout.resolve(LayoutSignals(
-            size: CGSize(width: 669, height: 951), widthClass: .regular,
-            heightClass: .regular, hinge: .fullyOpen
+            size: CGSize(width: 466, height: 678), widthClass: .compact,
+            heightClass: .compact, hinge: .closed
         ))
+        grid.frame.size.width = 350
         grid.prepare(width: grid.bounds.width)
         owner.view.layoutIfNeeded()
         grid.layoutIfNeeded()
@@ -301,6 +303,115 @@ struct UIKitLayoutReuseTests {
             #expect(abs(list.contentOffset.y - firstCorrection) <= 1)
             coordinator.layoutTransitionDidFinish(token, for: owner, scrollView: list)
         }
+    }
+
+    @Test("A board resting at its end above pinned chrome keeps its last row clear of it through a fold", arguments: [true, false])
+    func boardWithPinnedChromeKeepsItsEndThroughAReflow(keepsEnd: Bool) throws {
+        let host = UIViewController()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 300))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        let rows = (0..<40).map { i in
+            ("score-\(i)", UKLeaderboardRow(kind: .song, make: {
+                let label = UKLabel(style: .body)
+                label.heightAnchor.constraint(equalToConstant: 48).isActive = true
+                return label
+            }, apply: { ($0 as? UKLabel)?.text = "Score \(i)" }, onTap: {}))
+        }
+        let board = UKBoardView(gateKey: 0, isLoading: false, spinnerLabel: "Scores",
+                                spinnerIdentifier: nil, retainsFrame: true, shell: nil)
+        board.separateCards = true
+        host.view.ukPin(board)
+        host.view.layoutIfNeeded()
+        board.setContent(headViews: [], rowItems: rows)
+        let list = board.collectionView
+        list.layoutIfNeeded()
+        list.keepsRestingEnd = keepsEnd
+        func end() -> CGFloat {
+            list.contentSize.height - list.bounds.height + list.adjustedContentInset.bottom
+        }
+        // The estimated size settles as the last rows are measured.
+        for _ in 0..<4 {
+            list.setContentOffset(CGPoint(x: 0, y: end()), animated: false)
+            list.layoutIfNeeded()
+        }
+        try #require(abs(list.contentOffset.y - end()) <= 1)
+
+        let coordinator = UKScrollReflowCoordinator()
+        coordinator.register(list, owner: host, source: board)
+        let flat = RailActions().chromeLayout
+        let book = DeviceLayout.resolve(LayoutSignals(
+            size: flat.size, widthClass: .regular, verticalBarEdge: .trailing,
+            hinge: .partiallyOpen, divisions: [CGRect(x: 455, y: 0, width: 41, height: 669)]
+        ))
+        coordinator.begin(visiblePages: [host], from: flat, to: book, revision: { 1 })
+        let token = try #require(coordinator.layoutTransitionWillBegin(for: list))
+        // A shorter pose moves the end down; holding the leading row would leave the last row below.
+        window.frame.size.height = 220
+        host.view.frame.size.height = 220
+        host.view.layoutIfNeeded()
+        list.layoutIfNeeded()
+        coordinator.layoutTransitionDidFinish(token, for: host, scrollView: list)
+        if keepsEnd {
+            #expect(abs(list.contentOffset.y - end()) <= 1)
+        } else {
+            #expect(end() - list.contentOffset.y > 40)
+        }
+    }
+
+    @Test("A board parked at the end of a short layout returns to the reader's row", arguments: [true, false])
+    func boardParkedByAShortLayoutReturnsToItsRow(readerMoves: Bool) throws {
+        let host = UIViewController()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 300))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        let scroll = UIScrollView(frame: CGRect(x: 0, y: 0, width: 320, height: 300))
+        scroll.contentInsetAdjustmentBehavior = .never
+        scroll.contentSize = CGSize(width: 320, height: 2000)
+        host.view.addSubview(scroll)
+        let rows = (0..<20).map { index in
+            let row = UIView(frame: CGRect(x: 0, y: CGFloat(index) * 100, width: 320, height: 100))
+            scroll.addSubview(row)
+            return row
+        }
+        let source = StackReflowSource(rows.enumerated().map { ("row-\($0.offset)", $0.element) })
+        let coordinator = UKScrollReflowCoordinator()
+        coordinator.register(scroll, owner: host, source: source)
+        scroll.contentOffset.y = 800
+        let flat = RailActions().chromeLayout
+        let book = DeviceLayout.resolve(LayoutSignals(
+            size: flat.size, widthClass: .regular, verticalBarEdge: .trailing,
+            hinge: .partiallyOpen, divisions: [CGRect(x: 455, y: 0, width: 41, height: 669)]
+        ))
+        func reflow(from: DeviceLayout, to: DeviceLayout, rowHeight: CGFloat) throws {
+            coordinator.begin(visiblePages: [host], from: from, to: to, revision: { 1 })
+            let token = try #require(coordinator.layoutTransitionWillBegin(for: scroll))
+            for (index, row) in rows.enumerated() {
+                row.frame = CGRect(x: 0, y: CGFloat(index) * rowHeight, width: 320, height: rowHeight)
+            }
+            scroll.contentSize.height = rowHeight * CGFloat(rows.count)
+            coordinator.layoutTransitionDidFinish(token, for: host, scrollView: scroll)
+        }
+
+        // Row 8 cannot reach the top of a 400 pt page, which parks at its 100 pt end.
+        try reflow(from: flat, to: book, rowHeight: 20)
+        #expect(abs(scroll.contentOffset.y - 100) <= 0.5)
+        if readerMoves {
+            scroll.contentOffset.y = 40
+            coordinator.layoutDidFinish(for: host, scrollView: scroll)
+        }
+        // A closing split re-hosts the page at another width between passes, and UIKit picks
+        // an offset of its own there.
+        scroll.frame.size.width = 200
+        scroll.contentOffset.y = readerMoves ? 40 : 0
+        coordinator.layoutDidFinish(for: host, scrollView: scroll)
+        #expect(abs(scroll.contentOffset.y - (readerMoves ? 40 : 100)) <= 0.5)
+        try reflow(from: book, to: flat, rowHeight: 100)
+        let place = try #require(source.ukScrollReflowPosition(in: scroll))
+        #expect(place.anchor.identifier == (readerMoves ? "row-2" : "row-8"))
+        #expect(abs(scroll.contentOffset.y - (readerMoves ? 200 : 800)) <= 0.5)
     }
 
     @Test("A retained Duo grid paints intermediate X frames without vertical flight or AX replacement")

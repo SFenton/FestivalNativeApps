@@ -1143,8 +1143,8 @@ final class UKSectionStackLifecycleHarness: UKSectionStackHost, UKChromeActions 
         let window = scene.map(UIWindow.init(windowScene:)) ?? UIWindow(frame: .zero)
         window.frame = CGRect(origin: .zero, size: size)
         window.rootViewController = stack
-        publishWindowSafeArea()
         window.makeKeyAndVisible()
+        publishWindowSafeArea()
         stack.view.setNeedsLayout()
         window.layoutIfNeeded()
         stackDidChangePath(stack)
@@ -1302,9 +1302,11 @@ final class UKSectionStackLifecycleHarness: UKSectionStackHost, UKChromeActions 
     private func publishWindowSafeArea() {
         let layout = chromeLayout.safeAreaInsets
         let isRTL = stack.view.effectiveUserInterfaceLayoutDirection == .rightToLeft
+        // A real Duo window already has its own rail inset; add only what the layout still needs.
+        let window = stack.view.window?.safeAreaInsets ?? .zero
         var insets = stack.additionalSafeAreaInsets
-        insets.left = isRTL ? layout.trailing : layout.leading
-        insets.right = isRTL ? layout.leading : layout.trailing
+        insets.left = (isRTL ? layout.trailing : layout.leading) - window.left
+        insets.right = (isRTL ? layout.leading : layout.trailing) - window.right
         if insets != stack.additionalSafeAreaInsets { stack.additionalSafeAreaInsets = insets }
     }
 

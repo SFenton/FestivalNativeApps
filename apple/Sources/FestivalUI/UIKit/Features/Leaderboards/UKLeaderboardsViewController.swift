@@ -560,17 +560,7 @@ final class UKLeaderboardsViewController:
             }
             hasDeferredBackgroundRender = false
             guard let next = startGrid() else { return }
-            let visibleRect = scroll.bounds.inset(by: scroll.adjustedContentInset)
-            let anchor: (view: UIView, offsetFromTop: CGFloat)? = ids
-                .compactMap { id -> (UIView, CGRect)? in
-                    guard let cardView = retainedCards[id]?.container, cardView.window != nil else { return nil }
-                    let frame = cardView.convert(cardView.bounds, to: scroll)
-                    guard frame.intersects(visibleRect) else { return nil }
-                    return (cardView, frame)
-                }
-                .min(by: { $0.1.minY < $1.1.minY })
-                .map { ($0.0, $0.1.minY - scroll.contentOffset.y) }
-            UIView.performWithoutAnimation {
+            keepingLeadingCard(ids) {
                 for instrument in grid.instruments {
                     let id = LeaderboardsScreen.quickLink(for: instrument).id
                     if let retained = retainedCards[id] {
@@ -581,19 +571,6 @@ final class UKLeaderboardsViewController:
                     let id = LeaderboardsScreen.quickLink(for: bandType).id
                     if let retained = retainedCards[id] {
                         populateBandCard(retained, bandType: bandType, width: next.cardWidth)
-                    }
-                }
-                if let anchor, scroll.window != nil {
-                    view.layoutIfNeeded()
-                    let newMinY = anchor.view.convert(anchor.view.bounds, to: scroll).minY
-                    let minY = -scroll.adjustedContentInset.top
-                    let maxY = max(
-                        minY,
-                        scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom
-                    )
-                    let targetY = min(max(newMinY - anchor.offsetFromTop, minY), maxY)
-                    if abs(scroll.contentOffset.y - targetY) > 0.5 {
-                        scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: targetY), animated: false)
                     }
                 }
             }
@@ -611,6 +588,39 @@ final class UKLeaderboardsViewController:
         quickLinks.scrollViewDidScroll()
     }
 
+    /// Changes the cards without animation and holds the leading visible card where it is.
+    /// Emptying the stack collapses the page's height, which sends the scroll view to its top.
+    ///
+    /// - Parameters:
+    ///   - ids: Card identifiers in reading order.
+    ///   - change: Refits or regroups the retained cards.
+    private func keepingLeadingCard(_ ids: [String], change: () -> Void) {
+        let visibleRect = scroll.bounds.inset(by: scroll.adjustedContentInset)
+        let anchor: (view: UIView, offsetFromTop: CGFloat)? = ids
+            .compactMap { id -> (UIView, CGRect)? in
+                guard let card = cards[id], card.window != nil else { return nil }
+                let frame = card.convert(card.bounds, to: scroll)
+                guard frame.intersects(visibleRect) else { return nil }
+                return (card, frame)
+            }
+            .min(by: { $0.1.minY < $1.1.minY })
+            .map { ($0.0, $0.1.minY - scroll.contentOffset.y) }
+        UIView.performWithoutAnimation {
+            change()
+            guard let anchor, scroll.window != nil else { return }
+            view.layoutIfNeeded()
+            let newMinY = anchor.view.convert(anchor.view.bounds, to: scroll).minY
+            let minY = -scroll.adjustedContentInset.top
+            let maxY = max(
+                minY, scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom
+            )
+            let targetY = min(max(newMinY - anchor.offsetFromTop, minY), maxY)
+            if abs(scroll.contentOffset.y - targetY) > 0.5 {
+                scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: targetY), animated: false)
+            }
+        }
+    }
+
     /// Re-groups retained live cards and re-fits their existing labels/rows in place.
     private func reflowCards() -> Bool {
         guard let grid = startGrid(), cards.count == grid.count else { return false }
@@ -625,20 +635,22 @@ final class UKLeaderboardsViewController:
             // Removing even retained views momentarily collapses the stack's content height.
             return true
         }
-        content.arrangedSubviews.forEach { content.removeArrangedSubview($0); $0.removeFromSuperview() }
-        for start in stride(from: 0, to: identifiers.count, by: grid.columns) {
-            let rowCards = identifiers[start..<min(start + grid.columns, identifiers.count)]
-                .compactMap { cards[$0] }
-            if grid.columns == 2 {
-                let row = UKProfileColumnGrid(
-                    columns: .fixed(2), spacing: LeaderboardsScreen.cardSpacing
-                )
-                row.layoutProvider = { [weak self] in self?.ukLayout ?? .standardPhone }
-                row.setCells(Array(rowCards))
-                row.prepare(width: overviewWidth - 2 * LeaderboardsScreen.pagePadding)
-                content.addArrangedSubview(row)
-            } else if let card = rowCards.first {
-                content.addArrangedSubview(card)
+        keepingLeadingCard(identifiers) {
+            content.arrangedSubviews.forEach { content.removeArrangedSubview($0); $0.removeFromSuperview() }
+            for start in stride(from: 0, to: identifiers.count, by: grid.columns) {
+                let rowCards = identifiers[start..<min(start + grid.columns, identifiers.count)]
+                    .compactMap { cards[$0] }
+                if grid.columns == 2 {
+                    let row = UKProfileColumnGrid(
+                        columns: .fixed(2), spacing: LeaderboardsScreen.cardSpacing
+                    )
+                    row.layoutProvider = { [weak self] in self?.ukLayout ?? .standardPhone }
+                    row.setCells(Array(rowCards))
+                    row.prepare(width: overviewWidth - 2 * LeaderboardsScreen.pagePadding)
+                    content.addArrangedSubview(row)
+                } else if let card = rowCards.first {
+                    content.addArrangedSubview(card)
+                }
             }
         }
         quickLinks.scrollViewDidScroll()

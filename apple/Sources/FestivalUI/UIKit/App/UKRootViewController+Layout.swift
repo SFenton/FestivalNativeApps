@@ -185,9 +185,16 @@ extension UKRootViewController {
             selected = adapted.selected
             shellState.selectedSection = selected
         }
+        publishMenuSections()
         installTabs(flyout: flyout)
         drawerReload()
         refreshBackground()
+    }
+
+    /// Numbers the menu bar's destinations for this window unless another window has focus.
+    func publishMenuSections() {
+        guard viewIfLoaded?.window?.isKeyWindow != false else { return }
+        UKMenuBar.update(visible: sections)
     }
 
     /// The tab (or flyout) container for the section set.
