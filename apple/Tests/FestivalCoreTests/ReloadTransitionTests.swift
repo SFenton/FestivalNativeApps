@@ -171,4 +171,52 @@ struct ReloadTransitionTests {
     func retainedFrameReadyAtStart() {
         #expect(ReloadTransition(isLoading: false).hasShownContent)
     }
+
+    // MARK: Spinner grace
+
+    @Test("a first load ready within its grace period shows content with no spinner, hold or fade")
+    func readyWithinGrace() {
+        var transition = ReloadTransition(isLoading: true, hasSpinnerGrace: true)
+        #expect(!transition.showsSpinner && !transition.showsContent)
+        #expect(transition.pendingWait == .spinnerGrace)
+
+        transition.setLoading(false)
+        #expect(transition.showsContent && transition.hasShownContent && transition.revealedInGrace)
+        #expect(transition.generation == 1)
+        #expect(transition.pendingWait == nil)
+
+        transition.timerFired(.spinnerGrace)
+        #expect(transition.showsContent, "the late timer is ignored")
+    }
+
+    @Test("a first load that outlives its grace period runs the whole spinner sequence")
+    func graceExpires() {
+        var transition = ReloadTransition(isLoading: true, hasSpinnerGrace: true)
+        transition.timerFired(.spinnerGrace)
+        #expect(transition.showsSpinner)
+        #expect(transition.pendingWait == .minimumSpinner)
+
+        transition.setLoading(false)
+        #expect(transition.showsSpinner, "a spinner that appeared still holds, so it never blinks")
+        transition.timerFired(.minimumSpinner)
+        transition.timerFired(.spinnerOut)
+        #expect(transition.showsContent && !transition.revealedInGrace)
+    }
+
+    @Test("a reload after a grace reveal shows its spinner at once")
+    func reloadHasNoGrace() {
+        var transition = ReloadTransition(isLoading: true, hasSpinnerGrace: true)
+        transition.setLoading(false)
+        transition.reload()
+        #expect(transition.showsSpinner && !transition.revealedInGrace)
+        #expect(transition.pendingWait == .minimumSpinner)
+    }
+
+    @Test("a selection change during the grace period keeps waiting without a spinner")
+    func reloadWithinGrace() {
+        var transition = ReloadTransition(isLoading: true, hasSpinnerGrace: true)
+        transition.reload()
+        #expect(!transition.showsSpinner)
+        #expect(transition.pendingWait == .spinnerGrace)
+    }
 }

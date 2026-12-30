@@ -289,8 +289,7 @@ struct UKBottomSearchFieldAccessibilityTests {
             songs.isVisible = true
             songs.state = .loaded(payload)
             songs.recompute()
-            #expect(!songs.chromeGate.isRevealed)
-            #expect(field.alpha == 0)
+            #expect(songs.chromeGate.isRevealed, "songs ready within the first load's grace period show at once")
             songs.installFilterPlacement()
             songs.view.layoutIfNeeded()
             #expect(songs.showsIndex == (mode == .title))
@@ -350,7 +349,6 @@ struct UKBottomSearchFieldAccessibilityTests {
 
         songs.state = .loaded(try songsPayload())
         songs.recompute()
-        #expect(!songs.chromeGate.isRevealed)
         try await waitForContent(songs)
         #expect(songs.chromeGate.isRevealed)
         #expect(!songs.chromeGate.hasRunningRevealAnimator)

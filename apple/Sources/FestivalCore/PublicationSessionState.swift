@@ -253,7 +253,7 @@ public enum PublicationSessionAction: Sendable {
     case applyPlayerRefreshResult(identity: SelectedPlayerIdentity, requestRevision: Int, requestReadSeq: Int, startedSelectionRevision: Int,
                                   startedPublicationId: Int?, payload: PlayerProfilePayload, isLocal: Bool, hasValidScores: Bool,
                                   hasCoherentRetained: Bool, retainedObservation: Int?, retainedSourceIsLocal: Bool,
-                                  retainedLoadState: SelectedPlayerLoadState, retainedError: String?)
+                                  retainedLoadState: SelectedPlayerLoadState, retainedError: String?, savedCatalogue: Int? = nil)
     case applyPlayerRefreshFailure(identity: SelectedPlayerIdentity, requestRevision: Int, requestReadSeq: Int, startedPublicationId: Int?,
                                    issue: ServiceIssue, errorDescription: String, hasCoherentRetained: Bool, retainedObservation: Int?,
                                    retainedSourceIsLocal: Bool, retainedLoadState: SelectedPlayerLoadState, retainedError: String?)
@@ -264,7 +264,9 @@ public enum PublicationSessionAction: Sendable {
     case beginBandRefresh(hasCoherentRetained: Bool)
     case applyBandRefreshResult(band: SelectedBandIdentity, requestRevision: Int, startedPublicationId: Int?, observedPublicationId: Int,
                                 isLocal: Bool, hasValidScores: Bool, hasCoherentRetained: Bool, retainedObservation: Int?,
-                                retainedSourceIsLocal: Bool, retainedLoadState: SelectedPlayerLoadState)
+                                retainedSourceIsLocal: Bool, retainedLoadState: SelectedPlayerLoadState, savedCatalogue: Int? = nil)
+    /// Ends a selected profile's `.loading` that no read and no publication answered.
+    case selectedScoresUnanswered(issue: ServiceIssue, message: String)
     case applyBandRefreshFailure(band: SelectedBandIdentity, requestRevision: Int, startedPublicationId: Int?, issue: ServiceIssue,
                                  hasCoherentRetained: Bool, retainedObservation: Int?, retainedSourceIsLocal: Bool,
                                  retainedLoadState: SelectedPlayerLoadState)
@@ -386,7 +388,7 @@ public enum PublicationSessionReducer {
             return .profileReadStarted(readSeq: s.nextSelectedProfileReadSeq, selectionRevision: s.selectionRevision, committedSeq: committed, wasSelected: selected)
         case let .recordPendingSelectedPlayerRead(account, payload, identity, revision, seq):
             return .pendingReadRecorded(supersededByNewerPending: s.recordPending(account, payload, identity, revision, seq))
-        case let .applyPlayerRefreshResult(identity, request, seq, revision, started, payload, local, valid, coherent, observation, source, load, error):
+        case let .applyPlayerRefreshResult(identity, request, seq, revision, started, payload, local, valid, coherent, observation, source, load, error, saved):
             guard s.profileRequestRevision == request, seq > s.committedSelectedProfileReadSeq, s.selectedPlayer == identity else {
                 return .playerRefreshDecision(committed: false, clearScores: false, restoreRetained: false, bumpPlayerScores: false)
             }
@@ -397,7 +399,7 @@ public enum PublicationSessionReducer {
                 return .playerRefreshDecision(committed: true, clearScores: true, restoreRetained: false, bumpPlayerScores: previous != .syncing)
             }
             guard SongRelatedPublicationPolicy.acceptsSelected(publication: payload.publicationId, observed: payload.observedPublicationId,
-                current: s.publicationId, pending: s.unresolvedPublicationId, sourceIsLocal: local) else {
+                current: s.publicationId, pending: s.unresolvedPublicationId, sourceIsLocal: local, savedCatalogue: saved) else {
                 if !local { _ = s.recordPending(identity.accountId, payload, identity, revision, seq) }
                 if s.unresolvedPublicationId == nil { s.committedSelectedProfileReadSeq = seq }
                 let restore = coherent && s.publicationId == started
@@ -455,10 +457,10 @@ public enum PublicationSessionReducer {
             s.bandRequestRevision += 1
             if !coherent { s.bandLoadState = .loading; s.selectedBandScoreObservation = nil; s.selectedBandScoreSourceIsLocal = false }
             return .bandRefreshStarted(requestRevision: s.bandRequestRevision)
-        case let .applyBandRefreshResult(band, request, _, observed, local, valid, coherent, observation, source, load):
+        case let .applyBandRefreshResult(band, request, _, observed, local, valid, coherent, observation, source, load, saved):
             guard s.bandRequestRevision == request, s.selectedBand == band else { return .bandRefreshDecision(committed: false, clearScores: false, restoreRetained: false, bumpBandScores: false) }
             guard SongRelatedPublicationPolicy.acceptsSelected(publication: local ? observed : nil, observed: observed, current: s.publicationId,
-                pending: s.unresolvedPublicationId, sourceIsLocal: local) else {
+                pending: s.unresolvedPublicationId, sourceIsLocal: local, savedCatalogue: saved) else {
                 if coherent { s.selectedBandScoreObservation = observation; s.selectedBandScoreSourceIsLocal = source; s.bandLoadState = load }
                 return .bandRefreshDecision(committed: true, clearScores: false, restoreRetained: coherent, bumpBandScores: false)
             }
@@ -470,6 +472,9 @@ public enum PublicationSessionReducer {
             if coherent { s.selectedBandScoreObservation = observation; s.selectedBandScoreSourceIsLocal = source; s.bandLoadState = load }
             else { s.selectedBandScoreObservation = nil; s.selectedBandScoreSourceIsLocal = false; s.bandLoadState = .failed(issue) }
             return .bandRefreshDecision(committed: true, clearScores: !coherent, restoreRetained: coherent, bumpBandScores: true)
+        case let .selectedScoresUnanswered(issue, message):
+            if s.selectedPlayer != nil, s.playerLoadState == .loading { s.playerLoadState = .failed(issue); s.playerError = message }
+            else if s.selectedBand != nil, s.bandLoadState == .loading { s.bandLoadState = .failed(issue) }
         case let .setPublicationForTesting(id, pending, paused):
             s.publicationId = id; s.pendingPublicationId = pending; s.pausedPublicationId = paused
             if id == nil && (pending != nil || paused != nil) { s.hasStaleDiskCatalog = true }

@@ -84,6 +84,8 @@ private func catalogPayload(
     #expect(!SongsCatalogSource.canAdoptReloadedPayload(live, publicationId: 9, pendingPublicationId: nil, revision: 2, startedRevision: 1))
     #expect(!SongsCatalogSource.canAdoptReloadedPayload(live, publicationId: 8, pendingPublicationId: 9, revision: 2, startedRevision: 1))
     #expect(SongsCatalogSource.canAdoptReloadedPayload(disk, publicationId: nil, pendingPublicationId: nil, revision: 1, startedRevision: 1))
+    // Staging a newer publication is not a rollover yet: the saved rows stay the committed ones until it lands.
+    #expect(SongsCatalogSource.canAdoptReloadedPayload(disk, publicationId: nil, pendingPublicationId: 9, revision: 1, startedRevision: 1))
     #expect(!SongsCatalogSource.canAdoptReloadedPayload(disk, publicationId: nil, pendingPublicationId: nil, revision: 2, startedRevision: 1))
     #expect(!SongsCatalogSource.canAdoptReloadedPayload(disk, publicationId: 8, pendingPublicationId: nil, revision: 1, startedRevision: 1))
 }

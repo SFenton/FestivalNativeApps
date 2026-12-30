@@ -244,6 +244,20 @@ public final class OfflineReadStore: OfflineReadSource, Sendable {
         }
     }
 
+    /// The selected player's last live scores (``OfflineSQLiteStore/saveCachedPlayerScores(accountId:data:publicationId:)``).
+    public func cachedPlayerScores(accountId: String) throws -> OfflineSubjectScoresSnapshot? {
+        guard !accountId.isEmpty else { return nil }
+        let saved = try gate.withReader { db -> (String, Int)? in
+            guard let publication = try db.text("SELECT value FROM meta WHERE key=?", ["local:scores_pub:\(accountId)"]).flatMap(Int.init),
+                  let text = try db.text("SELECT value FROM meta WHERE key=?", ["local:scores_body:\(accountId)"]) else { return nil }
+            return (text, publication)
+        }
+        guard let (text, publication) = saved,
+              let profile = try? JSONDecoder().decode(PlayerProfileResponse.self, from: Data(text.utf8)),
+              (try? profile.validate(requestedAccountId: accountId)) == .available else { return nil }
+        return .init(publicationId: publication, scores: profile.scores)
+    }
+
     /// Read synced (`p.notifications`) or locally cached player notifications for offline use.
     public func playerNotifications(accountId: String) throws -> (envelope: ImprovementNotificationsEnvelope, publicationId: Int?, isSyncedArtifact: Bool)? {
         guard !accountId.isEmpty else { return nil }

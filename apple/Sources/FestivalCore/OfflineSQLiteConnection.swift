@@ -265,8 +265,18 @@ final class OfflineSQLiteGate: @unchecked Sendable {
         catch let err as OfflineReadError { throw err }
         catch { throw OfflineReadError.unavailable }
     }
+    /// Runs one write. The store actor is the only caller, so writes never overlap.
+    ///
+    /// On disk the state lock is released first: every read takes that lock to pick a connection, and WAL readers
+    /// don't conflict with the writer, so holding it would stall all pages for the length of a commit. An in-memory
+    /// store has one connection for both, so there the lock stays held.
     func withWriter<T: Sendable>(_ action: @Sendable (OfflineSQLiteConnection) throws -> T) throws -> T {
-        try lock.withLock { _ in
+        let diskWriter = try lock.withLock { _ -> OfflineSQLiteConnection? in
+            guard let writer else { throw OfflineSQLiteStoreError.database }
+            return memory == nil ? writer : nil
+        }
+        if let diskWriter { return try action(diskWriter) }
+        return try lock.withLock { _ in
             guard let writer else { throw OfflineSQLiteStoreError.database }
             return try action(writer)
         }

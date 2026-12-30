@@ -69,6 +69,9 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
         }
     }
 
+    /// Rows have been shown with the selected profile's scores, or with no profile selected.
+    var hasShownSongs = false
+
     /// What the content region shows.
     enum Presented {
         case loading
@@ -289,6 +292,7 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
         gate = UKReloadGate(key: reloadKey, isLoading: true, spinnerLabel: "Loading songs")
         gate.spinnerBottomChromeTopProvider = { [weak self] in self?.bottomField?.ukLoadingChromeTop }
         gate.onReveal = { [weak self] in self?.revealList() }
+        gate.onFirstSpinner = { [weak self] in self?.updateHeaderSubtitle() }
         gate.translatesAutoresizingMaskIntoConstraints = false
         view.insertSubview(gate, at: 0)
         gateTop = gate.topAnchor.constraint(equalTo: view.topAnchor)
@@ -336,6 +340,7 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
         super.viewWillAppear(animated)
         isVisible = true
         syncObserver?.viewWillAppear()
+        showSavedSongsIfRead()
         observeVisibleList()
         _ = publicationMayHaveChanged()
         updateHeaderSubtitle()
@@ -578,6 +583,12 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
 
     // MARK: Reload gate
 
+    /// Whether the page still waits for its first content: the songs, then the selected profile's scores, which the rows
+    /// open with (`load-transition` R21). Rows once shown stay through later score reads.
+    var isFirstLoadPending: Bool {
+        state.isLoading || (state.isLoaded && !hasShownSongs && session.isAwaitingSelectedScores)
+    }
+
     /// The list settings whose change replays the load sequence (web `settingsKey`).
     struct ReloadKey: Hashable {
         let sortMode: SongSortMode
@@ -645,18 +656,7 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
         tasks.append(Task { @MainActor [weak self] in
             guard let self else { return }
             let session = self.session
-            if session.selectedBand != nil {
-                switch session.bandLoadState {
-                case .loading, .failed: await session.refreshSelectedBand()
-                case .none, .available, .syncing: break
-                }
-                return
-            }
-            guard session.selectedPlayer != nil else { return }
-            switch session.playerLoadState {
-            case .loading, .failed: await session.refreshSelectedPlayer()
-            case .none, .available, .syncing: break
-            }
+            await session.loadSelectedScores()
         })
     }
 
@@ -833,6 +833,22 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
     }
     #endif
 
+    /// Puts the saved songs in the page's first frame when their read has already finished.
+    ///
+    /// Otherwise ``restartTasks()`` waits for that read. The live catalogue updates the rows in place either way.
+    private func showSavedSongsIfRead() {
+        guard state.isLoading, let saved = session.installSavedSongsIfRead(),
+              SongsCatalogSource.canAdoptReloadedPayload(
+                  saved, publicationId: session.publicationId, pendingPublicationId: session.unresolvedPublicationId,
+                  revision: session.publicationRevision, startedRevision: session.publicationRevision
+              ) else { return }
+        SongsPipeline.warmFirstArtwork(
+            raws: SongsPipeline.firstArtworkRaws(for: saved, instrument: instrument, settings: settings), session: session
+        )
+        state = .loaded(saved)
+        LaunchTimeline.mark("songs.first.frame")
+    }
+
     /// Refreshes the public catalogue, preserving the last-viewed process cache.
     func reloadCatalogue(
         publicationRefresh: Bool = false, userInitiated: Bool = false
@@ -859,7 +875,9 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
         do {
             let updated: CatalogPayload
             if prior == nil, !publicationRefresh, !userInitiated {
+                LaunchTimeline.mark("songs.catalog.request")
                 updated = try await session.currentCatalog()
+                LaunchTimeline.mark("songs.catalog.ready stale=\(updated.isStale)")
             } else {
                 if userInitiated,
                    ProcessInfo.processInfo.environment["FST_FIXTURE_SCENARIO"] == nil {
@@ -876,6 +894,7 @@ final class UKSongsViewController: UIViewController, UICollectionViewDelegate, U
                 )
                 SongsPipeline.warmFirstArtwork(raws: raws, session: session)
                 await SongsPipeline.primeFirstArtwork(for: updated, session: session, instrument: instrument, settings: settings)
+                LaunchTimeline.mark("songs.artwork.primed")
                 try Task.checkCancellation()
             }
             var adopted = updated

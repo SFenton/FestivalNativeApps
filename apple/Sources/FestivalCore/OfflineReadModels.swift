@@ -230,6 +230,7 @@ public protocol OfflineReadSource: Sendable {
     func subject(_ key: String) throws -> OfflineSubjectInfo?
     func subjectScores(accountId: String) throws -> [PlayerScore]
     func subjectScoresWithPublication(accountId: String) throws -> OfflineSubjectScoresSnapshot?
+    func cachedPlayerScores(accountId: String) throws -> OfflineSubjectScoresSnapshot?
     func subjectDocument(_ key: String, artifact: String) throws -> Data?
     func subjectDocumentWithPublication(_ key: String, artifact: String) throws -> OfflineSubjectDocumentSnapshot?
     func subjectStatus(_ key: String) throws -> OfflineSubjectStatus?
@@ -240,6 +241,7 @@ public protocol OfflineReadSource: Sendable {
 }
 
 public extension OfflineReadSource {
+    func cachedPlayerScores(accountId: String) throws -> OfflineSubjectScoresSnapshot? { nil }
     func playerNotifications(accountId: String) throws -> (envelope: ImprovementNotificationsEnvelope, publicationId: Int?, isSyncedArtifact: Bool)? { nil }
     func comboTotalChartedSongs(instruments: [Instrument]) throws -> Int { 0 }
     func bandMembers(bandType: BandType, teamKey: String) throws -> [BandMember]? { nil }

@@ -51,12 +51,14 @@ struct SongsCatalogSource {
 
     /// Allow an initial disk catalogue only before any publication rollover; a reload
     /// suspended for artwork must never replace rows with another publication's bytes.
+    /// A publication that is only staging has not rolled over: the disk catalogue is still
+    /// the committed one, so its rows show now and the commit updates them in place.
     static func canAdoptReloadedPayload(
         _ payload: CatalogPayload, publicationId: Int?, pendingPublicationId: Int?,
         revision: Int, startedRevision: Int
     ) -> Bool {
-        guard pendingPublicationId == nil else { return false }
         if payload.isStale { return publicationId == nil && revision == startedRevision }
+        guard pendingPublicationId == nil else { return false }
         return publicationId == nil || payload.observedPublicationId == publicationId
     }
 }

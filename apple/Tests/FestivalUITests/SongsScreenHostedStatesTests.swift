@@ -197,22 +197,18 @@ private func hostedSongsState(
     let scale = CGFloat(image.width) / scenario.size.width
     #expect((1...3).contains(scale))
     #expect(abs(CGFloat(image.height) / scenario.size.height - scale) < 0.02)
+    if scenario.restorePlayerLoading {
+        // Rows wait for the selected player's scores (`load-transition` R21): no Shop border, no "Loading scores" line.
+        let hidden = nativeHostedStatusPixels(image)
+        #expect(hidden.red == 0 && hidden.gold == 0)
+        return (try #require(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])), hidden)
+    }
     #expect(nativeHostedControlPixels(image).bright > 20)
     // Sparse "No Results" states paint ~0.3% non-background; this guards against a
     // transparent capture (see `NativeHostedRoot`), not against a sparse state.
     assertRendersContent(
         host, image: image, minimumNonBackgroundFraction: 0.002, minimumInkFraction: 0.001
     )
-    if scenario.restorePlayerLoading && scenario.generalFilter.shop.isActive {
-        // Loading is silent while a coherent row remains. Check the first red-bordered
-        // card directly rather than reserving space for the retired provenance banner.
-        let rowBand = try #require(image.cropping(to: CGRect(
-            x: 0, y: CGFloat(image.height) * 0.015,
-            width: CGFloat(image.width), height: CGFloat(image.height) * 0.07
-        ).integral))
-        let accents = nativeHostedStatusPixels(rowBand)
-        #expect(accents.red > 10 && accents.gold == 0)
-    }
     if scenario.name == "grouped-shop", SongsScreen.usesSectionBar {
         // Issue #91: a Quick Links section title must keep its zero row insets and
         // clear backing like the A–Z titles. Wrapped by the anchor, the List dropped

@@ -483,16 +483,22 @@ public actor ArtworkDiskStore {
     }
 
     public func seededPaths(maximumCount: Int = 100) -> [String] {
-        var paths = manifest.entries.values
-            .filter { fileSize(at: objectURL($0.sha256)) == $0.bytes }
-            .sorted { $0.fetchedDay > $1.fetchedDay }
-            .map(\.raw)
-        paths = Array(Set(paths)).sorted { paths.firstIndex(of: $0)! < paths.firstIndex(of: $1)! }
-        if let last = manifest.lastShownRaw, let index = paths.firstIndex(of: last) {
-            paths.remove(at: index)
-            paths.insert(last, at: 0)
+        LaunchTimeline.mark("artwork.seed.begin")
+        defer { LaunchTimeline.mark("artwork.seed.end") }
+        // Runs at launch while the first covers wait for this actor: check only as many files as it returns.
+        var candidates = manifest.entries.values.sorted { $0.fetchedDay > $1.fetchedDay }
+        if let last = manifest.lastShownRaw {
+            candidates = candidates.filter { $0.raw == last } + candidates.filter { $0.raw != last }
         }
-        return Array(paths.prefix(max(0, maximumCount)))
+        var paths: [String] = []
+        var seen: Set<String> = []
+        for entry in candidates where !seen.contains(entry.raw) {
+            guard paths.count < maximumCount else { break }
+            guard fileSize(at: objectURL(entry.sha256)) == entry.bytes else { continue }
+            seen.insert(entry.raw)
+            paths.append(entry.raw)
+        }
+        return paths
     }
 
     public func markShown(raw: String) {
@@ -869,6 +875,8 @@ private extension ArtworkDiskStore {
         report.removedAtomicLeftovers = sweepLegacyAtomicFiles(
             maxAge: maxAge, now: now
         )
+        LaunchTimeline.mark("artwork.hygiene.begin")
+        defer { LaunchTimeline.mark("artwork.hygiene.end") }
         if exclusive, diskTrusted,
            manifestLoadState != .unreadable,
            !(manifestLoadState == .corrupt && !writesEnabled) {

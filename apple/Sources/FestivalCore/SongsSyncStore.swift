@@ -46,13 +46,25 @@ public actor SongsSyncStore {
 
     public nonisolated let rootDirectory: URL?
     private let fileManager: FileManager
-    private var snapshotState = SongsSyncSnapshot()
+    private var snapshotState = SongsSyncSnapshot() {
+        didSet {
+            savedCatalog = nil
+            readSnapshot.withLock { $0 = nil }
+        }
+    }
+    /// The catalogue decoded while validating the saved snapshot, kept so its readers don't decode it again.
+    private var savedCatalog: SongsResponse?
+    private let readSnapshot = OSAllocatedUnfairLock<CatalogPayload?>(initialState: nil)
     private var loadedFromDisk = false
+    private var needsDiskRead: Bool
     private var generation = 0
     private let persistenceGeneration = OSAllocatedUnfairLock(initialState: 0)
     private var persistenceTask: Task<Void, Never>?
 
     /// Create a durable store, or an in-memory store when no root is supplied.
+    ///
+    /// The saved snapshot (about 10 MB) is read on first use, on this actor: the app creates the store on the main
+    /// thread during launch.
     ///
     /// - Parameters:
     ///   - rootDirectory: Canonical `Sync/Songs/v1` root, or `nil` for memory only.
@@ -60,16 +72,31 @@ public actor SongsSyncStore {
     public init(rootDirectory: URL? = nil, fileManager: FileManager = .default) {
         self.rootDirectory = rootDirectory?.standardizedFileURL
         self.fileManager = fileManager
-        guard let root = self.rootDirectory else { return }
+        needsDiskRead = rootDirectory != nil
+    }
+
+    /// Reads and validates the saved snapshot once, before anything uses or replaces the in-memory one.
+    private func readDiskIfNeeded() {
+        guard needsDiskRead, let root = rootDirectory else { return }
+        needsDiskRead = false
+        LaunchTimeline.mark("songs.store.decode.begin")
+        defer { LaunchTimeline.mark("songs.store.decode.end") }
         let file = root.appendingPathComponent("snapshot.json")
         guard let data = try? Data(contentsOf: file),
               let decoded = try? JSONDecoder().decode(SongsSyncSnapshot.self, from: data),
-              decoded.formatVersion == 1,
-              (try? Self.catalog(from: decoded).validate()) != nil else {
+              decoded.formatVersion == 1 else { return }
+        LaunchTimeline.mark("songs.store.file.read")
+        guard let catalog = try? Self.catalog(from: decoded) else {
             return
         }
         snapshotState = decoded
+        savedCatalog = catalog
         loadedFromDisk = true
+        guard decoded.totalCount > 0 else { return }
+        let payload = CatalogPayload(
+            catalog: catalog, publicationId: nil, observedPublicationId: decoded.publicationId, isStale: true
+        )
+        readSnapshot.withLock { $0 = payload }
     }
 
     /// Whether a directory is exactly beneath the canonical `Sync/Songs/v1` guard.
@@ -80,13 +107,22 @@ public actor SongsSyncStore {
                 .lastPathComponent == "Sync"
     }
 
-    public func snapshot() -> SongsSyncSnapshot { snapshotState }
+    public func snapshot() -> SongsSyncSnapshot {
+        readDiskIfNeeded()
+        return snapshotState
+    }
+
+    /// What ``loadFromDisk()`` returns, if the saved snapshot has already been read and not replaced; never waits.
+    ///
+    /// The first screen asks for it while the main thread is too busy to resume an `await`.
+    public nonisolated var catalogAlreadyRead: CatalogPayload? { readSnapshot.withLock { $0 } }
 
     /// Read the cold disk catalogue without observing a live publication.
     public func loadFromDisk() throws -> CatalogPayload? {
+        readDiskIfNeeded()
         guard loadedFromDisk, snapshotState.totalCount > 0 else { return nil }
         return CatalogPayload(
-            catalog: try Self.catalog(from: snapshotState),
+            catalog: try savedCatalog ?? Self.catalog(from: snapshotState),
             publicationId: nil,
             observedPublicationId: snapshotState.publicationId,
             isStale: true
@@ -95,9 +131,10 @@ public actor SongsSyncStore {
 
     /// Reconstruct the current, validated live catalogue.
     public func catalogPayload() throws -> CatalogPayload? {
+        readDiskIfNeeded()
         guard snapshotState.publicationId > 0 else { return nil }
         return CatalogPayload(
-            catalog: try Self.catalog(from: snapshotState),
+            catalog: try savedCatalog ?? Self.catalog(from: snapshotState),
             publicationId: snapshotState.publicationId,
             observedPublicationId: snapshotState.publicationId,
             isStale: false
@@ -112,6 +149,7 @@ public actor SongsSyncStore {
     public func apply(
         _ domain: SyncSongsDomain, cursor: String, etag: String?
     ) throws -> CatalogPayload {
+        readDiskIfNeeded()
         try domain.validate()
         guard domain.status == .ready,
               let publicationId = domain.publicationId, publicationId > 0,
@@ -164,6 +202,7 @@ public actor SongsSyncStore {
     ///   - rawData: Lossless wire JSON returned by `/api/songs`.
     ///   - payload: Validated decoded catalogue and publication provenance.
     public func persistLegacy(rawData: Data, payload: CatalogPayload) throws {
+        readDiskIfNeeded()
         guard let object = try JSONSerialization.jsonObject(with: rawData) as? [String: Any],
               let rawSongs = object["songs"] as? [[String: Any]] else {
             throw FestivalAPIError.invalidCatalogue
@@ -239,6 +278,7 @@ public actor SongsSyncStore {
     /// - Returns: Whether the persisted Songs directory was absent or cleanly removed.
     @discardableResult
     public func clear() -> Bool {
+        readDiskIfNeeded()
         generation += 1
         let clearedGeneration = generation
         persistenceGeneration.withLock { $0 = clearedGeneration }
@@ -352,24 +392,40 @@ private extension SongsSyncStore {
               snapshot.manifestDigest == manifestDigest(items: snapshot.itemsBySongId) else {
             throw FestivalAPIError.invalidCatalogue
         }
-        var data = Data(#"{"count":"#.utf8)
-        data.append(Data(String(snapshot.totalCount).utf8))
-        if let currentSeason = snapshot.currentSeason {
-            data.append(Data(#","currentSeason":"#.utf8))
-            data.append(Data(String(currentSeason).utf8))
+        let items = try snapshot.songIds.map { songId in
+            guard let item = snapshot.itemsBySongId[songId] else { throw FestivalAPIError.invalidCatalogue }
+            return item.songJSON
         }
-        data.append(Data(#","songs":["#.utf8))
-        for (index, songId) in snapshot.songIds.enumerated() {
-            guard let item = snapshot.itemsBySongId[songId] else {
-                throw FestivalAPIError.invalidCatalogue
-            }
-            if index > 0 { data.append(0x2c) }
-            data.append(item.songJSON)
-        }
-        data.append(Data("]}".utf8))
-        let response = try JSONDecoder().decode(SongsResponse.self, from: data)
+        let response = SongsResponse(
+            count: snapshot.totalCount, currentSeason: snapshot.currentSeason, songs: try decodeSongs(items)
+        )
         try response.validate()
         return response
+    }
+
+    /// Decodes songs on every core: nearly all the time goes to their population curves, and a cold launch waits for it.
+    ///
+    /// - Parameter items: Each song's wire JSON, in list order.
+    /// - Returns: The songs in the same order.
+    /// - Throws: The decoding error of the first part that has one.
+    static func decodeSongs(_ items: [Data]) throws -> [Song] {
+        let partSize = 64
+        let parts = (items.count + partSize - 1) / partSize
+        let results = OSAllocatedUnfairLock(initialState: [Result<[Song], any Error>?](repeating: nil, count: parts))
+        DispatchQueue.concurrentPerform(iterations: parts) { part in
+            let range = (part * partSize)..<min(items.count, (part + 1) * partSize)
+            let result = Result<[Song], any Error> {
+                var data = Data("[".utf8)
+                for index in range {
+                    if index > range.lowerBound { data.append(0x2c) }
+                    data.append(items[index])
+                }
+                data.append(0x5d)
+                return try JSONDecoder().decode([Song].self, from: data)
+            }
+            results.withLock { $0[part] = result }
+        }
+        return try results.withLock { $0 }.flatMap { try $0?.get() ?? [] }
     }
 
     func persist(_ next: SongsSyncSnapshot, expectedGeneration: Int) throws {

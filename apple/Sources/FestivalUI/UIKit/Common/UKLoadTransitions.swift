@@ -154,7 +154,8 @@ typealias UKReloadReveal = FestivalReloadReveal
 
 /// The spinner-to-content transition for a reloading region (``FestivalReloadGate``): a
 /// spinner fades in (150 ms), holds at least 400 ms, fades out (500 ms), then the content
-/// fades in (400 ms). Driven by the shared ``ReloadTransition`` state machine. A new `key`
+/// fades in (400 ms). A first load shows no spinner for its first 600 ms, and content ready by then appears at once
+/// (load-transition R20). Driven by the shared ``ReloadTransition`` state machine. A new `key`
 /// restarts it. With `retainsFrame` the content stays laid out after its first reveal and
 /// is told whether it shows its result (``onRevealChange``), so a list keeps its frame
 /// while it reloads.
@@ -176,8 +177,12 @@ final class UKReloadGate: UIView {
     var onReveal: (() -> Void)?
     /// Called after ``onReveal`` while ``showsContent`` is already true.
     var onChromeReveal: (() -> Void)?
+    /// Called when a first load outlives its grace period and its spinner appears.
+    var onFirstSpinner: (() -> Void)?
     /// Retaining mode: called whenever the content's reveal state changes.
     var onRevealChange: ((UKReloadReveal) -> Void)?
+    /// Whether a first load is still in its time without a spinner.
+    var isInSpinnerGrace: Bool { transition.isInSpinnerGrace }
     /// Whether the gate is currently displaying its revealed content.
     var showsContent: Bool { transition.showsContent && !keyPending }
 
@@ -204,7 +209,7 @@ final class UKReloadGate: UIView {
     ///   - prefersDisplayRateOnReload: Let the visible arc match a scrolling result's cadence during replacement.
     init(key: AnyHashable, isLoading: Bool, spinnerLabel: String = "Loading", spinnerIdentifier: String? = nil,
          retainsFrame: Bool = false, prefersDisplayRateOnReload: Bool = false) {
-        transition = ReloadTransition(isLoading: isLoading)
+        transition = ReloadTransition(isLoading: isLoading, hasSpinnerGrace: true)
         shownKey = key
         self.retainsFrame = retainsFrame
         self.prefersDisplayRateOnReload = prefersDisplayRateOnReload
@@ -271,12 +276,16 @@ final class UKReloadGate: UIView {
         let phaseChanged = next.phase != transition.phase
         let waitChanged = next.pendingWait != transition.pendingWait
         let previous = transition.phase
+        let graceEnded = transition.isInSpinnerGrace && next.showsSpinner
         transition = next
         if reveals {
+            LaunchTimeline.mark("reveal \(LaunchSwitchProbe.owner(of: self))")
             onReveal?()
             onChromeReveal?()
         }
-        render(animation: phaseChanged ? animation(from: previous, to: next.phase) : nil)
+        if graceEnded { onFirstSpinner?() }
+        let fades = (phaseChanged && !next.revealedInGrace) || graceEnded
+        render(animation: fades ? animation(from: previous, to: next.phase) : nil)
         if waitChanged { scheduleWait() }
     }
 

@@ -31,8 +31,9 @@ struct UIKitReloadGateTests {
     /// Two gates shown together keep the same minimum hold, even if one read settles later.
     @Test func readyContentKeepsTheOriginalSpinnerDeadline() async throws {
         let clock = ContinuousClock()
-        let early = UKReloadGate(key: 0, isLoading: true)
-        let late = UKReloadGate(key: 0, isLoading: true)
+        let early = UKReloadGate(key: 0, isLoading: false)
+        let late = UKReloadGate(key: 0, isLoading: false)
+        for gate in [early, late] { gate.update(key: 0, isLoading: true) }
         var earlyReveal: ContinuousClock.Instant?
         var lateReveal: ContinuousClock.Instant?
         early.onReveal = { earlyReveal = clock.now }
@@ -52,6 +53,42 @@ struct UIKitReloadGateTests {
         let second = try #require(lateReveal)
         #expect(first.duration(to: second) < .milliseconds(150) && second.duration(to: first) < .milliseconds(150))
         #expect(!late.contentView.accessibilityElementsHidden && late.contentView.isUserInteractionEnabled)
+    }
+
+    /// Saved data is ready long before a spinner would be useful: no hold, no fades, readable at once.
+    @Test func contentReadyInTheGracePeriodAppearsAtOnce() {
+        let gate = UKReloadGate(key: 0, isLoading: true)
+        #expect(spinnerAlpha(gate) == 0)
+        gate.update(key: 0, isLoading: false)
+        #expect(gate.showsContent)
+        #expect(gate.contentView.alpha == 1 && !gate.contentView.isHidden)
+        #expect(!gate.contentView.accessibilityElementsHidden && gate.contentView.isUserInteractionEnabled)
+        #expect(gate.contentView.layer.animationKeys()?.isEmpty != false)
+    }
+
+    /// A slow first load still says it is loading, to sight and to VoiceOver.
+    @Test func slowFirstLoadShowsItsSpinnerAfterTheGracePeriod() async throws {
+        let gate = UKReloadGate(key: 0, isLoading: true)
+        var appeared = false
+        gate.onFirstSpinner = { appeared = true }
+        #expect(gate.isInSpinnerGrace)
+        try #require(await FrameTicker.wait(timeout: 3) { appeared } != nil)
+        #expect(spinnerAlpha(gate) == 1 && !gate.isInSpinnerGrace && !gate.showsContent)
+    }
+
+    private func spinnerAlpha(_ gate: UKReloadGate) -> CGFloat? {
+        gate.subviews.compactMap { $0 as? UKLoadingView }.first?.alpha
+    }
+
+    /// A cover that is still loading holds its arc clear at first, then shows it.
+    @Test func coverArcWaitsForItsGracePeriod() throws {
+        let session = FestivalSession(factory: { throw URLError(.notConnectedToInternet) })
+        let tile = UKArtworkTileView(size: 44)
+        tile.configure(raw: "/fixture/cover.png", session: session)
+        let arc = try #require(tile.subviews.compactMap { $0 as? UKArcView }.first)
+        #expect(!arc.isHidden && arc.layer.opacity == 1)
+        let grace = try #require(arc.layer.animation(forKey: UKArtworkTileView.arcGraceKey) as? CABasicAnimation)
+        #expect(grace.duration == UKArtworkTileView.arcGrace && grace.toValue as? Double == 0)
     }
 }
 #endif

@@ -99,6 +99,8 @@ final class SongsSyncEngine: SyncDomainEngine {
     @ObservationIgnored
     private var behindTargetAttempt = 0
     @ObservationIgnored
+    private var diskSeed: Task<Void, Never>?
+    @ObservationIgnored
     private var initialAttemptStarted = false
     @ObservationIgnored
     private var initialAttemptSettled = false
@@ -148,8 +150,17 @@ final class SongsSyncEngine: SyncDomainEngine {
         guard !fixtureScenario else { return }
         guard !connectivityObservation else { return }
         initialAttemptStarted = true
-        Task { @MainActor [weak self] in
+        if let store = session?.songsStore {
+            // The main actor is busy building the first screen; the file read runs beside it.
+            Task.detached(priority: .userInitiated) { _ = await store.snapshot() }
+        }
+        let seed = Task { @MainActor [weak self] () -> Void in
             await self?.session?.loadSongsFromDisk()
+        }
+        diskSeed = seed
+        Task { @MainActor [weak self] in
+            await seed.value
+            self?.diskSeed = nil
             await self?.session?.refreshSongsStorage()
             self?.sync(.launch)
         }
@@ -189,6 +200,14 @@ final class SongsSyncEngine: SyncDomainEngine {
             self.coalescingTrigger = nil
             self.beginRun(scheduledTrigger)
         }
+    }
+
+    /// Wait for the launch's local snapshot read, never for the network. Returns at once when none is running.
+    ///
+    /// Pages ask for the catalogue in the same main-actor turn that starts the read, so without this they always
+    /// miss the saved songs and wait for the first sync instead.
+    func waitForDiskSeed() async {
+        await diskSeed?.value
     }
 
     /// Wait for the launch attempt without gating sessions that never started it.
@@ -317,7 +336,10 @@ final class SongsSyncEngine: SyncDomainEngine {
             if case .syncing = self.activity, !self.manualSyncPending {
                 self.activity = .idle(lastCompleted: self.lastCompleted)
             }
-            if trigger == .launch { self.initialAttemptSettled = true }
+            if trigger == .launch {
+                self.initialAttemptSettled = true
+                LaunchTimeline.mark("songs.sync.settled")
+            }
             if let pending = self.pendingTrigger {
                 self.pendingTrigger = nil
                 if self.manualSyncPending { self.activity = .syncing(nil) }

@@ -689,6 +689,8 @@ public actor OfflineSQLiteStore {
     /// The SQLite page allocation is attributed to committed domain rows and subject document blobs.
     public func storageMetrics() -> [SyncDomainID: (bytes: Int64, itemCount: Int)] {
         if corruptOnOpen || pendingRestore != nil { return fallbackStorageMetrics() }
+        LaunchTimeline.mark("offline.metrics.begin")
+        defer { LaunchTimeline.mark("offline.metrics.end") }
         let cacheKey = storageMetricsCacheKey()
         if let cached = cachedStorageMetrics, let cacheKey, cached.key == cacheKey { return cached.metrics }
         if dbstatAvailable == nil { dbstatAvailable = (try? gate.withReader { try $0.scalar("SELECT 1 FROM dbstat LIMIT 1") }) != nil }
@@ -1077,6 +1079,8 @@ public actor OfflineSQLiteStore {
                 return try rebuildGlobalInMemory(batch, db: db, onProgress: onProgress)
             }
             let tracker = Self.ApplyProgressTracker(total: Self.incomingShardCount(batch), onProgress: onProgress)
+            LaunchTimeline.mark("offline.apply.begin")
+            defer { LaunchTimeline.mark("offline.apply.end") }
             try gate.withWriter { db in
                 try db.transaction {
                     try db.exec("PRAGMA defer_foreign_keys = ON")
@@ -1279,6 +1283,43 @@ public actor OfflineSQLiteStore {
         } catch {}
     }
 
+    /// Saves the selected player's last live scores, so the next cold launch has them when the service delivers no
+    /// `p.scores` pack (an unregistered player) or a pack from another publication. Keeps one player.
+    ///
+    /// - Parameters:
+    ///   - accountId: The selected player.
+    ///   - data: The validated public profile response.
+    ///   - publicationId: The publication those scores were read from.
+    public func saveCachedPlayerScores(accountId: String, data: Data, publicationId: Int) async {
+        guard !accountId.isEmpty, let text = String(data: data, encoding: .utf8) else { return }
+        guard var lease = try? await acquireWriter() else { return }
+        defer { releaseWriter(lease) }
+        do {
+            try await ensureV1SchemaIfNeeded()
+            let saved = try gate.withWriter { db -> Bool in
+                let publication = String(publicationId)
+                let isSaved = try db.text("SELECT value FROM meta WHERE key = ?", ["local:scores_pub:\(accountId)"]) == publication
+                let hasPack = try db.scalar("SELECT COUNT(*) FROM subject WHERE key = ? AND publication_id = ?", ["p:\(accountId)", publicationId]) > 0
+                    && db.scalar("SELECT COUNT(*) FROM shard WHERE domain = ? AND shard_key = 'p.scores'", ["p:\(accountId)"]) > 0
+                guard !isSaved, !hasPack else { return false }
+                try db.transaction {
+                    try Self.deleteCachedScores(db)
+                    try Self.meta(key: "local:scores_body:\(accountId)", value: text, db: db)
+                    try Self.meta(key: "local:scores_pub:\(accountId)", value: publication, db: db)
+                }
+                return true
+            }
+            if saved { try finishCommit() }
+        } catch OfflineSQLiteStoreError.corrupt {
+            releaseWriter(lease); lease = (-1, nil)
+            _ = await recoverFromCorruption()
+        } catch {}
+    }
+
+    private static func deleteCachedScores(_ db: OfflineSQLiteConnection) throws {
+        _ = try db.query("DELETE FROM meta WHERE key LIKE 'local:scores\\_%' ESCAPE '\\'")
+    }
+
     /// Clear only one domain, preserving shared scopes and reserved metadata.
     /// Returns `true` when corrupt-store recovery replaced the entire SQLite database.
     @discardableResult
@@ -1306,6 +1347,7 @@ public actor OfflineSQLiteStore {
                     case .selectedProfileScores, .selectedProfileRivals:
                         if domain == .selectedProfileScores {
                             _ = try db.query("DELETE FROM meta WHERE key LIKE 'local:notifications_%'")
+                            try Self.deleteCachedScores(db)
                         }
                         let keys = try Self.trackedSubjectKeys(db)
                         for key in keys {
@@ -1704,6 +1746,11 @@ public actor OfflineSQLiteStore {
             let accountId = String(key.dropFirst(2))
             _ = try db.query("DELETE FROM subject_score WHERE owner_account_id = ?", [accountId])
             _ = try db.query("DELETE FROM meta WHERE key IN (?, ?)", ["local:notifications_body:\(accountId)", "local:notifications_pub:\(accountId)"])
+        }
+        // A marker means the subject is still selected but has no pack; its own saved scores then stay useful.
+        if marker == nil, key.hasPrefix("p:") {
+            let accountId = String(key.dropFirst(2))
+            _ = try db.query("DELETE FROM meta WHERE key IN (?, ?)", ["local:scores_body:\(accountId)", "local:scores_pub:\(accountId)"])
         }
         _ = try db.query("DELETE FROM subject_doc WHERE subject_key = ?", [key])
         _ = try db.query("DELETE FROM subject_rank_history WHERE subject_key = ?", [key])

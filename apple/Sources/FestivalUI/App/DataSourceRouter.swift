@@ -326,6 +326,18 @@ final class DataSourceRouter {
         return (snapshot.scores, snapshot.publicationId)
     }
 
+    /// Starts reading both saved copies of a player's scores off the main actor: the synced pack, then the last live
+    /// read. Show only one whose publication matches the songs beside it.
+    func savedPlayerScores(_ accountId: String) -> Task<[SavedPlayerScores], Never> {
+        let source = self.source
+        return Task.detached(priority: .userInitiated) {
+            defer { LaunchTimeline.mark("scores.disk.read") }
+            return [try? source.subjectScoresWithPublication(accountId: accountId), try? source.cachedPlayerScores(accountId: accountId)]
+                .compactMap { $0.flatMap { $0 } }
+                .map { SavedPlayerScores(scores: $0.scores, publication: $0.publicationId) }
+        }
+    }
+
     func subjectDocument(_ key: String, artifact: String) async -> Data? {
         (try? await read { try $0.subjectDocument(key, artifact: artifact) }) ?? nil
     }
@@ -711,6 +723,13 @@ final class DataSourceRouter {
 
     private func read<Value: Sendable>(_ work: @escaping @Sendable (any OfflineReadSource) throws -> Value) async throws -> Value {
         let source = self.source
+        #if DEBUG
+        let started = ContinuousClock.now
+        defer {
+            let waited = ContinuousClock.now - started
+            if waited > .milliseconds(100) { LaunchTimeline.mark("offline.read.slow \(waited)") }
+        }
+        #endif
         return try await Task.detached { try work(source) }.value
     }
 }

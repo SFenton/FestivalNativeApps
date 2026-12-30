@@ -33,6 +33,7 @@ struct FestivalLaunch {
     ///   window with, if any.
     /// - Returns: The session and initial selection for the window.
     static func resolve(windowRoute: FestivalWindowRoute? = nil) -> FestivalLaunch {
+        LaunchTimeline.mark("launch.resolve.begin")
         _ = ArtworkNetworkStatus.shared
         var initialSection = FestivalSection.songs
         var selectionStorage: UserDefaults? = .standard
@@ -88,10 +89,12 @@ struct FestivalLaunch {
                 ),
                 writesEnabled: syncWritesEnabled
             )
+            LaunchTimeline.mark("artwork.store.created")
             let stateStore = SyncStateStore(
                 rootDirectory: diskStore.syncRootDirectory,
                 writesEnabled: syncWritesEnabled
             )
+            LaunchTimeline.mark("sync.state.read")
             let songsStore = SongsSyncStore(
                 rootDirectory: diskStore.syncRootDirectory
                     .appendingPathComponent("Songs", isDirectory: true)
@@ -100,6 +103,7 @@ struct FestivalLaunch {
             let offlineStore = OfflineSQLiteStore(rootDirectory: diskStore.syncRootDirectory
                 .appendingPathComponent("Offline", isDirectory: true)
                 .appendingPathComponent("v1", isDirectory: true))
+            LaunchTimeline.mark("offline.store.opened")
             session = FestivalSession(
                 factory: factory,
                 artwork: ArtworkCache(
@@ -116,7 +120,9 @@ struct FestivalLaunch {
             )
             processSession = session
         }
+        LaunchTimeline.mark("session.created")
         session.startSongsSync()
+        session.startSavedScoresRead()
         session.startShopSync()
         session.startArtworkSync()
         session.startOfflineSync()
