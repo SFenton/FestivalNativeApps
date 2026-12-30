@@ -141,6 +141,9 @@ struct SongRowPresentation {
 
     /// What goes under the title for the selected player or band.
     var profileContent: SongRowProfileContent {
+        // Scores show only beside songs whose publication is known (Songs, not Shop), so a row that will never show them
+        // must not promise them with a "Loading scores" line that then vanishes.
+        guard catalogueObservation != nil else { return .none }
         if let selected = selectedPlayer {
             if session.playerLoadState == .available && !scoreDataCurrent { return .none }
             if usesInstrumentChips {

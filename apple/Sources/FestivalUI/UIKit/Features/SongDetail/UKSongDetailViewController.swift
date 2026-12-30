@@ -612,6 +612,8 @@ final class UKSongDetailViewController:
         await history
         await bands
         await shop
+        // The cards open with the selected profile's own rows (`load-transition` R21).
+        await session.awaitSelectedScores()
         guard !Task.isCancelled, key == gateKey else { clearTask(); return }
         clearTask()
         previewPreloads = previews

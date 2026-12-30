@@ -63,10 +63,17 @@ public enum SongRelatedPublicationPolicy {
     }
 
     /// A selected local snapshot may be adopted on cold launch only when all known publications agree.
+    ///
+    /// - Parameter savedCatalogue: The publication of the saved songs a cold launch shows before any live publication is
+    ///   known. Saved scores of that same publication belong with them, also while a newer publication is being prepared.
     public static func acceptsSelected(
-        publication: Int?, observed: Int?, current: Int?, pending: Int?, sourceIsLocal: Bool
+        publication: Int?, observed: Int?, current: Int?, pending: Int?, sourceIsLocal: Bool, savedCatalogue: Int? = nil
     ) -> Bool {
-        guard pending == nil, let observed else { return false }
+        guard let observed else { return false }
+        if sourceIsLocal, current == nil, let savedCatalogue {
+            return publication == observed && observed == savedCatalogue
+        }
+        guard pending == nil else { return false }
         if sourceIsLocal {
             return publication == observed && (current == nil || observed == current)
         }

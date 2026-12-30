@@ -146,6 +146,11 @@ final class OfflineRoutingPolicyTests: XCTestCase {
         XCTAssertFalse(SongRelatedPublicationPolicy.acceptsSelected(publication: 7, observed: 7, current: 8, pending: nil, sourceIsLocal: true))
         XCTAssertFalse(SongRelatedPublicationPolicy.acceptsSelected(publication: 7, observed: 7, current: 7, pending: 8, sourceIsLocal: true))
         XCTAssertFalse(SongRelatedPublicationPolicy.acceptsSelected(publication: 7, observed: 7, current: nil, pending: nil, sourceIsLocal: false))
+        // Saved scores belong with saved songs of the same publication, also while a newer one is prepared.
+        XCTAssertTrue(SongRelatedPublicationPolicy.acceptsSelected(publication: 7, observed: 7, current: nil, pending: 8, sourceIsLocal: true, savedCatalogue: 7))
+        XCTAssertFalse(SongRelatedPublicationPolicy.acceptsSelected(publication: 6, observed: 6, current: nil, pending: 8, sourceIsLocal: true, savedCatalogue: 7))
+        XCTAssertFalse(SongRelatedPublicationPolicy.acceptsSelected(publication: 7, observed: 7, current: 8, pending: nil, sourceIsLocal: true, savedCatalogue: 7))
+        XCTAssertFalse(SongRelatedPublicationPolicy.acceptsSelected(publication: 7, observed: 7, current: nil, pending: 8, sourceIsLocal: false, savedCatalogue: 7))
     }
 
     func testColdLaunchCatalogProvenanceRequiresMatchingActiveCatalog() {

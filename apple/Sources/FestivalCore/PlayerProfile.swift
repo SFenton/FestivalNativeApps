@@ -430,6 +430,8 @@ public struct PlayerProfilePayload: Sendable {
     /// True when constructed synthetically to back a leaderboard summary view without a
     /// response-proven score list; never eligible for profile selection or score indexing.
     public let isSummaryPlaceholder: Bool
+    /// The live response's own bytes, for saving the selected player's scores on this device; nil for any other payload.
+    public let rawData: Data?
 
     /// True only when this payload came from a live, available, non-placeholder profile read.
     public var isSelectionEligible: Bool {
@@ -438,7 +440,7 @@ public struct PlayerProfilePayload: Sendable {
 
     public init(profile: PlayerProfileResponse, state: PlayerProfileState, publicationId: Int?,
                 observedPublicationId: Int, isStale: Bool = false, isLocal: Bool = false,
-                isSummaryPlaceholder: Bool = false) {
+                isSummaryPlaceholder: Bool = false, rawData: Data? = nil) {
         self.profile = profile
         self.state = state
         self.publicationId = publicationId
@@ -446,6 +448,7 @@ public struct PlayerProfilePayload: Sendable {
         self.isStale = isStale
         self.isLocal = isLocal
         self.isSummaryPlaceholder = isSummaryPlaceholder
+        self.rawData = rawData
     }
 
     /// The read with its scores filtered for display (``PlayerProfileResponse/filteringInvalidScores(songsById:leeway:)``).
@@ -682,7 +685,7 @@ extension FestivalAPI {
             return PlayerProfilePayload(
                 profile: profile, state: state,
                 publicationId: payload.publicationId,
-                observedPublicationId: payload.observedPublicationId
+                observedPublicationId: payload.observedPublicationId, rawData: payload.data
             )
         } catch is DecodingError {
             throw FestivalAPIError.invalidPlayerProfile

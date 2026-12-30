@@ -30,6 +30,8 @@ enum SongBandPreviewLoader {
         do {
             var payload = try await session.songBandLeaderboards(songId: songId, accountId: accountId)
             let types = if let accountId { await session.dataRouter.selectedPlayerBandTypes(accountId: accountId) } else { Set<BandType>() }
+            // The selected band's own row is built from its scores (`load-transition` R21).
+            if session.selectedBand != nil { await session.awaitSelectedScores() }
             if let selected = session.selectedBand,
                session.hasCurrentBandScores(forCatalogue: payload.observedPublicationId),
                let score = session.selectedBandScores[songId], score.rank > 10 {

@@ -1,5 +1,6 @@
 import Foundation
 import SQLite3
+import os
 import XCTest
 @testable import FestivalCore
 
@@ -178,6 +179,39 @@ final class OfflineSQLiteStoreTests: XCTestCase {
         XCTAssertEqual(after[.selectedProfileScores]?.itemCount, 1)
         XCTAssertNil(after[.selectedProfileRivals])
         XCTAssertNil(try store.readStore.meta("local:rivals_count:p:00000000000000000000000000000001"))
+    }
+
+    /// Every page's routing reads this store, so a commit in progress must not hold them up.
+    func testReadsFinishWhileAGlobalCommitIsWriting() async throws {
+        let tmp = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("fna-read-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let store = OfflineSQLiteStore(rootDirectory: tmp.appendingPathComponent("Sync/Offline/v1"))
+        func batch(_ topN: String, sha: String, publication: Int) throws -> OfflineGlobalBatch {
+            let ref = OfflineShardRef(shardKey: "meta", sha256: String(repeating: sha, count: 64), wireBytes: 1, rawBytes: 1, rows: 1)
+            let shard = try JSONDecoder().decode(OfflineShard.self, from: Data("""
+            {"fmt":"fstc/1","domain":"offline-meta","shard":"meta","pub":\(publication),"dirEpoch":1,"cols":{"key":["topN"],"value":["\(topN)"]}}
+            """.utf8))
+            return .init(
+                manifests: ["offline-meta": .init(status: .ready, position: "e1.\(publication)", publicationId: publication, dirEpoch: 1, shards: [ref])],
+                shards: ["offline-meta": ["meta": shard]]
+            )
+        }
+        _ = try await store.applyGlobal(batch("200", sha: "a", publication: 1))
+        let duringCommit = OSAllocatedUnfairLock<[String?]>(initialState: [])
+        let readStore = store.readStore
+        _ = try await store.applyGlobal(batch("300", sha: "b", publication: 2)) { _, _ in
+            // Progress is reported from inside the write transaction.
+            let done = DispatchSemaphore(value: 0)
+            Thread.detachNewThread {
+                let value = try? readStore.meta("topN")
+                duringCommit.withLock { $0.append(value) }
+                done.signal()
+            }
+            XCTAssertEqual(done.wait(timeout: .now() + 2), .success, "a read waited for the commit")
+        }
+        XCTAssertFalse(duringCommit.withLock { $0.isEmpty })
+        XCTAssertEqual(duringCommit.withLock { $0.first }, "200")
+        XCTAssertEqual(try readStore.meta("topN"), "300")
     }
 
     func testApplyGlobalReportsMonotonicShardProgress() async throws {

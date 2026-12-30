@@ -45,6 +45,8 @@ struct SongsScreen: View, Equatable {
     let isVisible: Bool
     let openShop: (() -> Void)?
     @State private var state: LoadState
+    /// Rows have been shown with the selected profile's scores, or with no profile selected.
+    @State private var hasShownSongs = false
     @Binding private var searchText: String
     @Binding private var settledSearch: String
     @Binding private var instrument: Instrument?
@@ -380,7 +382,7 @@ struct SongsScreen: View, Equatable {
             // spinner (also while a search is typed ahead of its debounce) and stagger the
             // new list in (web `SongsPage` `settingsKey`, issue #71).
             FestivalReloadGate(
-                key: reloadKey, isLoading: state.isLoading || searchText != settledSearch,
+                key: reloadKey, isLoading: isFirstLoadPending || searchText != settledSearch,
                 spinnerLabel: "Loading songs",
                 onReveal: revealList
             ) {
@@ -657,22 +659,7 @@ struct SongsScreen: View, Equatable {
             visible: isVisible
         )) {
             guard isVisible else { return }
-            if session.selectedBand != nil {
-                switch session.bandLoadState {
-                case .loading, .failed:
-                    await session.refreshSelectedBand()
-                case .none, .available, .syncing:
-                    break
-                }
-                return
-            }
-            guard session.selectedPlayer != nil else { return }
-            switch session.playerLoadState {
-            case .loading, .failed:
-                await session.refreshSelectedPlayer()
-            case .none, .available, .syncing:
-                break
-            }
+            await session.loadSelectedScores()
         }
         .onChange(of: visibleInstruments) { _, updated in
             if let instrument, !updated.contains(instrument) {
@@ -1530,9 +1517,17 @@ struct SongsScreen: View, Equatable {
     /// natives hold the loading state a little longer and prime the first visible
     /// slice's artwork before the first reveal, then cross-fade in once.
 
+    /// Whether the page still waits for its first content: the songs, then the selected profile's scores, which the rows
+    /// open with (`load-transition` R21). Rows once shown stay through later score reads.
+    private var isFirstLoadPending: Bool {
+        if case .loaded = state { return !hasShownSongs && session.isAwaitingSelectedScores }
+        return state.isLoading
+    }
+
     /// Reopen the row stagger window and reset the section headers as a new list is
     /// revealed (a reload or a publication refresh).
     private func revealList() {
+        if case .loaded = state { hasShownSongs = true }
         fadeLoadedAt = .now
         scrollChrome.resetHeaders()
         headerRevealRevision += 1

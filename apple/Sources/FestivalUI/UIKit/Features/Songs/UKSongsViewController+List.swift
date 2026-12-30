@@ -26,7 +26,7 @@ extension UKSongsViewController: UKContentColumnProviding {
     /// leaves one letter hides the index, and the row must not widen under the reader's
     /// thumb (page-tools R39).
     var reservesIndexColumn: Bool {
-        if state.isLoading { return makePipeline().reservesIndexColumn }
+        if isFirstLoadPending { return makePipeline().reservesIndexColumn }
         return showsIndex || (lastPlacement == .bottom && SongSectionIndex.supports(effectiveMode))
     }
 
@@ -418,8 +418,12 @@ extension UKSongsViewController: UKContentColumnProviding {
         var newGroups: [SongsListGroup]?
         var newShowsIndex = false
         var mode = pipeline.effectiveSortMode
+        let waitsForFirstContent = isFirstLoadPending
+        if state.isLoaded, !waitsForFirstContent { hasShownSongs = true }
         switch state {
         case .loading:
+            next = .loading
+        case .loaded where waitsForFirstContent:
             next = .loading
         case let .failed(issue):
             next = .failed(issue)
@@ -471,7 +475,7 @@ extension UKSongsViewController: UKContentColumnProviding {
             let hasLinks = (groups ?? []).contains { $0.quickLink != nil }
             quickLinksSlotMode = hasLinks ? mode : nil
         }
-        gate.update(key: reloadKey, isLoading: state.isLoading || searchText != settledSearch || refreshing)
+        gate.update(key: reloadKey, isLoading: isFirstLoadPending || searchText != settledSearch || refreshing)
         if gate.showsContent {
             chromeGate.revealIfReady(presented.allowsBottomFilterRow)
         }
@@ -523,14 +527,16 @@ extension UKSongsViewController: UKContentColumnProviding {
     func updateHeaderSubtitle() {
         guard isVisible else { return }
         let subtitle = headerSubtitle
-        let workInFlight = state.isLoading || searchText != settledSearch || refreshing
+        let workInFlight = isFirstLoadPending || searchText != settledSearch || refreshing
         guard let subtitle else {
             lastHeaderSubtitle = nil
             if workInFlight {
+                // The header's own spinner waits with the list's: saved songs usually beat both.
+                if gate.isInSpinnerGrace, headerSubtitleController.phase == .hidden { return }
                 if headerSubtitleController.phase == .hidden || !headerTransitionPending {
                     let status: SongsHeaderSubtitleTransition.Status = refreshing
                         ? .updating
-                        : (state.isLoading ? .loading : .filtering)
+                        : (isFirstLoadPending ? .loading : .filtering)
                     headerTransitionRevision = headerSubtitleController.begin(status, publication: refreshing)
                     headerTransitionPending = true
                 }
@@ -797,7 +803,7 @@ extension UKSongsViewController: UKContentColumnProviding {
             lookAheadSongArtworkForVisibleWindow()
             sectionBarNeedsUpdate()
         }
-        if presented.isList { gate.update(key: reloadKey, isLoading: state.isLoading || searchText != settledSearch || refreshing) }
+        if presented.isList { gate.update(key: reloadKey, isLoading: isFirstLoadPending || searchText != settledSearch || refreshing) }
     }
 
     /// A hinge-only width change keeps the installed collection layout and its

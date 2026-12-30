@@ -315,7 +315,8 @@ struct ShopScreen: View {
             var detailsError: String?
             var catalogueObservation: Int?
             do {
-                let catalog = try await session.catalog()
+                // A sync notice can restart the first load as a background one: what counts is that nothing is shown yet.
+                let catalog = state.isLoading ? try await session.settledCatalog() : try await session.catalog()
                 try Task.checkCancellation()
                 catalogueObservation = catalog.observedPublicationId
                 if SongShopPublicationPolicy.matches(

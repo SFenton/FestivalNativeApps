@@ -139,6 +139,8 @@ final class UKSongLeaderboardViewController: UKSongBoardViewController {
                 let payload = try await session.leaderboard(
                     songId: song.songId, instrument: instrument, page: requested.page, leeway: requested.leeway
                 )
+                // The board opens with the selected player's own row (`load-transition` R21).
+                if shownPayload == nil { await session.awaitSelectedScores() }
                 try Task.checkCancellation()
                 guard requested == requestKey else { return }
                 let corrected = LeaderboardPaging.corrected(requested: requested.page, totalPages: payload.leaderboard.pageCount)

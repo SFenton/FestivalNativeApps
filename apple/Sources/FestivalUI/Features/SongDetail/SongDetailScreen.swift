@@ -429,6 +429,8 @@ struct SongDetailScreen: View {
         await history
         await bands
         await shop
+        // The cards open with the selected profile's own rows (`load-transition` R21).
+        await session.awaitSelectedScores()
         guard !Task.isCancelled, gateGeneration == generation, gateKey == key else { return }
         previewPreloads = previews
         loadedGate = key

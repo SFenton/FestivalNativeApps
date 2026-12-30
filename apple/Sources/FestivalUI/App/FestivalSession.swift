@@ -138,6 +138,12 @@ final class FestivalSession {
     private(set) var artworkSyncLaunchAdmitted = false
     @ObservationIgnored
     var publicationStageTask: Task<Void, Never>?
+    /// The one running read of the selected profile's scores, shared by every page (``loadSelectedScores()``).
+    @ObservationIgnored
+    var selectedScoresRead: (subject: String?, task: Task<Void, Never>)?
+    /// The launch's early read of the saved scores, used once (``startSavedScoresRead()``).
+    @ObservationIgnored
+    var savedPlayerScoresRead: (accountId: String, task: Task<[SavedPlayerScores], Never>)?
     @ObservationIgnored
     var committedCatalog: CatalogPayload? {
         didSet { dispatchPublication(.setStaleDiskCatalog(committedCatalog?.isStale == true)) }
@@ -453,6 +459,15 @@ final class FestivalSession {
         try await catalog(preferCommitted: false)
     }
 
+    /// Reads the catalogue once a publication being prepared is in place or has failed.
+    ///
+    /// A first load that joins songs to another feed uses this: beside a feed of the newer publication the saved songs
+    /// would only show a "waiting for the catalogue" warning that vanishes a moment later (`load-transition` R21).
+    func settledCatalog() async throws -> CatalogPayload {
+        await awaitPublicationStaging()
+        return try await catalog()
+    }
+
     /// Return a fresh committed catalogue when one already exists, otherwise join the
     /// active Songs launch read or the session's one in-flight public catalogue load.
     func currentCatalog() async throws -> CatalogPayload {
@@ -467,6 +482,7 @@ final class FestivalSession {
     func catalog(
         preferCommitted: Bool, forceLive: Bool = false
     ) async throws -> CatalogPayload {
+        await songsSyncEngine.waitForDiskSeed()
         if !forceLive, let committedCatalog, committedCatalog.isStale, publicationId == nil {
             return committedCatalog
         }
@@ -1119,6 +1135,7 @@ final class FestivalSession {
         if selectionChanged { offlineSubjectSyncEngine.invalidateSelectionEpoch() }
         if let previousBand { selectedBandScores.removeAll(); purgeSnapshots(containing: previousBand.teamKey) }
         selectedPlayerScores = scores
+        saveSelectedScores(payload)
         resetSongSettingsIfNeeded(from: previous)
         offlineSubjectSyncEngine.handleSelectionChange()
     }
@@ -1200,16 +1217,17 @@ final class FestivalSession {
             let commitPreviousSignature = playerScoreSignature
             let commitPreviousLoadState = playerLoadState
             let accepted = SongRelatedPublicationPolicy.acceptsSelected(publication: payload.publicationId, observed: payload.observedPublicationId,
-                current: publicationId, pending: unresolvedPublicationId, sourceIsLocal: read.local)
+                current: publicationId, pending: unresolvedPublicationId, sourceIsLocal: read.local, savedCatalogue: savedSongsPublication)
             let scores = payload.state != .syncing && accepted ? try payload.profile.scoreIndex(requestedAccountId: identity.accountId) : nil
             let outcome = dispatchPublication(.applyPlayerRefreshResult(identity: identity, requestRevision: requestRevision, requestReadSeq: requestReadSeq,
                 startedSelectionRevision: startedSelectionRevision, startedPublicationId: startedPublicationId, payload: payload, isLocal: read.local,
                 hasValidScores: scores != nil, hasCoherentRetained: hasCoherentRetained, retainedObservation: retainedObservation,
-                retainedSourceIsLocal: retainedSourceIsLocal, retainedLoadState: retainedLoadState, retainedError: retainedError))
+                retainedSourceIsLocal: retainedSourceIsLocal, retainedLoadState: retainedLoadState, retainedError: retainedError,
+                savedCatalogue: savedSongsPublication))
             if case let .playerRefreshDecision(committed, clear, restore, bump) = outcome, committed {
                 if clear { selectedPlayerScores.removeAll() }
                 if restore { selectedPlayerScores = retainedScores }
-                if let scores, !clear, !restore { selectedPlayerScores = scores }
+                if let scores, !clear, !restore { selectedPlayerScores = scores; saveSelectedScores(payload) }
                 if bump || commitPreviousSignature != playerScoreSignature || commitPreviousLoadState != playerLoadState {
                     bumpSyncRevisions([.selectedPlayerScores])
                 }
@@ -1259,12 +1277,18 @@ final class FestivalSession {
             selectedBandScores.removeAll()
         }
         do {
+            await songsSyncEngine.waitForDiskSeed()
             let bandId = await resolvedBandId("", bandType: band.bandType, teamKey: band.teamKey)
             let request = OfflineReadRequest.selectedBandScores(bandId: bandId)
             let decision = await offlineRoute(request, selected: true)
             let payload: BandSongRowsPayload
             let local: Bool
-            if case let .local(stale) = decision.route, let publication = decision.publicationId,
+            if let saved = savedSongsPublication, decision.publicationId == saved,
+               SyncDomainSettings.selectedProfileScores.value(in: syncSettingsStorage),
+               let response = try? await dataRouter.selectedBandRows(bandId, combo: nil) {
+                payload = .init(response: response, publicationId: saved, observedPublicationId: saved, isStale: true)
+                local = true
+            } else if case let .local(stale) = decision.route, let publication = decision.publicationId,
                let response = try await dataRouter.selectedBandRows(bandId, combo: nil) {
                 payload = .init(response: response, publicationId: publication, observedPublicationId: publication, isStale: stale)
                 local = true
@@ -1286,12 +1310,12 @@ final class FestivalSession {
                 throw CancellationError()
             }
             let accepted = SongRelatedPublicationPolicy.acceptsSelected(publication: payload.publicationId, observed: payload.observedPublicationId,
-                current: publicationId, pending: unresolvedPublicationId, sourceIsLocal: local)
+                current: publicationId, pending: unresolvedPublicationId, sourceIsLocal: local, savedCatalogue: savedSongsPublication)
             let scores = accepted ? try payload.response.scoreIndex(bandType: band.bandType, teamKey: band.teamKey) : nil
             let outcome = dispatchPublication(.applyBandRefreshResult(band: band, requestRevision: requestRevision, startedPublicationId: nil,
                 observedPublicationId: payload.observedPublicationId, isLocal: local, hasValidScores: scores != nil,
                 hasCoherentRetained: hasCoherentRetained, retainedObservation: retainedObservation,
-                retainedSourceIsLocal: retainedSourceIsLocal, retainedLoadState: retainedLoadState))
+                retainedSourceIsLocal: retainedSourceIsLocal, retainedLoadState: retainedLoadState, savedCatalogue: savedSongsPublication))
             if case let .bandRefreshDecision(committed, clear, restore, _) = outcome, committed {
                 if clear { selectedBandScores.removeAll() }
                 if restore { selectedBandScores = retainedScores }
@@ -1346,6 +1370,11 @@ final class FestivalSession {
 
     /// Read the selected player's score index using `.selectedPlayerScores` (`p.scores` only).
     private func selectedPlayerScoresRead(accountId: String) async throws -> (payload: PlayerProfilePayload, local: Bool) {
+        if let saved = await savedScoresForSavedSongs(accountId: accountId) {
+            let response = PlayerProfileResponse(accountId: accountId, displayName: selectedPlayer?.displayName, scores: saved.scores)
+            return (PlayerProfilePayload(profile: response, state: .available, publicationId: saved.publication,
+                observedPublicationId: saved.publication, isStale: true, isLocal: true), true)
+        }
         let request = OfflineReadRequest.selectedPlayerScores(accountId: accountId)
         let decision = await offlineRoute(request, selected: true)
         if selectedPlayerSyncingPaused || isSelectedPlayerPendingSyncing(accountId: accountId) {
@@ -1519,7 +1548,7 @@ final class FestivalSession {
             startedReadSeq: startedReadSeq, hasValidScores: scores != nil)) else { return (nil, false) }
         guard applied else { return (nil, superseded) }
         if clear { selectedPlayerScores.removeAll() }
-        if let scores, !clear { selectedPlayerScores = scores }
+        if let scores, !clear { selectedPlayerScores = scores; saveSelectedScores(payload) }
         if bump || previousSignature != playerScoreSignature || previousState != playerLoadState {
             bumpSyncRevisions([.selectedPlayerScores])
             return (selectedPlayerScoresSyncRevision, false)
@@ -2298,6 +2327,8 @@ final class FestivalSession {
         catalog: CatalogPayload? = nil,
         retryPaused: Bool = false
     ) async throws {
+        // An ID published before the saved catalogue is in place would make that catalogue unusable.
+        await songsSyncEngine.waitForDiskSeed()
         if case let .stagePublication(target) = dispatchPublication(.observePublication(publicationId, retryPaused: retryPaused)),
            publicationStageTask == nil {
             beginPublicationStaging(target: target, catalog: catalog)
@@ -2539,6 +2570,7 @@ final class FestivalSession {
         let previousPlayerLoadState = playerLoadState
         let previousPlayerSyncingPaused = selectedPlayerSyncingPaused
         let previousBand = bandScoreSignature
+        defer { LaunchTimeline.mark("publication.committed") }
         guard case let .publicationCommitted(accepted, clearPlayer) = dispatchPublication(.commitPublication(target: target,
             expectedSelectionRevision: expectedSelectionRevision, playerIdentity: playerIdentity, playerState: player?.state,
             playerHasValidScores: playerScores != nil, playerReadSeq: playerReadSeq, bandIdentity: bandIdentity, bandHasValidScores: bandScores != nil)),
@@ -2549,7 +2581,10 @@ final class FestivalSession {
         applyCatalogPresentation(catalog)
         let shopChanged = applyShop(shop)
         if clearPlayer { selectedPlayerScores.removeAll() }
-        else if player?.state != .syncing, let playerScores, selectedPlayer != nil { selectedPlayerScores = playerScores }
+        else if player?.state != .syncing, let playerScores, selectedPlayer != nil {
+            selectedPlayerScores = playerScores
+            if let player { saveSelectedScores(player) }
+        }
         if selectedBand != nil, let bandScores { selectedBandScores = bandScores }
         var changed: Set<SyncRefreshDomain> = [.publication]
         if promotedStaleCatalogue || previousCatalogue?.catalog != catalog.catalog {

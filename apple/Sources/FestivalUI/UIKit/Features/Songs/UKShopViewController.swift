@@ -708,7 +708,8 @@ final class UKShopViewController:
             var detailsError: String?
             var observed: Int?
             do {
-                let catalog = try await session.catalog()
+                // A sync notice can restart the first load as a background one: what counts is that nothing is shown yet.
+                let catalog = state.isLoading ? try await session.settledCatalog() : try await session.catalog()
                 try Task.checkCancellation()
                 observed = catalog.observedPublicationId
                 if SongShopPublicationPolicy.matches(

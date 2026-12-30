@@ -10,6 +10,8 @@ final class FestivalMobileAppDelegate: UIResponder, UIApplicationDelegate {
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
+        LaunchTimeline.mark("app.didFinishLaunching.begin")
+        defer { LaunchTimeline.mark("app.didFinishLaunching.end") }
         FestivalLaunchResets.applyIfRequested()
         FestivalLaunchResets.primePagePreferences()
         UKApp.didFinishLaunching()
@@ -75,5 +77,6 @@ final class UKSceneDelegate: UIResponder, UIWindowSceneDelegate {
         window.rootViewController = UKApp.makeRootViewController(userActivity: userActivity)
         self.window = window
         window.makeKeyAndVisible()
+        LaunchTimeline.mark("window.visible")
     }
 }

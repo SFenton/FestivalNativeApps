@@ -66,6 +66,9 @@ final class UKArtworkTileView: UIView {
         "UKArtworkTilePlaceholderDidChange"
     )
     #endif
+    /// Seconds a load runs before its arc shows (load-transition R20).
+    static let arcGrace: TimeInterval = 0.3
+    static let arcGraceKey = "fst.arc-grace"
     private let imageView = UIImageView()
     private let placeholder = UIImageView()
     private let loadingArc = UKArcView(size: .small, frameSized: true)
@@ -206,6 +209,7 @@ final class UKArtworkTileView: UIView {
                 guard let self, self.taskGeneration == generation else { return }
                 self.task = nil
                 self.show(image: result.image)
+                LaunchTimeline.mark("cover.shown")
                 self.loadedRaw = raw
             } catch is CancellationError {
                 guard let self, self.taskGeneration == generation else { return }
@@ -261,6 +265,12 @@ final class UKArtworkTileView: UIView {
         UIKitLayoutCostProbe.record(.artworkSpinnerStart)
         #endif
         loadingArc.isHidden = false
+        // Art already on the device decodes within this time: the arc stays clear so a row of saved covers never flickers.
+        let grace = CABasicAnimation(keyPath: "opacity")
+        grace.fromValue = 0
+        grace.toValue = 0
+        grace.duration = Self.arcGrace
+        loadingArc.layer.add(grace, forKey: Self.arcGraceKey)
     }
 }
 #endif

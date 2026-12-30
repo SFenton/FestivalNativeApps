@@ -25,9 +25,23 @@ extension FestivalSession {
               let payload = try? await songsStore.loadFromDisk() else {
             return
         }
+        installSavedSongs(payload)
+    }
+
+    /// Installs the durable snapshot now if its read has finished; never waits.
+    ///
+    /// - Returns: The installed catalogue, or nil when there is none yet or a catalogue is already in place.
+    func installSavedSongsIfRead() -> CatalogPayload? {
+        guard committedCatalog == nil, publicationId == nil, let payload = songsStore.catalogAlreadyRead else { return nil }
+        installSavedSongs(payload)
+        return payload
+    }
+
+    private func installSavedSongs(_ payload: CatalogPayload) {
         committedCatalog = payload
         dispatchPublication(.setStaleDiskCatalog(payload.isStale))
         applyCatalogPresentation(payload)
+        LaunchTimeline.mark("songs.disk.installed")
         let candidates = payload.catalog.songs.compactMap(\.albumArt).filter {
             !$0.isEmpty
         }

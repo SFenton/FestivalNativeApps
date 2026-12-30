@@ -726,6 +726,8 @@ struct SoloLeaderboardScreen: View {
                 songId: song.songId, instrument: instrument,
                 page: requested.page, leeway: requested.leeway
             )
+            // The board opens with the selected player's own row (`load-transition` R21).
+            if shownPayload == nil { await session.awaitSelectedScores() }
             try Task.checkCancellation()
             guard requested == requestKey, loadGeneration == generation else { return }
             let corrected = LeaderboardPaging.corrected(

@@ -901,14 +901,15 @@ final class SuggestionsViewModel {
         }
         if case .player = subject {
             switch session.playerLoadState {
-            case .loading, .failed: await session.refreshSelectedPlayer()
+            case .loading, .failed: await session.loadSelectedScores()
             case .none, .available, .syncing: break
             }
             if session.playerLoadState == .none, session.selectedPlayerScoreObservation == nil,
                session.dataRouter.connectivity == .offline { await session.refreshSelectedPlayer() }
         } else {
             switch session.bandLoadState {
-            case .loading, .failed, .none: await session.refreshSelectedBand()
+            case .loading, .failed: await session.loadSelectedScores()
+            case .none: await session.refreshSelectedBand()
             case .available, .syncing: break
             }
         }

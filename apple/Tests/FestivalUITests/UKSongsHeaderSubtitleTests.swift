@@ -59,7 +59,10 @@ struct UKSongsHeaderSubtitleTests {
     func initialLoadingShowsSpinner() async throws {
         let (songs, nav) = Self.makeVisibleSongs()
         #expect(songs.headerSubtitle == nil)
-        #expect(songs.headerSubtitleController.phase == .spinner)
+        // The first load's grace period shows neither spinner; saved songs usually arrive within it.
+        #expect(songs.headerSubtitleController.phase == .hidden)
+        #expect(await Self.waitUntil { songs.headerSubtitleController.phase == .spinner })
+        #expect(!songs.gate.isInSpinnerGrace)
         #expect(songs.headerSubtitleController.accessibilityLabel == "Loading Songs…")
         if #available(iOS 26.0, *) {
             let regular = try #require(songs.navigationItem.subtitleView)
@@ -82,6 +85,51 @@ struct UKSongsHeaderSubtitleTests {
             #expect(regular.intrinsicContentSize.width > 0)
             #expect(!regular.accessibilityTraits.contains(.updatesFrequently))
         }
+        _ = nav
+    }
+
+    @Test("Songs ready within the grace period show their count with no Loading Songs… first")
+    func quickFirstLoadSkipsTheSpinner() throws {
+        let (songs, nav) = Self.makeVisibleSongs()
+        songs.state = .loaded(try Self.makePayload())
+        songs.recompute()
+        #expect(songs.gate.showsContent)
+        #expect(songs.headerSubtitleController.phase == .subtitle)
+        #expect(songs.headerSubtitleController.accessibilityLabel == "3 Songs")
+        _ = nav
+    }
+
+    @Test("Songs stay hidden until the selected player's scores are known")
+    func songsWaitForTheSelectedPlayersScores() async throws {
+        let player = try SelectedPlayerIdentity(
+            searchResult: PlayerSearchResult(accountId: "0123456789abcdef0123456789abcdef", displayName: "Fixture Player")
+        )
+        let session = FestivalSession(factory: { throw FestivalAPIError.invalidResource }, debugSelectedPlayer: player)
+        let songs = UKSongsViewController(context: UKContext(session: session))
+        let nav = UINavigationController(rootViewController: songs)
+        songs.loadViewIfNeeded()
+        songs.isVisible = true
+        songs.state = .loaded(try Self.makePayload())
+        songs.recompute()
+        #expect(session.isAwaitingSelectedScores)
+        #expect(!songs.gate.showsContent)
+        #expect(songs.gate.contentView.accessibilityElementsHidden, "VoiceOver must not reach rows without their scores")
+        #expect(songs.headerSubtitle == nil)
+        #expect(await Self.waitUntil { songs.headerSubtitleController.phase == .spinner })
+        #expect(songs.headerSubtitleController.accessibilityLabel == "Loading Songs…")
+
+        // An answer without scores also ends the wait: the rows appear with the failure's notice.
+        session.dispatchPublication(.selectedScoresUnanswered(issue: .unavailable(retryAfter: nil), message: "Unavailable"))
+        songs.recompute()
+        #expect(await Self.waitUntil { songs.gate.showsContent })
+        #expect(songs.headerSubtitle == "3 Songs")
+        #expect(!songs.gate.contentView.accessibilityElementsHidden)
+
+        // Rows already shown stay through a later read.
+        session.dispatchPublication(.beginPlayerRefresh(hasCoherentRetained: false))
+        songs.recompute()
+        #expect(session.isAwaitingSelectedScores)
+        #expect(songs.gate.showsContent)
         _ = nav
     }
 
@@ -114,7 +162,7 @@ struct UKSongsHeaderSubtitleTests {
     @Test("Publication rollover during the first load cannot lock the subtitle out")
     func publicationRolloverWhileLoadingSettles() async throws {
         let (songs, nav) = Self.makeVisibleSongs()
-        #expect(songs.headerSubtitleController.phase == .spinner)
+        #expect(await Self.waitUntil { songs.headerSubtitleController.phase == .spinner })
 
         // deferOrRefreshPublication's header half while a cached snapshot is still loading.
         songs.refreshing = true
@@ -159,7 +207,7 @@ struct UKSongsHeaderSubtitleTests {
     @Test("A failed catalogue settles hidden and detaches both subtitle slots")
     func failureCollapsesSlots() async throws {
         let (songs, nav) = Self.makeVisibleSongs()
-        #expect(songs.headerSubtitleController.phase == .spinner)
+        #expect(await Self.waitUntil { songs.headerSubtitleController.phase == .spinner })
         songs.state = .failed(.offline)
         songs.recompute()
         #expect(songs.headerSubtitle == nil)
