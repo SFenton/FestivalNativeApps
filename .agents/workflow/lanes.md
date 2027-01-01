@@ -4,7 +4,7 @@
 
 ## Model
 
-- Opus 5.5 orchestrates unattended work and is the sole researcher by default. **Tandem research/review passes run only on explicit operator request** through [tandem-delegation](../skills/tandem-delegation/SKILL.md).
+- Opus 5.6 orchestrates unattended work and is the sole researcher by default. **Tandem research/review passes run only on explicit operator request** through [tandem-delegation](../skills/tandem-delegation/SKILL.md).
 - Each lane works in its own git worktree (`../FestivalNativeApps-lanes/<lane>`, branch `lane/<lane>`) and **edits only folders it owns**; it may read anything.
 - Shared seams (`AppRoute`, `AppRouteDestination`, `FestivalTabStack`, `Design/`, `Package.swift`, `project.yml`, `tools/**`) are orchestrator-owned: request changes in your final report.
 - `.agents/**` is owned by the Docs lane; other lanes may only **add** `pages/<id>/<platform>.md`, `controls/<id>/<platform>.md` or `design/apple/*.md`, then run `python3 .agents/_tools/check_docs.py --fix`.
